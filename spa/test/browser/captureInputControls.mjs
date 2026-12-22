@@ -17,7 +17,7 @@ const surfaces = [
   { name: "new project remote", selector: "[data-source-value]" },
   { name: "device settings", selector: "input[name=model]" },
   { name: "task composer", selector: ".task-compose-title" },
-  { name: "toolbar projects", selector: ".tb-filter" },
+  { name: "global search", selector: ".global-search-input" },
   { name: "filter menu", selector: ".fmenu-search" },
   { name: "reroute", selector: "[data-reroute-branch]" },
   { name: "project settings", selector: "#psproject" },

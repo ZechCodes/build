@@ -117,7 +117,7 @@ the conversation's device name from the cached account inventory on that
 same line. Keep the name and controls in place when
 the topic changes. Show model controls in the composer. The Agents
 overview remains available from the console bar. In Workspace layout
-keep the inbox opener on the left and Jump reachable on the right.
+keep the inbox opener on the left. Ctrl+K or ⌘K opens search from any view.
 
 ## Workspace views — #522 implementation amendment (2026-10-13)
 
@@ -142,8 +142,9 @@ settled decisions and child acceptance tests. It supersedes the early Informatio
 Architecture, Task view and Terminal descriptions below within this scope.
 #523 owns navigation and breadcrumbs. The navbar workspace picker opens at
 search for the current project, with workspace rows, New workspace and Manage.
-The project breadcrumb opens the project. Inbox Jump searches across projects
-and can expand a project to browse its workspaces.
+The project breadcrumb opens the project. Search finds agents, tasks, projects
+and workspaces on every device. It opens over the Inbox from its icon, or
+centered with Ctrl+K or ⌘K (#234).
 
 
 **Product:** Build (getbuild.ing)

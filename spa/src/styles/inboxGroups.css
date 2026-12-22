@@ -1,5 +1,5 @@
-/* The global Inbox (#1666): its header controls, the filter popover and the
-   four groups. Colours and motion read the shared tokens (#1663) and fall
+/* The global Inbox (#1666): its header controls and the four groups. The
+   panels its header opens are inboxPanels.css. Colours and motion read the shared tokens (#1663) and fall
    back to the tokens every theme already has. */
 #inbox-add { margin-left:auto; }
 #inbox-header #inbox-add { margin-left:0; }
@@ -13,7 +13,7 @@
 #inbox-add .mi svg { flex:none; }
 #inbox-add .mi .md:empty { display:none; }
 #inbox-add[hidden], .conversation-banner[hidden], .conversation-notice[hidden],
-.conversation-mark-read[hidden], .inbox-toolbar[hidden], .inbox-filter-menu[hidden], .inbox-filter-count[hidden] { display:none; }
+.conversation-mark-read[hidden], .inbox-toolbar[hidden], .inbox-filter-count[hidden] { display:none; }
 
 /* The title takes the space before the tools. */
 .inbox-title { display:flex; align-items:center; gap:8px; min-width:0; margin-right:auto;
@@ -27,30 +27,12 @@
   color:var(--text, var(--ink)); }
 .inbox-tool.filtered { color:var(--accent); }
 .inbox-tool svg { width:16px; height:16px; }
-.inbox-filter { position:relative; display:flex; flex:none; }
 .inbox-filter-count { position:absolute; top:0; right:0; box-sizing:border-box; min-width:14px; height:14px; padding:0 3px;
   border-radius:7px; font-size:9.5px; font-weight:700; line-height:14px; text-align:center;
   font-variant-numeric:tabular-nums; background:var(--mint, var(--accent-fill)); color:var(--on-mint, var(--accent-ink)); }
 .inbox-divider { flex:none; width:1px; height:18px; margin:0 2px; background:var(--line); }
 [data-inbox-layout-slot] { display:flex; flex:none; }
 [data-inbox-layout-slot]:empty, .inbox-divider:has(+ [data-inbox-layout-slot]:empty) { display:none; }
-
-/* Filter popover: beside its button, inside the Inbox. */
-.inbox-filter-menu { position:absolute; top:calc(100% + 6px); right:0; z-index:60; box-sizing:border-box;
-  display:grid; gap:10px; width:min(264px, calc(100vw - 16px)); padding:12px; border:1px solid var(--line);
-  border-radius:12px; background:var(--raised, var(--panel)); color:var(--text, var(--ink));
-  box-shadow:0 12px 32px rgb(0 0 0 / .28); }
-.inbox-filter-menu button { font:inherit; cursor:pointer; }
-[data-inbox-filter-reset] { border:0; padding:2px 0; background:none; font-size:12px; font-weight:600; color:var(--accent); }
-.inbox-filter-menu label { display:grid; grid-template-columns:60px minmax(0,1fr); align-items:center; gap:8px;
-  font-size:12px; color:var(--secondary, var(--ink2)); }
-.inbox-filter-menu label[hidden] { display:none; }
-.inbox-filter-menu select { width:100%; }
-.inbox-filter-foot { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; color:var(--dim);
-  font-variant-numeric:tabular-nums; }
-[data-inbox-filter-done] { height:28px; padding:0 12px; border:1px solid var(--line); border-radius:8px;
-  background:var(--input, var(--panel)); color:var(--text, var(--ink)); font-size:12px; font-weight:600; }
-[data-inbox-filter-done]:hover { background:var(--hover, var(--inbox-hover-shade)); box-shadow:none; }
 
 /* One scroller: expanded groups read from the top, collapsed groups rest on
    the foot and stay in reach when the content above them overflows. */
@@ -142,14 +124,14 @@
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
-  .conversation-row [data-conversation-key], .conversation-heading, .conversation-mark-read, .inbox-tool, [data-inbox-filter-done] {
+  .conversation-row [data-conversation-key], .conversation-heading, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       border-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 }
 @media (pointer:coarse) {
   .conversation-heading, .conversation-mark-read, .conversation-project-tools, #inbox-add .caret, .inbox-tool,
-  [data-inbox-filter-done], [data-inbox-filter-reset] { min-height:40px; }
+  [data-inbox-filter-reset] { min-height:40px; }
   #inbox-add .caret, .inbox-tool, .conversation-project-tools { min-width:40px; }
   .conversation-row [data-conversation-key] { padding-block:10px; }
   .conversation-row .conversation-menu { right:0; bottom:0; width:44px; height:32px; padding-bottom:8px; }

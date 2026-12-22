@@ -76,7 +76,8 @@ export function taskAgentIsRunning(task, runningAgentIds, projectAgentId = null)
   return taskActivityGroup(task, runningAgentIds.has(agentId)) === "working";
 }
 
-function inboxTaskRoute(project, task, detail, workspaces) {
+/** Where a cached task opens. `detail` is its cached timeline, or null. */
+export function inboxTaskRoute(project, task, detail, workspaces) {
   // The list owns assignment and any identities it supplies, including an
   // availability change that does not advance the task's update stamp.
   const identities = changedSince(task, detail) ? task.identities

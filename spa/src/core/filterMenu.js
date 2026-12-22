@@ -134,15 +134,26 @@ const labelOf = (options, value) =>
  * things. Labels are short and interchangeable, so the filter names ITSELF and
  * counts them: `Labels · 2`. An assignee is a person or an agent and the first
  * one is the most useful word on the bar, so it leads and the rest are a
- * number: `tasks-spa · Agent 1 +1`.
+ * number: `tasks-spa · Agent 1 +1`. The Inbox's own filters say the same in
+ * words: `Build & 2 more`.
  */
-export function menuPressLabel({ name, options, chosen, summary = "first" }) {
+const SEVERAL = {
+  count: (name, _first, more) => [`${name} · ${more + 1}`],
+  first: (_name, first, more) => [first, ` +${more}`],
+  more: (_name, first, more) => [first, ` & ${more} more`],
+};
+
+/** Those words in two parts: a name, which a narrow press may cut short, and
+ *  how many more there are, which it may not. The second is left out when the
+ *  first says it all. */
+export function menuPressParts({ name, options, chosen, summary = "first" }) {
   const held = chosen || [];
-  if (!held.length) return emptyOption(options)?.label || name;
-  if (held.length === 1) return labelOf(options, held[0]);
-  if (summary === "count") return `${name} · ${held.length}`;
-  return `${labelOf(options, held[0])} +${held.length - 1}`;
+  if (!held.length) return [emptyOption(options)?.label || name];
+  if (held.length === 1) return [labelOf(options, held[0])];
+  return SEVERAL[summary](name, labelOf(options, held[0]), held.length - 1);
 }
+
+export const menuPressLabel = (menu) => menuPressParts(menu).join("");
 
 /** What the reader is told a search box searches. Said out loud rather than
  *  only placed, because a placeholder is not an accessible name. */

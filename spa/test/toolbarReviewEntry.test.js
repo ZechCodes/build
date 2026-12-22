@@ -49,15 +49,14 @@ const deliver = (workspaces) => {
   state.feed = { ...state.feed, workspaces: rows, devices: { device: { workspaces: rows } } };
   for (const listener of state.listeners) listener(state.feed);
 };
-const openJump = async () => {
+const openPicker = () => {
   document.querySelector('[data-select="workspace"]').click();
   expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
-  await vi.waitFor(() => expect(menu()?.dataset.list).toBe("workspaces"));
 };
 const mount = async (reviews = { pullRequests: true, open: true, get: true }) => {
   await support(reviews);
   await initToolbar();
-  await openJump();
+  openPicker();
 };
 
 beforeEach(async () => {
@@ -179,23 +178,6 @@ describe("workspace actions review entry", () => {
     expect(state.rpc).not.toHaveBeenCalled();
   });
 
-  it("reviews the standing workspace after browsing another project with a same-ID project on another device", async () => {
-    state.feed.projects.push({ id: "project", deviceId: "away", projectKey: "away/project", name: "Build" });
-    state.App.devices.push({ id: "away", name: "Desktop" });
-    await mount();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
-    menu().querySelector('[data-navigation-browse-project="away/project"]').click();
-    expect(menu().querySelector(".tb-scope strong").textContent).toContain("Desktop");
-    expect(reviewButton()).toBeNull();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    await openActions();
-    reviewButton().click();
-    await vi.waitFor(() => expect(state.openWorkspaceReview).toHaveBeenCalledExactlyOnceWith({
-      deviceId: "device", projectId: "project", workspaceId: "workspace", navigate: state.go,
-    }));
-  });
-
   it("does not borrow another workspace's active review or another device's capability", async () => {
     deliver([workspace({ active_review: activeReview({ workspace_id: "different" }) })]);
     await mount();
@@ -204,7 +186,7 @@ describe("workspace actions review entry", () => {
     state.App.route = route({ deviceId: "other-device" });
     toolbarRouteChanged();
     await vi.waitFor(() => expect(menu()).toBeNull());
-    await openJump();
+    openPicker();
     expect(reviewButton()).toBeNull();
     expect(menu().querySelector(".tb-scope")).toBeNull();
     expect(state.rpc).not.toHaveBeenCalled();
@@ -236,7 +218,7 @@ describe("current breadcrumb and picker destinations", () => {
     state.feed = { ...state.feed, projects: [state.feed.projects[1]] };
     deliver([workspace({ id: "foreign-work", project_id: "other", name: "Other project's checkout" })]);
     await initToolbar();
-    await openJump();
+    openPicker();
     if (action === "list") {
       expect(menu().querySelector('[data-workspace="device/foreign-work"]')).toBeNull();
       expect(menu().textContent).not.toContain("Other project's checkout");
@@ -256,7 +238,7 @@ describe("current breadcrumb and picker destinations", () => {
 
   it("moves ArrowDown from search to the first destination rather than Close", async () => {
     await initToolbar();
-    await openJump();
+    openPicker();
     const filter = menu().querySelector(".tb-filter");
     const first = menu().querySelector('.tbmenu-list a[href]');
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -265,7 +247,7 @@ describe("current breadcrumb and picker destinations", () => {
 
   it("cycles ShiftTab from search and Tab from the last action within the dialog", async () => {
     await initToolbar();
-    await openJump();
+    openPicker();
     const filter = menu().querySelector(".tb-filter");
     const last = menu().querySelector("[data-manage-workspaces]");
     expect(document.activeElement).toBe(filter);
@@ -275,23 +257,23 @@ describe("current breadcrumb and picker destinations", () => {
     expect(document.activeElement).toBe(filter);
   });
 
-  it("Enter from search activates Current without calling go", async () => {
+  it("Enter in the global search on the standing project closes it without calling go", async () => {
     state.App.route = { name: "project", deviceId: "device", projectId: "project", tab: "files", sourceId: "docs", file: "README.md" };
     await initToolbar();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
-    const filter = menu().querySelector(".tb-filter");
-    filter.value = "Build";
-    filter.dispatchEvent(new Event("input"));
-    expect(menu().querySelector('.tbmenu-list a[href]').classList.contains("current")).toBe(true);
-    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(menu()).toBeNull());
+    const box = document.querySelector(".global-search-input");
+    box.value = "Build";
+    box.dispatchEvent(new Event("input"));
+    expect(document.querySelector('.global-search [aria-selected="true"][data-search-row]').dataset.key).toBe("projects/project:device/project");
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector(".global-search-dialog")).toBeNull());
     expect(state.go).not.toHaveBeenCalled();
   });
 
   it("Enter from filtered search opens the first matching sibling", async () => {
     deliver([workspace(), workspace({ id: "sibling", name: "Other checkout" })]);
     await initToolbar();
-    await openJump();
+    openPicker();
     const filter = menu().querySelector(".tb-filter");
     filter.value = "Other checkout";
     filter.dispatchEvent(new Event("input"));
@@ -311,7 +293,7 @@ describe("current breadcrumb and picker destinations", () => {
     const hash = hashFromRoute(standing);
     history.replaceState(null, "", hash);
     await initToolbar();
-    await openJump();
+    openPicker();
     const current = menu().querySelector('[data-workspace="device/workspace"]');
     expect(current.classList.contains("current")).toBe(true);
     current.click();
@@ -342,81 +324,43 @@ describe("current breadcrumb and picker destinations", () => {
   });
 });
 
-describe("Jump arrow keys move by row and column", () => {
+describe("arrow keys in the workspace picker", () => {
   const press = (key) => {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     document.activeElement.dispatchEvent(event);
     return event;
   };
-  const projectLink = (id) => menu().querySelector(`.tbmenu-list a[data-project="device/${id}"]`);
-  const expandControl = (id) => menu().querySelector(`[data-navigation-browse-project="device/${id}"]`);
-  const focusSequence = (keys) => keys.map((key) => {
-    press(key);
-    const node = document.activeElement;
-    return node.dataset.navigationBrowseProject ? `expand:${node.dataset.navigationBrowseProject}`
-      : node.dataset.destination ? `${node.dataset.destinationKind}:${node.dataset.destination}` : node.className;
+  const walk = (keys) => keys.map((key) => {
+    expect(press(key).defaultPrevented).toBe(true);
+    return document.activeElement.dataset.workspace;
   });
-  const openGlobalJump = async (query = "") => {
+  const first = "device/workspace";
+  const second = "device/sibling";
+
+  beforeEach(async () => {
+    deliver([workspace(), workspace({ id: "sibling", name: "Other checkout" })]);
     await initToolbar();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+    openPicker();
+  });
+
+  it("walks the rows and wraps around both ends", () => {
+    expect(walk(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"])).toEqual([first, second, first, second, first]);
+  });
+
+  it("enters from the search box at the end the arrow points from", () => {
+    expect(walk(["ArrowUp"])).toEqual([second]);
+  });
+
+  it("keeps the caret in the search box when no row matches", () => {
     const filter = menu().querySelector(".tb-filter");
+    filter.value = "nothing like it";
+    filter.dispatchEvent(new Event("input"));
+    expect(press("ArrowDown").defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(filter);
-    if (query) {
-      filter.value = query;
-      filter.dispatchEvent(new Event("input"));
-    }
-    await vi.waitFor(() => expect(projectLink("project")).not.toBeNull());
-    return filter;
-  };
-
-  it("keeps the project column moving Down and Up, then the expand column", async () => {
-    await openGlobalJump();
-    expect(focusSequence(["ArrowDown", "ArrowDown", "ArrowUp"])).toEqual([
-      "project:device/project", "project:device/other", "project:device/project",
-    ]);
-    expect(focusSequence(["ArrowRight", "ArrowDown", "ArrowUp", "ArrowLeft"])).toEqual([
-      "expand:device/project", "expand:device/other", "expand:device/project", "project:device/project",
-    ]);
   });
 
-  it("moves Right to the row's expand control and Left back without browsing", async () => {
-    await openGlobalJump();
-    projectLink("other").focus();
-    const scope = menu().dataset.list;
-    const right = press("ArrowRight");
-    expect(document.activeElement).toBe(expandControl("other"));
-    expect(right.defaultPrevented).toBe(true);
-    press("ArrowRight");
-    expect(document.activeElement).toBe(expandControl("other"));
-    press("ArrowLeft");
-    expect(document.activeElement).toBe(projectLink("other"));
-    press("ArrowLeft");
-    expect(document.activeElement).toBe(projectLink("other"));
-    expect(menu().dataset.list).toBe(scope);
-    expect(state.go).not.toHaveBeenCalled();
-  });
-
-  it("wraps at the list boundary in the same column", async () => {
-    await openGlobalJump();
-    expect(focusSequence(["ArrowUp"])).toEqual(["project:device/other"]);
-    expect(focusSequence(["ArrowDown", "ArrowRight", "ArrowUp"])).toEqual([
-      "project:device/project", "expand:device/project", "expand:device/other",
-    ]);
-  });
-
-  it("lands single-target rows on their link and keeps the wanted column past them", async () => {
-    deliver([workspace({ name: "Build docs" })]);
-    await openGlobalJump("Build");
-    await vi.waitFor(() => expect(menu().querySelector('.tbmenu-list a[data-workspace="device/workspace"]')).not.toBeNull());
-    expect(focusSequence(["ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowUp"])).toEqual([
-      "project:device/project", "expand:device/project", "workspace:device/workspace", "expand:device/project",
-      "expand:device/project", "project:device/project", "workspace:device/workspace", "project:device/project",
-    ]);
-  });
-
-  it("leaves Left and Right to the search field's text editing", async () => {
-    const filter = await openGlobalJump();
-    filter.value = "Bu";
+  it("leaves Left and Right to the search box's text", () => {
+    const filter = menu().querySelector(".tb-filter");
     for (const key of ["ArrowLeft", "ArrowRight"]) {
       expect(press(key).defaultPrevented).toBe(false);
       expect(document.activeElement).toBe(filter);

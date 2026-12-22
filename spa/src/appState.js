@@ -29,7 +29,7 @@ export const App = {
   // Which machines the inbox, the projects face and the project menu list —
   // null for all of them. It narrows lists and nothing else: no route, no
   // session and no creation reads it.
-  deviceFilter: null,
+  deviceFilter: [],
 
   // One-shot: set right before navigating to a branch just cut from the
   // toolbar's create form, so the branch view knows to focus the rail's

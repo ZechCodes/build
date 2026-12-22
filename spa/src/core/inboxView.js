@@ -16,10 +16,11 @@ import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
 import { contextFor, deviceContextIdentity, whenGreeted } from "./deviceContexts.js";
 import { deviceSession } from "./deviceReconnect.js";
 import { filterByDevice, rememberDeviceFilter } from "./deviceFilter.js";
+import { accepts, onlyChosen } from "./inboxFilters.js";
 import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
 import { CHAT_ROW, taskConversationKey } from "./inboxConversations.js";
 import { conversationRoute } from "./router.js";
-import { openJumpFrom } from "./toolbar.js";
+import { mountInboxSearch } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
 import { hideProject } from "./projectHide.js";
@@ -115,7 +116,7 @@ function draw() {
   const feed = inboxFeed();
   const deadline = conversations.update({
     list, route: App.route, selectedAgentId: shellSelection().get(), devices: App.devices, now, feed,
-    activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter || null, face: view, folds,
+    activeKey: selectedConversationKey(), deviceFilter: App.deviceFilter, face: view, folds,
     workspace: offersNewWorkspace(),
   });
   clock?.update(deadline, now);
@@ -183,14 +184,18 @@ function hideBlock(projectKey) {
 
 function offersNewWorkspace() {
   const support = environmentNavigation.creationSupport || environmentNavigation.support || {};
-  return App.deviceFilter ? support[App.deviceFilter] === true : Object.values(support).some(Boolean);
+  return Object.entries(support).some(([deviceId, supported]) => supported && accepts(App.deviceFilter, deviceId));
 }
+
+/** The device a new thing starts on: the one the Inbox is narrowed to. With
+ *  none or several chosen the editor asks, as it does for the whole account. */
+const creationDevice = () => onlyChosen(App.deviceFilter);
 
 /** The one control above every block, and the rail head's own: a project the
  * account does not have yet. The sheet honors the rail's device filter or asks
  * explicitly when the rail is showing every device. */
 export function openNewProject() {
-  if (offersNewWorkspace()) return openCreateWorkspaceWizard({ deviceId: App.deviceFilter || undefined, fixedProject: false, navigate: goFromInbox });
+  if (offersNewWorkspace()) return openCreateWorkspaceWizard({ deviceId: creationDevice() || undefined, fixedProject: false, navigate: goFromInbox });
   openNewRepo((project, target) => {
     // A project is a template, so a fresh one opens the rail standing in it
     // rather than its own checkout (core/projectModel.js) — the block is where
@@ -204,7 +209,7 @@ export function openNewProject() {
     refreshFeed(target.id);
   }, {
     devices: App.devices.filter(device => !environmentNavigation.createSupport?.[device.id]),
-    defaultDeviceId: App.deviceFilter,
+    defaultDeviceId: creationDevice(),
     callRpcFor: creationCall,
   });
 }
@@ -377,9 +382,8 @@ export function unmountInboxList() {
 // Keep the task editor and its styles out of the shell until creation is requested.
 async function openCreateEditor(kind, projectKey, anchor) {
   if (kind === "project") {
-    const deviceId = App.deviceFilter;
-    const devices = App.devices.filter(device => !deviceId || device.id === deviceId);
-    const screen = openInboxProject({ deviceId, devices, anchor, navigate: openCreated });
+    const devices = App.devices.filter(device => accepts(App.deviceFilter, device.id));
+    const screen = openInboxProject({ deviceId: creationDevice(), devices, anchor, navigate: openCreated });
     await screen.ready.catch(error => notifyError("Could not open New Project", messageOf(error)));
     return;
   }
@@ -389,7 +393,7 @@ async function openCreateEditor(kind, projectKey, anchor) {
     if (owner !== conversations || !anchor.isConnected || anchor.closest("[inert]")) return;
     openInboxCreate(kind, {
       projects, workspaces, projectKey, anchor, environmentNavigation, items, runs, devices: App.devices,
-      getProjects: () => projects, deviceId: App.deviceFilter, navigate: openCreated,
+      getProjects: () => projects, deviceId: creationDevice(), navigate: openCreated,
     });
   } catch (error) {
     notifyError("Could not open the editor", messageOf(error));
@@ -436,9 +440,9 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     open: openRow,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
-    jump: openJumpFrom, onGrouping, onProjectToggle: toggleFold,
+    mountSearch: mountInboxSearch, onGrouping, onProjectToggle: toggleFold,
     onUnwatch: unwatchTask,
-    onDeviceFilter: id => void rememberDeviceFilter(id),
+    onDeviceFilter: deviceIds => void rememberDeviceFilter(deviceIds),
   });
   clock = createInboxClock(draw);
   folds = new Map();

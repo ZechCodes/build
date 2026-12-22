@@ -240,7 +240,7 @@ fn branch_dispatch_releases_the_branch_it_minted_when_a_step_fails() {
         assert_eq!(failed["ok"], false, "{step:?} -> {failed:?}");
         assert!(state.runs.is_empty(), "{step:?} left a run behind");
         assert!(
-            state.pending_rows.is_empty(),
+            state.lifecycle_claims.pending_rows().is_empty(),
             "{step:?} left its reservation on the board"
         );
         assert!(
@@ -295,7 +295,7 @@ fn a_dispatch_that_fails_after_its_git_leaves_the_checkout_on_the_board() {
     assert_eq!(failed["ok"], false, "{failed:?}");
     assert!(state.runs.is_empty(), "the failed apply opened a run");
     assert!(
-        state.pending_rows.is_empty(),
+        state.lifecycle_claims.pending_rows().is_empty(),
         "the failed apply left its row on the board"
     );
     assert!(
@@ -365,7 +365,7 @@ fn a_dispatch_that_fails_after_queuing_its_turn_delivers_nothing() {
         queued_owners(&state)
     );
     assert!(
-        state.pending_rows.is_empty(),
+        state.lifecycle_claims.pending_rows().is_empty(),
         "the failed apply left its row on the board"
     );
 

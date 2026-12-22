@@ -624,7 +624,7 @@ pub(super) fn route_guard<'a>(
 /// An in-flight registry writer prevents device reconciliation. Dismissing an
 /// ask only writes its task, and a delete checks its own removal conflicts.
 fn dispatches_beside_registry_job(app: &AppState, method: &str) -> bool {
-    app.active_device_registry_jobs != 0
+    app.device_registry_job_count() != 0
         && matches!(method, "tasks.dismiss_ask" | "workspace.delete")
 }
 

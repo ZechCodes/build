@@ -386,12 +386,13 @@ mod tests {
             "root".into(),
             false,
         );
-        app.reserve_row(crate::lifecycle::PendingRow::on_directory(
-            "unrelated-checkout".into(),
-            "Unrelated update".into(),
-            crate::lifecycle::PendingState::Updating,
-        ))
-        .unwrap();
+        let _unrelated = app
+            .reserve_row(crate::lifecycle::PendingRow::on_directory(
+                "unrelated-checkout".into(),
+                "Unrelated update".into(),
+                crate::lifecycle::PendingState::Updating,
+            ))
+            .unwrap();
         app.warm_snapshot_observations_for_test();
         let timer = app.frame_clock.frame("term.create");
         let state = Arc::new(AppMutex::new(app));

@@ -507,7 +507,6 @@ pub struct AppState {
     pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
     workspace_claims: workspaces::lifecycle_claims::WorkspaceLifecycleClaims,
     /// Ordered board rows for lifecycle work in flight.
-    pending_rows: Vec<Arc<crate::lifecycle::PendingRow>>,
     lifecycle_claims: runtime::lifecycle::LifecycleClaims,
     /// Where who is working goes, so a death that runs no shutdown still
     /// leaves a roster to resume from. `None` outside the daemon.
@@ -998,7 +997,6 @@ impl AppState {
             #[cfg(test)]
             creation_activity_pause: None,
             workspace_claims: Default::default(),
-            pending_rows: Vec::new(),
             lifecycle_claims: Default::default(),
             live_roster: None,
             #[cfg(test)]

@@ -21,6 +21,7 @@ use crate::app::{
 };
 use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
+use crate::timing::LoggedAppLock;
 use crate::workspace::{
     ManifestPublication, MaterializedDirectory, TopologyRevision, Workspace, WorkspaceDirectory,
     WorkspaceRegistry, WorkspaceSource, WorkspaceStatus,
@@ -127,7 +128,9 @@ impl AddWorkspaceDirectory {
                 .as_ref()
                 .and_then(std::sync::Weak::upgrade),
         ) {
-            state.lock().unwrap().validate_source_location(captured)?;
+            let app =
+                LoggedAppLock::lock_device_read(&state, "workspace.directory.validate_source");
+            app.validate_source_location(captured)?;
         }
         self.validate_topology()
     }

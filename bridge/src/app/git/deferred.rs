@@ -2,6 +2,7 @@ use crate::app::AppMutex;
 #[cfg(test)]
 use crate::app::OffLockGate;
 use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
+use crate::timing::LoggedAppLock;
 use crate::workspace::TopologyRevision;
 use serde_json::Value;
 use std::path::Path;
@@ -113,7 +114,8 @@ impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
         let state = self.state.as_ref().and_then(std::sync::Weak::upgrade);
         let validate = || {
             if let Some(state) = &state {
-                self.scope.validate(&state.lock().unwrap())?;
+                let app = LoggedAppLock::lock_device_read(state, "git.deferred.validate");
+                self.scope.validate(&app)?;
             }
             validate_topology(&self.topology)
         };
@@ -136,7 +138,8 @@ impl<S: GitCallScope> DeferredGitWork for ScopedGitCall<S> {
         };
         if let (Some(refresh), Some(path)) = (&self.environments, self.scope.mutation_path()) {
             if let Some(state) = state {
-                refresh.recapture(&state.lock().unwrap());
+                let app = LoggedAppLock::lock_device_read(&state, "git.deferred.recapture");
+                refresh.recapture(&app);
             }
             refresh.observe(&[path.to_path_buf()]);
         }
@@ -352,6 +355,210 @@ pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
         drop(held);
         worker.join().unwrap()
     })
+}
+
+/// Hold a disjoint Project from the phase's entry until it either completes
+/// or reports a queued lock acquisition.
+#[cfg(test)]
+pub(in crate::app) fn assert_worker_passes_unrelated_project<T: Send>(
+    state: &AppMutex,
+    worker_name: &str,
+    phase_entry: crate::app::OffLockGateHandle,
+    run: impl FnOnce() -> T + Send,
+) -> T {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let patience = Duration::from_secs(15);
+    let (signal, event) = mpsc::channel();
+    let (complete, completed) = mpsc::channel();
+    std::thread::scope(move |threads| {
+        let entry = phase_entry;
+        let worker = threads.spawn(move || {
+            crate::timing::install_test_lock_witness(signal.clone());
+            let result = run();
+            complete.send(()).unwrap();
+            signal.send(()).unwrap();
+            result
+        });
+        entry.wait_for_arrival();
+        let unrelated = state
+            .scopes()
+            .reserve(
+                "test.unrelated_project",
+                ScopeSet::builder()
+                    .exclusive(
+                        &OwnerChain::project("unrelated-project"),
+                        ScopeLevel::Project,
+                    )
+                    .build(),
+                Some(Instant::now() + patience),
+            )
+            .expect("unrelated Project must be available at phase entry");
+        entry.release();
+        event.recv_timeout(patience).unwrap();
+        let finished = completed.try_recv().is_ok();
+        drop(unrelated);
+        let result = worker.join().unwrap();
+        assert!(finished, "{worker_name} waited for an unrelated Project");
+        result
+    })
+}
+
+#[cfg(test)]
+struct StageFixture {
+    _temp: tempfile::TempDir,
+    repo: std::path::PathBuf,
+    state: std::sync::Arc<AppMutex>,
+    params: Value,
+}
+
+#[cfg(test)]
+impl StageFixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = crate::git_fixture::init_repo_named(temp.path(), "repo");
+        let mut app = AppState::new_unrooted(
+            temp.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/test-mcp.sock",
+        );
+        let project = app.add_project(repo.clone(), "main".into());
+        let state = app.shared();
+        std::fs::write(repo.join("added.txt"), "added\n").unwrap();
+        let params = serde_json::json!({"project_id": project, "paths": ["added.txt"]});
+        Self {
+            _temp: temp,
+            repo,
+            state,
+            params,
+        }
+    }
+
+    fn stage(&self) -> crate::app::DeferredJob {
+        let (accepted, deferred) = self
+            .state
+            .lock()
+            .unwrap()
+            .dispatch_deferring("git.stage", &self.params);
+        assert!(accepted.is_ok(), "{accepted:?}");
+        deferred.expect("git.stage must defer")
+    }
+
+    fn apply_stage(&self, done: crate::app::runtime::deferred::DeferredDone) {
+        self.state
+            .lock()
+            .unwrap()
+            .apply_deferred("git.stage", &self.params, done)
+            .unwrap();
+    }
+
+    fn published_remote(&self) -> Value {
+        self.state
+            .read_view()
+            .load()
+            .get("project.list", "")
+            .unwrap()["projects"][0]["sources"][0]["remote"]
+            .clone()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn git_validation_passes_unrelated_project_without_recapture() {
+    let f = StageFixture::new();
+    let validating = {
+        let mut app = f.state.lock().unwrap();
+        let scope = app.resolve_git_scope(&f.params).unwrap();
+        let topology = scope.capture_topology(&mut app, &f.params).unwrap();
+        ScopedGitCall {
+            scope,
+            work: |scope, _| scope.status_payload(),
+            serialized: true,
+            environments: None,
+            state: app.source_validation_handle(),
+            topology,
+        }
+    };
+    let (begin, phase) = OffLockGate::new();
+    assert_worker_passes_unrelated_project(&f.state, "Git source validation", phase, || {
+        begin.arrive();
+        validating.run(&f.params)
+    })
+    .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn git_recapture_passes_unrelated_project_after_validation() {
+    struct PauseGitWork {
+        path: std::path::PathBuf,
+        pause: OffLockGate,
+    }
+    impl GitCallScope for PauseGitWork {
+        fn mutation_path(&self) -> Option<&Path> {
+            Some(&self.path)
+        }
+
+        fn invalidate(&self, _: &mut AppState) {}
+    }
+
+    let f = StageFixture::new();
+    let (pause, phase) = OffLockGate::new();
+    let recapturing = {
+        let app = f.state.lock().unwrap();
+        ScopedGitCall {
+            scope: PauseGitWork {
+                path: f.repo.clone(),
+                pause,
+            },
+            work: |scope, _| {
+                scope.pause.arrive();
+                Ok(Value::Null)
+            },
+            serialized: true,
+            environments: Some(app.capture_repository_refresh()),
+            state: app.source_validation_handle(),
+            topology: Vec::new(),
+        }
+    };
+    assert_worker_passes_unrelated_project(&f.state, "Git observation recapture", phase, || {
+        recapturing.run(&f.params)
+    })
+    .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn older_git_recapture_cannot_replace_newer_project_origin() {
+    let f = StageFixture::new();
+    let repository = git2::Repository::open(&f.repo).unwrap();
+    repository
+        .remote("origin", "https://example.invalid/old.git")
+        .unwrap();
+    let older = f.stage();
+    let (pause, settlement) = OffLockGate::new();
+    let newer_origin = "https://example.invalid/new.git";
+
+    std::thread::scope(|threads| {
+        let apply_gate = settlement;
+        let fixture = &f;
+        let older = threads.spawn(move || {
+            let done = older.run();
+            pause.arrive();
+            fixture.apply_stage(done);
+        });
+        apply_gate.wait_for_arrival();
+        repository.remote_set_url("origin", newer_origin).unwrap();
+        f.apply_stage(f.stage().run());
+        assert_eq!(f.published_remote(), newer_origin);
+
+        apply_gate.release();
+        older.join().unwrap();
+        assert_eq!(f.published_remote(), newer_origin);
+    });
 }
 
 #[cfg(test)]

@@ -409,6 +409,27 @@ async fn control_agent(
     server.await.unwrap();
 }
 
+fn busy_write_name(index: usize) -> String {
+    format!("busy-write-{index}.txt")
+}
+
+fn busy_write_params(state: &AppMutex) -> Value {
+    let (project_id, source) = {
+        let app = state.lock().unwrap();
+        let project = app.project_at(0);
+        (project.id.clone(), project.sources[0].clone())
+    };
+    for index in 0..RPC_SAMPLES {
+        std::fs::write(source.path.join(busy_write_name(index)), b"before\n").unwrap();
+    }
+    json!({
+        "project_id": project_id,
+        "source_id": source.id,
+        "expected_revision": crate::scoped_file::revision_hex(b"before\n"),
+        "content_b64": crate::encoding::b64encode(b"after\n"),
+    })
+}
+
 fn busy_rpc(
     intake: Arc<FrameIntake>,
     start: Arc<tokio::sync::Barrier>,
@@ -434,12 +455,14 @@ fn busy_rpc(
         let mut submitted = std::collections::BTreeMap::<u64, Instant>::new();
         for i in 0..RPC_SAMPLES {
             let mut params = params.clone();
-            if method == "tasks.review.get" {
-                let tasks = params.as_object_mut().unwrap().remove("task_ids").unwrap();
-                params["task_id"] = tasks[i].clone();
-            }
-            if method == "git.show" {
-                params["max_bytes"] = json!(1024 + i);
+            match method {
+                "tasks.review.get" => {
+                    let tasks = params.as_object_mut().unwrap().remove("task_ids").unwrap();
+                    params["task_id"] = tasks[i].clone();
+                }
+                "git.show" => params["max_bytes"] = json!(1024 + i),
+                "fs.write" => params["path"] = json!(busy_write_name(i)),
+                _ => (),
             }
             assert!(submitted.insert(i as u64, Instant::now()).is_none());
             wire.accept(
@@ -638,7 +661,9 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
     );
     // Each joined adapter drives the real private StatusPump::observe.
     // No watch notification can coalesce an observation out of this cohort.
-    let start = Arc::new(tokio::sync::Barrier::new(AGENTS * 2 + 5 + 1));
+    let start = Arc::new(tokio::sync::Barrier::new(
+        AGENTS * 2 + RPC_METHODS.len() + 1,
+    ));
     let status_calls = status_observers(&busy, &start);
     let mut calls = Vec::new();
     for (i, ((owner, agent), task)) in busy.owners.iter().take(AGENTS).zip(&busy.tasks).enumerate()
@@ -794,6 +819,57 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
         "all fixture calls completed: {failures:?}"
     );
     assert_expected_samples(&measurements);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "populated release fixture for filesystem publication hold times"]
+async fn busy_fs_writes_keep_app_lock_holds_below_200ms() {
+    const MAX_HOLD_MS: f64 = 200.0;
+
+    let busy = Busy::new();
+    let params = busy_write_params(&busy.state);
+    let start = Arc::new(tokio::sync::Barrier::new(busy.sessions.len() + 2));
+    let status_calls = status_observers(&busy, &start);
+    let intake = FrameIntake::with_pool(
+        AppState::handler(Arc::clone(&busy.state)),
+        crate::transport::generate_transport_keypair(),
+        128,
+        8,
+    );
+    let writes = busy_rpc(
+        intake,
+        start.clone(),
+        "fs.write",
+        params,
+        busy.samples.clone(),
+    );
+    start.wait().await;
+    writes.await.unwrap();
+    for call in status_calls {
+        call.await.unwrap();
+    }
+
+    let measurements = wait_for_fixture_idle(&busy).await;
+    let write = &measurements["fs.write"];
+    let held = &write["frame.held"];
+    assert_eq!(held["count"], RPC_SAMPLES);
+    assert_eq!(
+        measurements["agent.poll_status"]["frame.held"]["count"],
+        AGENTS * STATUS_OBSERVATIONS_PER_AGENT
+    );
+    println!(
+        "BUSY_FS_WRITE {}",
+        json!({
+            "hold_limit_ms": MAX_HOLD_MS,
+            "held": held,
+            "scope_wait": write["frame.scope_wait"],
+            "client_total": write["client.total"],
+        })
+    );
+    assert!(
+        held["max_ms"].as_f64().unwrap() < MAX_HOLD_MS,
+        "fs.write app-lock hold exceeded {MAX_HOLD_MS} ms: {held}"
+    );
 }
 
 // The adapter is owned by #694 and invokes exactly the production observer.

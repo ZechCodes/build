@@ -904,11 +904,11 @@ A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
 projects. Cut admission checks those owners' move revisions and common Git
-directories. A serialized source edit uses shared Device to validate and
-recapture observations around its Git work. Workspace creation and reclaim
-claims carry the workspace identity and physical roots. Reclaim also keeps
-the observed common Git registrations and a generation for the reservation
-it will settle.
+directories. A serialized source edit uses shared Device to validate before
+its Git work. Project remote edits also recapture observations under shared
+Device after Git. Workspace creation and reclaim claims carry the workspace
+identity and physical roots. Reclaim also keeps the observed common Git
+registrations and a generation for the reservation it will settle.
 
 The bridge still uses exclusive Device in these sections.
 

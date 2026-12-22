@@ -2120,16 +2120,17 @@ function mountRailOnContext(host, context, swap) {
         alongside = createAgentRailContext({ ...context.alongside, entityId });
       }
     }
-    swap?.learned({ entityId: projectOwner, name: projectName });
+    swap?.learned({ ...(projectOwner ? { entityId: projectOwner } : {}), name: projectName });
   };
 
   const paintProjectFacts = (row) => {
     const name = row.name || projectName;
     const owner = projectAgent && !projectOwner ? row.entity_id || row.run_id : null;
     if (name === projectName && !owner) return;
+    const needsAlongside = owner || (projectAgent && !projectName);
     learnProjectFacts({ entityId: owner, name });
     paint();
-    if (owner) void refreshAlongside();
+    if (needsAlongside) void refreshAlongside();
   };
 
   // A project list can arrive or rename a project while its chat is open.

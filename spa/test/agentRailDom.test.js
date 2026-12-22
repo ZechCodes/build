@@ -3290,7 +3290,8 @@ describe("the strip's watched agents (#105)", () => {
 
   describe("the project's agent above the line", () => {
     const projectBubble = () => railHost().querySelector('[data-bubble="project"]');
-    const mountWorkspace = async (projectWatched, moreProjectAgents = []) => {
+    const mountWorkspace = async (projectWatched, moreProjectAgents = [], ready = () =>
+      vi.waitFor(() => expect(bubbleOf("ag-one")?.classList.contains("active")).toBe(true))) => {
       payload = { kind: "workspace", workspace_id: "ws-one", entity_id: "run-one", project_id: "p1",
         agents: [agent({ id: "ag-one", name: "Workspace agent", watched: true })] };
       await writeRailBoard({
@@ -3301,7 +3302,7 @@ describe("the strip's watched agents (#105)", () => {
       });
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
         projectAgent: { projectId: "p1", entityId: "run-project" } }));
-      await vi.waitFor(() => expect(bubbleOf("ag-one")?.classList.contains("active")).toBe(true));
+      await ready();
     };
 
     it("carries a watched project agent's bubble and the line under it", async () => {
@@ -3309,6 +3310,28 @@ describe("the strip's watched agents (#105)", () => {
       await vi.waitFor(() => expect(projectBubble()).toBeTruthy());
       expect(projectBubble().classList.contains("rail-bubble-unwatched")).toBe(false);
       expect(railHost().querySelector('.rail-sep')).toBeTruthy();
+    });
+
+    it("reads the known project's roster when its name arrives before the workspace roster", async () => {
+      const cache = await import("../src/core/localCache.js");
+      const read = cache.readCached;
+      const workspaceRead = Promise.withResolvers();
+      const releaseWorkspace = Promise.withResolvers();
+      const reads = vi.spyOn(cache, "readCached").mockImplementation(async (address) => {
+        if (address.kind === "row" && address.entityId === "run-one") {
+          workspaceRead.resolve();
+          await releaseWorkspace.promise;
+        }
+        return read(address);
+      });
+      try {
+        await mountWorkspace(false, [], () => workspaceRead.promise);
+        await waitForRailPaint(() => expect(projectBubble()).toBeNull());
+        expect(bubbleOf("ag-one")).toBeNull();
+      } finally {
+        releaseWorkspace.resolve();
+        reads.mockRestore();
+      }
     });
 
     it("leaves an unwatched project agent off the strip until it is opened, and takes it away on leaving", async () => {

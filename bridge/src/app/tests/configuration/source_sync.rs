@@ -795,9 +795,9 @@ fn sync_source_captured_path_survives_queue_and_lock_wait() {
         });
         AppState::sync_sources(&state, SyncPass::Requested, 1_000)
     });
-    // Move the source only once the service waits on the Git lock: a move
-    // between its last validation and an unwaited acquisition is the
-    // production writer's job to prevent (it takes the lock too).
+    // Change the path while the service waits on the Git lock so the test
+    // exercises revalidation after acquisition. Production source moves
+    // advance the move revision, which the service checks after taking the lock.
     service_waits
         .recv_timeout(ANSWERED_WITHIN)
         .expect("the service waits on the held Git lock");

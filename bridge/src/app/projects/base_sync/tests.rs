@@ -110,6 +110,44 @@ impl Fixture {
 }
 
 #[test]
+fn global_fences_cut_waits_only_for_its_source_owner() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+
+    let mut f = fixture();
+    let first = f.subject(SyncOrigin::Cut);
+    let other = init_repo_named(f._dir.path(), "other");
+    let other_project = f.state.add_project(other, "main".into());
+    let other_subjects = f.state.cut_sync_subjects(&other_project);
+    assert_eq!(other_subjects.len(), 1);
+    let state = Arc::new(AppMutex::new(f.state));
+    let edit = state
+        .scopes()
+        .reserve(
+            "test.source_edit",
+            ScopeSet::builder()
+                .exclusive(&OwnerChain::project(&f.project_id), ScopeLevel::Project)
+                .build(),
+            None,
+        )
+        .unwrap();
+    let weak = Arc::downgrade(&state);
+    let (sent, same) = mpsc::channel();
+    let cut = std::thread::spawn(move || sent.send(sync_before_cut(&[first], Some(&weak))));
+    let weak = Arc::downgrade(&state);
+    let (sent, other) = mpsc::channel();
+    let other_cut =
+        std::thread::spawn(move || sent.send(sync_before_cut(&other_subjects, Some(&weak))));
+    let unrelated = other.recv_timeout(Duration::from_secs(5));
+    state.scopes().wait_for_queue_len(1);
+    drop(edit);
+    assert!(unrelated.unwrap().is_ok());
+    assert!(same.recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
+    cut.join().unwrap().unwrap();
+    other_cut.join().unwrap().unwrap();
+}
+
+#[test]
 fn periodic_source_sync_logs_settlement_phases_on_the_hold_line() {
     let (fixture, checkouts) = periodic_fixture();
     for (checkout, upstream) in &checkouts {

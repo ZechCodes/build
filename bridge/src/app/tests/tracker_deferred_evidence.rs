@@ -4,7 +4,6 @@ use super::project_agent::{added_project, project_agent, rooted, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
 use crate::app::tracker::DeferredDeliveryBoundary;
-use crate::app::AppMutex;
 use crate::store::DeliveryIntent;
 use crate::tracker::{Actor, TaskEventKind, TimelineEntry};
 
@@ -624,66 +623,62 @@ async fn deferred_delivery_startup_runs_without_rpc_or_connected_client() {
         .with_task_store(root.join("store"))
         .unwrap()
         .shared();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let delivered = {
-                let state = app.lock().unwrap();
-                state
-                    .tracker_store()
-                    .unwrap()
-                    .load_delivery_intent(&intent.id)
-                    .unwrap()
-                    .unwrap()
-                    .state
-                    == "delivered"
-            };
-            if delivered {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("startup must discover queued work without any client request or subscription");
-    await_startup_provider_handoff(&app, &intent.operation_id).await;
-    let app = app.lock().unwrap();
-    let receipt = app
-        .tracker_store()
-        .unwrap()
-        .operation(&intent.operation_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
+    let store = app.store().unwrap();
+    let receipt = await_startup_provider_handoff(&store, &intent).await;
+    assert!(receipt.execution_error.is_none(), "{receipt:?}");
     assert_ne!(receipt.agent_id, fixture.pin);
-    let task = app
-        .tracker_store()
-        .unwrap()
-        .load_tracker_task(&fixture.task)
-        .unwrap()
-        .unwrap();
+    let task = store.load_tracker_task(&fixture.task).unwrap().unwrap();
     assert_eq!(task.status, "in_progress");
-    assert_eq!(app.entity_agents(&fixture.owner).unwrap().len(), 2);
+    assert_eq!(
+        app.lock()
+            .unwrap()
+            .entity_agents(&fixture.owner)
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
-async fn await_startup_provider_handoff(app: &Arc<AppMutex>, operation: &str) {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+async fn await_startup_provider_handoff(
+    store: &crate::store::Store,
+    intent: &DeliveryIntent,
+) -> crate::operation::OperationReceipt {
+    use crate::operation::OperationStatus;
+    use std::time::Duration;
+
+    // Poll a read-only snapshot. Taking the app guard here competes with the
+    // startup service's try-admissions and can defer its next pass by a second.
+    let pool = store.read_pool();
+    let mut last = None;
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let handed_off = app
-                .lock()
-                .unwrap()
-                .tracker_store()
-                .unwrap()
-                .operation(operation)
-                .unwrap()
-                .is_some_and(|receipt| {
-                    receipt.status == crate::operation::OperationStatus::Delivered
-                });
-            if handed_off {
-                break;
+            let (current, receipt) = pool
+                .acquire()
+                .await
+                .read(|view| {
+                    (
+                        view.current_delivery_intent(&intent.task_id)
+                            .unwrap()
+                            .expect("the saved delivery intent remains current"),
+                        view.operation(&intent.operation_id).unwrap(),
+                    )
+                })
+                .unwrap();
+            assert_eq!(current.id, intent.id);
+            assert_ne!(current.state, "failed", "{current:?}");
+            last = Some((
+                current.state.clone(),
+                receipt.as_ref().map(|receipt| receipt.status),
+            ));
+            if let Some(receipt) = receipt {
+                assert_ne!(receipt.status, OperationStatus::Uncertain, "{receipt:?}");
+                if current.state == "delivered" && receipt.status == OperationStatus::Delivered {
+                    return receipt;
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("client-free startup must hand the accepted brief to the QA provider session");
+    .unwrap_or_else(|_| panic!("client-free startup did not complete delivery: {last:?}"))
 }

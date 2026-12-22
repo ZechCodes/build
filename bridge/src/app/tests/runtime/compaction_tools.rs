@@ -522,13 +522,11 @@ struct ProjectWithWorker {
 
 impl ProjectWithWorker {
     fn with_captured_policy(self, version: Option<&str>) -> Self {
-        capture_policy(
-            &mut self.state.lock().unwrap(),
-            self._dir.path(),
-            &self.owner,
-            &self.worker,
-            version,
-        );
+        {
+            let mut app = self.state.lock().unwrap();
+            let root = app.entity_agent_root(&self.owner).unwrap();
+            capture_policy(&mut app, &root, &self.owner, &self.worker, version);
+        }
         self
     }
 
@@ -576,8 +574,7 @@ impl ProjectWithWorker {
     fn with_session(self, status: AgentStatus) -> ProjectWithWorker {
         {
             let mut app = self.state.lock().unwrap();
-            // A root that exists: a tab whose worktree is gone is reaped.
-            let root = self._dir.path().to_path_buf();
+            let root = app.entity_agent_root(&self.owner).unwrap();
             insert_agent_tab(
                 &mut app,
                 &root,
@@ -740,4 +737,18 @@ async fn compact_self_works_when_the_harness_owns_automatic_compaction() {
     );
     agent.becomes(AgentStatus::Waiting).await;
     assert_eq!(agent.heard(1).await, vec!["/compact".to_string()]);
+}
+
+#[test]
+fn harness_default_compaction_delivers_warm_input_above_the_inherited_limit() {
+    let agent = CompactingAgent::new().with_context(900_000);
+    agent.edit(|agent| {
+        agent.set_compaction_override(Some(crate::compaction::CompactionThreshold::HarnessDefault));
+    });
+    let agent = agent.with_captured_policy(None);
+
+    agent.say(false);
+
+    assert_eq!(agent.log.turns(), ["warm"]);
+    assert_eq!(agent.still_queued(), 0);
 }

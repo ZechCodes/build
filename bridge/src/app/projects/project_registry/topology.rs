@@ -1,4 +1,5 @@
 //! Only committed source and project-home edits retire a captured revision.
+use super::super::source_holds::{assert_source_project_scope, SourceMoveClaim, SourceMoveOwner};
 use super::{Project, ProjectConfiguration, ProjectRegistry, ProjectSource};
 use crate::workspace::{TopologyRegistration, TopologyRevision};
 use std::collections::HashMap;
@@ -12,7 +13,11 @@ pub(super) struct SourceTopology {
     staged: bool,
 }
 
-type SourceRevisions = HashMap<String, Registered<ProjectSource>>;
+#[derive(Default)]
+struct SourceRevisions {
+    sources: HashMap<String, Registered<ProjectSource>>,
+    moves: SourceMoveOwner,
+}
 
 struct Registered<T> {
     value: T,
@@ -81,7 +86,7 @@ fn refresh_sources(
     owner: &str,
     sources: &[ProjectSource],
 ) {
-    let revisions = owners.entry(owner.to_owned()).or_default();
+    let revisions = &mut owners.entry(owner.to_owned()).or_default().sources;
     revisions.retain(|id, _| sources.iter().any(|source| source.id == *id));
     for source in sources {
         if revisions
@@ -114,6 +119,7 @@ impl ProjectRegistry {
         self.source_topology
             .projects
             .get(project)?
+            .sources
             .get(source)
             .map(Registered::revision)
     }
@@ -126,8 +132,53 @@ impl ProjectRegistry {
         self.source_topology
             .environments
             .get(environment)?
+            .sources
             .get(source)
             .map(Registered::revision)
+    }
+
+    pub(in crate::app) fn project_source_move_owner(&self, id: &str) -> Option<&SourceMoveOwner> {
+        self.source_topology
+            .projects
+            .get(id)
+            .map(|owner| &owner.moves)
+    }
+
+    pub(in crate::app) fn environment_source_move_owner(
+        &self,
+        id: &str,
+    ) -> Option<&SourceMoveOwner> {
+        self.source_topology
+            .environments
+            .get(id)
+            .map(|owner| &owner.moves)
+    }
+
+    pub(in crate::app) fn claim_project_source_move(&self, id: &str) -> SourceMoveClaim {
+        assert_source_project_scope(id);
+        self.project_source_move_owner(id)
+            .expect("registered project")
+            .claim()
+    }
+
+    pub(in crate::app) fn claim_environment_source_move(&self, id: &str) -> SourceMoveClaim {
+        self.environment_source_move_owner(id)
+            .expect("registered environment")
+            .claim()
+    }
+
+    pub(in crate::app) fn project_source_move_revision(
+        &self,
+        id: &str,
+    ) -> Option<TopologyRevision> {
+        self.project_source_move_owner(id)?.idle_revision()
+    }
+
+    pub(in crate::app) fn environment_source_move_revision(
+        &self,
+        id: &str,
+    ) -> Option<TopologyRevision> {
+        self.environment_source_move_owner(id)?.idle_revision()
     }
 
     pub(in crate::app) fn project_topology_revision(

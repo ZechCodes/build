@@ -438,7 +438,7 @@ const accountPath = ({ page, section }) => {
   return section ? `settings/${encode(section)}` : "settings";
 };
 
-const deviceSurface = (id, page, project) => (id ? devicePage(id, page, project) : inbox());
+const deviceSurface = (id, page, part) => (id ? devicePage(id, page, part) : inbox());
 
 // eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 18, cap 10 — reduce it, then drop this line
 function surfaceFromSegments(parts) {
@@ -627,7 +627,7 @@ const HASH_WRITERS = Object.freeze({
     const base = `${projectPrefix(route)}/plan/${encode(route.id)}`;
     return route.stage ? `${base}/stage/${encode(route.stage)}` : base;
   },
-  device: (route) => (route.id ? `#/device/${encode(route.id)}/settings` : null),
+  device: ({ id, section }) => (id ? `#/device/${encode(id)}/settings${section ? `/${encode(section)}` : ""}` : null),
   deviceDashboard: (route) => dashboardHash(route, hashQuery),
   capture: (route) => (route.id ? `#/capture/${encode(route.id)}` : null),
   account: (route) => `#/account/${accountPath(route)}`,

@@ -12,6 +12,8 @@ impl AppState {
             let Some(state) = weak.upgrade() else {
                 return Registration::Unavailable;
             };
+            // Registration captures the device's store and receiver root.
+            // The maintenance loop retries on contention, so never queue here.
             let Ok(app) = state.try_lock() else {
                 return Registration::Busy;
             };

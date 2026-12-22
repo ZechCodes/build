@@ -445,14 +445,7 @@ async fn a_spawn_that_panics_gives_its_claim_back() {
     );
 }
 
-/// And it gives it back from inside the acquisition that publishes.
-///
-/// `publish_agent_tab` holds the app mutex and the claim at once. The claim
-/// is declared outside the block the guard lives in and locals drop in
-/// reverse, so an unwind drops the guard first and `Drop` finds the mutex
-/// free. Get that order wrong and the daemon does not leak, it deadlocks on
-/// itself — which is why this is asserted against a deadline rather than by
-/// joining.
+/// A spawn claim can unwind while the publishing guard is still held.
 #[test]
 fn a_claim_dropped_by_a_panic_under_the_app_mutex_does_not_deadlock() {
     let dir = tempfile::tempdir().unwrap();
@@ -462,8 +455,8 @@ fn a_claim_dropped_by_a_panic_under_the_app_mutex_does_not_deadlock() {
     let published = derived_agent_key(dir.path(), "run-published");
     std::thread::spawn(move || {
         let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _claim = SpawnClaim::take(&mut publishing.lock().unwrap(), &published);
-            let _guard = publishing.lock().unwrap();
+            let mut guard = publishing.lock().unwrap();
+            let _claim = SpawnClaim::take(&mut guard, &published);
             panic!("the frame publishing the tab died holding the app mutex");
         }));
         let _ = unwound.send(died.is_err());
@@ -702,6 +695,7 @@ pub(in crate::app::tests) fn gated_tab(
         session: Arc::new(harness),
         session_instance,
         live: true,
+        end: Default::default(),
         call_sequences: HashMap::new(),
         last_delivered_at: None,
     }

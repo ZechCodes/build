@@ -354,26 +354,21 @@ it("stands the route's rail up again while another machine stays live", async ()
   expect(sessionsOf("dev-2").at(-1)).toBe(other);
 });
 
-it("stands the route's rail up again when Settings closes over a machine retired under it", async () => {
+it("stands the route's rail up again on the way back from settings to a machine retired meanwhile", async () => {
   wire.listed = [online, otherOnline];
   const standing = await standWithFirstReadHeld();
   const openSettings = () => navigate("#/device/dev-2/settings");
   const closeSettings = () => navigate(ROUTE_HASH);
 
-  // Settings opened and closed over the page is not a navigation: the rail
-  // under it is the one that was there.
   await openSettings();
-  await closeSettings();
-  expect(railStrip()).toBe(standing.retiredStrip);
-
-  await openSettings();
+  expect(standing.retiredStrip.isConnected).toBe(false);
   await retireAndRelease(standing);
   modules.connection.openDeviceSessions();
   await vi.waitFor(() => expect(modules.contexts.liveContexts()).toHaveLength(2));
   const landed = sessionsOf(DEVICE).at(-1);
   expect(landed).not.toBe(standing.retiredSession);
   await settle();
-  // The modal still owns the route, so the page under it waits for it to close.
+  // No rail stands beside settings, so nothing asks the machine for its catalog.
   expect(askedOf(landed, "settings.get")).toBe(0);
 
   await closeSettings();

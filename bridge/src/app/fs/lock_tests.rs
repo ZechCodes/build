@@ -1,10 +1,7 @@
-use super::*;
+use super::{race_tests::BlockedService, *};
 use crate::app::fs::service_test;
-use std::time::Instant;
 
-const SERVICE: Duration = Duration::from_millis(275);
-
-fn timed_mutation(method: &str) -> (f64, f64) {
+fn check_mutation_releases_app_state(method: &str) {
     let (dir, repo) = init_repo();
     let clock = FrameClock::reporting_to(Arc::new(|_| {}));
     let mut app = qa_state(&repo, dir.path());
@@ -20,13 +17,13 @@ fn timed_mutation(method: &str) -> (f64, f64) {
     }];
     let workspace = app
         .workspaces
-        .begin(&project_id, "hold timing", &sources)
+        .begin(&project_id, "filesystem service", &sources)
         .unwrap();
     let root = workspace.directories[0].path.clone();
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("notes.txt"), "before\n").unwrap();
     let scope = json!({"workspace_id": workspace.id, "source_id": "files"});
-    let sender = SessionSender::detached("timing");
+    let sender = SessionSender::detached("filesystem-service");
     let mut params = scope.clone();
     params["parent"] = json!("");
     params["name"] = json!("created");
@@ -77,28 +74,11 @@ fn timed_mutation(method: &str) -> (f64, f64) {
         crate::workspace::WorkspaceStatus::Finished
     );
     let state = app.shared();
-    let scopes = state.scopes().clone();
-    let handler = AppState::handler(state);
-    service_test::install(move || {
-        // A passive token could outlive a mutex guard. Prove a legacy writer
-        // can actually enter during the service, independently of wall time.
-        assert!(!crate::app::scopes::is_entered());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let probe = scopes
-            .reserve(
-                "test.fs.service",
-                crate::app::scopes::ScopeSet::legacy_exclusive(),
-                Some(deadline),
-            )
-            .expect("filesystem service retained a reservation");
-        drop(probe);
-        std::thread::sleep(SERVICE);
-    });
     let phases = clock.capture_phases();
-    let started = Instant::now();
-    let response = handler.call(sender, req(method, params));
-    let elapsed = started.elapsed().as_secs_f64() * 1000.;
-    service_test::clear();
+    let service = BlockedService::start(AppState::handler(state.clone()), sender, method, params);
+    // A legacy writer needs both the Device reservation and the app mutex.
+    assert!(state.try_lock().is_ok(), "{method}: service held AppState");
+    let response = service.finish();
     assert_eq!(response["ok"], true, "{method}: {response:?}");
     let samples = phases.snapshot();
     let refresh = &samples[method]["read_context.scope_owners.total"];
@@ -110,20 +90,13 @@ fn timed_mutation(method: &str) -> (f64, f64) {
         );
     }
     eprintln!(
-        "scope_owners {method}: count={count} sum_ms={:.6} max_ms={:.6}",
-        refresh["sum_ms"].as_f64().unwrap_or_default(),
-        refresh["max_ms"].as_f64().unwrap_or_default()
+        "{method} frame timing: {}",
+        clock.stats()["methods"][method]
     );
-    let stats = clock.stats();
-    (
-        stats["methods"][method]["held"]["max_ms"].as_f64().unwrap(),
-        elapsed,
-    )
 }
 
 #[test]
-fn fs_mutations_leave_app_lock_during_injected_service_time() {
-    let mut failures = Vec::new();
+fn fs_mutations_release_app_state_during_service() {
     for method in [
         "fs.mkdir",
         "fs.write",
@@ -134,23 +107,94 @@ fn fs_mutations_leave_app_lock_during_injected_service_time() {
         "fs.uploadFinish",
         "fs.uploadAbort",
     ] {
-        let (held, elapsed) = timed_mutation(method);
-        eprintln!(
-            "task725 {method}: held_ms={held:.3} service_ms={} elapsed_ms={elapsed:.3}",
-            SERVICE.as_millis()
-        );
-        assert!(
-            elapsed >= SERVICE.as_secs_f64() * 1000.,
-            "injection did not run for {method}"
-        );
-        if held >= 200. {
-            failures.push((method, held));
-        }
+        check_mutation_releases_app_state(method);
     }
-    assert!(
-        failures.is_empty(),
-        "filesystem service held the app lock: {failures:?}"
+}
+
+#[test]
+fn fs_write_releases_app_state_before_persisting_user_activity() {
+    let (dir, repo) = init_repo();
+    std::fs::write(repo.join("notes.md"), "git source\n").unwrap();
+    let mut app = qa_state(&repo, dir.path());
+    let project_id = app.project_at(0).id.clone();
+    let clock = FrameClock::reporting_to(Arc::new(|_| {}));
+    app.frame_clock = clock.clone();
+    let store = app.store.as_ref().unwrap().clone();
+    let (sync, gate) = crate::app::OffLockGate::new();
+    {
+        let writer = store.writer_for_test();
+        let pause = std::cell::Cell::new(Some(sync));
+        writer
+            .create_scalar_function(
+                "pause_user_session_write",
+                0,
+                rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                move |_| {
+                    if let Some(gate) = pause.take() {
+                        gate.arrive();
+                    }
+                    Ok(0)
+                },
+            )
+            .unwrap();
+        writer
+            .execute_batch(
+                "CREATE TEMP TRIGGER pause_user_session BEFORE INSERT ON meta
+                 WHEN NEW.key = 'user_session' BEGIN SELECT pause_user_session_write(); END;",
+            )
+            .unwrap();
+    }
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let mut params = project_file_params(&project_id, "source-1", "notes.md");
+    params["expected_revision"] = json!(sha256_hex(b"git source\n"));
+    let worker = std::thread::spawn(move || {
+        handler.call(SessionSender::detached("writer"), req("fs.write", params))
+    });
+    gate.wait_for_arrival();
+    let observed = state.try_lock().ok().map(|app| app.user_session());
+    gate.release();
+    let reply = worker.join().unwrap();
+    eprintln!(
+        "activity SQL paused: app_available={} {}",
+        observed.is_some(),
+        clock.stats()["methods"]["fs.write"]
     );
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(observed.is_some(), "user activity SQL held the app lock");
+    assert_eq!(store.load_user_session().unwrap(), observed);
+}
+
+#[test]
+fn fs_write_succeeds_when_user_activity_persistence_fails() {
+    let (dir, repo) = init_repo();
+    let path = repo.join("notes.md");
+    std::fs::write(&path, "before\n").unwrap();
+    let app = qa_state(&repo, dir.path());
+    let store = app.store.as_ref().unwrap().clone();
+    let prior = store.load_user_session().unwrap();
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_user_session BEFORE INSERT ON meta
+             WHEN NEW.key = 'user_session'
+             BEGIN SELECT RAISE(ABORT, 'test user session failure'); END;",
+        )
+        .unwrap();
+    let mut params = project_file_params(&app.project_at(0).id, "source-1", "notes.md");
+    params["expected_revision"] = json!(sha256_hex(b"before\n"));
+    let state = app.shared();
+    let reply = call(&AppState::handler(state.clone()), "fs.write", params);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["revision"], sha256_hex(b"after\n"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
+    assert!(state
+        .lock()
+        .unwrap()
+        .user_session()
+        .last_activity_ms
+        .is_some());
+    assert_eq!(store.load_user_session().unwrap(), prior);
 }
 
 #[test]

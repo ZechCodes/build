@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "780c923a3a5058df0d5322a2f8c0d100ecb3c23ab93b4eeec2965584f4b78973";
+  "e51199db53f56ba5219eada55a4a096ebbf7152f88c7cc2084460ce50b4e2a8c";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -35,8 +35,8 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     sourceCommit: "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
     sha256: "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602",
   });
-  assert.equal(provenance.sourceTask, 241);
-  assert.equal(provenance.sourceCommit, "da2abc9a9b077f353dd69d779628bf5a27963a98");
+  assert.equal(provenance.sourceTask, 284);
+  assert.equal(provenance.sourceCommit, "102e35d849873c46305b770357883a6d37fa935f");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -181,8 +181,9 @@ test("reviewed upload exceptions and stream requirements remain exact", () => {
   assert.equal(route("thread.attach").requestMaxBytes, 7056044);
   assert.equal(route("fs.uploadChunk").requestMaxBytes, 5657944);
   assert.equal(route("fs.write").requestMaxBytes, 1463640);
+  const smallReplies = ["tasks.attach", "thread.attach", "fs.uploadChunk"];
   for (const operation of m.operations)
-    assert.equal(operation.responseMaxBytes, 8388608);
+    assert.equal(operation.responseMaxBytes, smallReplies.includes(operation.method) ? 65536 : 8388608);
   for (const method of [
     "changes.subscribe",
     "changes.unsubscribe",

@@ -4,6 +4,7 @@ use crate::app::AppGuard;
 use crate::app::AppMutex;
 use crate::changes::SecretPublication;
 use crate::secrets::MAX_RETAINED_BLOBS;
+use crate::timing::LoggedAppLock;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -16,9 +17,13 @@ impl AppState {
     }
 
     pub(in crate::app) fn attach_secret_publication_source(state: &Arc<AppMutex>) {
-        let app = state.lock().unwrap();
-        let bus = Arc::clone(&app.changes);
-        let writer = app.store.as_ref().map(|store| store.writer());
+        let (bus, writer) = {
+            let app = LoggedAppLock::lock_device_read(state, "secret.publication.attach");
+            (
+                Arc::clone(&app.changes),
+                app.store.as_ref().map(|store| store.writer()),
+            )
+        };
         if let Some(writer) = &writer {
             let weak = Arc::downgrade(&bus);
             writer.secret_read_retries.set_wake(Arc::new(move || {
@@ -27,7 +32,6 @@ impl AppState {
                 }
             }));
         }
-        drop(app);
         let weak = Arc::downgrade(state);
         let weak_bus = Arc::downgrade(&bus);
         bus.set_secret_publication_source(Arc::new(move || {
@@ -170,6 +174,8 @@ fn secret_publication_lock<'a>(
     state: &'a AppMutex,
     bus: &std::sync::Weak<crate::changes::ChangeBus>,
 ) -> Option<AppGuard<'a>> {
+    // The flusher can drain changes for any project. Keep the immediate
+    // Device guard and re-wake on contention to avoid queueing the flusher.
     match state.try_lock() {
         Ok(app) => Some(app),
         Err(_) => {

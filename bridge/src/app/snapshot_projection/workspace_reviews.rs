@@ -4,6 +4,16 @@ use super::*;
 use crate::app::read_view::ReadViewSlot;
 use crate::store::Store;
 
+#[cfg(test)]
+type ReviewReadHook = Box<dyn FnOnce() -> Result<(), String>>;
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_REVIEW_READ: std::cell::RefCell<Option<ReviewReadHook>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
 pub(in crate::app) struct WorkspaceReviewObservation {
     version: u64,
     /// A task-link write can update this field without refreshing SQL status.
@@ -13,6 +23,10 @@ pub(in crate::app) struct WorkspaceReviewObservation {
 }
 
 impl WorkspaceReviewObservation {
+    pub(in crate::app) fn generation(&self) -> u64 {
+        self.version
+    }
+
     pub(in crate::app) fn add_fields(observed: &Value, row: &mut Value) {
         for field in ["active_review", "legacy_review"] {
             if let Some(value) = observed.get(field) {
@@ -27,6 +41,15 @@ impl WorkspaceReviewObservation {
             return None;
         }
         summary.get("parent_task_id")?.as_str()
+    }
+
+    pub(in crate::app) fn names_task(&self, task: &str) -> bool {
+        self.value["active_review"]["task_id"] == task
+    }
+
+    pub(in crate::app) fn matches(&self, summary: &crate::reviews::records::ReviewSummary) -> bool {
+        let active = &self.value["active_review"];
+        active["task_id"] == summary.task_id && active["version"].as_u64() == Some(summary.version)
     }
 
     fn set_parent(&mut self, parent: Option<&str>) {
@@ -55,6 +78,10 @@ impl WorkspaceReviewObservation {
         store: Option<&Store>,
         workspace: &str,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        if let Some(before) = NEXT_REVIEW_READ.with(std::cell::RefCell::take) {
+            before()?;
+        }
         let version = read_view.next_version();
         let mut value = json!({});
         if let Some(summary) = store
@@ -82,28 +109,83 @@ impl WorkspaceReviewObservation {
 }
 
 impl AppState {
+    /// The lifecycle job retains this until it publishes both sides of the
+    /// committed change. Maintenance can keep publishing other observations.
+    pub(in crate::app) fn hold_review_publication(
+        &mut self,
+        project: &str,
+        workspace: &str,
+    ) -> Arc<()> {
+        let pending = &mut self.snapshot_observations.pending_review_publications;
+        pending.retain(|_, job| job.strong_count() != 0);
+        let key = (project.to_owned(), workspace.to_owned());
+        if let Some(job) = pending.get(&key).and_then(std::sync::Weak::upgrade) {
+            return job;
+        }
+        let job = Arc::new(());
+        pending.insert(key, Arc::downgrade(&job));
+        job
+    }
+
+    pub(in crate::app) fn workspace_review_publication_pending(&self, workspace: &str) -> bool {
+        self.snapshot_observations
+            .pending_review_publications
+            .iter()
+            .any(|((_, id), job)| id == workspace && job.strong_count() != 0)
+    }
+
+    pub(super) fn project_review_publication_pending(&self, project: &str) -> bool {
+        self.snapshot_observations
+            .pending_review_publications
+            .iter()
+            .any(|((id, _), job)| id == project && job.strong_count() != 0)
+    }
+
+    pub(in crate::app) fn workspace_review_observation(
+        &self,
+        id: &str,
+    ) -> Option<&WorkspaceReviewObservation> {
+        self.snapshot_observations.workspace_reviews.get(id)
+    }
+
+    pub(in crate::app) fn held_workspace_review_summary(
+        &self,
+        summary: &crate::reviews::records::ReviewSummary,
+    ) -> Option<&Value> {
+        if !self.workspace_review_publication_pending(&summary.workspace_id) {
+            return None;
+        }
+        let accepted = self.workspace_review_observation(&summary.workspace_id)?;
+        accepted
+            .names_task(&summary.task_id)
+            .then(|| &accepted.value["active_review"])
+    }
+
     pub(in crate::app) fn install_workspace_review_observation(
         &mut self,
         id: &str,
         mut observed: WorkspaceReviewObservation,
-    ) {
+    ) -> bool {
         if self.workspaces.get(id).is_none() {
-            return;
+            return false;
         }
         let observations = &mut self.snapshot_observations.workspace_reviews;
         if let Some(current) = observations.get(id) {
             if current.version >= observed.version {
-                return;
+                return false;
             }
             observed.preserve_newer_parent(current);
         }
         observations.insert(id.to_owned(), observed);
+        true
     }
 
     #[cfg(test)]
     pub(in crate::app) fn refresh_workspace_review_observation(&mut self, id: &str) {
         match WorkspaceReviewObservation::load(&self.read_view, self.store.as_ref(), id) {
-            Ok(observed) => self.install_workspace_review_observation(id, observed),
+            Ok(observed) => {
+                self.install_workspace_review_observation(id, observed);
+            }
             Err(error) => eprintln!("workspace review observation {id}: {error}"),
         }
     }
@@ -205,7 +287,9 @@ impl AppState {
         refresh: RenderedWorkspaceReviewRefresh,
     ) {
         for (id, observed) in refresh.observations {
-            self.install_workspace_review_observation(&id, observed);
+            if !self.workspace_review_publication_pending(&id) {
+                self.install_workspace_review_observation(&id, observed);
+            }
         }
         for (owner, observed) in refresh.plan_docs {
             self.install_plan_doc_observation(owner, observed);
@@ -224,6 +308,15 @@ pub(in crate::app) struct WorkspaceReviewReader {
 }
 
 impl WorkspaceReviewReader {
+    #[cfg(test)]
+    pub(in crate::app) fn before_next_load_for_test(
+        before: impl FnOnce() -> Result<(), String> + 'static,
+    ) {
+        assert!(NEXT_REVIEW_READ
+            .with(|hook| hook.replace(Some(Box::new(before))))
+            .is_none());
+    }
+
     pub(in crate::app) fn load(&self, workspace: &str) -> Option<WorkspaceReviewObservation> {
         #[cfg(test)]
         if let Some(gate) = &self.before {

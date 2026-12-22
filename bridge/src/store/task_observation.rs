@@ -306,6 +306,39 @@ impl Store {
         Ok(Some((current, pending)))
     }
 
+    pub(crate) fn load_review_sync_task_publication(
+        &self,
+        project: &str,
+        task_id: &str,
+        ancestors: &[String],
+    ) -> Result<Option<TrackerTaskPublication>, StoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let read = ReadTransaction::new(&transaction);
+        let Some(task) = read
+            .load_tracker_task(task_id)?
+            .filter(|task| task.project_path == project)
+        else {
+            return Ok(None);
+        };
+        let current = read.tracker_task_observation(task)?;
+        let mut related = Vec::new();
+        for id in ancestors {
+            if let Some(ancestor) = read
+                .load_tracker_task(id)?
+                .filter(|task| task.project_path == project)
+            {
+                related.push(read.tracker_task_observation(ancestor)?);
+            }
+        }
+        transaction.commit()?;
+        Ok(Some(TrackerTaskPublication {
+            current,
+            related,
+            stall_cleared_ancestors: Vec::new(),
+        }))
+    }
+
     pub(crate) fn watched_tracker_task_observations(
         &self,
         project: &str,

@@ -105,5 +105,5 @@ export function openModal({
       element.hidden = false;
     }
   };
-  return { body: dialog, close, setVisible, admitFocus };
+  return { body: dialog, close, setVisible, admitFocus, isClosing: () => closing !== null };
 }

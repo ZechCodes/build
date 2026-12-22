@@ -28,6 +28,8 @@ pub mod sse;
 pub mod sse_stream;
 pub mod stream_slot;
 pub mod supervisor;
+#[cfg(test)]
+mod test_time;
 pub mod tls;
 
 /// IPv4 peers keep their address. IPv6 peers share the delegated /64 bucket.

@@ -1,8 +1,10 @@
 //! Durable task hand-offs. Each checkpoint preserves identities across restart.
 use super::dispatch::{assignment_notice, envelope_of, AssignTarget, Delivered};
 use super::{StoredAnswer, TaskWrite};
+use crate::app::device_lifecycle::RegistryJobLease;
 use crate::app::git::deferred::DeferredGit;
 use crate::app::transactions::AgentWrite;
+use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{AgentSender, AppState};
 use crate::store::{DeliveryClaim, DeliveryIntent};
 use crate::tracker::{Actor, Task};
@@ -45,8 +47,25 @@ macro_rules! stop_after {
 
 pub(in crate::app) struct TaskDeliveryWork {
     pub intent: DeliveryIntent,
-    pub git: Option<DeferredGit>,
+    pub git: Option<DeliveryGit>,
     pub reservation: super::TaskDeliveryReservation,
+}
+
+/// Holds both claims through Git and any wait for settlement.
+pub(in crate::app) struct DeliveryGit {
+    git: DeferredGit,
+    _filesystem: Option<FilesystemLease>,
+    _registry: Option<RegistryJobLease>,
+}
+
+impl DeliveryGit {
+    pub(in crate::app) fn run(&self) -> Result<Value, String> {
+        self.git.run()
+    }
+
+    pub(super) fn release_claims(self) -> DeferredGit {
+        self.git
+    }
 }
 
 impl AppState {
@@ -68,7 +87,7 @@ impl AppState {
         let Some(work) = self.prepare_task_delivery()? else {
             return Ok(page.pending || noticed);
         };
-        let result = work.git.as_ref().map(DeferredGit::run);
+        let result = work.git.as_ref().map(DeliveryGit::run);
         self.finish_prepared_task_delivery(work, result)?;
         Ok(true)
     }
@@ -112,10 +131,13 @@ impl AppState {
             Ok(git) => {
                 // Claim before the service releases the app mutex. Provisioning
                 // persists a workspace snapshot just like an ordinary RPC job.
-                self.claim_delivery_filesystem(&intent.id, git.as_ref());
-                if git.as_ref().is_some_and(|git| git.registry_change) {
-                    self.active_device_registry_jobs += 1;
-                }
+                let git = git.map(|git| DeliveryGit {
+                    _filesystem: self.claim_git_filesystem(&git),
+                    _registry: git
+                        .registry_change
+                        .then(|| self.claim_device_registry_job()),
+                    git,
+                });
                 Ok(Some(TaskDeliveryWork {
                     intent,
                     git,
@@ -192,8 +214,8 @@ impl AppState {
             .map(Some)
     }
 
-    /// Background work owns its own filesystem claim. Immediate delivery is
-    /// already counted and released by the ordinary RPC deferred-job path.
+    /// The inline fixture releases the claims under the app mutex, like the
+    /// service settlement.
     #[cfg(test)]
     pub(in crate::app) fn finish_prepared_task_delivery(
         &mut self,
@@ -201,23 +223,12 @@ impl AppState {
         result: Option<Result<Value, String>>,
     ) -> Result<(), String> {
         // Settlement still holds the app mutex, including every error path.
-        self.release_delivery_resources(&work.intent, work.git.as_ref());
+        let git = work.git.map(DeliveryGit::release_claims);
         self.device_lifecycle_holds += 1;
-        let finished = self.finish_task_delivery(work.intent, work.git.as_ref(), result);
+        let finished = self.finish_task_delivery(work.intent, git.as_ref(), result);
         self.device_lifecycle_holds -= 1;
         self.settle_device_lifecycle();
         finished
-    }
-
-    pub(super) fn release_delivery_resources(
-        &mut self,
-        intent: &DeliveryIntent,
-        git: Option<&DeferredGit>,
-    ) {
-        self.release_delivery_filesystem(&intent.id);
-        if git.is_some_and(|git| git.registry_change) {
-            self.active_device_registry_jobs -= 1;
-        }
     }
 
     pub(super) fn end_delivery_attempt(

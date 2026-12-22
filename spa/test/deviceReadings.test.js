@@ -18,6 +18,34 @@ describe("a machine reading in words", () => {
     expect(reading.drivesNote).toBe("Some storage couldn’t be matched to a drive");
   });
 
+  const drive = (label, used, available, status = "ok") => ({
+    id: label, label, status, used_bytes: used, available_bytes: available, sampled_at: used === null ? null : partial.now,
+  });
+  const disksOf = (drives, disks = {}) => said({ ...partial, disks: { partial: false, unavailable: null, ...disks, drives } }).disk;
+
+  it.each([["first", 0], ["last", 1]])("names the fuller of two drives that round alike when it is listed %s", (_name, place) => {
+    const drives = [drive("A", 796, 204)];
+    drives.splice(place, 0, drive("B", 804, 196));
+    expect(disksOf(drives)).toMatchObject({ label: "B", text: "80%", note: "" });
+  });
+
+  it("says why no drive has a number", () => {
+    expect(disksOf([drive("Archive", null, null, "slow")])).toEqual({ label: "Archive", text: null, note: "Drive is responding slowly" });
+    expect(disksOf([drive("Archive", null, null, "unavailable")]).note).toBe("Drive unavailable");
+    expect(disksOf([drive("Archive", null, null)], { unavailable: "read_failed" }).note).toBe("Not measured yet · Couldn’t be read");
+    expect(disksOf([drive("A", null, null, "slow"), drive("B", null, null, "slow")])).toEqual({ label: "", text: null, note: "Drive is responding slowly" });
+    expect(disksOf([], { unavailable: "unsupported" }).note).toBe("Not available on this device");
+  });
+
+  it("says what a fullest drive was not compared with", () => {
+    const full = drive("System", 82, 18);
+    expect(disksOf([full])).toMatchObject({ text: "82%", note: "" });
+    expect(disksOf([full], { partial: true }).note).toBe("Some storage couldn’t be matched to a drive");
+    expect(disksOf([full], { unavailable: "read_failed" }).note).toBe("Couldn’t be read");
+    expect(disksOf([full, drive("Archive", null, null, "slow")]).note).toBe("1 other drive has no reading");
+    expect(disksOf([full, drive("A", null, null), drive("B", null, null)]).note).toBe("2 other drives have no reading");
+  });
+
   it("goes stale by age alone", () => {
     expect(said(partial, 3 * 3_600_000)).toMatchObject({ updated: "Last reading 3h ago", stale: true });
   });

@@ -407,10 +407,12 @@ says when to run all of them and when to run a focused subset.
 The [timing workflow](.github/workflows/timing.yml) runs the ignored Git child
 cost, daemon under PTY flood, contended maintenance guard drop, terminal
 timing tests, and the shared and private owner-commit scale cases at 16 and
-32 agents per run in debug. It runs busy app-lock holds, MCP reads, retained
-task history, long task open, SSE push latency beside a stalled stream, and
-bounded-task carrier and aggregate query latency in release. Default tests
-keep the virtual-clock pending-admission join bound and carrier content,
+32 agents per run in debug. It runs busy app-lock holds, MCP reads, native
+reads with the app mutex held, terminal roster replies, cached diffstat and
+board replies during refresh, retained task history, long task open, SSE push
+latency beside a stalled stream, and bounded-task carrier and aggregate query
+latency in release. Default tests keep the virtual-clock pending-admission
+join bound and carrier content,
 protocol, reporting, and byte checks across all twelve scenarios. The shared and
 private owner-commit cases at one and four agents per run also stay in the
 default suite. Each timing job builds before its serial timed runs, nightly

@@ -238,6 +238,23 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { void flush(); }, debounceMs);
   };
+  /** Give up an edit that is not saved yet, once a write already under way has
+   *  settled. Answers whether there was one. */
+  const cancel = async () => {
+    const waiting = pending !== undefined;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    pending = undefined;
+    pendingAt = undefined;
+    await writes;
+    if (pending !== undefined) return waiting;
+    const unfinished = unresolved !== undefined;
+    unresolved = undefined;
+    unresolvedAt = undefined;
+    dirty = false;
+    releasePending(address);
+    return waiting || unfinished;
+  };
   const flushOnPageExit = () => {
     if (!active()) return;
     const unfinished = pending === undefined ? unresolved : pending;
@@ -294,6 +311,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
     },
     schedule,
     flush,
+    cancel,
     settled: () => reads,
     dispose,
   };

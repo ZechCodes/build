@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The last machine reading and the dashboard's bridge support are cache
+// The last machine reading and a bridge's served methods are cache
 // records: a write announces, and only then does what the menu and dashboard
 // paint from move.
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +43,14 @@ describe("a device's last reading", () => {
     expect(fresh.deviceMetricsOf("dev-1")).toEqual({ reading: warming, receivedAt: 7 });
   });
 
+  it("gives overlapping reads the latest write, not the value held before it", async () => {
+    await metrics.writeDeviceMetrics("dev-1", warming, 1);
+    await vi.waitFor(() => expect(metrics.deviceMetricsOf("dev-1")?.receivedAt).toBe(1));
+    await metrics.writeDeviceMetrics("dev-1", partial, 2);
+    const reads = await Promise.all([metrics.readDeviceMetrics("dev-1"), metrics.readDeviceMetrics("dev-1")]);
+    expect(reads.map((record) => record.receivedAt)).toEqual([2, 2]);
+  });
+
   it("forgets a reading when the cache is wiped for another account", async () => {
     await metrics.writeDeviceMetrics("dev-1", partial, 5000);
     await vi.waitFor(() => expect(metrics.deviceMetricsOf("dev-1")).not.toBeNull());
@@ -51,7 +59,7 @@ describe("a device's last reading", () => {
   });
 });
 
-describe("which dashboard methods a bridge serves", () => {
+describe("which methods a bridge serves", () => {
   it("is unknown before any greeting, then yes or no by name", async () => {
     expect(support.deviceMethodSupport("dev-1", "device.metrics")).toBeUndefined();
     await support.rememberDeviceMethodSupport("dev-1", ["device.metrics", "tasks.counts"]);
@@ -66,7 +74,16 @@ describe("which dashboard methods a bridge serves", () => {
     await vi.waitFor(() => expect(support.deviceMethodSupport("dev-1", "device.metrics")).toBe(false));
   });
 
-  it("answers nothing for a method the record does not track", () => {
-    expect(() => support.deviceMethodSupport("dev-1", "tasks.list")).toThrow(/not a dashboard method/);
+  it("keeps every method named, so a newer app needs no new greeting to know one", async () => {
+    await support.rememberDeviceMethodSupport("dev-1", ["tasks.list", "device.metrics"]);
+    await vi.waitFor(() => expect(support.deviceMethodSupport("dev-1", "tasks.list")).toBe(true));
+  });
+
+  it("does not write again when a greeting names the same methods in another order", async () => {
+    await support.rememberDeviceMethodSupport("dev-1", ["a.one", "b.two"]);
+    const heard = vi.fn();
+    cache.subscribeCache({}, heard);
+    await support.rememberDeviceMethodSupport("dev-1", ["b.two", "a.one"]);
+    expect(heard).not.toHaveBeenCalled();
   });
 });

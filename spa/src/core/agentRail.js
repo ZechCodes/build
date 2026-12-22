@@ -85,6 +85,7 @@ import {
 } from "./optimistic.js";
 import { EXITING_ATTRIBUTE, patchList, rekeyEntry } from "./patchList.js";
 import { patchInnerHtml } from "./domPatch.js";
+import { createAwaitedAgent } from "./awaitedAgent.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
@@ -1090,13 +1091,15 @@ const alongsideKind = (context) => context.alongside?.kind || "project";
  *  nothing has read yet — a rail standing up for the first time. */
 const seedPayload = (side) => side?.payload || null;
 
-/** Whose conversation this mount opens on: the bubble that asked to come back
- *  here, or the one this rail was last left on — unless the reader does not
- *  watch that one, whose bubble went when they left it (#105). With a payload
- *  already in hand the choice settles the way a read settles it — the
- *  remembered conversation while it still exists, else this side's first. */
+/** Whose conversation this mount opens on: the one a link or a bubble named,
+ *  even before the agents in hand include it (#245), or the one this rail was
+ *  last left on — unless the reader does not watch that one, whose bubble went
+ *  when they left it (#105). With a payload already in hand the remembered
+ *  choice settles the way a read settles it — while it still exists, else this
+ *  side's first. */
 const openingAgentId = (context, railView, agents) => {
-  const remembered = context.openAgentId || rememberedAgentId(agents, railView.selectedAgentId());
+  if (context.openAgentId) return context.openAgentId;
+  const remembered = rememberedAgentId(agents, railView.selectedAgentId());
   return agents.length ? selectAgentId(agents, remembered) : remembered;
 };
 
@@ -1662,11 +1665,25 @@ function mountRailOnContext(host, context, swap) {
    *  switch says, which moves under the press before the row does. */
   const stripAgents = () => visibleAgents().map((agent) => (agent.id === selectedId && watchState
     ? { ...agent, watched: watchState.watching } : agent));
-  /** The conversation a read settles on: the one open while it still exists,
-   *  else the first watched. One reopened from memory before the agents were
-   *  known is dropped here if the reader does not watch it. */
+  /** An agent chosen by name that the roster does not list yet (#245). */
+  const awaitedAgent = createAwaitedAgent({
+    onMissing: () => void requestRoster(),
+    onExpired: () => {
+      settleSelection();
+      paint();
+    },
+  });
+  awaitedAgent.expect(context.openAgentId, entity.agents);
+  /** A choice the reader made is awaited like a link. Any other ends the wait,
+   *  and an agent still being made has no id a roster could name. */
+  const awaitChosen = (agentId, chosenByReader) =>
+    awaitedAgent.expect(chosenByReader && !isProvisionalKey(agentId) ? agentId : null, entity.agents);
+  /** The conversation a read settles on: the one open while it still exists or
+   *  is still awaited, else the first watched. One reopened from memory before
+   *  the agents were known is dropped here if the reader does not watch it. */
   const settleSelection = () => {
     const agents = visibleAgents();
+    if (awaitedAgent.holds({ roster: entity.agents, shown: agents })) return;
     const wanted = selectionFromMemory ? rememberedAgentId(agents, selectedId) : selectedId;
     if (agents.length) selectionFromMemory = false;
     const target = agents.some((agent) => agent.id === wanted) ? wanted : entity.pinnedAgentId || wanted;
@@ -1690,6 +1707,7 @@ function mountRailOnContext(host, context, swap) {
     if (selectedId !== agentId) {
       leaveUnreadMarker();
       conversationOpening += 1;
+      awaitChosen(agentId, recordRoute);
     }
     selectedId = agentId;
     syncWatchFromAgent();
@@ -1975,7 +1993,7 @@ function mountRailOnContext(host, context, swap) {
     deviceId: context.deviceId ?? null,
     projectId: entity.projectId || context.projectId,
     workspaceId: context.workspaceId,
-    projectName: knownProjectName(context) || projectName,
+    projectName: projectName || knownProjectName(context),
     workspaceName: workspaceNameFor(context.workspaceId),
     agentId: agent?.id,
   });
@@ -2120,45 +2138,35 @@ function mountRailOnContext(host, context, swap) {
         alongside = createAgentRailContext({ ...context.alongside, entityId });
       }
     }
-    swap?.learned({ entityId: projectOwner, name: projectName });
+    swap?.learned({ ...(projectOwner ? { entityId: projectOwner } : {}), name: projectName });
   };
 
-  /// The project's own row in the cached project list, or nothing when that
-  /// machine has no such project.
-  const listedProjectRow = (listed) =>
-    (listed || []).find((project) => project.project_id === projectId);
-
-  /// The project's row out of the cached project list — the one read that
-  /// names a project without minting anything on it.
-  const listedProject = async () => {
-    const address = cacheScope?.address({ entityId: "", kind: PROJECTS_RECORD_KIND });
-    return address ? listedProjectRow((await readCached(address))?.value) : null;
-  };
-
-  /// The project's own page asks that list for one thing only — the name its
-  /// bubbles cut their initial from. Its owner is the conversation this rail
-  /// is already standing on, and there is nothing beside it to refresh.
-  const readProjectPageName = async () => {
-    if (projectAgent || !projectId) return;
-    const row = await listedProject();
-    if (!standing() || !row?.name) return;
-    projectName = row.name;
+  const paintProjectFacts = (row) => {
+    const name = row.name || projectName;
+    const owner = projectAgent && !projectOwner ? row.entity_id || row.run_id : null;
+    if (name === projectName && !owner) return;
+    const needsAlongside = owner || (projectAgent && !projectName);
+    learnProjectFacts({ entityId: owner, name });
     paint();
+    if (needsAlongside) void refreshAlongside();
   };
 
-  /// What the project above this work item is called, and whether it has a
-  /// conversation yet. The project list is the only read that answers the
-  /// second without minting one (planning/v2/workspaces.md), and it answers the
-  /// first in the same breath — and the sync layer keeps it on disk, so this is
-  /// a read of the cache like every other read the rail makes. A bubble waiting
-  /// to be started is a true thing to show until the press that mints one.
-  const readProjectAgent = async () => {
-    if (!projectAgent || (projectOwner && projectName)) return;
-    const row = await listedProject();
-    if (!standing() || !row) return;
-    learnProjectFacts({ entityId: row.entity_id || row.run_id, name: row.name });
-    paint();
-    await refreshAlongside();
+  // A project list can arrive or rename a project while its chat is open.
+  // It also names the project conversation beside a workspace once it exists.
+  const followProjectList = () => {
+    const address = projectId && cacheScope?.address({ entityId: "", kind: PROJECTS_RECORD_KIND });
+    if (!address) return null;
+    let revision = 0;
+    const read = async () => {
+      const began = ++revision;
+      const listed = (await readCached(address))?.value;
+      if (!standing() || began !== revision) return;
+      const row = listed?.find((project) => project.project_id === projectId);
+      if (row) paintProjectFacts(row);
+    };
+    const stop = subscribeCache(address, () => void read());
+    void read();
+    return stop;
   };
 
   /// What this machine says a new project agent starts on, asked once and only
@@ -3388,7 +3396,7 @@ function mountRailOnContext(host, context, swap) {
     projectId: entity.projectId || context.projectId,
     // What this project is called, for the one row that names Build's own
     // agent for it: "Build agent" rather than four characters of an id (#40).
-    projectName: knownProjectName(context) || projectName || "",
+    projectName: projectName || knownProjectName(context),
   });
 
   /** What this project's agents are called, for the one row that names an
@@ -3686,6 +3694,7 @@ function mountRailOnContext(host, context, swap) {
       ${railViewerHostHtml()}
       ${railObservationHostHtml()}
       ${railStatusRowHtml()}
+      <p class="rail-start-error" id="rail-start-error" role="status" hidden></p>
       <div class="chat-recovery" id="rail-chat-recovery"></div>
       <div class="rail-composer" id="rail-composer">${composerHtml({
         inputId: COMPOSER_IDS.input,
@@ -3738,6 +3747,7 @@ function mountRailOnContext(host, context, swap) {
       composerControl.setBlocked(composerController?.choice().pending, "Applying model…");
       composerControl.setSecretAttachable(canAttachSecret(composerController));
     }
+    syncChatStartError();
     syncChatRecovery();
     syncContextGauge();
     if (!composerModelMenu) return;
@@ -3751,6 +3761,15 @@ function mountRailOnContext(host, context, swap) {
   /// every push repaints the rail from. It writes its own node, so the box
   /// being typed into beside it is never touched.
   const syncContextGauge = () => composerGauge?.set(agentInFocus(), catalog);
+
+  const syncChatStartError = () => {
+    const status = host.querySelector("#rail-start-error");
+    if (!status) return;
+    const error = resettingConversation ? "" : agentStartFailure(agentInFocus());
+    if (status.textContent !== error) status.textContent = error;
+    const hidden = !error;
+    if (status.hidden !== hidden) status.hidden = hidden;
+  };
 
   const syncChatRecovery = () => {
     const recoveryHost = host.querySelector("#rail-chat-recovery");
@@ -4491,6 +4510,11 @@ function mountRailOnContext(host, context, swap) {
       capabilities: () => bridgeCapabilities(context.deviceId), call: chatRepository.currentCall(), active: standing }).catch(() => null)
     : Promise.resolve();
 
+  /** Ask for the roster an awaited agent should be on. Its answer lands in the
+   *  cache, which is where the rail reads it. */
+  const requestRoster = () =>
+    Promise.all([refreshCompleteRoster(), refreshFeed(context.deviceId)]).catch(() => null);
+
   const createAgentWithMessage = (controller, submission, { retry = false } = {}) => {
     const provisionalAgentId = provisionalKey("agent");
     const provisionalMessageKey = provisionalKey("message");
@@ -5050,8 +5074,7 @@ function mountRailOnContext(host, context, swap) {
   firstPaintDone = true;
   paint();
   refresh();
-  readProjectAgent();
-  readProjectPageName();
+  const stopFollowingProjects = followProjectList();
   // The harnesses and their models, asked of the machine this rail is mounted
   // on and held there (core/modelCatalog.js). The new-agent view leads with
   // that bridge's default, which is this answer's to give, so a paint that
@@ -5114,6 +5137,7 @@ function mountRailOnContext(host, context, swap) {
   const stopListening = () => {
     if (!listening) return;
     listening = false;
+    awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
     overview.close();
@@ -5121,6 +5145,7 @@ function mountRailOnContext(host, context, swap) {
     activityRuns?.dispose();
     activityRuns = null;
     for (const record of detailRecords.values()) record.dispose();
+    stopFollowingProjects?.();
     pinnedRecord.dispose({ flushPending: false });
     overviewScopeRecord.dispose({ flushPending: false });
     document.removeEventListener("visibilitychange", visibilityChanged);

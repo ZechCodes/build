@@ -3,6 +3,17 @@ use crate::app::AppMutex;
 use std::sync::mpsc;
 
 pub(in crate::app::tests::mcp_task_reads) const READ_BUDGET: Duration = Duration::from_millis(100);
+// Report the held read's deadline before the socket worker times out.
+pub(super) const DEFAULT_READ_BUDGET: Duration =
+    WATCHDOG.saturating_sub(Duration::from_millis(500));
+
+pub(super) fn read_budget() -> Duration {
+    if std::env::var("BUILD_TEST_MCP_READ_TIMING").as_deref() == Ok("1") {
+        READ_BUDGET
+    } else {
+        DEFAULT_READ_BUDGET
+    }
+}
 
 /// Own the holder before waiting for readiness, so unwinding always releases it.
 struct HeldApp {
@@ -58,8 +69,25 @@ impl Request {
 struct Measured {
     request: Request,
     reading: tokio::task::JoinHandle<Value>,
-    early: Option<Result<Value, tokio::task::JoinError>>,
+    replied: bool,
     elapsed: Duration,
+}
+
+pub(super) struct Reading {
+    task: tokio::task::JoinHandle<Value>,
+    replied: mpsc::Receiver<()>,
+}
+
+fn start_read(fixture: &Fixture, frame: Value) -> Reading {
+    let (reply, replied) = mpsc::channel();
+    let state = fixture.state.clone();
+    let plane = fixture.plane.clone();
+    let task = tokio::spawn(async move {
+        let answer = socket_reply(state, plane, frame).await;
+        let _ = reply.send(());
+        answer
+    });
+    Reading { task, replied }
 }
 
 pub(super) async fn group(
@@ -67,7 +95,7 @@ pub(super) async fn group(
     requests: Vec<Request>,
     release_capacity: impl FnOnce(),
 ) {
-    group_with_budget(fixture, requests, release_capacity, READ_BUDGET).await;
+    group_with_budget(fixture, requests, release_capacity, read_budget()).await;
 }
 
 pub(super) async fn group_with_budget(
@@ -81,19 +109,23 @@ pub(super) async fn group_with_budget(
     let holder = HeldApp::new(fixture.state.clone());
     let mut measured = Vec::new();
     for request in requests {
+        let frame = request.frame.clone();
         let started = std::time::Instant::now();
-        let mut reading = tokio::spawn(socket_reply(
-            fixture.state.clone(),
-            fixture.plane.clone(),
-            request.frame.clone(),
-        ));
-        let early = tokio::time::timeout(budget, &mut reading).await.ok();
+        let Reading { task, replied } = start_read(fixture, frame);
+        // Keep the test driver's wall-clock wait independent of the runtime
+        // workers, which can be parked on a held lock if a read regresses.
+        let replied = replied.recv_timeout(budget).is_ok();
         measured.push(Measured {
             request,
-            reading,
-            early,
+            reading: task,
+            replied,
             elapsed: started.elapsed(),
         });
+        // Release the guards before starting another read if a server may
+        // still be blocking a runtime worker on one of the held locks.
+        if !replied {
+            break;
+        }
     }
     // A classifier regression may also wait on writer turns or SQL capacity.
     // Release every test-owned blocker before joining and asserting anything.
@@ -102,14 +134,11 @@ pub(super) async fn group_with_budget(
     release_capacity();
     let mut answers = Vec::new();
     for row in measured {
-        let timely = row.early.is_some() && row.elapsed <= budget;
-        let answer = match row.early {
-            Some(answer) => answer.map_err(|error| error.to_string()),
-            None => tokio::time::timeout(WATCHDOG, row.reading)
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|answer| answer.map_err(|error| error.to_string())),
-        };
+        let timely = row.replied && row.elapsed <= budget;
+        let answer = tokio::time::timeout(WATCHDOG, row.reading)
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|answer| answer.map_err(|error| error.to_string()));
         answers.push((row.request, answer, timely, row.elapsed));
     }
     let late = answers
@@ -118,6 +147,10 @@ pub(super) async fn group_with_budget(
         .map(|(request, _, _, elapsed)| (request.label.as_str(), *elapsed))
         .collect::<Vec<_>>();
     assert_eq!(turn_count, 2);
+    assert!(
+        late.is_empty(),
+        "MCP reads did not reply within {budget:?} while AppState and both writer turns were held: {late:?}"
+    );
     for (request, answer, _, _) in &answers {
         assert_eq!(
             without_now(answer.as_ref().expect("socket worker failed").clone()),
@@ -126,10 +159,6 @@ pub(super) async fn group_with_budget(
             request.label
         );
     }
-    assert!(
-        late.is_empty(),
-        "MCP reads did not reply within {budget:?} while AppState and both writer turns were held: {late:?}"
-    );
 }
 
 /// Start the complete fast-read wave before joining any response. Each task
@@ -198,18 +227,11 @@ pub(in crate::app::tests::mcp_task_reads) fn recapture_plane(fixture: &mut Fixtu
     fixture.plane = ControlPlane::new(&fixture.state.lock().unwrap());
 }
 
-pub(super) async fn pause(
-    fixture: &mut Fixture,
-    frame: Value,
-) -> (OffLockGateHandle, tokio::task::JoinHandle<Value>) {
+pub(super) async fn pause(fixture: &mut Fixture, frame: Value) -> (OffLockGateHandle, Reading) {
     let (gate, held) = OffLockGate::new();
     fixture.state.lock().unwrap().off_lock_gate = Some(gate);
     recapture_plane(fixture);
-    let reading = tokio::spawn(socket_reply(
-        fixture.state.clone(),
-        fixture.plane.clone(),
-        frame,
-    ));
+    let reading = start_read(fixture, frame);
     let reached = tokio::time::timeout(WATCHDOG, async {
         while !held.has_pending_arrival() {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -219,7 +241,7 @@ pub(super) async fn pause(
     fixture.state.lock().unwrap().off_lock_gate = None;
     if reached.is_err() {
         held.release();
-        let _ = reading.await;
+        let _ = reading.task.await;
         panic!("read never reached independently admitted query work");
     }
     (held, reading)
@@ -228,23 +250,27 @@ pub(super) async fn pause(
 pub(super) async fn finish(
     fixture: &Fixture,
     gate: OffLockGateHandle,
-    mut reading: tokio::task::JoinHandle<Value>,
+    reading: Reading,
     expected: Value,
 ) {
     let turns = fixture.held_turns().await;
     let holder = HeldApp::new(fixture.state.clone());
+    let budget = read_budget();
+    let started = std::time::Instant::now();
     gate.release();
-    let early = tokio::time::timeout(READ_BUDGET, &mut reading).await;
+    let replied = reading.replied.recv_timeout(budget).is_ok();
+    let elapsed = started.elapsed();
     drop(holder);
     drop(turns);
-    let timely = early.is_ok();
-    let answer = match early {
-        Ok(answer) => answer.unwrap(),
-        Err(_) => tokio::time::timeout(WATCHDOG, reading)
-            .await
+    let answer = tokio::time::timeout(WATCHDOG, reading.task).await;
+    assert!(
+        replied && elapsed <= budget,
+        "MCP final validation did not reply within {budget:?} while AppState and both writer turns were held: {elapsed:?}"
+    );
+    assert_eq!(
+        answer
             .expect("final validation remained blocked after release")
             .unwrap(),
-    };
-    assert_eq!(answer, expected);
-    assert!(timely, "MCP final validation waited for the app mutex");
+        expected
+    );
 }

@@ -364,9 +364,11 @@ const sourceFingerprintParts = {
   // Action-specific device preflight can refuse before ownership admission; it sends no RPC.
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
-  "app.js": ["0d2958c2", "748264ff", "c4c26b6d", "56365270", "79e8f664", "b258f2dd", "45afb456", "08243449"],
+  // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
+  "app.js": ["9a9d7194", "1e621f3d", "1e91292d", "405e317c", "ba2b727b", "2557c955", "cb0b5d77", "92d58ba7"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
-  "appState.js": ["54d92e4a", "fe086be1", "882747f2", "eb93952a", "854ca457", "b036483b", "c7fbb267", "b85c639b"],
+  // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
+  "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
@@ -384,8 +386,11 @@ const sourceFingerprintParts = {
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
+  // #1793: Repaint chat headers from the cached project list without changing RPC dispatch.
   // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
-  "core/agentRail.js": ["c9c19520", "3e5ce826", "0b6f4296", "db9a38db", "5c731363", "2684d0e8", "f16c05d5", "8da0ba91"],
+  // #245: A named agent is awaited through the existing roster and feed refreshes; no new RPC method.
+  // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
+  "core/agentRail.js": ["fd997be8", "450d85c7", "1f522eac", "957a193d", "8f141bf4", "68a8cdbf", "bc8f698e", "76e31407"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -421,7 +426,8 @@ const sourceFingerprintParts = {
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
   // #205: The harness-default capability starts false; event dispatch is unchanged.
-  "core/changeEvents.js": ["b6ab158e", "4954962d", "db0e70dd", "bbf33632", "8fe96463", "3efb84f7", "2c3dce8b", "f283d96d"],
+  // #275: Keeps the methods a greeting names for cached device reads; event dispatch is unchanged.
+  "core/changeEvents.js": ["ff49e397", "60efab9b", "6d76531d", "d58a2233", "2fa2bf69", "021f8509", "159c58a5", "6aab3b24"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -435,6 +441,8 @@ const sourceFingerprintParts = {
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
   "core/composeView.js": ["fb7163d8", "3fe42e99", "fde99794", "a40974c3", "29737a90", "dae2e9ec", "c18b53c2", "f10f3885"],
+  // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
+  "core/connectionMenuRows.js": ["3a0f3384", "e2dd41fd", "e12f786d", "6b7286e0", "0e360bc1", "777cd5be", "c1effa8d", "63be4622"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
@@ -467,9 +475,14 @@ const sourceFingerprintParts = {
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   "core/httpSession.js": ["7788d8ee", "bacf3883", "ffa643e1", "3b36a506", "db9dffd3", "dfa80080", "0c86ca72", "d14069e0"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
-  "core/inboxCreate.js": ["7ca3d3e4", "fae9b334", "304d846f", "8e2f2dd9", "068cc2d8", "2d7b2c5f", "b6058fc5", "c02f4a53"],
-  "core/inboxCreateAgent.js": ["5ebd33ad", "e674c5da", "255d5356", "20180deb", "9c9a4908", "594edc85", "dfc56ecc", "f97e713a"],
+  // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
+  // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
+  "core/inboxCreate.js": ["775593a0", "6f0cc5f9", "5dbf9ae8", "afd98f0e", "612599d2", "041e23f9", "81db1987", "b3527fa8"],
+  // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
+  "core/inboxCreateAgent.js": ["8dfd4ece", "01ecd78f", "0146ca9d", "c86add7f", "77ec53e1", "de323cc4", "5ba9a957", "56c3d66a"],
   "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],
+  // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
+  "core/inboxCreateWorkspace.js": ["485295b1", "f83cb24a", "3083c57d", "68ce95c2", "72cbaf60", "debeac06", "d9223f3d", "d853d385"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
   "core/inboxDevices.js": ["d21b03bd", "55289a1c", "e8d5f57f", "88bb8028", "465074ce", "0abcc6d4", "bc07cd8f", "f7955d3c"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
@@ -656,10 +669,18 @@ const sourceFingerprintParts = {
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
+  // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
+  "views/deviceDashboard/page.js": ["a331db34", "a1a7f2cb", "03cae097", "fb9cba8f", "db8def88", "9ac4a8a4", "c46e8339", "9bde7653"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
-  "views/deviceProjects.js": ["09436574", "c48b5b43", "df8bb0f3", "422438aa", "0d66436d", "66611a43", "40fd56b6", "cf72f29f"],
+  // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
+  "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
   // #179: passes the device's name for the install confirmation; calls are unchanged.
-  "views/deviceSettings.js": ["680900e4", "11378111", "86d59f23", "ef995d93", "a5913532", "bdbaface", "4ed3d847", "8351a8df"],
+  // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
+  "views/deviceSettings.js": ["92a33fd1", "16c462f0", "4aedd2ce", "6d47bdda", "4d5a6cac", "637c9549", "fecac147", "8c5d4dd3"],
+  // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.
+  "views/deviceSettings/projectsFolder.js": ["d122c316", "abe5b36c", "93c60350", "12cdbdd0", "b48749a6", "05b08c62", "79933f31", "4d4ea18d"],
+  // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.
+  "views/deviceSettings/settingsConnection.js": ["bb2f5cdc", "9b3f6b8a", "c3509f69", "dcdaac7c", "04d8fcc7", "5591e4d9", "46ff4f3c", "532489a9"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["dba27f7e", "e8ec1d92", "5d897106", "e507a4e3", "0a9b0c01", "f5ac710b", "e65bf775", "79f6bbf9"],
   "views/files.js": ["490ffe2e", "4468c713", "5b38811f", "cd7c619f", "2c482ae0", "c60c665f", "e53ebc95", "1a57bd9c"],
@@ -690,6 +711,8 @@ const sourceFingerprintParts = {
   "core/writeOperationProgress.js": ["612c1fc7", "78d4b658", "fb001a3b", "01eb5aba", "a6a82b1a", "0389924d", "06c8355f", "bdae5355"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   "core/createWorkspaceWizardModel.js": ["5d81122c", "1546b1ba", "be508131", "f44fad44", "fd3f6ba2", "3a54045f", "e036bae4", "5751fd4b"],
+  // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.
+  "core/deviceMetricsRefresh.js": ["63d8b6c3", "827a4096", "30b77556", "7a0d4ef7", "7b4db094", "5e914a61", "dc4723c1", "e89dfba4"],
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
   // #1100 gate follow-up: device caller preflight preserves away refusals on frozen params.
   "core/settingsDeletion.js": ["fbeb1c59", "62e9281d", "38b24d73", "14b4040f", "ffb3d14c", "bf61ce72", "9c3ed0d1", "753f5ab7"],
@@ -816,6 +839,11 @@ const dynamicSites = {
   "core/filesUploads.js": [
     "fileUploadRpc ( contextFor ( deviceId ) )"
   ],
+  // #275: METHOD is the mapped device.metrics.
+  "core/deviceMetricsRefresh.js": [
+    "ask ( deviceId )",
+    "context . rpc ( METHOD )"
+  ],
   "core/fileUploadRpc.js": [
     "callRpc ( method )"
   ],
@@ -841,7 +869,7 @@ const dynamicSites = {
     "call ( method )"
   ],
   // #1622: creationCall binds the selected device. The agent form uses
-  // workspace.create and agent.add directly. The two local verb constants
+  // agent.add directly, and workspace.create in inboxCreateWorkspace.js. The two local verb constants
   // are workspace.ensure_conversation and project.ensure_conversation.
   "core/inboxCreate.js": ["creationCall ( project . deviceId )"],
   "core/inboxCreateAgent.js": ["call ( verb )", "call ( verb )"],
@@ -1065,12 +1093,19 @@ const dynamicSites = {
     "this . _userTerminalRpc ( deviceId )",
     "this . _userTerminalRpc ( entry . deviceId )"
   ],
+  // #275: the overview's projects panel asks project.list and project.create here.
+  "views/deviceDashboard/page.js": [
+    ") . rpc ( ... asked )"
+  ],
   "views/deviceProjects.js": [
     "creationCall ( chosenId )"
   ],
   "views/deviceSettings.js": [
     // The webhook panel forwards through knownDeviceContext(deviceId).
-    ") . rpc ( ... asked )",
+    ") . rpc ( ... asked )"
+  ],
+  // #275: the settings page's own session; its callers name mapped settings methods.
+  "views/deviceSettings/settingsConnection.js": [
     "session . call ( ... asked )"
   ],
   "views/projectChanges.js": [

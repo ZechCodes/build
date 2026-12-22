@@ -115,6 +115,10 @@ impl AgentSession for PolicySession {
     fn exited_within(&self, timeout: Duration) -> bool {
         self.inner.exited_within(timeout)
     }
+    fn confirmed_provider_exit(&self) -> bool {
+        self.inner.confirmed_provider_exit()
+    }
+
     fn end(&self) {
         self.inner.end()
     }

@@ -1264,6 +1264,7 @@ mod tests {
 
     use super::*;
     use crate::app::AppMutex;
+    use crate::http::test_time::{with_manual_time, WALL_CLOCK_TEST_TIMEOUT};
     use crate::{execution::FrameHandler, timing::FrameClock};
     use axum::{body::Body, http::header::CONTENT_TYPE};
     use futures_util::stream;
@@ -1511,7 +1512,11 @@ mod tests {
         let handler = FrameHandler::new(clock, move |_, frame, _| {
             if call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 entered_tx.send(()).unwrap();
-                release_rx.lock().unwrap().recv().unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(WALL_CLOCK_TEST_TIMEOUT)
+                    .expect("the HTTP test releases its blocked handler");
             }
             json!({"id": frame.payload["id"], "ok": true, "result": {}})
         })
@@ -1531,7 +1536,7 @@ mod tests {
 
     async fn retire_test_grant(expires: bool, live: &AtomicBool) {
         if expires {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::advance(retirement_lifetime(true)).await;
         } else {
             live.store(false, Ordering::SeqCst);
         }
@@ -2422,14 +2427,17 @@ mod tests {
         socket_b.flush().await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn queued_request_keeps_its_exact_grant_after_overlapping_renewal() {
-        pending_request_is_not_renewed_by_an_overlapping_grant(false).await;
+        with_manual_time(pending_request_is_not_renewed_by_an_overlapping_grant(
+            false,
+        ))
+        .await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn queued_request_keeps_its_exact_expiry_after_overlapping_renewal() {
-        pending_request_is_not_renewed_by_an_overlapping_grant(true).await;
+        with_manual_time(pending_request_is_not_renewed_by_an_overlapping_grant(true)).await;
     }
 
     async fn live_requests_survive_later_grant_retirement(expire_b: bool) {
@@ -2519,14 +2527,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn live_in_handler_and_queued_requests_survive_later_expired_grant() {
-        live_requests_survive_later_grant_retirement(true).await;
+        with_manual_time(live_requests_survive_later_grant_retirement(true)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn live_in_handler_and_queued_requests_survive_later_revoked_grant() {
-        live_requests_survive_later_grant_retirement(false).await;
+        with_manual_time(live_requests_survive_later_grant_retirement(false)).await;
     }
 
     #[tokio::test]
@@ -3094,17 +3102,17 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn pending_live_output_survives_later_expired_grant() {
-        pending_live_output_survives_later_grant_retirement(true).await;
+        with_manual_time(pending_live_output_survives_later_grant_retirement(true)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn pending_live_output_survives_later_revoked_grant() {
-        pending_live_output_survives_later_grant_retirement(false).await;
+        with_manual_time(pending_live_output_survives_later_grant_retirement(false)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn authenticated_trickle_body_cannot_outlive_grant() {
         let app = router_with(
             execution(),
@@ -3116,9 +3124,14 @@ mod tests {
                 )),
             }),
         );
-        let chunks = stream::unfold((), |_| async {
+        let chunks_read = Arc::new(AtomicUsize::new(0));
+        let chunks = stream::unfold(chunks_read.clone(), |count| async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            Some((Ok::<_, std::io::Error>(bytes::Bytes::from_static(b" ")), ()))
+            count.fetch_add(1, Ordering::SeqCst);
+            Some((
+                Ok::<_, std::io::Error>(bytes::Bytes::from_static(b" ")),
+                count,
+            ))
         });
         let response = tokio::time::timeout(
             std::time::Duration::from_millis(150),
@@ -3128,6 +3141,10 @@ mod tests {
         .expect("grant deadline ends a body that keeps beating the idle timeout")
         .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            chunks_read.load(Ordering::SeqCst) > 0,
+            "the grant was live at body admission"
+        );
     }
 
     #[tokio::test]
@@ -3156,13 +3173,269 @@ mod tests {
         drop(response);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn matrix_3_production_tls_socket_fences_revocation_and_expiry() {
-        let dir = tempfile::tempdir().unwrap();
+        with_manual_time(async {
+            let mut fixture = TlsFenceFixture::start().await;
+            fixture.revoking_a_truncates_only_its_own_response().await;
+            fixture.retiring_b_leaves_a_live().await;
+            fixture.expiring_b_leaves_a_live().await;
+            fixture.stop().await;
+        })
+        .await;
+    }
+
+    type TlsSocket = tokio_rustls::client::TlsStream<tokio::net::TcpStream>;
+
+    /// Grants A and B on one production TLS listener whose responses are too
+    /// large for the socket buffers, so each one parks in a pending write.
+    struct TlsFenceFixture {
+        runtime: HttpRuntime,
+        port: u16,
+        client: reqwest::Client,
+        connector: tokio_rustls::TlsConnector,
+        a_live: Arc<AtomicBool>,
+        b_live: Arc<AtomicBool>,
+        b_deadline: Arc<Mutex<Option<Instant>>>,
+        outputs: tokio::sync::mpsc::UnboundedReceiver<super::super::listener::OutputAuthority>,
+        shutdown: tokio::sync::watch::Sender<bool>,
+        server: tokio::task::JoinHandle<std::io::Result<()>>,
+        _identity: tempfile::TempDir,
+    }
+
+    impl TlsFenceFixture {
+        async fn start() -> Self {
+            let identity = tempfile::tempdir().unwrap();
+            let (cert, tls) = self_signed_tls(identity.path());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let policy = super::super::policy::HttpPolicy::new(
+                &format!("https://localhost:{port}"),
+                &["https://app.example".to_owned()],
+            )
+            .unwrap();
+            let a_live = Arc::new(AtomicBool::new(true));
+            let b_live = Arc::new(AtomicBool::new(true));
+            let b_deadline = Arc::new(Mutex::new(None));
+            let runtime = runtime_with(
+                large_reply_execution(),
+                Arc::new(PairVerifier {
+                    a_live: a_live.clone(),
+                    b_live: b_live.clone(),
+                    a_lifetime: std::time::Duration::from_secs(60),
+                    b_lifetime: std::time::Duration::from_secs(60),
+                    b_deadline: Some(b_deadline.clone()),
+                    b_fixed_lifetime: Some(std::time::Duration::from_secs(2)),
+                    family_live: Arc::new(AtomicBool::new(true)),
+                }),
+            );
+            let (output_tx, outputs) = tokio::sync::mpsc::unbounded_channel();
+            *runtime.state.output_observer.lock().unwrap() = Some(Arc::new(move |output| {
+                output_tx.send(output).unwrap();
+            }));
+            let (shutdown, stopped) = tokio::sync::watch::channel(false);
+            let server_runtime = runtime.clone();
+            let server = tokio::spawn(async move {
+                serve_mounted(listener, tls, policy, server_runtime, stopped).await
+            });
+            Self {
+                runtime,
+                port,
+                client: control_client(&cert),
+                connector: tls_connector(&cert),
+                a_live,
+                b_live,
+                b_deadline,
+                outputs,
+                shutdown,
+                server,
+                _identity: identity,
+            }
+        }
+
+        async fn stop(self) {
+            self.shutdown.send(true).unwrap();
+            self.server.await.unwrap().unwrap();
+        }
+
+        async fn revoking_a_truncates_only_its_own_response(&mut self) {
+            let session = self.open_session().await;
+            let (mut socket, _) = self.park_response("grant-a", &session, "live A").await;
+            assert_complete(
+                read_response(&mut socket).await,
+                "the identical live authority completes the parked response",
+            );
+
+            let (mut socket, _) = self.park_response("grant-a", &session, "revoked A").await;
+            self.renew_with_b(&session).await;
+            let response_b = self.health("grant-b", &session).await;
+            assert_eq!(response_b.status(), StatusCode::OK);
+            self.a_live.store(false, Ordering::SeqCst);
+            assert_truncated(
+                read_response(&mut socket).await,
+                "revocation must truncate the parked production socket response",
+            );
+            assert!(
+                !response_b.bytes().await.unwrap().is_empty(),
+                "grant B remains live and completes through the production TLS socket"
+            );
+            self.a_live.store(true, Ordering::SeqCst);
+        }
+
+        async fn retiring_b_leaves_a_live(&mut self) {
+            let session = self.open_session().await;
+            self.discard_observed_outputs();
+            let (mut socket_a, _) = self.park_response("grant-a", &session, "live A").await;
+            let (mut socket_b, _) = self.park_response("grant-b", &session, "later B").await;
+            self.b_live.store(false, Ordering::SeqCst);
+
+            assert_truncated(
+                read_response(&mut socket_b).await,
+                "retired B must truncate its own parked production response",
+            );
+            assert_complete(
+                read_response(&mut socket_a).await,
+                "later retired B cannot suppress the earlier live A production response",
+            );
+            self.b_live.store(true, Ordering::SeqCst);
+        }
+
+        async fn expiring_b_leaves_a_live(&mut self) {
+            *self.b_deadline.lock().unwrap() = None;
+            let session = self.open_session().await;
+            self.discard_observed_outputs();
+            let (mut socket_a, _) = self.park_response("grant-a", &session, "expiry A").await;
+            let (mut socket_b, output_b) = self
+                .park_response("grant-b-expiring", &session, "expiry B")
+                .await;
+            self.expire_b(&output_b).await;
+
+            assert_truncated(
+                read_response(&mut socket_b).await,
+                "expired B must truncate without reader readiness",
+            );
+            assert_complete(
+                read_response(&mut socket_a).await,
+                "B expiry cannot suppress the earlier live A production response",
+            );
+            let response_a = self.health("grant-a", &session).await;
+            assert_eq!(response_a.status(), StatusCode::OK);
+        }
+
+        /// End B's authority only after its socket has a pending write. Advance
+        /// one timer tick past its exact deadline so its wake can run.
+        async fn expire_b(&self, output_b: &super::super::listener::OutputAuthority) {
+            let expiry = self
+                .b_deadline
+                .lock()
+                .unwrap()
+                .expect("B verifier fixes one absolute deadline at admission");
+            let tick = std::time::Duration::from_millis(1);
+            tokio::time::advance(expiry - Instant::now() + tick).await;
+            self.runtime.state.reap_ended();
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while output_b.has_pending_write() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("expired B parked output must settle before reader readiness");
+        }
+
+        async fn open_session(&self) -> String {
+            let opening: serde_json::Value = self
+                .client
+                .post(format!("https://localhost:{}/v1/sessions", self.port))
+                .header("origin", "https://app.example")
+                .bearer_auth("grant-a")
+                .json(&json!({"api_range":">=3 <4"}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            opening["session_id"].as_str().unwrap().to_owned()
+        }
+
+        /// B's verified request renews the session even though its body is refused.
+        async fn renew_with_b(&self, session: &str) {
+            let renewal = self
+                .client
+                .patch(format!("https://localhost:{}/v1/settings", self.port))
+                .header("origin", "https://app.example")
+                .header("X-Build-Session", session)
+                .header(CONTENT_TYPE.as_str(), "application/json")
+                .bearer_auth("grant-b")
+                .body("{not-json")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(renewal.status(), StatusCode::BAD_REQUEST);
+        }
+
+        async fn health(&self, grant: &str, session: &str) -> reqwest::Response {
+            self.client
+                .get(format!("https://localhost:{}/v1/health", self.port))
+                .header("origin", "https://app.example")
+                .header("X-Build-Session", session)
+                .bearer_auth(grant)
+                .send()
+                .await
+                .unwrap()
+        }
+
+        fn discard_observed_outputs(&mut self) {
+            while self.outputs.try_recv().is_ok() {}
+        }
+
+        /// Request a large response without reading it, and return once the
+        /// server's write of it is pending.
+        async fn park_response(
+            &mut self,
+            grant: &str,
+            session: &str,
+            response: &str,
+        ) -> (TlsSocket, super::super::listener::OutputAuthority) {
+            let socket = self.request_socket(grant, session).await;
+            let wait = std::time::Duration::from_secs(2);
+            let output = tokio::time::timeout(wait, self.outputs.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{response} output observer must fire"))
+                .unwrap();
+            tokio::time::timeout(wait, async {
+                while !output.has_pending_write() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{response} output reaches its pending-write barrier"));
+            (socket, output)
+        }
+
+        async fn request_socket(&self, grant: &str, session: &str) -> TlsSocket {
+            let port = self.port;
+            let request = format!(
+                "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer {grant}\r\nX-Build-Session: {session}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(128 * 1024).unwrap();
+            let socket = socket
+                .connect((std::net::Ipv4Addr::LOCALHOST, port).into())
+                .await
+                .unwrap();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut socket = self.connector.connect(name, socket).await.unwrap();
+            socket.write_all(request.as_bytes()).await.unwrap();
+            socket
+        }
+    }
+
+    fn self_signed_tls(dir: &std::path::Path) -> (rcgen::Certificate, Arc<rustls::ServerConfig>) {
         let rcgen::CertifiedKey { cert, key_pair } =
             rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-        let cert_path = dir.path().join("cert.pem");
-        let key_path = dir.path().join("key.pem");
+        let cert_path = dir.join("cert.pem");
+        let key_path = dir.join("key.pem");
         std::fs::write(&cert_path, cert.pem()).unwrap();
         std::fs::write(&key_path, key_pair.serialize_pem()).unwrap();
         #[cfg(unix)]
@@ -3171,47 +3444,23 @@ mod tests {
             std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
         let tls = super::super::tls::load(&cert_path, &key_path).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let policy = super::super::policy::HttpPolicy::new(
-            &format!("https://localhost:{port}"),
-            &["https://app.example".to_owned()],
-        )
-        .unwrap();
+        (cert, tls)
+    }
+
+    fn large_reply_execution() -> Arc<ExecutionService> {
         let payload = "x".repeat(7 * 1024 * 1024);
-        let execution = ExecutionService::new(
+        ExecutionService::new(
             FrameHandler::new(FrameClock::new(), move |_, frame, _| {
                 json!({"id": frame.payload["id"], "ok": true, "result": {"payload": payload.clone()}})
             })
             .with_greeting_reads(
                 |epoch| json!({"api_version": crate::api::API_VERSION, "bridge_epoch": epoch}),
             ),
-        );
-        let a_live = Arc::new(AtomicBool::new(true));
-        let b_live = Arc::new(AtomicBool::new(true));
-        let b_deadline = Arc::new(Mutex::new(None));
-        let runtime = runtime_with(
-            execution,
-            Arc::new(PairVerifier {
-                a_live: a_live.clone(),
-                b_live: b_live.clone(),
-                a_lifetime: std::time::Duration::from_secs(60),
-                b_lifetime: std::time::Duration::from_secs(60),
-                b_deadline: Some(b_deadline.clone()),
-                b_fixed_lifetime: Some(std::time::Duration::from_secs(2)),
-                family_live: Arc::new(AtomicBool::new(true)),
-            }),
-        );
-        let (authority_tx, mut authority_rx) = tokio::sync::mpsc::unbounded_channel();
-        *runtime.state.output_observer.lock().unwrap() = Some(Arc::new(move |authority| {
-            authority_tx.send(authority).unwrap();
-        }));
-        let (stop, stopped) = tokio::sync::watch::channel(false);
-        let server_runtime = runtime.clone();
-        let server = tokio::spawn(async move {
-            serve_mounted(listener, tls, policy, server_runtime, stopped).await
-        });
-        let client = reqwest::Client::builder()
+        )
+    }
+
+    fn control_client(cert: &rcgen::Certificate) -> reqwest::Client {
+        reqwest::Client::builder()
             .no_proxy()
             .http1_only()
             // Use a fresh connection for each control request. The socket
@@ -3219,20 +3468,10 @@ mod tests {
             .pool_max_idle_per_host(0)
             .add_root_certificate(reqwest::Certificate::from_pem(cert.pem().as_bytes()).unwrap())
             .build()
-            .unwrap();
-        let base = format!("https://localhost:{port}");
-        let opening: serde_json::Value = client
-            .post(format!("{base}/v1/sessions"))
-            .header("origin", "https://app.example")
-            .bearer_auth("grant-a")
-            .json(&json!({"api_range":">=3 <4"}))
-            .send()
-            .await
             .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let session_id = opening["session_id"].as_str().unwrap().to_owned();
+    }
+
+    fn tls_connector(cert: &rcgen::Certificate) -> tokio_rustls::TlsConnector {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.der().clone()).unwrap();
         let client_config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -3242,299 +3481,54 @@ mod tests {
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+        tokio_rustls::TlsConnector::from(Arc::new(client_config))
+    }
 
-        async fn request_socket(
-            connector: &tokio_rustls::TlsConnector,
-            port: u16,
-            request: String,
-        ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
-            let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            let mut socket = connector
-                .connect(
-                    rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-                    socket,
-                )
-                .await
-                .unwrap();
-            socket.write_all(request.as_bytes()).await.unwrap();
-            socket
-        }
+    struct SocketResponse {
+        read: std::io::Result<usize>,
+        received: usize,
+        content_length: usize,
+    }
 
-        async fn read_response(
-            socket: &mut tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
-        ) -> (std::io::Result<usize>, usize, usize) {
-            let mut response = Vec::new();
-            let read = tokio::time::timeout(
-                std::time::Duration::from_secs(4),
-                socket.read_to_end(&mut response),
-            )
-            .await
-            .expect("the socket response must settle");
-            let split = response
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
-                .map(|position| position + 4)
-                .expect("HTTP response has headers");
-            let headers = std::str::from_utf8(&response[..split]).unwrap();
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length: ")
-                        .and_then(|value| value.parse::<usize>().ok())
-                })
-                .expect("bounded resource response has a content length");
-            (read, response.len() - split, content_length)
-        }
-
-        let mut live_b = None;
-        for revoke in [false, true] {
-            let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            let mut socket = connector
-                .connect(
-                    rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-                    socket,
-                )
-                .await
-                .unwrap();
-            let request = format!(
-                "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-a\r\nX-Build-Session: {session_id}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            );
-            socket.write_all(request.as_bytes()).await.unwrap();
-            let authority = authority_rx.recv().await.unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                loop {
-                    if authority.has_pending_write() {
-                        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                        if authority.has_pending_write() {
-                            break;
-                        }
-                    }
-                    tokio::task::yield_now().await;
-                }
+    async fn read_response(socket: &mut TlsSocket) -> SocketResponse {
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            socket.read_to_end(&mut response),
+        )
+        .await
+        .expect("the socket response must settle");
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|position| position + 4)
+            .expect("HTTP response has headers");
+        let headers = std::str::from_utf8(&response[..split]).unwrap();
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length: ")
+                    .and_then(|value| value.parse::<usize>().ok())
             })
-            .await
-            .expect("the unread production TLS response must park a socket write");
-            if revoke {
-                let renewal = client
-                    .patch(format!("{base}/v1/settings"))
-                    .header("origin", "https://app.example")
-                    .header("X-Build-Session", &session_id)
-                    .header(CONTENT_TYPE.as_str(), "application/json")
-                    .bearer_auth("grant-b")
-                    .body("{not-json")
-                    .send()
-                    .await
-                    .unwrap();
-                assert_eq!(renewal.status(), StatusCode::BAD_REQUEST);
-                let response_b = client
-                    .get(format!("{base}/v1/health"))
-                    .header("origin", "https://app.example")
-                    .header("X-Build-Session", &session_id)
-                    .bearer_auth("grant-b")
-                    .send()
-                    .await
-                    .unwrap();
-                assert_eq!(response_b.status(), StatusCode::OK);
-                live_b = Some(response_b);
-                a_live.store(false, Ordering::SeqCst);
-            }
-            let mut response = Vec::new();
-            let read = tokio::time::timeout(
-                std::time::Duration::from_secs(4),
-                socket.read_to_end(&mut response),
-            )
-            .await
-            .expect("the socket response must settle");
-            let split = response
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
-                .map(|position| position + 4)
-                .expect("HTTP response has headers");
-            let headers = std::str::from_utf8(&response[..split]).unwrap();
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length: ")
-                        .and_then(|value| value.parse::<usize>().ok())
-                })
-                .expect("bounded resource response has a content length");
-            let received = response.len() - split;
-            if revoke {
-                assert!(
-                    read.is_err() || received < content_length,
-                    "revocation must truncate the parked production socket response"
-                );
-            } else {
-                read.unwrap();
-                assert_eq!(
-                    received, content_length,
-                    "the identical live authority completes the parked response"
-                );
-            }
+            .expect("bounded resource response has a content length");
+        SocketResponse {
+            read,
+            received: response.len() - split,
+            content_length,
         }
+    }
 
+    fn assert_truncated(response: SocketResponse, message: &str) {
         assert!(
-            !live_b.unwrap().bytes().await.unwrap().is_empty(),
-            "grant B remains live and completes through the production TLS socket"
+            response.read.is_err() || response.received < response.content_length,
+            "{message}"
         );
+    }
 
-        a_live.store(true, Ordering::SeqCst);
-        b_live.store(true, Ordering::SeqCst);
-        let inverse_opening: serde_json::Value = client
-            .post(format!("{base}/v1/sessions"))
-            .header("origin", "https://app.example")
-            .bearer_auth("grant-a")
-            .json(&json!({"api_range":">=3 <4"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let inverse_session = inverse_opening["session_id"].as_str().unwrap();
-        while authority_rx.try_recv().is_ok() {}
-
-        let request_a = format!(
-            "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-a\r\nX-Build-Session: {inverse_session}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        );
-        let mut socket_a = request_socket(&connector, port, request_a).await;
-        let authority_a =
-            tokio::time::timeout(std::time::Duration::from_secs(2), authority_rx.recv())
-                .await
-                .expect("live A output observer must fire")
-                .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !authority_a.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("live A output reaches the production pending-write barrier");
-
-        let request_b = format!(
-            "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-b\r\nX-Build-Session: {inverse_session}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        );
-        let mut socket_b = request_socket(&connector, port, request_b).await;
-        let authority_b =
-            tokio::time::timeout(std::time::Duration::from_secs(2), authority_rx.recv())
-                .await
-                .expect("later B output observer must fire")
-                .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !authority_b.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("later B output reaches the production pending-write barrier");
-        b_live.store(false, Ordering::SeqCst);
-
-        let (read_b, received_b, expected_b) = read_response(&mut socket_b).await;
-        assert!(
-            read_b.is_err() || received_b < expected_b,
-            "retired B must truncate its own parked production response"
-        );
-        let (read_a, received_a, expected_a) = read_response(&mut socket_a).await;
-        read_a.unwrap();
-        assert_eq!(
-            received_a, expected_a,
-            "later retired B cannot suppress the earlier live A production response"
-        );
-
-        b_live.store(true, Ordering::SeqCst);
-        *b_deadline.lock().unwrap() = None;
-        let expiry_opening: serde_json::Value = client
-            .post(format!("{base}/v1/sessions"))
-            .header("origin", "https://app.example")
-            .bearer_auth("grant-a")
-            .json(&json!({"api_range":">=3 <4"}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        let expiry_session = expiry_opening["session_id"].as_str().unwrap();
-        while authority_rx.try_recv().is_ok() {}
-
-        let request_a = format!(
-            "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-a\r\nX-Build-Session: {expiry_session}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        );
-        let mut socket_a = request_socket(&connector, port, request_a).await;
-        let authority_a =
-            tokio::time::timeout(std::time::Duration::from_secs(2), authority_rx.recv())
-                .await
-                .expect("expiry A output observer must fire")
-                .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !authority_a.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("live A output reaches the expiry pending-write barrier");
-
-        let request_b = format!(
-            "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-b-expiring\r\nX-Build-Session: {expiry_session}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        );
-        let mut socket_b = request_socket(&connector, port, request_b).await;
-        let authority_b =
-            tokio::time::timeout(std::time::Duration::from_secs(2), authority_rx.recv())
-                .await
-                .expect("expiry B output observer must fire")
-                .unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !authority_b.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("expiring B output reaches its independent pending-write barrier");
-        let expiry = b_deadline
-            .lock()
-            .unwrap()
-            .expect("B verifier fixes one absolute deadline at admission");
-        tokio::time::sleep_until(expiry).await;
-        runtime.state.reap_ended();
-
-        tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while authority_b.has_pending_write() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("expired B parked output must settle before reader readiness");
-
-        let (read_b, received_b, expected_b) = read_response(&mut socket_b).await;
-        assert!(
-            read_b.is_err() || received_b < expected_b,
-            "expired B must truncate without reader readiness"
-        );
-        let (read_a, received_a, expected_a) = read_response(&mut socket_a).await;
-        read_a.unwrap();
-        assert_eq!(
-            received_a, expected_a,
-            "B expiry cannot suppress the earlier live A production response"
-        );
-        let response_a = client
-            .get(format!("{base}/v1/health"))
-            .header("origin", "https://app.example")
-            .header("X-Build-Session", expiry_session)
-            .bearer_auth("grant-a")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response_a.status(), StatusCode::OK);
-
-        stop.send(true).unwrap();
-        server.await.unwrap().unwrap();
+    fn assert_complete(response: SocketResponse, message: &str) {
+        response.read.unwrap();
+        assert_eq!(response.received, response.content_length, "{message}");
     }
 
     #[tokio::test]
@@ -3668,8 +3662,12 @@ mod tests {
         assert_eq!(runtime.opening_count(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn real_listener_applies_policy_and_shutdown_fences_openings() {
+        with_manual_time(listener_policy_and_shutdown()).await;
+    }
+
+    async fn listener_policy_and_shutdown() {
         struct IssuingVerifier;
 
         #[async_trait]
@@ -3750,8 +3748,12 @@ mod tests {
         assert_eq!(opened.status(), StatusCode::CREATED);
         assert_eq!(runtime.opening_count(), 1);
 
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-        assert_eq!(runtime.opening_count(), 0);
+        // Advance past the listener's first periodic sweep and observe it
+        // reclaiming the expired opening before shutting the listener down.
+        tokio::time::advance(std::time::Duration::from_millis(1_001)).await;
+        while runtime.opening_count() != 0 {
+            tokio::task::yield_now().await;
+        }
 
         stop.send(true).unwrap();
         server.await.unwrap().unwrap();

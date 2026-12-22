@@ -118,9 +118,15 @@ impl NativeReads {
         }
     }
 
-    pub async fn held_read(&mut self, method: &str, params: Value) -> Value {
-        self.held_read_with_budget(method, params, Duration::from_millis(100))
-            .await
+    async fn held_read(&mut self, method: &str, params: Value) -> Value {
+        // The default suite uses a deadlock watchdog. The timing workflow
+        // runs this module serially with the original reply budget.
+        let budget = if std::env::var("BUILD_TEST_NATIVE_READ_TIMING").as_deref() == Ok("1") {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_secs(5)
+        };
+        self.held_read_with_budget(method, params, budget).await
     }
 
     pub(in crate::app::tests::runtime) async fn held_read_with_budget(
@@ -169,10 +175,6 @@ impl NativeReads {
         let reply = reply.unwrap_or_else(|_| {
             panic!("{method} did not answer within {budget:?} before lock release")
         });
-        assert!(
-            reply_elapsed <= budget,
-            "{method}: reply took {reply_elapsed:?}"
-        );
         let marks = self.marks.lock().unwrap();
         assert!(
             marks.iter().any(|(phase, _)| *phase == "intake"),
@@ -202,6 +204,10 @@ impl NativeReads {
             "{}",
             json!({"method":method,"app_mutex_held_through_reply":true,
             "reply_us":reply_elapsed.as_micros(),"request_trace_marks":marks.len(),"metric":metric})
+        );
+        assert!(
+            reply_elapsed <= budget,
+            "{method}: reply took {reply_elapsed:?}"
         );
         reply
     }

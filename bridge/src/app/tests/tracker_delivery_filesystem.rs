@@ -40,6 +40,28 @@ fn queue_workspace_assignment(app: &mut AppState, project: &str) {
 }
 
 #[test]
+fn abandoning_delivery_git_releases_filesystem_and_registry_claims() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    queue_workspace_assignment(&mut app, &project);
+    let work = app.prepare_task_delivery().unwrap().unwrap();
+    let source = app.projects.get(&project).unwrap().sources[0].path.clone();
+    assert!(app.path_filesystem_busy(&source));
+    assert_eq!(app.device_registry_job_count(), 1);
+
+    drop(work);
+
+    assert_eq!(
+        (
+            app.path_filesystem_busy(&source),
+            app.device_registry_job_count()
+        ),
+        (false, 0),
+        "abandoned Git work still holds a filesystem or registry claim"
+    );
+}
+
+#[test]
 fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());
@@ -73,7 +95,7 @@ fn deferred_provisioning_excludes_workspace_lock_and_rename_until_settlement() {
             .unwrap();
     let (sent, done) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
-        let result = work.git.as_ref().map(DeferredGit::run);
+        let result = work.git.as_ref().map(|git| git.run());
         sent.send((work, result)).unwrap();
     });
     let early = done.recv_timeout(std::time::Duration::from_millis(150));
@@ -206,7 +228,7 @@ fn row_only_ask_commits_without_waiting_for_another_projects_delivery_git() {
     };
     assert!(work.git.is_some());
     let delivery = std::thread::spawn(move || {
-        let result = work.git.as_ref().map(DeferredGit::run);
+        let result = work.git.as_ref().map(|git| git.run());
         (work, result)
     });
     parked.wait_for_arrival();
@@ -659,6 +681,58 @@ mod discovery {
             .collect();
         let provisioned = names.iter().filter(|name| *name == "original name");
         assert_eq!(provisioned.count(), 1, "{names:?}");
+    }
+
+    #[test]
+    fn assignment_rpc_skips_the_intent_a_parked_service_sweep_holds() {
+        use crate::test_support::off_lock::OffLockGate;
+
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, mut app, project) = tracked(root.path());
+        queue_workspace_assignment(&mut app, &project);
+        let store = app.tracker_store().unwrap().clone();
+        let intent = store.delivery_intents_ready(1).unwrap().pop().unwrap();
+        let (gate, parked) = OffLockGate::new();
+        app.off_lock_workspace_prepared_gate = Some(gate);
+        let state = app.shared();
+        let handler = super::super::tracker_scoped::scoped_tracker_handler(&state);
+        let weak = Arc::downgrade(&state);
+        let sweep = std::thread::spawn(move || crate::app::tracker::delivery_step(&weak, 1));
+        parked.wait_for_arrival();
+
+        let params = json!({
+            "task_id": intent.task_id,
+            "assignee": intent.target,
+            "operation_id": intent.operation_id,
+        });
+        let (send, answer) = mpsc::channel();
+        let rpc = std::thread::spawn(move || {
+            send.send(handler.call(
+                SessionSender::detached("assignment replay during sweep"),
+                req("tasks.assign", params),
+            ))
+            .unwrap();
+        });
+        let replay = answer.recv_timeout(Duration::from_secs(30));
+        let during = store
+            .current_delivery_intent(&intent.task_id)
+            .unwrap()
+            .unwrap();
+        let early_receipt = store.operation(&intent.operation_id).unwrap();
+        parked.release();
+        assert!(sweep.join().unwrap().unwrap().unwrap());
+        rpc.join().unwrap();
+
+        let replay = replay.expect("RPC replied while the sweep was parked");
+        assert_eq!(replay["ok"], true, "{replay}");
+        assert_eq!(replay["result"]["task"]["id"], intent.task_id);
+        assert!(replay["result"]["dispatch"].is_null());
+        assert_eq!(during.id, intent.id);
+        assert_eq!(during.generation, intent.generation);
+        assert_eq!(during.state, "provisioning");
+        assert!(early_receipt.is_none());
+        assert_eq!(status(&store, &intent), "delivered");
+        assert!(store.operation(&intent.operation_id).unwrap().is_some());
     }
 }
 

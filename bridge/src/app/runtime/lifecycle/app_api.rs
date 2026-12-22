@@ -96,7 +96,7 @@ impl AppState {
         T: WorktreeMutation,
         S: LifecycleSettlement<T::Output>,
     {
-        if let Some(checkout_id) = reservation.row.checkout_id.as_deref() {
+        if let Some(checkout_id) = reservation.claim.row().checkout_id.as_deref() {
             // A removal receipt may arrive after the same key hosts a new
             // session. Retain the registrations the job actually started for.
             reservation.terminal_cleanup = self

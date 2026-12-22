@@ -1,4 +1,5 @@
 use super::*;
+use crate::http::test_time::{with_manual_time, WALL_CLOCK_TEST_TIMEOUT};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -7,7 +8,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 struct TestSigner {
     url: String,
-    assertion_at: Mutex<Option<Instant>>,
+    assertion_at: Mutex<Option<(Instant, u64)>>,
 }
 impl AssertionSigner for TestSigner {
     fn issuer(&self) -> &str {
@@ -25,8 +26,8 @@ impl AssertionSigner for TestSigner {
     fn introspection_url(&self) -> String {
         self.url.clone()
     }
-    fn assertion(&self, hash: &str, _: u64) -> Result<String, AuthError> {
-        *self.assertion_at.lock().unwrap() = Some(Instant::now());
+    fn assertion(&self, hash: &str, wall_secs: u64) -> Result<String, AuthError> {
+        *self.assertion_at.lock().unwrap() = Some((Instant::now(), wall_secs));
         Ok(format!("assertion-{hash}"))
     }
 }
@@ -79,6 +80,15 @@ fn valid_response() -> Value {
     })
 }
 
+fn response_expiring_after_assertion(signer: &TestSigner, seconds: u64) -> ResponseTemplate {
+    // The verifier already sampled wall time for this lookup. Derive the
+    // issuer's expiry from that sample so request scheduling cannot move it.
+    let (_, wall_secs) = signer.assertion_at.lock().unwrap().unwrap();
+    let mut response = valid_response();
+    response["exp"] = json!(wall_secs + seconds);
+    ResponseTemplate::new(200).set_body_json(response)
+}
+
 async fn serve(server: &MockServer, body: Value) {
     Mock::given(method("POST"))
         .and(path("/api/bridge-http/introspect"))
@@ -97,7 +107,7 @@ async fn only_a_complete_hosted_binding_can_mint_a_grant() {
     assert_eq!(grant.account_id(), "account-a");
     assert_eq!(grant.binding().authorization_epoch(), 1);
     assert!(grant.check().is_ok());
-    let assertion_at = signer.assertion_at.lock().unwrap().unwrap();
+    let (assertion_at, _) = signer.assertion_at.lock().unwrap().unwrap();
     assert!(grant.deadline() <= assertion_at + FRESHNESS);
     assert!(grant.refresh_at() <= assertion_at + REFRESH_AFTER);
     assert_eq!(grant.ensure_scope("bridge:read"), Ok(()));
@@ -199,22 +209,43 @@ async fn cache_holds_only_digests_and_verification_is_deduplicated() {
     assert!(cache.contains_key(&token_digest("device-token").unwrap()));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn expiry_caps_both_cached_admission_and_output() {
-    let server = MockServer::start().await;
-    let mut response = valid_response();
-    let expiry = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-        + 2;
-    response["exp"] = json!(expiry);
-    serve(&server, response).await;
-    let grant = test_verifier(&server).verify("device-token").await.unwrap();
-    assert!(grant.deadline() < Instant::now() + Duration::from_secs(2));
-    tokio::time::sleep_until(grant.deadline()).await;
-    assert_eq!(grant.check(), Err(AuthError::Expired));
-    assert_eq!(grant.ensure_scope("bridge:write"), Err(AuthError::Closed));
+    with_manual_time(async {
+        let server = MockServer::start().await;
+        let (verifier, signer) = test_verifier_with_signer(&server);
+        Mock::given(method("POST"))
+            .respond_with(move |_: &wiremock::Request| {
+                response_expiring_after_assertion(&signer, 2)
+            })
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let grant = verifier.verify("device-token").await.unwrap();
+        let until_expiry = grant.deadline() - Instant::now();
+        assert!(until_expiry <= Duration::from_secs(2));
+        let tick = Duration::from_millis(1);
+        tokio::time::advance(until_expiry - tick).await;
+        let cached = verifier.verify("device-token").await.unwrap();
+        assert_eq!(cached.deadline(), grant.deadline());
+
+        tokio::time::advance(tick).await;
+        assert_eq!(grant.check(), Err(AuthError::Expired));
+        assert_eq!(grant.ensure_scope("bridge:write"), Err(AuthError::Closed));
+        assert_eq!(cached.check(), Err(AuthError::Expired));
+        assert_eq!(
+            verifier.verify("device-token").await.err(),
+            Some(AuthError::InvalidCredential)
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -230,7 +261,7 @@ async fn response_delay_does_not_extend_freshness() {
         .await;
     let (verifier, signer) = test_verifier_with_signer(&server);
     let grant = verifier.verify("device-token").await.unwrap();
-    let assertion_at = signer.assertion_at.lock().unwrap().unwrap();
+    let (assertion_at, _) = signer.assertion_at.lock().unwrap().unwrap();
     assert!(grant.deadline() <= assertion_at + FRESHNESS);
     assert!(grant.deadline() < Instant::now() + FRESHNESS - Duration::from_millis(40));
 }
@@ -715,30 +746,35 @@ async fn refresh_cannot_transfer_a_live_lease_between_verifier_instances() {
     assert_eq!(grant.check(), Err(AuthError::Closed));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_response_arriving_after_token_expiry_cannot_create_authority() {
-    let server = MockServer::start().await;
-    let verifier = test_verifier(&server);
-    Mock::given(method("POST"))
-        .respond_with(|_: &wiremock::Request| {
-            let mut response = valid_response();
-            response["exp"] = json!(
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    + 1
-            );
-            ResponseTemplate::new(200)
-                .set_body_json(response)
-                .set_delay(Duration::from_millis(1100))
-        })
-        .mount(&server)
-        .await;
-    assert_eq!(
-        verifier.verify("device-token").await.err(),
-        Some(AuthError::Expired)
-    );
+    with_manual_time(async {
+        let server = MockServer::start().await;
+        let (verifier, signer) = test_verifier_with_signer(&server);
+        let (arrived, observed) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let response_gate = Mutex::new(Some((arrived, released)));
+        Mock::given(method("POST"))
+            .respond_with(move |_: &wiremock::Request| {
+                let response = response_expiring_after_assertion(&signer, 1);
+                let (arrived, released) = response_gate.lock().unwrap().take().unwrap();
+                arrived.send(()).unwrap();
+                released
+                    .recv_timeout(WALL_CLOCK_TEST_TIMEOUT)
+                    .expect("the test releases the hosted response");
+                response
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+        let (result, ()) = tokio::join!(verifier.verify("device-token"), async {
+            observed.await.unwrap();
+            tokio::time::advance(Duration::from_secs(1)).await;
+            release.send(()).unwrap();
+        });
+        assert_eq!(result.err(), Some(AuthError::Expired));
+    })
+    .await;
 }
 
 #[tokio::test]

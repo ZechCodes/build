@@ -17,10 +17,11 @@ export const App = {
   route: { name: "inbox" },
   poll: null, // the current view's change watcher (core/changeEvents.js)
   viewDispose: null, // the current view's teardown (terminal panes, observers)
+  viewFollows: null, // asked with the next route: true when the standing page has taken it up itself
   routeLeaveGuard: null, // async veto owned by the mounted view (for unsaved work)
 
   gated: true, // gate screens own #root until a session is live
-  gateScreen: null, // paints the gate's own screen, while App settings may stand in for it
+  gateScreen: null, // paints the gate's own screen, while settings may stand in for it
   updateAvailable: false, // the served-version watcher found a newer bundle than this one
   devices: [], // committed GET /api/devices rows (devices.js)
   deviceTransportPolicy: null, // account metadata committed with those rows

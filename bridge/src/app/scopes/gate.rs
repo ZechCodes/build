@@ -18,6 +18,7 @@ pub struct AppMutex {
     pub(in crate::app) delivery_settlements: Mutex<VecDeque<tracker::DeliverySettlement>>,
     // The same registry as `AppState::task_deliveries`, reached off-lock.
     pub(in crate::app) task_deliveries: tracker::TaskDeliveryReservations,
+    pub(in crate::app) creation_dispatches: crate::app::creation::CreationDispatches,
     pub(in crate::app) lifecycle_dirty: crate::app::device_lifecycle::DirtyFlag,
     // Installed before the state is shared, so admission never needs a guard.
     update_admission: arc_swap::ArcSwapOption<crate::update::AdmissionGate>,
@@ -49,6 +50,7 @@ impl AppMutex {
             update_admission: arc_swap::ArcSwapOption::new(app.update_admission()),
             store: app.store.clone(),
             task_deliveries: app.task_deliveries.clone(),
+            creation_dispatches: Default::default(),
             tabs: app.session_registry.tab_index(),
             read_view: app.read_view.clone(),
             qa_agent: app.qa_agent,
@@ -58,6 +60,12 @@ impl AppMutex {
             state: ScopedMutex::new(app),
             delivery_settlements: Mutex::default(),
         }
+    }
+
+    /// Mark shutdown before ending child processes, even if a request holds
+    /// the app mutex.
+    pub fn begin_shutdown(&self) {
+        self.signals.begin_shutdown();
     }
 
     /// Device-wide signals that need no admission: reachable while any

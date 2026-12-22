@@ -20,14 +20,16 @@ export function createDeviceProjection(kind, accept = (value) => value ?? null) 
     for (const listener of [...listeners]) listener(deviceId);
   }
 
-  /** Read one device's record into the projection. The newest read wins. */
+  /** Read one device's record into the projection. The newest read moves what
+   *  is held; each caller gets what its own read found. */
   async function read(deviceId) {
     if (!deviceId) return null;
     const turn = Symbol(deviceId);
     reads.set(deviceId, turn);
     const record = await readCached(address(deviceId));
-    if (reads.get(deviceId) === turn) hold(deviceId, record ? accept(record.value) : null);
-    return held.get(deviceId) ?? null;
+    const value = record ? accept(record.value) : null;
+    if (reads.get(deviceId) === turn) hold(deviceId, value);
+    return value;
   }
 
   // A change that names no kind is the whole cache going.

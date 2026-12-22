@@ -3,6 +3,7 @@ use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ impl From<ExitStatus> for ObservedExit {
 pub(super) struct ChildExit {
     child: Arc<Mutex<Child>>,
     observed: Mutex<Option<ObservedExit>>,
+    stop_requested: AtomicBool,
 }
 
 impl ChildExit {
@@ -36,6 +38,7 @@ impl ChildExit {
         Self {
             child,
             observed: Mutex::new(None),
+            stop_requested: AtomicBool::new(false),
         }
     }
 
@@ -56,6 +59,14 @@ impl ChildExit {
 
     pub(super) fn code(&self) -> Option<i32> {
         self.observe().map(|exit| exit.code)
+    }
+
+    pub(super) fn confirmed_provider_exit(&self) -> bool {
+        self.observe().is_some() && !self.stop_requested.load(Ordering::Acquire)
+    }
+
+    pub(super) fn request_stop(&self) {
+        self.stop_requested.store(true, Ordering::Release);
     }
 
     pub(super) fn record(&self, status: ExitStatus) {

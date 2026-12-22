@@ -128,13 +128,7 @@ impl AppState {
         agent_id: &str,
     ) -> Option<Arc<dyn AgentSession>> {
         self.session_registry
-            .live_agent_snapshots()
-            .into_iter()
-            .find(|tab| {
-                tab.instance.as_ref().is_some_and(|instance| {
-                    instance.entity_id == owner && instance.agent_id == agent_id
-                })
-            })
+            .live_execution(owner, agent_id)
             .map(|tab| tab.session)
     }
 
@@ -175,6 +169,9 @@ impl AppState {
             || working
             || self
                 .delivery_queue
+                .compaction_in_flight(&crate::app::agent_tab_id(agent_id))
+            || self
+                .delivery_queue
                 .execution_keys_for(agent_id)
                 .next()
                 .is_some()
@@ -182,20 +179,26 @@ impl AppState {
             return None;
         }
         let instructions = self.compactions.withdraw(owner, agent_id)?;
-        let session = self.live_agent_session(owner, agent_id)?;
+        let tab = self.session_registry.live_execution(owner, agent_id)?;
+        let thread_id = self
+            .agent_conversation(owner, Some(agent_id))
+            .ok()?
+            .id
+            .clone();
+        let instance = tab.instance?;
+        let ticket = self.delivery_queue.reserve_compaction(&tab.key);
         Some(CompactionSend {
-            thread_id: self
-                .agent_conversation(owner, Some(agent_id))
-                .ok()?
-                .id
-                .clone(),
+            thread_id,
+            key: tab.key,
+            instance,
             owner: owner.to_string(),
             agent_id: agent_id.to_string(),
             model_choice,
             choice_revision,
-            session,
+            session: tab.session,
             instructions: Some(instructions),
             maintenance: false,
+            _standalone_ticket: Some(ticket),
         })
     }
 }

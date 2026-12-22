@@ -1,0 +1,9 @@
+{
+  "method": "project.measure_disk",
+  "params": {
+    "project_id": "proj-1"
+  },
+  "result": {
+    "state": "measuring"
+  }
+}

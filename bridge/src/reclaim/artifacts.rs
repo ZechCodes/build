@@ -291,12 +291,12 @@ pub fn size_on_disk(root: &Path, budget: &Budget) -> Result<u64, Unfinished> {
 }
 
 #[cfg(unix)]
-fn allocated(metadata: &std::fs::Metadata) -> u64 {
+pub(crate) fn allocated(metadata: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     metadata.blocks() * 512
 }
 
 #[cfg(not(unix))]
-fn allocated(metadata: &std::fs::Metadata) -> u64 {
+pub(crate) fn allocated(metadata: &std::fs::Metadata) -> u64 {
     metadata.len()
 }

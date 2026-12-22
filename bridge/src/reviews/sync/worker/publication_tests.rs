@@ -77,6 +77,103 @@ fn publication_sql_errors_back_off_until_the_record_is_repaired() {
 }
 
 #[test]
+fn panicking_publications_keep_their_receipt_and_back_off() {
+    let home = tempfile::tempdir().unwrap();
+    let (sender, attempts) = mpsc::channel();
+    let failing = Arc::new(AtomicBool::new(true));
+    let publish_fails = Arc::clone(&failing);
+    let mut worker = Worker::new_admitted(
+        Store::new(home.path()).unwrap(),
+        Arc::new(move |result| {
+            sender.send(result.task_id.clone()).unwrap();
+            assert!(result.task_id != "interrupted" || !publish_fails.load(Ordering::Acquire));
+            PublicationOutcome::Complete
+        }),
+        Arc::new(|_| None),
+    );
+    worker.scanning.as_mut().unwrap().after = Some("discovered".into());
+    let stopped = AtomicBool::new(false);
+    let start = Instant::now();
+    assert!(super::super::catch_turn_panic(|| {
+        worker.publish_reconciled(result("interrupted"), || start);
+    }));
+    assert!(matches!(
+        worker.recover_after_panic(start),
+        PanicRetry::Item
+    ));
+    assert_eq!(attempts.try_recv().unwrap(), "interrupted");
+
+    assert_eq!(
+        worker.scanning.as_ref().unwrap().after.as_deref(),
+        Some("discovered")
+    );
+    worker.publish_reconciled(result("sibling"), || start);
+    assert_eq!(attempts.try_recv().unwrap(), "sibling");
+    let first_retry = start + Duration::from_secs(2);
+    worker.retry_publications(&stopped, || first_retry - Duration::from_millis(1));
+    assert!(attempts.try_recv().is_err());
+    assert!(super::super::catch_turn_panic(|| {
+        worker.retry_publications(&stopped, || first_retry);
+    }));
+    assert!(matches!(
+        worker.recover_after_panic(first_retry),
+        PanicRetry::Item
+    ));
+    assert_eq!(attempts.try_recv().unwrap(), "interrupted");
+
+    failing.store(false, Ordering::Release);
+    let second_retry = start + Duration::from_secs(6);
+    worker.retry_publications(&stopped, || second_retry - Duration::from_millis(1));
+    assert!(attempts.try_recv().is_err());
+    worker.retry_publications(&stopped, || second_retry);
+    assert_eq!(attempts.try_recv().unwrap(), "interrupted");
+    assert!(worker.pending_publications.is_empty());
+}
+
+#[test]
+fn a_panic_after_commit_releases_the_capture_and_later_publishes_the_save() {
+    use crate::reviews::sync::reconcile::recovery::{CaptureJournal, PANIC_AFTER_COMMIT};
+
+    let fixture = Fixture::new();
+    let head = fixture.commit("interrupted.txt");
+    fixture.push();
+    let task = fixture.task_id();
+    let (sender, publications) = mpsc::channel();
+    let mut worker = Worker::new(
+        fixture.store.clone(),
+        Arc::new(move |result| sender.send(result).unwrap()),
+    );
+    let stopped = AtomicBool::new(false);
+    let start = Instant::now();
+    PANIC_AFTER_COMMIT.set(true);
+    assert!(super::super::catch_turn_panic(
+        || worker.turn_at(&stopped, start)
+    ));
+    let review = fixture.review();
+    assert_eq!(review.snapshots.len(), 2);
+    assert_eq!(
+        review.snapshots.last().unwrap().directories[0]
+            .head
+            .as_deref(),
+        Some(head.as_str())
+    );
+    let journal = CaptureJournal::acquire(task, &review.bindings)
+        .expect("unwinding released the review capture lock");
+    drop(journal);
+    assert!(publications.try_recv().is_err());
+
+    worker.recover_after_panic(start);
+    // Retry the saved receipt before journal recovery can supply a new one.
+    worker.retry_publications(&stopped, || start + Duration::from_secs(2));
+    let receipt = publications
+        .try_recv()
+        .expect("the committed save is published");
+    assert_eq!(receipt.task_id, task);
+    assert_eq!(receipt.workspace_id, review.workspace_id);
+    assert_eq!(fixture.review().snapshots.len(), 2);
+}
+
+#[test]
 fn a_new_result_replaces_a_delayed_result_and_can_retry_on_the_next_turn() {
     let home = tempfile::tempdir().unwrap();
     let (sender, attempts) = mpsc::channel();
@@ -154,7 +251,7 @@ fn a_user_retry_wakes_only_its_review_and_keeps_the_failure_backoff() {
         .iter()
         .find(|entry| entry.result.task_id == "two")
         .unwrap()
-        .sql_retry
+        .backoff
         .as_ref()
         .unwrap();
     assert_eq!(second.failures, 2);
@@ -164,7 +261,7 @@ fn a_user_retry_wakes_only_its_review_and_keeps_the_failure_backoff() {
         .iter()
         .find(|entry| entry.result.task_id == "one")
         .unwrap()
-        .sql_retry
+        .backoff
         .as_ref()
         .unwrap();
     assert_eq!(first.failures, 3);
@@ -238,12 +335,11 @@ fn publication_retries_respect_the_turn_limit_and_stop_between_attempts() {
     );
     let mut tasks: Vec<_> = (0..WORK_PER_TURN).map(|n| n.to_string()).collect();
     tasks.extend(["stop".into(), "next".into()]);
-    worker
-        .pending_publications
-        .extend(tasks.iter().map(|task| PendingPublication {
-            result: result(task),
-            sql_retry: None,
-        }));
+    worker.pending_publications.extend(
+        tasks
+            .iter()
+            .map(|task| PendingPublication::fresh(result(task))),
+    );
 
     let start = Instant::now();
     worker.retry_publications(&stopped, || start);

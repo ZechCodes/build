@@ -48,7 +48,7 @@ impl AppState {
         });
         Some(sync::spawn_admitted(
             store,
-            Arc::new(move || alive.strong_count() > 0),
+            Arc::new(move || review_sync_can_run(&alive, crate::logline::say)),
             Arc::new(move |result| {
                 let Some(state) = weak.upgrade() else {
                     return PublicationOutcome::Complete;
@@ -240,6 +240,17 @@ impl AppState {
     }
 }
 
+fn review_sync_can_run(state: &Weak<AppMutex>, log: impl FnOnce(&'static str)) -> bool {
+    let Some(state) = state.upgrade() else {
+        return false;
+    };
+    if state.is_poisoned() {
+        log("review sync: stopped because app state is poisoned. Restart the bridge to resume review sync.");
+        return false;
+    }
+    true
+}
+
 /// Held through Git reconciliation, persistence and publication. It closes
 /// the archive race without holding the app mutex over Git or SQL work.
 struct ReviewSyncLease {
@@ -275,6 +286,38 @@ impl ReviewSyncLease {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn poisoned_app_state_stops_review_sync_and_logs_the_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = AppState::new_unrooted(dir.path().join("worktrees"), "main", true, "unused");
+        let state = Arc::new(AppMutex::new(app));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _app = state.lock().unwrap();
+            panic!("inject poisoned app state");
+        }))
+        .is_err());
+        let weak = Arc::downgrade(&state);
+        let (log, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        let _worker = sync::spawn_admitted(
+            Store::new(dir.path().join("store")).unwrap(),
+            Arc::new(move || review_sync_can_run(&weak, |line| log.send(line).unwrap())),
+            Arc::new(|_| panic!("a worker must never publish through poisoned state")),
+            Arc::new(|_| panic!("a worker must never admit work through poisoned state")),
+            tokio::sync::mpsc::unbounded_channel().1,
+        );
+
+        tokio::time::timeout(Duration::from_secs(45), async {
+            assert_eq!(
+                lines.recv().await,
+                Some("review sync: stopped because app state is poisoned. Restart the bridge to resume review sync.")
+            );
+            assert_eq!(lines.recv().await, None, "worker exits after one diagnostic");
+        })
+        .await
+        .expect("review sync exits on poisoned app state");
+        assert!(state.is_poisoned());
+    }
 
     #[test]
     fn autosync_lease_blocks_archive_until_persistence_finishes() {

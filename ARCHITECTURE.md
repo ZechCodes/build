@@ -4907,8 +4907,15 @@ the app mutex. A monotonic observation generation prevents a delayed load
 from replacing a newer lifecycle observation, even when another review task
 now owns the workspace; installation also rejects a removed workspace.
 A failed observation load preserves the accepted summary for maintenance to
-refresh. Periodic maintenance captures the workspace IDs and an owned review
-reader in its existing capture section, loads review summaries alongside the
+refresh. A panicking sync turn releases its leases and retries interrupted
+claims and publications. It backs off the interrupted item when identified
+and the whole turn otherwise, rereads durable review state, and restarts
+interrupted metadata discovery. A poisoned app mutex stops review sync and
+logs that the bridge needs a restart. The panic diagnostic omits the panic
+message and paths.
+
+Periodic maintenance captures the workspace IDs and an owned review reader
+in its existing capture section, loads review summaries alongside the
 off-lock project refresh, and installs them through the same generation fence
 in its existing apply section. Physical workspace refreshes do not query review
 SQL; startup warms review summaries before shared admission.

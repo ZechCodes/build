@@ -1,6 +1,6 @@
 use super::reconcile::{reconcile_background, SyncResult};
 use super::scheduler::{retry_delay, Scheduler};
-use super::PublicationOutcome;
+use super::{PanicRetry, PublicationOutcome};
 use crate::store::Store;
 use crate::watch::metadata::{metadata_roots, MetadataCallback, MetadataWatchers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -29,14 +29,16 @@ pub(super) struct Worker {
     poll_after: Instant,
     publish: super::SyncPublication,
     pending_publications: VecDeque<PendingPublication>,
+    // Keep a receipt across any operation that could commit or publish it.
+    in_flight_publication: Option<PendingPublication>,
 }
 
 struct PendingPublication {
     result: SyncResult,
-    sql_retry: Option<SqlRetry>,
+    backoff: Option<PublicationBackoff>,
 }
 
-struct SqlRetry {
+struct PublicationBackoff {
     after: Instant,
     failures: u32,
 }
@@ -45,8 +47,19 @@ impl PendingPublication {
     fn fresh(result: SyncResult) -> Self {
         Self {
             result,
-            sql_retry: None,
+            backoff: None,
         }
+    }
+
+    fn back_off(&mut self, now: Instant) {
+        let failures = self
+            .backoff
+            .as_ref()
+            .map_or(1, |retry| retry.failures.saturating_add(1));
+        self.backoff = Some(PublicationBackoff {
+            after: now + retry_delay(failures),
+            failures,
+        });
     }
 
     fn same_owner(&self, result: &SyncResult) -> bool {
@@ -102,6 +115,7 @@ impl Worker {
             poll_after: Instant::now(),
             publish,
             pending_publications: VecDeque::new(),
+            in_flight_publication: None,
         }
     }
     pub(super) fn turn(
@@ -115,14 +129,14 @@ impl Worker {
                 break;
             };
             // Explicit review work gives its owner an immediate attempt.
-            // Keep the failure count so another SQL error still backs off.
+            // Keep the failure count so another failure still backs off.
             match self
                 .pending_publications
                 .iter_mut()
                 .find(|pending| pending.same_owner(&result))
             {
                 Some(PendingPublication {
-                    sql_retry: Some(retry),
+                    backoff: Some(retry),
                     ..
                 }) => retry.after = now,
                 Some(_) => (),
@@ -147,7 +161,12 @@ impl Worker {
             if stopped.load(Ordering::Acquire) {
                 break;
             }
-            let retry = match reconcile_background(&self.store, &task) {
+            self.scheduler.begin(&task);
+            let reconciled = reconcile_background(&self.store, &task, |receipt| {
+                self.in_flight_publication = Some(PendingPublication::fresh(receipt.clone()));
+            });
+            self.in_flight_publication = None;
+            let retry = match reconciled {
                 Ok(result) => {
                     let retry = result.retry;
                     if result.persisted {
@@ -184,7 +203,7 @@ impl Worker {
                 .pop_front()
                 .expect("queued publication");
             if pending
-                .sql_retry
+                .backoff
                 .as_ref()
                 .is_some_and(|retry| now < retry.after)
             {
@@ -197,23 +216,44 @@ impl Worker {
         }
     }
 
-    fn publish_or_retry(&mut self, mut pending: PendingPublication, now: impl FnOnce() -> Instant) {
-        pending.sql_retry = match (self.publish)(&pending.result) {
+    fn publish_or_retry(&mut self, pending: PendingPublication, now: impl FnOnce() -> Instant) {
+        let pending = self.in_flight_publication.insert(pending);
+        let outcome = (self.publish)(&pending.result);
+        let mut pending = self
+            .in_flight_publication
+            .take()
+            .expect("attempt in progress");
+        match outcome {
             PublicationOutcome::Complete => return,
-            // A hold or a busy reservation leaves the SQL failure streak
-            // intact. The entry was already due, so try again next turn.
-            PublicationOutcome::Retry => pending.sql_retry,
-            PublicationOutcome::SqlError => {
-                let failures = pending
-                    .sql_retry
-                    .map_or(1, |retry| retry.failures.saturating_add(1));
-                Some(SqlRetry {
-                    after: now() + retry_delay(failures),
-                    failures,
-                })
-            }
-        };
+            // A hold or a busy reservation leaves the failure streak intact.
+            PublicationOutcome::Retry => {}
+            PublicationOutcome::SqlError => pending.back_off(now()),
+        }
         self.pending_publications.push_back(pending);
+    }
+
+    pub(super) fn recover_after_panic(&mut self, now: Instant) -> PanicRetry {
+        // Admitted leases have unwound. An interrupted scan has already
+        // dropped its cursor, and its expired poll deadline starts a new scan.
+        let delayed_task = self.scheduler.requeue_interrupted(now);
+        let mut delayed_publication = false;
+        if let Some(mut pending) = self.in_flight_publication.take() {
+            delayed_publication = true;
+            // A queued receipt for this owner also rereads the latest save.
+            if !self
+                .pending_publications
+                .iter()
+                .any(|other| other.same_owner(&pending.result))
+            {
+                pending.back_off(now);
+                self.pending_publications.push_back(pending);
+            }
+        }
+        if delayed_task || delayed_publication {
+            PanicRetry::Item
+        } else {
+            PanicRetry::Turn
+        }
     }
 
     fn scan_page(&mut self, now: Instant) {

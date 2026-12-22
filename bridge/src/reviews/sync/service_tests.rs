@@ -79,12 +79,19 @@ impl Running {
         let Some(handle) = self.handle.take() else {
             return;
         };
-        let mut turns = handle.completed_turn.clone();
-        drop(handle);
-        tokio::time::timeout(WATCHDOG, async { while turns.changed().await.is_ok() {} })
-            .await
-            .expect("review sync worker stops after its handle is dropped");
+        stop_and_check(handle).await;
     }
+}
+
+async fn stop_and_check(mut handle: ReviewSyncHandle) {
+    let turns = handle.completed_turn.clone();
+    let worker = handle.worker_task.take().expect("worker task is available");
+    drop(handle);
+    tokio::time::timeout(WATCHDOG, worker)
+        .await
+        .expect("review sync worker stops after its handle is dropped")
+        .expect("review sync worker panicked");
+    assert!(!*turns.borrow(), "review sync worker panicked");
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -181,4 +188,79 @@ async fn dropping_service_handle_stops_future_push_admission() {
     assert_eq!(review(&fixture).await.snapshots.len(), 1);
     assert!(running.invalidations.try_recv().is_err());
     running.stop().await;
+}
+
+#[tokio::test]
+async fn a_panicking_publication_keeps_its_receipt_and_the_worker() {
+    let fixture = fixture().await;
+    let (requested, requests) = mpsc::unbounded_channel();
+    let (published, mut published_rx) = mpsc::unbounded_channel();
+    let first_attempt = AtomicBool::new(true);
+    let _handle = spawn_admitted(
+        fixture.store.clone(),
+        Arc::new(|| true),
+        Arc::new(move |result| {
+            let first = first_attempt.swap(false, Ordering::AcqRel);
+            assert!(!first, "injected publication panic");
+            published.send(result.task_id.clone()).unwrap();
+            PublicationOutcome::Complete
+        }),
+        Arc::new(|_| None),
+        requests,
+    );
+    requested.send(receipt(&fixture)).unwrap();
+
+    let task = tokio::time::timeout(WATCHDOG, published_rx.recv())
+        .await
+        .expect("the publication retry runs")
+        .expect("a panic does not stop the review sync worker");
+    assert_eq!(task, fixture.task_id());
+}
+
+#[tokio::test]
+#[should_panic(expected = "review sync worker panicked")]
+async fn service_teardown_reports_a_panic_in_its_final_turn() {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+
+    let fixture = fixture().await;
+    let (requested, requests) = mpsc::unbounded_channel();
+    let (entered, mut entered_rx) = mpsc::unbounded_channel();
+    let (released, release) = std::sync::mpsc::channel();
+    let release = std::sync::Mutex::new(release);
+    let handle = spawn_admitted(
+        fixture.store.clone(),
+        Arc::new(|| true),
+        Arc::new(move |_| {
+            entered.send(()).unwrap();
+            release.lock().unwrap().recv_timeout(WATCHDOG).unwrap();
+            panic!("injected final turn panic");
+        }),
+        Arc::new(|_| None),
+        requests,
+    );
+    requested.send(receipt(&fixture)).unwrap();
+    tokio::time::timeout(WATCHDOG, entered_rx.recv())
+        .await
+        .expect("the last turn started")
+        .unwrap();
+
+    let mut stopping = Box::pin(stop_and_check(handle));
+    poll_fn(|cx| {
+        assert!(stopping.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    released.send(()).unwrap();
+    stopping.await;
+}
+
+fn receipt(fixture: &Fixture) -> SyncResult {
+    SyncResult {
+        project_path: String::new(),
+        task_id: fixture.task_id().into(),
+        workspace_id: String::new(),
+        persisted: true,
+        retry: false,
+    }
 }

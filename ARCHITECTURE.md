@@ -5698,7 +5698,10 @@ about what those models can do. The text is the first input and names every
 file, so the echo receipts keep matching.
 
 A **voice message** is a file the SPA's recorder made, in the user's own message
-or task comment (`bridge/src/voice_message.rs`). It is heard or not handed over
+or task comment. Both sides know one by the recorder's exact timestamped name
+and the ending that goes with its type (`bridge/src/voice_message.rs`,
+`isVoiceMessage` in `spa/src/core/voiceRecorder.js`), and share the cases in
+`fixtures/voice/recorder-files.json`. It is heard or not handed over
 at all; its name alone is never delivered in its place. Other audio, and files
 from agents, still go by name where they cannot be heard. The rule is applied
 when a post or comment arrives and again as a turn is handed over

@@ -19,18 +19,43 @@ const HEARD_MIMES: [&str; 5] = [
     "audio/ogg",
 ];
 
-/// What the SPA's recorder calls every file it makes
-/// (`spa/src/core/voiceRecorder.js`).
-const RECORDER_PREFIX: &str = "voice-message";
+/// What the SPA's recorder calls every file it makes, `#` standing for a digit
+/// of the time it started (`spa/src/core/voiceRecorder.js`).
+const RECORDER_STEM: &str = "voice-message-####-##-##-##-##-##";
+
+/// The ending the recorder gives each kind of audio it makes.
+const RECORDER_FORMATS: [(&str, &str); 3] = [
+    ("webm", "audio/webm"),
+    ("m4a", "audio/mp4"),
+    ("ogg", "audio/ogg"),
+];
 
 /// Whether `attachment` is audio a model could listen to.
 pub(crate) fn is_recording(attachment: &MessageAttachment) -> bool {
     HEARD_MIMES.contains(&attachment.mime.as_str())
 }
 
-/// Whether `attachment` was spoken into Build's recorder.
+/// Whether `attachment` was spoken into Build's recorder. An audio file the
+/// user attached is not, however alike its name.
 pub(crate) fn is_voice_message(attachment: &MessageAttachment) -> bool {
-    is_recording(attachment) && attachment.name.starts_with(RECORDER_PREFIX)
+    attachment
+        .name
+        .rsplit_once('.')
+        .is_some_and(|(stem, extension)| {
+            is_recorder_stem(stem)
+                && RECORDER_FORMATS.contains(&(extension, attachment.mime.as_str()))
+        })
+}
+
+fn is_recorder_stem(stem: &str) -> bool {
+    stem.len() == RECORDER_STEM.len()
+        && stem
+            .bytes()
+            .zip(RECORDER_STEM.bytes())
+            .all(|(byte, expected)| match expected {
+                b'#' => byte.is_ascii_digit(),
+                _ => byte == expected,
+            })
 }
 
 /// Whether `message` is the user speaking, in the conversation or in a task

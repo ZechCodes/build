@@ -702,12 +702,19 @@ class ChatController {
     return this.#restartCachedPost(address, operationId).finally(() => this.#localPostIds.delete(operationId));
   }
 
-  /** The row becomes a fresh send before the queue is joined, under the lock
-   *  Edit and Dismiss hold so neither can take a message already on its way. */
-  async #restartCachedPost(address, operationId) {
-    const issue = await withFailedPostWrite(address, () => restartUndeliveredPost(address, operationId), operationId);
-    const eligible = issue ? (row) => row.delivery_status === "sending" : () => false;
-    return this.#serializePosts(() => this.#recoverCachedPost(address, operationId, eligible, issue !== "failed"));
+  /** The row becomes a fresh send at once, under the lock Edit and Dismiss
+   *  hold so neither can take a message already on its way. Its place in the
+   *  queue is taken on the press, before that write lands: a message sent in
+   *  the meantime goes after it. */
+  #restartCachedPost(address, operationId) {
+    const restarted = withFailedPostWrite(address, () => restartUndeliveredPost(address, operationId), operationId);
+    // The queue may refuse the send before it awaits the write.
+    void restarted.catch(() => {});
+    return this.#serializePosts(async () => {
+      const issue = await restarted;
+      const eligible = issue ? (row) => row.delivery_status === "sending" : () => false;
+      return this.#recoverCachedPost(address, operationId, eligible, issue !== "failed");
+    });
   }
 
   #recoverCachedPost(address, operationId, eligible, uncertain) {

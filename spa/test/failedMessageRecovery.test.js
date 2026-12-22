@@ -13,7 +13,7 @@ const message = { body: "lost words", attachments: [attachment] };
 const STALE = "2026-01-01T00:00:00.000Z";
 const reply = { type: "message", data: { sequence: 4, role: "agent", body: "reply" } };
 
-let cache, conversationCache, createChatRepository, mergeThreadItems, repositories;
+let cache, conversationCache, createChatRepository, mergeThreadItems, threadSend, repositories;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -23,10 +23,29 @@ beforeEach(async () => {
   conversationCache = await import("../src/core/conversationCache.js");
   ({ createChatRepository } = await import("../src/core/chatRepository.js"));
   ({ mergeThreadItems } = await import("../src/core/thread.js"));
+  threadSend = await import("../src/core/threadSend.js");
   repositories = [];
 });
 
-afterEach(() => repositories.forEach((repository) => repository.dispose()));
+afterEach(() => {
+  repositories.forEach((repository) => repository.dispose());
+  delete navigator.locks;
+});
+
+/** Keep the first write made under an operation's lock waiting on `gate`, as
+ *  another tab holding that lock would. Every later request goes through. */
+function holdFirstWrite(operationId, gate) {
+  let held = false;
+  const request = vi.fn(async (key, write) => {
+    if (!held && key.includes(JSON.stringify(operationId))) {
+      held = true;
+      await gate;
+    }
+    return write();
+  });
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  return request;
+}
 
 const items = async () => (await cache.readCached(threadAddress)).value.items;
 const rowOf = async (operationId) => (await items()).find(({ data }) => data.operation_id === operationId)?.data;
@@ -55,6 +74,13 @@ const bridge = (answer) => vi.fn(async (method, params) => {
   return answer(params);
 });
 const accepts = (params) => ({ ...params, posted_sequence: 9, operation_status: "queued" });
+/** The composer's own send: the row is written, then the post is queued. */
+function submit(controller, body) {
+  const submission = controller.captureSubmission({ body });
+  const staged = threadSend.stageSubmission(threadAddress, submission);
+  const settle = (receipt) => threadSend.settleProvisional(threadAddress, submission, receipt);
+  return { operationId: submission.operationId, sent: threadSend.postSubmission(controller, submission, settle, staged) };
+}
 
 describe("Retry", () => {
   it.each(["uncertain", "failed"])("makes an %s row a fresh send at the end before the wire answers", async (status) => {
@@ -110,6 +136,42 @@ describe("Retry", () => {
 
     expect(postsIn(call)).toEqual([]);
     expect(await items()).toEqual([canonical, reply]);
+  });
+
+  it("goes ahead of a message sent while its cache write is still landing", async () => {
+    await seed("lost", "uncertain");
+    const write = Promise.withResolvers();
+    const locks = holdFirstWrite("lost", write.promise);
+    let sequence = 8;
+    const { controller, call } = open(bridge((params) => ({ ...accepts(params), posted_sequence: ++sequence })));
+
+    const retried = controller.retryCachedPost("lost");
+    const next = submit(controller, "sent after");
+    await vi.waitFor(async () => expect(await rowOf(next.operationId)).toMatchObject({ body: "sent after" }));
+    expect(locks).toHaveBeenCalled();
+    write.resolve();
+    await Promise.all([retried, next.sent]);
+
+    expect(postsIn(call).map((post) => post.operation_id)).toEqual(["lost", next.operationId]);
+    expect((await items()).map(({ data }) => [data.operation_id, data.sequence])).toEqual([["lost", 9], [next.operationId, 10]]);
+  });
+
+  it("lets the next message go when its cache write fails", async () => {
+    await seed("lost", "uncertain");
+    const write = Promise.withResolvers();
+    const locks = holdFirstWrite("lost", write.promise);
+    const { controller, call } = open(bridge(accepts));
+
+    const retried = controller.retryCachedPost("lost");
+    const refused = expect(retried).rejects.toThrow("disk full");
+    const next = submit(controller, "sent after");
+    await vi.waitFor(() => expect(locks).toHaveBeenCalled());
+    write.reject(new Error("disk full"));
+    await refused;
+    await next.sent;
+
+    expect(postsIn(call).map((post) => post.operation_id)).toEqual([next.operationId]);
+    expect(await rowOf("lost")).toMatchObject({ body: message.body, delivery_status: "uncertain", local_post: { retryable: true } });
   });
 
   it("resumes after a reload that interrupted it, under the same operation", async () => {

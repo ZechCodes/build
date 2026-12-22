@@ -7280,8 +7280,10 @@ checked against the bridge but cannot be replayed automatically.
 An uncertain or failed post is headed by an alert icon and its delivery issue
 in place of the avatar, name and time (`core/undeliveredPost.js`). It offers
 Edit and Dismiss, and Retry when its saved intent can be sent again. Retry
-first rewrites the cached row as a fresh `sending` message at the end of the
-conversation, then joins the ordered send queue under the same operation ID.
+takes its place in the ordered send queue on the press, under the same
+operation ID, and rewrites the cached row as a fresh `sending` message at the
+end of the conversation. The queued send waits for that write, so a message
+sent meanwhile follows it; a write that fails gives up the place.
 Repeat presses join nothing, and another failure returns to the same row. Edit
 first saves the message text, attachment descriptors and viewing context in an
 empty composer draft, then removes the row and focuses the composer. An

@@ -1,9 +1,9 @@
-//! How long each fork took on the thread that called it. Observation only:
-//! the core policy's atfork hook is the one place every ordinary child's
-//! fork passes, so its prepare and parent slots stamp the monotonic clock
-//! around the fork. A fork of a large process copies its page tables while
-//! holding `mmap_lock`, and every other thread's page fault or mmap waits
-//! behind it; these samples name that wait.
+//! Observe how long recorded forks take on the thread that called them.
+//! The core policy's atfork prepare and parent handlers stamp the monotonic
+//! clock around forks that reach them. Ordinary shim spawns can use
+//! `posix_spawn` and bypass these handlers. A full fork copies page tables
+//! under `mmap_lock`, so page faults and mmap on other threads can stall
+//! while the fork runs.
 //!
 //! The handlers run between fork's halves, so they only read the clock and
 //! write atomics into a preallocated ring. Nothing in them allocates, locks
@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
-/// Forks slower than this get a line of their own; every fork counts.
+/// Recorded forks at or above this threshold get a line of their own.
 const SLOW_FORK: Duration = Duration::from_millis(10);
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 const SLOTS: usize = 256;
@@ -86,8 +86,7 @@ pub(super) fn report() {
     }
 }
 
-/// Every fork since the bridge started, so the cost shows even when no
-/// single fork is slow enough to log.
+/// Totals for recorded forks, published with each slow-fork line.
 #[derive(Default)]
 struct ForkTotals {
     forks: u64,

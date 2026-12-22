@@ -145,17 +145,34 @@ keeps the soft limit at zero and produces a startup warning, rather than
 failing with `EINVAL`. Other policy installation errors fail startup before
 credential reads.
 
-Ordinary command constructors force fork, and an allocation-free
-`pthread_atfork` child hook restores the captured limit/filter. It opens its
-proc filter before clearing child dumpability changes ownership, then uses raw
-`getrlimit` to clamp both restored limits to the current hard limit. This also
-handles an operator lowering the bridge's hard limit after startup. Existing
-portable-pty and libgit2 fork paths need no dependency changes. The child stays
-non-dumpable while it holds inherited daemon memory; exec resets that flag. A
-child that never execs keeps that memory protected and its restored limits,
-without allocation, locks or logging in the hook. The committed
-`core_dump_command_guard` test prevents raw command construction outside the
-protected factory in production sources.
+On Linux, `core_dump::command` normally uses the restore shim in
+`bridge/src/core_dump/restore_shim.rs`. It starts `/proc/self/exe` without
+a pre-exec hook so Rust can use `posix_spawn` and avoid copying the daemon's
+page tables. Before `main`, the shim restores the launcher's core limit
+and dump filter in its fresh address space and execs the target in the
+same process. Restoration clamps both limits to the current hard limit.
+
+`core_dump::forked_command` forces a full fork for programs the shim cannot
+preflight, including relative paths, so callers get direct spawn errors.
+The runtime launcher readiness probe uses it for the target's `ETXTBSY`
+errno. The hosted connector, webhook sandbox, and PR hook writer use it
+for their own pre-exec work. Forks through portable-pty and libgit2 also
+use the registered policy hook when they reach `pthread_atfork`. For an
+ordinary full fork, the allocation-free child hook opens the proc filter
+before clearing dumpability, then restores the filter and clamps the
+limits to the current hard limit. The child stays non-dumpable while it
+holds inherited daemon memory, and exec resets that flag. The
+`core_dump_command_guard` test checks that production commands use the
+protected factory.
+
+For renewed fork-latency investigation, start with `fork_timing slow_fork`
+in the daemon log. The `serve` reporter in
+`bridge/src/core_dump/fork_timing.rs` logs recorded forks of at least 10 ms
+with running totals for the samples processed through that line and a
+separate count of dropped samples. Faster forks after the last line have
+no published total until another slow fork is logged. The hook sees only
+forks that reach `pthread_atfork`. The thread ID is the only attribution
+in the log.
 
 Connector spawns use a scoped const-TLS marker to skip ordinary restoration,
 keeping the daemon policy across fork. Their own pre-exec hook sets both core

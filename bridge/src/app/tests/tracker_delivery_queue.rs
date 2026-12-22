@@ -201,6 +201,11 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
         .unwrap());
     assert_eq!(checkpoint.state, "provisioning");
     assert_ne!(checkpoint.reservation["materialized"], true);
+    {
+        let app = state.lock().unwrap();
+        let source = &app.projects.get(&project).unwrap().sources[0].path;
+        assert!(app.path_filesystem_busy(source));
+    }
     assert!(delivery_step(&Arc::downgrade(&state), 1).unwrap().unwrap());
     let delivered = store.load_delivery_intent(&first.id).unwrap().unwrap();
     assert_eq!(delivered.state, "delivered");
@@ -209,6 +214,11 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
     assert_eq!(delivered.reservation["materialized"], true);
     assert!(store.operation(&first.operation_id).unwrap().is_some());
     let app = state.lock().unwrap();
+    assert_workspace_materialized(&app, reserved_workspace);
+    assert_eq!(app.device_registry_job_count(), 0);
+}
+
+fn assert_workspace_materialized(app: &AppState, reserved_workspace: &str) {
     let workspace = app.workspaces.get(reserved_workspace).unwrap();
     assert!(workspace.managed);
     assert_eq!(workspace.status, crate::workspace::WorkspaceStatus::Ready);
@@ -217,5 +227,4 @@ fn delivery_queue_retains_completed_git_until_its_task_can_settle() {
         .map(|entry| entry.unwrap().file_name())
         .collect::<Vec<_>>();
     assert_eq!(reservations, [std::ffi::OsString::from(reserved_workspace)]);
-    assert_eq!(app.active_device_registry_jobs, 0);
 }

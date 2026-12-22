@@ -336,14 +336,14 @@ pub struct AppState {
     deletion_reconciliation_failed: std::cell::Cell<bool>,
     secret_membership_dirty: std::cell::Cell<bool>,
     secret_membership_revision: secret_storage::MembershipRevision,
-    /// Projects one of whose sources is moving; their workers wait (#533).
-    source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
     /// Revisions fenced review checks hold against new writer reservations.
     writer_revisions: workspaces::writer_revisions::WriterRevisions,
     active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
+    // Jobs settled explicitly use the manual count. Owned jobs keep a lease.
     active_device_registry_jobs: usize,
+    leased_device_registry_jobs: Arc<()>,
     worktrees_root: std::path::PathBuf,
     /// Durable multi-source workspaces plus adopted legacy Git-root checkouts.
     workspaces: crate::workspace::WorkspaceRegistry,
@@ -506,13 +506,9 @@ pub struct AppState {
     /// Parks the next creation once its activity is claimed, off the lock.
     #[cfg(test)]
     pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
-    creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
-    /// Rows a lifecycle verb has claimed and not yet settled: the board's
-    /// carrier for a checkout being cut or discarded right now, and the claim
-    /// that keeps a second verb off the same name, branch or checkout while its
-    /// git runs. Never persisted — everything one leaves behind on a crash is
-    /// re-derived by the scan (see `Bridge Concurrency Primitives.md` §5).
-    pending_rows: Vec<Arc<crate::lifecycle::PendingRow>>,
+    workspace_claims: workspaces::lifecycle_claims::WorkspaceLifecycleClaims,
+    /// Ordered board rows for lifecycle work in flight.
+    lifecycle_claims: runtime::lifecycle::LifecycleClaims,
     /// Where who is working goes, so a death that runs no shutdown still
     /// leaves a roster to resume from. `None` outside the daemon.
     live_roster: Option<crate::resume::LiveRoster>,
@@ -617,10 +613,6 @@ pub struct AppState {
     /// The device's own idle threshold and prune switch (#167), over
     /// `reclaim_policy` wherever the environment did not set them.
     reclaim_settings: crate::reclaim::ReclaimSettings,
-    /// Workspaces the reclaim service or `workspace.reclaim` is between
-    /// measuring and removing. While one is here, no agent turn is delivered
-    /// in it, and nothing Build does writes in it or removes it.
-    reclaim_reserved: HashMap<String, workspaces::ReclaimReservation>,
     /// Set when the daemon is going down: a sweep still walking stops at its
     /// next entry.
     reclaim_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -910,11 +902,11 @@ impl AppState {
             deletion_reconciliation_failed: std::cell::Cell::new(false),
             secret_membership_dirty: std::cell::Cell::new(false),
             secret_membership_revision: Default::default(),
-            source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
             writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
+            leased_device_registry_jobs: Arc::new(()),
             worktrees_root,
             workspaces,
             projects_dir,
@@ -1007,8 +999,8 @@ impl AppState {
             creation_sweep_witness: None,
             #[cfg(test)]
             creation_activity_pause: None,
-            creation_roots: Default::default(),
-            pending_rows: Vec::new(),
+            workspace_claims: Default::default(),
+            lifecycle_claims: Default::default(),
             live_roster: None,
             #[cfg(test)]
             force_stale_diff_caches: false,
@@ -1037,7 +1029,6 @@ impl AppState {
             source_sync_git_inputs: Default::default(),
             source_sync_nudge: Default::default(),
             source_sync_stop: Default::default(),
-            reclaim_reserved: HashMap::new(),
             reclaim_policy: Default::default(),
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),
@@ -1129,9 +1120,20 @@ impl AppState {
     /// when the daemon died as `interrupted`, and abandon tasks whose worktrees are
     /// gone. A corrupt task file is a hard error naming the file — boot fails
     /// rather than silently dropping a task.
-    pub fn with_task_store(mut self, dir: impl Into<std::path::PathBuf>) -> Result<Self, String> {
+    pub fn with_task_store(self, dir: impl Into<std::path::PathBuf>) -> Result<Self, String> {
         let dir = dir.into();
-        let parent = dir
+        self.with_resolved_task_store(&dir, &dir)
+    }
+
+    /// Open the store at the path resolved during locking. Validate the
+    /// harness state root against the configured path so a symlink at the
+    /// task directory's leaf does not move the harness or upload ledger.
+    pub fn with_resolved_task_store(
+        mut self,
+        dir: &std::path::Path,
+        configured_dir: &std::path::Path,
+    ) -> Result<Self, String> {
+        let parent = configured_dir
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
@@ -1145,7 +1147,10 @@ impl AppState {
             ));
         }
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
-        let stored = load_stored_tasks(dir, self.config_loaded_from_disk.then_some(&config))?;
+        let stored = load_stored_tasks(
+            dir.to_path_buf(),
+            self.config_loaded_from_disk.then_some(&config),
+        )?;
         self.restore_stored_tasks(stored)?;
         self.task_admission_seed = arc_swap::ArcSwap::from_pointee(
             self.store

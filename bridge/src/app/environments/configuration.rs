@@ -1,6 +1,6 @@
 //! Prospective configuration is invisible while repository/volume probes run.
 use crate::app::projects::{ProjectConfiguration, ProjectRegistry};
-use crate::app::runtime::lifecycle::AppReservation;
+use crate::app::runtime::lifecycle::{AppReservation, LifecycleClaim};
 use crate::app::snapshot_projection::{ProjectSnapshotRefresh, RenderedProjectSnapshotRefresh};
 use crate::app::{AppState, DeferredWork, VerbReply};
 use crate::isolation::Isolation;
@@ -13,9 +13,23 @@ use std::sync::Arc;
 type Finish = Box<dyn FnOnce(&mut AppState, Result<Value, String>) -> Result<Value, String> + Send>;
 type Validate =
     Box<dyn FnOnce(&AppState, &RenderedProjectSnapshotRefresh) -> Result<(), String> + Send>;
-struct ConfigurationChecks {
+pub(super) struct ConfigurationChecks<'a> {
     validate: Validate,
     cloned_paths: Vec<PathBuf>,
+    predecessor: Option<&'a LifecycleClaim>,
+}
+
+impl<'a> ConfigurationChecks<'a> {
+    pub(super) fn checked(
+        predecessor: Option<&'a LifecycleClaim>,
+        validate: impl FnOnce(&AppState) -> Result<(), String> + Send + 'static,
+    ) -> Self {
+        Self {
+            validate: Box::new(move |app, _| validate(app)),
+            cloned_paths: vec![],
+            predecessor,
+        }
+    }
 }
 struct ConfigurationProbe {
     refresh: ProjectSnapshotRefresh,
@@ -185,10 +199,7 @@ impl AppState {
             isolation,
             repositories,
             finish,
-            ConfigurationChecks {
-                validate: Box::new(move |app, _| validate(app)),
-                cloned_paths: vec![],
-            },
+            ConfigurationChecks::checked(None, validate),
         )
     }
 
@@ -213,11 +224,12 @@ impl AppState {
             ConfigurationChecks {
                 validate: Box::new(validate),
                 cloned_paths,
+                predecessor: None,
             },
         )
     }
 
-    fn defer_environment_configuration(
+    pub(super) fn defer_environment_configuration(
         &mut self,
         id: &str,
         change: impl FnOnce(&mut ProjectRegistry) -> Result<(), String>,
@@ -226,14 +238,14 @@ impl AppState {
         finish: impl FnOnce(&mut AppState, Result<Value, String>) -> Result<Value, String>
             + Send
             + 'static,
-        checks: ConfigurationChecks,
+        checks: ConfigurationChecks<'_>,
     ) -> Result<VerbReply, String> {
         let prepared = self.prepare_environment_configuration(id, change);
         let (previous, prospective, mut refresh, row) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => return finish(self, Err(error)).map(VerbReply::from),
         };
-        let reservation = match self.reserve_row(row) {
+        let reservation = match self.reserve_row_for_stage(row, checks.predecessor) {
             Ok(row) => AppReservation::row_only(row),
             Err(error) => return finish(self, Err(error)).map(VerbReply::from),
         };

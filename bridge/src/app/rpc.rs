@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
+use crate::app::session_summaries::UserActivityWrite;
 use crate::app::VerbReply;
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
@@ -11,6 +12,7 @@ use crate::execution::AfterReply;
 use crate::execution::CallContext as SessionSender;
 use crate::execution::FrameHandler;
 use crate::orchestrator::OrchestratorError;
+use crate::session_summary::UserSession;
 use crate::timing::FrameTimer;
 use crate::timing::LoggedAppLock;
 use crate::transport;
@@ -613,11 +615,19 @@ pub(super) fn route_guard<'a>(
         && !app
             .reservation()
             .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+        && !dispatches_beside_registry_job(&app, method)
     {
         drop(app);
         return Ok(timer.lock(state));
     }
     Ok(app)
+}
+
+/// An in-flight registry writer prevents device reconciliation. Dismissing an
+/// ask only writes its task, and a delete checks its own removal conflicts.
+fn dispatches_beside_registry_job(app: &AppState, method: &str) -> bool {
+    app.device_registry_job_count() != 0
+        && matches!(method, "tasks.dismiss_ask" | "workspace.delete")
 }
 
 impl AppState {
@@ -685,11 +695,12 @@ fn routed(
             timer.mark_request("external_end");
             #[cfg(test)]
             timer.mark_request("apply_start");
-            let (applied, wake_delivery) = done
+            let (applied, wake_delivery, activity) = done
                 .lock_settlement(state, timer)
                 .apply_deferred_stage_with_delivery(method, params, done);
             #[cfg(test)]
             timer.mark_request("apply_end");
+            UserActivityWrite::persist(activity);
             match applied {
                 DeferredNext::Answered(answer) => {
                     break (answer.map_err(ApiError::classify), wake_delivery);
@@ -891,7 +902,11 @@ impl AppState {
             leaves,
         ) = {
             let mut app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
-            app.initialize_snapshot_projection();
+            if !app.snapshot_projection_initialized() {
+                drop(app);
+                Self::retry_snapshot_projection(&state);
+                app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
+            }
             app.initialize_read_context();
             (
                 Arc::clone(&app.frame_clock),
@@ -1157,6 +1172,15 @@ impl AppState {
     /// interaction. One table rather than fifteen call sites: the policy is the
     /// kind of thing that drifts when it lives next to the code it describes.
     pub(in crate::app) fn stamp_interaction_for(&mut self, method: &str, params: &Value) {
+        let observed = self.observe_interaction_for(method, params);
+        super::session_summaries::persist_activity(self.store.as_ref(), observed);
+    }
+
+    pub(in crate::app) fn observe_interaction_for(
+        &mut self,
+        method: &str,
+        params: &Value,
+    ) -> Option<UserSession> {
         let param = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_string);
         let touched: Vec<String> = INTERACTION_VERBS
             .iter()
@@ -1166,10 +1190,10 @@ impl AppState {
         for id in touched {
             self.touch_attention(&id);
         }
-        if USER_ACTIVITY_VERBS.contains(&method) {
-            let now = i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX);
-            self.note_user_activity(now);
+        if !USER_ACTIVITY_VERBS.contains(&method) {
+            return None;
         }
+        self.observe_user_activity(super::session_summaries::now_ms())
     }
 }
 
@@ -1361,6 +1385,7 @@ mod request_effect_lock_tests {
                 session_instance: None,
                 screen: Some(crate::screen::ScreenHandle::new("term-1", 80, 24)),
                 live: true,
+                end: Default::default(),
                 call_sequences: Default::default(),
                 last_delivered_at: None,
             };

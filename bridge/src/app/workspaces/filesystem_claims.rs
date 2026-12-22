@@ -1,6 +1,5 @@
 //! Filesystem jobs retain a footprint through work and settlement.
 use crate::app::{AppState, DeferredGit};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
@@ -80,7 +79,6 @@ impl RemovalFilesystemClaims {
 #[derive(Default)]
 pub(in crate::app) struct FilesystemClaims {
     active: Vec<Weak<Footprint>>,
-    delivery: HashMap<String, FilesystemLease>,
 }
 
 impl FilesystemClaims {
@@ -235,22 +233,6 @@ impl AppState {
             || self.active_deferred_filesystem_jobs.active().any(|lease| {
                 matches!(&*lease, Footprint::SourceSync { git, .. } if git.overlaps_registrations([path]))
             })
-    }
-
-    pub(in crate::app) fn claim_delivery_filesystem(
-        &mut self,
-        id: &str,
-        git: Option<&DeferredGit>,
-    ) {
-        if let Some(lease) = git.and_then(|git| self.claim_git_filesystem(git)) {
-            self.active_deferred_filesystem_jobs
-                .delivery
-                .insert(id.to_owned(), lease);
-        }
-    }
-
-    pub(in crate::app) fn release_delivery_filesystem(&mut self, id: &str) {
-        self.active_deferred_filesystem_jobs.delivery.remove(id);
     }
 
     pub(in crate::app) fn workspace_filesystem_busy(&self, id: &str) -> bool {

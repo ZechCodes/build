@@ -21,7 +21,9 @@
 set -euo pipefail
 
 usage() { printf 'usage: %s <existing directory on the heavy drive>\n' "$0" >&2; exit 2; }
-[ $# -eq 1 ] && [ -d "$1" ] || usage
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    usage
+fi
 BASE=$(realpath -e -- "$1")
 case "$BASE" in
     /*) ;;
@@ -66,8 +68,10 @@ trap cleanup EXIT
 make_scratch() {
     local dir
     dir=$(mktemp -d "$2.XXXXXX")
-    is_scratch_path "$dir" && [ -d "$dir" ] && [ ! -L "$dir" ] && [ -z "$(ls -A -- "$dir")" ] ||
-        { printf 'unexpected scratch root %s\n' "${dir:-<empty>}" >&2; exit 2; }
+    if ! is_scratch_path "$dir" || [ ! -d "$dir" ] || [ -L "$dir" ] || [ -n "$(ls -A -- "$dir")" ]; then
+        printf 'unexpected scratch root %s\n' "${dir:-<empty>}" >&2
+        exit 2
+    fi
     SCRATCH_DIRS+=("$dir")
     printf -v "$1" '%s' "$dir"
 }

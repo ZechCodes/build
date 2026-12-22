@@ -260,12 +260,16 @@ fn usage_reports_do_not_bypass_pending_rows_or_in_flight_delivery() {
         &mut recorded,
     );
     post_operation(state, &run_id, &agent_id, "first", 0);
-    state.pending_rows.push(
-        crate::lifecycle::PendingRow::creating(run_id.clone(), None, "pending".into()).into(),
-    );
+    let pending = state
+        .reserve_row(crate::lifecycle::PendingRow::creating(
+            run_id.clone(),
+            None,
+            "pending".into(),
+        ))
+        .unwrap();
     assert!(state.take_pending_turns().is_empty());
     assert_eq!(state.delivery_queue.queued_len(), 1);
-    state.pending_rows.clear();
+    drop(pending);
     let mut taken = state.take_pending_turns();
     let (_, mark) = taken.next_turn().expect("ordinary blocker is gone");
     post_operation(state, &run_id, &agent_id, "second", 0);

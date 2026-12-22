@@ -1,11 +1,13 @@
 //! Environment source updates share the project's serialized filesystem mutation.
+use super::configuration::ConfigurationChecks;
 use crate::app::projects::scoped_source_edit::SourceEditOperation;
 use crate::app::projects::source_update::{
     checked_source_edit, remote_mutation_paths, source_update_paths, ObservedSourceUpdate,
     SerializedSourceUpdate, SourceEdit, SourceUpdateScope,
 };
-use crate::app::projects::{resolve_source_move, ProjectSource};
-use crate::app::{require_str, AppState};
+use crate::app::projects::{resolve_source_move, ProjectSource, SourceMoveClaim};
+use crate::app::runtime::lifecycle::{LifecycleClaim, LifecycleSettlement};
+use crate::app::{require_str, AppState, VerbReply};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
@@ -19,29 +21,66 @@ struct SourceAddress {
     repositories: Vec<std::path::PathBuf>,
 }
 
-#[derive(Clone)]
-pub(super) struct EnvironmentSourceMove {
-    pub(super) environment: String,
-    pub(super) projects: Vec<String>,
+struct SourceSettlement {
+    address: SourceAddress,
+    held: Vec<SourceMoveClaim>,
 }
 
-impl EnvironmentSourceMove {
-    pub(super) fn begin(&self, app: &mut AppState) {
-        app.source_moves.begin_environment(&self.environment);
-        for project in &self.projects {
-            app.source_moves.begin(project);
-        }
+impl LifecycleSettlement<ObservedSourceUpdate> for SourceSettlement {
+    fn settle(
+        self,
+        app: &mut AppState,
+        result: Result<ObservedSourceUpdate, String>,
+    ) -> Result<VerbReply, String> {
+        self.settle_source(app, result, None)
     }
 
-    pub(super) fn end(self, app: &mut AppState) {
-        for project in &self.projects {
-            app.source_moves.end(project);
+    fn settle_claimed(
+        self,
+        app: &mut AppState,
+        result: Result<ObservedSourceUpdate, String>,
+        claim: &LifecycleClaim,
+    ) -> Result<VerbReply, String> {
+        self.settle_source(app, result, Some(claim))
+    }
+}
+
+impl SourceSettlement {
+    fn settle_source(
+        self,
+        app: &mut AppState,
+        result: Result<ObservedSourceUpdate, String>,
+        predecessor: Option<&LifecycleClaim>,
+    ) -> Result<VerbReply, String> {
+        match result {
+            Ok(updated) => app.settle_environment_source_edit(
+                self.address,
+                updated.updated,
+                self.held,
+                predecessor,
+            ),
+            Err(error) => {
+                app.observe_failed_environment_edit(self.address, error, self.held, predecessor)
+            }
         }
-        app.source_moves.end_environment(&self.environment);
     }
 }
 
 impl AppState {
+    pub(super) fn claim_environment_source_moves(
+        &self,
+        id: &str,
+        projects: &[String],
+    ) -> Vec<SourceMoveClaim> {
+        let mut claims = vec![self.projects.claim_environment_source_move(id)];
+        claims.extend(
+            projects
+                .iter()
+                .map(|project| self.projects.claim_project_source_move(project)),
+        );
+        claims
+    }
+
     pub(crate) fn environment_update_source(
         &mut self,
         params: &Value,
@@ -72,12 +111,8 @@ impl AppState {
             .map(|path| self.environment_source_move(&id, &source, path))
             .transpose()?;
         let edit = checked_source_edit(params, &source, path)?;
-        let claim = EnvironmentSourceMove {
-            environment: id.clone(),
-            projects: projects.clone(),
-        };
         if !edit.needs_git() {
-            claim.begin(self);
+            let claims = self.claim_environment_source_moves(&id, &projects);
             return self.settle_environment_source_edit(
                 SourceAddress {
                     environment: id,
@@ -94,7 +129,8 @@ impl AppState {
                     checkouts_updated: 0,
                     checkouts_failed: vec![],
                 },
-                claim,
+                claims,
+                None,
             );
         }
         let workspace_checkouts = if edit.remote.is_some() {
@@ -138,24 +174,13 @@ impl AppState {
             edit,
             repositories,
         };
-        let held = claim.clone();
-        let deferred = self
-            .defer_project(
-                source.path,
-                title,
-                PendingState::Updating,
-                mutation,
-                move |app: &mut AppState, result: Result<ObservedSourceUpdate, String>| match result
-                {
-                    Ok(updated) => {
-                        app.settle_environment_source_edit(address, updated.updated, held)
-                    }
-                    Err(error) => app.observe_failed_environment_edit(address, error, held),
-                },
-            )?
-            .with_filesystem_paths(filesystem_paths);
-        claim.begin(self);
-        Ok(deferred)
+        let deferred =
+            self.defer_project_holding(source.path, title, PendingState::Updating, |app| {
+                let held =
+                    app.claim_environment_source_moves(&address.environment, &address.projects);
+                (mutation, SourceSettlement { address, held })
+            })?;
+        Ok(deferred.with_filesystem_paths(filesystem_paths))
     }
     fn environment_source_move(
         &self,
@@ -205,7 +230,8 @@ impl AppState {
         &mut self,
         address: SourceAddress,
         updated: SourceUpdated,
-        held: EnvironmentSourceMove,
+        held: Vec<SourceMoveClaim>,
+        predecessor: Option<&LifecycleClaim>,
     ) -> Result<crate::app::VerbReply, String> {
         let validation = (|| {
             self.validate_environment_source_path(
@@ -226,7 +252,7 @@ impl AppState {
             Ok::<_, String>(())
         })();
         if let Err(error) = validation {
-            return self.observe_failed_environment_edit(address, error, held);
+            return self.observe_failed_environment_edit(address, error, held, predecessor);
         }
         let moves = address
             .edit
@@ -241,7 +267,7 @@ impl AppState {
         let sync_base = address.edit.sync_base;
         let checkouts_updated = updated.checkouts_updated;
         let failed = updated.checkouts_failed.iter().map(|f| json!({"workspace_id":f.workspace_id,"path":f.path.display().to_string(),"reason":f.reason})).collect::<Vec<_>>();
-        self.commit_environment_configuration_checked(
+        self.defer_environment_configuration(
             &address.environment,
             |projects| {
                 let source = projects
@@ -265,7 +291,7 @@ impl AppState {
             None,
             address.repositories,
             move |app, result| {
-                held.end(app);
+                drop(held);
                 let mut row = result?;
                 if sync_base == Some(true) {
                     app.request_environment_source_sync(&id, &source_id);
@@ -274,7 +300,7 @@ impl AppState {
                 row["checkouts_failed"] = json!(failed);
                 Ok(row)
             },
-            move |app| {
+            ConfigurationChecks::checked(predecessor, move |app| {
                 if app
                     .projects
                     .environment_source_topology_revision(&check_id, &check_source)
@@ -289,24 +315,26 @@ impl AppState {
                     )?;
                 }
                 Ok(())
-            },
+            }),
         )
     }
     fn observe_failed_environment_edit(
         &mut self,
         address: SourceAddress,
         error: String,
-        held: EnvironmentSourceMove,
+        held: Vec<SourceMoveClaim>,
+        predecessor: Option<&LifecycleClaim>,
     ) -> Result<crate::app::VerbReply, String> {
-        self.commit_environment_configuration_with(
+        self.defer_environment_configuration(
             &address.environment,
             |_| Ok(()),
             None,
             address.repositories,
-            move |app, _| {
-                held.end(app);
+            move |_, _| {
+                drop(held);
                 Err(error)
             },
+            ConfigurationChecks::checked(predecessor, |_| Ok(())),
         )
     }
     pub(crate) fn environment_sync_source(

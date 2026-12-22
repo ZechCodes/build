@@ -10,8 +10,8 @@
 //! taken waits for it, for at most `LARGE_CALL_WAIT`, in one line for the
 //! whole bridge. It waits before its handler reads the body, and holds a
 //! socket and its place in the line: no part of a turn, and no bytes of any
-//! pool. The total, family and opening byte pools never wait: they refuse at
-//! once.
+//! pool. An ordinary call can wait briefly for its family's or opening's
+//! bytes before reading its body. The total byte pool always refuses at once.
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -62,6 +62,10 @@ pub const LARGE_CALL_WAIT: Duration = Duration::from_secs(5);
 pub const MAX_OPENING_LARGE_CALL_WAITERS: usize = 4;
 pub const MAX_LARGE_CALL_WAITERS: usize = 16;
 const _: () = assert!(MAX_LARGE_CALL_WAITERS * 8 <= MAX_SOCKETS);
+/// Ordinary calls can wait through a short burst without reserving bytes.
+const ORDINARY_BYTE_WAIT: Duration = Duration::from_millis(250);
+const MAX_ORDINARY_BYTE_WAITERS: usize = 8;
+const _: () = assert!((MAX_LARGE_CALL_WAITERS + MAX_ORDINARY_BYTE_WAITERS) * 4 <= MAX_SOCKETS);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuotaExceeded;
@@ -173,6 +177,8 @@ pub struct BufferBudget {
     large_calls: Arc<Semaphore>,
     large_call_waiters: Arc<Semaphore>,
     large_call_wait: Duration,
+    ordinary_byte_waiters: Arc<Semaphore>,
+    bytes_returned: Arc<Notify>,
     line: Arc<Line>,
 }
 
@@ -190,7 +196,17 @@ pub struct BufferReservation {
     // The turn ends last, so the call it wakes finds the bytes returned.
     _family: Option<FamilyReservation>,
     _permits: Vec<OwnedSemaphorePermit>,
+    _bytes_returned: Option<BytesReturned>,
     _turn: Option<Turn>,
+}
+
+/// Wakes ordinary callers after the family count and pool permits are back.
+struct BytesReturned(Arc<Notify>);
+
+impl Drop for BytesReturned {
+    fn drop(&mut self) {
+        self.0.notify_waiters();
+    }
 }
 
 /// A large call's turn: its opening's one, one of the bridge's two, and its
@@ -324,6 +340,8 @@ impl Default for BufferBudget {
             large_calls: Arc::new(Semaphore::new(2)),
             large_call_waiters: Arc::new(Semaphore::new(MAX_LARGE_CALL_WAITERS)),
             large_call_wait: LARGE_CALL_WAIT,
+            ordinary_byte_waiters: Arc::new(Semaphore::new(MAX_ORDINARY_BYTE_WAITERS)),
+            bytes_returned: Arc::default(),
             line: Arc::default(),
         }
     }
@@ -362,9 +380,8 @@ impl BufferBudget {
         self.reserve_bytes(total, opening, family, turn)
     }
 
-    /// As `reserve_for_family`, except that a large call waits for its turn.
-    /// `gone` resolves when the caller no longer wants the call: a call that
-    /// is waiting then leaves the line, and never takes a turn.
+    /// A large call can wait for its turn, and an ordinary call can wait for
+    /// family or opening bytes. Both stop waiting when `gone` resolves.
     pub async fn admit(
         &self,
         input: usize,
@@ -381,18 +398,57 @@ impl BufferBudget {
             })
         };
         let total = wire_allowance(input, output).map_err(refused)?;
+        let mut gone = std::pin::pin!(gone);
         let turn = match self.turn_now(input, total, opening) {
             // A call the bulk pool could never hold would only be in the way.
             Err(in_the_way) if total <= BULK_BUFFER_BYTES => {
                 let deadline = asked + self.large_call_wait;
                 let in_line = self.turn_in_line(deadline, in_the_way, total, opening);
-                let turn = unless(gone, in_line).await;
+                let turn = unless(gone.as_mut(), in_line).await;
                 turn.ok_or(NotAdmitted::CallerGone)?.map(Some)
             }
             now => now,
         };
-        self.reserve_bytes(total, opening, family, turn.map_err(refused)?)
-            .map_err(refused)
+        let reserved = match self.reserve_bytes(total, opening, family, turn.map_err(refused)?) {
+            Err(limit @ (Limit::FamilyBytes | Limit::OpeningBytes))
+                if input <= DEFAULT_BODY_BYTES
+                    && total <= FAMILY_BUFFER_BYTES.min(OPENING_BUFFER_BYTES) =>
+            {
+                let wait =
+                    self.wait_for_bytes(asked + ORDINARY_BYTE_WAIT, limit, total, opening, family);
+                unless(gone, wait).await.ok_or(NotAdmitted::CallerGone)?
+            }
+            result => result,
+        };
+        reserved.map_err(refused)
+    }
+
+    async fn wait_for_bytes(
+        &self,
+        deadline: Instant,
+        mut limit: Limit,
+        total: usize,
+        opening: &OpeningBudget,
+        family: &str,
+    ) -> Result<BufferReservation, Limit> {
+        let _slot = acquire(&self.ordinary_byte_waiters, 1).map_err(|_| limit)?;
+        loop {
+            // Subscribe before checking the pools so a concurrent drop cannot
+            // return bytes between the check and the wait without waking us.
+            let returned = self.bytes_returned.notified();
+            if Instant::now() >= deadline {
+                return Err(limit);
+            }
+            match self.reserve_bytes(total, opening, family, None) {
+                Ok(reserved) if Instant::now() < deadline => return Ok(reserved),
+                Ok(_late) => return Err(limit),
+                Err(next @ (Limit::FamilyBytes | Limit::OpeningBytes)) => limit = next,
+                Err(other) => return Err(other),
+            }
+            if tokio::time::timeout_at(deadline, returned).await.is_err() {
+                return Err(limit);
+            }
+        }
     }
 
     /// A large call's turn, when it is free now. A small call needs none.
@@ -502,6 +558,7 @@ impl BufferBudget {
         families.insert(family.to_owned(), used + total);
         Ok(BufferReservation {
             _permits: permits,
+            _bytes_returned: Some(BytesReturned(self.bytes_returned.clone())),
             _turn: turn,
             _family: Some(FamilyReservation {
                 families: self.family_rpc_bytes.clone(),
@@ -525,6 +582,7 @@ impl BufferBudget {
         families.insert(family.to_owned(), count + 1);
         Ok(BufferReservation {
             _permits: vec![permit],
+            _bytes_returned: None,
             _turn: None,
             _family: Some(FamilyReservation {
                 families: self.family_streams.clone(),
@@ -601,11 +659,17 @@ fn mid_look() {
     }
 }
 
+// Declared here, not inside `tests`: the runtime harness also loads this file by
+// path, and only a file-level path means the same directory in both crates.
+#[cfg(test)]
+#[path = "limits/tests/large_calls.rs"]
+mod large_call_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    mod large_calls;
+    use futures_util::FutureExt;
+    use std::future::pending;
 
     #[test]
     fn sixteen_default_calls_keep_full_replies_and_leave_room_for_another_family() {
@@ -654,6 +718,129 @@ mod tests {
         assert!(budget
             .reserve_for_family(DEFAULT_BODY_BYTES, 8 * DEFAULT_BODY_BYTES, &opening, "a")
             .is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn seventeenth_ordinary_call_waits_for_family_bytes() {
+        let budget = BufferBudget::default();
+        let opening = OpeningBudget::default();
+        let mut held = Vec::new();
+        for _ in 0..16 {
+            held.push(
+                budget
+                    .admit(
+                        DEFAULT_BODY_BYTES,
+                        DEFAULT_RESPONSE_BYTES,
+                        &opening,
+                        "family",
+                        pending(),
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+
+        // A different opening still shares the credentials' family limit.
+        let other_opening = OpeningBudget::default();
+        let seventeenth = budget.admit(
+            DEFAULT_BODY_BYTES,
+            DEFAULT_RESPONSE_BYTES,
+            &other_opening,
+            "family",
+            pending(),
+        );
+        tokio::pin!(seventeenth);
+        if let Some(outcome) = seventeenth.as_mut().now_or_never() {
+            panic!(
+                "expected the 17th call to wait for room, got {:?}",
+                outcome.err()
+            );
+        }
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES - FAMILY_BUFFER_BYTES);
+
+        drop(held.pop());
+        held.push(
+            seventeenth
+                .await
+                .expect("the 17th call can use the returned bytes"),
+        );
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES - FAMILY_BUFFER_BYTES);
+        drop(held);
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ordinary_byte_wait_does_not_admit_after_its_deadline() {
+        let budget = BufferBudget::default();
+        let opening = OpeningBudget::default();
+        let held = budget
+            .reserve_for_family(1, OPENING_BUFFER_BYTES - 1, &opening, "holder")
+            .unwrap();
+        let mut waiting = Box::pin(budget.admit(
+            DEFAULT_BODY_BYTES,
+            DEFAULT_RESPONSE_BYTES,
+            &opening,
+            "caller",
+            pending(),
+        ));
+        assert!(waiting.as_mut().now_or_never().is_none());
+
+        tokio::time::advance(ORDINARY_BYTE_WAIT).await;
+        drop(held);
+        assert_eq!(
+            waiting.await.err(),
+            Some(NotAdmitted::Refused(Refused {
+                limit: Limit::OpeningBytes,
+                waited: ORDINARY_BYTE_WAIT,
+            })),
+        );
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ordinary_waiters_hold_no_bytes_and_give_back_slots_on_disconnect() {
+        let budget = BufferBudget::default();
+        let opening = OpeningBudget::default();
+        let _held = budget
+            .reserve_for_family(1, FAMILY_BUFFER_BYTES - 1, &opening, "family")
+            .unwrap();
+        let gone = Notify::new();
+        let call = || {
+            budget.admit(
+                DEFAULT_BODY_BYTES,
+                DEFAULT_RESPONSE_BYTES,
+                &opening,
+                "family",
+                gone.notified(),
+            )
+        };
+        let mut waiting: Vec<_> = (0..MAX_ORDINARY_BYTE_WAITERS)
+            .map(|_| Box::pin(call()))
+            .collect();
+        for waiter in &mut waiting {
+            assert!(waiter.as_mut().now_or_never().is_none());
+        }
+        assert_eq!(
+            call()
+                .now_or_never()
+                .expect("all wait slots are taken")
+                .err(),
+            Some(NotAdmitted::Refused(Refused {
+                limit: Limit::FamilyBytes,
+                waited: Duration::ZERO,
+            })),
+        );
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES - FAMILY_BUFFER_BYTES);
+
+        gone.notify_waiters();
+        for waiter in waiting {
+            assert!(matches!(waiter.await, Err(NotAdmitted::CallerGone)));
+        }
+        assert_eq!(
+            budget.ordinary_byte_waiters.available_permits(),
+            MAX_ORDINARY_BYTE_WAITERS
+        );
+        assert_eq!(budget.available(), TOTAL_BUFFER_BYTES - FAMILY_BUFFER_BYTES);
     }
 
     /// Pass: even if family cleanup is blocked by another admission, a stream

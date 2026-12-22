@@ -1,6 +1,7 @@
 """Build diagnostics use synthetic subprocess results, never a real compiler."""
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 from time import process_time
@@ -10,7 +11,7 @@ from urllib.parse import quote
 import pytest
 
 from buildctl.bridge import install_diagnostics
-from buildctl.runtime import BuildctlError, LogRedactor, Runner, diagnostic_tail, redact
+from buildctl.runtime import BuildctlError, Runner, diagnostic_tail, redact
 
 CARGO = [
     "nice",
@@ -23,10 +24,23 @@ CARGO = [
     "--bin",
     "build-bridge",
 ]
+STATE_ROOT = Path("/fixture/state")
+DIAGNOSTIC_PROBE_TIMEOUT = 10
 
 
 def install_diagnostic_tail(text):
-    return install_diagnostics(text.encode("utf-8"))[0]
+    return install_diagnostics(text.encode("utf-8"), state_roots=(STATE_ROOT,))[0]
+
+
+def worker_diagnostic_tail(text):
+    return diagnostic_tail(text.encode("utf-8"), state_roots=(STATE_ROOT,))
+
+
+def cargo_diagnostic_tail(text):
+    return diagnostic_tail(text.encode("utf-8"), state_roots=(STATE_ROOT,), cargo=True)
+
+
+DIAGNOSTIC_TAILS = [install_diagnostic_tail, worker_diagnostic_tail, cargo_diagnostic_tail]
 
 
 @pytest.mark.parametrize("redactor", [redact, install_diagnostic_tail])
@@ -76,23 +90,52 @@ def test_inherited_credentials_mask_overlapping_occurrences_on_large_input(monke
 
 
 def test_failed_build_shows_only_last_40_redacted_stderr_lines(monkeypatch):
+    monkeypatch.setenv("HOME", str(STATE_ROOT.parent))
     stderr = "\n".join(f"compiler message {index}" for index in range(60))
-    stderr += "\ntoken=synthetic-diagnostic-secret\nerror: unresolved import\n"
-    result = subprocess.CompletedProcess(CARGO, 101, "stdout must stay hidden", stderr)
-    monkeypatch.setattr("buildctl.runtime.subprocess.run", Mock(return_value=result))
+    stderr += (
+        "\ntoken=synthetic-diagnostic-secret\nerror: unresolved import\n"
+        " --> src/bin/relay.rs:10:7\n"
+        " --> /opt/rust/registry/crate/src/lib.rs:12:9\n"
+        f" --> {STATE_ROOT}/.buildctl-build-fixture/source/bridge/src/main.rs:18:5\n"
+        f'note: could not read "{STATE_ROOT}/private device/identity.json"\n'
+        f"note: see /opt/logs/compiler.txt; could not read {STATE_ROOT}/private-state/config.json\n"
+        "note: see https://bridge.example.invalid/app/#/pair/fixture-pairing-code\n"
+        "note: could not open ~/state/private-home-relative/config.json\n"
+    )
+    result = subprocess.CompletedProcess(CARGO, 101, b"stdout must stay hidden", stderr.encode())
+    run = Mock(return_value=result)
+    monkeypatch.setattr("buildctl.runtime.subprocess.run", run)
     with pytest.raises(BuildctlError) as caught:
-        Runner().run(CARGO, diagnostics=True)
+        Runner().run(CARGO, diagnostics=True, diagnostic_roots=(STATE_ROOT,))
     output = str(caught.value)
+    assert run.call_args.kwargs["text"] is False
     assert "error: unresolved import" in output
     assert "compiler message 0\n" not in output
-    assert "compiler message 21\n" not in output
-    assert "compiler message 22\n" in output
+    assert "compiler message 28\n" not in output
+    assert "compiler message 29\n" in output
+    assert " --> src/bin/relay.rs:10:7" in output
+    assert " --> /opt/rust/registry/crate/src/lib.rs:12:9" in output
+    assert " --> [redacted]/bridge/src/main.rs:18:5" in output
+    assert "/opt/logs/compiler.txt" in output
     assert "stdout must stay hidden" not in output
-    assert "synthetic-diagnostic-secret" not in output
+    assert all(fragment not in output for fragment in (
+        "synthetic-diagnostic-secret", str(STATE_ROOT), "private device", "private-state",
+        "fixture-pairing-code", "private-home-relative",
+    ))
+
+
+@pytest.mark.parametrize("prefix", ["-I", "-L", "\x1b[1m", "0"])
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_find_state_paths_after_letters_and_digits(prefix, redactor):
+    output = redactor(f"error: could not read {prefix}{STATE_ROOT}/fixture-private\n")
+
+    assert str(STATE_ROOT) not in output
+    assert "fixture-private" not in output
+    assert f"{prefix}[redacted]" in output
 
 
 def test_successful_build_diagnostics_stay_quiet(monkeypatch, capsys):
-    result = subprocess.CompletedProcess(CARGO, 0, "build stdout", "build warning")
+    result = subprocess.CompletedProcess(CARGO, 0, b"build stdout", b"build warning")
     monkeypatch.setattr("buildctl.runtime.subprocess.run", Mock(return_value=result))
     assert Runner().run(CARGO, diagnostics=True).returncode == 0
     assert capsys.readouterr() == ("", "")
@@ -106,22 +149,17 @@ def test_other_command_failure_still_suppresses_diagnostics(monkeypatch):
     assert "private response" not in str(caught.value)
 
 
-def test_oversized_diagnostic_line_is_omitted_before_redaction(monkeypatch):
-    original = LogRedactor.line
-
-    def bounded_line(self, text):
-        assert len(text) <= 4096
-        return original(self, text)
-
-    monkeypatch.setattr(LogRedactor, "line", bounded_line)
-    output = diagnostic_tail("x" * 100000 + "\nerror: useful diagnostic\n")
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_oversized_diagnostic_line_is_omitted_after_detection(redactor):
+    output = redactor('password="' + "x" * 100000 + '\ncontinued-value"\nerror: useful diagnostic\n')
     assert "oversized" in output
+    assert "continued-value" not in output
     assert "error: useful diagnostic" in output
     assert len(output) < 4096
 
 
 def test_diagnostics_hide_secret_value_on_following_line():
-    output = diagnostic_tail(
+    output = worker_diagnostic_tail(
         "identity_private_key_b64:\nsynthetic-next-line-value\nerror: broken build\n"
     )
     assert "synthetic-next-line-value" not in output
@@ -164,8 +202,9 @@ def test_diagnostics_hide_secret_value_on_following_line():
         ("sample_17-quad", "sample_29-pent", "sample_36-hex"),
     ],
 )
-def test_install_diagnostics_hide_every_credential_fragment(
-    template, layout, location_fragments, first, second, third, monkeypatch,
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_hide_every_credential_fragment(
+    template, layout, location_fragments, first, second, third, redactor, monkeypatch,
 ):
     secret = template.format(first=first, second=second, third=third)
     if template == "{first}":
@@ -178,7 +217,7 @@ def test_install_diagnostics_hide_every_credential_fragment(
         path=path,
         quoted_path=json.dumps(f"{path}/{secret}/state-leaf-tag"),
     )
-    output = install_diagnostic_tail(f"{input_line}\nerror: permission denied\n")
+    output = redactor(f"{input_line}\nerror: permission denied\n")
 
     assert "error: permission denied" in output
     assert all(fragment not in output for fragment in (first, second, third, *location_fragments))
@@ -239,7 +278,7 @@ elapsed = process_time() - start
 assert elapsed < 0.9, f"formatter used {elapsed:.3f}s of CPU time"
 print(output)
 """],
-        capture_output=True, text=True, timeout=3, check=True,
+        capture_output=True, text=True, timeout=DIAGNOSTIC_PROBE_TIMEOUT, check=True,
     )
 
     assert result.stdout.splitlines() == [
@@ -263,16 +302,19 @@ print(output)
     ],
 )
 @pytest.mark.parametrize("width", [512 * 1024, 128], ids=["oversized-line", "short-lines"])
-def test_install_diagnostic_detectors_finish_on_large_input(pattern, width):
+@pytest.mark.parametrize("mode", ["install", "worker", "cargo"])
+def test_diagnostic_detectors_finish_on_large_input(pattern, width, mode):
     result = subprocess.run(
         [sys.executable, "-c", """
 import os
 import sys
+from pathlib import Path
 from time import process_time
 
 from buildctl.bridge import install_diagnostics
+from buildctl.runtime import diagnostic_tail
 
-pattern, width = sys.argv[1], int(sys.argv[2])
+pattern, width, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 line = pattern * (width // len(pattern))
 line += "x" * (width - len(line))
 if pattern == "x":
@@ -281,19 +323,26 @@ diagnostics = (line + "\\n") * (512 * 1024 // width)
 if pattern == "-----END ":
     diagnostics = "-----BEGIN PRIVATE KEY-----\\n" + diagnostics + "-----END PRIVATE KEY-----\\n"
 start = process_time()
-output, _ = install_diagnostics((diagnostics + "install failed: cannot write service unit").encode())
+stderr = (diagnostics + "install failed: cannot write service unit").encode()
+if mode == "install":
+    output, _ = install_diagnostics(stderr)
+elif mode == "worker":
+    output = diagnostic_tail(stderr)
+else:
+    output = diagnostic_tail(stderr, state_roots=(Path("/fixture/state"),), cargo=True)
 elapsed = process_time() - start
 assert elapsed < 1.5, f"formatter used {elapsed:.3f}s of CPU time"
 print(output.splitlines()[-1])
-""", pattern, str(width)],
-        capture_output=True, text=True, timeout=3, check=True,
+""", pattern, str(width), mode],
+        capture_output=True, text=True, timeout=DIAGNOSTIC_PROBE_TIMEOUT, check=True,
     )
 
     assert result.stdout.splitlines() == ["install failed: cannot write service unit"]
 
 
 @pytest.mark.parametrize("quote", ["'", '"'], ids=["single", "double"])
-def test_install_diagnostics_hide_quoted_path_when_opener_is_outside_tail(quote):
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_hide_quoted_path_when_opener_is_outside_tail(quote, redactor):
     lines = [
         f"{quote}/fixture/state/opening",
         f"fixture-secret-continuation{quote}",
@@ -301,14 +350,15 @@ def test_install_diagnostics_hide_quoted_path_when_opener_is_outside_tail(quote)
         "install failed: cannot write service unit",
     ]
 
-    output = install_diagnostic_tail("\n".join(lines))
+    output = redactor("\n".join(lines))
 
     assert "fixture-secret-continuation" not in output
     assert len(output.splitlines()) == 40
     assert output.endswith("install failed: cannot write service unit")
 
 
-def test_install_diagnostics_hide_private_key_when_begin_marker_is_outside_tail():
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_hide_private_key_when_begin_marker_is_outside_tail(redactor):
     label = "PRIVATE KEY"
     lines = [
         f"-----BEGIN {label}-----",
@@ -317,12 +367,13 @@ def test_install_diagnostics_hide_private_key_when_begin_marker_is_outside_tail(
         "install failed: cannot write service unit",
     ]
 
-    output = install_diagnostic_tail("\n".join(lines))
+    output = redactor("\n".join(lines))
 
     assert output.splitlines() == ["[redacted]"] * 39 + [lines[-1]]
 
 
-def test_install_diagnostics_merge_overlapping_inherited_values_across_line_boundary(monkeypatch):
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_merge_overlapping_inherited_values_across_line_boundary(redactor, monkeypatch):
     lines = [
         "fixture-edge", "fixture-link", "fixture-edge", "fixture-link", "fixture-edge",
         *(["diagnostic note"] * 37),
@@ -330,9 +381,33 @@ def test_install_diagnostics_merge_overlapping_inherited_values_across_line_boun
     ]
     monkeypatch.setenv("FIXTURE_SECRET", "\n".join(lines[:3]))
 
-    output = install_diagnostic_tail("\n".join(lines))
+    output = redactor("\n".join(lines))
 
     assert output.splitlines() == ["[redacted]", "[redacted]", *lines[5:]]
+
+
+@pytest.mark.parametrize(("opener", "closer"), [
+    ('password="fixture-opening', 'fixture-continuation"'),
+    ("password='fixture-opening", "fixture-continuation'"),
+    ('"/fixture/state/fixture-opening', 'fixture-continuation"'),
+    ("'/fixture/state/fixture-opening", "fixture-continuation'"),
+])
+@pytest.mark.parametrize("filler", [1, 2, 5, 10, 20, 24])
+@pytest.mark.parametrize("redactor", DIAGNOSTIC_TAILS)
+def test_diagnostics_hide_multiline_fragments_at_tail_cutoffs(opener, closer, filler, redactor):
+    lines = [
+        opener,
+        *["fixture-interior"] * 24,
+        closer,
+        *["diagnostic note"] * (39 - filler),
+        "error: broken build",
+    ]
+
+    output = redactor("\n".join(lines))
+
+    assert "fixture-" not in output
+    assert len(output.splitlines()) == 40
+    assert output.endswith("error: broken build")
 
 
 def test_install_diagnostics_hide_jwt_after_internal_segment_boundary():

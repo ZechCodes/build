@@ -7261,7 +7261,7 @@
           "fixture": "fixtures/api/v1/fs.uploadChunk.json"
         },
         "x-build-request-max-bytes": 5657944,
-        "x-build-response-max-bytes": 8388608,
+        "x-build-response-max-bytes": 65536,
         "x-build-requires-events": true,
         "requestBody": {
           "required": true,
@@ -19000,7 +19000,7 @@
           "fixture": "fixtures/api/v1/tasks.attach.json"
         },
         "x-build-request-max-bytes": 7056044,
-        "x-build-response-max-bytes": 8388608,
+        "x-build-response-max-bytes": 65536,
         "x-build-requires-events": false,
         "requestBody": {
           "required": true,
@@ -26613,7 +26613,7 @@
           "fixture": "fixtures/api/v1/thread.attach.json"
         },
         "x-build-request-max-bytes": 7056044,
-        "x-build-response-max-bytes": 8388608,
+        "x-build-response-max-bytes": 65536,
         "x-build-requires-events": false,
         "requestBody": {
           "required": true,

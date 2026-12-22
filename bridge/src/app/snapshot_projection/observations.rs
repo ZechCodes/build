@@ -4,10 +4,13 @@ mod physical;
 mod tests;
 mod warmup;
 
-use super::super::board::cache::{DiffCacheEntry, DiffCacheRefresh};
+use super::super::board::cache::{DiffCacheEntry, DiffCacheRefresh, DiffRefreshJob};
 use super::super::{BoardWarmupTimings, CacheEffect};
 use super::workspace_reviews::{RenderedWorkspaceReviewRefresh, WorkspaceReviewRefresh};
 use super::*;
+use crate::app::runtime::deferred::OffLockJob;
+use crate::app::AppMutex;
+use crate::timing::LoggedAppLock;
 pub(super) use physical::PhysicalVersions;
 use physical::{PhysicalInputs, PhysicalObservations};
 use std::path::Path;
@@ -119,7 +122,7 @@ impl AppState {
         timings
     }
 
-    fn capture_snapshot_board_warmup(&mut self) -> Vec<DiffCacheRefresh> {
+    pub(super) fn capture_snapshot_board_warmup(&mut self) -> Vec<DiffCacheRefresh> {
         #[cfg(test)]
         use crate::workspace::warm_work_counts::{self as work, Phase};
         let run_ids = self.runs.keys().cloned().collect::<Vec<_>>();
@@ -168,6 +171,20 @@ impl AppState {
                 .map(|(id, repositories)| self.workspace_summary_refresh(&id, repositories)),
         );
         jobs
+    }
+
+    pub(super) fn finish_retry_board_warmup(state: &AppMutex, jobs: Vec<DiffRefreshJob>) {
+        let mut entries = Vec::with_capacity(jobs.len());
+        run_group(
+            &jobs,
+            1,
+            |job| job.refresh.compute(job.observer.as_ref()),
+            |entry| entries.push(entry),
+        );
+        let mut app = LoggedAppLock::lock(state, "snapshot.startup_retry.install_diffs");
+        for (mut job, entry) in jobs.into_iter().zip(entries) {
+            app.publish_diff_refresh(job.claim(), entry);
+        }
     }
 
     fn install_startup_board_entry(&mut self, entry: DiffCacheEntry) -> bool {

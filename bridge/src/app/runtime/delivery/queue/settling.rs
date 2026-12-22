@@ -112,7 +112,7 @@ impl SettlingTurns {
     /// waiting one is dropped rather than sent as a second turn.
     pub(super) fn release(
         &mut self,
-        ready: &mut Vec<PendingAgentTurn>,
+        ready: &mut Vec<QueuedTurn>,
         mut can_go: impl FnMut(&PendingAgentTurn) -> bool,
         now: Instant,
     ) {
@@ -121,7 +121,7 @@ impl SettlingTurns {
         }
         // A timed wake can have a separate passive rider if the two arrived
         // in independently refusable operations.
-        let mut waking: HashSet<_> = ready.iter().map(PendingAgentTurn::tab_key).collect();
+        let mut waking: HashSet<_> = ready.iter().map(|entry| entry.turn.tab_key()).collect();
         waking.extend(
             self.waiting
                 .iter()
@@ -135,8 +135,11 @@ impl SettlingTurns {
             });
         self.waiting = waiting;
         for released in going {
-            if !ready.iter().any(|turn| turn.carries(&released.entry.turn)) {
-                ready.push(released.entry.turn);
+            if !ready
+                .iter()
+                .any(|entry| entry.turn.carries(&released.entry.turn))
+            {
+                ready.push(released.entry);
             }
         }
     }

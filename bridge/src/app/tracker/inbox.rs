@@ -61,16 +61,26 @@ impl AppState {
             .collect())
     }
 
-    /// Pure row construction from one committed transaction. An absent row
-    /// means unwatching or no meaningful activity, never a failed SQL read.
+    /// Render a committed observation and honor the active review publication hold.
+    /// An absent row means unwatching or no meaningful activity.
     pub(in crate::app) fn watched_task_observation_row(
         &self,
         project_id: &str,
         observation: &TrackerTaskObservation,
     ) -> Option<Value> {
-        render_task_row(project_id, observation, |agent, _| {
+        let mut row = render_task_row(project_id, observation, |agent, _| {
             self.observed_task_actor_label(agent, observation.task.identities.get(agent))
-        })
+        })?;
+        if let Some(accepted) = observation
+            .review
+            .as_ref()
+            .and_then(|review| self.held_workspace_review_summary(review))
+        {
+            // An unrelated task write can still update this row while merge
+            // or close owns publication of the review's two summaries.
+            row["review_summary"] = accepted.clone();
+        }
+        Some(row)
     }
 }
 

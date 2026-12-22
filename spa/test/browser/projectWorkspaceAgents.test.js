@@ -248,6 +248,108 @@ for (const { state, worker, pin } of [
   });
 }
 
+async function openProjectStartupError(page, error) {
+  await writeRoster(page, { provider: "claude_adk", has_terminal: false, state: "exited", start_error: error });
+  await page.locator(WORKER).press("Enter");
+  await headNamed(page, NAMES["project-worker"]).waitFor();
+  await settled(page);
+
+  const status = page.locator("#rail-start-error[role=status]");
+  await status.waitFor();
+  const dismiss = page.locator("#notices .notice-x").first();
+  if (await dismiss.isVisible()) {
+    await dismiss.click();
+    await dismiss.waitFor({ state: "hidden" });
+  }
+  return status;
+}
+
+it("shows and clears a cached project-agent startup pause at phone width", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    const error = "The selected model is unavailable. Automatic restarts paused after three unconfirmed session ends. Send another message to retry.";
+    const calls = await page.evaluate(() => window.__workerCalls.length);
+    const status = await openProjectStartupError(page, error);
+    expect(await status.innerText()).toBe(error);
+    expect(await status.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()];
+      return lines.length > 1 && lines.every((line) =>
+        line.left >= 0 && line.right <= innerWidth && line.top >= 0 && line.bottom <= innerHeight);
+    })).toBe(true);
+    expect(await page.locator(INPUT).isVisible()).toBe(true);
+    await captureLayout(page, "1788-project-start-paused-phone.png");
+
+    await writeRoster(page, { state: "live", start_error: null });
+    await status.waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => window.__workerCalls.length)).toBe(calls);
+  }, { width: 390, height: 844, hasTouch: true });
+});
+
+it("keeps the startup error readable over a scrolled-up project chat at phone width", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    await page.evaluate(async () => {
+      await window.__layoutModules.cache.writeCached({
+        deviceId: "workers-device", entityId: "project-owner", kind: "thread", sub: "conversation-project-worker",
+      }, {
+        items: Array.from({ length: 30 }, (_, index) => ({
+          type: "message",
+          data: { sequence: index + 1, role: "agent", created_at: "2026-10-12T18:00:00Z",
+            body: `Update ${index + 1}. ${"This is an earlier message in the project conversation. ".repeat(5)}` },
+        })),
+      });
+    });
+    const status = await openProjectStartupError(page,
+      "Automatic restarts paused after three unconfirmed session ends. Send another message to retry.");
+    const chat = page.locator("#rail-body");
+    await chat.getByText("Update 30.", { exact: false }).waitFor({ state: "attached" });
+    await chat.evaluate((node) => { node.scrollTop = 240; });
+    const layout = await status.evaluate((node) => {
+      const body = document.querySelector("#rail-body");
+      const banner = node.getBoundingClientRect();
+      const overlapsText = [...body.querySelectorAll(".thread-message")].some((message) => {
+        const range = document.createRange();
+        range.selectNodeContents(message);
+        return [...range.getClientRects()].some((line) =>
+          line.bottom > banner.top && line.top < banner.bottom && line.width > 0);
+      });
+      return {
+        scrolledUp: body.scrollTop < body.scrollHeight - body.clientHeight - 100,
+        overlapsText,
+        background: getComputedStyle(node).backgroundColor,
+      };
+    });
+    expect(layout.scrolledUp).toBe(true);
+    expect(layout.overlapsText).toBe(true);
+    await captureLayout(page, "1788-footer-scrolled-phone.png");
+    expect(layout.background).not.toBe("rgba(0, 0, 0, 0)");
+  }, { width: 390, height: 844, hasTouch: true });
+});
+
+it("keeps the message box on screen with a 2,000-character startup error at phone width", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    const error = "The selected model could not start the provider session. ".repeat(40).slice(0, 1_950)
+      + " End of startup error.".padEnd(50, ".");
+    expect(error).toHaveLength(2_000);
+    const status = await openProjectStartupError(page, error);
+    expect(await status.textContent()).toBe(error);
+    const composerFits = await page.locator(INPUT).evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const send = document.querySelector("#railsend").getBoundingClientRect();
+      return [box, send].every((rect) => rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight);
+    });
+    await captureLayout(page, "1788-footer-long-error-phone.png");
+    expect(composerFits).toBe(true);
+    expect(await status.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollTop > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+    })).toBe(true);
+  }, { width: 390, height: 844, hasTouch: true });
+});
+
 it("updates visible parent and child clocks while both child conversations stay closed", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath, { scoped: true, activity: true });

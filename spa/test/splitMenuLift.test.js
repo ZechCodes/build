@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { menuButtonMarkup, mountSplitMenu } from "../src/core/splitButton.js";
+import { patchSplitMenu } from "../src/core/splitMenuPatch.js";
 import { motionBeat, recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 
 const OPTIONS = [
@@ -124,6 +125,21 @@ describe("a split menu that opens inside a scrolling container", () => {
     expect(menu.style.right).toBe("auto");
   });
 
+  it("accounts for a lifted menu's fixed-position width before revealing it", () => {
+    const { container, caret, menu } = mountMenuInside(scrollingHost());
+    container.querySelector(".splitbtn").getBoundingClientRect = () => box({ top: 40, bottom: 70, left: 900, right: 980 });
+    menu.getBoundingClientRect = () => {
+      const fixed = menu.style.position === "fixed";
+      const left = fixed ? Number.parseFloat(menu.style.left) : 0;
+      const top = fixed ? Number.parseFloat(menu.style.top) : 0;
+      return box({ top, bottom: top + 90, left, right: left + (fixed ? 220 : 180) });
+    };
+
+    caret.click();
+
+    expect(menu.style.left).toBe("760px");
+  });
+
   it("closes when a scroll moves its button, and takes its inline placement with it", async () => {
     const host = scrollingHost();
     const { container, caret, menu } = mountMenuInside(host);
@@ -206,17 +222,20 @@ describe("a split menu's motion", () => {
     document.body.appendChild(host);
     return host;
   };
-  const keyframedProperties = (run) => Object.keys(run.keyframes[0]);
-
-  it("grows the menu open on the caret, and shrinks it shut on the next press", async () => {
+  it("reveals and hides a menu from its top edge without resizing the box", async () => {
     const { caret, menu } = mountMenuInside(plainHost());
+    menu.style.top = "36px";
 
     caret.click();
     await motionBeat();
 
     expect(started).toHaveLength(1);
     expect(started[0].element).toBe(menu);
-    expect(keyframedProperties(started[0])).toContain("height");
+    expect(started[0].keyframes).toEqual([
+      { clipPath: "inset(-70px -70px 100% -70px)", opacity: 0 },
+      { clipPath: "inset(-70px)", opacity: 1 },
+    ]);
+    expect(menu.style.overflow).toBe("");
     expect(menu.hidden).toBe(false);
 
     await settleMotion();
@@ -225,7 +244,10 @@ describe("a split menu's motion", () => {
     await motionBeat();
 
     expect(started).toHaveLength(1);
-    expect(keyframedProperties(started[0])).toContain("height");
+    expect(started[0].keyframes).toEqual([
+      { clipPath: "inset(-70px)", opacity: 1 },
+      { clipPath: "inset(-70px -70px 100% -70px)", opacity: 0 },
+    ]);
     expect(menu.hidden).toBe(false);
 
     await settleMotion();
@@ -263,6 +285,7 @@ describe("a split menu's motion", () => {
 
     expect(menu.style.position).toBe("fixed");
     expect(menu.style.bottom).toBe("106px");
+    expect(started[0].keyframes[1]).toEqual({ clipPath: "inset(100% -70px -70px -70px)", opacity: 0 });
 
     await settleMotion();
 
@@ -290,6 +313,52 @@ describe("a split menu's motion", () => {
     expect(menu.style.bottom).toBe("106px");
     expect(addListener.mock.calls.filter(([type]) => type === "scroll")).toHaveLength(0);
     addListener.mockRestore();
+  });
+
+  it("reanchors a lifted menu reopened while closing after a 150 px scroll", async () => {
+    const host = scrollingHost();
+    const { container, caret, menu } = mountMenuInside(host);
+    container.querySelector(".splitbtn").getBoundingClientRect = () =>
+      box({ top: 500 - host.scrollTop, bottom: 530 - host.scrollTop, left: 900, right: 980 });
+    Object.defineProperty(menu, "offsetHeight", { value: 90, configurable: true });
+    caret.click();
+    await settleMotion();
+    expect(menu.style.top).toBe("536px");
+
+    host.scrollTop = 150;
+    host.dispatchEvent(new Event("scroll"));
+    await motionBeat();
+    expect(caret.getAttribute("aria-expanded")).toBe("false");
+    expect(menu.hidden).toBe(false);
+
+    caret.click();
+
+    expect(menu.style.top).toBe("386px");
+  });
+
+  it("refits a lifted menu reopened after rows arrive during the close", async () => {
+    const { container, caret, menu, refreshMenu } = mountMenuInside(scrollingHost());
+    container.querySelector(".splitbtn").getBoundingClientRect = () =>
+      box({ top: 500, bottom: 530, left: 900, right: 980 });
+    Object.defineProperty(menu, "offsetHeight", {
+      get: () => menu.querySelectorAll(".mi").length * 45,
+    });
+    caret.click();
+    await settleMotion();
+    expect(menu.style.top).toBe("536px");
+
+    caret.click();
+    await motionBeat();
+    const more = Array.from({ length: 8 }, (_, i) => ({ id: `row-${i}`, menuLabel: `Option ${i}` }));
+    patchSplitMenu(container, menuButtonMarkup("Ask", OPTIONS), menuButtonMarkup("Ask", [...OPTIONS, ...more]));
+    refreshMenu();
+    expect(menu.querySelectorAll(".mi")).toHaveLength(10);
+    expect(menu.hidden).toBe(false);
+
+    caret.click();
+
+    expect(menu.style.top).toBe("auto");
+    expect(menu.style.bottom).toBe("306px");
   });
 
   it("opens again on a caret press that lands while it is shutting", async () => {

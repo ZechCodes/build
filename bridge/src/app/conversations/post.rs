@@ -142,6 +142,7 @@ struct CommittedPost {
     followup: Option<Result<(), String>>,
     address: ConversationAddress,
     is_the_user: bool,
+    resumes_startup: bool,
     resume: bool,
     legacy_delivery: Option<DeliveryIntent>,
     posted_sequence: Option<u64>,
@@ -530,6 +531,8 @@ impl AgentWrite<'_> {
             }
         }
         let is_the_user = origin.is_the_user();
+        let resumes_startup =
+            is_the_user && origin.from_task.is_none() && origin.requested_by.is_none();
         let messages = origin.dress(messages);
         let resume = origin.answers_a_parked_run()
             && matches!(
@@ -570,6 +573,7 @@ impl AgentWrite<'_> {
             followup,
             address,
             is_the_user,
+            resumes_startup,
             resume,
             legacy_delivery,
             posted_sequence,
@@ -595,6 +599,7 @@ impl AppState {
             followup,
             address,
             is_the_user,
+            resumes_startup,
             resume,
             legacy_delivery,
             posted_sequence,
@@ -629,6 +634,15 @@ impl AppState {
             }
             None => Ok(()),
         };
+        // A native receipt means the post was accepted even if its later owner
+        // save failed. A replay or a local command refusal never reaches here.
+        if resumes_startup && (persisted.is_ok() || receipt.is_some()) {
+            self.delivery_queue.resume_paused_startup(
+                &entity_id,
+                &address.agent_id,
+                &address.conversation_id,
+            );
+        }
         let active = self.runs.get(&entity_id).ok_or("unknown run_id")?;
         let view = self.run_view(
             &entity_id,

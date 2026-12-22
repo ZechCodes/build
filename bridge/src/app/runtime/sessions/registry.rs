@@ -1,9 +1,9 @@
 //! The registry owns no AppState callback and performs no filesystem,
 //! persistence, process wait, or conversation mutation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Condvar, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use serde_json::Value;
@@ -14,10 +14,17 @@ use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
 
-use super::{LifecycleDiagnostic, MintedCallRow, Tab, TabKey, TabPumps, TabRole};
+use super::{
+    LifecycleDiagnostic, MintedCallRow, SessionEnd, SessionEndReason, Tab, TabKey, TabPumps,
+    TabRole,
+};
 use crate::app::runtime::terminals::{TabAttachment, TabFacts};
 
+mod spawn_claims;
 mod tabs;
+
+use spawn_claims::{ShellCheckoutHold, SpawnClaims};
+pub(in crate::app) use spawn_claims::{SpawnClaimToken, SpawnCompletion};
 #[cfg(test)]
 use tabs::TabMut;
 use tabs::Tabs;
@@ -43,6 +50,9 @@ pub(in crate::app) fn constant_time_token_eq(actual: &str, expected: &str) -> bo
 /// The enclosing AppState mutex remains the only lock protecting this value.
 pub(in crate::app) struct SessionRegistry {
     tabs: Tabs,
+    /// The last selected execution for each agent, including retained tabs
+    /// whose final status can arrive after EOF releases the live execution.
+    executions: HashMap<String, SelectedExecution>,
     shell_generation: u64,
     spawns: SpawnClaims,
     /// Accepted project attribution survives owner unbinding and tab removal.
@@ -61,6 +71,12 @@ pub(in crate::app) struct SessionRegistry {
     /// Where the tabs' byte pumps paint: the daemon's push runtime, or — with
     /// none set, as in the tests — whatever runtime starts them.
     push_runtime: Option<tokio::runtime::Handle>,
+}
+
+struct SelectedExecution {
+    key: TabKey,
+    instance: SessionInstance,
+    released: bool,
 }
 
 struct StallNudge {
@@ -105,54 +121,6 @@ struct ProjectRetirement {
     receipt: Retirement,
 }
 
-/// Agent and shell claims share one predicate. The app mutex protects all
-/// changes and is the mutex passed to this condition variable, even when
-/// disjoint scope reservations allow two claimants to run concurrently.
-#[derive(Default)]
-struct SpawnClaims {
-    keys: HashSet<TabKey>,
-    shells: HashMap<TabKey, ShellCheckoutHold>,
-    finished: Arc<Condvar>,
-}
-
-impl SpawnClaims {
-    fn take(&mut self, key: TabKey) -> SpawnClaimToken {
-        Self::assert_owner(&key);
-        self.keys.insert(key.clone());
-        SpawnClaimToken { key }
-    }
-
-    fn held(&self, key: &TabKey) -> bool {
-        self.keys.contains(key)
-    }
-
-    fn settle(&mut self, key: &TabKey) -> Option<ShellCheckoutHold> {
-        Self::assert_owner(key);
-        let shell = self.shells.remove(key);
-        self.keys.remove(key);
-        self.finished.notify_all();
-        shell
-    }
-
-    fn assert_owner(key: &TabKey) {
-        if let Some(agent) = key.tab_id.strip_prefix("agent:") {
-            crate::app::runtime::agents::scoped::spawn::assert_agent(agent);
-        }
-    }
-}
-
-struct ShellCheckoutHold {
-    project_id: String,
-    workspace_id: Option<String>,
-    raw_root: std::path::PathBuf,
-}
-
-/// A claimed spawn key. Runtime owns the RAII wrapper that settles this token
-/// through a weak AppState handle if a spawn unwinds.
-pub(in crate::app) struct SpawnClaimToken {
-    key: TabKey,
-}
-
 /// The exact token installed for one pending child. Conditional revocation
 /// prevents an old cancellation from removing a newer child's token.
 #[derive(Clone)]
@@ -171,7 +139,7 @@ impl McpTokenLease {
 /// What the existing spawn loop can observe while holding the app guard.
 pub(in crate::app) enum SpawnAvailability {
     Live(String),
-    Claimed,
+    Claimed(Arc<SpawnCompletion>),
     Available,
 }
 
@@ -276,6 +244,7 @@ pub(in crate::app) struct AgentSessionSnapshot {
     pub session: Arc<dyn AgentSession>,
     pub instance: Option<SessionInstance>,
     pub live: bool,
+    pub end: SessionEnd,
 }
 
 impl AgentSessionSnapshot {
@@ -400,6 +369,7 @@ impl SessionRegistry {
     pub(in crate::app) fn new() -> Self {
         Self {
             tabs: Tabs::new(),
+            executions: HashMap::new(),
             shell_generation: 0,
             spawns: SpawnClaims::default(),
             tab_projects: HashMap::new(),
@@ -493,8 +463,11 @@ impl SessionRegistry {
         let shell = tab.role == TabRole::Shell;
         let project = self.tab_projects.remove(&key);
         let previous = self.tabs.insert(key, tab);
-        if let Some(previous) = previous.as_ref().filter(|_| project.is_some()) {
-            self.begin_retirement(previous, project);
+        if let Some(previous) = previous.as_ref() {
+            self.forget_released_execution(previous);
+            if project.is_some() {
+                self.begin_retirement(previous, project);
+            }
         }
         if shell
             || previous
@@ -508,6 +481,7 @@ impl SessionRegistry {
 
     fn remove_tab(&mut self, key: &TabKey) -> Option<(Tab, Option<String>)> {
         let tab = self.tabs.remove(key)?;
+        self.forget_released_execution(&tab);
         let project = self.tab_projects.remove(key);
         if let Some((_, agent)) = tab.role.agent() {
             self.secret_authority.revoke(agent);
@@ -519,6 +493,7 @@ impl SessionRegistry {
     }
 
     fn begin_retirement(&mut self, tab: &Tab, project: Option<String>) -> Retirement {
+        tab.end.record(SessionEndReason::RequestedStop);
         let receipt = Retirement::begin(Arc::clone(&tab.session));
         if let Some(project) = project {
             self.retiring.retain(|entry| !entry.receipt.is_reaped());
@@ -571,22 +546,23 @@ impl SessionRegistry {
         workspace_id: Option<String>,
         raw_root: std::path::PathBuf,
     ) -> SpawnClaimToken {
-        self.spawns.shells.insert(
-            key.clone(),
-            ShellCheckoutHold {
+        self.spawns.take(
+            key,
+            Some(ShellCheckoutHold {
                 project_id,
                 workspace_id,
                 raw_root,
-            },
-        );
-        self.take_spawn_claim(key)
+            }),
+        )
     }
 
     pub(in crate::app) fn pending_shell_for_project(&self, project_id: &str) -> bool {
-        self.spawns
-            .shells
-            .values()
-            .any(|hold| hold.project_id == project_id)
+        self.spawns.shells().any(|claim| {
+            claim
+                .shell
+                .as_ref()
+                .is_some_and(|hold| hold.project_id == project_id)
+        })
     }
 
     /// Deletion uses immutable owner IDs, never a shared source-root match.
@@ -621,63 +597,55 @@ impl SessionRegistry {
     }
 
     pub(in crate::app) fn pending_shell_for_workspace(&self, workspace_id: &str) -> bool {
-        self.spawns
-            .shells
-            .values()
-            .any(|hold| hold.workspace_id.as_deref() == Some(workspace_id))
+        self.spawns.shells().any(|claim| {
+            claim
+                .shell
+                .as_ref()
+                .is_some_and(|hold| hold.workspace_id.as_deref() == Some(workspace_id))
+        })
     }
 
     pub(in crate::app) fn pending_shell_within(&self, root: &Path) -> bool {
-        self.spawns
-            .keys
-            .iter()
-            .any(|key| !key.is_agent() && key.root.starts_with(root))
-            || self
-                .spawns
-                .shells
-                .values()
-                .any(|hold| hold.raw_root.starts_with(root))
+        self.spawns.shells().any(|claim| {
+            claim.key.root.starts_with(root)
+                || claim
+                    .shell
+                    .as_ref()
+                    .is_some_and(|hold| hold.raw_root.starts_with(root))
+        })
     }
 
     pub(in crate::app) fn pending_agent_within(&self, root: &Path) -> bool {
         self.spawns
-            .keys
-            .iter()
-            .any(|key| key.is_agent() && key.root.starts_with(root))
+            .agents()
+            .any(|claim| claim.key.root.starts_with(root))
     }
 
     pub(in crate::app) fn pending_shell_at(&self, root: &Path) -> bool {
-        self.spawns
-            .keys
-            .iter()
-            .any(|key| !key.is_agent() && key.root == root)
-            || self
-                .spawns
-                .shells
-                .values()
-                .any(|hold| hold.raw_root == root)
+        self.spawns.shells().any(|claim| {
+            claim.key.root == root
+                || claim
+                    .shell
+                    .as_ref()
+                    .is_some_and(|hold| hold.raw_root == root)
+        })
     }
 
     pub(in crate::app) fn pending_shell_count(&self) -> usize {
-        self.spawns
-            .keys
-            .iter()
-            .filter(|key| !key.is_agent())
-            .count()
+        self.spawns.shells().count()
     }
 
     pub(in crate::app) fn shell_holds_at(&self, root: &Path) -> Vec<String> {
         self.tabs
             .iter()
             .filter(|(key, tab)| key.root.starts_with(root) && tab.role == TabRole::Shell)
-            .map(|(key, _)| key)
+            .map(|(key, _)| key.tab_id.clone())
             .chain(
                 self.spawns
-                    .keys
-                    .iter()
-                    .filter(|key| !key.is_agent() && key.root.starts_with(root)),
+                    .shells()
+                    .filter(|claim| claim.key.root.starts_with(root))
+                    .map(|claim| claim.key.tab_id.clone()),
             )
-            .map(|key| key.tab_id.clone())
             .collect()
     }
 
@@ -797,42 +765,46 @@ impl SessionRegistry {
                 return SpawnAvailability::Live(tab.wire_id());
             }
         }
-        if self.spawns.held(key) {
-            SpawnAvailability::Claimed
-        } else {
-            SpawnAvailability::Available
-        }
+        self.spawn_claim_completion(key)
+            .map_or(SpawnAvailability::Available, SpawnAvailability::Claimed)
     }
 
-    /// Infallible under the same uninterrupted AppState guard that observed
-    /// `Available`. This preserves the existing branch structure.
+    /// Admission and insertion use the same uninterrupted registry guard.
     pub(in crate::app) fn take_spawn_claim(&mut self, key: TabKey) -> SpawnClaimToken {
-        self.spawns.take(key)
+        self.spawns.take(key, None)
     }
 
-    pub(in crate::app) fn spawn_finished(&self) -> Arc<Condvar> {
-        Arc::clone(&self.spawns.finished)
+    pub(in crate::app) fn spawn_claim_completion(
+        &self,
+        key: &TabKey,
+    ) -> Option<Arc<SpawnCompletion>> {
+        self.spawns
+            .find(key)
+            .map(|claim| Arc::clone(&claim.completion))
     }
 
+    /// Status and checkout writers still match the launch's actual location.
     pub(in crate::app) fn claim_is_held(&self, key: &TabKey) -> bool {
-        self.spawns.held(key)
+        self.spawns.find(key).is_some_and(|claim| claim.key == *key)
     }
 
     /// An unadopted spawn can still publish at a previous checkout.
     pub(in crate::app) fn agent_spawn_claim_is_held(&self, key: &TabKey) -> bool {
-        self.spawns
-            .keys
-            .iter()
-            .any(|other| other.tab_id == key.tab_id)
+        key.is_agent() && self.spawns.find(key).is_some()
     }
 
-    /// The adapter must call this before an under-lock RAII wrapper is dropped.
-    pub(in crate::app) fn settle_spawn_claim(&mut self, claim: SpawnClaimToken) {
-        if let Some(hold) = self.spawns.settle(&claim.key) {
-            if self.tab_is_shell(&claim.key) {
-                self.tab_projects.insert(claim.key.clone(), hold.project_id);
+    pub(in crate::app) fn settle_spawn_claim(&mut self, token: SpawnClaimToken) {
+        if let Some(claim) = self.spawns.remove(&token) {
+            if let Some(hold) = claim
+                .shell
+                .as_ref()
+                .filter(|_| self.tab_is_shell(&claim.key))
+            {
+                self.tab_projects
+                    .insert(claim.key.clone(), hold.project_id.clone());
             }
         }
+        // Dropping the token wakes its waiters after shell attribution.
     }
 
     pub(in crate::app) fn install_mcp_token(
@@ -1191,6 +1163,7 @@ impl SessionRegistry {
             session: Arc::clone(&tab.session),
             instance: tab.session_instance.clone(),
             live: tab.live,
+            end: tab.end.clone(),
         })
     }
 
@@ -1309,8 +1282,100 @@ impl SessionRegistry {
                 session: Arc::clone(&tab.session),
                 instance: tab.session_instance.clone(),
                 live: tab.live,
+                end: tab.end.clone(),
             })
             .collect()
+    }
+
+    pub(in crate::app) fn select_execution(&mut self, key: &TabKey, instance: &SessionInstance) {
+        if !self.owns_execution(instance) {
+            self.executions.insert(
+                instance.agent_id.clone(),
+                SelectedExecution {
+                    key: key.clone(),
+                    instance: instance.clone(),
+                    released: false,
+                },
+            );
+        }
+    }
+
+    fn active_execution(&self, agent: &str) -> Option<&SelectedExecution> {
+        self.executions.get(agent).filter(|entry| !entry.released)
+    }
+
+    pub(in crate::app) fn owns_execution(&self, instance: &SessionInstance) -> bool {
+        self.active_execution(&instance.agent_id)
+            .is_some_and(|entry| &entry.instance == instance)
+    }
+
+    pub(in crate::app) fn has_execution(&self, agent: &str) -> bool {
+        self.active_execution(agent).is_some()
+    }
+
+    /// EOF can release the execution before its status watch delivers Ended.
+    /// The most recently selected instance still owns that final observation.
+    pub(in crate::app) fn accepts_status_from(
+        &self,
+        instance: &SessionInstance,
+        ended: bool,
+    ) -> bool {
+        self.executions
+            .get(&instance.agent_id)
+            .is_some_and(|entry| &entry.instance == instance && (ended || !entry.released))
+    }
+
+    pub(in crate::app) fn release_execution(&mut self, instance: &SessionInstance) {
+        let Some(entry) = self
+            .executions
+            .get_mut(&instance.agent_id)
+            .filter(|entry| &entry.instance == instance)
+        else {
+            return;
+        };
+        if self
+            .tabs
+            .get(&entry.key)
+            .is_some_and(|tab| tab.session_instance.as_ref() == Some(instance))
+        {
+            entry.released = true;
+        } else {
+            self.executions.remove(&instance.agent_id);
+        }
+    }
+
+    fn forget_released_execution(&mut self, tab: &Tab) {
+        let Some(instance) = tab.session_instance.as_ref() else {
+            return;
+        };
+        if self
+            .executions
+            .get(&instance.agent_id)
+            .is_some_and(|entry| entry.released && &entry.instance == instance)
+        {
+            self.executions.remove(&instance.agent_id);
+        }
+    }
+
+    pub(in crate::app) fn execution_instance(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<&SessionInstance> {
+        let entry = self.active_execution(agent)?;
+        (entry.instance.entity_id == owner).then_some(&entry.instance)
+    }
+
+    pub(in crate::app) fn live_execution(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<AgentSessionSnapshot> {
+        let entry = self.active_execution(agent)?;
+        let instance = &entry.instance;
+        self.agent_snapshot(&entry.key).filter(|tab| {
+            tab.live && instance.entity_id == owner && tab.instance.as_ref() == Some(instance)
+        })
     }
 
     /// The caller polls this exact session after the send without holding
@@ -1323,6 +1388,9 @@ impl SessionRegistry {
         status: AgentStatus,
         at: Instant,
     ) -> bool {
+        if !self.owns_execution(instance) {
+            return false;
+        }
         let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
@@ -1404,6 +1472,7 @@ impl SessionRegistry {
         key: &TabKey,
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
+        reason: SessionEndReason,
     ) -> Option<Vec<u64>> {
         let mut tab = self.tabs.get_mut(key)?;
         if !Arc::ptr_eq(&tab.session, session)
@@ -1412,6 +1481,7 @@ impl SessionRegistry {
         {
             return None;
         }
+        tab.end.record(reason);
         tab.live = false;
         let mut unanswered: Vec<u64> = std::mem::take(&mut tab.call_sequences)
             .into_values()
@@ -1452,6 +1522,7 @@ impl SessionRegistry {
         key: &TabKey,
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
+        reason: SessionEndReason,
         diagnostic: LifecycleDiagnostic<'_>,
     ) -> bool {
         let Some(mut tab) = self.tabs.get_mut(key) else {
@@ -1464,6 +1535,7 @@ impl SessionRegistry {
             return false;
         }
         tab.log_lifecycle(diagnostic);
+        tab.end.record(reason);
         tab.live = false;
         self.secret_authority.revoke(&instance.agent_id);
         true
@@ -1519,6 +1591,9 @@ impl SessionRegistry {
         instance: Option<SessionInstance>,
         output: SessionOutput,
     ) -> TabPumps {
+        if let Some(instance) = instance.as_ref() {
+            self.select_execution(key, instance);
+        }
         let mut tab = self
             .tabs
             .get_mut(key)
@@ -1579,6 +1654,9 @@ impl SessionRegistry {
 
     #[cfg(test)]
     pub(in crate::app) fn test_insert_tab(&mut self, key: TabKey, tab: Tab) -> Option<Tab> {
+        if let Some(instance) = tab.session_instance.as_ref().filter(|_| tab.live) {
+            self.select_execution(&key, instance);
+        }
         self.insert_tab(key, tab)
     }
 
@@ -1651,7 +1729,7 @@ impl SessionRegistry {
     pub(in crate::app) fn test_counts(&self) -> SessionRegistryCounts {
         SessionRegistryCounts {
             tabs: self.tabs.len(),
-            claims: self.spawns.keys.len(),
+            claims: self.spawns.agents().count() + self.spawns.shells().count(),
             waiting_screens: self.waiting_screens.len(),
             tokens: self.mcp_tokens.len(),
         }

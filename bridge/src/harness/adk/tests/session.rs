@@ -557,6 +557,7 @@ fn a_child_that_dies_mid_turn_leaves_what_it_said_on_stderr() {
         "the child died mid-turn and never came back"
     );
     assert_eq!(session.status(), AgentStatus::Ended { code: Some(7) });
+    assert!(session.confirmed_provider_exit());
     assert_eq!(
         session.epitaph().as_deref(),
         Some("API Error: overloaded_error")
@@ -586,6 +587,7 @@ fn exited_within_gives_up_on_a_harness_that_keeps_running() {
     let session = open(&stream_json_harness(&[RESULT]));
     assert!(!session.exited_within(Duration::from_millis(50)));
     session.end();
+    assert!(!session.confirmed_provider_exit());
 }
 /// Ending reaps: killing without collecting the status leaks one zombie per
 /// session on a daemon that never restarts.

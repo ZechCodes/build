@@ -7,7 +7,7 @@ import { createHttpRoutes } from "../src/core/httpRoutes.js";
 describe("reviewed REST manifest consumption", () => {
   it("pins the coordinator-released bytes and exact operation IDs", () => {
     const bytes = readFileSync(new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("780c923a3a5058df0d5322a2f8c0d100ecb3c23ab93b4eeec2965584f4b78973");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("e51199db53f56ba5219eada55a4a096ebbf7152f88c7cc2084460ce50b4e2a8c");
     expect(createHttpRoutes(manifest).operationIds()).toEqual(manifest.transport.operation_ids);
     expect(createHttpRoutes(manifest).operationIds()).toContain("tasks_review_retryDelivery");
     expect(createHttpRoutes(manifest).operationIds()).toContain("tasks_secretDetail");

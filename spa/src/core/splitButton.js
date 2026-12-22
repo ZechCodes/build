@@ -4,12 +4,10 @@
 // string is escaped.
 
 import { watchAnchor } from "./anchorWatch.js";
-import { hide, motionSettled, reveal } from "./motion.js";
+import { hide, reveal } from "./motion.js";
 import { esc } from "./text.js";
 import { adjustsMenuSlider, commitMenuSlider, commitMenuSliders, menuSliderMarkup, MENU_SLIDER_SELECTOR, mountMenuSliders, resetMenuSliders } from "./menuSlider.js";
 import { patchSplitMenu } from "./splitMenuPatch.js";
-
-const MENU_MOVE = { axis: "height" };
 
 export const SPLIT_BUTTON_SELECTOR = ".splitbtn";
 const CARET_SELECTOR = ".caret";
@@ -202,8 +200,7 @@ function placeMenuFromButtonBox(menu, buttonBox, { width: menuWidth, height: men
   menu.style.left = `${left}px`;
   menu.style.right = "auto";
   if (menuOpensAbove(buttonBox, menuHeight, bound)) {
-    // Anchored by its bottom edge: a menu opening upward has to GROW upward as
-    // the reveal animates its height, away from the button rather than over it.
+    // A menu opening upward grows away from the button, from its bottom edge.
     // The inset is from the viewport's foot, so the bound's edge is at least
     // its own gutter above that.
     const bottom = Math.max(
@@ -266,6 +263,9 @@ function placeLiftedMenu(container, menu, region) {
 
 function liftMenuOutOfScroll(container, menu, onAnchorMoved, region) {
   placeLiftedMenu(container, menu, region);
+  // Fixed positioning can change the menu's shrink-to-fit width. Place that
+  // final box before revealing it, while no row can be pressed yet.
+  placeLiftedMenu(container, menu, region);
   // A scroll inside the menu itself is the reader reading it, not the page
   // moving out from under the menu.
   const anchor = watchAnchor(container.querySelector(SPLIT_BUTTON_SELECTOR));
@@ -327,10 +327,7 @@ function sightTopOf(menu, row) {
  *  area. A row takes focus with `preventScroll` so the page under a lifted
  *  menu stays where it is — but a menu taller than its bound scrolls inside
  *  itself (`liftMenuOutOfScroll`), and a row past its edge would otherwise
- *  take focus out of sight, where Enter chooses what the reader cannot see.
- *  Measured in layout units: the reveal animates the menu's height, so a
- *  scroll made while it plays can land wrong, and `focusRow` measures again
- *  once motion has settled. */
+ *  take focus out of sight, where Enter chooses what the reader cannot see. */
 function scrollRowIntoMenu(menu, row) {
   // The thumb takes focus, but the setting's selected word below it must be
   // in sight too. Its wrapper also brings the group heading.
@@ -348,25 +345,19 @@ function scrollRowIntoMenu(menu, row) {
  *  back to the opener whenever the menu shuts from the keyboard. Tab is left
  *  alone: focus leaving the menu shuts it (`mountSplitMenu`'s focusout).
  *
- *  Every row the keys land on is scrolled into sight (`scrollRowIntoMenu`):
- *  at once, and again once the menu's motion has settled, for a key pressed
- *  while the reveal is still playing. */
+ *  Every row the keys land on is scrolled into the menu's viewport
+ *  (`scrollRowIntoMenu`), including while it is revealing. */
 function menuKeyboard({ caret, menu, isOpen, openMenu, closeMenu, choose }) {
   const rows = () => [...menu.querySelectorAll(MENU_FOCUS_SELECTOR)];
   const focusedRow = () => rows().find((each) => each === document.activeElement);
-  const showFocusedRow = () => {
-    const row = focusedRow();
-    if (row) scrollRowIntoMenu(menu, row);
-  };
   const focusRow = (index) => {
     const all = rows();
     if (!all.length) return;
-    all[((index % all.length) + all.length) % all.length].focus({ preventScroll: true });
-    showFocusedRow();
-    motionSettled().then(showFocusedRow);
+    const row = all[((index % all.length) + all.length) % all.length];
+    row.focus({ preventScroll: true });
+    scrollRowIntoMenu(menu, row);
   };
-  // Shown at once, so the row can take focus; the reveal still plays over
-  // the top of that, from nothing to its height.
+  // Shown at once so the row can take focus while the clip reveals the menu.
   const openOnRow = (index) => {
     openMenu();
     menu.hidden = false;
@@ -439,6 +430,12 @@ export function mountSplitMenu(container, {
   let stopWatchingOutsidePress = null;
   let settleLiftedMenu = null;
   let menuIsOpen = false;
+  let opensAbove = false;
+  // A lifted menu sets its anchor inline. For a CSS anchor, read `top`
+  // before showing the menu, while the browser still reports `auto`.
+  const menuMove = () => ({
+    axis: (menu.style.top ? menu.style.top === "auto" : opensAbove) ? "clip-from-bottom" : "clip-from-top",
+  });
   const sayExpanded = () => caret?.setAttribute("aria-expanded", String(menuIsOpen));
   const closeMenu = (announce = true) => {
     if (!menu) return Promise.resolve();
@@ -448,7 +445,7 @@ export function mountSplitMenu(container, {
     sayExpanded();
     if (wasOpen && announce) onOpenChange?.(false);
     if (stopWatchingOutsidePress) stopWatchingOutsidePress();
-    return hide(menu, MENU_MOVE).then(() => {
+    return hide(menu, menuMove()).then(() => {
       if (menuIsOpen || !settleLiftedMenu) return;
       settleLiftedMenu();
       settleLiftedMenu = null;
@@ -471,8 +468,10 @@ export function mountSplitMenu(container, {
     sayExpanded();
     if (announce) onOpenChange?.(true);
     liftIfScrolling();
-    // A cache repaint during reveal changes the final, unanimated height.
-    reveal(menu, MENU_MOVE).then(refreshPlacement);
+    refreshPlacement();
+    if (menu.hidden) opensAbove = getComputedStyle(menu).top === "auto";
+    // Grow from the anchor without moving rows or changing the scroll range.
+    reveal(menu, menuMove());
     if (stopWatchingOutsidePress) return;
     const onOutsidePress = (event) => {
       if (container.querySelector(SPLIT_BUTTON_SELECTOR)?.contains(event.target)) return;

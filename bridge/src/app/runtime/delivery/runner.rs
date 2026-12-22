@@ -1,3 +1,4 @@
+use super::super::sessions::SessionEndReason;
 #[cfg(test)]
 #[path = "settlement_probe.rs"]
 pub(in crate::app) mod settlement_probe;
@@ -137,13 +138,15 @@ impl DeliveryRunner {
             let state = Arc::clone(state);
             let clock = Arc::clone(timer.clock());
             move || {
-                let _lease = lease;
                 let timer = clock
                     .queued_since(Priority::Foreground, queued_since)
                     .start(AGENT_DELIVERY_METHOD);
-                for compaction in &compactions {
+                for compaction in compactions {
                     send_compaction(&state, &timer, compaction);
                 }
+                // A drain that found the ticket still held left later work
+                // queued. Dropping the last send makes that work eligible.
+                Self::drain_admitted(&state, &timer, lease);
             }
         };
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -252,6 +255,7 @@ impl DeliveryRunner {
             .queued_since(Priority::Foreground, queued_since)
             .start(AGENT_DELIVERY_METHOD);
         let mut completed_delivery_freed_capacity = false;
+        let mut retry_before_handoff = false;
         while let Some((turn, mark)) = turns.next_turn() {
             if let Some(operation_id) = turn.operation_id.as_deref() {
                 let guard = drain::lock_turn(state, &timer, &turn);
@@ -271,46 +275,44 @@ impl DeliveryRunner {
                     }
                     Err(error) => {
                         eprintln!("claim delivery {operation_id}: {error}");
-                        app.delivery_queue.requeue(turn);
+                        turns.requeue(&mut app, turn, mark.startup_retries);
                         mark.settle(&mut app);
                         continue;
                     }
                 }
             }
-            let delivered = deliver(state, &turn, &timer);
-            let waiting_for_turn_end = matches!(&delivered, Ok(DeliveryOutcome::WaitingForTurnEnd));
-            let completed =
-                !waiting_for_turn_end && !matches!(&delivered, Ok(DeliveryOutcome::Deferred));
+            let mut delivered = deliver(state, &turn, &timer);
             #[cfg(test)]
             settlement_probe::before_settlement(state, turn.operation_id.as_deref());
-            let guard = drain::lock_settlement(state, &timer, &turn, &delivered);
+            let session_end = match &delivered {
+                Ok(DeliveryOutcome::RetryBeforeHandoff { session_end }) => *session_end,
+                _ => None,
+            };
+            let mut startup_retries = mark.startup_retries;
+            let at_limit = session_end == Some(SessionEndReason::ProviderExit)
+                && startup_retries.next_provider_exit_reaches_limit();
+            // A start refusal updates the owner using Device admission.
+            let guard = if at_limit {
+                timer.lock(state)
+            } else {
+                drain::lock_settlement(state, &timer, &turn, &delivered)
+            };
             let mut s = AgentWrite::reserved(state, &timer, guard);
-            if let Some(operation_id) = turn.operation_id.as_deref() {
-                let next = match &delivered {
-                    Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {
-                        OperationStatus::Queued
-                    }
-                    // Settled with its reason: a failure, and a certain one.
-                    Ok(DeliveryOutcome::Delivered(_) | DeliveryOutcome::Refused(_)) => {
-                        OperationStatus::Delivered
-                    }
-                    Err(_) => OperationStatus::Uncertain,
-                };
-                let execution_error = match &delivered {
-                    Ok(DeliveryOutcome::Delivered(None)) => Some(AGENT_START_DECLINED_SESSION_OVER),
-                    Ok(DeliveryOutcome::Refused(why)) => Some(why.as_str()),
-                    Err(error) => Some(error.as_str()),
-                    _ => None,
-                };
-                if let Err(error) = s.transition_delivery_operation(
-                    operation_id,
-                    OperationStatus::Claimed,
-                    next,
-                    execution_error,
-                ) {
-                    eprintln!("settle delivery {operation_id}: {error}");
-                }
+            // Check again at settlement in case shutdown began after the pump recorded the exit.
+            if let Some(end) = session_end.filter(|_| !state.signals().is_shutting_down()) {
+                startup_retries.note(end);
             }
+            if startup_retries.provider_limit_reached() {
+                delivered = Ok(DeliveryOutcome::Refused(STARTUP_EXIT_LIMIT_REACHED.into()));
+            }
+            let waiting_for_turn_end = matches!(&delivered, Ok(DeliveryOutcome::WaitingForTurnEnd));
+            let completed = !matches!(
+                &delivered,
+                Ok(DeliveryOutcome::Deferred
+                    | DeliveryOutcome::WaitingForTurnEnd
+                    | DeliveryOutcome::RetryBeforeHandoff { .. })
+            );
+            settle_operation(&mut s, &turn, &delivered);
             match delivered {
                 // A task whose session is over (approved, abandoned) holds no
                 // workspace — and its checkout is the project's primary one,
@@ -323,7 +325,19 @@ impl DeliveryRunner {
                 Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {
                     completed_delivery_freed_capacity |=
                         waiting_for_turn_end && turn_end_observed(&s, &turn);
-                    s.delivery_queue.requeue(turn);
+                    turns.requeue(&mut s, turn, startup_retries);
+                }
+                Ok(DeliveryOutcome::RetryBeforeHandoff { .. }) => {
+                    if startup_retries.is_paused() {
+                        s.record_agent_start_paused(
+                            &turn.owner,
+                            &turn.agent_id,
+                            STARTUP_RETRY_PAUSED,
+                        );
+                    } else {
+                        retry_before_handoff = true;
+                    }
+                    turns.requeue(&mut s, turn, startup_retries);
                 }
                 // The message stays durable with its delivery failure, so the
                 // entity carries the reason without silently replaying an
@@ -340,11 +354,63 @@ impl DeliveryRunner {
             mark.settle(&mut s);
             completed_delivery_freed_capacity |= completed;
         }
+        if retry_before_handoff {
+            // Retry only after settlement puts the input back on the queue.
+            // Without another event, a continuing fault gets one wake per
+            // delay rather than recursively triggering its own drain.
+            Self::wake_at(
+                state,
+                &timer,
+                std::time::Instant::now() + std::time::Duration::from_secs(1),
+                "agent.delivery_retry",
+                |_, _| {},
+            );
+        }
         if completed_delivery_freed_capacity {
             DeliveryRunner::drain(state, &timer);
         }
     }
 }
+
+fn settle_operation(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    delivered: &Result<DeliveryOutcome, String>,
+) {
+    if let Some(operation_id) = turn.operation_id.as_deref() {
+        let next = match delivered {
+            Ok(
+                DeliveryOutcome::Deferred
+                | DeliveryOutcome::WaitingForTurnEnd
+                | DeliveryOutcome::RetryBeforeHandoff { .. },
+            ) => OperationStatus::Queued,
+            // Settled with its reason: a failure, and a certain one.
+            Ok(DeliveryOutcome::Delivered(_) | DeliveryOutcome::Refused(_)) => {
+                OperationStatus::Delivered
+            }
+            Err(_) => OperationStatus::Uncertain,
+        };
+        let execution_error = match delivered {
+            Ok(DeliveryOutcome::Delivered(None)) => Some(AGENT_START_DECLINED_SESSION_OVER),
+            Ok(DeliveryOutcome::Refused(why)) => Some(why.as_str()),
+            Err(error) => Some(error.as_str()),
+            _ => None,
+        };
+        if let Err(error) = app.transition_delivery_operation(
+            operation_id,
+            OperationStatus::Claimed,
+            next,
+            execution_error,
+        ) {
+            eprintln!("settle delivery {operation_id}: {error}");
+        }
+    }
+}
+
+const STARTUP_EXIT_LIMIT_REACHED: &str =
+    "the agent provider exited three times before accepting the message";
+const STARTUP_RETRY_PAUSED: &str =
+    "Automatic restarts paused after three unconfirmed session ends. Send another message to retry.";
 
 /// The pump can observe the boundary before this turn is back on the queue.
 fn turn_end_observed(app: &AppState, turn: &PendingAgentTurn) -> bool {

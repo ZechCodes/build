@@ -1035,6 +1035,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    overgrow — the text, the tray, the context — scroll themselves below. */
 .rail-composer .thread-composer { flex:1 1 auto; min-height:0; margin-left:0; display:flex; flex-direction:column; }
 .rail-footer .chat-recovery { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; }
+.rail-start-error { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; overflow-wrap:anywhere;
+  margin:0; padding:4px var(--chat-inline-inset,16px); background:var(--panel); color:var(--amber); }
 .rail-composer .composer { flex:0 1 auto; min-height:0; }
 /* The runtime ticks as the agent works, so it lives in the footer, out of the
    box being typed in, and reads out over the room the box keeps for it on its

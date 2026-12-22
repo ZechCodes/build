@@ -49,6 +49,10 @@ refuse() {
     exit "$refuse_status"
 }
 
+diagnostic_path() {
+    printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')"
+}
+
 policy_path() {
     printf '%s\n' "${BUILD_HEAVY_POLICY:-${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf}"
 }
@@ -92,12 +96,13 @@ require_on_policy_drive() {
     rp_resolved=$(realpath -e -- "$1")
     rp_layers=$(findmnt -n -P -o UUID -T "$rp_resolved" 2>/dev/null || true)
     rp_foreign=$(printf '%s\n' "$rp_layers" | grep -vxF "UUID=\"$HEAVY_FS_UUID\"" || true)
-    [ -n "$rp_layers" ] && [ -z "$rp_foreign" ] ||
-        refuse "$EX_CONFIG" "$rp_resolved is not on the policy drive (mounted there: $(printf '%s' "$rp_layers" | tr '\n' ' '); want UUID \"$HEAVY_FS_UUID\")"
+    if [ -z "$rp_layers" ] || [ -n "$rp_foreign" ]; then
+        refuse "$EX_CONFIG" "$(diagnostic_path "$rp_resolved") is not on the policy drive (mounted there: $(printf '%s' "$rp_layers" | tr '\n' ' '); want UUID \"$HEAVY_FS_UUID\")"
+    fi
 }
 
 verify_drive() {
-    [ -d "$HEAVY_ROOT" ] || refuse "$EX_CONFIG" "HEAVY_ROOT $HEAVY_ROOT does not exist (is the drive mounted?)"
+    [ -d "$HEAVY_ROOT" ] || refuse "$EX_CONFIG" "HEAVY_ROOT $(diagnostic_path "$HEAVY_ROOT") does not exist (is the drive mounted?)"
     RESOLVED_ROOT=$(realpath -e -- "$HEAVY_ROOT")
     LOCK_FILE="$RESOLVED_ROOT/heavy.lock"
     require_on_policy_drive "$RESOLVED_ROOT"
@@ -112,7 +117,7 @@ require_free() {
     rf_free=$(free_kib "$rf_path")
     require_whole_number "free space for $rf_path" "$rf_free"
     [ "$rf_free" -ge $((rf_min_gib * GIB_IN_KIB)) ] ||
-        refuse "$EX_TEMPFAIL" "only $((rf_free / GIB_IN_KIB)) GiB free $rf_where ($rf_path), policy needs $rf_min_gib GiB"
+        refuse "$EX_TEMPFAIL" "only $((rf_free / GIB_IN_KIB)) GiB free $rf_where ($(diagnostic_path "$rf_path")), policy needs $rf_min_gib GiB"
 }
 
 verify_headroom() {
@@ -141,9 +146,10 @@ require_valid_checkout_key() {
         . | .. | ./* | ../* | */. | */..) rk_valid=no ;;
         *) rk_valid=yes ;;
     esac
-    [ "$rk_valid" = yes ] &&
-        printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY" | grep -qxE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+' ||
+    if [ "$rk_valid" != yes ] ||
+        ! printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY" | grep -qxE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+'; then
         refuse "$EX_CONFIG" "BUILD_HEAVY_CHECKOUT_KEY '$BUILD_HEAVY_CHECKOUT_KEY' must be <group>/<name> of letters, digits, '.', '_' or '-'"
+    fi
 }
 
 output_paths() {
@@ -165,7 +171,7 @@ for_each_output() {
 
 require_existing_on_policy_drive() {
     if [ -e "$1" ] || [ -L "$1" ]; then
-        [ -e "$1" ] || refuse "$EX_CONFIG" "$1 is a dangling link"
+        [ -e "$1" ] || refuse "$EX_CONFIG" "$(diagnostic_path "$1") is a dangling link"
         require_on_policy_drive "$1"
     fi
 }

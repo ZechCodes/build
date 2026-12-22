@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { called, holds, painted } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -29,11 +30,13 @@ vi.mock("../src/core/agentCanvas.js", () => ({
 }));
 
 const { App, resetApplication } = await import("../src/app.js");
-const { adoptDeviceSession, contextFor } = await import("../src/core/deviceContexts.js");
+const { adoptDeviceSession, contextFor, knownDeviceContext, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
+const { readCachedDevices } = await import("../src/devices.js");
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
 const { resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { resetOptimistic } = await import("../src/core/optimistic.js");
-const { wipeCache } = await import("../src/core/localCache.js");
+const cache = await import("../src/core/localCache.js");
+const { DEVICES_ADDRESS, wipeCache, writeCached } = cache;
 const { visibleSyncThread } = await import("../src/core/syncVisibleScopes.js");
 const { writeRailBoard } = await import("./railCacheFixture.js");
 
@@ -41,6 +44,8 @@ const DEVICE_ID = "device-1";
 const PROJECT_ID = "proj-1";
 const WORKSPACE_ID = "ws-3f2a91c4";
 const OWN_HREF = `#/device/${DEVICE_ID}/project/${PROJECT_ID}/workspace/${WORKSPACE_ID}/changes?agent=wa-1`;
+const PROJECT_HREF = `#/device/${DEVICE_ID}/project/${PROJECT_ID}`;
+const PROJECTS_ADDRESS = { deviceId: DEVICE_ID, entityId: "", kind: "projects" };
 
 const agent = (id, ordinal) => ({
   id, ordinal, topic: `Topic of ${id}`, conversation_id: `conversation-${id}`, provider: "claude_adk",
@@ -62,13 +67,13 @@ let onPage;
 let place;
 let hooks;
 
-const mountRail = async (more = {}) => {
+const mountRail = async (more = {}, { projects = [{ project_id: PROJECT_ID, name: "build" }], ready = flush } = {}) => {
   await writeRailBoard({
     items: [{
       kind: "branch", workspace_id: WORKSPACE_ID, project_id: PROJECT_ID, name: "wire-facade",
       entity_id: "run-workspace", agents: [agent("wa-1", 1), agent("wa-2", 2)], directories: [],
     }],
-    projects: [{ project_id: PROJECT_ID, name: "build" }],
+    projects,
     workspaces: [{ id: WORKSPACE_ID, project_id: PROJECT_ID, name: "wire-facade", status: "ready", entity_id: "run-workspace" }],
   }, { deviceId: DEVICE_ID });
   rail = mountAgentRail(host(), {
@@ -88,7 +93,7 @@ const mountRail = async (more = {}) => {
     ...hooks,
     ...more,
   });
-  await flush();
+  await ready();
 };
 
 beforeEach(async () => {
@@ -157,10 +162,58 @@ describe("a hosted rail's head", () => {
     expect(head().querySelector("[data-layout-menu], [data-chat-layout-menu]")).not.toBeNull();
     const project = head().querySelector(".chat-head-bar a.chat-head-project");
     expect(project.textContent).toBe("build");
-    expect(project.getAttribute("href")).toBe(`#/device/${DEVICE_ID}/project/${PROJECT_ID}`);
+    expect(project.getAttribute("href")).toBe(PROJECT_HREF);
     const scope = head().querySelector(".rail-who a.chat-head-scope");
     expect(scope.dataset.scope).toBe("workspace");
     expect(scope.getAttribute("href")).toBe(OWN_HREF);
+  });
+
+  it("adds the project link and device chip when the workspace's project is cached after opening", async () => {
+    resetDeviceContexts();
+    knownDeviceContext(DEVICE_ID);
+    await writeCached(DEVICES_ADDRESS, [{ id: DEVICE_ID, name: "Workshop", status: "offline" }]);
+    await readCachedDevices();
+    const reads = vi.spyOn(cache, "readCached");
+    try {
+      await mountRail({}, { projects: [], ready: () => painted(holds(() => {
+        expect(host().querySelector(".chat-head-scope")?.getAttribute("href")).toBe(OWN_HREF);
+      }), host()) });
+      const projectRead = () => reads.mock.calls.findIndex(([address]) =>
+        address.kind === "projects" && address.deviceId === DEVICE_ID && address.entityId === "");
+      await called(reads, () => projectRead() >= 0);
+      expect((await reads.mock.results[projectRead()].value).value).toEqual([]);
+    } finally {
+      reads.mockRestore();
+    }
+    expect(head().querySelector(".chat-head-project")).toBeNull();
+    expect(head().querySelector(".chat-head-device")).toBeNull();
+
+    await writeCached(PROJECTS_ADDRESS, [{ project_id: PROJECT_ID, name: "build" }]);
+    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent).toBe("build")), host());
+
+    expect(head().querySelector(".chat-head-project").getAttribute("href")).toBe(PROJECT_HREF);
+    const chip = head().querySelector(".chat-head-device");
+    expect(chip.textContent).toBe("Workshop");
+    expect(chip.hidden).toBe(false);
+    expect(head().querySelector(".chat-head-scope").getAttribute("href")).toBe(OWN_HREF);
+  });
+
+  it("renames the project link in the open workspace without replacing its composer", async () => {
+    const project = { project_id: PROJECT_ID, entity_id: "run-project", name: "build" };
+    await mountRail({ projectAgent: { projectId: PROJECT_ID, entityId: project.entity_id, name: project.name } }, {
+      projects: [project],
+      ready: () => painted(holds(() => {
+        expect(host().querySelector(".chat-head-project")?.textContent).toBe("build");
+        expect(host().querySelector("#railinput")).toBeTruthy();
+      }), host()),
+    });
+    const composer = panel().querySelector("#railinput");
+
+    await writeCached(PROJECTS_ADDRESS, [{ ...project, name: "Renamed Build" }]);
+    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent).toBe("Renamed Build")), host());
+
+    expect(head().querySelector(".chat-head-project").getAttribute("href")).toBe(PROJECT_HREF);
+    expect(panel().querySelector("#railinput")).toBe(composer);
   });
 
   it("carries no pin: where the conversation sits is the layout's to say", async () => {

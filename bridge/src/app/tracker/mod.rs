@@ -538,6 +538,31 @@ impl AppState {
         project: &str,
         publication: &crate::store::TrackerTaskPublication,
     ) {
+        let changed = self.install_observed_task_rows(project, publication);
+        if self.snapshot_projection_initialized() {
+            self.publish_task_snapshot_projection();
+        }
+        self.changes.note_tasks(project, &changed);
+    }
+
+    pub(in crate::app) fn publish_review_sync_tasks(
+        &self,
+        project: &str,
+        publication: &crate::store::TrackerTaskPublication,
+    ) {
+        let counts_changed = self.refresh_project_list_counts(project);
+        let changed = self.install_observed_task_rows(project, publication);
+        // The task and its review workspace use the same published root.
+        self.publish_snapshot_projection();
+        self.changes.note_tasks(project, &changed);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn install_observed_task_rows(
+        &self,
+        project: &str,
+        publication: &crate::store::TrackerTaskPublication,
+    ) -> Vec<String> {
         let observations = std::iter::once(&publication.current).chain(publication.related.iter());
         self.note_task_admission_keys(observations.clone().map(|observation| {
             (
@@ -561,10 +586,7 @@ impl AppState {
                 self.install_snapshot_watched_task(project, &observation.task.id, row);
             }
         }
-        if self.snapshot_projection_initialized() {
-            self.publish_task_snapshot_projection();
-        }
-        self.changes.note_tasks(project, &changed);
+        changed
     }
 
     /// Deliver side effects only after the task and its activity are durable.

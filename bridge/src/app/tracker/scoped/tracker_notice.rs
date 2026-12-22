@@ -495,9 +495,8 @@ fn recipient_scope(
     parent: Option<&str>,
     generation: &McpConversationGeneration,
 ) -> Option<ScopeSet> {
-    if app.device_lifecycle_dirty.get() {
-        return None;
-    }
+    // Task and recipient ownership are checked against the live scope index.
+    // Pending registry and secret reconciliation does not change those checks.
     let mut scope = ScopeSet::builder();
     for id in std::iter::once(task).chain(parent) {
         let owner = app

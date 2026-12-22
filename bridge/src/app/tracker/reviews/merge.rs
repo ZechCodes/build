@@ -1,9 +1,10 @@
 //! Resolve saved merge destinations; explicit retries resume one durable plan.
 use super::super::StoredAnswer;
 use super::lifecycle::version;
-use super::observation::ReviewInvalidation;
+use super::observation::{ReviewInvalidation, ReviewPublicationGuard};
 use crate::api::v1::reviews::{errors, ReviewMergeParams};
 use crate::app::git::deferred::DeferredGitWork;
+use crate::app::snapshot_projection::WorkspaceReviewObservation;
 use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::reviews::actions::{ActionStatus, StepKind, StepStatus};
@@ -13,13 +14,16 @@ use crate::reviews::model::{
     ReviewMergeIntent, ReviewMergePush, ReviewMergeRequest, ReviewMergeSource, ReviewMergeState,
 };
 use crate::reviews::records::Review;
-use crate::store::Store;
+use crate::reviews::sync::PublicationOutcome;
+use crate::store::{Store, TrackerTaskPublication};
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
 struct MergeWork {
+    publication: ReviewPublicationGuard,
     store: Store,
     project_id: String,
     workspace_id: String,
@@ -28,6 +32,12 @@ struct MergeWork {
     changes: Arc<crate::changes::ChangeBus>,
     state: Option<Weak<AppMutex>>,
     observation: ReviewInvalidation,
+    prepared: RefCell<Option<MergePublication>>,
+}
+
+struct MergePublication {
+    workspace: WorkspaceReviewObservation,
+    task: TrackerTaskPublication,
 }
 
 impl DeferredGitWork for MergeWork {
@@ -35,19 +45,26 @@ impl DeferredGitWork for MergeWork {
         if self.state.is_some() {
             crate::app::scopes::assert_no_reserved_wait("review merge fences");
         }
+        self.publication.start();
         let result = crate::reviews::merge::merge_with_refresh(&self.store, &self.job, self.refresh.as_ref(), || {
-            self.publish_progress();
+            self.note_progress();
         }).map_err(|message| errors::service(message, json!({
             "task_id":self.job.request.task_id,"snapshot_id":self.job.request.snapshot_id,
             "recovery":"Read tasks.review.get and retry the saved merge plan after resolving its reported failure."
         }))).and_then(|review| super::projection::result(&self.store, review));
-        self.observation.prepare();
+        self.prepare_settlement();
         result
     }
 
     fn invalidate(&self, app: &mut AppState) {
+        if self.publish(app, self.prepared.take()) {
+            self.publication.finish();
+        } else {
+            self.note_task_progress();
+        }
         self.observation
-            .invalidate(app, &self.project_id, &self.job.request.task_id);
+            .invalidate_parent(&self.changes, &self.project_id);
+        super::lifecycle::invalidates(app, &self.workspace_id);
     }
 
     fn invalidates_on_error(&self) -> bool {
@@ -56,30 +73,90 @@ impl DeferredGitWork for MergeWork {
 }
 
 impl MergeWork {
-    /// Runs under the merge lease, so it never waits for the app: when
-    /// another reservation holds it, only the change notes go out, and the
-    /// settled observation is installed by `invalidate` after the lease.
-    fn publish_progress(&self) {
-        let state = self.state.as_ref().and_then(Weak::upgrade);
-        let observed = state.as_ref().and_then(|_| self.observation.load());
-        match state.as_deref().map(|state| state.try_lock()) {
-            Some(Ok(mut app)) => app.publish_review_observation(
-                &self.project_id,
-                &self.job.request.task_id,
-                &self.workspace_id,
-                observed,
-            ),
-            _ => self.changes.note_tasks(
-                &self.project_id,
-                std::slice::from_ref(&self.job.request.task_id),
-            ),
+    fn prepare_settlement(&self) {
+        // The merge and source fences are released before this can reserve
+        // the app. If the app is busy, settlement uses the same prepared pair.
+        let mut publication = self.load_publication();
+        let published = self
+            .state
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|state| {
+                state
+                    .try_lock()
+                    .ok()
+                    .is_some_and(|mut app| self.publish(&mut app, publication.take()))
+            });
+        if published {
+            self.publication.finish();
         }
-        self.observation
-            .invalidate_parent(&self.changes, &self.project_id);
+        self.prepared.replace(publication);
+    }
+
+    fn load_publication(&self) -> Option<MergePublication> {
+        let workspace = self.observation.load()?;
+        let task = self.load_task_publication()?;
+        Some(MergePublication { workspace, task })
+    }
+
+    fn load_task_publication(&self) -> Option<TrackerTaskPublication> {
+        let project = &self.job.project_path;
+        let task_id = &self.job.request.task_id;
+        let publication = self
+            .store
+            .task_stall_ancestor_ids(project, task_id)
+            .and_then(|ancestors| {
+                self.store
+                    .load_review_sync_task_publication(project, task_id, &ancestors)
+            });
+        match publication {
+            Ok(task) => task,
+            Err(error) => {
+                eprintln!("review merge task observation {task_id}: {error}");
+                None
+            }
+        }
+    }
+
+    fn publish(&self, app: &mut AppState, publication: Option<MergePublication>) -> bool {
+        publication.is_some_and(|mut publication| {
+            if app
+                .project_task_observation_generation(&self.project_id)
+                .is_some_and(|generation| generation > publication.workspace.generation())
+            {
+                // A task write won the race with the off-lock observation.
+                // Read its current row under the reservation before installing.
+                let Some(task) = self.load_task_publication() else {
+                    return false;
+                };
+                publication.task = task;
+            }
+            app.install_review_publication(
+                &self.project_id,
+                &self.workspace_id,
+                publication.workspace,
+                &publication.task,
+            ) == PublicationOutcome::Complete
+        })
+    }
+
+    fn note_task_progress(&self) {
+        self.changes.note_tasks(
+            &self.project_id,
+            std::slice::from_ref(&self.job.request.task_id),
+        );
+    }
+
+    /// Progress notices let clients fetch the durable merge journal while the
+    /// lease is held. The task and workspace snapshots move as a pair later.
+    fn note_progress(&self) {
+        self.note_task_progress();
         self.changes
             .note_kind(&self.workspace_id, crate::changes::Kind::State);
         self.changes
             .note_board_lists(crate::changes::BoardLists::WORKSPACES);
+        self.observation
+            .invalidate_parent(&self.changes, &self.project_id);
     }
 }
 
@@ -97,8 +174,10 @@ impl AppState {
         let store = self.tracker_store()?.clone();
         let (request_id, request, refresh) = resolve_plan(&store, &review, &params, actor.clone())?;
         let sources = self.review_action_sources(&project_id, &review);
+        let observation = ReviewInvalidation::new(self, &review, &task);
         let work = MergeWork {
-            observation: ReviewInvalidation::new(self, &review, &task),
+            publication: observation.hold_publication(self, &project_id),
+            observation,
             store,
             project_id,
             workspace_id: review.workspace_id.clone(),
@@ -112,6 +191,7 @@ impl AppState {
             refresh,
             changes: self.changes.clone(),
             state: self.review_progress_state(),
+            prepared: RefCell::default(),
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(work),

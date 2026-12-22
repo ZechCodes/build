@@ -158,8 +158,9 @@ it.each([{ width: 1280, height: 800 }, { width: 390, height: 844 }])(
       expect(await page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
         agent: pin.agent_id, agentView: "secrets", sourceId: "docs",
       });
+      // The panel heading mounts before the inventory's cached reads finish.
       for (const label of ["Environment", "Project", "This agent"]) {
-        expect(await panel(page).getByRole("heading", { name: label, exact: true }).isVisible()).toBe(true);
+        await panel(page).getByRole("heading", { name: label, exact: true }).waitFor();
       }
       expect(await panel(page).getByText("SHARED_NAME", { exact: true }).count()).toBe(2);
       expect(await byId(page, taskGrant.secret_id).getByRole("link", { name: "Task comment" }).getAttribute("href"))
@@ -323,6 +324,54 @@ it("resolves the coordinator on a workspace deep link and follows cached members
     await panel(page).getByText("Secrets are unavailable for this chat.").waitFor();
     expect(await byId(page, childGrant.secret_id).count()).toBe(0);
   }, { width: 390, height: 844 });
+}, 30_000);
+
+it("keeps a press on Secrets when the menu finishes opening", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    // Pause this reveal before its final keyframe.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (this.matches(".rail-surface-menu .splitmenu")) {
+          Element.prototype.animate = animate;
+          animation.pause();
+          animation.effect.updateTiming({ easing: "linear" });
+          const duration = animation.effect.getTiming().duration;
+          animation.currentTime = duration * 0.94;
+          window.grantsMenuReveal = animation;
+        }
+        return animation;
+      };
+    });
+    const caret = menuCaret(page);
+    await caret.click();
+    await page.waitForFunction(() => window.grantsMenuReveal);
+
+    // Use the menu's keyboard scrolling, then press the first visible part of
+    // Secrets and let the reveal finish before the pointer comes up.
+    await caret.press("ArrowDown");
+    await page.keyboard.press("End");
+    const point = await secretsItem(page).evaluate(row => {
+      const box = row.getBoundingClientRect();
+      const x = box.x + box.width / 2;
+      const y = box.y + 7;
+      return {
+        x, y, focused: row === document.activeElement,
+        hit: row.contains(document.elementFromPoint(x, y)),
+      };
+    });
+    expect(point).toMatchObject({ focused: true, hit: true });
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.evaluate(async () => {
+      window.grantsMenuReveal.finish();
+      await window.grantsMenuReveal.finished;
+    });
+    await page.mouse.up();
+    await byId(page, pinGrant.secret_id).waitFor();
+  }, { width: 1280, height: 800 });
 }, 30_000);
 
 it("keeps unsaved Files edits through open, close, Back and Forward without asking to discard", async () => {

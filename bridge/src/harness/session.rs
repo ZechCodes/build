@@ -455,6 +455,14 @@ pub trait AgentSession: Send + Sync {
     /// [`send_turn`]: AgentSession::send_turn
     fn exited_within(&self, timeout: Duration) -> bool;
 
+    /// Has this carrier seen the provider process exit independently of
+    /// Build's teardown? A reaped exit, including a signal death, is
+    /// evidence. An ended watch status or pipe closure alone is insufficient.
+    /// Consult only outside application locks.
+    fn confirmed_provider_exit(&self) -> bool {
+        false
+    }
+
     /// End the session and release whatever it holds.
     ///
     /// For a subprocess carrier that includes the process-table entry: killing

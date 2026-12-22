@@ -1,7 +1,10 @@
 //! Daemon-only retention service. No database or filesystem work under app guards.
+use crate::app::scopes::ScopeSet;
+use crate::app::tracker::scoped::mutation::add_agent_claims;
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::retention::RetentionConfig;
-use crate::store::{Store, StoreError};
+use crate::store::{RetentionBoundary, Store, StoreError};
+use crate::timing::LoggedAppLock;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
@@ -26,7 +29,7 @@ impl AppState {
     ) -> Option<RetentionHandle> {
         let weak = Arc::downgrade(&state);
         let (store, config) = off_the_workers(move || {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(&state, "retention.start");
             (app.store.clone(), app.retention)
         })
         .await;
@@ -47,6 +50,20 @@ impl AppState {
                 tokio::time::sleep(interval).await;
             }
         })))
+    }
+
+    pub(in crate::app) fn publish_pruned_boundary(
+        state: &AppMutex,
+        conversation_id: &str,
+        boundary: RetentionBoundary,
+        deleted: usize,
+    ) {
+        let mut app = LoggedAppLock::lock_planned(state, "retention.publish", |app| {
+            let owner = app.entity_of_agent(conversation_id)?;
+            add_agent_claims(app, ScopeSet::builder(), &owner, conversation_id)
+                .map(|claims| claims.build())
+        });
+        app.publish_retention_boundary(conversation_id, boundary, deleted);
     }
 
     /// Copy only registered paths while holding the guard; never probe the disk.
@@ -146,7 +163,8 @@ async fn prune(
             if let (Some(boundary), Some(state)) = (batch.boundary, state.upgrade()) {
                 let conversation_id = id.to_owned();
                 off_the_workers(move || {
-                    state.lock().unwrap().publish_retention_boundary(
+                    AppState::publish_pruned_boundary(
+                        &state,
                         &conversation_id,
                         boundary,
                         batch.items_deleted,
@@ -170,8 +188,11 @@ async fn attachment_cycle(
     let Some(snapshot_state) = state.upgrade() else {
         return Ok(());
     };
-    let homes =
-        off_the_workers(move || snapshot_state.lock().unwrap().retention_attachment_homes()).await;
+    let homes = off_the_workers(move || {
+        LoggedAppLock::lock_device_read(&snapshot_state, "retention.attachment_homes")
+            .retention_attachment_homes()
+    })
+    .await;
     let sweeping = store.clone();
     let cutoff = SystemTime::now()
         .checked_sub(ATTACHMENT_GRACE)

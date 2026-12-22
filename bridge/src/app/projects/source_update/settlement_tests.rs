@@ -104,6 +104,57 @@ impl Fixture {
 }
 
 #[test]
+fn source_update_observations_pass_an_unrelated_project_reservation() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut f = Fixture::new();
+    let repo = crate::git_fixture::init_repo_named(f._root.path(), "edit");
+    let project = f.app.add_project(repo.clone(), "main".into());
+    let state = f.app.shared();
+    let remote = "https://example.invalid/source.git";
+    let reply = state
+        .lock()
+        .unwrap()
+        .project_update_source_claimed(
+            &json!({"project_id":project,"source_id":"source-1","remote":remote}),
+        )
+        .unwrap();
+    let Ok(DeferredWork::Lifecycle(job)) = reply.into_work() else {
+        panic!("the remote edit must defer its filesystem work");
+    };
+    let unrelated = state
+        .scopes()
+        .reserve(
+            "test.unrelated_source_update",
+            ScopeSet::builder()
+                .exclusive(&OwnerChain::project("proj-2"), ScopeLevel::Project)
+                .build(),
+            None,
+        )
+        .unwrap();
+    let (wake, woken) = mpsc::channel();
+    let (complete, completed) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        crate::timing::install_test_lock_witness(wake.clone());
+        complete.send(job.run()).unwrap();
+        wake.send(()).unwrap();
+    });
+    woken
+        .recv_timeout(Duration::from_secs(15))
+        .expect("the edit finished or reached scope admission");
+    let early = completed.try_recv();
+    drop(unrelated);
+    worker.join().unwrap();
+    let outcome =
+        early.expect("source observations must finish while the unrelated Project grant is held");
+    assert!(state.lock().unwrap().apply_lifecycle(outcome).is_ok());
+    let repo = git2::Repository::open(repo).unwrap();
+    assert_eq!(repo.find_remote("origin").unwrap().url(), Some(remote));
+}
+
+#[test]
 fn project_repoint_releases_git_before_settlement() {
     let mut f = Fixture::new();
     let outcome = f.prepared_repoint();

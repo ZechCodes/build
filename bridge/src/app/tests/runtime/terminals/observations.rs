@@ -282,6 +282,16 @@ async fn terminal_observation_stalled_root_probe_allows_concurrent_list() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn terminal_observation_publishes_created_shell_while_unrelated_plan_is_borrowed() {
+    assert_created_shell_publication_with_borrowed_plan(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timing: isolated release run in .github/workflows/timing.yml"]
+async fn terminal_observation_lists_created_shell_within_100ms() {
+    assert_created_shell_publication_with_borrowed_plan(Duration::from_millis(100)).await;
+}
+
+async fn assert_created_shell_publication_with_borrowed_plan(budget: Duration) {
     use crate::app::tests::runtime::native_reads::NativeReads;
 
     let mut reads = NativeReads::new();
@@ -298,7 +308,7 @@ async fn terminal_observation_publishes_created_shell_while_unrelated_plan_is_bo
     assert_eq!(created["ok"], true, "{created}");
     let id = created["result"]["term_id"].as_str().unwrap();
     let listed = reads
-        .held_read("term.list", json!({"project_id":project}))
+        .held_read_with_budget("term.list", json!({"project_id":project}), budget)
         .await;
     reads
         .state

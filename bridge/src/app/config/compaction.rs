@@ -277,22 +277,15 @@ impl AppState {
         self.resolve_compaction_policy_for_provider(owner, agent_id, provider)
     }
 
-    /// The Build threshold an agent's digest reports; `None` under the harness
-    /// default. A record whose conversation address does not resolve still
-    /// answers from its own override, then the device policy. Every agent row
-    /// asks, so this reads the publication's shared ownership.
-    pub(in crate::app) fn configured_compact_at_tokens(
+    /// An unresolved digest answers from its own override, then the device.
+    pub(in crate::app) fn fallback_compact_at_tokens(
         &self,
-        owner: &str,
         agent: &crate::agent::Agent,
     ) -> Option<u64> {
-        match self.resolve_snapshot_compaction_policy(owner, &agent.id, true) {
-            Ok(policy) => policy.tokens(),
-            Err(_) => agent
-                .compaction_override()
-                .or_else(|| self.compaction_policies.device.get(agent.choice.provider))
-                .and_then(|threshold| threshold.tokens()),
-        }
+        agent
+            .compaction_override()
+            .or_else(|| self.compaction_policies.device.get(agent.choice.provider))
+            .and_then(|threshold| threshold.tokens())
     }
 
     /// An admitted queued launch keeps its captured provider, even if the

@@ -82,7 +82,7 @@ fn assert_retiring_delivery_cannot_spawn(fixture: &CompactingAgent) {
     assert!(!state.queued_agent_target_exists(&turn));
     // A captured delivery can defer while retirement runs. Its requeued turn
     // waits behind the reservation, and successful reset discards it.
-    state.delivery_queue.requeue(turn);
+    state.delivery_queue.requeue(turn, Default::default());
     assert!(state.take_pending_turns().is_empty());
 }
 
@@ -137,7 +137,7 @@ fn conversation_reset_retires_live_session_and_rejects_captured_compaction() {
     assert!(!crate::app::runtime::delivery::compaction::send_compaction(
         &fixture.state,
         &timer,
-        &send
+        send
     ));
     assert!(fixture.log.turns().is_empty());
     assert!(fixture.agent().thread.items.is_empty());
@@ -1176,4 +1176,437 @@ fn compaction_wire_saves_never_replace_the_applied_session_policy() {
     assert_eq!(after["pending_change"], true);
     assert!(agent.log.turns().is_empty());
     assert!(!agent.log.ended());
+}
+
+struct PausedProvider {
+    log: std::sync::Mutex<Vec<String>>,
+    first_send: std::sync::Mutex<Option<OffLockGate>>,
+}
+
+impl AgentSession for PausedProvider {
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.log.lock().unwrap().push(turn.text.clone());
+        let first = self.first_send.lock().unwrap().take();
+        if let Some(first) = first {
+            first.arrive();
+        }
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        AgentStatus::Waiting
+    }
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
+use crate::test_support::off_lock::OffLockGateHandle;
+
+fn provider_and_instance(
+    fixture: &CompactingAgent,
+    key: &TabKey,
+) -> (Arc<dyn AgentSession>, crate::thread::SessionInstance) {
+    let app = fixture.state.lock().unwrap();
+    let tab = app.session_registry.test_tab(key).unwrap();
+    (
+        Arc::clone(&tab.session),
+        tab.session_instance.clone().unwrap(),
+    )
+}
+
+fn pause_provider(fixture: &CompactingAgent) -> (TabKey, Arc<PausedProvider>, OffLockGateHandle) {
+    let (send, paused) = OffLockGate::new();
+    let provider = Arc::new(PausedProvider {
+        log: Default::default(),
+        first_send: std::sync::Mutex::new(Some(send)),
+    });
+    let key = fixture.turn(false).tab_key();
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .session_registry
+        .test_tab_mut(&key)
+        .unwrap()
+        .session = provider.clone();
+    (key, provider, paused)
+}
+
+#[test]
+fn delivery_regression_context_pumped_during_compaction_survives_deduplication() {
+    for row_arrives_early in [true, false] {
+        check_context_during_compaction(row_arrives_early);
+    }
+}
+
+fn check_context_during_compaction(row_arrives_early: bool) {
+    let fixture = CompactingAgent::new().with_context(200_000);
+    let (key, provider, paused) = pause_provider(&fixture);
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump = StatusPublicationProbe::new(&fixture.state, key, &session, instance);
+    let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    snapshot.context = Some(TurnContext {
+        context_tokens: 200_000,
+        cache_read_tokens: 7,
+    });
+    assert!(pump.observe(&snapshot));
+
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "keep context", false);
+        app.take_ready_compactions().pop().unwrap()
+    };
+    let record_activity = || {
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .record_agent_activity(
+                RUN,
+                &fixture.agent_id,
+                &crate::harness::AgentActivity::Compaction { completed: true },
+                None,
+            )
+            .unwrap()
+    };
+    std::thread::scope(|threads| {
+        let paused = paused;
+        threads.spawn(|| {
+            assert!(crate::app::runtime::delivery::compaction::send_compaction(
+                &fixture.state,
+                &a_frame(&fixture.state),
+                send
+            ));
+        });
+        paused.wait_for_arrival();
+        assert!(provider.log.lock().unwrap()[0].starts_with("/compact"));
+        if row_arrives_early {
+            record_activity();
+        }
+        snapshot.context = Some(TurnContext {
+            context_tokens: 31_000,
+            cache_read_tokens: 11,
+        });
+        assert!(pump.observe(&snapshot));
+        paused.release();
+    });
+    if !row_arrives_early {
+        record_activity();
+    }
+    assert!(pump.observe(&snapshot));
+    let agent = fixture.agent();
+    assert_eq!(agent.last_context_tokens, Some(31_000));
+    assert_eq!(agent.session_cache_read_tokens, Some(11));
+    let detail = agent
+        .thread
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::thread::ThreadItem::Event(event) => event.compaction.as_ref(),
+            _ => None,
+        })
+        .expect("the compaction row has its measurements");
+    assert_eq!(detail.context_before, Some(200_000));
+    assert_eq!(detail.context_after, Some(31_000));
+}
+
+#[test]
+fn delivery_regression_textless_naming_send_excludes_a_spoken_turn() {
+    let fixture = CompactingAgent::new();
+    fixture.edit(|agent| {
+        agent.name = None;
+        agent.name_asked = false;
+    });
+    let (_, provider, paused) = pause_provider(&fixture);
+    let mut start = fixture.turn(false);
+    start.say = None;
+    fixture.state.lock().unwrap().delivery_queue.enqueue(start);
+    let (provider_calls, queued) = std::thread::scope(|threads| {
+        let paused = paused;
+        threads.spawn(|| deliver_pending_agent_turns(&fixture.state));
+        paused.wait_for_arrival();
+        let posted = fixture.handle(
+            "thread.post",
+            json!({"entity_id":RUN,"body":"follow-up while naming"}),
+        );
+        assert_eq!(posted["ok"], true, "{posted}");
+        deliver_pending_agent_turns(&fixture.state);
+        let calls = provider.log.lock().unwrap().len();
+        let queued = fixture.still_queued();
+        paused.release();
+        (calls, queued)
+    });
+    assert_eq!((provider_calls, queued), (1, 1));
+    let calls = provider.log.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("set_name"), "{calls:?}");
+    assert!(calls[1].contains("follow-up while naming"), "{calls:?}");
+}
+
+#[test]
+fn delivery_regression_withdrawn_compaction_orders_later_requests_and_prompts() {
+    for second_request in [false, true] {
+        let fixture = CompactingAgent::new().with_context(15_000);
+        let send = {
+            let mut app = fixture.state.lock().unwrap();
+            app.compactions
+                .request(RUN, &fixture.agent_id, "first", false);
+            app.take_ready_compactions().pop().unwrap()
+        };
+        if second_request {
+            fixture.state.lock().unwrap().compactions.request(
+                RUN,
+                &fixture.agent_id,
+                "second",
+                false,
+            );
+        } else {
+            let turn = fixture.turn(false);
+            fixture.state.lock().unwrap().delivery_queue.enqueue(turn);
+        }
+        let timer = a_frame(&fixture.state);
+        DeliveryRunner::drain(&fixture.state, &timer);
+        assert!(
+            fixture.log.turns().is_empty(),
+            "later work overtook the withdrawn command"
+        );
+        assert!(crate::app::runtime::delivery::compaction::send_compaction(
+            &fixture.state,
+            &timer,
+            send
+        ));
+        DeliveryRunner::drain(&fixture.state, &timer);
+        assert_eq!(
+            fixture.log.turns(),
+            ["/compact", if second_request { "/compact" } else { "warm" }]
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn delivery_regression_withdrawn_compaction_cannot_send_after_checkout_changes() {
+    use crate::app::scopes::Reservation;
+    use std::os::unix::fs::symlink;
+
+    let fixture = CompactingAgent::new().with_context(15_000);
+    let other = tempfile::tempdir().unwrap();
+    let alias = other.path().join("checkout");
+    symlink(&fixture.root, &alias).unwrap();
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.runs.get_mut(RUN).unwrap().worktree.path = alias.clone();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "stale", false);
+        app.take_ready_compactions().pop().unwrap()
+    };
+    let sent = std::thread::scope(|threads| {
+        let timer = a_frame(&fixture.state);
+        let grant = Reservation::from(fixture.state.lock_agent(&timer, RUN, &fixture.agent_id));
+        let worker = threads.spawn(|| {
+            crate::app::runtime::delivery::compaction::send_compaction(
+                &fixture.state,
+                &a_frame(&fixture.state),
+                send,
+            )
+        });
+        fixture.state.scopes().wait_for_queue_len(1);
+        std::fs::remove_file(&alias).unwrap();
+        symlink(other.path(), &alias).unwrap();
+        drop(grant);
+        worker.join().unwrap()
+    });
+    assert!(!sent);
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn delivery_regression_redirected_tab_owns_clock_and_compaction() {
+    let fixture = CompactingAgent::new();
+    let old_key = fixture.turn(false).tab_key();
+    let (old_session, old_instance) = provider_and_instance(&fixture, &old_key);
+    let mut old = StatusPublicationProbe::new(&fixture.state, old_key, &old_session, old_instance);
+    assert!(old.observe(&SessionStatusSnapshot::new(AgentStatus::Working)));
+
+    let other = tempfile::tempdir().unwrap();
+    let next_log = SessionLog::default();
+    let next_key = {
+        let mut app = fixture.state.lock().unwrap();
+        app.runs.get_mut(RUN).unwrap().worktree.path = other.path().to_path_buf();
+        insert_agent_tab(
+            &mut app,
+            other.path(),
+            RUN,
+            &fixture.agent_id,
+            DictatedSession::reporting(AgentStatus::Waiting).recording_into(&next_log),
+        )
+    };
+    let mut turn = fixture.turn(false);
+    turn.root = next_key.root.clone();
+    fixture.state.lock().unwrap().delivery_queue.enqueue(turn);
+    deliver_pending_agent_turns(&fixture.state);
+    let (next_session, next_instance) = provider_and_instance(&fixture, &next_key);
+    let mut next =
+        StatusPublicationProbe::new(&fixture.state, next_key, &next_session, next_instance);
+    let working = SessionStatusSnapshot::new(AgentStatus::Working);
+    assert!(next.observe(&working));
+    let next_clock = fixture.agent().working_since.unwrap();
+    assert!(old.observe(&SessionStatusSnapshot::new(AgentStatus::Waiting)));
+    assert_eq!(
+        fixture.agent().working_since.as_deref(),
+        Some(next_clock.as_str())
+    );
+
+    assert!(next.observe(&SessionStatusSnapshot::new(AgentStatus::Waiting)));
+    let mut app = fixture.state.lock().unwrap();
+    app.compactions.request(RUN, &fixture.agent_id, "", false);
+    drop(app);
+    DeliveryRunner::drain(&fixture.state, &a_frame(&fixture.state));
+    assert_eq!(next_log.turns(), ["warm", "/compact"]);
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn review_regression_final_status_survives_the_activity_stream_closing_first() {
+    use crate::harness::usage_limit::UsageLimited;
+
+    let fixture = CompactingAgent::new();
+    let key = fixture.turn(false).tab_key();
+    let reason = "provider refused to start the model";
+    insert_agent_tab(
+        &mut fixture.state.lock().unwrap(),
+        &key.root,
+        RUN,
+        &fixture.agent_id,
+        DictatedSession::reporting(AgentStatus::Working).refusing_start(reason),
+    );
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump =
+        StatusPublicationProbe::new(&fixture.state, key.clone(), &session, instance.clone());
+    let mut queued = fixture.turn(false);
+    // This queued work exercises the wake without needing a new provider.
+    queued.operation_id = Some("already-discarded-operation".into());
+    let store = {
+        let mut app = fixture.state.lock().unwrap();
+        assert!(app
+            .session_registry
+            .end_agent_stream_if_current(
+                &key,
+                &session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown
+            )
+            .is_some());
+        app.record_agent_session_end(RUN, &fixture.agent_id, &instance);
+        app.delivery_queue.enqueue(queued);
+        assert!(app.usage_limits.is_empty());
+        app.store.clone().unwrap()
+    };
+    let agent_id = fixture.agent_id.clone();
+    // Selecting a queued turn clears the prior attempt's start error. Check
+    // the durable refusal while the terminal status still owns publication.
+    pump.before_final_publication(move || {
+        let run = store
+            .load_all_run_rosters()
+            .unwrap()
+            .into_iter()
+            .find(|run| run.id == RUN)
+            .unwrap();
+        assert_eq!(
+            run.agents
+                .iter()
+                .find(|agent| agent.id == agent_id)
+                .unwrap()
+                .start_error
+                .as_deref(),
+            Some(reason)
+        );
+    });
+
+    let snapshot =
+        SessionStatusSnapshot::new(AgentStatus::Ended { code: Some(1) }).limited(UsageLimited {
+            said: "provider usage limit".into(),
+            resets_at: None,
+        });
+    assert!(!pump.observe(&snapshot));
+
+    let app = fixture.state.lock().unwrap();
+    assert!(
+        !app.usage_limits.is_empty(),
+        "the terminal snapshot must record the limit"
+    );
+    assert!(
+        app.delivery_queue.fixture_is_drained(),
+        "the terminal snapshot must wake delivery"
+    );
+}
+
+#[test]
+fn review_regression_unmeasured_compaction_cannot_be_stamped_in_a_new_session() {
+    let fixture = CompactingAgent::with_policy(AgentProvider::Claude, None, false, None, |_| {})
+        .with_context(150_000);
+    let key = fixture.turn(false).tab_key();
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "old focus", false);
+        app.take_ready_compactions().pop().unwrap()
+    };
+    assert!(crate::app::runtime::delivery::compaction::send_compaction(
+        &fixture.state,
+        &a_frame(&fixture.state),
+        send,
+    ));
+    assert_eq!(fixture.log.turns(), ["/compact old focus"]);
+
+    // The first provider exits without reporting a compaction row. The new
+    // provider reports context and performs its own independent compaction.
+    insert_agent_tab(
+        &mut fixture.state.lock().unwrap(),
+        &key.root,
+        RUN,
+        &fixture.agent_id,
+        DictatedSession::reporting(AgentStatus::Waiting),
+    );
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump = StatusPublicationProbe::new(&fixture.state, key, &session, instance);
+    let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    snapshot.context = Some(TurnContext {
+        context_tokens: 45_000,
+        cache_read_tokens: 0,
+    });
+    assert!(pump.observe(&snapshot));
+    let sequence = fixture
+        .state
+        .lock()
+        .unwrap()
+        .record_agent_activity(
+            RUN,
+            &fixture.agent_id,
+            &crate::harness::AgentActivity::Compaction { completed: true },
+            None,
+        )
+        .unwrap();
+    let agent = fixture.agent();
+    let row = agent
+        .thread
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::thread::ThreadItem::Event(event) if event.sequence == sequence => Some(event),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        row.compaction, None,
+        "the prior session's context and instructions leaked"
+    );
 }

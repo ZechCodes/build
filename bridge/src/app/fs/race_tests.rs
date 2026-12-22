@@ -6,13 +6,18 @@ use std::time::Instant;
 
 /// Releases the worker even when an assertion panics, so a failed regression
 /// cannot strand a test thread holding AppState.
-struct BlockedService {
+pub(super) struct BlockedService {
     release: mpsc::Sender<()>,
     worker: Option<std::thread::JoinHandle<Value>>,
 }
 
 impl BlockedService {
-    fn start(handler: FrameHandler, sender: SessionSender, method: &str, params: Value) -> Self {
+    pub(super) fn start(
+        handler: FrameHandler,
+        sender: SessionSender,
+        method: &str,
+        params: Value,
+    ) -> Self {
         let (entered, reached) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let frame = req(method, params);
@@ -40,7 +45,7 @@ impl BlockedService {
         blocked
     }
 
-    fn finish(mut self) -> Value {
+    pub(super) fn finish(mut self) -> Value {
         self.release.send(()).unwrap();
         self.worker.take().unwrap().join().unwrap()
     }

@@ -177,6 +177,49 @@ fn a_user_retry_wakes_only_its_review_and_keeps_the_failure_backoff() {
 }
 
 #[test]
+fn a_publication_hold_preserves_the_sql_failure_backoff() {
+    let home = tempfile::tempdir().unwrap();
+    let (sender, attempts) = mpsc::channel();
+    let outcomes = std::sync::Mutex::new(
+        [
+            PublicationOutcome::SqlError,
+            PublicationOutcome::Retry,
+            PublicationOutcome::SqlError,
+            PublicationOutcome::Complete,
+        ]
+        .into_iter(),
+    );
+    let mut worker = Worker::new_admitted(
+        Store::new(home.path()).unwrap(),
+        Arc::new(move |_| {
+            sender.send(()).unwrap();
+            outcomes.lock().unwrap().next().unwrap()
+        }),
+        Arc::new(|_| None),
+    );
+    let start = Instant::now();
+    let stopped = AtomicBool::new(false);
+    worker.publish_reconciled(result("held"), || start);
+    attempts.try_recv().unwrap();
+    let due = start + Duration::from_secs(2);
+    worker.retry_publications(&stopped, || due);
+    attempts.try_recv().unwrap();
+
+    let released_at = due + Duration::from_millis(100);
+    worker.retry_publications(&stopped, || released_at);
+    attempts.try_recv().unwrap();
+    let next = released_at + Duration::from_secs(4);
+    worker.retry_publications(&stopped, || next - Duration::from_millis(1));
+    assert!(
+        attempts.try_recv().is_err(),
+        "the next SQL failure must back off by four seconds after the hold"
+    );
+    worker.retry_publications(&stopped, || next);
+    attempts.try_recv().unwrap();
+    assert!(worker.pending_publications.is_empty());
+}
+
+#[test]
 fn publication_retries_respect_the_turn_limit_and_stop_between_attempts() {
     let home = tempfile::tempdir().unwrap();
     let stopped = Arc::new(AtomicBool::new(false));

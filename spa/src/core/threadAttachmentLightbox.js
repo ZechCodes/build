@@ -115,8 +115,9 @@ function wireSwipe(stage, step) {
  * Open `items[index]`. Each item is `{ trigger, path, kind, name, source }`:
  * `kind` is "image" or "video", and `source()` answers `{body, mime}` or
  * `{pages, mime}`. A shared body lets the tile and lightbox use one Blob.
+ * `onClose` runs once the focus is back on the thumbnail.
  */
-export function openAttachmentLightbox(items, index = 0, ownership = {}) {
+export function openAttachmentLightbox(items, index = 0, { onClose, ...ownership } = {}) {
   let current = Math.max(0, Math.min(index, items.length - 1));
   let showing = 0; // which show() is the latest, so a slow source cannot land late
   let closed = false;
@@ -135,6 +136,7 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
       clearStage();
       doc.removeEventListener("keydown", onKeydown);
       thumbnailOf(items[current])?.focus();
+      onClose?.();
     },
   });
   const dialog = modal.body;
@@ -148,7 +150,7 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
     modal.setVisible(false);
     void modal.close();
   };
-  conversationLightboxes.set(modal, { scope: { ...ownership }, retire });
+  conversationLightboxes.set(modal, { scope: ownership, retire });
   const count = dialog.querySelector(".thread-lightbox-count");
 
   const land = (item, turn, src) => {

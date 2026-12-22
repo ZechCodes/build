@@ -363,8 +363,7 @@ async fn assert_failed_lifecycle_publishes_saved_revision(method: &str) {
         .lock()
         .unwrap()
         .apply_deferred(method, &request, done)
-        .err()
-        .expect("the newly saved revision superseded the pending request");
+        .expect_err("the newly saved revision superseded the pending request");
     assert!(error.contains("stale_version"), "{error}");
     assert_eq!(probe.versions(), (json!(2), json!(2)));
     probe.assert_notices();
@@ -668,7 +667,6 @@ fn close_writer_rejects_review_version_changed_after_admission() {
             "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":"approve"}
         }),
     );
-    let accepted = published_statuses(&shared.lock().unwrap(), &opened);
     let done = job.run();
     let mut app = shared.lock().unwrap();
     let error = app
@@ -688,7 +686,10 @@ fn close_writer_rejects_review_version_changed_after_admission() {
         review.pull_request.unwrap().status,
         crate::reviews::model::PullRequestStatus::Approved
     );
-    assert_eq!(published_statuses(&app, &opened), accepted);
+    assert_eq!(
+        published_statuses(&app, &opened),
+        (json!("approved"), json!("approved"))
+    );
 }
 
 fn task_actions(app: &mut AppState, owner: &str, agent: &str) -> Vec<Value> {

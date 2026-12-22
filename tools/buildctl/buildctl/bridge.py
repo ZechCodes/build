@@ -48,6 +48,26 @@ def heavy_build_policy(home, environ):
     config = environ.get("XDG_CONFIG_HOME") or str(home / ".config")
     return Path(config) / "build/heavy-build.conf"
 
+
+def heavy_build_diagnostic_paths(policy):
+    """Read the gate's last literal HEAVY_ROOT entry for stderr masking."""
+    paths = (policy,)
+    try:
+        if not policy.is_file():
+            return paths
+        roots = re.findall(rb"(?m)^[ \t\v\f\r]*HEAVY_ROOT=(.*)$", policy.read_bytes())
+    except OSError:
+        return paths
+    if not roots or not roots[-1].startswith(b"/"):
+        return paths
+    root = os.fsdecode(roots[-1]).rstrip("/") or "/"
+    paths += (root,)
+    try:
+        return (*paths, Path(root).resolve(strict=True))
+    except (OSError, RuntimeError):
+        return paths
+
+
 # Bridge install-gate reasons for which pairing or approval can help.
 PAIRING_INSTALL_REFUSALS = (
     "not installing: this device is not paired to an account",
@@ -275,7 +295,7 @@ class Bridge:
             command, child_env = self.cargo_command(binary)
             diagnostic_roots = (self.env.state_root, *self.env.other_roots)
             if policy := child_env.get("BUILD_HEAVY_POLICY"):
-                diagnostic_roots += (Path(policy),)
+                diagnostic_roots += heavy_build_diagnostic_paths(Path(policy))
             try:
                 self.runner.run(
                     [

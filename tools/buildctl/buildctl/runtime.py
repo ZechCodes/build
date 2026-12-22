@@ -53,8 +53,13 @@ URL_SCHEME_CHAR = r"[a-z0-9+.-]"
 LOCATION_URL_SCHEME = re.compile(rf"(?i)(?<!{URL_SCHEME_CHAR})({URL_SCHEME_CHAR}++)://")
 LOCATION_URL_START = re.compile(r"(?i)\b[a-z]")
 LOCATION_URL_BODY = re.compile(r'''[^\s<>"]++''')
-LOCATION_QUOTED_PATH_START = re.compile(r'''["'](?=(?:~?/|\.\.?/))''')
-LOCATION_PATH_QUOTES = {'"': re.compile(r'\\[\s\S]|"'), "'": re.compile("'")}
+LOCATION_QUOTED_PATH_START = re.compile(r'''["'‘“](?=(?:~?/|\.\.?/))''')
+LOCATION_PATH_QUOTES = {
+    '"': re.compile(r'\\[\s\S]|(")'),
+    "'": re.compile("(')"),
+    "‘": re.compile("(’)"),
+    "“": re.compile("(”)"),
+}
 LOCATION_UNQUOTED_PATH_PREFIX = re.compile(
     r"(?<![\w/])(?:~?/|\.\.?/)|(?<![\w.-])([\w.-]++)(?=/)"
 )
@@ -70,7 +75,9 @@ def diagnostic_state_path_pattern(roots):
     """Find configured state roots even inside flags or after color codes."""
     home = Path.home()
     paths = {str(root) for root in roots}
-    paths.update(f"~/{root.relative_to(home)}" for root in roots if root.is_relative_to(home))
+    for root in map(Path, roots):
+        if root.is_relative_to(home):
+            paths.add(f"~/{root.relative_to(home)}")
     if not paths:
         return re.compile(r"(?!)")
     alternatives = "|".join(map(re.escape, sorted(paths, key=len, reverse=True)))
@@ -101,8 +108,8 @@ def diagnostic_url_spans(text):
 def diagnostic_path_quote_boundaries(text, quote):
     # Double-quoted paths support escapes, except an escaped newline.
     for match in LOCATION_PATH_QUOTES[quote].finditer(text):
-        if match[0] in (quote, "\\\n"):
-            yield match.start(), match[0] == quote
+        if match[1] or match[0] == "\\\n":
+            yield match.start(), bool(match[1])
 
 
 def diagnostic_quoted_path_spans(text, state_path):

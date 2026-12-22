@@ -876,6 +876,104 @@ def test_gated_build_failures_redact_stderr_before_taking_the_tail(setup, monkey
     assert calls[-1][3:5] == ["worktree", "remove"]
 
 
+def write_gate_tool(path, body):
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o700)
+
+
+@pytest.fixture
+def real_gate_build(setup, monkeypatch):
+    bridge, fake_runner, env = setup
+    heavy_root = env.home / 'private heavy "drive"'
+    heavy_root.mkdir()
+    configured_root = env.home / "configured drive"
+    configured_root.symlink_to(heavy_root, target_is_directory=True)
+    policy = install_policy(env.home / "test-policy.conf")
+    policy.write_text(
+        f"HEAVY_ROOT=/first-setting\n  HEAVY_ROOT={configured_root}\n"
+        "HEAVY_FS_UUID=fixture-drive\nHEAVY_MIN_FREE_GIB=20\n"
+        "SOURCE_MIN_FREE_GIB=2\nHEAVY_LOCK_WAIT_SECONDS=1\n"
+    )
+    tools = env.home / "tools"
+    tools.mkdir()
+    write_gate_tool(tools / "findmnt", "printf '%s\\n' 'UUID=\"fixture-drive\"'")
+    write_gate_tool(tools / "df", "printf 'header\\nfixture 9999999 0 104857600 1%% /\\n'")
+    write_gate_tool(tools / "cargo", "printf 'unexpected Cargo execution\\n' >&2\nexit 19")
+    gate = bridge.repo / "scripts/heavy-build.sh"
+    gate.parent.mkdir(parents=True)
+    gate.symlink_to(Path(__file__).resolve().parents[3] / "scripts/heavy-build.sh")
+    monkeypatch.setenv("BUILD_HEAVY_POLICY", str(policy))
+    monkeypatch.setenv("HOME", str(env.home))
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    env.state_root.mkdir(parents=True)
+
+    runner = Runner()
+    capture_command = runner.capture
+
+    def capture(args, **kwargs):
+        if args[0] == "git":
+            assert "worktree" in args
+            fake_runner.worktree(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        assert args[:2] == ["sh", str(gate)]
+        return capture_command(args, **kwargs)
+
+    monkeypatch.setattr(runner, "capture", capture)
+    monkeypatch.setattr(bridge, "runner", runner)
+    return bridge, heavy_root, configured_root, tools
+
+
+@pytest.mark.parametrize(("failure", "status", "reason"), [
+    ("wrong-drive", 78, "[redacted] is not on the policy drive"),
+    ("missing-drive", 78, "HEAVY_ROOT [redacted] does not exist (is the drive mounted?)"),
+    ("low-space", 75, "only 1 GiB free on the heavy drive ([redacted]), policy needs 20 GiB"),
+    ("mkdir", 1, "mkdir: cannot create directory [redacted]: Not a directory"),
+    ("dangling-link", 78, "[redacted] is a dangling link"),
+])
+def test_real_gate_keeps_refusal_reason_without_path(real_gate_build, failure, status, reason):
+    bridge, heavy_root, configured_root, tools = real_gate_build
+    if failure == "wrong-drive":
+        write_gate_tool(tools / "findmnt", "printf '%s\\n' 'UUID=\"foreign-drive\"'")
+    elif failure == "missing-drive":
+        heavy_root.rmdir()
+    elif failure == "low-space":
+        write_gate_tool(tools / "df", "printf 'header\\nfixture 9999999 0 1048576 1%% /\\n'")
+    elif failure == "mkdir":
+        (heavy_root / "cargo-target").touch()
+    else:
+        (heavy_root / "cargo-target").symlink_to(heavy_root / "missing")
+
+    with pytest.raises(BuildctlError, match=rf"sh failed \(exit {status}\)") as caught:
+        bridge.build(A)
+
+    output = str(caught.value)
+    assert reason in output
+    assert str(heavy_root) not in output
+    assert str(configured_root) not in output
+
+
+def test_gated_cargo_lock_error_masks_both_heavy_root_spellings(real_gate_build, monkeypatch):
+    bridge, heavy_root, configured_root, tools = real_gate_build
+    monkeypatch.setenv("FIXTURE_HEAVY_ROOT", str(configured_root))
+    write_gate_tool(tools / "cargo", """
+printf 'error: failed to open: %s/.cargo-build-lock\\n' "$CARGO_TARGET_DIR" >&2
+printf 'note: configured drive %s/cargo-target\\n' "$FIXTURE_HEAVY_ROOT" >&2
+printf '\\nCaused by:\\n  Permission denied (os error 13)\\n' >&2
+exit 101
+""")
+
+    with pytest.raises(BuildctlError, match=r"sh failed \(exit 101\)") as caught:
+        bridge.build(A)
+
+    output = str(caught.value)
+    assert "error: failed to open: [redacted]" in output
+    assert "note: configured drive [redacted]" in output
+    assert "Permission denied (os error 13)" in output
+    assert str(heavy_root) not in output
+    assert str(configured_root) not in output
+
+
 def test_policy_without_trusted_gate_refuses_before_any_build(setup):
     bridge, runner, env = setup
     install_policy(env.home / ".config/build/heavy-build.conf")

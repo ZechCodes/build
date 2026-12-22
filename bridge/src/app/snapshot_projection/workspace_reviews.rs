@@ -13,6 +13,10 @@ pub(in crate::app) struct WorkspaceReviewObservation {
 }
 
 impl WorkspaceReviewObservation {
+    pub(in crate::app) fn generation(&self) -> u64 {
+        self.version
+    }
+
     pub(in crate::app) fn add_fields(observed: &Value, row: &mut Value) {
         for field in ["active_review", "legacy_review"] {
             if let Some(value) = observed.get(field) {
@@ -128,6 +132,19 @@ impl AppState {
         id: &str,
     ) -> Option<&WorkspaceReviewObservation> {
         self.snapshot_observations.workspace_reviews.get(id)
+    }
+
+    pub(in crate::app) fn held_workspace_review_summary(
+        &self,
+        summary: &crate::reviews::records::ReviewSummary,
+    ) -> Option<&Value> {
+        if !self.workspace_review_publication_pending(&summary.workspace_id) {
+            return None;
+        }
+        let accepted = self.workspace_review_observation(&summary.workspace_id)?;
+        accepted
+            .names_task(&summary.task_id)
+            .then(|| &accepted.value["active_review"])
     }
 
     pub(in crate::app) fn install_workspace_review_observation(

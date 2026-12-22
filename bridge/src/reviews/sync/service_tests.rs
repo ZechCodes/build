@@ -27,6 +27,7 @@ impl Running {
             Arc::new(move |_| {
                 (!admission_paused.load(Ordering::Acquire)).then(|| Box::new(()) as Box<dyn Send>)
             }),
+            mpsc::unbounded_channel().1,
         );
         Self {
             alive,

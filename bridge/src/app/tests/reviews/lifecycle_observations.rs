@@ -349,6 +349,175 @@ async fn failed_refresh_publishes_the_revision_saved_while_it_was_pending() {
     assert_failed_lifecycle_publishes_saved_revision("tasks.review.refresh").await;
 }
 
+#[test]
+fn pending_merge_keeps_maintenance_from_publishing_half_the_result() {
+    let probe = BackgroundPublication::new();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (gate, workspace_read) = OffLockGate::new();
+    let maintenance = {
+        let mut app = probe.state.lock().unwrap();
+        app.off_lock_review_observation_gate = Some(gate);
+        let inputs = app.capture_maintenance_inputs();
+        app.off_lock_review_observation_gate = None;
+        std::thread::spawn(move || inputs.load())
+    };
+    workspace_read.wait_for_arrival();
+    // Maintenance has read the old task. Let the merge commit before its
+    // workspace SQL read, then publish maintenance before settling the merge.
+    let done = job.run();
+    drop(workspace_read);
+    let results = maintenance.join().unwrap();
+    let projection = probe
+        .state
+        .lock()
+        .unwrap()
+        .install_maintenance_results(results)
+        .unwrap();
+    let candidate = projection.assemble();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(candidate);
+    let pending = published_statuses(&probe.state.lock().unwrap(), &probe.opened);
+    let mut app = probe.state.lock().unwrap();
+    let task = json!({"task_id":probe.opened["task"]["id"]});
+    review_call(&mut app, "tasks.unwatch", task.clone());
+    review_call(&mut app, "tasks.watch", task);
+    let title = "Title edited while merge settles";
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":probe.opened["task"]["id"], "title":title}),
+    );
+    let rewatched = published_statuses(&app, &probe.opened);
+    probe.bus.flush();
+    app.apply_deferred(method, &request, done).unwrap();
+    assert_eq!(pending, (json!("open"), json!("open")));
+    assert_eq!(
+        rewatched,
+        (json!("open"), json!("open")),
+        "watching a task cannot expose the unsettled review revision"
+    );
+    assert_eq!(
+        published_statuses(&app, &probe.opened),
+        (json!("merged"), json!("merged"))
+    );
+    let view = app.read_view.load();
+    let board = view.get("board.list", "").unwrap();
+    let watched = board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == probe.opened["task"]["id"])
+        .unwrap();
+    assert_eq!(
+        watched["title"], title,
+        "settlement preserves a newer task edit"
+    );
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_merge_publishes_the_revision_saved_while_it_was_pending() {
+    let probe = BackgroundPublication::new();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    let pending = probe.versions();
+    probe.bus.flush();
+    let done = job.run();
+    let error = probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .expect_err("the saved revision superseded the pending merge");
+    assert!(error.contains("stale"), "{error}");
+    assert_eq!(pending, (json!(1), json!(1)));
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merge_retries_publication_after_its_task_observation_is_repaired() {
+    let probe = BackgroundPublication::new();
+    let task = probe.opened["task"]["id"].as_str().unwrap();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (retry, mut queued) = tokio::sync::mpsc::unbounded_channel();
+    let store = {
+        let app = probe.state.lock().unwrap();
+        *app.snapshot_observations
+            .review_publication_retry
+            .lock()
+            .unwrap() = Some(retry);
+        app.store.clone().unwrap()
+    };
+    let (event_id, event): (String, String) = {
+        let writer = store.writer_for_test();
+        let saved = writer
+            .query_row(
+                "SELECT id, record FROM tracker_events WHERE task_id = ?1 ORDER BY id LIMIT 1",
+                [task],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_events SET record = '{}' WHERE id = ?1",
+                [&saved.0],
+            )
+            .unwrap();
+        saved
+    };
+    let done = job.run();
+    {
+        let mut app = probe.state.lock().unwrap();
+        app.apply_deferred(method, &request, done).unwrap();
+        assert_eq!(
+            published_statuses(&app, &probe.opened),
+            (json!("open"), json!("open"))
+        );
+    }
+    let receipt = queued.try_recv().expect("merge queues the durable result");
+    assert_eq!(receipt.task_id, task);
+    probe.bus.flush();
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE tracker_events SET record = ?1 WHERE id = ?2",
+            [event, event_id],
+        )
+        .unwrap();
+    let mut service = AppState::spawn_review_sync(probe.state.clone())
+        .await
+        .unwrap();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .request_review_publication_retry(receipt);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            service.wait_for_completed_turn().await;
+            if published_statuses(&probe.state.lock().unwrap(), &probe.opened)
+                == (json!("merged"), json!("merged"))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the retry publishes both views after repair");
+    probe.assert_notices();
+}
+
 async fn assert_failed_lifecycle_publishes_saved_revision(method: &str) {
     let probe = BackgroundPublication::new();
     let request = params(method, &probe.opened);

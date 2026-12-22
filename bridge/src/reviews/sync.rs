@@ -53,6 +53,7 @@ pub(crate) fn spawn_admitted(
     alive: Arc<dyn Fn() -> bool + Send + Sync>,
     publish: SyncPublication,
     admission: SyncAdmission,
+    mut retry_requests: tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
 ) -> ReviewSyncHandle {
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
@@ -69,13 +70,14 @@ pub(crate) fn spawn_admitted(
             }
             let stopping = stop.clone();
             let result = tokio::task::spawn_blocking(move || {
-                worker.turn(&stopping);
-                worker
+                worker.turn(&stopping, &mut retry_requests);
+                (worker, retry_requests)
             })
             .await;
             match result {
-                Ok(returned) => {
+                Ok((returned, requests)) => {
                     worker = returned;
+                    retry_requests = requests;
                     #[cfg(test)]
                     turn_finished.send_replace(());
                 }

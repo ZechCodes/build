@@ -47,9 +47,9 @@ pub(in crate::app) fn constant_time_token_eq(actual: &str, expected: &str) -> bo
 /// The enclosing AppState mutex remains the only lock protecting this value.
 pub(in crate::app) struct SessionRegistry {
     tabs: Tabs,
-    /// The last admitted process for each agent. A redirect can keep the
-    /// prior registration alive without giving it the new turn's clock.
-    executions: HashMap<String, (TabKey, SessionInstance)>,
+    /// The last selected execution for each agent, including retained tabs
+    /// whose final status can arrive after EOF releases the live execution.
+    executions: HashMap<String, SelectedExecution>,
     shell_generation: u64,
     spawns: SpawnClaims,
     /// Accepted project attribution survives owner unbinding and tab removal.
@@ -68,6 +68,12 @@ pub(in crate::app) struct SessionRegistry {
     /// Where the tabs' byte pumps paint: the daemon's push runtime, or — with
     /// none set, as in the tests — whatever runtime starts them.
     push_runtime: Option<tokio::runtime::Handle>,
+}
+
+struct SelectedExecution {
+    key: TabKey,
+    instance: SessionInstance,
+    released: bool,
 }
 
 struct StallNudge {
@@ -453,8 +459,11 @@ impl SessionRegistry {
         let shell = tab.role == TabRole::Shell;
         let project = self.tab_projects.remove(&key);
         let previous = self.tabs.insert(key, tab);
-        if let Some(previous) = previous.as_ref().filter(|_| project.is_some()) {
-            self.begin_retirement(previous, project);
+        if let Some(previous) = previous.as_ref() {
+            self.forget_released_execution(previous);
+            if project.is_some() {
+                self.begin_retirement(previous, project);
+            }
         }
         if shell
             || previous
@@ -468,6 +477,7 @@ impl SessionRegistry {
 
     fn remove_tab(&mut self, key: &TabKey) -> Option<(Tab, Option<String>)> {
         let tab = self.tabs.remove(key)?;
+        self.forget_released_execution(&tab);
         let project = self.tab_projects.remove(key);
         if let Some((_, agent)) = tab.role.agent() {
             self.secret_authority.revoke(agent);
@@ -1272,23 +1282,70 @@ impl SessionRegistry {
 
     pub(in crate::app) fn select_execution(&mut self, key: &TabKey, instance: &SessionInstance) {
         if !self.owns_execution(instance) {
-            self.executions
-                .insert(instance.agent_id.clone(), (key.clone(), instance.clone()));
+            self.executions.insert(
+                instance.agent_id.clone(),
+                SelectedExecution {
+                    key: key.clone(),
+                    instance: instance.clone(),
+                    released: false,
+                },
+            );
         }
     }
 
+    fn active_execution(&self, agent: &str) -> Option<&SelectedExecution> {
+        self.executions.get(agent).filter(|entry| !entry.released)
+    }
+
     pub(in crate::app) fn owns_execution(&self, instance: &SessionInstance) -> bool {
-        self.executions
-            .get(&instance.agent_id)
-            .is_some_and(|(_, current)| current == instance)
+        self.active_execution(&instance.agent_id)
+            .is_some_and(|entry| &entry.instance == instance)
     }
 
     pub(in crate::app) fn has_execution(&self, agent: &str) -> bool {
-        self.executions.contains_key(agent)
+        self.active_execution(agent).is_some()
+    }
+
+    /// EOF can release the execution before its status watch delivers Ended.
+    /// The most recently selected instance still owns that final observation.
+    pub(in crate::app) fn accepts_status_from(
+        &self,
+        instance: &SessionInstance,
+        ended: bool,
+    ) -> bool {
+        self.executions
+            .get(&instance.agent_id)
+            .is_some_and(|entry| &entry.instance == instance && (ended || !entry.released))
     }
 
     pub(in crate::app) fn release_execution(&mut self, instance: &SessionInstance) {
-        if self.owns_execution(instance) {
+        let Some(entry) = self
+            .executions
+            .get_mut(&instance.agent_id)
+            .filter(|entry| &entry.instance == instance)
+        else {
+            return;
+        };
+        if self
+            .tabs
+            .get(&entry.key)
+            .is_some_and(|tab| tab.session_instance.as_ref() == Some(instance))
+        {
+            entry.released = true;
+        } else {
+            self.executions.remove(&instance.agent_id);
+        }
+    }
+
+    fn forget_released_execution(&mut self, tab: &Tab) {
+        let Some(instance) = tab.session_instance.as_ref() else {
+            return;
+        };
+        if self
+            .executions
+            .get(&instance.agent_id)
+            .is_some_and(|entry| entry.released && &entry.instance == instance)
+        {
             self.executions.remove(&instance.agent_id);
         }
     }
@@ -1298,8 +1355,8 @@ impl SessionRegistry {
         owner: &str,
         agent: &str,
     ) -> Option<&SessionInstance> {
-        let (_, instance) = self.executions.get(agent)?;
-        (instance.entity_id == owner).then_some(instance)
+        let entry = self.active_execution(agent)?;
+        (entry.instance.entity_id == owner).then_some(&entry.instance)
     }
 
     pub(in crate::app) fn live_execution(
@@ -1307,8 +1364,9 @@ impl SessionRegistry {
         owner: &str,
         agent: &str,
     ) -> Option<AgentSessionSnapshot> {
-        let (key, instance) = self.executions.get(agent)?;
-        self.agent_snapshot(key).filter(|tab| {
+        let entry = self.active_execution(agent)?;
+        let instance = &entry.instance;
+        self.agent_snapshot(&entry.key).filter(|tab| {
             tab.live && instance.entity_id == owner && tab.instance.as_ref() == Some(instance)
         })
     }

@@ -215,12 +215,7 @@ impl StatusPump {
                 return false;
             }
             let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
-            // EOF can release this session first. Its terminal snapshot
-            // still has provider observations to publish unless a different
-            // instance has already taken over the execution.
-            if !app.session_registry.owns_execution(instance)
-                && (!ended || app.session_registry.has_execution(&instance.agent_id))
-            {
+            if !app.session_registry.accepts_status_from(instance, ended) {
                 return !ended;
             }
             // The stream can close while an observed Working snapshot waits

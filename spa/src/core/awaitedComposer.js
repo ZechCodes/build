@@ -39,30 +39,34 @@ export function mountAwaitedComposer(panel, { ids, agentKey }) {
   };
 }
 
-/** Put what was written for this agent in its own composer, now that it has
- *  one. The words stand in the box at once; the draft saved for the agent is
- *  read a moment later and goes in front of them. Until then they are still
- *  held, so a composer replaced meanwhile loses nothing. */
-export async function handOverAwaitedWords(input, { agentKey, caret, controller }) {
-  if (caret) input.focus();
-  const words = wordsByAgent.get(agentKey);
-  if (!words) return;
-  input.value = words;
-  if (caret) input.setSelectionRange(caret.start, caret.end);
-  let written = false;
-  const onInput = () => {
-    written = true;
-    wordsByAgent.delete(agentKey);
-  };
-  input.addEventListener("input", onInput, { once: true });
-  await controller.draftLoaded();
-  if (written || !input.isConnected) return;
-  const saved = controller.readDraft().body;
-  const before = saved ? `${saved}\n\n` : "";
-  const { selectionStart, selectionEnd } = input;
-  input.value = `${before}${words}`;
-  input.setSelectionRange(before.length + selectionStart, before.length + selectionEnd);
+const show = (input, body, caret) => {
+  input.value = body;
+  // Setting a selection can take the focus, so only a box that has it gets one.
+  if (caret && document.activeElement === input) input.setSelectionRange(caret.start, caret.end);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+const caretAfter = (length, { start, end }) => ({ start: length + start, end: length + end });
+
+/** Put what was written for this agent in its own composer, now that it has
+ *  one. The words stand in the box at once and belong to the agent's draft
+ *  from here on. The draft saved for it may still be on its way: it goes in
+ *  front of whatever the box holds when it arrives. `onFilesJoined` hears that
+ *  files were attached meanwhile, which the tray cannot join by itself. */
+export function handOverAwaitedWords(input, { agentKey, caret, controller, onFilesJoined = () => {} }) {
+  const words = wordsByAgent.get(agentKey) || "";
+  wordsByAgent.delete(agentKey);
+  if (caret) input.focus();
+  const { body } = controller.joinDraft(words);
+  if (words) show(input, body, caret && caretAfter(body.length - words.length, caret));
+  else if (caret) input.setSelectionRange(caret.start, caret.end);
+  controller.onceDraftJoined(({ before, body: joined, bothHeldFiles }) => {
+    if (!input.isConnected || input.value !== before) return;
+    show(input, joined, caretAfter(joined.length - before.length, { start: input.selectionStart, end: input.selectionEnd }));
+    if (bothHeldFiles) onFilesJoined();
+  });
 }
+
+export const hasAwaitedWords = (agentKey) => Boolean(wordsByAgent.get(agentKey));
 
 export const resetAwaitedWords = () => wordsByAgent.clear();

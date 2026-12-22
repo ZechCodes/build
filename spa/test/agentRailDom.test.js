@@ -9404,6 +9404,53 @@ describe("a link to an agent the cached roster does not hold yet", () => {
         await expectBothOnce();
       });
 
+      it("keeps a file attached before the read beside the saved one", async () => {
+        const answer = bridge.call;
+        bridge.call = vi.fn(async (method, params) => (method === "thread.attach"
+          ? { path: `uploads/${params.filename}`, name: params.filename } : answer(method, params)));
+        await writeAcrossTheArrival();
+        const drop = new Event("drop", { bubbles: true, cancelable: true });
+        drop.dataTransfer = { files: [new File(["more"], "more.txt", { type: "text/plain" })] };
+        box().dispatchEvent(drop);
+        await vi.waitFor(() => expect(panel().querySelector(".composer-chip.ready")).toBeTruthy());
+        box().setSelectionRange(8, 8);
+        deliverDraft();
+        await vi.waitFor(() => expect(box().value).toBe(BOTH));
+        await vi.waitFor(() => expect(tileNames(panel())).toEqual([SAVED_FILE.name, "more.txt"]));
+        expect(document.activeElement).toBe(box());
+        expect(box().selectionStart).toBe("earlier\n\n".length + 8);
+        typeMessage(`${BOTH} again`, box());
+        await vi.waitFor(async () => {
+          const saved = await savedDraft();
+          expect(saved.body).toBe(`${BOTH} again`);
+          expect(saved.attachments.map(({ name }) => name)).toEqual([SAVED_FILE.name, "more.txt"]);
+        });
+      });
+
+      it("takes the saved file off for good once it has joined", async () => {
+        await writeAcrossTheArrival();
+        deliverDraft();
+        await expectBothOnce();
+        panel().querySelector(".composer-chip.ready").click();
+        document.querySelector('[data-file-action="remove"]').click();
+        await vi.waitFor(async () => expect(await savedDraft()).toMatchObject({ body: BOTH, attachments: [] }));
+        expect(tileNames(panel())).toEqual([]);
+      });
+
+      it("sends what was written before the read and leaves the saved draft", async () => {
+        await writeAcrossTheArrival();
+        panel().querySelector("#railsend").click();
+        await waitForCall("thread.post");
+        expect(callsTo("thread.post").map(({ params }) => params)).toEqual([
+          expect.objectContaining({ agent_id: NEW_AGENT, body: "hello there" }),
+        ]);
+        deliverDraft();
+        await vi.waitFor(() => expect(box().value).toBe("earlier"));
+        await vi.waitFor(() => expect(tileNames(panel())).toEqual([SAVED_FILE.name]));
+        await pastTheDraftWrite();
+        expect(await savedDraft()).toMatchObject({ body: "earlier", attachments: [SAVED_FILE] });
+      });
+
       it("moves neither draft nor focus to another agent opened before the read", async () => {
         await writeAcrossTheArrival();
         const left = box();

@@ -51,6 +51,7 @@ import {
   agentIsUp,
   agentIsWatched,
   agentSessionAnswered,
+  agentSessionIsLive,
   agentStartFailure,
   agentRemovalWho,
   agentModelsSignature,
@@ -83,7 +84,7 @@ import {
 import { patchList, rekeyEntry } from "./patchList.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createAwaitedAgent } from "./awaitedAgent.js";
-import { handOverAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
+import { handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
 import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreatedAgents } from "./createdAgents.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
@@ -304,10 +305,17 @@ const recoveryExcerpt = (recovery) => {
   return `${recovery.attachmentCount} attachment${recovery.attachmentCount === 1 ? "" : "s"}`;
 };
 
+/** An agent that was already running did not fail to start: its recording was
+ *  refused, or may have reached it before the error. */
+const executionErrorHeading = ({ recordingWhileRunning, deliveryUncertain }) => {
+  if (!recordingWhileRunning) return "Message saved; agent did not start";
+  return deliveryUncertain ? "Delivery uncertain" : "Recording not sent";
+};
+
 const recoveryHeading = (recovery) => {
   if (recovery.durable) return recovery.status === "uncertain" ? "Message outcome unresolved" : "Your message wasn’t saved";
   if (recovery.kind === "creation" && recovery.status === "uncertain") return "Agent creation uncertain";
-  if (recovery.status === "execution_error") return "Message saved; agent did not start";
+  if (recovery.status === "execution_error") return executionErrorHeading(recovery);
   return recovery.status === "uncertain" ? "Delivery uncertain" : "Message not sent";
 };
 
@@ -2740,9 +2748,21 @@ function mountRailOnContext(host, context, swap) {
    *  and the caret if the reader was writing. Any other agent gets neither. */
   const adoptAwaitedWords = (panel, controller) => {
     const agentKey = awaitedKey(controller.identity.agentId);
-    const caret = awaitedCaret?.agentKey === agentKey ? awaitedCaret.caret : null;
+    const awaited = awaitedCaret?.agentKey === agentKey ? awaitedCaret : null;
     awaitedCaret = null;
-    void handOverAwaitedWords(panel.querySelector(`#${COMPOSER_IDS.input}`), { agentKey, caret, controller });
+    if (!awaited && !hasAwaitedWords(agentKey) && !controller.joiningDraft()) return;
+    const input = panel.querySelector(`#${COMPOSER_IDS.input}`);
+    handOverAwaitedWords(input, {
+      agentKey,
+      caret: awaited?.caret,
+      controller,
+      // The tray reads its files when it is mounted, so it is mounted again.
+      onFilesJoined: () => {
+        const writing = document.activeElement === input;
+        awaitedCaret = { agentKey, caret: writing ? { start: input.selectionStart, end: input.selectionEnd } : null };
+        rebindConversationChrome(panel);
+      },
+    });
   };
 
   const releaseConversationChrome = () => {
@@ -4786,7 +4806,8 @@ function mountRailOnContext(host, context, swap) {
       void postProvisional(controller, submission);
       return undefined;
     }
-    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone })).catch((error) => {
+    const agentRunning = agentSessionIsLive(agentInFocus());
+    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone, agentRunning })).catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;

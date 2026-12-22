@@ -2,22 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { composerHtml, composerPartIds } from "../src/core/composer.js";
 import { clockText, mountComposerVoice } from "../src/core/composerVoice.js";
-
-const IDLE = { phase: "idle", recording: null, error: "", startedAt: null };
-const file = new File(["sound"], "voice-message.webm", { type: "audio/webm" });
-const READY = { ...IDLE, phase: "ready", recording: { file, durationMs: 4200 } };
-
-function fakeRecorder() {
-  const listeners = new Set();
-  let current = IDLE;
-  const move = (next) => { current = { ...IDLE, ...next }; listeners.forEach((listener) => listener(current)); };
-  return {
-    move, listeners,
-    state: () => current, stream: () => ({}),
-    subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    start: vi.fn(), stop: vi.fn(async () => {}), discard: vi.fn(() => move({})),
-  };
-}
+import { READY, fakeRecorder, voiceFile as file } from "./voiceRecorderFake.js";
 
 let root, recorder, expansion, release, availability, upload, onChange, onError, unwatch, voice;
 const part = (name) => root.querySelector(`#${composerPartIds("message")[name]}`);

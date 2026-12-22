@@ -555,8 +555,8 @@ const sourceFingerprintParts = {
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
-  // #261: the composer expands on focus; RPC call sites and params are unchanged.
-  "core/taskChatComposer.js": ["dc299535", "3e0a9ad3", "6196b857", "e7598ee3", "927307e0", "108e2eb1", "eebc7c5b", "0815caaa"],
+  // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
+  "core/taskChatComposer.js": ["ae763a00", "d900cc95", "ad83aff4", "44cbbdc5", "2678ef87", "6cd751ba", "97bf1581", "3a9f8ae2"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
@@ -597,8 +597,8 @@ const sourceFingerprintParts = {
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
-  // #261: the icon send control is named by its title and label; RPC call sites and params are unchanged.
-  "core/trackerTaskPage.js": ["fcc45f41", "0e61db18", "005b7ce8", "cfeff292", "0e64d5c4", "49f48896", "22623937", "ee088a0b"],
+  // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
+  "core/trackerTaskPage.js": ["c14c0567", "22d6baeb", "7a7f0ca0", "2ec727be", "71763186", "a292d593", "88f61904", "af4bbb98"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

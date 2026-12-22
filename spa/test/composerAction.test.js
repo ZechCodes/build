@@ -35,6 +35,11 @@ describe("the composer's primary action", () => {
     expect(actionFor({ hasContext: true, agentRunning: true }).action).toBe("stop-agent");
   });
 
+  it("does not send a recording its recipient cannot hear, or anything in its place", () => {
+    expect(actionFor({ voice: "ready", voiceBlocked: true, hasText: true, hasAttachments: true, agentRunning: true }))
+      .toEqual({ action: "send", label: "Send message", disabled: true });
+  });
+
   it("holds the action while the microphone is being requested", () => {
     expect(actionFor({ voice: "requesting", hasText: true, agentRunning: true }).disabled).toBe(true);
   });

@@ -8966,12 +8966,22 @@ a draft until Apply. Popovers stand on `document.body`, take Escape with
 recording, then send, then stop the agent. Viewing context never enables Send
 by itself.
 
-`voiceRecorder.js` owns the microphone and the finished recording. The caller
-keeps one per conversation, so a recording survives the view being rebuilt.
+`voiceRecorder.js` owns the microphone and the finished recording.
+`voiceRecordings.js` keeps one per conversation or task, so a recording survives
+the view being rebuilt.
 Only `start()` asks for the microphone, and it is released when recording ends
 for any reason. `composerVoice.js` covers the message field, and the text draft
 under it stays. What a recording is to the bridge is under Recordings in
 [Messages to agents](#messages-to-agents).
+
+`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
+microphone is off and says why, and a finished recording can be played or
+discarded but not sent. It goes by `audio_input` on the running model, as the
+machine's cached catalog lists it; on a task, the recipient is the agent that
+holds it. `taskVoice.js` serves both task reply boxes. A recording is a comment
+of its own, with the tray's files; words and secrets in the box stay a draft. It
+is let go once the comment is taken or the write queue holds it. A refused one
+stays in the composer and is not restored to the tray as a file as well.
 
 ### Mermaid fences (#889)
 

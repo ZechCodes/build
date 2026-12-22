@@ -47,7 +47,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   ${composerPreviewsHtml(inputId)}
   ${composerControlHtml({
-    inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true,
+    inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true, voice: true,
     beforeAttach: `<div class="task-chat-mention">
         <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
         <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>

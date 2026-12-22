@@ -322,7 +322,7 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
     ${taskSecretFormStatusHtml}
     ${composerControlHtml({
       inputId: COMMENT_INPUT_ID, value: draft, readOnly: busy, placeholder: "Comment on this task",
-      attachable: true, glassy: true,
+      attachable: true, glassy: true, voice: true,
       right: `<button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
         <button class="btn primary composer-send" type="submit" aria-label="${commentSendLabel(busy)}" title="${commentSendLabel(busy)}"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${ICON_SEND}</button>`,
     })}

@@ -13,6 +13,7 @@ use super::{canonical_source_path, resolve_source_move, ProjectSource, ResolvedP
 use crate::app::{require_str, AppMutex, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::remote_url::usable_remote_url;
+use crate::timing::LoggedAppLock;
 use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -455,7 +456,7 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
     fn perform(self) -> Result<crate::lifecycle::Performed<Self::Output>, String> {
         use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
         if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(&state, "source.update.validate");
             self.captured
                 .validate(&app, self.mutation.new_path.as_deref())?;
         }
@@ -495,7 +496,8 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
         drop(held);
         if let Some(refresh) = &self.environments {
             if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
-                refresh.recapture(&state.lock().unwrap());
+                let app = LoggedAppLock::lock_device_read(&state, "source.update.recapture");
+                refresh.recapture(&app);
             }
             refresh.observe(&paths);
         }

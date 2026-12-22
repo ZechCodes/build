@@ -860,45 +860,73 @@ Each device shares its `AppState` as `Arc<AppMutex>` through
 owner index with a private std mutex and a per-device `ScopeTable`. Every
 synchronous state section reserves its keys before acquiring the mutex.
 Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`.
+Their ordinary `lock` helpers request exclusive Device. Scoped helpers take
+the grant their caller resolved, and `lock_device_read` takes shared Device.
 The guard unlocks state before returning its reservation, including on unwind.
 Direct callers retain poison recovery and immediate try-lock behavior.
 
 Small device-wide values live outside the mutex in `app/device_signals.rs`.
 Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup,
 the review-verdict poll deadline and `ConfigWrites`. `AppMutex::signals()`
-reaches it without a reservation. The creation worker holds the startup store writer and takes the
-app mutex only for the archive check of a retry whose backoff has elapsed.
+reaches it without a reservation. The creation worker reads pending attempts
+from its own store handle. It reserves a state section for an eligible
+attempt's archive check and for the execution steps that read or publish live
+state.
 Applying committed thread items edits only the plan or run that hosts the
 conversation, under that record's scope.
 
-`app/scopes.rs` orders claims by device, project, workspace, record or
-tracker task, conversation, then agent. A plan and a run each own a complete
-roster and history. Their typed IDs are independent of tracker tasks.
+`app/scopes/keys.rs` orders claims by Device, Project, the slot for a project
+conversation before it has a run, Workspace, the Plan/Run/Task tier,
+Conversation, then Agent. A plan and a run each own a complete roster and
+history. Their typed IDs are independent of tracker tasks.
 `ReadContext::resolve_scope_owner` keeps each committed owner addressable while
 borrowed and includes every applicable workspace alias. Two runs can use one
 checkout and a project run can have no workspace. Retirement names the typed
 record, so a borrowed plan survives retirement of a run with the same ID.
 The index retains raw checkouts and an immutable version of the observed roots.
 A newly observed alias can therefore affect a borrowed record. Publication
-refreshes admission on acceptance, before notices. Uncertain roots require
-exclusive Device. A plan's own chain omits its linked implementation checkout.
-Every path that depends on that checkout, including `take_plan` locating
-conversations, keeps exclusive Device until a layer includes and revalidates
-the implementation's claims.
+refreshes admission on acceptance, before notices. Uncertain roots use
+exclusive Device. Paths that depend on a plan's linked checkout keep Device
+when the resolved owner set leaves that implementation out.
 
-The builder adds shared ancestors, unions keys and gives exclusive requests
-precedence. Admission grants the entire set together. Conflicting requests
-wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
-holds the table mutex.
+The builder adds shared ancestors, unions keys and keeps the stronger mode
+for each key. Admission grants the entire set together. Conflicting requests
+wait in FIFO order, and disjoint requests can pass. A grant below Device has
+Device as a shared ancestor, so an exclusive Device waiter holds later scoped
+requests behind it even while the app mutex is free. A try refuses behind a
+conflicting waiter. Only bookkeeping holds the table mutex.
 
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
 A message between agents takes the union for sender and recipient. Agent
-pumps, delivery and spawn phases resolve their own sets. Taking exclusive
-Device remains necessary for unresolved ownership, linked plan checkouts,
-resets of a conversation with a plan member, global recovery, pending registry
-reconciliation, mixed task effects and spawn admission with parked projects.
+pumps, delivery and spawn phases resolve their own sets. Source moves keep
+claims for the project or for the environment and its affected member
+projects. Cut admission checks those owners' move revisions and common Git
+directories. A serialized source edit uses shared Device to validate and
+recapture observations around its Git work. Workspace creation and reclaim
+claims carry the workspace identity and physical roots. Reclaim also keeps
+the observed common Git registrations and a generation for the reservation
+it will settle.
+
+The bridge still uses exclusive Device in these sections.
+
+- Startup and whole-device recovery warm the live registry, repair rosters,
+  and restore pending work. Update quiescence uses an immediate Device probe
+  to check the live agents before it can proceed.
+- Device registry reconciliation, legacy workspace adoption, project and
+  environment registration or deletion, and whole-device snapshot install
+  can change ownership across projects. Secret membership publication can
+  try a Device grant. Shared config file serialization has its own slot.
+- Device usage and retry batches, mixed review or delivery outboxes, and parts
+  of the terminal and recovery sweeps still operate across owners. Some cache,
+  fact, upload and receipt workers still use the legacy lock for their
+  capture or publication.
+- Cold or unresolved RPC/MCP targets, old terminal and router paths, linked
+  plan dependencies, mixed attachment or task effects, and launches that
+  may revive a parked project or retire another owner's tab use the legacy
+  fallback. Deferred work without a valid settle grant can return through the
+  same fallback.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
@@ -996,8 +1024,10 @@ An unmatched live tab, spawn claim or delivery ticket keeps reset busy.
 
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every
-build. On a miss it unlocks state, releases the stale grant and retries up to
-three times. Unresolved ownership takes exclusive Device after both releases.
+build. On a changed set it unlocks state, releases the stale grant and retries
+up to three times. An unresolved set or missing record ancestor goes to Device
+after both releases. If a resolvable set keeps changing, dispatch returns
+retryable busy. The planned-lock helper can fall back to Device after retries.
 Published facts and independent SQL reads bypass the gate. A source
 subscription missing from facts tries a shared project claim. Cloning the
 update-admission handle reads the copy `AppMutex` kept at construction and
@@ -1006,15 +1036,21 @@ mutex. The update readiness probe scans live records and tries exclusive
 Device.
 Secret publication retries on contention.
 
-End each reservation before deferred work or a delivery drain. Callbacks,
-settles and cleanup each enter separately. Lock classes, outermost first:
-reservation, review fences, Git common directory, state guards, SQLite. A
-thread holding a `SyncLock` may not reserve, and a Git wait under the app
-mutex is refused (`bridge/src/app/scopes.rs`). A transferable `Reservation` enters
-a synchronous `ActiveReservation` on the worker doing the work. Converting
-a timed guard back to a reservation unlocks the mutex while preserving the
-keys through a save and publication. App guards and activation cannot cross
-an await. The bridge denies Clippy's
+The lock order in `bridge/src/app/scopes.rs` is reservation → review fences
+→ Git common directory (`SyncLock`) → state guards → SQLite. The relevant
+review fence, such as a merge lease or capture journal, comes before Git.
+Git waits happen after state guards are released. New reservations happen
+after any held `SyncLock` is released. Ordinary Git work completes and drops
+its lock before state settlement. Independent SQLite reads use their own pool.
+
+Deferred work carries claims and revalidates on return. Most Git, process
+and filesystem work starts after releasing the dispatch reservation. Some
+admission probes retain it, including the fallback that pins a launch
+directory. Converting a timed guard back to a `Reservation` unlocks the mutex
+while preserving the granted keys. The worker enters an `ActiveReservation`
+for its synchronous section and returns the guard and activation before an
+await. This also lets an owned write keep its grant through an off-lock save
+and its subsequent publication. The bridge denies Clippy's
 `await_holding_lock` and `await_holding_invalid_type` for these guards.
 
 Blocking waits stay off runtime workers. A task that
@@ -5184,10 +5220,11 @@ launch unwinds outside the app mutex.
 
 Lifecycle work reserves its entity, branch, checkout or task within its
 owning project. Delivery and shell admission look up the affected entity
-or updating checkout. The board keeps ordered display rows. The job owns
-its exact claim through settlement, and an environment source edit can hand
-that claim to its configuration stage. Dropping an abandoned job or result
-releases its claim, retires its pending row, and releases its registry lease.
+or updating checkout. The board keeps ordered display rows. A job owns its
+exact claim until apply finishes, and an environment source edit can share
+that claim with its configuration stage. The last owner releases it once on
+completion, cancellation or panic (#1790). Abandoning a job or result also
+retires its pending row and releases the drain's registry lease.
 
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:

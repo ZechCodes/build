@@ -1,12 +1,12 @@
 {
-  "sourceTask": 179,
-  "sourceCommit": "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
+  "sourceTask": 1764,
+  "sourceCommit": "ac8bcae5d82ce89fce76eefdf3aa9c11d8a6a82a",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602",
+  "sha256": "4d5e4f32a15ef20b741962c05a90d616c48d2ef83869b9eb1c5e5200ac668028",
   "predecessor": {
-    "sourceTask": 1519,
-    "sourceCommit": "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
-    "sha256": "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51"
+    "sourceTask": 179,
+    "sourceCommit": "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
+    "sha256": "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602"
   },
-  "scope": "#179 packages the 184-operation manifest with the Rift install resources."
+  "scope": "#1764 packages the 184-operation manifest with the Rift install resources and 64 KiB replies for attachment uploads and file chunks."
 }

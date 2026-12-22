@@ -2,9 +2,7 @@
 // Linked project ancestry, a local workspace selector and the global switcher
 // share device-qualified destinations. core/toolbar.js renders and wires them.
 
-import { navigationTime, switcherModel } from "./environmentSwitcherModel.js";
-export { switcherModel };
-
+import { navigationTime } from "./destinationRecency.js";
 import { fuzzyRank } from "./fuzzy.js";
 import { byProjectName, deviceTags, projectNameOf } from "./inboxProjects.js";
 import { routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";

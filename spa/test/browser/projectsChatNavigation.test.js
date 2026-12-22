@@ -14,7 +14,7 @@ const session = await useLayoutSession([], [...chatOverviewModuleGroups(modules)
 const PAGE = "#/inbox";
 const devices = [{ id: "goblin", name: "Goblin" }, { id: "beast", name: "the-beast" }];
 
-async function seedProjects({ devices, preferred, path, fullHeader, ordering, unwatched = false }) {
+async function seedProjects({ devices, preferred, path, fullHeader, ordering, unwatched = false, earlierReplies = 0 }) {
   const { app, cache, contexts, feed, layout, shell, tracker, ui } = window.__layoutModules;
   const now = new Date().toISOString();
   await cache.writeCached(cache.DEVICES_ADDRESS, devices);
@@ -54,10 +54,13 @@ async function seedProjects({ devices, preferred, path, fullHeader, ordering, un
       ...task, id: `extra-${index}`, number: index + 20, title: `Follow-up ${index + 1}`,
     }));
     await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord([task, ...backlog], []));
-    const timeline = ["Please check the alignment.", "This is a continuation with enough text to wrap in a narrow panel.", "The transcript is aligned."].map((body, index) => ({
+    const replies = ["Please check the alignment.",
+      ...Array.from({ length: earlierReplies }, (_, index) => `Earlier reply ${index + 1}, long enough to wrap in a narrow panel.`),
+      "This is a continuation with enough text to wrap in a narrow panel.", "The transcript is aligned."];
+    const timeline = replies.map((body, index) => ({
       type: "comment", id: `tc-${index}`, task_id: task.id, body,
-      author: index === 2 ? { kind: "agent", agent_id: agent.id, identity: { provider: agent.provider } } : { kind: "user" },
-      created_at: new Date(Date.parse(now) - (3 - index) * 10_000 - (ordering ? 7_200_000 : 0)).toISOString(),
+      author: index === replies.length - 1 ? { kind: "agent", agent_id: agent.id, identity: { provider: agent.provider } } : { kind: "user" },
+      created_at: new Date(Date.parse(now) - (replies.length - index) * 10_000 - (ordering ? 7_200_000 : 0)).toISOString(),
     }));
     await tracker.writeTaskRecord(deviceId, projectId, task.id, tracker.taskRecord(task, timeline));
     contexts.knownDeviceContext(deviceId);
@@ -166,11 +169,11 @@ it.each([
       expect(await beastFold.getAttribute("aria-expanded")).toBe(String(id === "beast"));
     }
 
-    await page.evaluate(() => window.__layoutModules.filter.rememberDeviceFilter("beast"));
+    await page.evaluate(() => window.__layoutModules.filter.rememberDeviceFilter(["beast"]));
     await block("goblin").waitFor({ state: "detached" });
     await roundTrip(page, block("beast").locator(".conversation-row[data-kind=chat]"),
       page.getByText("Message from the-beast", { exact: true }), "beast", "agent", before, preferred === "two", { capture: false });
-    expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toBe("beast");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toEqual(["beast"]);
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
     const tools = block("beast").locator("[data-project-tools]");
@@ -198,7 +201,7 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     const filter = page.locator("[data-inbox-filter-open]");
     await filter.press("Enter");
     const groupBy = page.getByLabel("Group by");
-    expect(await groupBy.locator("option").allTextContents()).toEqual(["Status", "Project"]);
+    expect(await groupBy.locator("option").allTextContents()).toEqual(["Project Grouped", "Status Grouped"]);
     await captureLayout(page, `inbox-${width}-grouping-menu.png`);
     await groupBy.selectOption("projects");
     await page.keyboard.press("Escape");
@@ -323,6 +326,29 @@ it("keeps project and task identity while hiding redundant controls as the layou
   }, { width: 1440, height: 760 });
 }, 60_000);
 
+const longNames = [{ id: "goblin", name: "A deliberately long device and conversation name for narrow panels" }];
+
+async function openLongNamedList(page, basePath, { preferred, view, inset, earlierReplies = 0 }) {
+  page.setDefaultTimeout(8000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+  await loadChatOverviewModules(page, basePath, modules);
+  await page.evaluate(seedProjects, { devices: longNames, preferred, path: PAGE, fullHeader: true, earlierReplies });
+  if (inset) {
+    await page.evaluate((x) => {
+      const overlay = new EventTarget();
+      overlay.visible = true;
+      overlay.getTitlebarAreaRect = () => new DOMRect(x, 0, innerWidth - x, 44);
+      Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, value: overlay });
+    }, inset);
+    await installWindowControls(page, basePath);
+  }
+  if (view === "projects") await groupInboxBy(page, view);
+  const list = page.locator(`#inbox-list[data-view="${view}"]`);
+  await list.waitFor();
+  return list;
+}
+
 it.each([
   { preferred: "workspace", width: 320, view: "projects", inset: 0 },
   ...["inbox", "projects"].map((view) => ({ preferred: "workspace", width: 390, view, inset: 0 })),
@@ -333,24 +359,8 @@ it.each([
   ...[1245, 1332, 1333].map((width) => ({ preferred: "one", width, view: "inbox", inset: 84 })),
 ])("aligns the $view and conversation controls at $width px with $inset px native inset", async ({ preferred, width, view, inset }) => {
   await session.withPage(async ({ page, basePath }) => {
-    page.setDefaultTimeout(8000);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
-    await loadChatOverviewModules(page, basePath, modules);
-    const fixture = [{ id: "goblin", name: "A deliberately long device and conversation name for narrow panels" }];
-    await page.evaluate(seedProjects, { devices: fixture, preferred, path: PAGE, fullHeader: true });
-    if (inset) {
-      await page.evaluate((x) => {
-        const overlay = new EventTarget();
-        overlay.visible = true;
-        overlay.getTitlebarAreaRect = () => new DOMRect(x, 0, innerWidth - x, 44);
-        Object.defineProperty(navigator, "windowControlsOverlay", { configurable: true, value: overlay });
-      }, inset);
-      await installWindowControls(page, basePath);
-    }
-    if (view === "projects") await groupInboxBy(page, view);
-    const list = page.locator(`#inbox-list[data-view="${view}"]`);
-    await list.waitFor();
+    const fixture = longNames;
+    const list = await openLongNamedList(page, basePath, { preferred, view, inset });
     if (view === "inbox") {
       const idle = list.getByRole("button", { name: /^Idle/ });
       if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
@@ -447,6 +457,13 @@ it.each([
           : host.locator(".task-chat-message").first();
         await firstMessage.waitFor();
         expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
+        if (kind === "task") {
+          // Only the bar shares the native controls' row: the title starts
+          // below it, in line with the messages.
+          const name = await head.locator(".task-chat-title").boundingBox();
+          expect(name.x).toBe((await firstMessage.boundingBox()).x);
+          expect(name.y).toBeGreaterThanOrEqual(44);
+        }
         await back.focus();
         await page.keyboard.press("Tab");
         const next = open;
@@ -468,6 +485,39 @@ it.each([
       expect(await list.isVisible()).toBe(true);
     }
   }, { width, height: 760 });
+}, 60_000);
+
+it.each(["inbox", "projects"])("opens a long task chat from %s at its latest message and scrolls back to its first", async (view) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const list = await openLongNamedList(page, basePath, { preferred: "one", view, inset: 84, earlierReplies: 10 });
+    if (view === "projects") await expandInboxGroup(projectGroup(page, "goblin/build"));
+    const row = list.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`);
+    if (!(await row.isVisible())) await list.getByRole("button", { name: /^Unread/ }).click();
+    await row.click();
+    const host = page.locator('#conversation-host[data-conversation="task"]');
+    const messages = host.locator(".task-chat-message");
+    await messages.nth(12).waitFor();
+    const scroll = host.locator("[data-task-chat-scroll]");
+    const place = () => scroll.evaluate((el) => ({ top: el.scrollTop, left: el.scrollHeight - el.clientHeight - el.scrollTop }));
+    await expect.poll(async () => (await place()).left).toBeLessThanOrEqual(1);
+    expect((await place()).top).toBeGreaterThan(400);
+    const viewport = await scroll.boundingBox();
+    const latest = await messages.last().boundingBox();
+    expect(latest.y).toBeGreaterThanOrEqual(viewport.y);
+    expect(latest.y + latest.height).toBeLessThanOrEqual(viewport.y + viewport.height);
+    expect(await host.locator(".task-chat-identity > .task-status").isVisible()).toBe(true);
+    await captureLayout(page, `long-901-${view}-inset-84-opened.png`);
+
+    await scroll.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect.poll(async () => (await place()).top).toBe(0);
+    const header = await host.locator(".task-chat-header").boundingBox();
+    const first = await messages.first().boundingBox();
+    expect(await messages.first().textContent()).toContain("Please check the alignment.");
+    expect(first.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(first.y + first.height).toBeLessThanOrEqual(viewport.y + viewport.height);
+    await captureLayout(page, `long-901-${view}-inset-84-first.png`);
+  }, { width: 901, height: 760 });
 }, 60_000);
 
 async function expectChevronBack(back) {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
+import { HOVER_LEAVE_MS, HOVER_OPEN_MS } from "../src/core/hoverOpen.js";
 import { closeInboxRowMenu, renderInboxGroups, mountInboxAdd } from "../src/core/inboxGroupView.js";
 
 const row = { kind: "chat", key: "a", name: "Agent <strong>", project: "Build", unreadCount: 4 };
@@ -97,6 +98,32 @@ it("offers three creation actions through a keyboard menu", () => {
   expect(actions[2].querySelector(".lucide-folder-plus")).not.toBeNull();
   actions[1].click();
   expect(change).toHaveBeenCalledWith("task");
+  vi.unstubAllGlobals();
+});
+
+it("opens the creation menu under a resting mouse without choosing anything", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.useFakeTimers();
+  const anchor = document.querySelector("#inbox-add");
+  const control = mountInboxAdd(anchor, change);
+  const over = (target) => {
+    const event = new MouseEvent("pointerover", { bubbles: true });
+    Object.defineProperty(event, "pointerType", { value: "mouse" });
+    target.dispatchEvent(event);
+  };
+  over(anchor.querySelector(".caret"));
+  vi.advanceTimersByTime(HOVER_OPEN_MS - 1);
+  expect(control.isOpen()).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(control.isOpen()).toBe(true);
+  over(anchor.querySelector("[role=menuitem]"));
+  vi.advanceTimersByTime(HOVER_OPEN_MS * 2);
+  expect(control.isOpen()).toBe(true);
+  expect(change).not.toHaveBeenCalled();
+  over(list);
+  vi.advanceTimersByTime(HOVER_LEAVE_MS);
+  expect(control.isOpen()).toBe(false);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 

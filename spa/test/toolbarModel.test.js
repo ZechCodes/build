@@ -1,4 +1,4 @@
-import { switcherModel } from "../src/core/toolbarModel.js";
+import { globalDestinations } from "../src/core/navigationPickerModel.js";
 import { navigationCatalog } from "../src/core/navigationModel.js";
 // The view-area toolbar's pure model: the identity it prints, the two menus its
 // two selectors open, and the status its right side reports.
@@ -394,46 +394,6 @@ describe("workspace navigation", () => {
 });
 
 
-describe("environment switcherModel", () => {
-  const nowMs = 100 * 3600_000;
-  const projects = [
-    on("dev-1", { id: "a", name: "Older", environment_id: "e", last_activity_ms: nowMs - 1000 }),
-    on("dev-1", { id: "b", name: "Newer", environment_id: "e", last_activity_ms: nowMs, added_sources: [{ id: "extra" }] }),
-    on("dev-2", { id: "a", name: "Other device", environment_id: "e", last_activity_ms: nowMs - 25 * 3600_000 }),
-  ];
-  const environments = [{ id: "e", deviceId: "dev-1", name: "Shared" }, { id: "e", deviceId: "dev-2", name: "Elsewhere" }];
-  const options = { environments, support: { "dev-1": true, "dev-2": true }, devices, nowMs };
-  const catalog = () => navigationCatalog({ projects, workspaces: [], items: [] }, { devices });
-
-  it("groups projects under device-qualified environments and orders by recency", () => {
-    const picker = switcherModel(catalog(), options);
-    expect(picker.groups.map(group => [group.kind, group.key, group.name])).toEqual([
-      ["environment", "dev-2/e", "Elsewhere"], ["environment", "dev-1/e", "Shared"],
-    ]);
-    expect(picker.groups[1].destinations.map(row => [row.name, row.addedFolders])).toEqual([["Newer", 1], ["Older", null]]);
-    expect(picker.lastVisited.map(row => row.key)).toEqual(["dev-1/b", "dev-1/a"]);
-    expect(picker.groups[0].deviceLabel).toBe("laptop");
-    expect(picker.groups[1].destinations[0].route.name).toBe("project");
-  });
-
-  it("caps Recent at five, resolves workspace visits to their project and ignores stale history", () => {
-    const workspaces = [stampWorkspace({ id: "w", project_id: "a", name: "Workspace match" }, "dev-2")];
-    const more = Array.from({ length: 7 }, (_, i) => on("dev-1", { id: `p${i}`, name: `P${i}`, environment_id: "e", last_activity_ms: nowMs - i }));
-    const picker = switcherModel(navigationCatalog({ projects: [...projects, ...more], workspaces }), {
-      ...options, visits: [{ kind: "workspace", key: "dev-2/w", at: nowMs + 1 }, { kind: "project", key: "dev-1/gone", at: nowMs + 2 }],
-    });
-    expect(picker.lastVisited).toHaveLength(5);
-    expect(picker.lastVisited[0].key).toBe("dev-2/a");
-    expect(new Set(picker.lastVisited.map(row => row.key)).size).toBe(5);
-  });
-
-  it("keeps the legacy catalog without support, including workspace destinations", () => {
-    const legacy = switcherModel(catalog(), { ...options, support: {} });
-    expect(legacy.groups.map(group => group.key)).toEqual(catalog().projects.map(group => group.key));
-    expect(legacy.groups.every(group => group.kind !== "environment")).toBe(true);
-  });
-});
-
 describe("environment workspaceMenuModel", () => {
   const rows = [
     { id: "current", last_activity_ms: 1, status: "failed" },
@@ -459,8 +419,8 @@ it("counts extra folders from the actual project.list effective sources without 
   ];
   const projects = [on("dev-1", { id: "p", name: "Project", environment_id: "e", diverged: true,
     sources: [{ id: "shared" }, { id: "extra" }, { id: "another" }] })];
-  const picker = switcherModel(navigationCatalog({ projects }), { environments, support: { "dev-1": true } });
-  expect(picker.groups[0].destinations[0].addedFolders).toBe(2);
+  const { projects: [project] } = globalDestinations(navigationCatalog({ projects }), { environments, support: { "dev-1": true } });
+  expect(project.addedFolders).toBe(2);
 });
 
 it.each([
@@ -470,22 +430,15 @@ it.each([
   ["missing divergence", [{ environment_id: "e", deviceId: "dev-1", sources: [] }], { sources: [{ id: "extra" }] }],
 ])("suppresses an untrusted folder count: %s", (_label, environments, fields) => {
   const projects = [on("dev-1", { id: "p", name: "Project", environment_id: "e", ...fields })];
-  const picker = switcherModel(navigationCatalog({ projects }), { environments, support: { "dev-1": true } });
-  expect(picker.groups[0].destinations[0].addedFolders).toBeNull();
+  const { projects: [project] } = globalDestinations(navigationCatalog({ projects }), { environments, support: { "dev-1": true } });
+  expect(project.addedFolders).toBeNull();
 });
 
 it("prefers authoritative added_sources even without a cached environment or computed fields", () => {
   const projects = [on("dev-1", { id: "p", name: "Project", environment_id: "e", added_sources: [{ id: "extra" }] })];
-  expect(switcherModel(navigationCatalog({ projects }), { support: { "dev-1": true } }).groups[0].destinations[0].addedFolders).toBe(1);
+  expect(globalDestinations(navigationCatalog({ projects }), { support: { "dev-1": true } }).projects[0].addedFolders).toBe(1);
 });
 
-it("archived project appears only in search with a tag", () => {
-  const catalog = navigationCatalog({ projects: [{ id: "p1", deviceId: "d1", name: "Archived line", archived_at: 1 }] });
-  const options = { support: { d1: true } };
-  expect(switcherModel(catalog, options).groups).toHaveLength(0);
-  const result = switcherModel(catalog, { ...options, query: "Archived" }).groups[0].destinations[0];
-  expect(result.archived).toBe(true);
-});
 it("project selector hides archived projects", () => {
   const projects = [{ id: "old", projectKey: "d1/old", name: "Old", archived_at: 1 }, { id: "live", projectKey: "d1/live", name: "Live" }];
   expect(projectMenuModel({ projects }).map(row => row.id)).toEqual(["live"]);

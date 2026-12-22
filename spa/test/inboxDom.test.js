@@ -162,7 +162,7 @@ beforeEach(async () => {
     { id: "dev-2", name: "laptop", status: "online" },
   ];
   App.selectedDeviceId = "dev-1";
-  App.deviceFilter = null;
+  App.deviceFilter = [];
   workshopCall = vi.fn(async () => ({}));
   laptopCall = vi.fn(async () => ({}));
   deviceAnswering("dev-1", workshopCall);
@@ -307,10 +307,10 @@ describe("an account with more than one device", () => {
   it("narrows the list to one machine without touching the route", async () => {
     twoDevices();
     const standing = App.route;
-    await rememberDeviceFilter("dev-2");
+    await rememberDeviceFilter(["dev-2"]);
     expect(rows().map((row) => row.dataset.key)).toEqual(["chat:[\"dev-2/project-1\",\"workspace-2\"]"]);
     expect(App.route).toBe(standing);
-    await rememberDeviceFilter(null);
+    await rememberDeviceFilter([]);
     expect(rows()).toHaveLength(2);
   });
 
@@ -325,7 +325,7 @@ describe("an account with more than one device", () => {
   // the first one is made.
   it("opens a new project's page on the machine it was made on, not its checkout", () => {
     App.selectedDeviceId = "dev-1";
-    App.deviceFilter = "dev-1";
+    App.deviceFilter = ["dev-1"];
     twoDevices();
 
     openNewProject();
@@ -338,7 +338,7 @@ describe("an account with more than one device", () => {
 
   it("defaults project creation to the sidebar device instead of the remembered home device", () => {
     App.selectedDeviceId = "dev-1";
-    App.deviceFilter = "dev-2";
+    App.deviceFilter = ["dev-2"];
     twoDevices();
 
     openNewProject();
@@ -348,12 +348,23 @@ describe("an account with more than one device", () => {
 
   it("leaves the project device unselected when the sidebar shows all devices", () => {
     App.selectedDeviceId = "dev-1";
-    App.deviceFilter = null;
+    App.deviceFilter = [];
     twoDevices();
 
     openNewProject();
 
     expect(newRepoSheet.mock.calls[0][1].defaultDeviceId).toBeNull();
+  });
+
+  it("leaves the project device unselected when the sidebar shows several, and the selected device alone", () => {
+    App.selectedDeviceId = "dev-1";
+    App.deviceFilter = ["dev-2", "dev-1"];
+    twoDevices();
+
+    openNewProject();
+
+    expect(newRepoSheet.mock.calls[0][1].defaultDeviceId).toBeNull();
+    expect(App.selectedDeviceId).toBe("dev-1");
   });
 });
 
@@ -385,16 +396,16 @@ describe("cached environment inbox", () => {
 });
 it("excludes modern devices from the legacy sheet opened on an older sidebar device",async()=>{
   const {writeCached}=await import('../src/core/localCache.js');
-  App.devices=[{id:'dev-1',name:'Modern'},{id:'dev-2',name:'Older'}];feed([workspace()],[project()]);App.deviceFilter=null;
+  App.devices=[{id:'dev-1',name:'Modern'},{id:'dev-2',name:'Older'}];feed([workspace()],[project()]);App.deviceFilter=[];
   mountInboxList();setInboxView("projects");
   await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{list:true,createProject:true,create:true});
   await vi.waitFor(() => expect(document.querySelector('[data-inbox-create=workspace]')).not.toBeNull());
-  App.deviceFilter='dev-2';openNewProject();
+  App.deviceFilter=['dev-2'];openNewProject();
   expect(newRepoSheet.mock.calls[0][1].devices.map(device=>device.id)).toEqual(['dev-2']);
 });
 it('opens the wizard from cached create-only support even without the environment-list flag',async()=>{
  const {writeCached}=await import('../src/core/localCache.js');
- App.devices=[{id:'dev-1',name:'Modern'}];App.deviceFilter='dev-1';feed([workspace()],[project()]);
+ App.devices=[{id:'dev-1',name:'Modern'}];App.deviceFilter=['dev-1'];feed([workspace()],[project()]);
  mountInboxList();setInboxView("projects");
  await writeCached({deviceId:'dev-1',entityId:'',kind:'environment-support'},{create:true,createProject:false,list:false});
  await vi.waitFor(() => expect(document.querySelector('[data-inbox-create=workspace]')).not.toBeNull());

@@ -1,5 +1,6 @@
 import { groupInboxBy } from "./inboxGrouping.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { openCenteredSearch, searchInput, searchRowSelector } from "./globalSearchPage.mjs";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
@@ -124,16 +125,15 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
     expect(geometry.head.drag).toBe("drag");
     expect(geometry.toggle.drag).toBe("no-drag");
     expect(await page.locator("#conversation-host .rail-head").evaluate((element) => getComputedStyle(element).webkitAppRegion)).toBe("drag");
-    await page.keyboard.press("Control+k");
-    await page.locator(".tb-filter").fill("Docs");
-    expect(await page.locator(".tb-filter").inputValue()).toBe("Docs");
+    await (await openCenteredSearch(page)).fill("Docs");
+    expect(await searchInput(page).inputValue()).toBe("Docs");
     const drags = await page.evaluate(() => [...document.querySelectorAll(
-      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .tbmenu, .tbmenu *',
+      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .global-search-dialog, .global-search-dialog *',
     )].map((element) => ({ tag: element.tagName, drag: getComputedStyle(element).webkitAppRegion })));
     expect(drags.length).toBeGreaterThan(12);
     expect(await page.locator("#conversation-host .rail-head button").count()).toBeGreaterThan(1);
     expect(drags.filter(({ drag }) => drag !== "no-drag")).toEqual([]);
-    await page.locator('[data-project="nav-device/docs"]').click();
+    await page.locator(searchRowSelector("project", "nav-device/docs")).click();
     expect(await page.evaluate(() => window.__navigationHarness.navigations.at(-1).projectId)).toBe("docs");
   }, { width: 1280, height: 800 });
 }, 30_000);

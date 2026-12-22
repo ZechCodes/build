@@ -24,22 +24,23 @@ import { watchUiState } from "./localUiState.js";
 import { scrollWithin } from "./scrollWithin.js";
 import {
   firstActive,
-  menuPressLabel,
+  menuPressParts,
   menuRows,
   moveActive,
   searchLabel,
   toggleChoice,
 } from "./filterMenu.js";
 import { fieldTraits } from "./fieldTraits.js";
+import "../styles/filterMenu.css";
 
 let mounted = 0;
 
 const ICON_CHEVRON = `<svg class="fmenu-caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-const frameHtml = (id, name, multi) => `<div class="fmenu" data-filter-menu="${esc(name)}">
+const frameHtml = (id, name, multi) => `<div class="filter-menu" data-filter-menu="${esc(name)}">
     <button class="fmenu-press" type="button" id="${id}-press"
-      aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}-pop">
-      <span class="fmenu-press-label"></span>${ICON_CHEVRON}
+      aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}-pop" aria-describedby="${id}-chosen">
+      <span class="fmenu-press-label" id="${id}-chosen"></span>${ICON_CHEVRON}
     </button>
     <div class="fmenu-pop" id="${id}-pop" hidden role="group" aria-labelledby="${id}-press">
       <input class="fmenu-search mini" id="${id}-search" type="text" ${fieldTraits("search")}
@@ -51,6 +52,9 @@ const frameHtml = (id, name, multi) => `<div class="fmenu" data-filter-menu="${e
       </div>
     </div>
   </div>`;
+
+const PRESS_PARTS = ["fmenu-press-name", "fmenu-press-more"];
+const pressPart = (text, index) => Object.assign(document.createElement("span"), { className: PRESS_PARTS[index], textContent: text });
 
 const rowHtml = (row, id, index) =>
   row.kind === "group"
@@ -66,9 +70,10 @@ const rowHtml = (row, id, index) =>
  * empty row's words instead, and in the search box's accessible name it is
  * this. `multi` decides whether a press adds to the selection or replaces it,
  * and `summary` how a selection of several is said (core/filterMenu.js).
+ * `pressClass` dresses the press for the controls it stands among.
  * `onChange` is handed the whole new selection, as a list, every time.
  */
-export function mountFilterMenu(host, { name, label, multi = false, summary = "first", invent = null, onChange, cacheAddress = null }) {
+export function mountFilterMenu(host, { name, label, multi = false, summary = "first", pressClass = "", invent = null, onChange, cacheAddress = null }) {
   mounted += 1;
   const id = `fmenu-${mounted}`;
   host.insertAdjacentHTML("beforeend", frameHtml(id, name, multi));
@@ -85,6 +90,7 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
   search.setAttribute("aria-label", searchLabel(label));
   search.placeholder = searchLabel(label);
   press.setAttribute("aria-label", label);
+  press.className = `fmenu-press ${pressClass}`.trim();
 
   let options = [];
   let chosen = [];
@@ -100,7 +106,10 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
   // ---- painting ------------------------------------------------------------
 
   const paintPress = () => {
-    pressLabel.textContent = menuPressLabel({ name: label, options, chosen, summary });
+    const parts = menuPressParts({ name: label, options, chosen, summary });
+    const text = parts.join("");
+    if (text !== pressLabel.textContent) pressLabel.replaceChildren(...parts.map(pressPart));
+    press.title = text; // said whole where the press has to cut it
     press.classList.toggle("is-set", chosen.length > 0);
   };
 

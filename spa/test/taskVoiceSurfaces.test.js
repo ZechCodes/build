@@ -113,7 +113,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await vi.waitFor(() => expect(mic().title).toBe("Sol can’t listen to recordings."));
     mic().click();
     expect(recorder.start).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("Voice message", "Sol can’t listen to recordings.");
+    expect(notifyError).toHaveBeenCalledWith("Sol can’t listen to recordings.");
     view.dispose();
     model = "astra";
     await standInRecorder();

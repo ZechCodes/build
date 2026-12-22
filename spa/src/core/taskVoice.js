@@ -1,6 +1,7 @@
 // Voice messages on a task, for both of its reply boxes: a recording is a
 // comment for the agent that holds the task.
 
+import { deviceCatalog } from "./inboxDevices.js";
 import { taskVoiceAvailability } from "./voiceAvailability.js";
 import { mountVoiceMessage } from "./voiceMessage.js";
 
@@ -14,6 +15,9 @@ const readyFile = (descriptor) => ({
  * The rest is `mountVoiceMessage`'s.
  */
 export function mountTaskVoice(form, { state, post, ...composer }) {
+  // A task can be the first thing opened on its machine, with no chat to have
+  // asked for the models. The answer reaches the voice message through the cache.
+  void deviceCatalog(state.deviceId);
   const voice = mountVoiceMessage(form, {
     ...composer,
     key: JSON.stringify([state.deviceId, state.projectId, state.taskId]),

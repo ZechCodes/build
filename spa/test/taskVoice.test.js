@@ -13,6 +13,8 @@ vi.mock("../src/core/notify.js", () => ({ notifyError: (...args) => notifyError(
 vi.mock("../src/core/composerExpansion.js", () => ({
   composerExpansionOf: () => ({ expand: vi.fn(), hold: () => () => {}, focus: vi.fn() }),
 }));
+const deviceCatalog = vi.fn(async () => ({}));
+vi.mock("../src/core/inboxDevices.js", () => ({ deviceCatalog: (...args) => deviceCatalog(...args) }));
 const { mountTaskVoice } = await import("../src/core/taskVoice.js");
 
 const LISTENS = { providers: [{ id: "codex", models: [
@@ -53,6 +55,10 @@ beforeEach(() => {
   offer("astra");
 });
 afterEach(() => voice.dispose());
+
+it("asks the task's own machine which models can listen, with no chat open", () => {
+  expect(deviceCatalog.mock.calls).toEqual([["dev-1"]]);
+});
 
 describe("the primary button beside a recording", () => {
   it("stops a recording, whatever else the box holds", () => {

@@ -14,8 +14,9 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
 /** Runs in the page: `page.evaluate(seedChatMenu, { theme, bigCounts })`.
  *  `bigCounts` puts four-digit counts on the surface rows (the wrap check). */
 /** `names` renames the project, the workspace, the agent and the account's one
- *  machine (#203). */
-export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {} }) {
+ *  machine (#203). `models` is the machine's catalog, `agentOver` changes the
+ *  agent's row and `extraItems` lengthens its transcript (#261). */
+export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {}, models = [], agentOver = {}, extraItems = [] }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
@@ -60,16 +61,18 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       ],
       checklist,
     },
+    ...agentOver,
   };
   if (olderBridge) delete agent.compaction;
   await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
   await writeCached({ deviceId, entityId: "menu-run", kind: "row", sub: "" }, {
     kind: "workspace", entity_id: "menu-run", project_id: projectId, workspace_id: "menu-workspace", agents: [agent],
   });
-  await writeCached({ deviceId, entityId: "menu-run", kind: "thread", sub: resetCapable ? agent.conversation_id : agent.id }, {
+  await writeCached({ deviceId, entityId: "menu-run", kind: "thread", sub: resetCapable || extraItems.length ? agent.conversation_id : agent.id }, {
     ...(resetCapable ? { thread_id: agent.thread_id, thread_generation_revision: 0, deliveredSequence: 2 } : {}), items: [
     { type: "message", data: { id: "m1", sequence: 1, role: "user", body: "Separate the settings from what the agent opened.", created_at: minute(1) } },
     { type: "message", data: { id: "m2", sequence: 2, role: "agent", body: "Reading the menu code now.", created_at: minute(2) } },
+    ...extraItems,
   ] });
   await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: projectName }]);
   await writeCached({ deviceId, entityId: "", kind: "workspaces", sub: "" }, [
@@ -107,7 +110,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       window.__menuSettingsAnswered.push(params);
       return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: effectiveTokens(params.max_context_tokens), ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
     }
-    if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
+    if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models, efforts: ["low", "medium", "high"] }] };
     if (method === "conversation.reset" && resetCapable) {
       window.__conversationResetCalls.push(params);
       const threadId = "thread:conversation-menu-agent:browser-reset";

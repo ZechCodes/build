@@ -43,7 +43,7 @@ export function mountVoiceMessage(root, {
       uploads.set(file, descriptor);
       return descriptor;
     },
-    onError: (message) => { if (message) notifyError("Voice message", message); },
+    onError: (message) => { if (message) notifyError(message); },
   });
   const models = watchSettingsRecord(deviceModelsAddress(deviceId), (value) => {
     catalog = value || null;

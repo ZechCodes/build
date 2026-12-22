@@ -27,8 +27,12 @@
   color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; }
 [data-inbox-filter-reset] { border:0; padding:2px 4px; background:none; color:var(--accent); font:inherit; font-weight:600; cursor:pointer; }
 
-@container inbox-panel (min-width:520px) {
-  .inbox-filter-row { grid-template-columns:repeat(4, minmax(0,1fr)); }
+/* The Inbox is 472px at its widest (layout.css), which leaves 450 in here. The
+   columns are weighed by their longest default words, so all four are read whole. */
+@container inbox-panel (min-width:440px) {
+  .inbox-filter-row { --panel-gap:6px;
+    grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr); }
+  .inbox-filter-row :is(select, .fmenu-press) { padding-left:8px; font-size:12px; }
   .inbox-filter-row [data-inbox-filter="project"] .fmenu-pop { inset-inline:0 auto; }
 }
 @media (pointer:coarse) {

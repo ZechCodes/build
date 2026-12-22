@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import {
+  clearInboxFilter, closeInboxFilters, inboxFilterPress, openInboxFilters, toggleInboxFilter,
+} from "./inboxGrouping.mjs";
+import { disposeInboxLayout, inboxLayoutModules, LAYOUT_DEVICE, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+
+// The filter panel over a real Inbox: what it covers, how its selectors sit at
+// each width, and what a real mouse or finger does to it.
+const session = await useLayoutSession([], [Object.values(inboxLayoutModules)]);
+
+const panel = (page) => page.locator(".inbox-filter-panel");
+const opener = (page) => page.locator("[data-inbox-filter-open]");
+const scroller = "#inbox-list > .inbox-scroll";
+const projectKey = (id) => `${LAYOUT_DEVICE}/${id}`;
+const onInbox = (check, { width, height = 820, hasTouch = false }) => session.withPage(async ({ page, basePath }) => {
+  page.setDefaultTimeout(6000);
+  await mountInboxLayout(page, basePath);
+  await showInboxLayoutFace(page, "inbox");
+  await check(page);
+  await disposeInboxLayout(page);
+}, { width, height, hasTouch });
+
+const box = (locator) => locator.evaluate((element) => element.getBoundingClientRect().toJSON());
+/** Where every row stands, and how far the list is scrolled. */
+const listState = (page) => page.evaluate((selector) => ({
+  rows: [...document.querySelectorAll("#inbox-list .conversation-row")].map((row) => row.getBoundingClientRect().toJSON()),
+  top: document.querySelector(selector).scrollTop,
+}), scroller);
+/** The selectors by the row they stand in, left to right. */
+const selectorRows = (page) => page.locator(".inbox-filter-row").evaluate((row) => {
+  const rows = new Map();
+  for (const child of row.children) {
+    const top = Math.round(child.getBoundingClientRect().top);
+    rows.set(top, [...(rows.get(top) || []), child.dataset.inboxFilter || "group"]);
+  }
+  return [...rows.values()];
+});
+/** Selectors whose words do not fit. */
+const clippedSelectors = (page) => page.locator(".inbox-filter-row").evaluate((row) => {
+  const context = document.createElement("canvas").getContext("2d");
+  const selects = [...row.querySelectorAll(":scope > select")].filter((select) => {
+    const style = getComputedStyle(select);
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return context.measureText(select.selectedOptions[0].text).width
+      > select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  }).map((select) => select.selectedOptions[0].text);
+  const presses = [...row.querySelectorAll(".fmenu-press-label")].filter((label) => label.scrollWidth > label.clientWidth)
+    .map((label) => label.textContent);
+  return [...selects, ...presses];
+});
+
+const TWO_ROWS = [["group", "project"], ["kind", "device"]];
+const ONE_ROW = [["group", "project", "kind", "device"]];
+
+describe.each([
+  { name: "a phone", width: 390, height: 844, hasTouch: true, rows: TWO_ROWS },
+  { name: "a narrow column", width: 1000, rows: TWO_ROWS },
+  { name: "a wide window", width: 1440, rows: ONE_ROW },
+])("on $name", ({ width, height = 820, hasTouch = false, rows }) => {
+  it("covers the top of the list without moving it", async () => {
+    await onInbox(async (page) => {
+      // A short window, so that there is something to scroll.
+      await page.setViewportSize({ width, height: 420 });
+      await page.locator(scroller).evaluate((node) => { node.scrollTop = 60; });
+      const before = await listState(page);
+      expect(before.top).toBeGreaterThan(0);
+      await (hasTouch ? opener(page).tap() : opener(page).click());
+      await panel(page).waitFor();
+      expect(await listState(page)).toEqual(before);
+      const [over, rail, header] = [await box(panel(page)), await box(page.locator("#inbox-rail")), await box(page.locator("#inbox-header"))];
+      expect(Math.abs(over.left - rail.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(over.right - rail.right)).toBeLessThanOrEqual(1);
+      expect(over.top).toBeGreaterThanOrEqual(header.bottom - 1);
+      await page.keyboard.press("Escape");
+      expect(await panel(page).isVisible()).toBe(false);
+      expect(await listState(page)).toEqual(before);
+    }, { width, height, hasTouch });
+  }, 40_000);
+
+  it("reads its four selectors whole, in order and without visible labels", async () => {
+    await onInbox(async (page) => {
+      await openInboxFilters(page);
+      expect(await selectorRows(page)).toEqual(rows);
+      expect(await clippedSelectors(page)).toEqual([]);
+      expect(await panel(page).locator("label").count()).toBe(0);
+      for (const [role, name] of [["combobox", "Group by"], ["combobox", "Type"], ["button", /^Projects/], ["button", /^Devices/]]) {
+        expect(await panel(page).getByRole(role, { name }).count(), String(name)).toBe(1);
+      }
+      await captureLayout(page, `inbox-filters-${width}.png`);
+      await inboxFilterPress(page, "project").click();
+      const [list, over] = [await box(panel(page).locator('[data-inbox-filter="project"] .fmenu-pop')), await box(panel(page))];
+      expect(list.left).toBeGreaterThanOrEqual(over.left);
+      expect(list.right).toBeLessThanOrEqual(over.right);
+      await captureLayout(page, `inbox-filters-projects-${width}.png`);
+      await page.keyboard.press("Escape");
+      expect(await panel(page).isVisible()).toBe(true);
+      await page.keyboard.press("Escape");
+      expect(await panel(page).isVisible()).toBe(false);
+      expect(await opener(page).evaluate((button) => document.activeElement === button)).toBe(true);
+    }, { width, height, hasTouch });
+  }, 40_000);
+});
+
+it("narrows by several projects, names them, and clears them all", async () => {
+  await onInbox(async (page) => {
+    const count = panel(page).locator("[data-inbox-filter-count]");
+    const projects = inboxFilterPress(page, "project");
+    await openInboxFilters(page);
+    expect(await count.innerText()).toBe("6 conversations");
+    expect(await projects.innerText()).toBe("All Projects");
+    await toggleInboxFilter(page, "project", projectKey("live-project"));
+    expect(await projects.innerText()).toBe("Build");
+    expect(await count.innerText()).toBe("3 conversations");
+    await toggleInboxFilter(page, "project", projectKey("quiet-project"));
+    expect(await projects.innerText()).toBe("Build & 1 more");
+    expect(await count.innerText()).toBe("6 conversations");
+    await panel(page).getByRole("combobox", { name: "Type" }).selectOption("task");
+    expect(await count.innerText()).toBe("2 conversations");
+    await toggleInboxFilter(page, "device", LAYOUT_DEVICE);
+    expect(await inboxFilterPress(page, "device").innerText()).toBe("This computer");
+    await captureLayout(page, "inbox-filters-chosen.png");
+
+    await clearInboxFilter(page, "project");
+    expect(await projects.innerText()).toBe("All Projects");
+    await panel(page).getByRole("button", { name: "Reset" }).click();
+    expect(await inboxFilterPress(page, "device").innerText()).toBe("All Devices");
+    expect(await count.innerText()).toBe("6 conversations");
+    expect(await panel(page).isVisible()).toBe(true);
+    await closeInboxFilters(page);
+  }, { width: 1440 });
+}, 40_000);
+
+describe("a mouse", () => {
+  it("opens the panel only after resting a second, and can move into it", async () => {
+    await onInbox(async (page) => {
+      await opener(page).hover();
+      await page.waitForTimeout(600);
+      expect(await panel(page).isVisible()).toBe(false);
+      await page.locator("#inbox-list").hover({ position: { x: 100, y: 300 } });
+      await page.waitForTimeout(900);
+      expect(await panel(page).isVisible()).toBe(false);
+
+      await opener(page).hover();
+      await panel(page).waitFor({ timeout: 2000 });
+      const over = await box(panel(page));
+      await page.mouse.move(over.left + 40, over.top + 20, { steps: 8 });
+      await page.waitForTimeout(600);
+      expect(await panel(page).isVisible()).toBe(true);
+      expect(await panel(page).locator("[data-inbox-filter-count]").innerText()).toBe("6 conversations");
+      await page.mouse.move(over.left + 40, over.bottom + 60, { steps: 4 });
+      await panel(page).waitFor({ state: "hidden", timeout: 2000 });
+    }, { width: 1440 });
+  }, 40_000);
+
+  it("shows one menu at a time across the row", async () => {
+    await onInbox(async (page) => {
+      const layoutButton = page.locator("#inbox-header [data-layout-menu]");
+      const addButton = page.locator("#inbox-header .caret");
+      await opener(page).click();
+      await layoutButton.click();
+      expect([await panel(page).isVisible(), await page.locator(".layout-menu").count()]).toEqual([false, 1]);
+      await page.keyboard.press("Escape");
+      await layoutButton.hover();
+      await page.locator(".layout-menu").waitFor({ timeout: 2500 });
+      await addButton.hover();
+      await page.locator("#inbox-header .splitmenu [data-inbox-create]").first().waitFor({ timeout: 2500 });
+      expect(await page.locator(".layout-menu").count()).toBe(0);
+    }, { width: 1440 });
+  }, 40_000);
+});

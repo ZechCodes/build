@@ -184,34 +184,25 @@ impl AppState {
             configuration_probe: Some((prospective, self.read_view.clone())),
             origin_clock,
         };
-        let project_id = address.project_id.clone();
-        let deferred = self
-            .defer_project(
-                source.path,
-                title,
-                PendingState::Updating,
-                mutation,
-                move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
-                    if let Some(environments) = environments {
-                        environments.install(state);
-                    }
-                    if moves {
-                        state.source_moves.end(&address.project_id);
-                    }
-                    let ObservedSourceUpdate {
-                        updated,
-                        configuration_observed,
-                    } = result?;
-                    state.settle_source_update(address, updated, configuration_observed)
-                },
-            )?
-            .with_filesystem_paths(filesystem_paths);
-        // Admission and this hold are acquired under the same app mutex.
-        // A rejected request owns no hold; only this move's settlement ends it.
-        if moves {
-            self.source_moves.begin(&project_id);
-        }
-        Ok(deferred)
+        let deferred =
+            self.defer_project_holding(source.path, title, PendingState::Updating, |app| {
+                let hold =
+                    moves.then(|| app.projects.claim_project_source_move(&address.project_id));
+                let settle =
+                    move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
+                        if let Some(environments) = environments {
+                            environments.install(state);
+                        }
+                        drop(hold);
+                        let ObservedSourceUpdate {
+                            updated,
+                            configuration_observed,
+                        } = result?;
+                        state.settle_source_update(address, updated, configuration_observed)
+                    };
+                (mutation, settle)
+            })?;
+        Ok(deferred.with_filesystem_paths(filesystem_paths))
     }
 
     fn checked_edit(

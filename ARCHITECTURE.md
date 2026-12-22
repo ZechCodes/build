@@ -3659,8 +3659,12 @@ under such a narrow grant does not reconcile the device registry: it leaves
 the device lifecycle dirty for the next Device dispatch, which is either the
 next routed verb or the Device settle queued once that grant is released
 (by the routed verb, the MCP frame or the delivery sweep step).
-The Git and configuration probes run outside the reservation, and an inherited
-edit keeps the source-move fences for every member through that off-lock work.
+The Git and configuration probes run outside the reservation. The edit owns
+move claims on its project or on its environment and each member. A claim
+invalidates the owner's idle revision and lasts through settlement, including
+failed edits. Each cut group takes shared project grants for its source owners
+and applicable environment members at admission and revalidation. The captured
+idle revisions and filesystem leases cover the unlocked Git phase.
 The routed dispatch and its final settlement around these sections still take
 Device.
 

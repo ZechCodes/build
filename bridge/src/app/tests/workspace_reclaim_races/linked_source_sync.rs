@@ -250,6 +250,66 @@ fn linked_source_cut_blocks_workspace_deletion_while_fetching() {
     assert_eq!(refused.unwrap_err().code(), "busy");
 }
 
+#[test]
+fn global_fences_unrelated_source_move_finishes_during_cut_and_linked_move_waits() {
+    let f = Fixture::new();
+    let old_source = f.temp.path().join("linked-source");
+    let unrelated_source = crate::git_fixture::init_repo_named(f.temp.path(), "edit-unrelated");
+    let related_move = source_move_params(&f, &old_source, "move-linked");
+    let unrelated_move = source_move_params(&f, &unrelated_source, "move-unrelated");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/cut", listener.local_addr().unwrap());
+    git_in(&f.sync_path, &["remote", "set-url", "origin", &url]);
+    let creating = frame_on_a_thread(
+        &f.state,
+        "cut",
+        "workspace.create",
+        json!({"project_id": f.sync_project, "name": "Fetching cut", "isolation": "worktree"}),
+    );
+    let fetch = wait_for_cut_fetch(&listener);
+    let related = frame_on_a_thread(
+        &f.state,
+        "linked-edit",
+        "project.update_source",
+        related_move,
+    );
+    let unrelated = frame_on_a_thread(
+        &f.state,
+        "unrelated-edit",
+        "project.update_source",
+        unrelated_move,
+    );
+    let finished = unrelated.recv_timeout(Duration::from_secs(5));
+    let linked_early = related.recv_timeout(Duration::from_millis(250));
+    drop(fetch);
+    let created = creating.recv_timeout(Duration::from_secs(20)).unwrap();
+    let moved = finished.expect("the unrelated move must finish while the cut holds Git");
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert!(
+        matches!(linked_early, Err(mpsc::RecvTimeoutError::Timeout)),
+        "a move of a linked repository must wait for the cut: {linked_early:?}"
+    );
+    let moved = related.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(created["ok"], true, "{created}");
+}
+
+fn source_move_params(f: &Fixture, source: &Path, destination: &str) -> Value {
+    let name = format!("{destination}-home");
+    let home = crate::git_fixture::init_repo_named(f.temp.path(), &name);
+    let destination = crate::git_fixture::init_repo_named(f.temp.path(), destination);
+    let created = frame_on_a_thread(
+        &f.state,
+        "source-move-fixture",
+        "project.create",
+        json!({"name": name, "sources": [{"path": home}, {"path": source}]}),
+    )
+    .recv_timeout(Duration::from_secs(20))
+    .unwrap();
+    assert_eq!(created["ok"], true, "{created}");
+    json!({"project_id": created["result"]["project_id"], "source_id": "source-2", "path": destination})
+}
+
 fn wait_for_cut_fetch(listener: &TcpListener) -> TcpStream {
     listener.set_nonblocking(true).unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);

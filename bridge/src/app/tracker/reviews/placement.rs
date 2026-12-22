@@ -143,10 +143,14 @@ fn placement_revisions(
         );
     }
     let moving = || crate::app::projects::MOVED_GIT_SOURCE.to_string();
-    revisions.push(app.source_moves.idle_revision(project).ok_or_else(moving)?);
     revisions.push(
-        app.source_moves
-            .environment_idle_revision(&environment)
+        app.projects
+            .project_source_move_revision(project)
+            .ok_or_else(moving)?,
+    );
+    revisions.push(
+        app.projects
+            .environment_source_move_revision(&environment)
             .ok_or_else(moving)?,
     );
     Ok(revisions)

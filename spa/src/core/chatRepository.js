@@ -1,7 +1,7 @@
 import { mergeCachedAtomically, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
-import { createThreadCache, createThreadState, isDismissedPost, isFailedUserPost, retryableLocalPost } from "./thread.js";
+import { createThreadCache, createThreadState, isDismissedPost, isUndeliveredPost } from "./thread.js";
 import { createOptimisticStore } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
@@ -10,7 +10,7 @@ import { readUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
-import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost } from "./conversationCache.js";
+import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost, restartUndeliveredPost } from "./conversationCache.js";
 import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
 
 const EMPTY_DRAFT = Object.freeze({ body: "", attachments: [], secrets: [], viewing_context: null });
@@ -681,10 +681,22 @@ class ChatController {
 
   retryCachedPost(operationId) {
     const address = this.#repository.postCacheAddress(this.identity);
-    return this.#serializePosts(() => this.#recoverCachedPost(address, operationId, retryableLocalPost));
+    // One press is one send. A second waits for nothing: the row it was made
+    // on is already on its way.
+    if (!address || this.#localPostIds.has(operationId)) return Promise.resolve();
+    this.#localPostIds.add(operationId);
+    return this.#restartCachedPost(address, operationId).finally(() => this.#localPostIds.delete(operationId));
   }
 
-  #recoverCachedPost(address, operationId, eligible) {
+  /** The row becomes a fresh send before the queue is joined, under the lock
+   *  Edit and Dismiss hold so neither can take a message already on its way. */
+  async #restartCachedPost(address, operationId) {
+    const issue = await withFailedPostWrite(address, () => restartUndeliveredPost(address, operationId), operationId);
+    const eligible = issue ? (row) => row.delivery_status === "sending" : () => false;
+    return this.#serializePosts(() => this.#recoverCachedPost(address, operationId, eligible, issue !== "failed"));
+  }
+
+  #recoverCachedPost(address, operationId, eligible, uncertain) {
     if (!address) return;
     // A reconnect may have captured this operation before Edit or Cancel ran.
     // Re-read it under the same lock as dismissal before retrying transport.
@@ -692,7 +704,7 @@ class ChatController {
       const row = (await this.#readLocalPosts(address)).find((item) => item.operation_id === operationId);
       if (!row) return;
       if (row.legacy_post === "check") return this.#checkOldPost(address, row);
-      if (eligible(row)) await this.#sendCachedPost(address, row);
+      if (eligible(row)) await this.#sendCachedPost(address, row, uncertain);
     }, operationId);
   }
 
@@ -717,7 +729,7 @@ class ChatController {
     };
   }
 
-  async #sendCachedPost(address, row) {
+  async #sendCachedPost(address, row, uncertain = row.delivery_status !== "failed") {
     let localPost = row.local_post;
     this.#repository.assertSubmissionActive(this.#cachedSubmission(row, localPost));
     const attempted = localPost.attempted;
@@ -726,7 +738,7 @@ class ChatController {
     const submission = this.#cachedSubmission(row, localPost);
     const settle = (posted) => settleProvisional(address, submission, posted);
     try {
-      if (attempted) await retryPreparedPost(this, submission, settle, row.delivery_status !== "failed");
+      if (attempted) await retryPreparedPost(this, submission, settle, uncertain);
       else await deliverPreparedPost(this, submission, settle);
     } catch {
       await settle({ localStatus: "failed", retryable: false, legacy: "restore" });
@@ -761,7 +773,7 @@ class ChatController {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(this.identity)) return false;
     const posts = sequence == null ? await this.#readLocalPosts(address) : await this.#readCachedPosts(address);
     const row = posts.find((post) => sequence == null ? post.operation_id === operationId : post.sequence === sequence);
-    if (!isFailedUserPost(row)) return false;
+    if (!isUndeliveredPost(row)) return false;
     if (edit) await this.#restoreFailedDraft(row);
     const removed = sequence == null ? await removeFailedPost(address, operationId) : await this.#dismissStoredPost(address, sequence);
     if (removed) this.forgetLocalPost({ operationId: row.operation_id });
@@ -793,7 +805,7 @@ class ChatController {
     };
     if (this.#alreadyRestoredFailedDraft(row, restored, held)) return;
     if (hasDraftContent(this.#draft) || hasDraftContent(held)) {
-      throw new Error("Save or clear the current draft before editing this message");
+      throw new Error("Send or clear the current draft before editing this message");
     }
     this.writeDraft(restored);
     // Finish saving the replacement before removing the only copy in the outbox.

@@ -214,6 +214,15 @@ impl StatusPump {
             if !still_pumping_instance(&app, &self.key, &session, instance) {
                 return false;
             }
+            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
+            // EOF can release this session first. Its terminal snapshot
+            // still has provider observations to publish unless a different
+            // instance has already taken over the execution.
+            if !app.session_registry.owns_execution(instance)
+                && (!ended || app.session_registry.has_execution(&instance.agent_id))
+            {
+                return !ended;
+            }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
             if matches!(snapshot.status, AgentStatus::Working)
@@ -270,12 +279,15 @@ impl StatusPump {
                 snapshot,
                 &mut self.recorded_limit,
             );
-            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
             if let Some(reason) = ended.then(|| session.start_refused()).flatten() {
                 app.record_agent_start_refused(owner, &instance.agent_id, &reason);
             }
-            let turn_ended = snapshot.ended_turn_count > self.recorded_turn_end_count;
-            self.recorded_turn_end_count = snapshot.ended_turn_count;
+            let turn_ended = Self::observe_turn_end(
+                &mut app,
+                &instance.agent_id,
+                &mut self.recorded_turn_end_count,
+                snapshot.ended_turn_count,
+            );
             let retry_deferred = usage_limit_moved
                 || match snapshot.status {
                     // ADK can keep reporting Working after the parent turn closes.
@@ -308,6 +320,21 @@ impl StatusPump {
             DeliveryRunner::drain(&state, &timer);
         }
         !ended
+    }
+
+    fn observe_turn_end(
+        app: &mut AppState,
+        agent_id: &str,
+        recorded_count: &mut u64,
+        ended_turn_count: u64,
+    ) -> bool {
+        let previous = std::mem::replace(recorded_count, ended_turn_count);
+        if ended_turn_count > previous {
+            app.delivery_queue.note_clock_stop(agent_id);
+            true
+        } else {
+            false
+        }
     }
 
     /// A new native process reports Starting/Waiting before the restart
@@ -442,7 +469,12 @@ fn record_new_turn_context(
     else {
         return;
     };
-    app.record_agent_turn_context(&instance.entity_id, &instance.agent_id, context);
+    app.record_agent_turn_context(
+        &instance.entity_id,
+        &instance.agent_id,
+        context,
+        Some(instance),
+    );
     *recorded = Some(context);
 }
 
@@ -805,7 +837,9 @@ impl ActivityPump {
     }
 
     fn observe_background_work(&self, state: &mut AppState, running: bool) {
-        if self.background_work.swap(running, Ordering::Relaxed) != running {
+        if self.background_work.swap(running, Ordering::Relaxed) != running
+            && state.session_registry.owns_execution(&self.instance)
+        {
             state.record_agent_stall_activity_at(
                 &self.instance.entity_id,
                 &self.instance.agent_id,
@@ -869,6 +903,16 @@ impl ActivityPump {
         let mut s = AgentWrite::reserved(&state, timer, guard);
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return false;
+        }
+        // An older registered tab can still report its transcript activity.
+        // Its compaction and failure observations cannot settle the current turn.
+        if matches!(
+            report.activity,
+            crate::harness::AgentActivity::TurnFailed { .. }
+                | crate::harness::AgentActivity::Compaction { .. }
+        ) && !s.session_registry.owns_execution(instance)
+        {
+            return true;
         }
         // A newer turn can be consumed while this report waits for admission.
         // Reconcile its bounded receipt only after locking and session fencing.
@@ -943,7 +987,10 @@ impl ActivityPump {
                 NO_ANSWER_SESSION_ENDED,
             );
         }
-        if let Some(snapshot) = final_status.as_ref() {
+        if let Some(snapshot) = final_status
+            .as_ref()
+            .filter(|_| s.session_registry.owns_execution(instance))
+        {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
         self.observe_background_work(&mut s, false);

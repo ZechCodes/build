@@ -976,13 +976,17 @@ interrupt, spawn decision, compaction or handoff, narrow admission takes
 the roster grant first. It keeps that grant while probing the owner's live
 path outside the app mutex, then verifies the raw path, ownership and
 binding on reentry. A conflicting cached observation requires a Device
-check. Handoff repeats the probe after pre-send persistence. A stale
-target ends the attempt. Changes to compaction inputs during a session
-poll require a fresh decision before the ordinary prompt.
+check. Handoff rechecks the target after preparatory reads and saves.
+For legacy input, the final checkout probe runs inside the submission
+transaction before it commits. A stale target rolls back the submission.
+Changes to compaction inputs during a session poll require a fresh decision
+before the ordinary prompt.
 
 A failed session history save retires the child before pumps start.
+One selected execution owns the agent's work clock and compaction. Earlier
+tabs retain their own session history while a new checkout takes over.
 After saving a sent receipt, the delivery worker polls the process again.
-It checks the binding and live session before updating the working clock.
+It checks the binding and selected live instance before updating the clock.
 An explicit stop invalidates outstanding polls for that agent across
 checkouts, even if there was no clock yet. Reset retires all retained
 registrations for each alias, including ended tabs at earlier checkouts.

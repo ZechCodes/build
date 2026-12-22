@@ -164,7 +164,7 @@ struct CheckoutSession {
     during_status: bool,
     due: bool,
     checked: AtomicBool,
-    next_admission: Mutex<Option<OffLockGate>>,
+    next_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Alias {
@@ -203,8 +203,8 @@ impl CheckoutSession {
 impl AgentSession for CheckoutSession {
     fn automatic_compaction_due(&self, _: Option<u64>) -> bool {
         self.check();
-        if let Some(gate) = self.next_admission.lock().unwrap().take() {
-            after_capture::on_next(move || gate.arrive());
+        if let Some(hook) = self.next_admission.lock().unwrap().take() {
+            after_capture::on_next(hook);
         }
         self.due
     }
@@ -311,7 +311,7 @@ fn check_native_wait(due: bool) {
         let outcome = behind_writer(&fixture, retarget, |gate| {
             // Arm only after warm spawn, at the last admission before
             // either the automatic command or the ordinary prompt.
-            *session.next_admission.lock().unwrap() = Some(gate);
+            *session.next_admission.lock().unwrap() = Some(Box::new(move || gate.arrive()));
             crate::app::deliver(state, &turn, &a_frame(state)).unwrap()
         });
         let sent = fixture.log.turns();
@@ -397,7 +397,7 @@ fn tracker_wake_keeps_its_checkout_during_final_admission() {
         };
         let session = fixture.observe(false, false);
         behind_writer(&fixture, retarget, |gate| {
-            *session.next_admission.lock().unwrap() = Some(gate);
+            *session.next_admission.lock().unwrap() = Some(Box::new(move || gate.arrive()));
             DeliveryRunner::drain(state, &a_frame(state));
         });
 
@@ -557,16 +557,16 @@ fn changed_checkout_during_submitted_save_prevents_warm_handoff() {
     check_handoff_during_save(true);
 }
 
-fn legacy_status(items: &[ThreadItem]) -> MessageDeliveryStatus {
+fn legacy_status(items: &[ThreadItem]) -> Option<MessageDeliveryStatus> {
     items
         .iter()
         .find_map(|item| match item {
             ThreadItem::Message(message) if message.body == "legacy input" => {
-                message.delivery_status
+                Some(message.delivery_status)
             }
             _ => None,
         })
-        .expect("legacy input has a delivery status")
+        .expect("legacy input exists")
 }
 
 fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<AtomicBool> {
@@ -581,10 +581,7 @@ fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<Atom
             let agent = app.runs[A].agents.primary().unwrap();
             assert_eq!(agent.name_asked, legacy);
             if legacy {
-                assert_eq!(
-                    legacy_status(&agent.thread.items),
-                    MessageDeliveryStatus::Submitted
-                );
+                assert_eq!(legacy_status(&agent.thread.items), None);
             }
             drop(app);
             if retarget {
@@ -597,8 +594,8 @@ fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<Atom
         .unwrap();
     };
     if legacy {
-        // The naming save runs first. Pause the roster save after the
-        // frozen messages have been marked Submitted in the store.
+        // The naming save runs first. Repoint the checkout after the
+        // submission writes, while SQLite can still roll them back.
         save_probe::on_next_save(move || save_probe::on_next_save(probe));
     } else {
         save_probe::on_next_save(probe);
@@ -651,9 +648,9 @@ fn assert_saved_handoff(fixture: &Alias, legacy: bool, retarget: bool) {
         let stored = app.require_store().unwrap().thread_items(agent).unwrap();
         let thread = app.agent_conversation(A, Some(agent)).unwrap();
         let expected = if retarget {
-            MessageDeliveryStatus::Queued
+            None
         } else {
-            MessageDeliveryStatus::Sent
+            Some(MessageDeliveryStatus::Sent)
         };
         assert_eq!(legacy_status(&stored), expected);
         assert_eq!(legacy_status(&thread.items), expected);
@@ -896,4 +893,56 @@ fn check_cold_spawn(replace: bool) {
     );
     assert_eq!(tabs, expected);
     assert_eq!(result.unwrap().is_some(), !replace);
+}
+
+#[test]
+fn review_regression_tab_exit_before_native_handoff_leaves_the_operation_queued() {
+    check_tab_exit_before_native_handoff(true);
+    check_tab_exit_before_native_handoff(false);
+}
+
+fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let state = &fixture.state;
+    let operation = "provider-exit-before-handoff";
+    scoped_post(state, operation).unwrap();
+    let session = fixture.observe(false, false);
+    let peer = Arc::clone(state);
+    let key = fixture.turn.tab_key();
+    *session.next_admission.lock().unwrap() = Some(Box::new(move || {
+        let mut app = peer.lock().unwrap();
+        let tab = app.session_registry.test_tab(&key).unwrap();
+        let instance = tab.session_instance.clone().unwrap();
+        let session = Arc::clone(&tab.session);
+        assert!(app
+            .session_registry
+            .end_agent_stream_if_current(&key, &session, &instance)
+            .is_some());
+        app.record_agent_session_end(A, &instance.agent_id, &instance);
+        if !owner_still_open {
+            app.runs.remove(A).unwrap();
+        }
+    }));
+    DeliveryRunner::drain(state, &a_frame(state));
+    let app = state.lock().unwrap();
+    let receipt = app.operation_receipt(operation).unwrap().unwrap();
+    assert!(fixture.log.turns().is_empty());
+    assert!(
+        !app.session_registry
+            .test_tab(&fixture.turn.tab_key())
+            .unwrap()
+            .live
+    );
+    if owner_still_open {
+        assert_eq!(receipt.status, crate::operation::OperationStatus::Queued);
+        assert_eq!(receipt.execution_error, None);
+        assert_eq!(app.delivery_queue.queued_len(), 1);
+    } else {
+        assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
+        assert_eq!(
+            receipt.execution_error.as_deref(),
+            Some(AGENT_START_DECLINED_SESSION_OVER)
+        );
+        assert!(app.delivery_queue.fixture_is_drained());
+    }
 }

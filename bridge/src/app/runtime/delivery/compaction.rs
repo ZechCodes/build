@@ -10,10 +10,10 @@
 use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::transactions::AgentWrite;
-use crate::app::{AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, Spawned};
+use crate::app::{AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, Spawned, TabKey};
 use crate::harness::{harness_for, AgentSession, Turn};
 use crate::models::ModelChoice;
-use crate::thread::CompactionDetail;
+use crate::thread::{CompactionDetail, SessionInstance};
 use crate::timing::{FrameTimer, LockedFor};
 use std::sync::Arc;
 
@@ -36,11 +36,14 @@ pub(in crate::app) struct CompactionSend {
     owner: String,
     agent_id: String,
     thread_id: String,
+    key: TabKey,
+    instance: SessionInstance,
     model_choice: ModelChoice,
     choice_revision: u64,
     session: Arc<dyn AgentSession>,
     instructions: Option<String>,
     maintenance: bool,
+    _standalone_ticket: Option<Arc<()>>,
 }
 
 const BLOCKED_COMPACTION: &str = "Automatic compaction unavailable: ";
@@ -145,11 +148,18 @@ impl AppState {
     }
 
     fn compaction_generation_is_current(&self, send: &CompactionSend) -> bool {
-        self.agent_conversation(&send.owner, Some(&send.agent_id))
-            .is_ok_and(|thread| thread.id == send.thread_id)
+        self.agent_binding_exists(&send.owner, &send.agent_id, &send.instance.conversation_id)
             && self
-                .live_agent_session(&send.owner, &send.agent_id)
-                .is_some_and(|session| Arc::ptr_eq(&session, &send.session))
+                .agent_conversation(&send.owner, Some(&send.agent_id))
+                .is_ok_and(|thread| thread.id == send.thread_id)
+            && self
+                .session_registry
+                .agent_snapshot(&send.key)
+                .is_some_and(|tab| {
+                    tab.live
+                        && tab.instance.as_ref() == Some(&send.instance)
+                        && Arc::ptr_eq(&tab.session, &send.session)
+                })
     }
     /// Whether `turn`, about to be said as `prompt` to a session that was
     /// `spawned` for it, should wait for a compaction first. See
@@ -246,6 +256,8 @@ impl AppState {
             session,
             ..
         } = current;
+        let key = turn.tab_key();
+        let instance = self.session_registry.agent_snapshot(&key)?.instance?;
         let maintenance = instructions.is_none() && self.compaction_precedes_only_maintenance(turn);
         if instructions.is_some() {
             assert_agent(&turn.agent_id);
@@ -253,6 +265,8 @@ impl AppState {
         }
         Some(CompactionSend {
             thread_id,
+            key,
+            instance,
             owner: turn.owner.clone(),
             agent_id: turn.agent_id.clone(),
             model_choice: turn.model_choice.clone(),
@@ -260,6 +274,7 @@ impl AppState {
             session,
             instructions,
             maintenance,
+            _standalone_ticket: None,
         })
     }
 
@@ -287,6 +302,7 @@ impl AppState {
             .and_then(|agents| agents.by_id(&send.agent_id))
             .and_then(|agent| agent.last_context_tokens);
         SentCompaction {
+            instance: send.instance.clone(),
             sent_after,
             detail: CompactionDetail {
                 instructions: send
@@ -306,26 +322,37 @@ impl AgentWrite<'_> {
     /// — onto the row it produced.
     pub(in crate::app) fn stamp_sent_compaction(
         &mut self,
-        owner: &str,
-        agent_id: &str,
+        instance: &SessionInstance,
         context_after: u64,
     ) {
-        assert_agent(agent_id);
-        let Some(sent) = self.compactions.take_sent(owner, agent_id) else {
+        assert_agent(&instance.agent_id);
+        self.compactions.measure(instance, context_after);
+        self.publish_compaction_measurement(instance);
+    }
+
+    /// The activity and status streams can arrive in either order.
+    pub(in crate::app) fn publish_compaction_measurement(&mut self, instance: &SessionInstance) {
+        let Some(sent) = self.compactions.measured(instance).cloned() else {
             return;
         };
-        let detail = CompactionDetail {
-            context_after: Some(context_after),
-            ..sent.detail
-        };
+        let owner = &instance.entity_id;
+        let agent_id = &instance.agent_id;
+        let session_id = Some(instance.id.as_str());
+        if !self
+            .agent_conversation(owner, Some(agent_id))
+            .is_ok_and(|thread| {
+                thread
+                    .compaction_row_after(sent.sent_after, session_id)
+                    .is_some()
+            })
+        {
+            return;
+        }
         let stamped = self.edit_agent_conversation(owner, agent_id, |thread, _| {
-            Ok(thread.stamp_compaction(sent.sent_after, &detail))
+            Ok(thread.stamp_compaction_for(sent.sent_after, session_id, &sent.detail))
         });
-        if !matches!(stamped, Ok(true)) {
-            eprintln!(
-                "stamp compaction {owner}/{agent_id}: no row since {}",
-                sent.sent_after
-            );
+        if matches!(stamped, Ok(true)) {
+            self.compactions.take_sent(instance);
         }
     }
 }
@@ -404,14 +431,23 @@ pub(in crate::app) fn compact_before_turn(
 pub(in crate::app) fn send_compaction(
     state: &Arc<AppMutex>,
     timer: &FrameTimer,
-    send: &CompactionSend,
+    send: CompactionSend,
 ) -> bool {
-    let app = if send.maintenance {
-        timer.lock(state)
-    } else {
-        state.lock_agent(timer, &send.owner, &send.agent_id)
-    };
-    send_admitted_compaction(state, timer, send, app)
+    let app = state.lock_spawn(timer, &send.key, &send.owner, &send.agent_id, |_| true);
+    // Scoped admission already probed the physical root. Device fallback
+    // must check it itself, including if the path changed during admission.
+    if !app.session_registry.owns_execution(&send.instance)
+        || (device(&app)
+            && !app.agent_target_exists(
+                &send.owner,
+                &send.agent_id,
+                &send.instance.conversation_id,
+                &send.key.root,
+            ))
+    {
+        return false;
+    }
+    send_admitted_compaction(state, timer, &send, app)
 }
 
 fn send_admitted_compaction(
@@ -425,11 +461,14 @@ fn send_admitted_compaction(
     if !app.compaction_generation_is_current(send) {
         return false;
     }
+    app.session_registry
+        .select_execution(&send.key, &send.instance);
     if send.maintenance {
         assert_agent(&send.agent_id);
         app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
     }
     let sent = app.compaction_about_to_send(send, &command);
+    let early_reading = app.compactions.begin_send(&send.instance);
     drop(app);
     let compaction = Turn::with_choice(
         command.as_str(),
@@ -443,9 +482,13 @@ fn send_admitted_compaction(
     let record_start =
         send.session.terminal().is_some() && !send.session.observes_compaction_start();
     let app = state.lock_agent(timer, &send.owner, &send.agent_id);
-    if !app.compaction_generation_is_current(send) {
+    if !app.session_registry.owns_execution(&send.instance)
+        || !app.compaction_generation_is_current(send)
+    {
         return false;
     }
+    let context_after = early_reading.get().copied();
+    drop(early_reading);
     let mut app = AgentWrite::reserved(state, timer, app);
     if !send.maintenance {
         app.record_work_after_stall_maintenance(
@@ -462,8 +505,13 @@ fn send_admitted_compaction(
             None,
         );
     }
-    app.forget_agent_context(&send.owner, &send.agent_id);
+    if context_after.is_none() {
+        app.forget_agent_context(&send.owner, &send.agent_id);
+    }
     assert_agent(&send.agent_id);
-    app.compactions.sent(&send.owner, &send.agent_id, sent);
+    app.compactions.sent(sent);
+    if let Some(context_after) = context_after {
+        app.stamp_sent_compaction(&send.instance, context_after);
+    }
     true
 }

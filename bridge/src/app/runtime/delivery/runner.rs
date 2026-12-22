@@ -137,13 +137,15 @@ impl DeliveryRunner {
             let state = Arc::clone(state);
             let clock = Arc::clone(timer.clock());
             move || {
-                let _lease = lease;
                 let timer = clock
                     .queued_since(Priority::Foreground, queued_since)
                     .start(AGENT_DELIVERY_METHOD);
-                for compaction in &compactions {
+                for compaction in compactions {
                     send_compaction(&state, &timer, compaction);
                 }
+                // A drain that found the ticket still held left later work
+                // queued. Dropping the last send makes that work eligible.
+                Self::drain_admitted(&state, &timer, lease);
             }
         };
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -252,6 +254,7 @@ impl DeliveryRunner {
             .queued_since(Priority::Foreground, queued_since)
             .start(AGENT_DELIVERY_METHOD);
         let mut completed_delivery_freed_capacity = false;
+        let mut retry_before_handoff = false;
         while let Some((turn, mark)) = turns.next_turn() {
             if let Some(operation_id) = turn.operation_id.as_deref() {
                 let guard = drain::lock_turn(state, &timer, &turn);
@@ -279,17 +282,23 @@ impl DeliveryRunner {
             }
             let delivered = deliver(state, &turn, &timer);
             let waiting_for_turn_end = matches!(&delivered, Ok(DeliveryOutcome::WaitingForTurnEnd));
-            let completed =
-                !waiting_for_turn_end && !matches!(&delivered, Ok(DeliveryOutcome::Deferred));
+            let completed = !matches!(
+                &delivered,
+                Ok(DeliveryOutcome::Deferred
+                    | DeliveryOutcome::WaitingForTurnEnd
+                    | DeliveryOutcome::RetryBeforeHandoff)
+            );
             #[cfg(test)]
             settlement_probe::before_settlement(state, turn.operation_id.as_deref());
             let guard = drain::lock_settlement(state, &timer, &turn, &delivered);
             let mut s = AgentWrite::reserved(state, &timer, guard);
             if let Some(operation_id) = turn.operation_id.as_deref() {
                 let next = match &delivered {
-                    Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {
-                        OperationStatus::Queued
-                    }
+                    Ok(
+                        DeliveryOutcome::Deferred
+                        | DeliveryOutcome::WaitingForTurnEnd
+                        | DeliveryOutcome::RetryBeforeHandoff,
+                    ) => OperationStatus::Queued,
                     // Settled with its reason: a failure, and a certain one.
                     Ok(DeliveryOutcome::Delivered(_) | DeliveryOutcome::Refused(_)) => {
                         OperationStatus::Delivered
@@ -325,6 +334,10 @@ impl DeliveryRunner {
                         waiting_for_turn_end && turn_end_observed(&s, &turn);
                     s.delivery_queue.requeue(turn);
                 }
+                Ok(DeliveryOutcome::RetryBeforeHandoff) => {
+                    s.delivery_queue.requeue(turn);
+                    retry_before_handoff = true;
+                }
                 // The message stays durable with its delivery failure, so the
                 // entity carries the reason without silently replaying an
                 // input whose handoff may have succeeded. The idle sweep finishes the
@@ -339,6 +352,18 @@ impl DeliveryRunner {
             // is the whole truth about whether an agent is there.
             mark.settle(&mut s);
             completed_delivery_freed_capacity |= completed;
+        }
+        if retry_before_handoff {
+            // Retry only after settlement puts the input back on the queue.
+            // Without another event, a continuing fault gets one wake per
+            // delay rather than recursively triggering its own drain.
+            Self::wake_at(
+                state,
+                &timer,
+                std::time::Instant::now() + std::time::Duration::from_secs(1),
+                "agent.delivery_retry",
+                |_, _| {},
+            );
         }
         if completed_delivery_freed_capacity {
             DeliveryRunner::drain(state, &timer);

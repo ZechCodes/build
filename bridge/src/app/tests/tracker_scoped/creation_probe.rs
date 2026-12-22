@@ -14,7 +14,7 @@
 //! - **Fairness.** A later request on C queues behind the waiting creation.
 //! - **Conflict.** A removal in project D, whose source is a linked checkout
 //!   of C's repository, is in flight: the narrowed cut still sees it and
-//!   refuses while A's ask stays parked.
+//!   detects the conflict while A's ask stays parked.
 //! - **Cut first.** The reverse order: while a cut of C's repository holds
 //!   its source-sync leases, deleting the workspace in project D refuses.
 
@@ -100,12 +100,13 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
     let probe = Probe::new(Placement::BesideSharedRepositoryRemoval);
     probe.wake_worker();
     let reached = probe.creation_reaches_its_activity();
+    let ask_still_parked = probe.ask_is_parked();
     probe.creation_gate.release();
+    // Failed creation still cleans up its resources under Device.
+    probe.ask_gate.release();
     let finished = probe.creation_finishes();
     let execution = probe.creation_execution();
     let released = probe.project_c_is_free();
-    let ask_still_parked = probe.ask_is_parked();
-    probe.ask_gate.release();
     let moved = probe.move_task_b();
     let (dismissal, move_reply) = probe.finish(moved);
 
@@ -116,7 +117,7 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
         "the cut must refuse the in-flight removal of C's repository: {execution}"
     );
     assert!(execution.contains(crate::reclaim::BUSY), "{execution}");
-    assert!(ask_still_parked, "the cut refused while A was parked");
+    assert!(ask_still_parked, "the cut reached its activity while A was parked");
     assert!(
         released,
         "the refused creation must release C's reservation"

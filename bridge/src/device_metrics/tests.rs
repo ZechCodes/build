@@ -129,6 +129,40 @@ fn a_path_belongs_to_the_deepest_and_latest_mount_that_holds_it() {
 }
 
 #[test]
+fn the_latest_mount_is_told_by_order_because_the_kernel_reuses_ids() {
+    let table = MountTable::parse(
+        "9 1 8:2 / /data rw - ext4 /dev/b rw\n4 1 8:3 / /data rw - ext4 /dev/c rw\n",
+        &DeviceNames::default(),
+    );
+    assert_eq!(table.holding(Path::new("/data/app")).unwrap().id, 4);
+}
+
+#[test]
+fn a_mount_over_a_parent_directory_hides_the_mounts_below_it() {
+    let table = MountTable::parse(
+        "1 0 8:1 / / rw - ext4 /dev/a rw\n\
+         2 1 8:2 / /data/sub rw - ext4 /dev/b rw\n\
+         3 1 8:3 / /data rw - ext4 /dev/c rw\n\
+         4 3 8:4 / /data/new rw - ext4 /dev/d rw\n",
+        &DeviceNames::default(),
+    );
+    assert_eq!(table.holding(Path::new("/data/sub/app")).unwrap().id, 3);
+    assert_eq!(table.holding(Path::new("/data/new/app")).unwrap().id, 4);
+}
+
+#[test]
+fn an_automount_trigger_is_no_drive_until_one_is_mounted_on_it() {
+    let trigger = "1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 0:50 / /auto rw - autofs systemd-1 rw\n";
+    let holding = |mountinfo: &str| {
+        let table = MountTable::parse(mountinfo, &DeviceNames::default());
+        table.holding(Path::new("/auto/app")).map(|mount| mount.id)
+    };
+    assert_eq!(holding(trigger), None);
+    let mounted = format!("{trigger}3 2 8:2 / /auto rw - ext4 /dev/b rw\n");
+    assert_eq!(holding(&mounted), Some(3));
+}
+
+#[test]
 fn labels_are_cleaned_and_never_look_like_paths() {
     let label = |raw: &str| {
         let names = DeviceNames::new([], [("/dev/a", raw)]);
@@ -154,10 +188,13 @@ struct FakeState {
     cpu: Vec<Option<&'static str>>,
     mountinfo: String,
     missing: HashSet<PathBuf>,
+    unreadable: HashSet<PathBuf>,
     links: HashMap<PathBuf, PathBuf>,
     hung: HashSet<PathBuf>,
     failing: HashSet<PathBuf>,
     used: u64,
+    /// What a mount point answers when it differs from `used`.
+    used_at: HashMap<PathBuf, u64>,
     probes: Vec<PathBuf>,
     blocked: usize,
     most_blocked: usize,
@@ -218,6 +255,9 @@ impl Machine for Fake {
         if state.missing.contains(path) {
             return Err(io::ErrorKind::NotFound.into());
         }
+        if state.unreadable.contains(path) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         Ok(state
             .links
             .get(path)
@@ -231,7 +271,7 @@ impl Machine for Fake {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(Space {
-            used: state.used,
+            used: *state.used_at.get(mount_point).unwrap_or(&state.used),
             available: 40,
             total: 100,
         })
@@ -386,6 +426,7 @@ fn an_id_survives_a_restart_and_a_different_mount_point() {
     };
     let moved = MOUNTINFO
         .replace("/home/dev/Projects", "/mnt/elsewhere")
+        .replace("52 41 ", "52 23 ")
         .replace("253:1", "253:9");
     assert_eq!(
         id(MOUNTINFO, "/home/dev/Projects/app"),
@@ -524,6 +565,118 @@ fn a_linked_project_counts_on_the_drive_it_really_lives_on() {
     let readings = monitor(&fake).read(&[root("/srv/link", Holds::Projects)], Instant::now());
     assert_eq!(readings.drives.len(), 1);
     assert_eq!(readings.drives[0].label, "Fast disk");
+}
+
+const TWO_MOUNTS_OF_A: &str = "1 0 8:9 / / rw - ext4 /dev/system rw\n\
+     2 1 8:1 / /data rw - ext4 /dev/a rw\n\
+     3 1 8:1 / /other rw - ext4 /dev/a rw\n";
+const B_OVER_DATA: &str = "4 2 8:2 / /data rw - ext4 /dev/b rw\n";
+
+#[test]
+fn a_drive_covered_at_one_mount_point_is_read_at_another() {
+    let fake = Fake::new(&format!("{TWO_MOUNTS_OF_A}{B_OVER_DATA}"));
+    fake.set(|state| state.used_at = [("/other".into(), 10), ("/data".into(), 70)].into());
+    let a = monitor(&fake).read(&[root("/other/app", Holds::Projects)], Instant::now());
+    assert_eq!(a.drives.len(), 1);
+    assert_eq!(a.drives[0].used_bytes, Some(10));
+    let b = monitor(&fake).read(&[root("/data/app", Holds::Projects)], Instant::now());
+    assert_eq!(b.drives[0].used_bytes, Some(70));
+    assert_ne!(a.drives[0].id, b.drives[0].id);
+}
+
+#[test]
+fn a_drive_covered_during_its_read_does_not_take_the_other_drives_size() {
+    let fake = Fake::new(TWO_MOUNTS_OF_A);
+    let monitor = monitor(&fake);
+    let roots = [root("/other/app", Holds::Projects)];
+    fake.set(|state| {
+        state.used_at = [("/other".into(), 10), ("/data".into(), 10)].into();
+    });
+    let before = monitor.read(&roots, Instant::now());
+    assert_eq!(before.drives[0].used_bytes, Some(10));
+
+    fake.set(|state| {
+        state.hung.insert("/data".into());
+    });
+    let during = monitor.read(&roots, later(1));
+    assert_eq!(during.drives[0].status, DriveStatus::Slow);
+    fake.set(|state| {
+        state.mountinfo.push_str(B_OVER_DATA);
+        state.used_at = [("/other".into(), 20), ("/data".into(), 70)].into();
+        state.hung.clear();
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut step = 2;
+    loop {
+        let after = monitor.read(&roots, later(step));
+        let drive = &after.drives[0];
+        assert_eq!(drive.id, before.drives[0].id);
+        assert_ne!(drive.used_bytes, Some(70), "that is the covering drive");
+        if drive.status == DriveStatus::Ok {
+            break assert_eq!(drive.used_bytes, Some(20));
+        }
+        assert!(Instant::now() < deadline, "{after:?}");
+        step += 1;
+    }
+}
+
+/// The link sits on the system drive, so its own path would name that one.
+#[test]
+fn an_unresolved_link_makes_the_list_partial_until_it_resolves() {
+    let fake = Fake::new(MOUNTINFO);
+    let monitor = monitor(&fake);
+    let roots = [
+        root("/srv/build", Holds::BuildData),
+        root("/srv/link", Holds::Projects),
+    ];
+    fake.set(|state| {
+        let target = "/home/dev/Projects/app".into();
+        state.links.insert("/srv/link".into(), target);
+        state.hung.insert("/srv/link".into());
+    });
+    for step in 0..3 {
+        let stalled = monitor.read(&roots, later(step));
+        assert!(stalled.partial, "{stalled:?}");
+        assert_eq!(stalled.drives.len(), 1);
+    }
+    // The one path resolver, beside the system drive's reader passing through.
+    assert!(fake.state.lock().unwrap().most_blocked <= 2);
+
+    fake.set(|state| state.hung.clear());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut step = 3;
+    while monitor.read(&roots, later(step)).partial {
+        assert!(Instant::now() < deadline);
+        step += 1;
+    }
+    let resolved = monitor.read(&roots, later(step + 1));
+    assert_eq!(drive(&resolved, "Fast disk").status, DriveStatus::Ok);
+
+    // A later stall forgets nothing, so nothing is missing from the list.
+    fake.set(|state| {
+        state.hung.insert("/srv/link".into());
+    });
+    let stalled = monitor.read(&roots, later(step + 2));
+    assert!(!stalled.partial);
+    assert_eq!(drive(&stalled, "Fast disk").status, DriveStatus::Ok);
+    fake.set(|state| state.hung.clear());
+}
+
+#[test]
+fn a_path_that_cannot_be_resolved_makes_the_list_partial() {
+    let fake = Fake::new(MOUNTINFO);
+    fake.set(|state| {
+        state.unreadable.insert("/srv/link".into());
+    });
+    let optional = StorageRoot {
+        may_be_absent: true,
+        ..root("/srv/link", Holds::BuildData)
+    };
+    for unresolved in [root("/srv/link", Holds::Projects), optional] {
+        let readings = monitor(&fake).read(&[unresolved], Instant::now());
+        assert!(readings.partial, "{readings:?}");
+    }
 }
 
 #[test]

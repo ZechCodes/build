@@ -3270,9 +3270,15 @@ one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
 - **A drive that hangs** holds one reader thread, and path lookup holds at most
   one more, however many requests arrive. A reply waits about half a second at
   most, then lists the drive as `slow` with its last sizes.
+- **Sizes belong to the drive named.** A drive is read only at a mount point
+  where a lookup reaches it, following mountinfo's parent IDs, because a later
+  mount hides earlier ones on or below its directory. The table is read again
+  after `statvfs`, and the sizes are dropped if another mount covers it by then.
 - **Missing is never zero.** A value that could not be refreshed keeps its last
   reading and `sampled_at` beside the reason. `partial` says that some storage
-  could not be matched to a drive.
+  could not be matched to a drive. That includes a root whose path has not
+  been resolved yet: it is listed by its path as written, which a link could
+  make wrong. A root resolved before keeps its known drive and is not partial.
 - **Drive IDs** are `drv_` and the first 16 hex digits of a domain-separated
   SHA-256 over the filesystem UUID. The same filesystem therefore keeps its ID
   across restarts, remounts and new mount points, with nothing stored. Without

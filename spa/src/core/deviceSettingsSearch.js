@@ -4,6 +4,7 @@ import { setting, settingsSearch } from "./settingsSearch.js";
 const SETTINGS = [
   setting("general", "Device label", "#device-label", "name rename machine title"),
   setting("general", "Projects folder", "#device-projects-change", "directory path clone repositories location"),
+  setting("general", "Projects on this device", "#device-projects-overview", "add project list overview drives usage"),
   setting("connection", "Connection type", "#device-transport", "webrtc https transport relay direct"),
   setting("connection", "Bridge address", "#device-bridge-url, [data-http-remove]", "url https personal tunnel remove"),
   setting("connection", "Browser network permission", "[data-http-permission]", "local network access allow"),

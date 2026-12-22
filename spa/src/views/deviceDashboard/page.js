@@ -109,11 +109,12 @@ function mountWork(page, deviceId, options) {
   page.until(subscribeFeed(repaint));
   void mountDeviceProjects(projects, {
     deviceId,
-    deviceName: deviceName(deviceId),
     callRpc: (...asked) => knownDeviceContext(deviceId).rpc(...asked),
     // The rail is where a new project is looked for next.
     onProjectCreated: (_project, target) => refreshFeed(target.id),
+    onReachable: (retry) => page.until(onConnectionsChanged(retry)),
     work: {
+      projects: () => work.projects.map(({ id, name }) => ({ project_id: id, name })),
       of: (projectId) => projectWork(work, deviceId, projectId, options),
       watch: (repaintRows) => { repaintProjects = repaintRows; },
     },

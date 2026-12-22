@@ -1,14 +1,19 @@
 // Where a machine keeps new projects and cloned repositories.
 import { $ } from "../../dom.js";
+import { deviceOverviewRoute } from "../../core/deviceDashboardRoute.js";
+import { hashFromRoute } from "../../core/router.js";
 import { esc } from "../../core/text.js";
 import { openBrowser } from "../../sheets/browser.js";
 
-export const projectsFolderHtml = (name) => `<div class="panel">
+const overviewHref = (deviceId) => esc(hashFromRoute(deviceOverviewRoute(deviceId)));
+
+export const projectsFolderHtml = (name, deviceId) => `<div class="panel">
       <h3>Projects folder</h3>
       <p class="dim">New projects and cloned repositories will be kept in this folder on <span id="device-projects-device-name">${esc(name)}</span>. Existing projects stay where they are.</p>
       <div class="projfolder"><code id="device-projects-path">Loading…</code>
         <button class="btn" id="device-projects-change" disabled>Choose folder…</button></div>
       <p id="device-projects-status" role="status" aria-live="polite"></p>
+      <p><a id="device-projects-overview" href="${overviewHref(deviceId)}">See this device’s projects</a></p>
     </div>`;
 
 /** `record` is the cached device settings, `connection` the page's own. */

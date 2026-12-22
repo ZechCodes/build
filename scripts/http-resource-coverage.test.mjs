@@ -812,6 +812,11 @@ const dynamicSites = {
   "core/filesUploads.js": [
     "fileUploadRpc ( contextFor ( deviceId ) )"
   ],
+  // #275: METHOD is the mapped device.metrics.
+  "core/deviceMetricsRefresh.js": [
+    "ask ( deviceId )",
+    "context . rpc ( METHOD )"
+  ],
   "core/fileUploadRpc.js": [
     "callRpc ( method )"
   ],
@@ -1061,12 +1066,19 @@ const dynamicSites = {
     "this . _userTerminalRpc ( deviceId )",
     "this . _userTerminalRpc ( entry . deviceId )"
   ],
+  // #275: the overview's projects panel asks project.list and project.create here.
+  "views/deviceDashboard/page.js": [
+    ") . rpc ( ... asked )"
+  ],
   "views/deviceProjects.js": [
     "creationCall ( chosenId )"
   ],
   "views/deviceSettings.js": [
     // The webhook panel forwards through knownDeviceContext(deviceId).
-    ") . rpc ( ... asked )",
+    ") . rpc ( ... asked )"
+  ],
+  // #275: the settings page's own session; its callers name mapped settings methods.
+  "views/deviceSettings/connection.js": [
     "session . call ( ... asked )"
   ],
   "views/projectChanges.js": [

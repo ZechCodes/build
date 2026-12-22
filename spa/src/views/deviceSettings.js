@@ -33,7 +33,7 @@ const pageHtml = (name, embedded) => `
       <p id="device-settings-status" role="status" aria-live="polite"></p>
       <button class="btn mini" id="device-settings-retry" hidden>Retry</button>
     </div>
-    ${categoryHtml("general", deviceLabelHtml(name) + projectsFolderHtml(name))}
+    ${categoryHtml("general", deviceLabelHtml(name) + projectsFolderHtml(name, deviceId))}
     ${categoryHtml("connection", '<div class="panel" id="device-http-transport"></div>')}
     <div id="device-bridge-panels">${devicePanelHostsHtml()}</div>
     ${categoryHtml("compaction", scopedCompactionEditorHtml({ scope: "device", prefix: "device-compaction" }))}

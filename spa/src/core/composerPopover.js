@@ -9,7 +9,8 @@ import { motionTiming } from "./motionTokens.js";
 
 const EDGE = 8;
 const GAP = 8;
-const FOCUSABLE = "input:checked, button:not([disabled]), input:not([disabled]), [href]";
+const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [href]";
+const firstFocus = (element) => element.querySelector("input:checked") || element.querySelector(FOCUSABLE);
 
 const clamp = (value, lower, upper) => Math.max(lower, Math.min(value, Math.max(lower, upper)));
 
@@ -56,6 +57,7 @@ export function openComposerPopover({ anchor, label, html, className = "", onClo
   document.body.append(element);
   anchor.setAttribute("aria-expanded", "true");
   let open = true;
+  let pressingAnchor = false;
 
   const reposition = () => { if (anchor.isConnected) placeAbove(element, anchor); };
   const listeners = new window.AbortController();
@@ -75,23 +77,28 @@ export function openComposerPopover({ anchor, label, html, className = "", onClo
   }
 
   document.addEventListener("keydown", (event) => {
+    pressingAnchor = false;
     if (event.key !== "Escape" || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
     close(true);
   }, { capture: true, signal });
-  document.addEventListener("pointerdown", (event) => {
-    if (!element.contains(event.target) && !anchor.contains(event.target)) close();
+  document.addEventListener("pointerdown", ({ target }) => {
+    pressingAnchor = anchor.contains(target);
+    if (!pressingAnchor && !element.contains(target)) close();
   }, { capture: true, signal });
-  // Tabbing out of the popover shuts it, so focus never sits behind it.
-  element.addEventListener("focusout", ({ relatedTarget }) => {
-    if (relatedTarget && !element.contains(relatedTarget)) close();
+  // Tabbing out of the popover shuts it, so focus never sits behind it. A press
+  // on the anchor moves the focus there too, but its click does the closing:
+  // shutting first would have that click open the popover again.
+  document.addEventListener("focusin", ({ target }) => {
+    if (element.contains(target) || (pressingAnchor && anchor.contains(target))) return;
+    close();
   }, { signal });
   window.addEventListener("resize", reposition, { signal });
   window.visualViewport?.addEventListener("resize", reposition, { signal });
 
   reposition();
   fade(element, true);
-  element.querySelector(FOCUSABLE)?.focus({ preventScroll: true });
+  firstFocus(element)?.focus({ preventScroll: true });
   return { element, place: reposition, isOpen: () => open, close };
 }

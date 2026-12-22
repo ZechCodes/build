@@ -64,6 +64,13 @@ describe("the composer's model settings", () => {
     expect(chosen("model")).toBe("claude-haiku-4-5");
   });
 
+  it("leaves the focus on Apply when the catalog refreshes under it", () => {
+    button().click();
+    settingsPopover().querySelector('[data-settings="apply"]').focus();
+    settings.set(structuredClone(CATALOG), "claude_adk", { provider: "claude_adk", model: "claude-opus-5", effort: "low" }, "claude-opus-5", "low");
+    expect(document.activeElement.dataset.settings).toBe("apply");
+  });
+
   it("says the models have not loaded, and shows them once they have", () => {
     settings.set({ default_provider: "", providers: [] }, "claude_adk", { provider: "claude_adk", model: "", effort: "" }, "claude-opus-5", "");
     button().click();

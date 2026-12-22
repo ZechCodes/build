@@ -33,18 +33,29 @@ const groupHtml = (field, title, options) => (options.length
 // A machine that has not answered yet, on a browser that never held its list.
 const NO_MODELS_HTML = '<p class="model-update-note">The models haven’t loaded yet.</p>';
 
-function settingsHtml({ catalog, provider, activeModel, activeEffort }, draft) {
+function optionsHtml({ catalog, provider, activeModel, activeEffort }, draft) {
   const note = modelMenuNote(catalog, provider);
   const models = modelSelectorOptions(catalog, provider, draft.model ? draft : { ...draft, model: activeModel });
-  return `<div class="composer-settings-body">
-      ${groupHtml("model", "Model", models) || NO_MODELS_HTML}
-      ${groupHtml("effort", "Reasoning", reasoningSelectorOptions(catalog, provider, draft, activeModel, activeEffort))}
-      ${note ? `<p class="model-update-note">${esc(note)}</p>` : ""}
-    </div>
-    <div class="composer-settings-actions">
-      <button type="button" class="btn mini" data-settings="cancel">Cancel</button>
-      <button type="button" class="btn mini primary" data-settings="apply">Apply</button>
-    </div>`;
+  return `${groupHtml("model", "Model", models) || NO_MODELS_HTML}
+    ${groupHtml("effort", "Reasoning", reasoningSelectorOptions(catalog, provider, draft, activeModel, activeEffort))}
+    ${note ? `<p class="model-update-note">${esc(note)}</p>` : ""}`;
+}
+
+const settingsHtml = (standing, draft) => `<div class="composer-settings-body">${optionsHtml(standing, draft)}</div>
+  <div class="composer-settings-actions">
+    <button type="button" class="btn mini" data-settings="cancel">Cancel</button>
+    <button type="button" class="btn mini primary" data-settings="apply">Apply</button>
+  </div>`;
+
+const chosenInput = (list, name) => list.querySelector(`input[name="${name}"]:checked`);
+
+/** Scroll `list`, and nothing around it, just far enough to show a group's chosen option. */
+function revealChosen(list, name) {
+  const option = chosenInput(list, name)?.closest(".composer-option").getBoundingClientRect();
+  if (!option) return;
+  const frame = list.getBoundingClientRect();
+  if (option.top < frame.top) list.scrollTop -= frame.top - option.top;
+  else if (option.bottom > frame.bottom) list.scrollTop += option.bottom - frame.bottom;
 }
 
 const sameChoice = (left, right) =>
@@ -73,11 +84,19 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
     button.setAttribute("aria-label", `${short}. ${title}`);
   };
 
+  const optionsList = () => popover.element.querySelector(".composer-settings-body");
+
+  /** Redraw the options where the reader left them: same scroll, same focus. */
   const paintPopover = () => {
-    const focused = popover.element.querySelector("input:focus");
-    popover.element.innerHTML = settingsHtml(standing, draft);
-    if (focused) popover.element.querySelector(`input[name="${focused.name}"]:checked`)?.focus({ preventScroll: true });
+    const list = optionsList();
+    const { scrollTop } = list;
+    const focused = list.querySelector("input:focus")?.name;
+    const arriving = !list.querySelector("input");
+    list.innerHTML = optionsHtml(standing, draft);
     popover.place();
+    list.scrollTop = scrollTop;
+    if (focused) chosenInput(list, focused)?.focus({ preventScroll: true });
+    if (arriving) revealChosen(list, "composer-model");
   };
 
   const PRESSES = {
@@ -101,10 +120,12 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
       if (!field) return;
       draft = modelMenuSelection(`${field}:${target.value}`, draft);
       paintPopover();
+      revealChosen(optionsList(), target.name);
     });
     popover.element.addEventListener("click", ({ target }) => {
       PRESSES[target.closest("[data-settings]")?.dataset.settings]?.();
     });
+    revealChosen(optionsList(), "composer-model");
   };
 
   button.addEventListener("click", () => {

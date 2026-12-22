@@ -26,6 +26,12 @@ describe("a composer popover", () => {
     popover.close();
   });
 
+  it("gives the focus to a chosen option before anything that stands above it", () => {
+    const popover = open({ html: '<input type="radio" name="a"><input type="radio" name="a" id="chosen" checked>' });
+    expect(document.activeElement.id).toBe("chosen");
+    popover.close();
+  });
+
   it("claims Escape, so the activity panel behind it stays open, and gives the focus back", () => {
     const onClose = vi.fn();
     const popover = open({ onClose });
@@ -50,6 +56,25 @@ describe("a composer popover", () => {
     anchor.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(popover.isOpen()).toBe(true);
     popover.close();
+  });
+
+  it("lets a press on its opener take the focus without closing, and closes when Tab does", () => {
+    const popover = open();
+    anchor.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    anchor.focus();
+    expect(popover.isOpen()).toBe(true);
+    popover.element.querySelector("#first").focus();
+    key("Tab");
+    anchor.focus();
+    expect(popover.isOpen()).toBe(false);
+  });
+
+  it("closes when the focus moves on from an opener that was pressed but not clicked", () => {
+    const popover = open();
+    anchor.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    anchor.focus();
+    document.querySelector("#elsewhere").focus();
+    expect(popover.isOpen()).toBe(false);
   });
 
   it("closes once", () => {

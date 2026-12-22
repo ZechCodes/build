@@ -61,6 +61,31 @@ impl WorkspaceDetails {
 }
 
 impl AppState {
+    pub(in crate::app) fn patch_workspace_working_times(
+        mut delta: SnapshotDelta,
+        previous: &ReadView,
+        owners: &BTreeSet<String>,
+        patch: &mut crate::app::read_view::shared_json::WorkingTimePatch,
+    ) -> SnapshotDelta {
+        if owners.is_empty() {
+            return delta;
+        }
+        for key in previous.keys().filter(|key| key.method == "workspace.get") {
+            let Some(row) = previous.get_shared(key.method, &key.owner) else {
+                continue;
+            };
+            let owner = Cursor::shared(row)
+                .field("entity_id")
+                .and_then(Cursor::as_str);
+            if owner.is_some_and(|id| owners.contains(id)) {
+                if let Some(updated) = patch.apply(row) {
+                    delta = delta.put_shared(key.method, key.owner.clone(), updated);
+                }
+            }
+        }
+        delta
+    }
+
     pub(in crate::app) fn prepare_workspace_snapshot_details(
         &self,
         delta: SnapshotDelta,
@@ -417,6 +442,9 @@ thread_local! {
 
 #[cfg(test)]
 fn pause_detail_render_for_test() {
+    if crate::app::snapshot_projection::incremental::verify::rendering() {
+        return;
+    }
     if let Some(gate) = DETAIL_GATE.take() {
         gate.arrive();
     }

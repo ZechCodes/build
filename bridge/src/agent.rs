@@ -344,6 +344,15 @@ impl Agent {
     /// what an owner commit copies, since the items are written row by row
     /// from the live roster. Exhaustive so a new field cannot be dropped.
     pub fn clone_without_conversation_items(&self) -> Self {
+        self.clone_with_thread(self.thread.clone_without_items())
+    }
+
+    /// The projection compares canonical history separately from its roster.
+    pub(crate) fn clone_without_thread(&self) -> Self {
+        self.clone_with_thread(Thread::default())
+    }
+
+    fn clone_with_thread(&self, thread: Thread) -> Self {
         let Agent {
             id,
             owner_id,
@@ -355,7 +364,7 @@ impl Agent {
             ordinal,
             created_at,
             state,
-            thread,
+            thread: _,
             conversation_id,
             resume_session_id,
             active_model,
@@ -387,7 +396,7 @@ impl Agent {
             ordinal: *ordinal,
             created_at: created_at.clone(),
             state: *state,
-            thread: thread.clone_without_items(),
+            thread,
             conversation_id: conversation_id.clone(),
             resume_session_id: resume_session_id.clone(),
             active_model: active_model.clone(),

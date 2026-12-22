@@ -13,9 +13,9 @@ mod registry_tests;
 #[cfg(test)]
 pub(in crate::app) use registry::constant_time_token_eq;
 pub(in crate::app) use registry::{
-    CapturedAgentSurfaces, IdleObservation, McpTokenLease, ProjectionRegistration, PublishedTab,
-    SessionRegistry, ShellTabFact, SpawnAvailability, SpawnClaimToken, SpawnCompletion, TabIndex,
-    TerminalCleanupCandidate, WireLookup,
+    AgentDigestFacts, CapturedAgentSurfaces, IdleObservation, McpTokenLease,
+    ProjectionRegistration, PublishedTab, SessionRegistry, ShellTabFact, SpawnAvailability,
+    SpawnClaimToken, SpawnCompletion, TabIndex, TerminalCleanupCandidate, WireLookup,
 };
 
 use crate::app::{no_terminal_here, AppState, NO_TERMINAL_LEFT};

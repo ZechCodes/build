@@ -445,6 +445,28 @@ fn normal_opening_publishes_once_without_queueing_a_retry() {
 }
 
 #[test]
+fn replay_after_restart_preserves_an_explicit_unwatch() {
+    let probe = InterruptedOpening::new();
+    let request = open_params(&probe.workspace);
+    let opened = call(&probe.handler, "tasks.review.open", request.clone());
+    let task_id = opened["task"]["id"].as_str().unwrap();
+    assert_eq!(opened["task"]["watched"], true);
+    let unwatched = call(&probe.handler, "tasks.unwatch", json!({"task_id":task_id}));
+    assert!(!unwatched["task"]["watched"].as_bool().unwrap_or(false));
+
+    let restarted = probe.restart();
+    assert_eq!(restarted.versions(task_id), (json!(1), Value::Null));
+    let replayed = call(&restarted.handler, "tasks.review.open", request);
+    assert_eq!(replayed["task"]["id"], task_id);
+    assert!(
+        !replayed["task"]["watched"].as_bool().unwrap_or(false),
+        "replaying a published review must preserve the explicit Unwatch"
+    );
+    assert_eq!(restarted.watch_count(task_id), 1);
+    assert_eq!(restarted.versions(task_id), (json!(1), Value::Null));
+}
+
+#[test]
 fn opening_panic_after_save_replays_the_same_request_without_a_duplicate() {
     let probe = InterruptedOpening::new();
     let saved = probe.interrupt(true);
@@ -638,11 +660,16 @@ fn failed_opening_observation_preserves_cache_and_same_request_retry_repairs_it(
 }
 
 #[test]
-fn fresh_opening_observation_failure_preserves_the_saved_automatic_watch() {
+fn fresh_opening_observation_failure_queues_one_publication_retry() {
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut app, project) = tracked(home.path());
     let workspace = workspace(&mut app, &project, "failed fresh discovery");
     let store = app.store.clone().unwrap();
+    let project_path = app.tracker_project_path(&project).unwrap();
+    let (retry, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    app.snapshot_observations
+        .review_publication_retry
+        .attach(retry);
     let (gate, paused) = OffLockGate::new();
     app.off_lock_review_open_observation_gate = Some(gate);
     let (shared, handler) = shared_handler(app);
@@ -684,6 +711,20 @@ fn fresh_opening_observation_failure_preserves_the_saved_automatic_watch() {
         "the saved watch survives a failed observation"
     );
     assert!(store.load_tracker_task(&task).unwrap().unwrap().watched);
+    let receipt = receipts
+        .try_recv()
+        .expect("an unreadable published review queues a publication retry");
+    assert_eq!(receipt.task_id, task);
+    assert_eq!(receipt.workspace_id, workspace);
+    assert_eq!(receipt.project_path, project_path);
+    assert!(receipt.persisted);
+    assert!(
+        matches!(
+            receipts.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ),
+        "the opening queues exactly one publication retry"
+    );
     // Periodic observation maintenance repairs the accepted cache.
     shared
         .lock()

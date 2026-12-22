@@ -9,6 +9,10 @@
 // tracker's New task and this modal resume the same draft for the same
 // project.
 //
+// Pressing Create moves the agent draft into core/inboxPendingAgents.js until
+// the device has answered. One a reload interrupted comes back the next time
+// this modal would open blank.
+//
 // Making a project hides the modal while the sheet or wizard is open
 // (core/inboxCreateProject.js), then shows it again with the new project
 // chosen and the draft as it was.
@@ -16,19 +20,21 @@
 import "../styles/inboxCreate.css";
 import { openModal, modalDialogHtml } from "./modal.js";
 import { esc, messageOf } from "./text.js";
-import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
+import { uiAddress, watchUiState } from "./localUiState.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
-import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, isBlankAgentDraft, projectChoices } from "./inboxCreateModel.js";
+import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
+import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
+import { forgetPendingAgent, openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
 
 const KINDS = Object.freeze({
-  agent: { title: "New agent", mount: mountAgentPanel },
-  task: { title: "New task", mount: mountTaskPanel },
+  agent: { title: "New agent", mount: mountAgentPanel, opening: openingAgentRecord },
+  task: { title: "New task", mount: mountTaskPanel, opening: (saved) => saved },
 });
 
 const TITLE_ID = "inbox-create-title";
@@ -53,49 +59,75 @@ const dialogHtml = (title) => modalDialogHtml(`
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
-/** Holds the agent draft out of the store while its create runs. A modal
- *  opened meanwhile starts blank, under its own creation id, so a late answer
- *  has nothing of the newer draft's to clear. A refusal puts the draft back,
- *  unless something newer was typed or an account reset emptied the store. */
-function agentDraftHold({ record, address, save }) {
-  let taken = null;
-  const restored = (held) => (held && isBlankAgentDraft(held.agent) ? { ...record } : held);
+/** What an agent draft from an earlier create says about it. */
+function recoveryText({ recovered, workspaceRequest }) {
+  if (workspaceRequest) return "An earlier create didn’t finish and its workspace may already exist. Create agent checks on it without making another.";
+  return recovered ? "An earlier create didn’t finish. Create agent continues it without making a second agent." : "";
+}
+
+/** The request a press sends for its new workspace. One an earlier press sent
+ *  is asked after, never sent again. */
+function claimWorkspaceRequest(record, project) {
+  if (record.agent.placement !== AGENT_PLACEMENTS.newWorkspace) return null;
+  const resumed = Boolean(record.workspaceRequest);
+  record.workspaceRequest ||= newWorkspaceRequest(project, record.agent);
+  return { request: record.workspaceRequest, resumed };
+}
+
+/** The create a press starts: saved, sent, then finished or given back. */
+function agentCreate(context) {
+  const { project, record } = context;
+  const hold = pendingAgentHold(context);
+  let claimed = null;
   return {
-    isHeld: () => taken !== null,
-    take() {
-      taken = save({ now: true, value: { projectKey: record.projectKey } }).catch(() => {});
+    isHeld: hold.isHeld,
+    async start() {
+      context.holdPicker(true);
+      claimed = claimWorkspaceRequest(record, project);
+      const saved = await hold.begin();
+      if (claimed && !claimed.resumed && !saved) throw new Error("Build couldn’t save this request, so no workspace was created. Try again.");
+      return claimed;
     },
-    giveBack() {
-      const takeSettled = taken;
-      taken = null;
-      void takeSettled.then(() => updateUiState(address, restored)).catch(() => {});
+    keepWorkspace(workspace) {
+      claimed = null;
+      delete record.workspaceRequest;
+      record.madeWorkspace = { id: workspace.id, projectKey: project.key, label: workspace.name || "The new workspace" };
+      return hold.update();
     },
+    refuse(error) {
+      context.holdPicker(false);
+      if (claimed && !error?.uncertain) delete record.workspaceRequest;
+      claimed = null;
+      hold.giveBack();
+    },
+    finish: hold.finish,
   };
 }
 
 function mountAgentPanel(host, context) {
   const { project, record, options, finish } = context;
-  const hold = agentDraftHold(context);
+  const create = agentCreate(context);
   record.agent ||= emptyAgentDraft();
   record.creationId ||= newCreationId();
   return mountAgentForm(host, {
     project,
-    workspaces: [...(options.workspaces || []), ...context.madeWorkspaces],
+    workspaces: [...(options.workspaces || []), ...context.madeWorkspaces, ...(record.madeWorkspace ? [record.madeWorkspace] : [])],
     draft: record.agent,
     call: creationCall(project.deviceId),
     capabilities: () => bridgeCapabilities(project.deviceId),
     creationId: () => record.creationId,
-    onChange: () => { if (!hold.isHeld()) context.save(); },
-    onSubmit: () => {
-      context.holdPicker(true);
-      hold.take();
-    },
-    onRefused: () => {
-      context.holdPicker(false);
-      hold.giveBack();
-    },
+    onChange: () => { if (!create.isHeld()) context.save(); },
+    onSubmit: create.start,
+    onWorkspaceCreated: create.keepWorkspace,
+    onRefused: create.refuse,
     isDismissed: context.isDismissed,
-    onCreated: ({ route, page }) => finish(route, page),
+    recovery: () => recoveryText(record),
+    workspaceRequested: () => Boolean(record.workspaceRequest),
+    onStartOver: context.startOver,
+    onCreated: ({ route, page }) => {
+      void create.finish();
+      finish(route, page);
+    },
     onCancel: () => finish(null),
   });
 }
@@ -154,7 +186,7 @@ export function openInboxCreate(kind, options = {}) {
   }
 
   const panelContext = (project) => ({ project, record, address, options, finish, save, madeWorkspaces: state.madeWorkspaces,
-    isDismissed: modal.isClosing, holdPicker: (held) => { picker.disabled = held; } });
+    startOver, isDismissed: modal.isClosing, holdPicker: (held) => { picker.disabled = held; } });
 
   function mountPanel() {
     state.panel?.dispose();
@@ -178,6 +210,15 @@ export function openInboxCreate(kind, options = {}) {
     void save();
     paintPicker();
     mountPanel();
+  }
+
+  /** Drop the agent draft and the earlier create it belongs to. */
+  function startOver() {
+    void forgetPendingAgent(record.creationId);
+    for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
+    mountPanel();
+    void save({ now: true });
+    picker.focus({ preventScroll: true });
   }
 
   function adoptMade(made) {
@@ -233,10 +274,16 @@ export function openInboxCreate(kind, options = {}) {
     else choose(picker.value);
   });
 
-  const ready = saved.ready.then((value) => {
+  const lists = (projectKey) => state.choices.some((choice) => choice.key === projectKey);
+
+  /** An earlier create belongs to its own project, whatever the filter says. */
+  const preferredProject = () => (record.recovered || record.workspaceRequest
+    ? record.projectKey : options.projectKey || record.projectKey) || "";
+
+  const ready = saved.ready.then((value) => spec.opening(value, lists)).then((value) => {
     if (state.done) return;
     Object.assign(record, value || {});
-    const preferred = options.projectKey || record.projectKey || "";
+    const preferred = preferredProject();
     state.projectKey = "";
     choose(initialProjectKey(state.choices, preferred));
   });

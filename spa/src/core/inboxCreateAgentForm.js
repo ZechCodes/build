@@ -48,6 +48,10 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
       <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" ${agentNameInputAttributes(NAME_ID, draft.name)}>
       ${agentNameNoteHtml(NAME_ID, draft.name)}
     </div>
+    <div class="inbox-create-recovery" data-create-recovery hidden>
+      <p class="sub" role="status"></p>
+      <button class="btn" type="button" data-create-start-over>Start over</button>
+    </div>
     <p class="warn inbox-create-error" role="alert" hidden></p>
     <div class="inbox-create-row">
       <button class="btn" type="button" data-create-cancel>Cancel</button>
@@ -66,13 +70,19 @@ const fieldValues = (form) => ({
  * Mount the agent form into `host` for `project`.
  *
  * `onCreated({agent, route, page})` runs once the agent exists, with the page
- * the reader pressed Create on. `onSubmit` hears a create start and
- * `onRefused` hears it fail. A workspace cut on the way becomes the draft's,
- * so a retry after a refused agent does not cut a second one. A refusal that
- * comes back after the form `isDismissed` is a notice.
+ * the reader pressed Create on. `onSubmit` saves the create before anything is
+ * sent and answers the workspace request to send, if any. `onRefused` hears it
+ * fail. A workspace cut on the way becomes the draft's and is handed to
+ * `onWorkspaceCreated`, so a retry after a refused agent does not cut a second
+ * one. A refusal that comes back after the form `isDismissed` is a notice.
+ *
+ * `recovery()` answers what to say about an earlier create this draft belongs
+ * to, or "", and `onStartOver` drops that create. `workspaceRequested()` says a
+ * new workspace has been asked for, so its name is settled.
  */
 export function mountAgentForm(host, {
   project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel, onSubmit, onRefused, isDismissed,
+  onWorkspaceCreated, recovery, onStartOver, workspaceRequested,
 }) {
   const choices = workspaceChoices(workspaces, project?.key || "");
   if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
@@ -83,16 +93,24 @@ export function mountAgentForm(host, {
   const errorLine = form.querySelector(".inbox-create-error");
   const press = form.querySelector("[data-create-agent]");
   const nameInput = form.querySelector("[name=agent-label]");
+  const recoveryNote = form.querySelector("[data-create-recovery]");
   let busy = false;
 
   const say = (text) => {
     errorLine.textContent = text;
     errorLine.hidden = !text;
   };
+  const paintRecovery = () => {
+    const text = busy ? "" : recovery();
+    recoveryNote.querySelector("p").textContent = text;
+    recoveryNote.hidden = !text;
+    form.querySelector("[name=workspace-label]").readOnly = workspaceRequested();
+  };
   const paint = () => {
     for (const field of form.querySelectorAll("[data-for]")) field.hidden = field.dataset.for !== draft.placement;
     press.disabled = busy;
     form.setAttribute("aria-busy", String(busy));
+    paintRecovery();
   };
   const setBusy = (next) => {
     busy = next;
@@ -137,16 +155,20 @@ export function mountAgentForm(host, {
     const page = location.hash;
     say("");
     setBusy(true);
-    onSubmit();
+    const submitted = { ...draft };
     try {
+      const workspaceRequest = await onSubmit();
       const made = await createInboxAgent({
-        call, project, draft: { ...draft }, capabilities: capabilities(), creationId: creationId(),
-        onWorkspaceCreated: adoptWorkspace,
+        call, project, draft: submitted, capabilities: capabilities(), creationId: creationId(), workspaceRequest,
+        onWorkspaceCreated: (workspace) => {
+          adoptWorkspace(workspace);
+          return onWorkspaceCreated(workspace);
+        },
       });
       onCreated({ ...made, page });
     } catch (error) {
+      onRefused(error);
       setBusy(false);
-      onRefused();
       if (isDismissed()) notifyError("Could not create the agent", messageOf(error));
       else say(messageOf(error));
     }
@@ -159,6 +181,7 @@ export function mountAgentForm(host, {
     event.preventDefault();
     void create();
   });
+  form.querySelector("[data-create-start-over]").onclick = () => onStartOver();
   form.querySelector("[data-create-cancel]").onclick = () => onCancel();
   paint();
 

@@ -3,7 +3,8 @@
 // An agent needs a conversation owner to stand on. The project's own owner
 // takes it as a worker beside the pinned coordinator (`project_role`), an
 // existing workspace's owner takes it as one more agent, and a new workspace is
-// cut first and then treated as an existing one. Each owner is ensured with the
+// cut first, confirmed (core/inboxCreateWorkspace.js) and then treated as an
+// existing one. Each owner is ensured with the
 // same verb the rail ensures it with (core/agentRailContext.js), so an owner
 // nobody has opened yet is minted rather than refused.
 //
@@ -13,6 +14,7 @@
 import { normalizedAgentName } from "./agentName.js";
 import { conversationRoute } from "./router.js";
 import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
+import { newWorkspaceRequest, requestedWorkspace } from "./inboxCreateWorkspace.js";
 
 const ownerOf = (answer, verb) => {
   const entityId = answer?.entity_id || answer?.run_id;
@@ -34,12 +36,11 @@ const OWNERS = Object.freeze({
     return { kind: "project", entityId, roleParams: { project_role: "worker" } };
   },
   [AGENT_PLACEMENTS.workspace]: ({ call, draft }) => workspaceOwner(call, draft.workspaceId),
-  [AGENT_PLACEMENTS.newWorkspace]: async ({ call, project, draft, onWorkspaceCreated }) => {
-    const created = await call("workspace.create", { project_id: project.projectId, name: draft.workspaceName.trim() });
-    const workspaceId = created?.workspace_id || created?.id;
-    if (!workspaceId) throw new Error("workspace.create did not return a workspace");
-    onWorkspaceCreated?.({ ...created, id: workspaceId });
-    return workspaceOwner(call, workspaceId);
+  [AGENT_PLACEMENTS.newWorkspace]: async ({ call, project, draft, workspaceRequest, onWorkspaceCreated }) => {
+    const { request, resumed } = workspaceRequest || { request: newWorkspaceRequest(project, draft) };
+    const workspace = await requestedWorkspace({ call, project, request, resumed });
+    await onWorkspaceCreated?.(workspace);
+    return workspaceOwner(call, workspace.id);
   },
 });
 
@@ -49,12 +50,14 @@ const OWNERS = Object.freeze({
  *
  * `onWorkspaceCreated` hears about a workspace the moment it exists, so a
  * caller whose agent is then refused can retry on that workspace instead of
- * cutting another. `creationId` makes a retried `agent.add` answer the agent
+ * cutting another. It is waited for, so the workspace can be saved before the
+ * agent is asked for. `workspaceRequest` is the saved request for a new
+ * workspace, `resumed` when an earlier press sent it. `creationId` makes a retried `agent.add` answer the agent
  * the first one made.
  */
-export async function createInboxAgent({ call, project, draft, capabilities, creationId, onWorkspaceCreated = null }) {
+export async function createInboxAgent({ call, project, draft, capabilities, creationId, workspaceRequest = null, onWorkspaceCreated = null }) {
   const findOwner = OWNERS[draft.placement] || OWNERS[AGENT_PLACEMENTS.project];
-  const owner = await findOwner({ call, project, draft, capabilities, onWorkspaceCreated });
+  const owner = await findOwner({ call, project, draft, capabilities, workspaceRequest, onWorkspaceCreated });
   const name = normalizedAgentName(draft.name);
   const added = await call("agent.add", {
     entity_id: owner.entityId,

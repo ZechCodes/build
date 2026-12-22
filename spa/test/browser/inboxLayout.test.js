@@ -75,7 +75,7 @@ const headingBounds = section => section.evaluate(node => {
   return {
     section: node.getBoundingClientRect().toJSON(),
     label: box(".conversation-heading b"),
-    chevron: box(".conversation-heading svg"),
+    chevron: box(".conversation-heading-label > svg"),
     count: box(".conversation-group-count"),
     action: box("[data-project-tools], [data-inbox-mark-read]"),
   };

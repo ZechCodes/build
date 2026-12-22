@@ -5,17 +5,35 @@ Scope: #205, wire 3.58.0 `compaction.harnessDefault`: the explicit
 scope, the fresh-install default, and its SPA editors. The wire, editors and
 session-policy checklists continue to govern everything else.
 
-Each control below is worth 10 points. **Score: 100/100 for this branch on
-`dev` at `41e088783`**, from focused gates rather than full suites:
+Each control below is worth 10 points. **Score: 100/100 at `62299c2f3`**, this
+branch merged with `dev` at `d130eec37`. It rests on focused gates; the full
+bridge and SPA suites were not run.
 
-- `3448f9ab9`: bridge, wire contract, Pi extension, Clippy and the SPA build
-  passed. The SPA run failed 8 tests in three chat-menu files that `dev` at
-  `41e088783` fails identically; the other 54 files passed.
-- `9ce66d567`: those three files pass with corrected expectations. Only tests
-  changed between the two commits.
+**Run on `62299c2f3`.** Rust tests used Cargo's debug `test` profile
+(unoptimized) and Clippy the debug `dev` profile. Every gate exited 0.
 
-The merge with `dev` at `d130eec37` is not covered by this score. It has its own
-run, reported on review #237.
+| Gate | Tests run | Filtered out |
+| --- | --- | --- |
+| Bridge lib, name filters | 590 passed, 3 ignored | 8,954 |
+| `api_contract` | 90 passed | 0 |
+| `compaction_fixtures` | 4 passed | 0 |
+| `complexity_ratchet` | 2 passed | 0 |
+| `http_resource_manifest` | 7 passed | 0 |
+| `pi_extension` | 27 passed | 0 |
+| `runtime_driver_span_guard` | 2 passed | 0 |
+| Clippy, all targets, warnings denied | n/a | n/a |
+| SPA production build | n/a | n/a |
+| SPA, 23 selected files | 961 passed | 0 |
+
+The lib filters cover compaction, settings, digests and conversation reset,
+including `dev`'s config-write serialization tests. Two ignored tests start a
+real Claude session; the third needs paths that only the pinned-Pi driver sets.
+
+**Reused from `3448f9ab9`**, the branch before that merge, where these passed:
+
+- Pi fixture install, 48 extension tests and typecheck: their inputs are
+  unchanged.
+- 34 SPA test files that do not load the Inbox modules `dev` changed.
 
 | # | Control | Evidence |
 | --- | --- | --- |

@@ -597,7 +597,7 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["c14c0567", "22d6baeb", "7a7f0ca0", "2ec727be", "71763186", "a292d593", "88f61904", "af4bbb98"],
+  "core/trackerTaskPage.js": ["5e35c94f", "a7527137", "39dfd433", "bfc28e73", "eeeac4fa", "35b11f90", "b89503a4", "8f800686"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

@@ -898,7 +898,11 @@ impl AppState {
             leaves,
         ) = {
             let mut app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
-            app.initialize_snapshot_projection();
+            if !app.snapshot_projection_initialized() {
+                drop(app);
+                Self::retry_snapshot_projection(&state);
+                app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
+            }
             app.initialize_read_context();
             (
                 Arc::clone(&app.frame_clock),

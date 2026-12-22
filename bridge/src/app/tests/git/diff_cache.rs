@@ -338,6 +338,40 @@ enum DiffProducer {
     BoardList,
 }
 
+#[test]
+fn handler_retries_failed_startup_diff_warmup_without_holding_state_or_device() {
+    let (dir, repo) = init_repo();
+    let mut app = qa_state_before_admission(&repo, dir.path());
+    let run = adopted_run(&mut app, &repo, dir.path(), "startup-retry");
+    let worktree = &app.runs[&run].worktree.path;
+    std::fs::write(worktree.join("retry.txt"), "count on retry\n").unwrap();
+    app.invalidate_run_stat(&run);
+    app.store.as_ref().unwrap().fail_next_write();
+
+    let state = app.shared();
+    assert!(
+        !state.lock().unwrap().snapshot_projection_initialized(),
+        "the first warm-up must fail before computing statistics"
+    );
+    let gate = gate_diff_computes(&state, |key| matches!(key, DiffCacheKey::RunStat(_)));
+    let retry_state = state.clone();
+    let retry = std::thread::spawn(move || AppState::handler(retry_state));
+    gate.wait_for_arrival();
+    let available = state.try_lock().is_ok();
+    drop(gate);
+    let handler = retry.join().unwrap();
+
+    assert!(available, "startup diff retry held the app mutex or Device");
+    assert!(state.lock().unwrap().snapshot_projection_initialized());
+    let stat = polled_run_stat(&handler, &run);
+    assert!(
+        stat["uncommitted"]["files_changed"]
+            .as_u64()
+            .is_some_and(|count| count > 0),
+        "the first board after retry contains the computed diff: {stat}"
+    );
+}
+
 type DiffObservation = (DiffCacheKey, DiffJobPhase, bool);
 
 fn observe_diff_guard() -> (

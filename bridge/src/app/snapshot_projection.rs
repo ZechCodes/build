@@ -4,6 +4,7 @@
 mod configuration;
 mod source_claims;
 mod source_publication;
+mod startup_retry;
 use source_publication::publish_source_observation;
 mod repository_refresh;
 use super::read_view::{ReadView, SnapshotDelta};
@@ -26,6 +27,7 @@ pub(in crate::app) struct SnapshotObservations {
     #[cfg(feature = "testing")]
     maintenance_interval: Option<std::time::Duration>,
     ready: bool,
+    startup_retry: Arc<Mutex<()>>,
     physical_versions: observations::PhysicalVersions,
     plan_docs: BTreeMap<String, plan_docs::PlanDocObservation>,
     pub(in crate::app) observation_owners: crate::observation_changes::ChangeKeys,
@@ -126,8 +128,8 @@ impl AppState {
 
     /// Warm before the shared app starts accepting clients. A first immutable
     /// board is built from the restored owners, never a placeholder empty board.
+    #[cfg(test)]
     pub(in crate::app) fn initialize_snapshot_projection(&mut self) {
-        // The handler can retry under the app lock using per-entry updates.
         self.initialize_snapshot_projection_with_phases(None);
     }
 
@@ -173,6 +175,13 @@ impl AppState {
         let reviews = self.refresh_snapshot_observations().load();
         self.install_workspace_review_refresh(reviews);
         record_phase("snapshot.review_observations", None);
+        self.finish_snapshot_startup(record_phase);
+    }
+
+    fn finish_snapshot_startup(
+        &mut self,
+        mut record_phase: impl FnMut(&str, Option<BoardWarmupTimings>),
+    ) {
         self.refresh_snapshot_task_observations().expect(
             "initial watched-task observations must be authoritative before snapshot admission",
         );

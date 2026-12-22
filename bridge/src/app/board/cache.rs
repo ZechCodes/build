@@ -754,7 +754,7 @@ impl AppState {
         }
     }
 
-    pub(super) fn claim_diff_refresh(
+    pub(in crate::app) fn claim_diff_refresh(
         &mut self,
         refresh: DiffCacheRefresh,
         reuse: Reuse,

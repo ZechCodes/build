@@ -120,4 +120,21 @@ describe("App settings with every device away", () => {
     await vi.waitFor(() => expect(find("[data-settings-close]")).toBeNull());
     expect(heading()).toBe("Diagnostics");
   });
+
+  it("returns from App settings to the device over the gate's own screen", async () => {
+    await writeDevices([studio]);
+    await boot();
+    const gateScreen = find("#root").textContent;
+    await go({ name: "device", id: "studio" });
+    await vi.waitFor(() => expect(find("[data-settings-app]")).toBeTruthy());
+    find("[data-settings-app]").click();
+    await vi.waitFor(() => expect(heading()).toBeTruthy());
+    find("[data-settings-return]").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(find(".settings-modal [data-settings-app]")));
+    expect(heading()).toBeUndefined();
+    expect(find("#root").textContent).toBe(gateScreen);
+    find("[data-settings-close]").click();
+    await vi.waitFor(() => expect(location.hash).toBe("#/inbox"));
+    expect(find("#root").textContent).toBe(gateScreen);
+  });
 });

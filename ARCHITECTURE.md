@@ -8674,7 +8674,8 @@ entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
 Opening App settings, a category from the index, or a device's settings adds one
 history entry. `settingsHistory.js` keeps on it how many steps back the page
 that was left is, so Back and the page's own Back link return there and restore
-focus.
+focus. App settings opened from a device's settings returns to that device, over
+the page it stood on. Moving between devices keeps the one entry.
 
 App settings needs no device. The onboarding, waiting and presence-unavailable
 screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets

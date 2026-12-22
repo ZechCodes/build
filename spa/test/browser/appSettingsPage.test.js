@@ -150,6 +150,73 @@ it.each([390, 1280])("opens with no devices, and over every device being offline
   }, { width, height: 800, hasTouch: width < 760 });
 }, 30_000);
 
+const deviceDialog = (page) => page.getByRole("dialog", { name: "Device settings" });
+const appSettingsFrame = (page) => page.locator("[data-settings-frame]");
+
+async function openDeviceFromMenu(page) {
+  await page.locator("#connection-status-button").click();
+  await page.locator('.connection-menu [data-device="workstation"]').getByRole("button").first().click();
+  await deviceDialog(page).waitFor();
+}
+
+async function followAppSettingsLink(page) {
+  await deviceDialog(page).getByRole("link", { name: "App settings" }).click();
+  await deviceDialog(page).waitFor({ state: "detached" });
+  await hashIs(page, "#/account/settings");
+  await appSettingsFrame(page).waitFor();
+}
+
+const DEVICE_RETURNS = {
+  "browser Back": (page) => page.goBack(),
+  "the page's Back": (page) => page.locator("[data-settings-return]").click(),
+  "the page's Back from a category": async (page) => {
+    await page.locator('[data-settings-section="downloads"]').click();
+    await heading(page, "Downloads").waitFor();
+    await page.locator("[data-settings-return]").click();
+  },
+};
+
+it.each([390, 1280].flatMap((width) => Object.keys(DEVICE_RETURNS).map((way) => ({ width, way }))))(
+  "returns from App settings to the device it was opened from by $way at $width px", async ({ width, way }) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await openApp(page, basePath);
+      await openDeviceFromMenu(page);
+      // One device's settings lead to another's on the same entry.
+      const entries = await page.evaluate(() => history.length);
+      await deviceDialog(page).locator('[data-settings-device="laptop"]').click();
+      await hashIs(page, "#/device/laptop");
+      expect(await page.evaluate(() => history.length)).toBe(entries);
+      await followAppSettingsLink(page);
+      await DEVICE_RETURNS[way](page);
+      await hashIs(page, "#/device/laptop");
+      await deviceDialog(page).waitFor();
+      await focused(page, "[data-settings-app]");
+      expect(await appSettingsFrame(page).count(), "Inbox stands under the device again").toBe(0);
+      await captureLayout(page, `device-settings-returned-${width}.png`);
+      await page.locator("[data-settings-close]").click();
+      await deviceDialog(page).waitFor({ state: "detached" });
+      await hashIs(page, "#/inbox");
+      await focused(page, "#connection-status-button");
+    }, { width, height: 800, hasTouch: width < 760 });
+  }, 30_000);
+
+it.each([390, 1280])("returns through a device opened from an App settings category at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/devices" });
+    const row = page.getByRole("link", { name: "Settings for Workstation" });
+    await row.click();
+    await deviceDialog(page).waitFor();
+    await followAppSettingsLink(page);
+    await page.goBack();
+    await deviceDialog(page).waitFor();
+    await focused(page, "[data-settings-app]");
+    await page.keyboard.press("Escape");
+    await deviceDialog(page).waitFor({ state: "detached" });
+    await heading(page, "Devices & keys").waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Settings for Workstation");
+  }, { width, height: 800, hasTouch: width < 760 });
+}, 30_000);
+
 it("opens an offline device's settings from the menu", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath);

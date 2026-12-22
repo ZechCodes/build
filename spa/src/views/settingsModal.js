@@ -20,7 +20,7 @@ function deviceEntryHtml(device, selected) {
 
 const sidebarEntriesHtml = (selected) => `<h3>Devices</h3>${App.devices.map((device) => deviceEntryHtml(device, selected)).join("")}
       ${App.devices.length ? "" : '<p class="dim">No paired devices</p>'}
-      <a class="btn settings-app" data-settings-app href="${esc(hashFromRoute(appSettingsRoute()))}">App settings</a>`;
+      <a class="btn settings-app" id="device-settings-app-link" data-settings-app href="${esc(hashFromRoute(appSettingsRoute()))}">App settings</a>`;
 
 /**
  * Settings owns an overlay; the page behind it stays mounted and running.
@@ -87,7 +87,7 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
       embedded: true,
       registerDispose: (dispose) => { if (generation === current) disposePanel = dispose; else dispose(); },
       isCurrent: () => generation === current,
-      onDeviceDeactivated: () => void go(appSettingsRoute("devices")),
+      onDeviceDeactivated: () => void go(appSettingsRoute("devices"), { replaceEntry: true }),
     };
     try {
       await readCachedDevices();
@@ -113,7 +113,7 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
   const unsubscribeState = onDeviceStateChanged(paintSidebar);
   const unsubscribeDevices = onDevicesChanged(paintSidebar);
   const unsubscribeUpdates = onBridgeUpdatesChanged(paintSidebar);
-  const stopReturningFocus = restoreProjectRowFocus(scrim, returnTriggerId);
+  const stopReturningFocus = restoreTriggerFocus(scrim, returnTriggerId);
   void readCachedDevices();
   const dispose = () => {
     generation += 1;
@@ -133,9 +133,9 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
   return dispose;
 }
 
-// The returned panel reads its rows asynchronously. Restore the row once it
+// The returned panel reads its rows asynchronously. Restore the control once it
 // exists, provided focus is still on the modal's initial close control.
-function restoreProjectRowFocus(scrim, id) {
+function restoreTriggerFocus(scrim, id) {
   if (!id) return;
   const close = scrim.querySelector("[data-settings-close]");
   const observer = new MutationObserver(() => {

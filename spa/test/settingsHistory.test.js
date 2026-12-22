@@ -8,6 +8,7 @@ import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
 
 const INBOX = { name: "inbox" };
 const DEVICE = { name: "device", id: "d1" };
+const OTHER_DEVICE = { name: "device", id: "d2" };
 const index = appSettingsRoute();
 const move = (from, to, options) => writeSettingsHistory(from, to, hashFromRoute(to), options);
 const visitOpening = () => history.state?.settings;
@@ -53,15 +54,53 @@ describe("the history a settings visit writes", () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
-  it("replaces the entry when one device's settings lead to another's, or to App settings", () => {
+  it("replaces the entry when one device's settings lead to another's", () => {
     move(INBOX, DEVICE);
     const entries = history.length;
-    move(DEVICE, { name: "device", id: "d2" });
-    expect(visitOpening()).toMatchObject({ steps: 1, over: true });
-    move({ name: "device", id: "d2" }, index);
+    move(DEVICE, OTHER_DEVICE);
     expect(history.length).toBe(entries);
+    expect(visitOpening()).toMatchObject({ steps: 1, over: true });
+  });
+
+  it("keeps a device's entry under the App settings opened from it", () => {
+    move(INBOX, DEVICE);
+    const entries = history.length;
+    const replace = vi.spyOn(history, "replaceState");
+    move(DEVICE, index, { trigger: document.querySelector("#cog"), backgroundHash: "#/inbox" });
+    const [device] = replace.mock.calls[0];
+    expect(device.settings).toMatchObject({ steps: 1, over: true });
+    expect(device.settingsReturn).toEqual({ id: "cog", backgroundHash: "#/inbox" });
+    expect(history.length).toBe(entries + 1);
     expect(visitOpening()).toMatchObject({ steps: 1, over: false });
     expect(leaveDeviceSettings()).toBe(false);
+    move(index, appSettingsRoute("archive"));
+    const go = vi.spyOn(history, "go").mockReturnValue();
+    leaveAppSettings();
+    expect(go).toHaveBeenCalledWith(-2);
+  });
+
+  it("goes back one step to a device a cold link opened", () => {
+    history.replaceState(null, "", hashFromRoute(DEVICE));
+    move(DEVICE, index);
+    const go = vi.spyOn(history, "go").mockReturnValue();
+    expect(leaveAppSettings()).toBe(true);
+    expect(go).toHaveBeenCalledWith(-1);
+  });
+
+  it("leaves no entry for a device that is gone", () => {
+    move(INBOX, DEVICE);
+    const entries = history.length;
+    move(DEVICE, appSettingsRoute("devices"), { replaceEntry: true });
+    expect(history.length).toBe(entries);
+    expect(visitOpening()).toMatchObject({ steps: 1, over: false });
+  });
+
+  it("remembers only the latest way out of an entry", () => {
+    move(INBOX, DEVICE);
+    history.replaceState({ ...history.state, projectSettingsReturn: { id: "row" } }, "");
+    const replace = vi.spyOn(history, "replaceState");
+    move(DEVICE, index);
+    expect(replace.mock.calls[0][0]).not.toHaveProperty("projectSettingsReturn");
   });
 
   it("has no entry to go back to on a cold link, so the caller names a page", () => {

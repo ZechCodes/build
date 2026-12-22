@@ -30,7 +30,7 @@ import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, res
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
 import { appSettingsCategory, isAppSettings, isAppSettingsIndex } from "./core/appSettingsRoute.js";
 import { isProjectSettings } from "./core/projectSettingsRoute.js";
-import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, writeSettingsHistory } from "./core/settingsHistory.js";
+import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
@@ -166,7 +166,7 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { trigger, ...entry } = {}) {
+function applyRoute(route, { trigger, replaceEntry, ...entry } = {}) {
   route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
@@ -179,7 +179,7 @@ function applyRoute(route, { trigger, ...entry } = {}) {
   }
   rememberProjectSettingsRail(route);
   if (isSettingsEntry(route)) {
-    writeSettingsHistory(previous, route, hash, { trigger });
+    writeSettingsHistory(previous, route, hash, { trigger, replaceEntry, backgroundHash: backgroundHashOf(previous) });
     renderSettingsEntry();
     return;
   }
@@ -214,9 +214,11 @@ function rememberSettingsBackground(previous, next) {
   if (mountedRoute && isSettingsRoute(next) && !isSettingsRoute(previous)) settingsReturnRoute = previous;
 }
 
+/** The page a device's settings stand over, which coming back to them stands up again. */
+const backgroundHashOf = (route) => isSettingsRoute(route) ? hashFromRoute(settingsReturnRoute) : undefined;
+
 function acceptProjectSettings(previous, route, hash, trigger) {
-  const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
-  writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash: backgroundHashOf(previous) });
   if (sameProjectSettings(previous, route)) rememberProjectSettingsRail(route, { fromHistory: true });
   rememberChatHistory(route);
   renderSettingsEntry();
@@ -448,8 +450,7 @@ async function acceptHashChange() {
 
 async function renderHashChange(previous) {
   const route = App.route;
-  const returnTheFocus = isProjectSettings(previous) ? returnFromProjectSettings
-    : isAppSettings(previous) ? returnFromAppSettings : null;
+  const [, returnTheFocus] = FOCUS_RETURNS.find(([left]) => left(previous)) || [];
   if (!returnTheFocus) return render();
   const hash = location.hash;
   await render();
@@ -469,6 +470,18 @@ function returnFromAppSettings(previous, route) {
   else if (isAppSettings(route)) focusSettingsHeading();
   else if (!isSettingsRoute(route)) restoreSettingsTrigger();
 }
+
+/** The modal gives focus back itself, unless the page it opened from was built
+ *  again under it. */
+function returnFromDeviceSettings(_previous, route) {
+  if (!isSettingsRoute(route) && document.activeElement === document.body) restoreSettingsTrigger();
+}
+
+const FOCUS_RETURNS = [
+  [isProjectSettings, returnFromProjectSettings],
+  [isAppSettings, returnFromAppSettings],
+  [isSettingsRoute, returnFromDeviceSettings],
+];
 
 function followRouteLink(event) {
   if (event.defaultPrevented || event.button !== 0) return;
@@ -607,7 +620,7 @@ function sameRoute(a, b) {
  */
 function openSettingsOver() {
   if (modalDispose && mountedRoute) return; // already open — the modal owns which section shows
-  const returned = projectSettingsReturn();
+  const returned = settingsReturn() ?? projectSettingsReturn();
   standPageUnderSettings(returned?.backgroundHash);
   modalDispose ??= renderSettingsModal(settingsReturnRoute, { returnTriggerId: returned?.id });
 }
@@ -616,10 +629,14 @@ function standPageUnderSettings(returnedHash) {
   const background = returnedHash ? routeFromHash(returnedHash) : settingsReturnRoute;
   const surviving = survivingRoute(background);
   const isStanding = mountedRoute && surviving === background && (!returnedHash || sameRoute(mountedRoute, surviving));
-  if (isStanding) return;
+  if (!isStanding) drawnAs(surviving, renderPage);
+}
+
+/** Draw a page under a modal, or its shell, while the app stands on another route. */
+function drawnAs(route, draw) {
   const opened = App.route;
-  App.route = surviving;
-  renderPage();
+  App.route = route;
+  draw();
   App.route = opened;
 }
 
@@ -658,10 +675,7 @@ export function renderUnlessStanding() {
  *  in it, when the gate hands the app back. */
 function standShellAroundStandingPage() {
   mountedOverGate = false;
-  const opened = App.route;
-  App.route = mountedRoute;
-  standAroundPage();
-  App.route = opened;
+  drawnAs(mountedRoute, standAroundPage);
 }
 
 /**
@@ -693,12 +707,22 @@ const mayRender = () => !App.gated || Boolean(App.gateScreen);
  *  shell around it, and a device's settings open over either screen. Every
  *  other route waits behind the gate's own screen. */
 function renderOverGate() {
-  if (isSettingsRoute(App.route)) {
-    modalDispose ??= renderSettingsModal(mountedRoute || { name: "inbox" });
-    return;
-  }
+  if (isSettingsRoute(App.route)) return openSettingsOverGate();
   if (closeSettings() && routeIsStanding()) return;
-  if (isAppSettings(App.route)) return mountOverGate();
+  return standOverGate(App.route);
+}
+
+function openSettingsOverGate() {
+  if (modalDispose) return;
+  const returned = settingsReturn();
+  const background = returned?.backgroundHash && survivingRoute(routeFromHash(returned.backgroundHash));
+  if (background && !sameRoute(mountedRoute, background)) drawnAs(background, () => standOverGate(background));
+  modalDispose = renderSettingsModal(mountedRoute || { name: "inbox" }, { returnTriggerId: returned?.id });
+}
+
+function standOverGate(route) {
+  settingsReturnRoute = { ...route };
+  if (isAppSettings(route)) return mountOverGate();
   if (!mountedRoute) return; // the gate's screen is up already
   unmountView();
   return App.gateScreen();
@@ -706,7 +730,6 @@ function renderOverGate() {
 
 function mountOverGate() {
   unmountView();
-  settingsReturnRoute = { ...App.route };
   const mounted = mountPage();
   mountedOverGate = true;
   return mounted;

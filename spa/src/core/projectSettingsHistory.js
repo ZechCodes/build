@@ -54,7 +54,8 @@ function pushOpening(hash, trigger, backgroundHash) {
   const entryId = randomToken();
   const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), backgroundHash, entryId };
   returnRailChoice = null;
-  history.replaceState({ ...history.state, projectSettingsReturn }, "");
+  const { settingsReturn: _earlier, ...state } = history.state || {};
+  history.replaceState({ ...state, projectSettingsReturn }, "");
   history.pushState({ projectSettings: { origin, entryId } }, "", hash);
 }
 

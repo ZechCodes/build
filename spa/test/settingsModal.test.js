@@ -115,7 +115,7 @@ describe("settings modal", () => {
     openModal();
     await flush();
     device.mock.calls[0][0].onDeviceDeactivated();
-    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings", section: "devices" });
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings", section: "devices" }, { replaceEntry: true });
   });
   it("opens device deep links and lets nested sheets own Escape", async () => {
     App.route = { name: "device", id: "b" };

@@ -47,6 +47,7 @@ for (const { preferred, width, railWidth } of [
   });
 }
 
+// Above phone width: a phone's Inbox fills the screen (phoneInboxPanelLayout.test.js).
 it("makes the narrow Inbox flush while keeping controls clear of the safe area and the workspace fixed", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const cdp = await page.context().newCDPSession(page);
@@ -60,12 +61,12 @@ it("makes the narrow Inbox flush while keeping controls clear of the safe area a
     await opener.click();
     await page.locator("#inbox-rail").waitFor({ state: "visible" });
     await captureLayout(page, "inbox-edge-narrow.png");
-    expect.soft(await geometry(page)).toMatchObject({ panelLeft: 0, left: 1, width: 344, top: 59, bottom: 3,
+    expect.soft(await geometry(page)).toMatchObject({ panelLeft: 0, left: 1, width: 470, top: 59, bottom: 3,
       controlInset: 30, right: 10, leftCorners: ["0px", "0px", "0px", "0px"] });
     expect(await view.boundingBox()).toEqual(closed);
 
     await opener.click();
     await page.locator("#inbox-rail").waitFor({ state: "hidden" });
     expect(await view.boundingBox()).toEqual(closed);
-  }, { width: 390, height: 820 });
+  }, { width: 600, height: 820 });
 });

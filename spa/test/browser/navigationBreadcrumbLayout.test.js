@@ -39,7 +39,8 @@ it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_
       await page.waitForSelector(".tbmenu", { state: "detached" });
       expect(await page.locator(selector).evaluate((button) => document.activeElement === button)).toBe(true);
       if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
-        await page.locator("#inbox-open").click();
+        // A phone's open Inbox covers its opener, so its own X closes it (#236).
+        await page.locator(method === "touch" ? "#inbox-header [data-panel-close]" : "#inbox-open").click();
       }
     }
     await activate(page, '[data-select="workspace"]', method);
@@ -111,10 +112,11 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
     await mountNavigationBreadcrumbs(page, basePath, { kind });
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect((await page.locator("#toolbar").boundingBox()).height).toBe(44);
-    // The conversation no longer overlays the page on a phone: it stands in the
-    // floating panel, which hangs under the toolbar once it has opened. This
+    // Above phone width the floating panel hangs under the toolbar once it has
+    // opened; a phone's covers it (phoneInboxPanelLayout.test.js). This
     // fixture mounts no inbox shell, so nothing is wired to the opener and the
     // layout controller opens the panel itself.
+    await page.setViewportSize({ width: 560, height: 740 });
     await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(true));
     await page.waitForFunction(() => document.body.classList.contains("panel-open") && !document.querySelector("#side-panel").getAnimations().length);
     const panel = await page.evaluate(() => ({ toolbarBottom: document.querySelector("#toolbar").getBoundingClientRect().bottom, overlayTop: document.querySelector("#side-panel").getBoundingClientRect().top, shown: getComputedStyle(document.querySelector("#side-panel")).visibility }));
@@ -123,6 +125,7 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
     expect(panel.overlayTop - panel.toolbarBottom, JSON.stringify(panel)).toBeLessThanOrEqual(8);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.body.classList.contains("panel-open"));
+    await page.setViewportSize({ width: 320, height: 740 });
     await page.evaluate(() => {
       const consoleRegion = document.querySelector("#console-region");
       consoleRegion.innerHTML = '<div class="console">Offline console geometry probe</div>';

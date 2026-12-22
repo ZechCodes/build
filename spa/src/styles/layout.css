@@ -90,17 +90,22 @@ body[data-layout="workspace"] #side-panel { position:absolute; z-index:46;
 body[data-layout="workspace"].panel-open #side-panel { opacity:1; visibility:visible;
   transform:none; pointer-events:auto; transition-delay:0s; }
 
-/* A phone (core/layoutModel.js `panelFillsScreen`): a chat takes the whole
-   screen from the top of the app, over the toolbar and its opener, so the
-   chat's head is the only one in view. The page under it is inert. The chat
-   keeps clear of the device's safe area while its background reaches the
-   edges. The list keeps the card above. Out of the grid's row, so the box it
-   is placed in is the shell's whole padding box, not the row inside its gap. */
+/* A phone (core/layoutModel.js `panelFillsScreen`): the inbox and an open chat
+   each take the whole screen from the top of the app, over the toolbar and its
+   opener, so their own head is the only one in view. The page under it is
+   inert. Each keeps clear of the device's safe area while its background
+   reaches the edges. Out of the grid's row, so the box it is placed in is the
+   shell's whole padding box, not the row inside its gap. */
 body[data-layout="workspace"][data-panel-fills] #side-panel { grid-row:auto; z-index:49; top:0; left:0;
   width:100%; height:100%; border:0; border-radius:0; box-shadow:none; }
 body[data-layout="workspace"][data-panel-fills] #conversation-host { --chat-top-right-radius:0px; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+/* The list's parts pad the left inset themselves, and its foot stands below the
+   resting groups, so the bottom inset is the rail's alone. */
+body[data-layout="workspace"][data-panel-fills] #inbox-rail { box-sizing:border-box; border-radius:0;
+  padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0; }
+body[data-panel-fills] #inbox-list .inbox-anchored { padding-bottom:0; }
 
 /* ---- the conversation ----
    One of three things stands here: an agent's chat, a task's discussion, or
@@ -161,12 +166,21 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 .iconbtn.layout-menu-button { flex:none; display:grid; place-items:center; width:28px; height:28px; padding:0; }
 .layout-menu-button svg { display:block; width:17px; height:17px; }
 .layout-menu-button[aria-expanded="true"] { color:var(--accent); }
-/* A hosted head carries both the layout menu and the X (core/hostedChatHead.js
-   `panelEndHtml`); a phone's panel has no layouts to offer, so it shows the X. */
-#conversation-host .panel-close { flex:none; display:none; place-items:center; width:28px; height:28px; padding:0; }
-#conversation-host .panel-close svg { display:block; width:17px; height:17px; }
-body[data-phone-panel] #conversation-host .panel-close { display:grid; }
-body[data-phone-panel] #conversation-host .layout-menu-button { display:none; }
+/* The Inbox's head and a hosted one carry both the layout menu and the X
+   (core/hostedChatHead.js `panelEndHtml`); a phone's panel has no layouts to
+   offer, so it shows the X. */
+:is(#inbox-header, #conversation-host) .panel-close { flex:none; display:none; place-items:center;
+  width:28px; height:28px; padding:0; }
+:is(#inbox-header, #conversation-host) .panel-close svg { display:block; width:17px; height:17px; }
+body[data-phone-panel] :is(#inbox-header, #conversation-host) .panel-close { display:grid; }
+body[data-phone-panel] :is(#inbox-header, #conversation-host) .layout-menu-button { display:none; }
+/* Under a finger the Inbox's X is as large as the tools beside it (inboxGroups.css). */
+@media (pointer:coarse) {
+  #inbox-header .panel-close { width:40px; height:40px; }
+}
+@media (pointer:coarse) and (max-width:350px) {
+  #inbox-header .panel-close { width:34px; }
+}
 .splitmenu.layout-menu { position:fixed; z-index:60; right:auto; bottom:auto;
   width:264px; max-width:calc(100vw - 16px); box-sizing:border-box; padding:4px; background:var(--raised, var(--panel)); }
 .splitmenu.layout-menu .layout-option { flex-direction:row; align-items:center; gap:10px;

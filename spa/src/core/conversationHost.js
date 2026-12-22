@@ -40,8 +40,8 @@ let focusIntent = 0;
 // put it: a project's rail stands up only once its owner is read from the
 // cache, and a rail paints its composer after its head. Watched while it lasts.
 let parked = null;
-/** Whether the conversation filled a phone at the last sync (followCover). */
-let covering = false;
+/** The face that filled a phone at the last sync, or null (followCover). */
+let covering = null;
 const listeners = new Set();
 
 const headerFor = () => (layoutState().effective === "two" ? "compact" : "single");
@@ -93,11 +93,14 @@ function followTaskHeader() {
   task.chat.setHeader(header);
 }
 
-/** A conversation that comes to fill a phone takes focus from the page it
- *  covers: whatever focus was on there, or was about to return to, is inert. */
+const COVER_FOCUS = { list: () => focusList(null), detail: focusDetail };
+
+/** A face that comes to fill a phone takes focus from what it covers, the page
+ *  or the other face: whatever focus was on there, or was about to return to,
+ *  is inert. */
 function followCover() {
-  const covers = panelCoversPage();
-  if (covers && !covering && !$("#side-panel")?.contains(document.activeElement)) focusDetail();
+  const covers = panelCoversPage() ? layoutState().face : null;
+  if (covers && covers !== covering && !$("#side-panel")?.contains(document.activeElement)) COVER_FOCUS[covers]();
   covering = covers;
 }
 
@@ -392,7 +395,7 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
     element.removeEventListener("click", onHeaderPress);
     host = null;
     listReturn = null;
-    covering = false;
+    covering = null;
     setConversationShown(false);
     toldKey = null;
     toldOrigin = null;

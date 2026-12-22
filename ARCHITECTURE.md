@@ -1823,14 +1823,19 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
+  `project.activity_commits`, `project.disk` and `project.measure_disk`
+  (#277). Each method name is its capability and each operation is optional,
+  because older bridges have none. The opening lists all 190 operations. See
+  [Machine history](#machine-history) and
+  [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
   the answer delivery itself uses, and is absent on every other model.
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
-  operation optional, because older bridges have none. The opening lists all
-  185 operations. See [Machine readings](#machine-readings).
+  operation optional, because older bridges have none. See [Machine readings](#machine-readings).
   3.58.0 adds the `compaction.harnessDefault` capability: device, project and
   workspace compaction maps and `conversation.settings` /
   `conversation.reset` `max_context_tokens` accept `"harness_default"`

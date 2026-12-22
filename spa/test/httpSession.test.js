@@ -12,6 +12,8 @@ const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
 const failedMessageDismissal = "thread_dismiss_failed";
 const riftInstallOperations = ["bridge_install_rift", "bridge_rift_install_status"];
+// Since 3.61.0: metric history, project activity and disk use.
+const detailOperations = ["device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk"];
 const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
@@ -108,19 +110,22 @@ describe("HTTP session adapter and fences", () => {
     session.close();
   });
 
-  it("accepts the 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings, not one missing a required operation", () => {
+  it("accepts the 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings, not one missing a required operation", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(185);
+    expect(all).toHaveLength(190);
     expect(all).toEqual(expect.arrayContaining(webhookOperations));
-    const withoutMetrics = all.filter((id) => id !== "device_metrics");
+    const withoutDetails = all.filter((id) => !detailOperations.includes(id));
+    expect(withoutDetails).toHaveLength(185);
+    const withoutMetrics = withoutDetails.filter((id) => id !== "device_metrics");
     expect(withoutMetrics).toHaveLength(184);
     const before = withoutMetrics.filter((id) => !riftInstallOperations.includes(id));
     expect(before).toHaveLength(182);
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.59.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.61.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.60.0", withoutDetails), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.58.0", withoutMetrics), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.56.0", before), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.54.0", withheld), routes)).not.toThrow();
@@ -129,7 +134,7 @@ describe("HTTP session adapter and fences", () => {
 
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
-      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...riftInstallOperations, "device_metrics",
+      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...riftInstallOperations, "device_metrics", ...detailOperations,
     ]);
     expect(optional.bridge_withheld).toEqual(webhookOperations);
     const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
@@ -140,13 +145,13 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(13);
+    expect(accepted).toHaveLength(18);
   });
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations, ...riftInstallOperations, "device_metrics"].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations, ...riftInstallOperations, "device_metrics", ...detailOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

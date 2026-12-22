@@ -5,6 +5,8 @@ export { MOTION_DURATION_MS, MOTION_BEAT_MS, MOTION_EASING, prefersReducedMotion
 const REVEAL = "reveal";
 const HIDE = "hide";
 const OPACITY = "opacity";
+const CLIP_FROM_TOP = "clip-from-top";
+const CLIP_FROM_BOTTOM = "clip-from-bottom";
 
 const BORROWED_PROPERTIES = ["width", "height", "opacity", "overflow"];
 
@@ -163,8 +165,16 @@ function naturalSize(element, axis) {
   return axis === "height" ? element.scrollHeight : element.scrollWidth;
 }
 
+const clips = axis => axis === CLIP_FROM_TOP || axis === CLIP_FROM_BOTTOM;
+
 function endsOfMove(element, axis) {
   if (axis === OPACITY) return { grown: { opacity: 1 }, gone: { opacity: 0 } };
+  if (clips(axis)) {
+    return {
+      grown: { clipPath: "inset(0)", opacity: 1 },
+      gone: { clipPath: axis === CLIP_FROM_TOP ? "inset(0 0 100% 0)" : "inset(100% 0 0 0)", opacity: 0 },
+    };
+  }
   return {
     grown: { [axis]: `${naturalSize(element, axis)}px`, opacity: 1 },
     gone: { [axis]: "0px", opacity: 0 },
@@ -181,8 +191,12 @@ async function play(element, run) {
   const from = direction === REVEAL ? gone : grown;
   const to = direction === REVEAL ? grown : gone;
 
-  if (axis !== OPACITY) element.style.setProperty("overflow", "hidden");
-  for (const [property, value] of Object.entries(from)) element.style.setProperty(property, String(value));
+  // A clipped move changes only what is painted and hit-tested. Its box and
+  // scroll range are already at their final size, so don't borrow overflow.
+  if (!clips(axis)) {
+    if (axis !== OPACITY) element.style.setProperty("overflow", "hidden");
+    for (const [property, value] of Object.entries(from)) element.style.setProperty(property, String(value));
+  }
   run.animation = element.animate([from, to], {
     duration: MOTION_DURATION_MS,
     easing: MOTION_EASING,

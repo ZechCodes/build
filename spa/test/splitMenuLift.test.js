@@ -124,6 +124,21 @@ describe("a split menu that opens inside a scrolling container", () => {
     expect(menu.style.right).toBe("auto");
   });
 
+  it("accounts for a lifted menu's fixed-position width before revealing it", () => {
+    const { container, caret, menu } = mountMenuInside(scrollingHost());
+    container.querySelector(".splitbtn").getBoundingClientRect = () => box({ top: 40, bottom: 70, left: 900, right: 980 });
+    menu.getBoundingClientRect = () => {
+      const fixed = menu.style.position === "fixed";
+      const left = fixed ? Number.parseFloat(menu.style.left) : 0;
+      const top = fixed ? Number.parseFloat(menu.style.top) : 0;
+      return box({ top, bottom: top + 90, left, right: left + (fixed ? 220 : 180) });
+    };
+
+    caret.click();
+
+    expect(menu.style.left).toBe("760px");
+  });
+
   it("closes when the container scrolls, and takes its inline placement with it", async () => {
     const host = scrollingHost();
     const { container, caret, menu } = mountMenuInside(host);
@@ -204,17 +219,20 @@ describe("a split menu's motion", () => {
     document.body.appendChild(host);
     return host;
   };
-  const keyframedProperties = (run) => Object.keys(run.keyframes[0]);
-
-  it("grows the menu open on the caret, and shrinks it shut on the next press", async () => {
+  it("reveals and hides a menu from its top edge without resizing the box", async () => {
     const { caret, menu } = mountMenuInside(plainHost());
+    menu.style.top = "36px";
 
     caret.click();
     await motionBeat();
 
     expect(started).toHaveLength(1);
     expect(started[0].element).toBe(menu);
-    expect(keyframedProperties(started[0])).toContain("height");
+    expect(started[0].keyframes).toEqual([
+      { clipPath: "inset(0 0 100% 0)", opacity: 0 },
+      { clipPath: "inset(0)", opacity: 1 },
+    ]);
+    expect(menu.style.overflow).toBe("");
     expect(menu.hidden).toBe(false);
 
     await settleMotion();
@@ -223,7 +241,10 @@ describe("a split menu's motion", () => {
     await motionBeat();
 
     expect(started).toHaveLength(1);
-    expect(keyframedProperties(started[0])).toContain("height");
+    expect(started[0].keyframes).toEqual([
+      { clipPath: "inset(0)", opacity: 1 },
+      { clipPath: "inset(0 0 100% 0)", opacity: 0 },
+    ]);
     expect(menu.hidden).toBe(false);
 
     await settleMotion();
@@ -261,6 +282,7 @@ describe("a split menu's motion", () => {
 
     expect(menu.style.position).toBe("fixed");
     expect(menu.style.bottom).toBe("106px");
+    expect(started[0].keyframes[1]).toEqual({ clipPath: "inset(100% 0 0 0)", opacity: 0 });
 
     await settleMotion();
 

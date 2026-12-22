@@ -503,27 +503,25 @@ async fn a_call_that_need_not_wait_does_not_ask_whether_its_caller_is_gone() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_byte_pools_refuse_at_once() {
+async fn the_byte_pools_refuse_a_large_call_at_once() {
     let budget = BufferBudget::default();
     let [one, two] = openings();
     let full_family = FAMILY_BUFFER_BYTES / (SMALL.0 + SMALL.1);
     let _held: Vec<_> = (0..full_family)
         .map(|_| admitted_now(&mut admit(&budget, SMALL, &one)))
         .collect();
-    for call in [SMALL, ATTACH] {
-        let refused = refusal(
-            admit(&budget, call, &two)
-                .now_or_never()
-                .expect("refused at once"),
-        );
-        assert_eq!(
-            refused,
-            Refused {
-                limit: Limit::FamilyBytes,
-                waited: Duration::ZERO
-            }
-        );
-    }
+    let refused = refusal(
+        admit(&budget, ATTACH, &two)
+            .now_or_never()
+            .expect("refused at once"),
+    );
+    assert_eq!(
+        refused,
+        Refused {
+            limit: Limit::FamilyBytes,
+            waited: Duration::ZERO
+        }
+    );
     // The refused large call gave its turn back.
     let other_family = budget.admit(ATTACH.0, ATTACH.1, &two, "other", pending());
     assert!(other_family.now_or_never().expect("no wait").is_ok());

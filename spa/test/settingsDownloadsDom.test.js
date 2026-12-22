@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Settings → Downloads: the same block the first-run screen shows, for the
-// second machine and for updating this one. It sits above Devices & keys,
-// which is where the empty-device sentence now sends people.
+// second machine and for updating this one. Devices & keys links here from its
+// empty-device sentence.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { asset, downloadsPayload, mintedCommand } from "./downloadsFixture.js";
+import { mountAppSettingsCategory } from "./appSettingsMount.js";
 import { wipeCache } from "../src/core/localCache.js";
 
 const { channel } = vi.hoisted(() => ({ channel: { value: "prod" } }));
@@ -66,7 +67,7 @@ vi.mock("../src/push.js", () => ({
 vi.mock("../src/core/platform.js", () => ({ currentPlatformKey: () => "linux-x86_64" }));
 vi.mock("../src/sheets/addDevice.js", () => ({ openAddDevice: () => {} }));
 
-let renderSettings;
+const openCategory = (category) => mountAppSettingsCategory(App, category);
 
 beforeEach(async () => {
   channel.value = "prod";
@@ -77,11 +78,10 @@ beforeEach(async () => {
   downloads = async () => DOWNLOADS;
   App.devices = [];
   document.body.innerHTML = bodyHtml;
-  ({ renderSettings } = await import("../src/views/settings.js"));
 });
 
 it("explains who can read each connection path even before a device is paired", async () => {
-  await renderSettings();
+  await openCategory("account");
   const text = document.getElementById("root").textContent;
   expect(text).toContain("Who can read this connection?");
   expect(text).toContain("WebRTC encrypts traffic end to end between your app and bridge, including through TURN");
@@ -89,56 +89,49 @@ it("explains who can read each connection path even before a device is paired", 
     "Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection.",
   );
   expect(text).toContain("For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.");
-  expect(text).toContain("Compare the fingerprint with the one your bridge printed.");
   expect(text).not.toMatch(/only paired devices|nothing else|servers move ciphertext/i);
+  await openCategory("devices");
+  expect(document.getElementById("root").textContent).toContain("Compare the fingerprint with the one your bridge printed.");
 });
 
 describe("Settings → Downloads", () => {
   it("mounts the same downloads block the gate shows, for this browser's platform", async () => {
-    await renderSettings();
+    await openCategory("downloads");
     await vi.waitFor(() => expect(document.querySelector("#downloads a.btn.primary")?.getAttribute("href")).toBe(DOWNLOADS.platforms[0].url));
     expect(document.querySelector("#downloads a.btn.primary").getAttribute("href")).toBe(DOWNLOADS.platforms[0].url);
     expect(document.getElementById("installcmd").textContent).toBe(DOWNLOADS.install_command);
   });
 
-  it("sends an account with no devices to that panel rather than to a command", async () => {
-    await renderSettings();
-    await vi.waitFor(() => expect(document.getElementById("devlist").textContent).toContain("Install the bridge above"));
-    expect(document.getElementById("devlist").textContent).toContain(
-      "Install the bridge above, then add it with its pairing code",
-    );
+  it("sends an account with no devices to that category rather than to a command", async () => {
+    await openCategory("devices");
+    await vi.waitFor(() => expect(document.getElementById("devlist").textContent).toContain(
+      "Install the bridge from Downloads, then add it with its pairing code",
+    ));
+    expect(document.querySelector("#devlist a").getAttribute("href")).toBe("#/account/settings/downloads");
     expect(document.getElementById("adddev")).toBeTruthy();
   });
 
   it("finishes without waiting on the downloads round trip", async () => {
-    // The rule at the boundary the caller sees: renderAccount does work after
-    // `await renderSettings()`, so the promise itself must not carry the api's
-    // clock. Race it against a never-settling /app/downloads.
     downloads = () => new Promise(() => {});
-    await renderSettings();
-    expect(typeof document.getElementById("adddev").onclick).toBe("function");
-    expect(typeof document.getElementById("creationdev").onchange).toBe("function");
+    await openCategory("downloads");
     expect(document.getElementById("downloads").textContent).toContain("loading…");
   });
 
-  it("keeps the devices panel intact when the downloads route refuses", async () => {
+  it("says why when the downloads route refuses", async () => {
     downloads = async () => {
       throw new Error("invite only");
     };
-    devices = [{ id: "d1", name: "studio", fingerprint: "AAAABBBBCCCCDDDDEEEE", status: "online" }];
-    await renderSettings();
-    await vi.waitFor(() => {
-      expect(document.getElementById("downloadserr").textContent).toBe("invite only");
-      expect(document.getElementById("devlist").textContent).toContain("studio");
-    });
-    expect(document.querySelector("#devlist .revoke")).toBeTruthy();
+    await openCategory("downloads");
+    await vi.waitFor(() => expect(document.getElementById("downloadserr").textContent).toBe("invite only"));
   });
 });
 
 it("dev settings withholds release installation and does not ask users to install above", async () => {
   channel.value = "dev";
-  await renderSettings();
-  await vi.waitFor(() => expect(document.getElementById("devlist").textContent).not.toContain("loading"));
+  await openCategory("devices");
+  await vi.waitFor(() => expect(document.getElementById("devlist").textContent).toContain("Add a source-built dev bridge"));
+  expect(document.getElementById("root").textContent).not.toContain("Install the bridge");
+  await openCategory("downloads");
   expect(document.getElementById("root").textContent).toContain("Build the dev bridge from reviewed source");
   expect(document.getElementById("root").textContent).not.toContain("Install the bridge");
   expect(document.querySelector("#downloads a[download]")).toBeNull();

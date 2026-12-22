@@ -124,12 +124,13 @@ describe("every machine connected", () => {
     expect(icon().getAttribute("aria-label")).toBe("Connected to 1 device");
   });
 
-  it("stays out of the way of an account with no machines at all", () => {
+  it("stands for an account with no machines, whose menu still opens App settings", () => {
     App.devices = [];
     contexts.live = [];
     mountConnectionStatus();
 
-    expect(host().hidden).toBe(true);
+    expect(host().hidden).toBe(false);
+    expect(centre().textContent).toBe("0");
   });
 });
 
@@ -438,7 +439,7 @@ describe("the menu behind the ring", () => {
     expect(menu().hidden).toBe(false);
   });
 
-  it("goes with the icon when the account has no machines left to list", async () => {
+  it("stays open, with no rows, when the account has no machines left to list", async () => {
     mountConnectionStatus();
     await press();
 
@@ -446,9 +447,9 @@ describe("the menu behind the ring", () => {
     contexts.live = [];
     contexts.listener();
 
-    expect(host().hidden).toBe(true);
-    await vi.waitFor(() => expect(menu().hidden).toBe(true));
-    expect(icon().getAttribute("aria-expanded")).toBe("false");
+    expect(rows()).toEqual([]);
+    expect(menu().hidden).toBe(false);
+    expect(menu().textContent).toContain("No paired devices");
   });
 });
 

@@ -35,7 +35,7 @@ export const SELECT_SOURCES = {
   "sheets/environmentSettings.js": "environment settings",
   "sheets/newRepo.js": "new project",
   "sheets/workspaceSettings.js": "workspace settings",
-  "views/settings.js": "local settings",
+  "views/appSettings/newWork.js": "local settings",
 };
 
 export const SELECT_SURFACES = [
@@ -71,7 +71,7 @@ const project = { id: "select-project", project_id: "select-project", name: "Bui
 const settings = { projects_dir: "/code", default_harness: "claude_adk", project_agent: { provider: "claude_adk", model: "claude-opus-4", effort: "high" }, agent_modes: { claude: "headless", codex: "tui" }, role_models: [{ model: "gpt-6", roles: ["implementer"], capability: "scoped" }], isolation: "worktree", isolation_available: { rift: true }, watch_tasks: true, workspace_idle_minutes: 15, workspace_reclaim_build_artifacts: false };
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
-  settings: "src/views/settings.js", panels: "src/views/devicePanels.js", contexts: "src/core/deviceContexts.js",
+  settings: "src/views/appSettings/newWork.js", panels: "src/views/devicePanels.js", contexts: "src/core/deviceContexts.js",
   defaults: "src/core/harnessDefaults.js", taskInfo: "src/core/trackerTaskInfo.js", assignee: "src/core/trackerAssigneeControl.js",
   capture: "src/core/captureDecision.js", create: "src/core/createWorkspaceWizard.js", legacyCreate: "src/core/createWorkspaceLegacy.js", sort: "src/core/diffSort.js",
   compose: "src/core/composeView.js", workspace: "src/sheets/workspaceSettings.js", newRepo: "src/sheets/newRepo.js",
@@ -130,7 +130,7 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   const support = { get: true, snapshot: true, diff: true, complete: true, act: true, comments: true };
   await m.reviewSupport.rememberReviewSupport(device.id, { reviews: support });
   if (name === "local settings") {
-    await m.settings.renderSettings({ root, registerDispose: (dispose) => disposers.push(dispose) });
+    await m.settings.mountNewWorkSettings({ root, registerDispose: (dispose) => disposers.push(dispose), isCurrent: () => true });
     m.defaults.mountHarnessDefaults(root, { catalog });
   }
   if (name === "device settings") {

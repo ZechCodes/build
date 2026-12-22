@@ -194,10 +194,10 @@ async function mountDeviceEnvironments(host, device, active) {
   });
 }
 
-export async function renderEnvironmentsSettings({ root = document.querySelector("#root"), registerDispose = dispose => { App.viewDispose = dispose; } } = {}) {
+export async function renderEnvironmentsSettings({ root = document.querySelector("#root"), embedded = false, registerDispose = dispose => { App.viewDispose = dispose; } } = {}) {
   let active = true;
   const mounts = new Map();
-  root.innerHTML = '<div class="board-head"><h1>Environments</h1></div><div data-environments-list></div>';
+  root.innerHTML = `${embedded ? "" : '<div class="board-head"><h1>Environments</h1></div>'}<div data-environments-list></div>`;
   const list = root.querySelector("[data-environments-list]");
   const pruneDevices = () => {
     for (const [id, mount] of mounts) {

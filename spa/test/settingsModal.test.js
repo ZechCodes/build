@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-const { App, go, markRoute, local, device, archive, environments, listeners, deviceListeners } = vi.hoisted(() => ({
-  App: { route: { name: "account", page: "settings" }, devices: [], viewDispose: null },
-  go: vi.fn(), markRoute: vi.fn(), local: vi.fn(), device: vi.fn(), archive: vi.fn(), environments: vi.fn(), listeners: new Set(), deviceListeners: new Set(),
+const { App, go, markRoute, device, listeners, deviceListeners } = vi.hoisted(() => ({
+  App: { route: { name: "device", id: "a" }, devices: [], viewDispose: null },
+  go: vi.fn(), markRoute: vi.fn(), device: vi.fn(), listeners: new Set(), deviceListeners: new Set(),
 }));
 vi.mock("../src/app.js", () => ({ App, go, markRoute }));
 vi.mock("../src/devices.js", () => ({
@@ -13,10 +13,7 @@ vi.mock("../src/devices.js", () => ({
     return () => deviceListeners.delete(listener);
   },
 }));
-vi.mock("../src/views/settings.js", () => ({ renderSettings: local }));
 vi.mock("../src/views/deviceSettings.js", () => ({ renderDeviceSettings: device }));
-vi.mock("../src/views/archive.js", () => ({ renderArchive: archive }));
-vi.mock("../src/views/environmentsSettings.js", () => ({ renderEnvironmentsSettings: environments }));
 vi.mock("../src/core/deviceContexts.js", () => ({ onDeviceStateChanged: (listener) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -40,10 +37,8 @@ beforeEach(async () => {
   deviceListeners.clear();
   document.body.innerHTML = '<div id="shell"><main id="root">Workspace content</main></div><div id="scrim"></div>';
   App.devices = [{ id: "a", name: "Laptop", status: "online" }, { id: "b", name: "Server", status: "offline" }];
-  App.route = { name: "account", page: "settings" };
-  local.mockImplementation(async ({ root }) => { root.innerHTML = '<button>Preference</button>'; });
+  App.route = { name: "device", id: "a" };
   device.mockImplementation(async ({ root, deviceId }) => { root.textContent = deviceId; });
-  archive.mockImplementation(({ root }) => { root.innerHTML = '<h1>Archive</h1>'; });
 });
 afterEach(() => { closeModal?.(); closeModal = null; App.viewDispose?.(); App.viewDispose = null; });
 describe("settings modal", () => {
@@ -74,21 +69,11 @@ describe("settings modal", () => {
     expect(document.querySelector('[data-settings-device="a"] .bridge-update-dot')).toBeNull();
     expect(document.querySelector('[data-settings-device="a"]').textContent).not.toContain("Update available");
   });
-  it("opens the environments deep link and switches to it through settings links", async () => {
-    App.route = { name: "account", page: "environments" };
-    openModal(); await flush();
-    expect(environments).toHaveBeenCalledOnce();
-    expect(document.querySelector('.settings-environments').getAttribute("aria-current")).toBe("page");
-    document.querySelector('[data-local]').click(); await flush();
-    document.querySelector('.settings-environments').click(); await flush();
-    expect(markRoute).toHaveBeenLastCalledWith({ name: "account", page: "environments" });
-    expect(environments).toHaveBeenCalledTimes(2);
-  });
-  it("lists local settings and devices over the existing surface, returning on close", async () => {
+  it("lists devices and the way to App settings over the existing surface, returning on close", async () => {
     const returnRoute = { name: "workspace", deviceId: "a", workspaceId: "w1" };
     openModal(returnRoute);
     await flush();
-    expect(document.querySelector('[role="dialog"]').textContent).toContain("Local settings");
+    expect(document.querySelector("[data-settings-app]").getAttribute("href")).toBe("#/account/settings");
     expect(document.querySelectorAll('[data-settings-device]')).toHaveLength(2);
     expect(document.querySelector('#root').textContent).toBe("Workspace content");
     expect(document.querySelector('#shell').inert).toBe(true);
@@ -99,28 +84,38 @@ describe("settings modal", () => {
     expect(document.querySelector('#shell').inert).toBeFalsy();
     expect(listeners.size).toBe(0);
   });
-  it("disposes a device panel when switching and isolates late local results", async () => {
-    let finish;
-    let localOptions;
-    local.mockImplementation((options) => {
-      localOptions = options;
-      return new Promise((resolve) => { finish = resolve; });
-    });
+  it("disposes a device panel when switching and isolates its late results", async () => {
     const dispose = vi.fn();
-    device.mockImplementation(async ({ root, deviceId, registerDispose }) => {
-      root.textContent = `Device ${deviceId}`;
+    const answers = new Map();
+    device.mockImplementation(({ root, deviceId, registerDispose, isCurrent }) => {
       registerDispose(dispose);
+      return new Promise((resolve) => answers.set(deviceId, () => {
+        root.textContent = `Device ${deviceId}`;
+        resolve(isCurrent());
+      }));
     });
     openModal();
+    await vi.waitFor(() => expect(answers.has("a")).toBe(true));
     document.querySelector('[data-settings-device="b"]').click();
-    await flush();
-    expect(localOptions.isCurrent()).toBe(false);
-    expect(markRoute).toHaveBeenLastCalledWith({ name: "device", id: "b" });
-    localOptions.root.textContent = "Late answer";
-    finish(); await flush();
-    expect(document.querySelector('.settings-content').textContent).toBe("Device b");
-    document.querySelector('[data-local]').click();
     expect(dispose).toHaveBeenCalledOnce();
+    expect(markRoute).toHaveBeenLastCalledWith({ name: "device", id: "b" });
+    await vi.waitFor(() => expect(answers.has("b")).toBe(true));
+    answers.get("b")();
+    answers.get("a")();
+    await flush();
+    expect(document.querySelector('.settings-content').textContent).toBe("Device b");
+  });
+  it("opens an offline device's settings", async () => {
+    App.route = { name: "device", id: "b" };
+    openModal();
+    await flush();
+    expect(device.mock.calls[0][0]).toMatchObject({ deviceId: "b" });
+  });
+  it("goes to the device list once a device is deactivated", async () => {
+    openModal();
+    await flush();
+    device.mock.calls[0][0].onDeviceDeactivated();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings", section: "devices" }, { replaceEntry: true });
   });
   it("opens device deep links and lets nested sheets own Escape", async () => {
     App.route = { name: "device", id: "b" };
@@ -149,49 +144,9 @@ describe("settings modal", () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     expect(document.activeElement.id).toBe('first');
   });
-  it("keeps archive inside the modal and disposes it when switching sections", async () => {
-    const dispose = vi.fn();
-    archive.mockImplementation(({ root, registerDispose }) => {
-      root.innerHTML = '<h1>Archive</h1>';
-      registerDispose(dispose);
-    });
-    App.route = { name: "account", page: "archive" };
-    openModal();
-    await flush();
-
-    expect(document.querySelector('[role="dialog"] h1').textContent).toBe("Archive");
-    expect(document.querySelector('.settings-archive').getAttribute('aria-current')).toBe('page');
-    expect(archive).toHaveBeenCalledOnce();
-    document.querySelector('[data-local]').click();
-    expect(dispose).toHaveBeenCalledOnce();
-    expect(markRoute).toHaveBeenLastCalledWith({ name: "account", page: "settings" });
-  });
-
-  it("keeps focus on Archive while marking it selected", async () => {
-    openModal();
-    await flush();
-    const link = document.querySelector('.settings-archive');
-    link.focus();
-    link.click();
-    await flush();
-
-    expect(document.activeElement).toBe(document.querySelector('.settings-archive'));
-    expect(document.activeElement.getAttribute('aria-current')).toBe('page');
-  });
-
-  it("returns from a direct archive route to the surface beneath the modal", async () => {
-    const returnRoute = { name: "workspace", deviceId: "a", projectId: "p1", workspaceId: "w1" };
-    App.route = { name: "account", page: "archive" };
-    openModal(returnRoute);
-    await flush();
-
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(go).toHaveBeenCalledWith(returnRoute);
-  });
-
-  it("treats direct archive links as settings routes", () => {
-    expect(isSettingsRoute({ name: "account", page: "archive" })).toBe(true);
-    expect(isSettingsRoute({ name: "account", page: "devices" })).toBe(true);
+  it("leaves App settings to its own page", () => {
+    expect(isSettingsRoute({ name: "account", page: "archive" })).toBe(false);
+    expect(isSettingsRoute({ name: "account", page: "settings" })).toBe(false);
     expect(isSettingsRoute({ name: "device", id: "a" })).toBe(true);
   });
 });

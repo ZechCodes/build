@@ -194,7 +194,7 @@ describe("Settings → Creation device", () => {
   });
 
   it("says the work waits when the picked machine is away and no other is online", async () => {
-    devices = devices.map((device) => ({ ...device, status: "offline" }));
+    cachedDevices = devices.map((device) => ({ ...device, status: "offline" }));
     App.selectedDeviceId = "dev-2";
     await openCategory("new-work");
     await flush();
@@ -274,7 +274,7 @@ describe("Settings → Creation device", () => {
   });
 
   it("says so plainly on an account with no devices yet", async () => {
-    devices = [];
+    cachedDevices = [];
     await openCategory("new-work");
     await flush();
 
@@ -422,6 +422,7 @@ describe("Settings → Diagnostics", () => {
     recordConnectionDiagnostic("dev-1:sess-1", "negotiating", { phase: "initial" });
     recordConnectionDiagnostic("dev-2:sess-2", "restart-failed", { reason: "timeout" });
 
+    App.devices = devices;
     await openCategory("diagnostics");
     await flush();
 

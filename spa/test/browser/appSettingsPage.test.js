@@ -23,9 +23,10 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, {
     app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
+    rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
   }, basePath);
   await page.evaluate(async ({ devices, theme, hash, gated }) => {
-    const { app, gate, cache, ring } = window.__layoutModules;
+    const { app, gate, cache, ring, rail, toolbar } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
@@ -34,6 +35,8 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
     app.initRouter();
     if (gated) return gate.boot();
     app.App.gated = false;
+    rail.initInboxRail();
+    toolbar.initToolbar();
     app.render();
   }, { devices, theme, hash, gated });
 }
@@ -132,6 +135,7 @@ it.each([390, 1280])("opens with no devices, and over every device being offline
     await openApp(page, basePath, { devices: [], gated: true });
     await page.locator("#ocode").waitFor();
     await page.locator("#connection-status-button").click();
+    await page.getByRole("button", { name: "App settings" }).waitFor();
     await captureLayout(page, `device-menu-no-devices-${width}.png`);
     await page.getByRole("button", { name: "App settings" }).click();
     await hashIs(page, "#/account/settings");
@@ -148,6 +152,7 @@ it("opens an offline device's settings from the menu", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath);
     await page.locator("#connection-status-button").click();
+    await page.getByRole("button", { name: "App settings" }).waitFor();
     await captureLayout(page, "device-menu-offline-1280.png");
     await page.locator('.connection-menu [data-device="workstation"]').getByRole("button").first().click();
     const dialog = page.getByRole("dialog", { name: "Device settings" });

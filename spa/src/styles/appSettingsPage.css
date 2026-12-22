@@ -150,12 +150,13 @@
     align-items: center;
   }
 
-  .app-settings-breadcrumb a {
+  .app-settings-frame :is(.app-settings-breadcrumb a, a.btn) {
     display: inline-flex;
   }
 
   .app-settings-index :is(nav, li) a {
     min-height: 44px;
+    padding-block: .75rem;
   }
 
   [data-settings-mode="index"] .app-settings-detail,
@@ -168,5 +169,10 @@
 @media (max-width: 760px) {
   .app-settings-frame:has([data-settings-mode="index"]) .app-settings-here {
     display: none;
+  }
+
+  [data-settings-mode="index"] .app-settings-index nav a[aria-current] {
+    background: none;
+    color: inherit;
   }
 }

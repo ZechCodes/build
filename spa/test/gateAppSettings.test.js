@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { trackAppListeners } from "./appListeners.js";
 import { downloadsPayload } from "./downloadsFixture.js";
 
 const account = vi.hoisted(() => ({ devices: [], open: null }));
@@ -32,7 +33,10 @@ let writeDevices;
 const find = (selector) => document.querySelector(selector);
 const heading = () => find("#app-settings-heading")?.textContent;
 
+let stopListening;
+
 beforeEach(async () => {
+  stopListening = trackAppListeners();
   vi.resetModules();
   vi.stubGlobal("BroadcastChannel", undefined);
   globalThis.indexedDB = new IDBFactory();
@@ -53,6 +57,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  stopListening();
   clearInterval(App._watch);
   App._watch = null;
   App.viewDispose?.();
@@ -110,9 +115,9 @@ describe("App settings with every device away", () => {
     await go(settings("diagnostics"));
     await vi.waitFor(() => expect(heading()).toBe("Diagnostics"));
     await go({ name: "device", id: "studio" });
-    await vi.waitFor(() => expect(find('[role="dialog"]')).toBeTruthy());
+    await vi.waitFor(() => expect(find("[data-settings-close]")).toBeTruthy());
     find("[data-settings-close]").click();
-    await vi.waitFor(() => expect(find('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => expect(find("[data-settings-close]")).toBeNull());
     expect(heading()).toBe("Diagnostics");
   });
 });

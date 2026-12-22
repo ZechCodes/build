@@ -336,6 +336,9 @@ it("returns a deletion to Account Environments and leaves it for Inbox when its 
     expect(await member.count()).toBe(0);
     await accountSettings.locator("[data-settings-return]").click();
     await page.waitForFunction(() => location.hash === "#/inbox");
+    // Forward passes the Environments entry before the deleted project's own.
+    await page.goForward();
+    await page.waitForFunction(() => location.hash === "#/account/environments");
     await page.goForward();
     await page.waitForFunction(() => location.hash === "#/inbox" && window.__layoutModules.app.App.route.name === "inbox");
   }, { width: 1280, height: 800 });

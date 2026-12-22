@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { trackAppListeners } from "./appListeners.js";
 import { downloadsPayload } from "./downloadsFixture.js";
 
 vi.mock("../src/api.js", async (original) => ({
@@ -37,7 +38,10 @@ async function search(text) {
   return field;
 }
 
+let stopListening;
+
 beforeEach(async () => {
+  stopListening = trackAppListeners();
   vi.resetModules();
   vi.stubGlobal("BroadcastChannel", undefined);
   globalThis.indexedDB = new IDBFactory();
@@ -54,6 +58,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  stopListening();
   App.viewDispose?.();
   App.viewDispose = null;
   App.poll?.dispose?.();

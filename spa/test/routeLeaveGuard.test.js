@@ -118,7 +118,7 @@ describe("route leave guards", () => {
     initRouter();
     const entries = history.length;
     const link = document.createElement("a");
-    link.href = "#/project/p2";
+    link.href = "#/device/dev-1/project/p2";
     document.body.append(link);
     App.routeLeaveGuard = vi.fn(async () => false);
     link.click();
@@ -129,7 +129,7 @@ describe("route leave guards", () => {
     App.routeLeaveGuard = null;
     link.click();
     expect(App.route.name).toBe("project");
-    expect(location.hash).toBe("#/project/p2");
+    expect(location.hash).toBe("#/device/dev-1/project/p2");
     expect(history.length).toBe(entries);
     link.remove();
   });

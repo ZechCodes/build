@@ -29,6 +29,13 @@ Delivering one hands its sound to the model's provider, as text and images are.
 
 ## Validation record
 
+#295, native delivery, at `4376f3bb7`:
+
+- Full bridge suite, full app suite with its Chromium tests, Clippy, eslint,
+  formatting and the app build: passed.
+- Semgrep on the changed app files and gitleaks 8.30.1 on the branch: no
+  findings. No ratchet list changed.
+
 #261, before native delivery:
 
 - Full bridge suite and Clippy at `10f0fc735`: passed.

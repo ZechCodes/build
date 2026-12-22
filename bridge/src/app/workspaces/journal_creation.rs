@@ -203,6 +203,7 @@ pub(super) fn cleanup_directories(
     {
         return Err("Git rollback not proven: an uncheckpointed branch may remain".into());
     }
+    verify_locks(workspace)?;
     // All Git removals must succeed before removing any materialized directory.
     for directory in workspace
         .directories
@@ -229,6 +230,16 @@ pub(super) fn cleanup_directories(
         }
     }
     Ok(())
+}
+
+/// Every way a failed creation is cleaned up asks this about all its checkouts
+/// before it removes the first.
+pub(super) fn verify_locks(workspace: &Workspace) -> Result<(), String> {
+    let checkouts = workspace.directories.iter().filter(|d| d.is_git);
+    crate::isolation::location_lock::verify_all_removable(
+        checkouts.map(|d| (d.source_path.as_path(), d.path.as_path())),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn cleanup_git_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {

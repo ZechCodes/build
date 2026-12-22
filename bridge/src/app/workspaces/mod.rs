@@ -414,6 +414,7 @@ impl WorkspaceCreateWork {
                     && self.checkout_unwind.lock().unwrap().proves_absent(),
             );
         }
+        journal_creation::verify_locks(workspace)?;
         let mut failures = Vec::new();
         for directory in workspace.directories.iter().rev() {
             if directory.status != crate::workspace::DirectoryStatus::Ready {

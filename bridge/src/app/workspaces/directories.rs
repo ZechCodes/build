@@ -285,6 +285,18 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
 /// what a checkout put on it is the user's, and Delete leaves it too.
 fn unmaterialize_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {
     let path = &directory.path;
+    if directory.is_git {
+        crate::isolation::location_lock::verify_all_removable([(
+            directory.source_path.as_path(),
+            path.as_path(),
+        )])
+        .map_err(|error| {
+            format!(
+                "Removing the directory was refused at {}: {error}. Retry the removal",
+                path.display()
+            )
+        })?;
+    }
     if directory.is_git && Isolation::of(path).is_some() {
         WorktreeManager::new(&directory.source_path, path.parent().unwrap_or(path))
             .with_rift_registry_root(rift_root)

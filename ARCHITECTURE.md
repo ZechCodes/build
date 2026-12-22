@@ -3553,9 +3553,12 @@ choice (`StorageRoots`).
   (`WorkspaceRegistry::storage_away`). Git worktrees made in a location are
   locked (`git worktree lock`), so no prune drops their registration, and
   receiver maintenance keeps a closed review whose locked checkout is out of
-  sight. Build's own deletion removes a locked registration only for a checkout
-  in a location; any other locked worktree still refuses. A Rift copy needs its
-  source and the location on one filesystem.
+  sight. Build's locks carry their own reason (`isolation/location_lock.rs`).
+  Before a removal takes any file or record in a location, it checks every
+  checkout's lock: one a user made, or one that cannot be read, refuses and
+  leaves everything in place. Unregistering checks the reason again. Ordinary
+  workspaces keep the older order, where Git refuses after the files are gone.
+  A Rift copy needs its source and the location on one filesystem.
 - Each root has its own `StorageAnchor`. Callers ask for
   `storage_anchor_for(path)`, so creation, retry, reclaim and deletion are
   contained in the root that owns the workspace. A location serves only the

@@ -29,6 +29,13 @@ impl DeferredGitWork for DeleteProjectFiles {
                 return Err("Workspace cleanup stopped because a process did not exit; workspace files were preserved. Retry project deletion".into());
             }
         }
+        let checkouts = self
+            .checkouts
+            .iter()
+            .map(|(source, path)| (source.as_path(), path.as_path()));
+        crate::isolation::location_lock::verify_all_removable(checkouts).map_err(|error| {
+            format!("Workspace cleanup refused: {error}. Retry project deletion")
+        })?;
         for (source, path) in &self.checkouts {
             if path.exists() {
                 crate::worktree::WorktreeManager::new(source, path.parent().unwrap_or(path))

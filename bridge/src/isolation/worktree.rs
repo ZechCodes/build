@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{
-    checkout_name, local_branch_ref, teardown_in_git_dir, BranchTeardown, Isolation,
+    checkout_name, local_branch_ref, location_lock, teardown_in_git_dir, BranchTeardown, Isolation,
     IsolationBackend, WorktreeError,
 };
 use crate::git_process::{git_failure, run_git, run_git_with_deadline};
@@ -109,6 +109,7 @@ impl WorktreeBackend {
         // cannot reach the registry would leave a record naming a directory it
         // can no longer prune, so it refuses while there is still nothing lost.
         let repo = git2::Repository::open(project)?;
+        location_lock::verify_removable(project, path, name)?;
         if path.exists() {
             std::fs::remove_dir_all(path)?;
         }
@@ -117,12 +118,7 @@ impl WorktreeBackend {
         // spelling means the same thing: nothing left to prune.
         match repo.find_worktree(name) {
             Ok(registered) => {
-                let mut options = git2::WorktreePruneOptions::new();
-                options
-                    .valid(true)
-                    .working_tree(true)
-                    .locked(crate::workspace::in_workspace_location(path));
-                registered.prune(Some(&mut options))?;
+                location_lock::prune(&registered, path, true)?;
             }
             Err(error) if error.code() == git2::ErrorCode::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -142,9 +138,6 @@ impl IsolationBackend for WorktreeBackend {
         let reference = repo.find_reference(&local_branch_ref(branch))?;
         let mut options = git2::WorktreeAddOptions::new();
         options.reference(Some(&reference));
-        // Git's own rule for a drive that may be away: a locked registration
-        // survives every prune, including the one `git gc` runs.
-        options.lock(crate::workspace::in_workspace_location(path));
         // libgit2 checks for the shared directory before creating it exclusively.
         // Two first worktrees can both see it missing, so initialize it here.
         let registry = repo.commondir().join("worktrees");
@@ -161,7 +154,12 @@ impl IsolationBackend for WorktreeBackend {
                 if error.kind() == std::io::ErrorKind::AlreadyExists && registry.is_dir() => {}
             Err(error) => return Err(error.into()),
         }
-        repo.worktree(&name, path, Some(&options))?;
+        let registered = repo.worktree(&name, path, Some(&options))?;
+        // Git's own rule for a drive that may be away: a locked registration
+        // survives every prune, including the one `git gc` runs.
+        if crate::workspace::in_workspace_location(path) {
+            location_lock::lock(&registered)?;
+        }
         Ok(())
     }
 

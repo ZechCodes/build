@@ -11,6 +11,7 @@
 
 mod directory;
 pub mod executable;
+pub(crate) mod location_lock;
 pub mod probe;
 pub mod rift;
 #[cfg(all(test, unix))]

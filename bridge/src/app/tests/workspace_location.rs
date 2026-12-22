@@ -5,6 +5,8 @@ use super::project_agent::{added_project, rooted, workspace};
 use super::*;
 use crate::git_fixture::git_in;
 
+mod locks;
+
 struct Fixture {
     temp: tempfile::TempDir,
     app: AppState,

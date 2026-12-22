@@ -143,6 +143,12 @@ fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, 
         .map(|p| AppState::canonical_root(p))
         .collect();
     validate_paths(&plan.roots, &captured.sources, &captured.workspaces)?;
+    // Before the deletion is recorded: a refusal leaves the project as it was.
+    let candidates = captured.candidates.iter();
+    crate::isolation::location_lock::verify_all_removable(
+        candidates.map(|(source, path, _)| (source.as_path(), path.as_path())),
+    )
+    .map_err(|e| format!("Project deletion refused: {e}. Retry project.delete"))?;
     for (source, path, registry_root) in &captured.candidates {
         let Some(isolation) = crate::isolation::Isolation::of(path) else {
             continue;

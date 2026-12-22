@@ -130,6 +130,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
     fn run(&self, _: &Value) -> Result<Value, String> {
         self.validate_physical_aliases()?;
         self.cleanup_boundary()?;
+        self.verify_locks()?;
         // Done writes down what it finished before it removes anything: a
         // removal that fails halfway must not lose the record of where the
         // work was left. It measures the Git work once more here, off the
@@ -151,6 +152,8 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             self.validate_physical_aliases()?;
         }
         let registrations = self.checkout_registrations()?;
+        // A lock taken while the processes were stopping still counts.
+        self.verify_locks()?;
         let budget = crate::reclaim::Budget::new(
             u64::MAX,
             std::time::Duration::from_secs(24 * 60 * 60),
@@ -246,7 +249,17 @@ impl DeleteWorkspaceFiles {
             .map_err(|error| self.cleanup_refusal(error))
     }
 
-    fn cleanup_refusal(&self, error: io::Error) -> String {
+    /// Every checkout before any file: one locked by the user keeps them all.
+    fn verify_locks(&self) -> Result<(), String> {
+        let checkouts = self
+            .checkouts
+            .iter()
+            .map(|(source, path)| (source.as_path(), path.as_path()));
+        crate::isolation::location_lock::verify_all_removable(checkouts)
+            .map_err(|error| self.cleanup_refusal(error))
+    }
+
+    fn cleanup_refusal(&self, error: impl std::fmt::Display) -> String {
         format!(
             "Workspace cleanup refused at {}: {error}. Retry the deletion",
             self.root.display()
@@ -393,18 +406,14 @@ impl DeleteWorkspaceFiles {
             let path = registration.path;
             match registration.repository.find_worktree(&registration.name) {
                 Ok(worktree) => {
-                    let mut options = git2::WorktreePruneOptions::new();
-                    // Only a lock Build made: anyone else's still refuses.
-                    options
-                        .valid(true)
-                        .working_tree(false)
-                        .locked(crate::workspace::in_workspace_location(path));
-                    worktree.prune(Some(&mut options)).map_err(|error| {
-                        format!(
-                            "Workspace cleanup failed at {}: {error}. Retry the deletion",
-                            path.display()
-                        )
-                    })?;
+                    crate::isolation::location_lock::prune(&worktree, path, false).map_err(
+                        |error| {
+                            format!(
+                                "Workspace cleanup failed at {}: {error}. Retry the deletion",
+                                path.display()
+                            )
+                        },
+                    )?;
                 }
                 Err(error) if error.code() == git2::ErrorCode::NotFound => {}
                 Err(error) => {

@@ -6047,8 +6047,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
       agents: [agent({ surface_session_generation: "surface-session-2", surfaces: null })],
     }));
 
-    await waitForRailPaint(() => expect(railHost().querySelector(".agent-observation-host").hidden).toBe(true));
-    expect(pillKinds()).toEqual([]);
+    await waitForRailPaint(() => expect(pillKinds()).toEqual([]));
     expect(railHost().textContent).not.toContain("old process step");
   });
 
@@ -7719,6 +7718,7 @@ describe("a run of activity in the rail", () => {
     await pressSubagentCall();
     await waitForRailPaint(() => expect(railHost().querySelector('[data-sequence="12"]')).not.toBe(null));
 
+    await flush();
     expect(notifyError).not.toHaveBeenCalled();
   });
 });

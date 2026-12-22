@@ -12,7 +12,9 @@ import { taskMutationsPending } from "../src/core/taskMutationFence.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts, retireDeviceContext } from "../src/core/deviceContexts.js";
 import { createTaskWaitingOnActions } from "../src/core/taskWaitingOnActions.js";
 import { mountTaskPage } from "../src/core/trackerTaskPage.js";
+import { notifyError } from "../src/core/notify.js";
 import { fakeSession } from "./deviceSessionFixture.js";
+import unwatchFixture from "../../fixtures/api/v1/tasks.unwatch.json";
 import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "../src/core/sessionRpc.js";
 
 const observation = vi.hoisted(() => ({ carries: false, session: null }));
@@ -32,6 +34,9 @@ const scope = { deviceId: "task-page-action-900", projectId: "proj-1" }, taskId 
 const timeline = [comment({ id: "tc-04", task_id: taskId, body: "Keep this full timeline", created_at: "2026-10-29T12:00:00Z" })];
 const full = (extra = {}) => task({ id: taskId, project_id: scope.projectId, number: 12, title: "Before", watched: false,
   trackers: [], updated_at: "2026-10-29T12:00:00Z", read_through: "tc-01", body: "Keep full body", ...extra });
+// The bridge's own serialized reply: a full task row omits a watch that is off.
+const serializedReply = (extra = {}) => ({ task: { ...structuredClone(unwatchFixture.result.task),
+  id: taskId, project_id: scope.projectId, number: 12, updated_at: "2026-10-29T12:05:00Z", ...extra } });
 const normalized = (extra = {}) => ({ id: taskId, project_id: scope.projectId, number: 12, title: "Before", state: "open",
   status: "ready", watched: false, read_through: "tc-01", updated_at: "2026-10-29T12:00:00Z", ...extra });
 const deferred = () => {
@@ -60,7 +65,7 @@ const replacementSession = () => {
 beforeEach(async () => {
   mockTaskViewport();
   resetDeviceContexts(); await wipeCache(); document.body.innerHTML = ""; pages = [];
-  observation.carries = false;
+  observation.carries = false; notifyError.mockClear();
   session = fakeSession(scope.deviceId); observation.session = session; context = adoptDeviceSession(session);
   adoptBridgeSelection(context, { version: "3.27.0" }, { capabilities: { tasks: { waitingOn: true } } });
   session.call.mockImplementation((method) => method === "tasks.get" ? Promise.resolve({ task: full(), timeline }) : Promise.resolve({}));
@@ -242,6 +247,73 @@ it.each([
   } finally {
     watch.resolve();
     unwatch.resolve();
+    await settle();
+  }
+});
+
+it("accepts the bridge's serialized unwatch reply and watches again", async () => {
+  expect(serializedReply().task).not.toHaveProperty("watched");
+  session.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {})
+    : Promise.resolve(serializedReply(method === "tasks.watch" ? { watched: true, watch_started_after: "" } : {})));
+  const mounted = await mount(), button = mounted.button();
+  for (const watched of [true, false, true]) {
+    button.click();
+    await settle();
+    await expectWatchPaint(button, watched);
+    expect((await cachedSummary()).task).not.toHaveProperty("__task_watch_intent");
+  }
+  expect(count("tasks.watch")).toBe(2);
+  expect(count("tasks.unwatch")).toBe(1);
+  expect(notifyError).not.toHaveBeenCalled();
+});
+
+it.each([
+  { method: "tasks.watch", kind: "omitted" },
+  { method: "tasks.unwatch", kind: "null", watched: null },
+  { method: "tasks.unwatch", kind: "text", watched: "false" },
+  { method: "tasks.unwatch", kind: "opposite", watched: true },
+])("puts the press back when a $method reply carries a watch that is $kind", async ({ method, ...reply }) => {
+  const before = method === "tasks.unwatch";
+  if (before) {
+    session.call.mockImplementation((name) => name === "tasks.get" ? new Promise(() => {})
+      : Promise.resolve(serializedReply({ watched: true, watch_started_after: "" })));
+  }
+  const mounted = await mount(), button = mounted.button();
+  if (before) { button.click(); await settle(); await expectWatchPaint(button, true); }
+  session.call.mockImplementation((name) => name === "tasks.get" ? new Promise(() => {})
+    : Promise.resolve(serializedReply(Object.hasOwn(reply, "watched") ? { watched: reply.watched } : {})));
+  button.click();
+  await vi.waitFor(() => expect(count(method)).toBe(1));
+  await settle();
+  await expectWatchPaint(button, before);
+  expect(notifyError).toHaveBeenCalled();
+});
+
+it("rolls a later press back to a serialized unwatch that landed before it", async () => {
+  const unwatch = deferred(), watch = deferred();
+  let watches = 0;
+  session.call.mockImplementation((method) => {
+    if (method === "tasks.get") return new Promise(() => {});
+    if (method === "tasks.unwatch") return unwatch.promise;
+    return ++watches === 1 ? Promise.resolve(serializedReply({ watched: true, watch_started_after: "" })) : watch.promise;
+  });
+  const mounted = await mount(), button = mounted.button();
+  try {
+    button.click();
+    await settle();
+    button.click();
+    await vi.waitFor(() => expect(count("tasks.unwatch")).toBe(1));
+    button.click();
+    await expectWatchPaint(button, true);
+    unwatch.resolve(serializedReply());
+    await vi.waitFor(() => expect(count("tasks.watch")).toBe(2));
+    await expectWatchPaint(button, true);
+    watch.reject(new Error("Watch refused"));
+    await settle();
+    await expectWatchPaint(button, false);
+  } finally {
+    unwatch.resolve(serializedReply());
+    watch.resolve({});
     await settle();
   }
 });

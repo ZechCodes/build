@@ -3870,9 +3870,8 @@ function mountRailOnContext(host, context, swap) {
 
   async function actOnQueuedPost(controller, { action, operationId, body, sequence }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
-    if (action === "edit-failed" || action === "cancel-failed") {
-      return controller.resolveFailedPost({ operationId, sequence, edit: action === "edit-failed" });
-    }
+    if (action === "dismiss-failed") return controller.resolveFailedPost({ operationId, sequence, edit: false });
+    if (action === "edit-failed") return editFailedPost(controller, { operationId, sequence });
     if (action === "copy-edit") {
       if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
       repaintLostPostEdit(controller);
@@ -3888,6 +3887,18 @@ function mountRailOnContext(host, context, swap) {
       repaintLostPostEdit(controller);
     }
     return result.applied;
+  }
+
+  /// The words go back in the box and the caret after them. A reader who moved
+  /// to another conversation meanwhile keeps the focus they have.
+  async function editFailedPost(controller, { operationId, sequence }) {
+    const restored = await controller.resolveFailedPost({ operationId, sequence, edit: true });
+    if (!restored || controllerInFocus() !== controller) return restored;
+    syncComposerDraft();
+    const input = host.querySelector(`#${COMPOSER_IDS.input}`);
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+    return restored;
   }
 
   function repaintLostPostEdit(controller) {

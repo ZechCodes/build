@@ -72,8 +72,9 @@
 .conversation-project-tools, .conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
 .conversation-project-tools { display:grid; width:28px; height:28px; padding:0; place-items:center; }
 .conversation-project-tools svg { width:16px; height:16px; }
-.conversation-heading svg { flex:none; height:14px; width:14px; color:var(--dim); }
-.conversation-heading[aria-expanded=true] svg { transform:rotate(90deg); }
+.conversation-project-tile:not([hidden]) { display:flex; flex:none; }
+.conversation-heading-label > svg { flex:none; height:14px; width:14px; color:var(--dim); }
+.conversation-heading[aria-expanded=true] .conversation-heading-label > svg { transform:rotate(90deg); }
 .conversation-mark-read { display:flex; align-items:center; gap:5px; height:26px; padding:0 8px; border:0;
   border-radius:7px; background:none; font:inherit; font-size:11.5px; font-weight:500; white-space:nowrap;
   color:var(--secondary, var(--ink2)); cursor:pointer; }
@@ -122,7 +123,7 @@
 /* Control changes only. Group travel is measured in core/inboxMotion.js, and
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
-  .conversation-heading svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
+  .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
   .conversation-row [data-conversation-key], .conversation-heading, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       border-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),

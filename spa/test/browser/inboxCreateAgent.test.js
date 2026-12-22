@@ -127,3 +127,44 @@ it.each(Object.keys(PLACEMENTS).flatMap((placement) => [
     expect(await asked(page, "agent.add")).toHaveLength(1);
   }, { width, height });
 }, 60_000);
+
+/** An earlier page asked for a workspace and never heard back. */
+async function leaveUnfinished() {
+  await window.__layoutModules.ui.writeUiRecord({ deviceId: "", entityId: "", kind: "ui-pending", sub: "inbox-create:agents" }, { creates: { "create-1": {
+    projectKey: "dev/build", creationId: "create-1", heldAt: 1,
+    agent: { placement: "new_workspace", workspaceId: "", workspaceName: "fresh", name: "Rail" },
+    workspaceRequest: { operationId: "operation-1", deviceId: "dev", params: { project_id: "build", name: "fresh" } },
+  } } });
+}
+
+it.each([
+  { form: "desktop", width: 1440, height: 840 },
+  { form: "phone", width: 390, height: 760 },
+])("recovers an unfinished create into an existing workspace on $form", async ({ form, width, height }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seed);
+    await page.evaluate(leaveUnfinished);
+    await page.locator("#inbox-add button").first().click();
+    await page.locator('[data-inbox-create="agent"]').click();
+    const dialog = page.locator(".inbox-create");
+    const notice = dialog.locator("[data-create-recovery]");
+    await notice.waitFor({ state: "visible" });
+    const [outer, inner] = [await dialog.boundingBox(), await notice.boundingBox()];
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+
+    await dialog.locator("[data-create-agent]").click();
+    await dialog.locator(".inbox-create-error").waitFor({ state: "visible" });
+    await captureLayout(page, `inbox-create-recovery-${form}.png`);
+    await dialog.locator("[name=inbox-create-placement][value=workspace]").check();
+    await dialog.locator("[name=workspace]").selectOption("ws");
+    await dialog.locator("[data-create-agent]").click();
+    await expect.poll(() => place(page)).toBe(PLACEMENTS.workspace.hash);
+    expect(await asked(page, "workspace.create")).toHaveLength(0);
+    expect((await asked(page, "agent.add"))[0]).toMatchObject({ creation_id: "create-1", name: "Rail" });
+  }, { width, height });
+}, 60_000);

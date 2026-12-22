@@ -1,0 +1,384 @@
+// @vitest-environment jsdom
+// An agent create that a reload or a lost reply interrupts (#272), driven
+// through the real modal, UI store and durable write service. `reload` drops
+// every module and opens the page again on the same storage.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+
+const mocks = vi.hoisted(() => ({ call: null, service: null, navigate: vi.fn(), refusePending: false }));
+vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
+vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: vi.fn() }));
+vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: vi.fn() }));
+vi.mock("../src/core/inboxDevices.js", () => ({ creationCall: () => mocks.call }));
+vi.mock("../src/core/writeOperationRuntime.js", async (original) => ({
+  ...await original(), deviceWriteOperations: () => mocks.service,
+}));
+vi.mock("../src/core/changeEvents.js", async (original) => ({
+  ...await original(), bridgeCapabilities: () => ({ agents: { projectWorkers: true } }),
+}));
+vi.mock("../src/core/localUiState.js", async (original) => {
+  const actual = await original();
+  return { ...actual, updateUiState: (...args) => (mocks.refusePending ? Promise.resolve(false) : actual.updateUiState(...args)) };
+});
+vi.mock("../src/core/motion.js", async (original) => ({ ...await original(),
+  reveal: async (el) => { el.hidden = false; }, hide: async (el) => { el.hidden = true; }, settleHidden: (el) => { el.hidden = true; },
+}));
+
+const projects = [
+  { id: "proj-1", name: "Build", deviceId: "dev-1", projectKey: "dev-1/proj-1" },
+  { id: "proj-2", name: "Atlas", deviceId: "dev-1", projectKey: "dev-1/proj-2" },
+];
+const workspaces = [{ id: "ws-1", workspace_id: "ws-1", name: "wire", deviceId: "dev-1", projectKey: "dev-1/proj-1" }];
+const identity = { accountId: "account", deviceId: "dev-1", principalId: "user:account" };
+const never = () => new Promise(() => {});
+
+let page;
+let opened;
+let asked;
+let answers;
+let bridge;
+
+async function loadPage() {
+  vi.resetModules();
+  document.body.innerHTML = '<button id="opener">New</button>';
+  const [modal, state, store, cache, writes, methods] = await Promise.all([
+    import("../src/core/inboxCreate.js"), import("../src/core/localUiState.js"), import("../src/core/localUiStore.js"),
+    import("../src/core/writeOperationCache.js"), import("../src/core/writeOperations.js"),
+    import("../src/core/bridgeApi/v1/writeMethods.js"),
+  ]);
+  page = { ...modal, ...state, ...store, ...cache, ...writes, ...methods };
+}
+
+/** A bridge that keeps durable writes. It reserves a workspace id when it
+ *  accepts, which is not yet a workspace. */
+async function startDurableBridge({ journal = "journal", operations = [], onCreate } = {}) {
+  const accept = async (_params, { write }) => ({ ok: true, bridge_epoch: "epoch",
+    write: { phase: "ack", state: "accepted", revision: 1, operation_id: write.operation_id },
+    result: { creation: { workspace: { id: "ws-reserved" } } } });
+  const callRaw = vi.fn(async (method, params, options) => {
+    if (method.startsWith("writes.")) return { journal_incarnation: journal, operations };
+    bridge.creates.push(options.write.operation_id);
+    return (onCreate || accept)(params, options);
+  });
+  bridge.cache = page.createWriteOperationCache(identity);
+  mocks.service = page.createWriteOperationService({ ...identity, cache: bridge.cache });
+  await mocks.service.bind({ active: () => true, session: { callRaw, onWriteFrame: () => () => {} },
+    greeting: { bridge_epoch: "epoch", journal_incarnation: journal, capabilities: ["bridge.epoch", "environments"],
+      ack_confirm_methods: ["workspace.create"] } });
+}
+
+const confirm = (over = {}) => mocks.service.handleFrame({ type: "writes.confirmed", bridge_epoch: "epoch",
+  operation_id: bridge.creates[0], state: "succeeded", revision: 2,
+  result: { id: "ws-new", workspace_id: "ws-new", project_id: "proj-1", name: "fresh" }, ...over });
+
+/** What `context.rpc` does with a creation call: the write service takes the
+ *  methods the bridge confirms, and everything else is asked directly. */
+function call(method, params, options) {
+  asked.push([method, params]);
+  if (method === "workspace.create" && mocks.service) return page.submitWrite(mocks.service, method, params, options);
+  return Promise.resolve(answers[method](params));
+}
+
+const flush = async (rounds = 25) => {
+  for (let i = 0; i < rounds; i++) await new Promise((done) => setTimeout(done, 0));
+};
+const field = (selector) => document.querySelector(`.inbox-create ${selector}`);
+const type = (selector, value) => {
+  field(selector).value = value;
+  field(selector).dispatchEvent(new Event("input", { bubbles: true }));
+};
+const placeIn = (placement) => {
+  field(`[name=inbox-create-placement][value=${placement}]`).checked = true;
+  field(`[name=inbox-create-placement][value=${placement}]`).dispatchEvent(new Event("change", { bubbles: true }));
+};
+const chooseWorkspace = (id) => {
+  placeIn("workspace");
+  field("[name=workspace]").value = id;
+  field("[name=workspace]").dispatchEvent(new Event("change", { bubbles: true }));
+};
+const pressCreate = async () => {
+  field("form").requestSubmit();
+  await flush();
+};
+const open = async (over = {}) => {
+  opened = page.openInboxCreate("agent", { projects, workspaces, devices: [{ id: "dev-1", name: "Laptop" }], items: [], ...over });
+  await opened.ready;
+  await flush();
+};
+const methods = () => asked.map(([method]) => method);
+const paramsOf = (method) => asked.filter(([name]) => name === method).map(([, params]) => params);
+const recovery = () => field("[data-create-recovery]");
+const error = () => field(".inbox-create-error").textContent;
+
+const FILL = {
+  project: () => placeIn("project"),
+  workspace: () => chooseWorkspace("ws-1"),
+  new_workspace: () => { placeIn("new_workspace"); type("[name=workspace-label]", "fresh"); },
+};
+const fill = (placement, name = "Rail") => {
+  FILL[placement]();
+  type("[name=agent-label]", name);
+};
+
+/** The page goes away mid-create. Nothing it was waiting for comes back to it. */
+async function reload(restart = null) {
+  await flush();
+  opened = null;
+  mocks.service = null;
+  await loadPage();
+  if (restart) await startDurableBridge(restart);
+  asked = [];
+}
+
+beforeEach(async () => {
+  globalThis.indexedDB = new IDBFactory();
+  globalThis.IDBKeyRange = IDBKeyRange;
+  mocks.navigate.mockClear();
+  mocks.refusePending = false;
+  mocks.service = null;
+  mocks.call = call;
+  asked = [];
+  bridge = { creates: [], cache: null };
+  answers = {
+    "project.ensure_conversation": () => ({ entity_id: "run-p" }),
+    "workspace.ensure_conversation": () => ({ entity_id: "run-w" }),
+    "workspace.create": () => ({ id: "ws-new", name: "fresh" }),
+    "agent.add": () => ({ agent: { id: "agent-9" } }),
+  };
+  history.replaceState(null, "", "#/inbox");
+  await loadPage();
+  await page.wipeUiRecords();
+  await page.wipePendingOperations();
+});
+
+afterEach(async () => {
+  await opened?.close();
+  opened = null;
+  await flush();
+});
+
+describe("a reload while the agent is being added", () => {
+  it.each(Object.keys(FILL))("finishes the %s create under its own creation id", async (placement) => {
+    answers["agent.add"] = never;
+    await open({ projectKey: "dev-1/proj-1" });
+    fill(placement);
+    await pressCreate();
+    const [first] = paramsOf("agent.add");
+    expect(first.creation_id).toBeTruthy();
+
+    await reload();
+    answers["agent.add"] = () => ({ agent: { id: "agent-9" } });
+    await open({ projectKey: "dev-1/proj-2" });
+    expect(field("[data-create-project]").value).toBe("dev-1/proj-1");
+    expect(field("[name=agent-label]").value).toBe("Rail");
+    expect(recovery().hidden).toBe(false);
+    expect(asked).toEqual([]);
+
+    await pressCreate();
+    expect(paramsOf("agent.add")).toEqual([first]);
+    expect(methods()).not.toContain("workspace.create");
+    if (placement === "new_workspace") expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-new" }]);
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: "agent-9" }));
+
+    await flush();
+    await open();
+    expect(field("[name=agent-label]")?.value || "").toBe("");
+    expect(recovery()?.hidden ?? true).toBe(true);
+  });
+});
+
+describe("a new workspace on a bridge that keeps durable writes", () => {
+  const submitNew = async (options) => {
+    await startDurableBridge(options);
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("new_workspace");
+    await pressCreate();
+  };
+
+  it("adds nothing until the workspace is confirmed", async () => {
+    await submitNew();
+    expect(bridge.creates).toHaveLength(1);
+    expect(methods()).toEqual(["workspace.create"]);
+    await confirm();
+    await flush();
+    expect(methods()).toEqual(["workspace.create", "workspace.ensure_conversation", "agent.add"]);
+    expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-new" }]);
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: "ws-new", agent: "agent-9" }));
+  });
+
+  it("waits for the same operation after a reload between acceptance and completion", async () => {
+    await submitNew();
+    await reload({});
+    await open();
+    expect(field("[name=workspace-label]").value).toBe("fresh");
+    expect(field("[name=workspace-label]").readOnly).toBe(true);
+    await pressCreate();
+    expect(methods()).toEqual([]);
+    await confirm();
+    await flush();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+    expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-new" }]);
+    expect(bridge.creates).toHaveLength(1);
+  });
+
+  it("uses a workspace that was confirmed while no modal was open", async () => {
+    await submitNew();
+    await reload({});
+    await confirm();
+    await open();
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+    expect(bridge.creates).toHaveLength(1);
+  });
+
+  it("settles a lost reply by asking after the operation", async () => {
+    await submitNew({ onCreate: never });
+    const [operation_id] = bridge.creates;
+    await reload({ operations: [{ operation_id, state: "accepted", revision: 1 }] });
+    await open();
+    await pressCreate();
+    expect(methods()).toEqual([]);
+    await confirm();
+    await flush();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+    expect(bridge.creates).toEqual([operation_id]);
+  });
+
+  it("never repeats an unresolved request, and an existing workspace recovers the draft", async () => {
+    await submitNew();
+    const { creationId } = Object.values((await page.readUiRecord(
+      page.uiAddress({ view: "inbox-create", kind: "pending", sub: "agents" }))).value.creates)[0];
+    await reload({ journal: "journal-2" });
+    await open();
+    await pressCreate();
+    expect(error()).toContain("may already exist");
+    expect(methods()).toEqual([]);
+    await pressCreate();
+    expect(methods()).toEqual([]);
+
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+    expect(paramsOf("agent.add")[0]).toMatchObject({ creation_id: creationId, name: "Rail" });
+    expect(bridge.creates).toHaveLength(1);
+  });
+
+  it("asks for a new workspace again once the device has refused the first", async () => {
+    await submitNew();
+    await confirm({ state: "failed", effect: "unapplied", result: undefined, error: { code: "name_taken", message: "That name is taken." } });
+    await flush();
+    expect(error()).toBe("That name is taken.");
+    expect(field("[name=workspace-label]").readOnly).toBe(false);
+    type("[name=workspace-label]", "other");
+    await pressCreate();
+    expect(new Set(bridge.creates).size).toBe(2);
+    expect(paramsOf("workspace.create")[1]).toEqual({ project_id: "proj-1", name: "other" });
+    expect(methods()).not.toContain("agent.add");
+  });
+});
+
+describe("a new workspace on a bridge that cannot say what became of it", () => {
+  const submitLost = async (answer) => {
+    answers["workspace.create"] = answer;
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("new_workspace");
+    await pressCreate();
+  };
+
+  it("does not send it again after a reload", async () => {
+    await submitLost(never);
+    await reload();
+    await open();
+    await pressCreate();
+    expect(error()).toContain("may already exist");
+    expect(methods()).toEqual([]);
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
+  });
+
+  it("does not send it again from the open form after a lost reply", async () => {
+    await submitLost(() => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true })));
+    expect(error()).toContain("may already exist");
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.create"]);
+  });
+
+  it("starts over with a blank draft that may ask for a new workspace", async () => {
+    await submitLost(never);
+    await reload();
+    await open();
+    field("[data-create-start-over]").click();
+    await flush();
+    expect(field("[name=agent-label]").value).toBe("");
+    expect(recovery().hidden).toBe(true);
+    answers["workspace.create"] = () => ({ id: "ws-2", name: "second" });
+    fill("new_workspace", "Second");
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.create", "workspace.ensure_conversation", "agent.add"]);
+    await flush();
+    await open();
+    expect(recovery()?.hidden ?? true).toBe(true);
+  });
+});
+
+describe("what is saved", () => {
+  const pending = async () => Object.values((await page.readUiRecord(
+    page.uiAddress({ view: "inbox-create", kind: "pending", sub: "agents" })))?.value.creates || {});
+
+  it("holds the draft, creation id and request before the request is sent", async () => {
+    let atSend;
+    mocks.call = async (method, params, options) => {
+      if (method !== "workspace.create") return call(method, params);
+      atSend = { options, entries: await pending() };
+      return never();
+    };
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("new_workspace");
+    await pressCreate();
+    expect(atSend.entries).toEqual([expect.objectContaining({
+      projectKey: "dev-1/proj-1", creationId: expect.any(String),
+      agent: expect.objectContaining({ placement: "new_workspace", name: "Rail", workspaceName: "fresh" }),
+      workspaceRequest: { operationId: atSend.options.operationId, deviceId: "dev-1", params: { project_id: "proj-1", name: "fresh" } },
+    })]);
+  });
+
+  it("sends no workspace request it could not save", async () => {
+    mocks.refusePending = true;
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("new_workspace");
+    await pressCreate();
+    expect(asked).toEqual([]);
+    expect(error()).toContain("no workspace was created");
+    expect(field("[name=workspace-label]").value).toBe("fresh");
+  });
+
+  it("shows a newer draft first and keeps the interrupted create behind it", async () => {
+    answers["agent.add"] = never;
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project", "First");
+    await pressCreate();
+    const [first] = paramsOf("agent.add");
+    await opened.close();
+    await flush();
+    await open({ projectKey: "dev-1/proj-1" });
+    expect(field("[name=agent-label]").value).toBe("");
+    type("[name=agent-label]", "Second");
+    await opened.close();
+
+    await reload();
+    answers["agent.add"] = () => ({ agent: { id: "agent-9" } });
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Second");
+    expect(recovery().hidden).toBe(true);
+    await pressCreate();
+    await flush();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("First");
+    await pressCreate();
+    const ids = paramsOf("agent.add").map((params) => params.creation_id);
+    expect(ids[0]).not.toBe(first.creation_id);
+    expect(ids[1]).toBe(first.creation_id);
+  });
+});

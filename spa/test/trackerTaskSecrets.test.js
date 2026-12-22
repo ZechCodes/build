@@ -59,7 +59,10 @@ beforeEach(async () => {
   ({ mountTaskPage } = await import("../src/core/trackerTaskPage.js"));
   const capabilities = { tasks: { secretAttachments: true }, secrets: { attachments: true, sealedUpload: true, metadataEvents: true } };
   cache = createSecretMetadataCache({ deviceId, taskAccountId: accountId, call: vi.fn(), capabilities: () => capabilities.secrets });
-  runtime.context = { active: () => true, secretMetadataCache: cache };
+  runtime.context = {
+    active: () => true, secretMetadataCache: cache,
+    onModelCatalogChanged: () => () => {}, modelCatalog: async () => null,
+  };
   await rememberTaskSecretSupport(deviceId, capabilities);
   address = secretMetadataAddress(deviceId, scope);
   await storage.writeCached(address, { secrets: [

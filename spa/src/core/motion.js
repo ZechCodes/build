@@ -80,7 +80,7 @@ function animateRowResize(element, previousHeight, previousHtml) {
   snapshot.querySelectorAll("[id]").forEach((child) => child.removeAttribute("id"));
   Object.assign(snapshot.style, {
     position: "absolute", inset: "0", pointerEvents: "none", display: "flex",
-    flexWrap: "wrap", gap: "inherit", padding: "inherit", alignItems: "inherit",
+    flexWrap: "inherit", gap: "inherit", padding: "inherit", alignItems: "inherit",
   });
   element.style.position = "relative";
   element.appendChild(snapshot);

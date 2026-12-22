@@ -12,7 +12,7 @@ export async function mountInteractionFixture(page, basePath, { theme = "light",
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, shell, { basePath, styles: `@import url("${basePath}src/styles/tasks.css");
     @import url("${basePath}src/styles/surfaces.css");
-    #root{display:flex;flex-direction:column;min-height:0} #tabbody{overflow:auto}
+    #root{display:flex;flex-direction:column;min-height:0} #tabbody{overflow:auto} #connection-status{display:none}
     #interaction-extras{padding:16px} #interaction-terminal{width:100%;height:220px}` });
   await loadBrowserModules(page, {
     toolbar: "src/core/toolbarRender.js", task: "src/core/trackerTaskRender.js",

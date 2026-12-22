@@ -1,10 +1,6 @@
-//! The typed requests and replies of the project details methods, and the
-//! handlers `api/v1` registers.
+//! The typed requests and replies of the project details methods, which
+//! `api/v1/project_details.rs` registers.
 
-use crate::api::v1::{answer, Answer, Handler};
-use crate::api::ApiError;
-use crate::app::AppState;
-use crate::{v1_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
 /// Commit counts between two instants, `from` included and `to` not.
@@ -192,69 +188,4 @@ pub enum DiskStatus {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct MeasureDisk {
     pub state: DiskState,
-}
-
-pub fn methods() -> &'static [(&'static str, Handler)] {
-    v1_methods![
-        v1_method!("project.activity", activity, ActivityParams, Activity),
-        v1_method!(
-            "project.activity_commits",
-            activity_commits,
-            ActivityCommitsParams,
-            ActivityCommits
-        ),
-        v1_method!("project.disk", disk, DiskParams, ProjectDisk),
-        v1_method!(
-            "project.measure_disk",
-            measure_disk,
-            DiskParams,
-            MeasureDisk
-        ),
-    ]
-}
-
-fn activity(app: &mut AppState, params: ActivityParams) -> Result<Answer<Activity>, ApiError> {
-    answer(Ok(app.defer_project_activity(params)?))
-}
-
-fn activity_commits(
-    app: &mut AppState,
-    params: ActivityCommitsParams,
-) -> Result<Answer<ActivityCommits>, ApiError> {
-    answer(Ok(app.defer_project_activity_commits(params)?))
-}
-
-fn disk(app: &mut AppState, params: DiskParams) -> Result<Answer<ProjectDisk>, ApiError> {
-    answer(Ok(app.project_disk(&params.project_id)?))
-}
-
-fn measure_disk(app: &mut AppState, params: DiskParams) -> Result<Answer<MeasureDisk>, ApiError> {
-    answer(Ok(app.measure_project_disk(&params.project_id)?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::Value;
-
-    #[test]
-    fn every_example_round_trips() {
-        let examples = [
-            include_str!("examples/project.activity.json"),
-            include_str!("examples/project.activity_commits.json"),
-            include_str!("examples/project.disk.json"),
-            include_str!("examples/project.measure_disk.json"),
-        ];
-        assert_eq!(examples.len(), methods().len());
-        for (example, (method, handler)) in examples.iter().zip(methods()) {
-            let example: Value = serde_json::from_str(example).unwrap();
-            assert_eq!(example["method"], *method);
-            handler.parse_params(&example["params"]).unwrap();
-            assert_eq!(
-                handler.round_trip_result(&example["result"]).unwrap(),
-                example["result"],
-                "{method}"
-            );
-        }
-    }
 }

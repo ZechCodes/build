@@ -82,12 +82,12 @@ function installPermissionPolicy() {
   const permissionAllowed = createPermissionPolicy();
 
   session.defaultSession.setPermissionCheckHandler(
-    (_webContents, permission, requestingOrigin) =>
-      permissionAllowed(permission, requestingOrigin),
+    (_webContents, permission, requestingOrigin, details) =>
+      permissionAllowed(permission, requestingOrigin, details),
   );
   session.defaultSession.setPermissionRequestHandler(
     (_webContents, permission, callback, details) =>
-      callback(permissionAllowed(permission, details.requestingUrl)),
+      callback(permissionAllowed(permission, details.requestingUrl, details)),
   );
 }
 

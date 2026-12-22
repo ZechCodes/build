@@ -59,6 +59,11 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
+      "entitlements": "assets/entitlements.mac.plist",
+      "entitlementsInherit": "assets/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Build uses the microphone when you record a voice message."
+      },
       "icon": "assets/icon.icns",
       "target": [
         { "target": "dmg", "arch": ["arm64"] },

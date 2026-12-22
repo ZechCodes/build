@@ -62,7 +62,9 @@ const linePosition = () => {
   const line = body.querySelector(".thread-unread-line");
   return { offset: line.getBoundingClientRect().top - body.getBoundingClientRect().top,
     top: body.scrollTop, height: body.clientHeight,
-    headBottom: document.querySelector(".rail-head").getBoundingClientRect().bottom - body.getBoundingClientRect().top };
+    // Reading starts below the head and the activity pill's room under it (#261).
+    readingTop: Math.max(parseFloat(getComputedStyle(body).scrollPaddingTop),
+      document.querySelector(".rail-head").getBoundingClientRect().bottom - body.getBoundingClientRect().top) };
 };
 
 async function mountWorkspaceLanding(page, basePath, options) {
@@ -80,7 +82,7 @@ async function expectNewLanding(page) {
   await page.waitForSelector("#rail-body .thread-unread-line");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const position = await page.evaluate(linePosition);
-  expectNewHeadroom(position.offset - position.headBottom, JSON.stringify(position));
+  expectNewHeadroom(position.offset - position.readingTop, JSON.stringify(position));
 }
 
 it("fits a long cached workspace device name on a 320px phone", async () => {

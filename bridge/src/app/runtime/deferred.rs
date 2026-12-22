@@ -1030,7 +1030,7 @@ impl AppState {
         // moved the tree every diff surface is showing.
         let mutating = match &done {
             DeferredOutcome::Lifecycle(_) => true,
-            DeferredOutcome::Git { git, .. } => git.invalidates,
+            DeferredOutcome::Git { git, .. } => git.invalidates && !git.call.publishes_changes(),
             DeferredOutcome::Read(_)
             | DeferredOutcome::TaskDelivery(_)
             | DeferredOutcome::Watch(_) => false,

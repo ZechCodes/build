@@ -87,11 +87,11 @@ async function assertTextControls(page, surface) {
     }
     if (field.glass || field.editor) {
       expect(field.borderWidth, label).toBe("0px");
-      expect(field.radius, label).toBe(field.editor ? "0px" : "12px 12px 0px 0px");
+      expect(field.radius, label).toBe(field.editor ? "0px" : "8px");
       expect(field.resize, label).toBe("none");
       if (field.rail) {
-        expect(field.minHeight, label).toBe("36px");
-        expect(parseFloat(field.maxHeight), label).toBe(await page.evaluate(() => innerHeight * 0.4));
+        // Not in use, the field is one line whatever the draft holds.
+        expect(field.height, label).toBe("36px");
       }
     }
     if (field.tag === "INPUT") {
@@ -203,9 +203,10 @@ it("keeps production rail composer growth, capping, shrinkage and parent focus t
     const short = await input.evaluate((field) => field.getBoundingClientRect().height);
     await input.fill(Array.from({ length: 100 }, (_, index) => `A long line of text in the production composer, number ${index}`).join("\n"));
     await settled(page);
-    const tall = await input.evaluate((field) => ({ height: field.getBoundingClientRect().height, scroll: field.scrollHeight, client: field.clientHeight, cap: parseFloat(getComputedStyle(field).maxHeight) }));
+    const tall = await input.evaluate((field) => ({ height: field.getBoundingClientRect().height, scroll: field.scrollHeight, client: field.clientHeight }));
     expect(tall.height).toBeGreaterThan(short);
-    expect(tall.height).toBe(tall.cap);
+    // The open box stops growing at two fifths of the window.
+    expect(tall.height).toBe(900 * 0.4);
     expect(tall.scroll).toBeGreaterThan(tall.client);
     await input.fill("Short reply");
     await settled(page);

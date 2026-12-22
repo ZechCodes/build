@@ -1,5 +1,6 @@
 {
   "method": "project.disk",
+  "since": "3.61.0",
   "params": {
     "project_id": "proj-1"
   },
@@ -53,5 +54,11 @@
         }
       ]
     }
-  }
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
 }

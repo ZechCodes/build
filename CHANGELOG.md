@@ -10,6 +10,16 @@ protocol versions; see
 
 ### Added
 
+- The bridge keeps this machine's CPU, memory and drive readings for 31 days,
+  and `device.metrics_history` answers them for 1 hour, 24 hours, 7 days or 30
+  days. Drives are recorded only while someone is looking at the device (#276,
+  wire 3.61.0).
+- `project.activity` and `project.activity_commits` answer a project's commits
+  over time. `project.measure_disk` measures what a project occupies, and
+  `project.disk` answers the result (#277, wire 3.61.0).
+- `models.list` says which models listen to recordings, `audio_input`. None do
+  yet: a route is marked only once a recording was heard on it (#261, wire
+  3.60.0).
 - `device.metrics` reports this machine's CPU, memory and drive use, for the
   drives holding Build data and projects. Linux only; other platforms answer
   that it is unsupported (#241, wire 3.59.0).

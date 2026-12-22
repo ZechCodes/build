@@ -31,6 +31,7 @@ impl CliProbe for ClaudeRollout {
                     label: format!("Latest Opus ({id})"),
                     hidden: false,
                     efforts: vec!["high".into()],
+                    audio_input: false,
                 },
                 ListedModel {
                     id: id.into(),
@@ -38,6 +39,7 @@ impl CliProbe for ClaudeRollout {
                     label: id.into(),
                     hidden: false,
                     efforts: vec!["high".into()],
+                    audio_input: false,
                 },
             ]),
         }

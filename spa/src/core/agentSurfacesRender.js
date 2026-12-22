@@ -30,7 +30,6 @@ const RUNNING_SINCE_ATTRIBUTE = "data-running-since";
 
 const COMPLETED_FOLD_CLASS = "surface-completed";
 const COMPLETED_FOLD_HEAD_CLASS = "surface-completed-head";
-const PILL_COUNT_CLASS = "surface-pill-count";
 
 const VIEWER_CLASS = {
   viewer: "surface-viewer",
@@ -57,7 +56,6 @@ export const SURFACE_OVERLAY_BODY_SELECTOR = `.${SURFACE_OVERLAY_BODY_CLASS}`;
 export const WORKFLOW_HEAD_SELECTOR = `.${WORKFLOW_HEAD_CLASS}`;
 export const COMPLETED_FOLD_SELECTOR = `.${COMPLETED_FOLD_CLASS}`;
 export const COMPLETED_FOLD_HEAD_SELECTOR = `.${COMPLETED_FOLD_HEAD_CLASS}`;
-export const PILL_COUNT_SELECTOR = `.${PILL_COUNT_CLASS}`;
 export const CLIP_SELECTOR = `[${CLIP_LINES_ATTRIBUTE}]`;
 export const PRESSABLE_CLIP_SELECTOR = `${CLIP_SELECTOR}[role="button"]`;
 export const TICKING_CLOCK_SELECTOR = `[${RUNNING_SINCE_ATTRIBUTE}]`;
@@ -177,17 +175,6 @@ export function agentRowHtml(row, { openedAgentKeys = new Set() } = {}) {
     </summary>
     ${agentDetailsHtml(row)}
   </details>`;
-}
-
-const pillCountCapHtml = (count) =>
-  `<span class="${PILL_COUNT_CLASS}" data-motion${count ? "" : " hidden"}>${count ? esc(count) : ""}</span>`;
-
-export function surfacePillHtml(pill, openKind) {
-  return `<button type="button" class="surface-pill" data-motion data-surface-kind="${esc(pill.kind)}"
-    aria-pressed="${pill.kind === openKind}">
-    <span class="surface-pill-label">${esc(pill.label)}</span>
-    ${pillCountCapHtml(pill.progress ?? pill.count)}
-  </button>`;
 }
 
 const checklistNotesHtml = (notes) => (notes || [])

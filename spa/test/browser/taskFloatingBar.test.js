@@ -127,11 +127,11 @@ for (const width of [390, 1280]) {
       await page.getByRole("button", { name: "Jump to bottom" }).waitFor({ state: "hidden" });
       const text = page.locator(field);
       await text.fill(message);
-      expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
+      await expect.poll(async () => (await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
       await expect.poll(async () => (await measure(page)).top).toBeGreaterThan(resting.top);
       const focused = await measure(page);
       expect(focused.last.bottom).toBeLessThanOrEqual(focused.bar.top + 1);
-      await settleMotion(page.locator(".task-composer .composer-inline"));
+      await settleMotion(page.locator(".task-composer .composer-row"));
       await captureLayout(page, `task-floating-bar-${width}-focused.png`);
       await text.fill("Line\n".repeat(100));
       // At 844px the shared 320px composer ceiling would be too short.
@@ -139,7 +139,9 @@ for (const width of [390, 1280]) {
       expect(await text.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
       await text.fill(message);
       await text.blur();
-      expect((await measure(page)).field.height).toBeGreaterThan(resting.field.height + 20);
+      // Out of use it is one line again, with the draft still in it.
+      await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
+      expect(await text.inputValue()).toBe(message);
       await text.fill("");
       await text.blur();
       await expect.poll(async () => (await measure(page)).bar.height).toBeCloseTo(resting.bar.height, 0);
@@ -163,13 +165,11 @@ function measureComposer(panel) {
   return panel.evaluate((node) => {
     const rect = (selector) => node.querySelector(selector).getBoundingClientRect();
     const frame = node.getBoundingClientRect();
-    const toolbar = rect(".composer-bar");
     const button = rect(".composer-send");
     const clip = rect(".composer-attach .caret");
     const field = rect("textarea");
     return {
       top: button.top - frame.top,
-      toolbarOffset: (button.top - toolbar.top) - (toolbar.bottom - button.bottom),
       right: frame.right - button.right,
       bottom: frame.bottom - button.bottom,
       clipOffset: (clip.top + clip.bottom - button.top - button.bottom) / 2,
@@ -206,9 +206,8 @@ for (const width of [390, 1280]) {
         const drafted = await measureComposer(panel);
         await captureLayout(page, `composer-inset-${surface}-${width}-draft.png`);
 
-        // Thread inputs already have a full-width field over the toolbar when empty.
-        const emptyOffset = thread ? empty.toolbarOffset : empty.top - empty.bottom;
-        expect(Math.abs(emptyOffset), JSON.stringify(empty)).toBeLessThanOrEqual(1);
+        // At rest every composer is one line, with the button centred in it.
+        expect(Math.abs(empty.top - empty.bottom), JSON.stringify(empty)).toBeLessThanOrEqual(1);
         expect(drafted.fieldHeight).toBeGreaterThan(empty.fieldHeight);
         expect(drafted.draftGap).toBeGreaterThan(0);
         expect(Math.abs(drafted.bottom - empty.bottom), JSON.stringify(drafted)).toBeLessThanOrEqual(1);
@@ -276,7 +275,7 @@ it.each([
     await mountTask(page, basePath);
     await parkAtTail(page);
     await page.locator(field).fill("Line\n".repeat(100));
-    await settleMotion(page.locator(".task-composer .composer-inline"));
+    await settleMotion(page.locator(".task-composer .composer-row"));
     // The resize observer can apply the final composer height a frame after
     // the transition ends. The old clearance can already look like the tail.
     await page.waitForFunction((bar) => {

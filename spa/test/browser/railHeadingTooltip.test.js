@@ -509,7 +509,6 @@ for (const theme of ["light", "dark"]) it(`keeps the working clock in place thro
     const lead = page.locator(".rail-status-working");
     const clock = lead.locator(".rail-status-text");
     await page.getByRole("button", { name: /Shells/ }).waitFor();
-    await page.locator(".rail-status-working-word").waitFor({ state: "hidden" });
     const first = await clock.evaluate((node) => {
       window.__timer = node;
       const { x, y } = node.getBoundingClientRect();
@@ -562,6 +561,8 @@ for (const reducedMotion of ["no-preference", "reduce"]) it(`paints the cached c
     } });
     const lead = page.locator(".rail-status-working");
     await page.getByRole("button", { name: /Shells/ }).waitFor();
+    // The clock enters after the pill, and nothing hidden can fade.
+    await lead.waitFor({ state: "visible" });
     const first = await lead.evaluate((node) => {
       const style = getComputedStyle(node);
       const theme = getComputedStyle(document.documentElement);

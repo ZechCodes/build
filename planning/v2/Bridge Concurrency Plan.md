@@ -219,7 +219,8 @@ lists the scoped owners and the sections that still take Device.
 
 The lock order is reservation → review fences → Git common directory
 (`SyncLock`) → state guards → SQLite. Apply that order when a section needs
-several of them.
+several of them. Debug and test builds reject scope admission under a Git lock
+or state guard, and reject waiting for Git under a state guard.
 
 1. Reserve the whole owner set together. The scope table sorts by Device,
    Project, project conversation slot, Workspace, Plan/Run/Task, Conversation,
@@ -260,6 +261,16 @@ install and publish it. A settings turn begins before scope admission. Other
 file and process work usually uses a separate physical claim and revalidates on
 return. Some admission probes retain a reservation with the app mutex
 released, such as directory pinning for agent launch.
+
+In #1806, fallback launch pinning took a median of 15 µs and a maximum of
+51 µs across 20 unpaused local pins. Narrowing that fallback would require
+revalidating the pinned checkout, its aliases, and retirement authority
+after pinning. The delivery drain held exclusive Device for a median of
+0.698 ms and a maximum of 1.222 ms across 30 unpaused replies on a fixture
+with 200 conversations and 700 tasks. A queued drain also delayed a later
+Project grant by 101.471 ms during a controlled 100 ms hold. Narrowing it
+requires separating request-owned delivery tickets from global retries,
+compaction, and legacy turns while preserving delivery order.
 
 ## 4. Implementation steps and tests
 

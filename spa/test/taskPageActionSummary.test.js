@@ -295,6 +295,8 @@ it("rolls a later press back to a serialized unwatch that landed before it", asy
   session.call.mockImplementation((method) => {
     if (method === "tasks.get") return new Promise(() => {});
     if (method === "tasks.unwatch") return unwatch.promise;
+    // The page also asks for the models that can listen (#261).
+    if (method !== "tasks.watch") return Promise.resolve({});
     return ++watches === 1 ? Promise.resolve(serializedReply({ watched: true, watch_started_after: "" })) : watch.promise;
   });
   const mounted = await mount(), button = mounted.button();

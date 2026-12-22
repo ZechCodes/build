@@ -1,4 +1,4 @@
-# Wire 3.59.0. 185 explicit operations, all advertised in the greeting.
+# Wire 3.61.0. 190 explicit operations, all advertised in the greeting.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -28,6 +28,7 @@ conversation.settings	PATCH	/v1/entities/{entity_id}/conversation-settings
 conversation.unwatch	DELETE	/v1/entities/{entity_id}/conversation-watch
 conversation.watch	PUT	/v1/entities/{entity_id}/conversation-watch
 device.metrics	GET	/v1/device/metrics
+device.metrics_history	GET	/v1/device/metrics/history/{range}
 entity.dismiss	POST	/v1/entities/{entity_id}/dismissals
 entity.mute	PUT	/v1/entities/{entity_id}/mute
 entity.seen	PUT	/v1/entities/{entity_id}/read-cursor
@@ -66,15 +67,19 @@ harnesses.list	GET	/v1/harnesses
 harnesses.refresh	POST	/v1/harness-refreshes
 models.list	GET	/v1/models
 ping	GET	/v1/health
+project.activity	POST	/v1/projects/{project_id}/activity-queries
+project.activity_commits	POST	/v1/projects/{project_id}/activity-commit-queries
 project.add_source	POST	/v1/projects/{project_id}/sources
 project.create	POST	/v1/projects
 project.delete	DELETE	/v1/projects/{project_id}
 project.archive	POST	/v1/projects/{project_id}/archives
 project.restore	POST	/v1/projects/{project_id}/restores
 project.discard_unused	POST	/v1/projects/{project_id}/unused-discards
+project.disk	GET	/v1/projects/{project_id}/disk
 project.ensure_conversation	POST	/v1/projects/{project_id}/conversation
 project.init_git	POST	/v1/projects/{project_id}/git-initializations
 project.list	GET	/v1/projects
+project.measure_disk	POST	/v1/projects/{project_id}/disk-measurements
 project.remove_source	DELETE	/v1/projects/{project_id}/sources/{source_id}
 project.set_compaction	PUT	/v1/projects/{project_id}/compaction-policy
 project.set_isolation	PUT	/v1/projects/{project_id}/isolation

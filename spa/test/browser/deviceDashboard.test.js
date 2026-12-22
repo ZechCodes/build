@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import partial from "../../../fixtures/api/device-metrics/partial.json" with { type: "json" };
+import { historyReply } from "../metricHistorySeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
@@ -38,6 +39,7 @@ async function openApp(page, basePath, { theme = "light", hash = "#/inbox", serv
   await loadBrowserModules(page, {
     app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js", rail: "src/core/inboxShell.js",
     toolbar: "src/core/toolbar.js", contexts: "src/core/deviceContexts.js", metrics: "src/core/deviceMetrics.js",
+    history: "src/core/deviceMetricHistory.js",
     support: "src/core/deviceMethodSupport.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js", merge: "src/core/feedMerge.js",
   }, basePath);
   await page.evaluate(async ({ devices, theme, hash, serves, cached, live, reading, projects }) => {
@@ -206,3 +208,61 @@ it("stays usable at 200% zoom, with 44px targets on a phone", async () => {
     await captureLayout(page, "device-overview-zoom-200.png");
   }, { width: 640, height: 450, deviceScaleFactor: 2, hasTouch: true });
 }, 30_000);
+
+/** How many charts each range's cached history draws, so the page tells which one it shows. */
+const CHARTS = { "24h": 3, "7d": 1, "30d": 2 };
+
+async function seedHistory(page) {
+  const replies = Object.entries(CHARTS).map(([range, charts]) => {
+    const reply = historyReply({ range });
+    return [range, { ...reply, series: reply.series.slice(0, charts) }];
+  });
+  await page.evaluate(async (replies) => {
+    const { cache, history } = window.__layoutModules;
+    for (const [range, reply] of replies) await cache.writeCached(history.metricHistoryAddress("workstation", range), { reply, problem: "" });
+  }, replies);
+}
+
+/** The address, the pressed button and the charts all name `range`, in one section. */
+async function showsRange(page, range, hash) {
+  await page.waitForFunction(({ range, hash, charts }) => location.hash === hash
+    && document.querySelectorAll(".metric-history").length === 1
+    && document.querySelector('.mh-ranges [aria-pressed="true"]')?.dataset.range === range
+    && document.querySelectorAll(".mh-chart").length === charts, { range, hash, charts: CHARTS[range] });
+}
+
+it.each([390, 1280])("keeps the history's range in the address through Back, Forward and a pasted link at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { serves: ["device.metrics", "device.metrics_history"] });
+    await seedHistory(page);
+    const paste = (hash) => page.evaluate((next) => { location.hash = next; }, hash);
+    const mark = () => page.evaluate(() => { document.querySelector(".metric-history").dataset.marked = ""; });
+    const marked = () => page.locator(".metric-history[data-marked]").count();
+    await paste(OVERVIEW);
+    await showsRange(page, "24h", OVERVIEW);
+    await expectFits(page, "#view, .device-dashboard, .metric-history, .mh-chart");
+    await page.locator(".metric-history").evaluate((section) => section.scrollIntoView({ block: "start" }));
+    await captureLayout(page, `device-overview-history-${width}.png`);
+
+    await mark();
+    await page.locator('.mh-ranges [data-range="7d"]').click();
+    await showsRange(page, "7d", `${OVERVIEW}?range=7d`);
+    expect(await marked()).toBe(1);
+
+    await page.goBack();
+    await showsRange(page, "24h", OVERVIEW);
+    expect(await marked()).toBe(0);
+    await page.goForward();
+    await showsRange(page, "7d", `${OVERVIEW}?range=7d`);
+    await mark();
+    await paste(`${OVERVIEW}?range=30d`);
+    await showsRange(page, "30d", `${OVERVIEW}?range=30d`);
+    expect(await marked()).toBe(0);
+    await page.goBack();
+    await showsRange(page, "7d", `${OVERVIEW}?range=7d`);
+    await page.goBack();
+    await showsRange(page, "24h", OVERVIEW);
+    await page.goBack();
+    await hashIs(page, "#/inbox");
+  }, { width, height: 900, hasTouch: width <= 760 });
+}, 45_000);

@@ -115,6 +115,284 @@ const trigger = page => ({
 const panel = page => page.getByRole("region", { name: grantsLabel });
 const byId = (page, id) => panel(page).locator(`[data-secret-row][data-patch-key="${id}"]`);
 
+it.each([
+  { name: "the cached grant", cached: true },
+  { name: "the no-saved-list notice", cached: false },
+])("paints $name in the first Secrets frame", async ({ cached }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: cached ? [[scope(pin), [pinGrant]]] : [] });
+    await menuCaret(page).click();
+    await secretsItem(page).waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.SECRETS_FIRST_FRAME_CPU || 4) });
+
+    // Open inside a frame so the observer is already running when the panel
+    // first becomes visible, even if mounting it takes more than one frame.
+    const first = await page.evaluate(() => new Promise(resolve => {
+      function sample() {
+        const grants = document.querySelector(".chat-secret-grants");
+        if (!grants?.getClientRects().length || getComputedStyle(grants).visibility !== "visible") {
+          requestAnimationFrame(sample);
+          return;
+        }
+        const list = grants.querySelector("[data-chat-secret-grants-list]");
+        const row = list.querySelector('[data-secret-row][data-patch-key="sec_pin"]');
+        resolve({
+          cachedRow: Boolean(row?.getClientRects().length),
+          noSavedList: list.textContent.includes("No saved list yet."),
+        });
+      }
+      requestAnimationFrame(() => {
+        // Exercise the completed cache path at any CPU rate. The held-read
+        // test below checks exactly when the fallback fires.
+        const schedule = window.setTimeout;
+        window.setTimeout = (callback, delay, ...args) => {
+          const timer = schedule.call(window, callback, delay, ...args);
+          if (delay === 400) window.clearTimeout(timer);
+          return timer;
+        };
+        try {
+          document.querySelector('.rail-head .rail-surface-menu [data-action="conversation:secrets"]').click();
+        } finally {
+          window.setTimeout = schedule;
+        }
+        sample();
+      });
+    }));
+
+    expect(first).toEqual({ cachedRow: cached, noSavedList: !cached });
+  });
+}, 30_000);
+
+async function holdInventorySupportRead(page, fail = false, kind = "secret-management-support") {
+  await page.evaluate(({ fail, kind }) => {
+    const get = IDBObjectStore.prototype.get;
+    const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete");
+    const held = new WeakSet();
+    let reached, release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    window.inventoryReadReached = new Promise(resolve => { reached = resolve; });
+    Object.defineProperty(IDBTransaction.prototype, "oncomplete", {
+      ...completion,
+      set(callback) {
+        completion.set.call(this, held.has(this) ? event => {
+          void waiting.then(() => callback.call(this, event));
+        } : callback);
+      },
+    });
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.transaction.mode === "readonly" && String(key).includes(`|${kind}|`)) {
+        reached();
+        if (fail) throw new DOMException("Fixture cache read refused", "SecurityError");
+        held.add(this.transaction);
+      }
+      return get.call(this, key);
+    };
+    window.releaseInventoryReads = () => {
+      IDBObjectStore.prototype.get = get;
+      Object.defineProperty(IDBTransaction.prototype, "oncomplete", completion);
+      release();
+    };
+  }, { fail, kind });
+}
+
+async function openWhileReadingInventory(page, fail = false) {
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 2000);
+  await holdInventorySupportRead(page, fail);
+  await menuCaret(page).press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => window.inventoryReadReached);
+}
+
+it.each([true, false])("paints the resolved recipient result first on a Secrets link (eligible: %s)", async eligible => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: "#/inbox", snapshots: [[scope(pin), [pinGrant]]] });
+    if (!eligible) {
+      await page.evaluate(({ deviceId, agentId }) => window.writeProjectRoster(
+        window.__flowDevices[deviceId].roster.agents.map(agent =>
+          agent.id === agentId ? { ...agent, state: "ended" } : agent),
+      ), { deviceId, agentId: pin.agent_id });
+    }
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    await holdInventorySupportRead(page, false, "project-agents");
+    await page.evaluate(hash => {
+      window.firstLinkedSecrets = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          const root = document.querySelector(".chat-secret-grants");
+          if (!root) return;
+          observer.disconnect();
+          resolve(root.querySelector("[data-chat-secret-grants-list]").textContent);
+        });
+        observer.observe(document.querySelector("#agent-rail"), { childList: true, subtree: true });
+      });
+      location.hash = hash;
+    }, `${projectRoute}&agentView=secrets`);
+    await page.evaluate(() => window.inventoryReadReached);
+    await page.locator("#rail-panel").waitFor({ state: "attached" });
+    expect(await page.locator(".chat-secret-grants").count()).toBe(0);
+
+    await page.evaluate(() => window.releaseInventoryReads());
+    const first = await page.evaluate(() => window.firstLinkedSecrets);
+    expect(first).toContain(eligible ? pinGrant.name : "Secrets are unavailable for this chat.");
+    await page.clock.resume();
+  });
+}, 30_000);
+
+it.each(["slow", "failed", "never-finishing"])("opens usable Secrets controls with a %s cache read", async outcome => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    const entries = await page.evaluate(() => history.length);
+    await openWhileReadingInventory(page, outcome === "failed");
+    if (outcome === "slow") {
+      await secretsItem(page).evaluate(item => {
+        item.closest(".splitbtn").querySelector(".caret").click();
+        item.click();
+      });
+      expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+      expect(await panel(page).count()).toBe(0);
+    }
+    if (outcome === "never-finishing") {
+      await page.clock.runFor(399);
+      expect(await panel(page).count()).toBe(0);
+      await page.clock.runFor(1);
+      expect(await panel(page).isVisible()).toBe(true);
+    } else await page.clock.runFor(400);
+    await page.clock.resume();
+
+    const heading = panel(page).getByRole("heading", { name: grantsLabel });
+    await heading.waitFor();
+    expect(await heading.evaluate(node => document.activeElement === node)).toBe(true);
+    expect(await panel(page).getByText("No saved list yet.").count()).toBe(0);
+    if (outcome === "failed") await panel(page).getByText("Secrets are unavailable for this chat.").waitFor();
+    if (outcome === "slow") {
+      await page.evaluate(() => window.releaseInventoryReads());
+      await byId(page, pinGrant.secret_id).waitFor();
+      expect(await panel(page).count()).toBe(1);
+    }
+    await panel(page).getByRole("button", { name: "Back to chat" }).press("Enter");
+    await panel(page).waitFor({ state: "detached" });
+    expect(await menuCaret(page).evaluate(node => document.activeElement === node)).toBe(true);
+  });
+}, 30_000);
+
+it.each(["Back", "switching chats"])("retires a waiting Secrets open after %s", async leave => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await openWhileReadingInventory(page);
+    expect(await panel(page).count()).toBe(0);
+    await page.evaluate(({ leave, agent }) => {
+      const app = window.__layoutModules.app;
+      if (leave === "Back") history.back();
+      else void app.go({ ...app.App.route, agent, agentView: undefined });
+    }, { leave, agent: worker.agent_id });
+    await page.clock.resume();
+    await page.waitForFunction(() => !window.__layoutModules.app.App.route.agentView);
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.clock.fastForward(1000);
+    expect(await panel(page).count()).toBe(0);
+  });
+}, 30_000);
+
+it("keeps painted grants and Copy ID focus when IndexedDB stands down", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant, taskGrant]]] });
+    await trigger(page).click();
+    const copy = byId(page, pinGrant.secret_id).getByRole("button", { name: "Copy ID" });
+    await copy.waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: () => Promise.resolve() },
+      });
+    });
+
+    const kind = "fixture-cache-failure";
+    await holdInventorySupportRead(page, true, kind);
+    expect(await page.evaluate(async ({ deviceId, kind }) => {
+      const { cache } = window.__layoutModules;
+      await cache.readCached({ deviceId, entityId: "", kind });
+      return cache.cacheHealth().state;
+    }, { deviceId, kind })).toBe("stood-down");
+    await copy.click();
+    await panel(page).getByText("Secret ID copied.").waitFor();
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(2);
+    expect(await copy.evaluate(node => node === document.activeElement)).toBe(true);
+
+    await page.evaluate(async ({ deviceId, accountId, coverage }) => {
+      const { cache, inventory } = window.__layoutModules;
+      cache.announceCacheEvidence(inventory.managementInventoryAddress(deviceId, accountId, coverage), {});
+      cache.announceCacheEvidence({ deviceId, entityId: "", kind: "projects" }, {});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { deviceId, accountId, coverage: scope(pin) });
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(2);
+    expect(await copy.evaluate(node => node === document.activeElement)).toBe(true);
+  });
+}, 30_000);
+
+it("keeps the Secrets panel visible when a phone opens another agent's grants", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]], [scope(worker), [workerGrant]]] });
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    await holdInventorySupportRead(page);
+    await page.evaluate(({ agent, oldGrant }) => {
+      const host = document.querySelector("#agent-rail");
+      const oldPanel = host.querySelector(".chat-secret-grants");
+      const seen = { oldRow: false, unavailable: false };
+      const observer = new MutationObserver(() => {
+        const next = host.querySelector(".chat-secret-grants");
+        if (!next || next === oldPanel) return;
+        seen.oldRow ||= Boolean(next.querySelector(`[data-patch-key="${oldGrant}"]`));
+        seen.unavailable ||= next.textContent.includes("Secrets are unavailable for this chat.");
+      });
+      observer.observe(host, { childList: true, subtree: true });
+      window.finishSecretsHandoff = () => { observer.disconnect(); return seen; };
+      window.__layoutModules.app.setChatAgentView(agent, "secrets");
+    }, { agent: worker.agent_id, oldGrant: pinGrant.secret_id });
+    await page.evaluate(() => window.inventoryReadReached);
+
+    expect(await panel(page).isVisible()).toBe(true);
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(0);
+    expect(await panel(page).getByText("Secrets are unavailable for this chat.").count()).toBe(0);
+    const composer = page.locator("#rail-footer textarea");
+    expect(await composer.count()).toBe(1);
+    expect(await composer.isVisible()).toBe(false);
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.clock.resume();
+    await byId(page, workerGrant.secret_id).waitFor();
+    expect(await byId(page, pinGrant.secret_id).count()).toBe(0);
+    expect(await page.evaluate(() => window.finishSecretsHandoff())).toEqual({ oldRow: false, unavailable: false });
+  }, { width: 390, height: 844 });
+}, 30_000);
+
+it("waits for the next inventory when the previous Secrets panel is hidden", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]], [scope(worker), [workerGrant]]] });
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    const attachedWhileHidden = await page.evaluate(() => {
+      const { shell } = window.__layoutModules;
+      shell.collapseChatOverPage();
+      return !shell.chatIsShown() && Boolean(document.querySelector(".chat-secret-grants"));
+    });
+    expect(attachedWhileHidden).toBe(true);
+    await holdInventorySupportRead(page);
+    await page.evaluate(agent => window.__layoutModules.app.setChatAgentView(agent, "secrets"), worker.agent_id);
+    await page.evaluate(() => window.inventoryReadReached);
+    expect(await page.locator(".chat-secret-grants").count()).toBe(0);
+
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.locator(`.chat-secret-grants [data-patch-key="${workerGrant.secret_id}"]`).waitFor({ state: "attached" });
+    await page.clock.resume();
+  }, { width: 390, height: 844 });
+}, 30_000);
+
 /** The strip of bubbles went with the rails (#1667): an agent is picked from
  *  the page's Agents overview, opened by the page's own button. */
 async function pickAgent(page, agentId) {
@@ -551,6 +829,7 @@ async function expectRailFace(page, { title, agent, view, newAgent }) {
     const { agent, agentView, newAgent } = window.__layoutModules.router.routeFromHash(location.hash);
     return { agent, view: agentView, newAgent };
   })).toEqual({ agent, view, newAgent });
+  if (view === "secrets") await panel(page).waitFor();
   expect(await panel(page).count()).toBe(view === "secrets" ? 1 : 0);
 }
 

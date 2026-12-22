@@ -1,0 +1,56 @@
+/* The History section of a device's page (metricHistory.js). The bars have a
+   blue of their own: checked for contrast on each theme's panel, and no status
+   colour, because a busy machine is not a broken one. */
+.metric-history { --mh-bar:#257de0; --mh-highest:color-mix(in srgb, var(--mh-bar) 38%, var(--panel));
+  display:grid; gap:12px; min-width:0; }
+:root[data-theme="dark"] .metric-history { --mh-bar:#338ced; }
+.mh-ranges { display:flex; flex-wrap:wrap; gap:8px; }
+.mh-ranges button { min-height:36px; padding:0 14px; border:1px solid var(--line); border-radius:999px;
+  background:none; color:var(--ink2); font:inherit; font-size:13px; cursor:pointer; }
+.mh-ranges button:hover { background:var(--hover); }
+.mh-ranges button[aria-pressed="true"] { background:var(--selected); border-color:var(--selected-border);
+  color:var(--selected-text); font-weight:600; }
+.mh-ranges button:focus-visible, .mh-plot:focus-visible, .mh-table-box:focus-visible,
+.mh-details summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.mh-notices, .mh-drives, .mh-key, .mh-readout, .mh-stale { margin:0; font-size:13px; color:var(--ink2); }
+.mh-notices:empty { display:none; }
+.mh-key { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; }
+.mh-key[hidden] { display:none; }
+.mh-key span { display:inline-flex; align-items:center; gap:6px; }
+.mh-swatch { width:10px; height:10px; border-radius:2px; }
+.mh-charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap:16px;
+  transition:opacity var(--motion-fast); }
+.mh-switching .mh-charts { opacity:.5; }
+.mh-chart { min-width:0; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.mh-title { margin:0 0 2px; font-size:15px; font-weight:650; overflow-wrap:anywhere; }
+/* Two lines are always kept, so reading along the bars moves nothing. */
+.mh-readout { min-height:2.9em; line-height:1.45; }
+.mh-stale { color:var(--amber); }
+.mh-top { display:flex; justify-content:space-between; gap:8px; margin:6px 0 2px; color:var(--dim); font-size:11px; font-variant-numeric:tabular-nums; }
+.mh-plot { display:flex; height:120px; border-top:1px solid var(--line2); border-bottom:1px solid var(--line3);
+  touch-action:pan-y; cursor:crosshair; }
+.mh-slot { position:relative; flex:1 1 0; min-width:0; }
+.mh-slot > span { position:absolute; bottom:0; left:50%; width:min(24px, max(2px, 100% - 2px));
+  transform:translateX(-50%); border-radius:min(4px, 40%) min(4px, 40%) 0 0; min-height:1px; }
+.mh-average { background:var(--mh-bar); }
+.mh-highest { background:var(--mh-highest); }
+.mh-gap { background:repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 5px); background-attachment:fixed; }
+.mh-chosen { background-color:var(--hover); }
+.mh-axis { display:flex; justify-content:space-between; gap:8px; margin-top:4px; color:var(--dim); font-size:11px; }
+.mh-details { margin-top:10px; font-size:13px; }
+.mh-details summary { width:max-content; padding:6px 0; color:var(--ink2); cursor:pointer; }
+.mh-table-box { max-height:260px; overflow:auto; }
+.mh-table { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+.mh-table th, .mh-table td { padding:5px 8px 5px 0; border-bottom:1px solid var(--line2); text-align:right; }
+.mh-table th:first-child { text-align:left; font-weight:400; }
+.mh-table thead th:nth-child(n) { position:sticky; top:0; background:var(--panel); font-weight:600; }
+.mh-table .mh-none { text-align:center; color:var(--dim); }
+@media (max-width: 760px) {
+  .mh-ranges button { min-height:44px; }
+  .mh-details summary { padding:13px 0; }
+}
+/* Forced colours drop backgrounds; the bars are the data, so they stay. */
+@media (forced-colors: active) {
+  .mh-average, .mh-highest, .mh-gap { forced-color-adjust:none; }
+  .metric-history { --mh-bar:CanvasText; --mh-highest:GrayText; }
+}

@@ -131,3 +131,102 @@ fn a_measurement_names_the_source_and_each_workspace_and_no_directory() {
     let reply = serde_json::to_string(&answer).unwrap();
     assert!(!reply.contains(dir.path().to_str().unwrap()), "{reply}");
 }
+
+/// What `method` answers while something else holds the app mutex.
+fn answered_while_held(
+    state: &std::sync::Arc<crate::app::AppMutex>,
+    method: &str,
+    params: Value,
+) -> Value {
+    let handler = AppState::handler(state.clone());
+    let _app = state.lock().unwrap();
+    handler.call(
+        crate::carrier::SessionSender::detached("project-details"),
+        req(method, params),
+    )
+}
+
+#[test]
+fn reads_answer_and_keep_their_refusal_codes_while_the_app_is_held() {
+    let (dir, repo) = init_repo();
+    let commit = |message: &str| {
+        crate::git_fixture::git_in(&repo, &["commit", "--allow-empty", "-m", message]);
+    };
+    commit("One more, so a page of one has a next");
+    let app = qa_state(&repo, dir.path());
+    let project_id = only_project(&app);
+    let state = app.shared();
+    let range = serde_json::to_value(all_of(&project_id)).unwrap();
+
+    let counted = answered_while_held(&state, "project.activity", range.clone());
+    assert!(counted["result"]["total"].as_u64() >= Some(2), "{counted}");
+    let unmeasured =
+        answered_while_held(&state, "project.disk", json!({ "project_id": project_id }));
+    assert_eq!(unmeasured["result"]["state"], "idle", "{unmeasured}");
+
+    let mut backwards = range.clone();
+    backwards["to"] = range["from"].clone();
+    let refused = answered_while_held(&state, "project.activity", backwards);
+    assert_eq!(refused["error_code"], "invalid_params", "{refused}");
+
+    let mut page = range;
+    page["limit"] = json!(1);
+    let first = answered_while_held(&state, "project.activity_commits", page.clone());
+    page["cursor"] = first["result"]["next_cursor"].clone();
+    assert!(page["cursor"].is_string(), "{first}");
+    commit("The history moves on");
+    let refused = answered_while_held(&state, "project.activity_commits", page);
+    assert_eq!(refused["error_code"], "conflict", "{refused}");
+}
+
+#[test]
+fn a_measurement_is_asked_for_by_name_and_answers_at_once() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let params = json!({ "project_id": only_project(&state) });
+    let answer = state.handle(req("project.measure_disk", params));
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(
+        ["queued", "measuring"].contains(&answer["result"]["state"].as_str().unwrap()),
+        "{answer}"
+    );
+}
+
+#[test]
+fn deleting_a_project_keeps_the_reads_and_refuses_a_new_measurement() {
+    let (dir, repo) = init_repo();
+    let app = qa_state(&repo, dir.path());
+    let project_id = only_project(&app);
+    let state = app.shared();
+    {
+        let mut app = state.lock().unwrap();
+        app.project_deletion_in_progress = true;
+        app.publish_read_metadata();
+    }
+
+    // A read the deletion does refuse, so the reads below pass a live fence.
+    let task = crate::api::v1::testing::fixture("tasks.review.get")["params"].clone();
+    let fenced = answered_while_held(&state, "tasks.review.get", task);
+    assert_eq!(fenced["error_code"], "unavailable", "{fenced}");
+
+    let range = serde_json::to_value(all_of(&project_id)).unwrap();
+    let project = json!({ "project_id": project_id });
+    for (method, params) in [
+        ("project.activity", range.clone()),
+        ("project.activity_commits", range),
+        ("project.disk", project.clone()),
+    ] {
+        let answer = answered_while_held(&state, method, params);
+        assert_eq!(answer["ok"], true, "{method}: {answer}");
+    }
+
+    let refused = AppState::handler(state.clone()).call(
+        crate::carrier::SessionSender::detached("project-details"),
+        req("project.measure_disk", project),
+    );
+    assert_eq!(refused["error_code"], "unavailable", "{refused}");
+    assert_eq!(
+        refused["error"],
+        crate::app::rpc::PROJECT_DELETION_IN_PROGRESS
+    );
+}

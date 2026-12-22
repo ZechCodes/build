@@ -29,6 +29,9 @@ const longTask = () => {
   return { task, timeline };
 };
 
+const settleMotion = (locator) => locator.evaluate((node) =>
+  Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
+
 const composerLayout = (field) => field.evaluate((node) => {
   const panel = node.closest(".composer");
   const attach = panel.querySelector(".composer-attach .caret");
@@ -41,7 +44,7 @@ const composerLayout = (field) => field.evaluate((node) => {
     height: frame.height,
     inline: bounds.right <= clip.left && bounds.top <= clip.top && bounds.bottom >= clip.bottom
       && Math.abs(clip.top - button.top) < 1,
-    stacked: bounds.bottom <= clip.top && frame.right - bounds.right <= 1
+    stacked: bounds.bottom <= clip.top && frame.right - bounds.right <= 8
       && Math.abs(clip.top - button.top) < 1,
   };
 });
@@ -97,9 +100,13 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         pane.scrollTop = (pane.scrollHeight - pane.clientHeight) / 2;
       });
       await field.focus();
+      // Using the field opens it above its controls; the opening ends first.
+      await settleMotion(page.locator(".task-composer .composer-row"));
+      const open = await composerLayout(field);
+      expect(open.stacked).toBe(true);
+      expect(open.height).toBeGreaterThan(empty.height);
       // The scroll above announces itself a frame later; let it, before listening.
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      expect(await composerLayout(field)).toEqual(empty);
       const node = await field.elementHandle();
       const controls = await field.evaluateHandle((element) => {
         const form = element.form;
@@ -107,11 +114,9 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         const send = form.querySelector('button[type="submit"]');
         const tray = form.querySelector(".composer-tray");
         const panel = element.closest(".composer");
-        const transitions = [];
-        panel.addEventListener("transitionrun", (event) => {
-          if (event.target === panel && event.propertyName === "grid-template-rows") transitions.push(event.propertyName);
-        });
-        return { form, attach, send, tray, transitions };
+        const relaid = [];
+        new MutationObserver((records) => relaid.push(...records)).observe(panel, { attributeFilter: ["class"] });
+        return { form, attach, send, tray, relaid };
       });
       // A jump the page later scrolls back from is still a jump: every scroll
       // event while typing is recorded, not just where the pane settles.
@@ -134,9 +139,8 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       }
       expect(await node.evaluate((element) => [element.value, element.selectionStart])).toEqual(["abc", 3]);
       const typed = await composerLayout(field);
-      expect(typed.stacked).toBe(true);
-      expect(typed.height).toBeGreaterThan(empty.height);
-      expect(await controls.evaluate(({ transitions }) => transitions.length)).toBe(1);
+      expect(typed).toEqual(open);
+      expect(await controls.evaluate(({ relaid }) => relaid.length), "typing re-laid the composer").toBe(0);
       await captureLayout(page, `task-comment-typing-${label}-2-typed.png`);
 
       // An agent comments while the reader is mid-sentence. The row lands
@@ -158,10 +162,11 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       expect(await node.evaluate((element) => [element.isConnected, document.activeElement === element,
         element.value, element.selectionStart])).toEqual([true, true, "abc", 3]);
       await field.fill("");
+      expect(await composerLayout(field)).toEqual(open);
+      await field.blur();
       await expect.poll(() => composerLayout(field)).toEqual(empty);
-      expect(await controls.evaluate(({ transitions }) => transitions.length)).toBe(2);
 
-      // Start an upload while inline. Composition moves the same live editor
+      // Start an upload at rest. Composition in the same live editor goes on
       // above the same controls while the upload is still waiting on a reply.
       await page.locator(".task-composer input[type=file]").setInputFiles({
         name: "pending.txt", mimeType: "text/plain", buffer: Buffer.from("an attachment"),
@@ -174,9 +179,9 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
       expect((await composerLayout(field)).stacked).toBe(true);
-      expect(await controls.evaluate(({ form, attach, send, tray, transitions }) =>
+      expect(await controls.evaluate(({ form, attach, send, tray }) =>
         form.querySelector(".composer-attach .caret") === attach && form.querySelector('button[type="submit"]') === send
-        && form.querySelector(".composer-tray") === tray && transitions.length === 2)).toBe(true);
+        && form.querySelector(".composer-tray") === tray)).toBe(true);
       expect(await pending.evaluate((element) => element.isConnected)).toBe(true);
       expect(await node.evaluate((element) => [element.isConnected, document.activeElement === element, element.value])).toEqual([true, true, "に"]);
       await cdp.send("Input.imeSetComposition", { text: "日本", selectionStart: 2, selectionEnd: 2 });

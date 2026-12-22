@@ -47,8 +47,8 @@ async function mountScrolledCommit(page, basePath) {
   await page.locator('[data-surface="code"] .file.capped .code').first().click();
   await page.waitForFunction(() => document.querySelector('[data-surface="code"] .file:not(.capped):not(.collapsed)'));
   await page.locator(CHIP).waitFor();
-  await page.locator(".rail-status-lead").waitFor();
-  await page.locator(".rail-status-pills > *").first().waitFor();
+  await page.locator(".rail-runtime").waitFor();
+  await page.locator(".floating-pill").first().waitFor();
   await page.locator('[data-surface="code"] .dscroll.dwindow').evaluate((scroller) => {
     scroller.scrollTop = 6000;
     scroller.dispatchEvent(new Event("scroll"));
@@ -61,7 +61,7 @@ async function startSampling(page) {
   await page.evaluate((selector) => {
     const chip = document.querySelector(selector);
     const tray = chip.closest(".composer-context");
-    const rows = [".rail-status", ".rail-status-lead", ".rail-status-pills", "#rail-panel .rail-head"].map((selector) => document.querySelector(selector));
+    const rows = [".rail-runtime", ".floating-panels-bar", "#rail-panel .rail-head"].map((selector) => document.querySelector(selector));
     window.__chipSamples = [];
     window.__chipRemoved = 0;
     window.__contextEvents = [];

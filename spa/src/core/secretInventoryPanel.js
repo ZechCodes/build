@@ -1,6 +1,7 @@
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { confirmAction } from "./confirm.js";
 import { copyText } from "./clipboard.js";
+import { cacheHealth } from "./localCache.js";
 import { inventoryRowOf } from "./secretInventoryMetadata.js";
 import { createSecretInventoryAudit } from "./secretInventoryAudit.js";
 import { canRevokeInventoryRow, inventoryRowMatches, inventoryRowsHtml } from "./secretInventoryRender.js";
@@ -76,11 +77,16 @@ function isSameGrant(left, right) {
 
 const actionControl = "button[data-secret-audit], button[data-secret-audit-more], button[data-secret-revoke], button[data-secret-copy], button[data-secret-edit], button[data-secret-edit-recover]";
 
+export function inventoryCacheUnavailable() {
+  const { state } = cacheHealth();
+  return state === "absent" || state === "stood-down";
+}
+
 /** The inventory owns metadata and keyed rows. An editor can be mounted by
  * its caller in the supplied overlay with the exact management row and trigger. */
 export function mountSecretInventory(host, {
   context, scope, retain, current, overlay, archived = () => false, agentName = id => id,
-  onEdit, onCoverage, controls = () => "", focusFallback = () => host.querySelector("[data-secret-scope-filter]"),
+  onEdit, onCoverage, onCacheUnavailable, controls = () => "", focusFallback = () => host.querySelector("[data-secret-scope-filter]"),
 }) {
   const cache = context.secretManagementCache;
   const lifetime = new AbortController();
@@ -247,7 +253,14 @@ export function mountSecretInventory(host, {
     paint();
   }
 
-  const stop = watchInventory(cache, scope, active, publish);
+  const stop = watchInventory(cache, scope, active, next => {
+    // Keep row actions bound to the saved inventory when storage stops answering.
+    if (!onCacheUnavailable || next.snapshot || !inventoryCacheUnavailable()) {
+      publish(next);
+    } else if (!state?.snapshot) {
+      onCacheUnavailable();
+    }
+  });
   host.addEventListener("click", click, { signal: lifetime.signal });
   host.addEventListener("change", change, { signal: lifetime.signal });
   return {

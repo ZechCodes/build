@@ -50,7 +50,7 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(await page.locator(".rail-harness-choice").allTextContents().then((labels) => labels.map((label) => label.trim())), ["Claude Code", "Codex", "Pi"]);
     await page.waitForFunction(() => document.getAnimations().every((animation) => animation.effect?.getTiming().iterations === Infinity));
     await page.screenshot({ path: join(output, `pi-agent-picker-${theme}.png`), animations: "disabled" });
-    await page.locator(".composer-reasoning .caret").click();
+    await page.locator(".composer-model-button").click();
     await page.screenshot({ path: join(output, `pi-efforts-${theme}.png`), animations: "disabled" });
     await page.keyboard.press("Escape");
 

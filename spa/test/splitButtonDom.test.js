@@ -228,6 +228,36 @@ describe("mountSplitButton in-flight guard (DOM)", () => {
     });
   });
 
+  // Pressing a button can settle the page around it: on a phone the
+  // conversation's ⋮ takes the focus from the composer, which folds, and the
+  // messages scroll to their end under a header that has not moved (#261).
+  describe("a scroll under an open menu", () => {
+    const openOver = () => {
+      const mounted = mount(pendingRun());
+      const scrolling = document.createElement("div");
+      scrolling.style.overflowY = "auto";
+      scrolling.append(mounted.container);
+      document.body.append(scrolling);
+      let top = 24;
+      mounted.container.querySelector(".splitbtn").getBoundingClientRect = () => new DOMRect(268, top, 32, 32);
+      mounted.caret.click();
+      return { ...mounted, scroll: (by) => { top -= by; scrolling.dispatchEvent(new Event("scroll")); } };
+    };
+
+    it("leaves the menu open when its button has not moved", () => {
+      const { menu, scroll } = openOver();
+      scroll(0);
+      expect(menu.hidden).toBe(false);
+    });
+
+    it("shuts the menu when the scroll moved its button", () => {
+      const { menu, scroll } = openOver();
+      scroll(0);
+      scroll(12);
+      expect(menu.hidden).toBe(true);
+    });
+  });
+
   // Every caller of this component sits under a poll. A tick that would mount
   // the very same button must not take the menu the user just opened.
   describe("a remount under an open menu", () => {

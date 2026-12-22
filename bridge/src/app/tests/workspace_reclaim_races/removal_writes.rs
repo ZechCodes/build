@@ -1,5 +1,6 @@
 use super::super::workflow::lifecycle_offlock::frame_on_a_thread;
 use super::*;
+use crate::test_support::close_state;
 use std::time::Duration;
 
 #[test]
@@ -279,7 +280,7 @@ fn partial_checkout_removal_keeps_turns_out_of_the_surviving_root() {
     );
     assert!(!root.join(".build").exists(), "the checkout was scaffolded");
     assert_eq!(retained_turns(&state.lock().unwrap(), &agent.0), 1);
-    drop(state);
+    close_state(state);
 
     let reopened = assert_partial_removal_hold_after_restart(tmp.path(), &agent.0, &root);
     assert_cleanup_retry_removes_workspace(
@@ -566,7 +567,7 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
 
     let agent = (survivor.clone(), persisted[0].agents[0].id.clone());
     post_during_removal(&state, &agent);
-    drop(state);
+    close_state(state);
     drop(store);
 
     assert_reused_name_keeps_old_turn_held(tmp.path(), &project, &root, survivor);

@@ -3967,6 +3967,185 @@
         }
       }
     },
+    "/v1/device/metrics/history/{range}": {
+      "get": {
+        "operationId": "device_metrics_history",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "range",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to device.metrics_history. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "device.metrics_history",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/device_metrics.rs",
+          "params": "MetricsHistoryParams",
+          "result": "MetricHistoryReply",
+          "fixture": "fixtures/api/v1/device.metrics_history.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "now": "2026-12-22T03:10:05Z",
+                        "range": "24h",
+                        "from": "2026-12-21T03:10:05Z",
+                        "to": "2026-12-22T03:10:05Z",
+                        "status": "recording",
+                        "series": [
+                          {
+                            "id": "cpu",
+                            "kind": "cpu",
+                            "label": "CPU",
+                            "unit": "percent",
+                            "bucket_seconds": 900,
+                            "last_sampled_at": "2026-12-22T03:10:00Z",
+                            "points": [
+                              {
+                                "start": "2026-12-22T02:30:00Z",
+                                "first_sampled_at": "2026-12-22T02:30:07Z",
+                                "last_sampled_at": "2026-12-22T02:44:52Z",
+                                "average": 18.5,
+                                "maximum": 61.2,
+                                "samples": 60,
+                                "total_bytes": null
+                              },
+                              {
+                                "start": "2026-12-22T03:00:00Z",
+                                "first_sampled_at": "2026-12-22T03:00:07Z",
+                                "last_sampled_at": "2026-12-22T03:10:00Z",
+                                "average": 12.4,
+                                "maximum": 30,
+                                "samples": 41,
+                                "total_bytes": null
+                              }
+                            ]
+                          },
+                          {
+                            "id": "memory",
+                            "kind": "memory",
+                            "label": "Memory",
+                            "unit": "bytes",
+                            "bucket_seconds": 900,
+                            "last_sampled_at": "2026-12-22T03:10:00Z",
+                            "points": [
+                              {
+                                "start": "2026-12-22T03:00:00Z",
+                                "first_sampled_at": "2026-12-22T03:00:07Z",
+                                "last_sampled_at": "2026-12-22T03:10:00Z",
+                                "average": 21474836480,
+                                "maximum": 22548578304,
+                                "samples": 41,
+                                "total_bytes": 67108864000
+                              }
+                            ]
+                          },
+                          {
+                            "id": "drv_5f0c2a9b1e7d4c36",
+                            "kind": "drive",
+                            "label": "System drive",
+                            "unit": "bytes",
+                            "bucket_seconds": 900,
+                            "last_sampled_at": "2026-12-22T03:10:04Z",
+                            "points": [
+                              {
+                                "start": "2026-12-22T03:00:00Z",
+                                "first_sampled_at": "2026-12-22T03:10:04Z",
+                                "last_sampled_at": "2026-12-22T03:10:04Z",
+                                "average": 410000000000,
+                                "maximum": 410000000000,
+                                "samples": 1,
+                                "total_bytes": 500000000000
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/entities/{entity_id}/dismissals": {
       "post": {
         "operationId": "entity_dismiss",
@@ -10572,7 +10751,8 @@
                                   "xhigh",
                                   "max",
                                   "ultra"
-                                ]
+                                ],
+                                "audio_input": true
                               }
                             ],
                             "binary": "codex",
@@ -10670,6 +10850,308 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Reply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/activity-queries": {
+      "post": {
+        "operationId": "project_activity",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.activity. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.activity",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/project_details.rs",
+          "params": "ActivityParams",
+          "result": "Activity",
+          "fixture": "fixtures/api/v1/project.activity.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "from": "2026-12-01T05:00:00Z",
+                "to": "2026-12-23T05:00:00Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "now": "2026-12-22T10:00:00Z",
+                        "from": "2026-12-01T05:00:00Z",
+                        "to": "2026-12-23T05:00:00Z",
+                        "revision": "6f1c0b7d5a9e4c3281d0f7b6a5e4d3c2",
+                        "bucket_minutes": 15,
+                        "buckets": [
+                          {
+                            "at": "2026-12-21T14:30:00Z",
+                            "commits": 5
+                          },
+                          {
+                            "at": "2026-12-22T09:15:00Z",
+                            "commits": 1
+                          }
+                        ],
+                        "total": 6,
+                        "partial": true,
+                        "sources": [
+                          {
+                            "id": "source-1",
+                            "name": "app",
+                            "path": "/home/me/app",
+                            "status": "ok",
+                            "branches": 5,
+                            "commits": 4
+                          },
+                          {
+                            "id": "source-3",
+                            "name": "archive",
+                            "path": "/home/me/archive",
+                            "status": "partial",
+                            "branches": 2,
+                            "commits": 2
+                          },
+                          {
+                            "id": "source-2",
+                            "name": "notes",
+                            "path": "/home/me/notes",
+                            "status": "not_tracked",
+                            "branches": 0,
+                            "commits": 0
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/activity-commit-queries": {
+      "post": {
+        "operationId": "project_activity_commits",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.activity_commits. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.activity_commits",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/project_details.rs",
+          "params": "ActivityCommitsParams",
+          "result": "ActivityCommits",
+          "fixture": "fixtures/api/v1/project.activity_commits.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "from": "2026-12-22T05:00:00Z",
+                "to": "2026-12-23T05:00:00Z",
+                "limit": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "revision": "6f1c0b7d5a9e4c3281d0f7b6a5e4d3c2",
+                        "commits": [
+                          {
+                            "hash": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                            "short": "4b825dc",
+                            "subject": "Show the calendar",
+                            "author": "Sam",
+                            "authored_at": "2026-12-22T09:20:11Z",
+                            "source_id": "source-1",
+                            "source_path": "/home/me/app"
+                          }
+                        ],
+                        "next_cursor": "6f1c0b7d5a9e4c3281d0f7b6a5e4d3c2.1797915600.1798002000.1797931211.4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                        "partial": false
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -11960,6 +12442,161 @@
         }
       }
     },
+    "/v1/projects/{project_id}/disk": {
+      "get": {
+        "operationId": "project_disk",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.disk. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.disk",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/project_details.rs",
+          "params": "DiskParams",
+          "result": "ProjectDisk",
+          "fixture": "fixtures/api/v1/project.disk.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "now": "2026-12-22T10:00:00Z",
+                        "state": "idle",
+                        "measurement": {
+                          "measured_at": "2026-12-22T09:58:00Z",
+                          "partial": true,
+                          "drive_unavailable": false,
+                          "total_bytes": 7516192768,
+                          "items": [
+                            {
+                              "id": "source:source-1",
+                              "kind": "source",
+                              "name": "app",
+                              "status": "ok",
+                              "bytes": 5368709120,
+                              "measured_at": "2026-12-22T09:57:10Z",
+                              "unreadable": 0
+                            },
+                            {
+                              "id": "workspace:w-1",
+                              "kind": "workspace",
+                              "name": "Calendar",
+                              "status": "drive_unavailable",
+                              "bytes": 2147483648,
+                              "measured_at": "2026-12-20T08:00:00Z",
+                              "unreadable": 0
+                            }
+                          ],
+                          "shared": [
+                            {
+                              "id": "reviews:9c1e",
+                              "kind": "reviews",
+                              "name": "app",
+                              "status": "ok",
+                              "bytes": 104857600,
+                              "measured_at": "2026-12-22T09:57:01Z",
+                              "unreadable": 0,
+                              "projects": [
+                                {
+                                  "id": "proj-1",
+                                  "name": "App"
+                                },
+                                {
+                                  "id": "proj-2",
+                                  "name": "Site"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/projects/{project_id}/conversation": {
       "post": {
         "operationId": "project_ensure_conversation",
@@ -12242,6 +12879,126 @@
                             }
                           }
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/disk-measurements": {
+      "post": {
+        "operationId": "project_measure_disk",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to project.measure_disk. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "project.measure_disk",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/project_details.rs",
+          "params": "DiskParams",
+          "result": "MeasureDisk",
+          "fixture": "fixtures/api/v1/project.measure_disk.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "state": "measuring"
                       }
                     }
                   }
@@ -16574,7 +17331,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.59.0",
+                        "api_version": "3.61.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -16627,6 +17384,7 @@
                           "conversation.watch",
                           "conversations.settings",
                           "device.metrics",
+                          "device.metrics_history",
                           "diffs.perFile",
                           "entity.dismiss",
                           "entity.mute",
@@ -16688,18 +17446,23 @@
                           "messages.context",
                           "messages.fromAgent",
                           "messages.taskNotices",
+                          "models.audioInput",
                           "models.installedCli",
                           "models.list",
                           "params.strict",
                           "ping",
+                          "project.activity",
+                          "project.activity_commits",
                           "project.add_source",
                           "project.archive",
                           "project.create",
                           "project.delete",
                           "project.discard_unused",
+                          "project.disk",
                           "project.ensure_conversation",
                           "project.init_git",
                           "project.list",
+                          "project.measure_disk",
                           "project.remove_source",
                           "project.rename",
                           "project.restore",

@@ -58,6 +58,12 @@ pub trait OpeningHooks {
         Ok(true)
     }
     fn workspace_changed(&self, workspace: &Workspace) -> Result<(), String>;
+    fn watch_on_create(&self) -> bool {
+        false
+    }
+    /// Records the successful commit while the receiver locks still protect it.
+    /// The hook cannot take the app mutex or wait for another review or Git lock.
+    fn review_published(&self, _project_path: &str, _review: &Review) {}
     /// Adapters whose dispatch calls back into the app deliver after the
     /// journal is released, through [`settle_reviewer_dispatch`].
     fn delivers_at_settlement(&self) -> bool {

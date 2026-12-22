@@ -152,8 +152,11 @@ it.each([
     await fourthTick.click({ position: { x: 2, y: 12 } });
     await expect.poll(() => fourthTick.getAttribute("aria-current")).toBe("location");
     await expect.poll(() => row(page, 9).evaluate((node) => {
-      const header = node.closest(".rail-panel").querySelector(".rail-head");
-      return Math.abs(node.getBoundingClientRect().top - header.getBoundingClientRect().bottom);
+      const body = node.closest(".rail-body");
+      const header = node.closest(".rail-panel").querySelector(".rail-head").getBoundingClientRect().bottom;
+      // Reading starts below the head and the activity pill's room under it (#261).
+      const readingTop = body.getBoundingClientRect().top + parseFloat(getComputedStyle(body).scrollPaddingTop);
+      return Math.abs(node.getBoundingClientRect().top - Math.max(header, readingTop));
     })).toBeLessThan(2);
     await page.keyboard.press("Tab");
     const fifthTick = tick(4);

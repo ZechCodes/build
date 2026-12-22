@@ -84,9 +84,10 @@ for (const [name, viewport] of VIEWPORTS) {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountLayout(page, markup(), { basePath, styles: "#toolbar{padding:12px 20px} #root{padding:24px}" });
       await mountSeededRail(page, basePath);
-      const pill = page.locator('[data-surface-kind="subagents"]');
+      const pill = page.locator('[data-floating-panel="subagents"]');
       await pill.waitFor({ timeout: 5000 });
-      assert.equal(await pill.locator(".surface-pill-count").textContent(), "3");
+      // The workspace's agents join the project's own as its row is read.
+      await pill.locator(".floating-pill-count").getByText("3", { exact: true }).waitFor({ timeout: 5000 });
       await pill.click();
       await page.waitForSelector('.surface-group[data-group="build_agents"]:not([hidden])', { timeout: 5000 });
       await page.waitForFunction(() => !document.querySelector("#rail-panel")?.getAnimations({ subtree: true })

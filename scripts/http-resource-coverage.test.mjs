@@ -355,7 +355,8 @@ const sourceFingerprintParts = {
   // and environment edits require a fresh capable greeting and publish cache
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
-  "core/archivedProjectView.js": ["41134680", "a6e2bfb7", "91ef26ac", "e30cf274", "a73f420b", "fa58c888", "31e676c3", "005af22c"],
+  // #261: only composer selectors changed; RPC call sites and params are unchanged.
+  "core/archivedProjectView.js": ["718238af", "4904c18b", "8f88c30a", "459a8235", "b797839f", "0ef5d1e3", "c16df600", "25b9e355"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -389,11 +390,14 @@ const sourceFingerprintParts = {
   // #1793: Repaint chat headers from the cached project list without changing RPC dispatch.
   // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
   // #245: A named agent is awaited through the existing roster and feed refreshes; no new RPC method.
+  // #261: The composer, activity pill and voice recipient read cached state; sends keep the existing post route.
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
-  "core/agentRail.js": ["fd997be8", "450d85c7", "1f522eac", "957a193d", "8f141bf4", "68a8cdbf", "bc8f698e", "76e31407"],
+  // #289: The combined rail also paints the cached Secrets panel before the roster read (#1817); no new RPC method or producer.
+  "core/agentRail.js": ["25e43cae", "6fcdd8d6", "327e834b", "bfc6a258", "cd8d1438", "cb42615e", "3b0d728b", "58d8fc84"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
-  "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
+  // #261: category order and the Todos label only; the storage producer is unchanged.
+  "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
   "core/bridgeApi/v1/compactionParams.js": ["9c2576a7", "a018eb27", "39bb320a", "61974f89", "350af093", "a3cc7df1", "3f630e38", "121f666d"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
@@ -434,7 +438,8 @@ const sourceFingerprintParts = {
   "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
-  "core/chatRepository.js": ["42e3a6ec", "528c3592", "955ab5db", "a021a5f7", "10a0fb7c", "d665a40e", "ff532221", "71284c71"],
+  // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
+  "core/chatRepository.js": ["97c488ca", "62940765", "04fa7b32", "928626b2", "865451c9", "300e6772", "b1dc68a8", "acc55c44"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -473,7 +478,8 @@ const sourceFingerprintParts = {
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["7788d8ee", "bacf3883", "ffa643e1", "3b36a506", "db9dffd3", "dfa80080", "0c86ca72", "d14069e0"],
+  // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
+  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -541,7 +547,7 @@ const sourceFingerprintParts = {
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
   "core/secretEditOperations.js": ["083fb733", "4e8df36a", "58e54f4a", "2c440703", "219e8534", "16a1fff0", "3148300e", "d46d019e"],
-  "core/secretInventoryPanel.js": ["1c960964", "e2b45061", "41cb9f59", "d7f8397a", "39d698df", "ef055112", "4c13c27b", "955ea4b1"],
+  "core/secretInventoryPanel.js": ["754988dc", "92e411f4", "631e1d9f", "98fcc606", "b61ad61d", "4caf8f3e", "61960eb3", "fb5400f0"],
   "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
@@ -556,7 +562,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["3b284a09", "8421cd85", "0f5c701d", "a5ac46d1", "3ff35182", "097eea21", "c8c94c29", "d379639f"],
+  "core/shell.js": ["7c99ea7b", "2bb33126", "2e37ed74", "f2aa5ff7", "1628de7b", "797af77c", "4a9501bb", "a0d5395b"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
@@ -574,14 +580,16 @@ const sourceFingerprintParts = {
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
-  "core/taskChatComposer.js": ["4a46d555", "70f85cdd", "c07b3b3d", "a6330850", "80d701bd", "6077871c", "f09cebc5", "d99392cf"],
+  // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
+  "core/taskChatComposer.js": ["ae763a00", "d900cc95", "ad83aff4", "44cbbdc5", "2678ef87", "6cd751ba", "97bf1581", "3a9f8ae2"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
   "core/taskAggregateReads.js": ["145d7d37", "d5b65ef2", "fca15f4d", "c61a586c", "f62233a0", "b8b309eb", "4a69f9d4", "8575b030"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
-  "core/taskComposer.js": ["b3e3e8ef", "e61931f9", "e619d300", "522b2c20", "e57abd93", "6b8c642f", "d1eb3a0c", "6eb0c624"],
+  // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
+  "core/taskComposer.js": ["6f5bd404", "88f6d169", "11bfcfa2", "d49a89ae", "63bc2b01", "381f85a7", "96a0127d", "89ad8a9e"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
@@ -613,7 +621,8 @@ const sourceFingerprintParts = {
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
-  "core/trackerTaskPage.js": ["999da9ea", "e86c1538", "412267f4", "5cd545e3", "b038a790", "84afbf05", "03977a6b", "bf48740d"],
+  // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
+  "core/trackerTaskPage.js": ["5e35c94f", "a7527137", "39dfd433", "bfc28e73", "eeeac4fa", "35b11f90", "b89503a4", "8f800686"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -711,6 +720,8 @@ const sourceFingerprintParts = {
   "core/writeOperationProgress.js": ["612c1fc7", "78d4b658", "fb001a3b", "01eb5aba", "a6a82b1a", "0389924d", "06c8355f", "bdae5355"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   "core/createWorkspaceWizardModel.js": ["5d81122c", "1546b1ba", "be508131", "f44fad44", "fd3f6ba2", "3a54045f", "e036bae4", "5751fd4b"],
+  // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.
+  "core/deviceMetricHistory.js": ["daca389e", "edc495a2", "1f2eee82", "7862d34f", "114805a1", "dae6631a", "044e275c", "ea39ce1b"],
   // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.
   "core/deviceMetricsRefresh.js": ["63d8b6c3", "827a4096", "30b77556", "7a0d4ef7", "7b4db094", "5e914a61", "dc4723c1", "e89dfba4"],
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
@@ -838,6 +849,11 @@ const dynamicSites = {
   ],
   "core/filesUploads.js": [
     "fileUploadRpc ( contextFor ( deviceId ) )"
+  ],
+  // #276: HISTORY_METHOD is the mapped device.metrics_history.
+  "core/deviceMetricHistory.js": [
+    "ask ( deviceId )",
+    "context . call ( HISTORY_METHOD )"
   ],
   // #275: METHOD is the mapped device.metrics.
   "core/deviceMetricsRefresh.js": [
@@ -1574,7 +1590,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /185 explicit resource routes; generated artifacts current/);
+  assert.match(output, /190 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1601,7 +1617,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 185);
+  assert.equal(manifest.operations.length, 190);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

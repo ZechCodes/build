@@ -288,7 +288,10 @@ impl AppState {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
         task.require_commentable()?;
-        let body = edits::comment_body(params, secret_request.is_some())?;
+        let carries_files = params["attachments"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty());
+        let body = edits::comment_body(params, secret_request.is_some() || carries_files)?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
         let device_files = params
             .get("attachments")
@@ -788,6 +791,30 @@ impl AppState {
     /// Called after the write lands, never before: a subscriber told to refetch
     /// ahead of the commit would read the state the write is about to replace.
     pub(in crate::app) fn note_tasks_changed(&self, project_id: &str, task_id: &str) {
+        let (changed, counts_changed) = self.prepare_tasks_changed(project_id, task_id);
+        if self.snapshot_projection_initialized() {
+            self.publish_snapshot_projection();
+        }
+        self.changes.note_tasks(project_id, &changed);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn note_review_opening_changed(
+        &self,
+        project: &str,
+        workspace: &str,
+        task: &str,
+        parent: Option<String>,
+    ) {
+        let (mut changed, _) = self.prepare_tasks_changed(project, task);
+        changed.extend(parent);
+        self.note_board_lists_while_reconciling(crate::changes::BoardLists::WORKSPACES);
+        self.changes.note_tasks(project, &changed);
+        self.changes
+            .note_kind(workspace, crate::changes::Kind::State);
+    }
+
+    fn prepare_tasks_changed(&self, project_id: &str, task_id: &str) -> (Vec<String>, bool) {
         let mut changed = vec![task_id.to_string()];
         if let Some(project) = self.projects.get(project_id) {
             self.note_task_admission_keys([(task_id, project.project_key.as_str())]);
@@ -803,10 +830,8 @@ impl AppState {
             if let Err(error) = self.refresh_project_snapshot_task_observations(project_id) {
                 eprintln!("watched task observation {project_id}: {error}");
             }
-            self.publish_snapshot_projection();
         }
-        self.changes.note_tasks(project_id, &changed);
-        self.note_project_list_counts(counts_changed);
+        (changed, counts_changed)
     }
 
     fn note_task_admission_keys<'a>(&self, entries: impl IntoIterator<Item = (&'a str, &'a str)>) {

@@ -116,7 +116,7 @@ while read -r line; do
       echo '{"id":1,"result":{"userAgent":"build_bridge_probe/0.155.1 (Linux Unknown; x86_64) unknown (build_bridge_probe; 0)"}}' ;;
     *'"model/list"'*'"cursor":null'*)
       echo '{"method":"remoteControl/status/changed","params":{"status":"disabled"}}'
-      echo '{"id":2,"result":{"data":[{"id":"gpt-6-astra","model":"gpt-6-astra","displayName":"GPT-6-Astra","hidden":false,"isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"ultra","description":"Max"}]},{"id":"gpt-reserve","model":"gpt-reserve","displayName":"GPT-Reserve","hidden":true,"supportedReasoningEfforts":[]}],"nextCursor":"page-2"}}' ;;
+      echo '{"id":2,"result":{"data":[{"id":"gpt-6-astra","model":"gpt-6-astra","displayName":"GPT-6-Astra","hidden":false,"isDefault":true,"inputModalities":["text","image","audio"],"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"ultra","description":"Max"}]},{"id":"gpt-reserve","model":"gpt-reserve","displayName":"GPT-Reserve","hidden":true,"inputModalities":["text","image"],"supportedReasoningEfforts":[]}],"nextCursor":"page-2"}}' ;;
     *'"model/list"'*)
       echo '{"id":3,"result":{"data":[{"id":"gpt-5.5","model":"gpt-5.5","displayName":"GPT-5.5","hidden":false,"supportedReasoningEfforts":[{"reasoningEffort":"xhigh","description":"Extra"}]}],"nextCursor":null}}' ;;
   esac
@@ -139,6 +139,7 @@ fn codex_lists_every_model_on_every_page_and_its_version() {
                 label: "GPT-6-Astra".into(),
                 hidden: false,
                 efforts: vec!["low".into(), "ultra".into()],
+                audio_input: true,
             },
             ListedModel {
                 resolved_id: None,
@@ -146,6 +147,7 @@ fn codex_lists_every_model_on_every_page_and_its_version() {
                 label: "GPT-Reserve".into(),
                 hidden: true,
                 efforts: vec![],
+                audio_input: false,
             },
             ListedModel {
                 resolved_id: None,
@@ -153,6 +155,7 @@ fn codex_lists_every_model_on_every_page_and_its_version() {
                 label: "GPT-5.5".into(),
                 hidden: false,
                 efforts: vec!["xhigh".into()],
+                audio_input: false,
             },
         ])
     );

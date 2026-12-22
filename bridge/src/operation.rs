@@ -330,6 +330,7 @@ impl OperationPayload {
                 } else {
                     Vec::new()
                 },
+                recordings: recordings(message),
             });
         }
         let mut tools = Vec::new();
@@ -347,6 +348,7 @@ impl OperationPayload {
         asks.merge(TurnAttachments {
             replies: Vec::new(),
             tools,
+            ..Default::default()
         });
         asks
     }
@@ -411,6 +413,31 @@ fn is_dependency_notice(message: &ThreadMessage) -> bool {
             .operation_id
             .as_deref()
             .is_some_and(|id| id.starts_with(DEPENDENCY_NOTICE_OPERATION_PREFIX))
+}
+
+/// The audio a model can be handed as sound. Any other format still reaches
+/// the agent as the file its message names.
+const HEARD_MIMES: [&str; 5] = [
+    "audio/wav",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/webm",
+    "audio/ogg",
+];
+
+/// Whether `attachment` is audio a model could listen to.
+pub(crate) fn is_recording(attachment: &crate::thread::MessageAttachment) -> bool {
+    HEARD_MIMES.contains(&attachment.mime.as_str())
+}
+
+/// The audio files `message` carries that a model could listen to.
+fn recordings(message: &crate::thread::ThreadMessage) -> Vec<std::path::PathBuf> {
+    message
+        .attachments
+        .iter()
+        .filter(|attachment| is_recording(attachment))
+        .map(|attachment| attachment.path.as_str().into())
+        .collect()
 }
 
 /// Where `message` is answered: see [`OperationPayload::turn_attachments`].
@@ -878,6 +905,33 @@ mod tests {
         );
     }
 
+    /// Sound a model can take is handed over in the order it was sent; other
+    /// files, and audio in a format no model takes, stay with the words.
+    #[test]
+    fn only_audio_a_model_can_hear_is_a_recording() {
+        let mut delivered = payload();
+        let file = |name: &str, mime: &str| crate::thread::MessageAttachment {
+            name: name.into(),
+            path: format!(".build/attachments/{name}"),
+            mime: mime.into(),
+            size: 9,
+        };
+        delivered.messages[0].attachments = vec![
+            file("shot.png", "image/png"),
+            file("second.webm", "audio/webm"),
+            file("clip.webm", "video/webm"),
+            file("song.flac", "audio/flac"),
+            file("first.wav", "audio/wav"),
+        ];
+        assert_eq!(
+            delivered.turn_attachments().recordings,
+            [
+                std::path::PathBuf::from(".build/attachments/second.webm"),
+                ".build/attachments/first.wav".into(),
+            ]
+        );
+    }
+
     /// A comment on a task is answered on that task, whether it reached the
     /// agent as a tracking notice or inside a delivery beside other words;
     /// Build's other notices ask for no answer.
@@ -921,6 +975,7 @@ mod tests {
             TurnAttachments {
                 replies: vec![on_the_task.clone()],
                 tools: vec![BuildTool::ReadComment],
+                ..Default::default()
             }
         );
 

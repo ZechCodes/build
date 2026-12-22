@@ -4,6 +4,7 @@
 pub(in crate::app) mod mixed;
 mod publication;
 pub(in crate::app) mod scopes;
+mod unfenced;
 pub(in crate::app) use publication::{ObservationPatch, ObservationReceipts};
 
 #[cfg(test)]
@@ -13,8 +14,9 @@ use super::read_view::ReadViewSlot;
 use super::AppState;
 use crate::api::{self, ApiError};
 use crate::app::AppMutex;
-use crate::device_metrics::{DeviceMetricsService, StorageRoot};
+use crate::device_metrics::DeviceMetricsService;
 use crate::execution::{AfterReply, FrameReply, PreparedObservation};
+use crate::project_details::ProjectDetails;
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
@@ -114,6 +116,7 @@ pub(in crate::app) struct ObservationService {
     admission: Option<Arc<crate::update::AdmissionGate>>,
     github: crate::github::GithubCli,
     device_metrics: Arc<DeviceMetricsService>,
+    project_details: Arc<ProjectDetails>,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
     clock: Arc<crate::timing::FrameClock>,
@@ -123,14 +126,13 @@ pub(in crate::app) struct ObservationService {
 enum Job {
     Scope(scopes::ScopeReadJob),
     Mixed(mixed::MixedJob),
-    Github(crate::github::GithubCli),
-    DeviceMetrics(Arc<DeviceMetricsService>, Vec<StorageRoot>),
+    Unfenced(unfenced::UnfencedJob),
 }
 
 enum Fence {
     Scope(scopes::ScopeReadFence),
     Mixed(mixed::MixedFence),
-    /// Answers about the machine, which no committed state can outdate.
+    /// No later commit can outdate the answer.
     Unfenced,
 }
 
@@ -141,6 +143,7 @@ impl AppState {
             admission: self.update_admission(),
             github: self.github.clone(),
             device_metrics: self.device_metrics.clone(),
+            project_details: self.project_details.clone(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
             clock: self.frame_clock.clone(),
@@ -211,14 +214,7 @@ impl ObservationService {
                                 job.run_with_reply_work(after_reply)
                             }
                             Job::Mixed(job) => job.run(),
-                            Job::Github(github) => github
-                                .list_repos()
-                                .map(|repos| json!({"repos":repos}))
-                                .map_err(ApiError::classify),
-                            Job::DeviceMetrics(metrics, roots) => {
-                                super::device_metrics::answer(&metrics, &roots)
-                                    .map_err(ApiError::classify)
-                            }
+                            Job::Unfenced(job) => job.run(),
                         }
                     )?;
                     trace_phase!(
@@ -291,12 +287,9 @@ impl ObservationService {
             self.clock
                 .mark_request(frame, "prepare_family_start", std::time::Instant::now());
         }
-        let (job, fence) = if method == "github.repos" {
-            (Job::Github(self.github.clone()), Fence::Unfenced)
-        } else if method == "device.metrics" {
-            let roots = context.scopes.storage_roots();
-            let job = Job::DeviceMetrics(self.device_metrics.clone(), roots);
-            (job, Fence::Unfenced)
+        let unfenced = unfenced::UnfencedJob::prepare(self, &context.scopes, method, &params)?;
+        let (job, fence) = if let Some(job) = unfenced {
+            (Job::Unfenced(job), Fence::Unfenced)
         } else if scopes::METHODS.contains(&method) {
             let job = self.prepare_scoped(&context.scopes, method, &params)?;
             let fence = job.fence();
@@ -507,35 +500,71 @@ mod github_tests {
 }
 
 #[cfg(test)]
-mod device_metrics_tests {
+mod unfenced_tests {
     use super::*;
     use crate::carrier::SessionSender;
+
+    /// What `method` answers while something else holds the app mutex.
+    fn answered_while_held(state: &Arc<AppMutex>, method: &str, params: Value) -> Value {
+        let handler = AppState::handler(state.clone());
+        let _app = state.lock().unwrap();
+        handler.call(
+            SessionSender::detached("unfenced"),
+            Frame {
+                session_id: "unfenced".into(),
+                message_id: "unfenced-request".into(),
+                sender: "client".into(),
+                created_at: String::new(),
+                frame_type: "data".into(),
+                payload: json!({"id":7,"method":method,"params":params}),
+            },
+        )
+    }
+
+    fn app(root: &tempfile::TempDir) -> AppState {
+        AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/observation-unfenced.sock",
+        )
+    }
 
     #[test]
     fn device_metrics_answer_while_the_app_is_held() {
         let root = tempfile::tempdir().unwrap();
-        let state = AppState::new_unrooted(
-            root.path().join("worktrees"),
-            "main",
-            true,
-            "/tmp/observation-device-metrics.sock",
-        )
-        .shared();
-        let handler = AppState::handler(state.clone());
-        let _app = state.lock().unwrap();
-        let answer = handler.call(
-            SessionSender::detached("device-metrics"),
-            Frame {
-                session_id: "device-metrics".into(),
-                message_id: "device-metrics-request".into(),
-                sender: "client".into(),
-                created_at: String::new(),
-                frame_type: "data".into(),
-                payload: json!({"id":7,"method":"device.metrics","params":{}}),
-            },
-        );
+        let answer = answered_while_held(&app(&root).shared(), "device.metrics", json!({}));
         assert_eq!(answer["ok"], true, "{answer}");
         assert!(answer["result"]["now"].is_string(), "{answer}");
         assert!(answer["result"]["disks"]["drives"].is_array(), "{answer}");
+    }
+
+    #[test]
+    fn device_metrics_history_answers_while_the_app_is_held() {
+        let root = tempfile::tempdir().unwrap();
+        let state = app(&root).shared();
+        let method = "device.metrics_history";
+        let answer = answered_while_held(&state, method, json!({"range":"7d"}));
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["result"]["range"], "7d", "{answer}");
+        assert!(answer["result"]["series"].is_array(), "{answer}");
+        let refused = answered_while_held(&state, method, json!({"range":"1y"}));
+        assert_eq!(refused["error_code"], "invalid_params", "{refused}");
+    }
+
+    #[test]
+    fn an_unknown_projects_details_are_not_found_while_the_app_is_held() {
+        let root = tempfile::tempdir().unwrap();
+        let state = app(&root).shared();
+        for method in [
+            "project.activity",
+            "project.activity_commits",
+            "project.disk",
+        ] {
+            let mut params = api::v1::testing::fixture(method)["params"].clone();
+            params["project_id"] = json!("nope");
+            let refused = answered_while_held(&state, method, params);
+            assert_eq!(refused["error_code"], "not_found", "{method}: {refused}");
+        }
     }
 }

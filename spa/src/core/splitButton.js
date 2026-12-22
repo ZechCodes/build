@@ -3,6 +3,7 @@
 // once inlined in views/task.js. Pure markup + thin wiring; every user-supplied
 // string is escaped.
 
+import { watchAnchor } from "./anchorWatch.js";
 import { hide, reveal } from "./motion.js";
 import { esc } from "./text.js";
 import { adjustsMenuSlider, commitMenuSlider, commitMenuSliders, menuSliderMarkup, MENU_SLIDER_SELECTOR, mountMenuSliders, resetMenuSliders } from "./menuSlider.js";
@@ -13,7 +14,6 @@ const CARET_SELECTOR = ".caret";
 const SPLIT_MENU_SELECTOR = ".splitmenu";
 const MENU_ITEM_SELECTOR = ".mi";
 const MENU_FOCUS_SELECTOR = `${MENU_ITEM_SELECTOR}, ${MENU_SLIDER_SELECTOR}`;
-const MENU_NOTE_SELECTOR = ".menu-note";
 
 /** The app's button vocabulary a split button can be painted in: the accent
  *  primary (the default — a surface's decisive verb) or the mini secondary the
@@ -73,19 +73,8 @@ function menuGroupsHtml(groups) {
 
 const menuGroupControl = (group) => group.control === "slider" ? menuSliderMarkup(group) : menuItemsHtml(group.options);
 
-/** A line of text at the menu's foot that is not a choice: no action, out of
- *  the keyboard's walk (which moves between `.mi` rows only), and read to
- *  assistive tech as the menu's description rather than as an item. Each
- *  gets its own id, since the menu names it by one. */
-let menuNoteCount = 0;
-const menuNoteHtml = (note, id) =>
-  note ? `<div class="menu-note model-update-note" id="${id}" role="none">${esc(note)}</div>` : "";
-
-const menuHtml = (rowsHtml, name, note = "") => {
-  const noteId = note ? `menu-note-${(menuNoteCount += 1)}` : "";
-  const described = noteId ? ` aria-describedby="${noteId}"` : "";
-  return `<div class="splitmenu" hidden role="menu"${name ? ` aria-label="${esc(name)}"` : ""}${described}>${rowsHtml}${menuNoteHtml(note, noteId)}</div>`;
-};
+const menuHtml = (rowsHtml, name) =>
+  `<div class="splitmenu" hidden role="menu"${name ? ` aria-label="${esc(name)}"` : ""}>${rowsHtml}</div>`;
 
 /** The opener's word to assistive tech: it holds a menu, shut until pressed.
  *  `mountSplitMenu` keeps the second half true. */
@@ -97,20 +86,20 @@ function menuOpenerHtml(label, { title, icon, iconHtml, arrow }) {
   return `<button type="button" class="btn mini caret"${titled}${POPUP_ATTRIBUTES}>${esc(label)}${arrow ? ' <span class="disclosure-caret" aria-hidden="true">▾</span>' : ""}</button>`;
 }
 
-function menuButtonHtml(label, rowsHtml, { title = "", icon = false, iconHtml = "", arrow = true, note = "" } = {}) {
+function menuButtonHtml(label, rowsHtml, { title = "", icon = false, iconHtml = "", arrow = true } = {}) {
   const opener = menuOpenerHtml(label, { title, icon, iconHtml, arrow });
   return `<div class="splitbtn${icon || iconHtml ? " splitbtn-icon" : ""}">
     ${opener}
-    ${menuHtml(rowsHtml, title, note)}
+    ${menuHtml(rowsHtml, title)}
   </div>`;
 }
 
 /** Pure markup for the menu half ALONE: one button that opens it, and the same
  *  rows a split button's caret drops. For a menu that is a selection rather
  *  than a verb — there is no default action to press, so there is no primary
- *  button to press it with. Wire it with `mountSplitMenu`. `shape.note` puts
- *  a line of text under the rows (`menuNoteHtml`); `shape.iconHtml` is trusted
- *  icon markup (an SVG from core/icons.js) drawn in place of the label. */
+ *  button to press it with. Wire it with `mountSplitMenu`.
+ *  `shape.iconHtml` is trusted icon markup (an SVG from core/icons.js) drawn
+ *  in place of the label. */
 export function menuButtonMarkup(label, options, shape = {}) {
   return menuButtonHtml(label, menuItemsHtml(options), shape);
 }
@@ -279,15 +268,14 @@ function liftMenuOutOfScroll(container, menu, onAnchorMoved, region) {
   placeLiftedMenu(container, menu, region);
   // A scroll inside the menu itself is the reader reading it, not the page
   // moving out from under the menu.
-  const onViewportMoved = (event) => {
-    if (event.type === "scroll" && menu.contains(event.target)) return;
-    onAnchorMoved();
-  };
-  document.addEventListener("scroll", onViewportMoved, { capture: true });
-  window.addEventListener("resize", onViewportMoved);
+  const anchor = watchAnchor(container.querySelector(SPLIT_BUTTON_SELECTOR));
+  const onScroll = (event) => { if (!menu.contains(event.target) && anchor.moved()) onAnchorMoved(); };
+  document.addEventListener("scroll", onScroll, { capture: true });
+  const onResize = () => onAnchorMoved();
+  window.addEventListener("resize", onResize);
   return () => {
-    document.removeEventListener("scroll", onViewportMoved, { capture: true });
-    window.removeEventListener("resize", onViewportMoved);
+    document.removeEventListener("scroll", onScroll, { capture: true });
+    window.removeEventListener("resize", onResize);
     menu.style.position = "";
     menu.style.left = "";
     menu.style.top = "";
@@ -339,16 +327,13 @@ function sightTopOf(menu, row) {
  *  area. A row takes focus with `preventScroll` so the page under a lifted
  *  menu stays where it is — but a menu taller than its bound scrolls inside
  *  itself (`liftMenuOutOfScroll`), and a row past its edge would otherwise
- *  take focus out of sight, where Enter chooses what the reader cannot see.
- *  The menu's note is pinned over its foot (`menuNoteHtml`), so what is in
- *  sight stops at the note. */
+ *  take focus out of sight, where Enter chooses what the reader cannot see. */
 function scrollRowIntoMenu(menu, row) {
   // The thumb takes focus, but the setting's selected word below it must be
   // in sight too. Its wrapper also brings the group heading.
   const box = row.matches(MENU_SLIDER_SELECTOR) ? row.closest(".menu-slider") : row;
   const above = sightTopOf(menu, box) - menu.scrollTop;
-  const sightHeight = menu.clientHeight - (menu.querySelector(MENU_NOTE_SELECTOR)?.offsetHeight || 0);
-  const below = rowTopWithin(menu, box) + box.offsetHeight - menu.scrollTop - sightHeight;
+  const below = rowTopWithin(menu, box) + box.offsetHeight - menu.scrollTop - menu.clientHeight;
   if (above < 0) menu.scrollTop += above;
   else if (below > 0) menu.scrollTop += below;
 }

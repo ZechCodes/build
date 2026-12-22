@@ -5,6 +5,13 @@ use crate::api::ApiError;
 use crate::project_details::activity::Source;
 
 impl ScopeReadContext {
+    pub(in crate::app) fn require_project(&self, project_id: &str) -> Result<(), ApiError> {
+        self.projects
+            .get(project_id)
+            .map(|_| ())
+            .ok_or_else(|| crate::app::project_details::unknown_project(project_id))
+    }
+
     pub(in crate::app) fn activity_sources(
         &self,
         project_id: &str,

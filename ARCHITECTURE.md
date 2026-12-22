@@ -5334,6 +5334,13 @@ retires its pending row and releases the drain's registry lease.
 | `CodexAppServer` | `bridge/src/harness/codex_app_server/` | Codex's app-server JSON protocol |
 | `Pi` | `bridge/src/harness/pi.rs` | Pi, with the `build-tools.ts` extension |
 
+Both Claude providers set `CLAUDE_CODE_ARTIFACT=1` on the agent process
+(`ARTIFACTS_ON` in `claude.rs`), on new and resumed launches in every scope.
+Claude Code then adds its own artifacts MCP server beside Build's and the
+user's. Build changes no setting or permission for it, so the user's Claude
+settings and managed policy still apply. Other providers, the model-list probe
+and the user's terminals do not get the variable from Build.
+
 The provider command table distinguishes native app-server commands from text
 sent to a terminal or stream-json harness. For Codex app-server, `/compact` keeps
 its existing routing; other command-shaped input in standalone human submissions

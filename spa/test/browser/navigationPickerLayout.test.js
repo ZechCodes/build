@@ -395,7 +395,7 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   });
 }, 30_000);
 
-it("P4 the local workspace switcher dismisses the floating phone panel", async () => {
+it("P4 the local workspace switcher dismisses the floating panel", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
     await page.locator("#inbox-open").click();
@@ -403,7 +403,7 @@ it("P4 the local workspace switcher dismisses the floating phone panel", async (
     await page.locator('[data-select="workspace"]').tap();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", false]);
     expect(await page.locator('.tb-picker[data-list="workspaces"] .tb-filter').evaluate((field) => document.activeElement === field)).toBe(true);
-  }, { width: 390, height: 844, hasTouch: true });
+  }, { width: 760, height: 844, hasTouch: true });
 }, 30_000);
 
 it("keeps Current on the standing project and reviews the standing workspace after browsing another device", async () => {
@@ -556,16 +556,21 @@ for (const width of [320, 1280]) {
       await activate(create);
       await picker.waitFor({ state: "detached" });
       expect(await create.getAttribute("aria-expanded")).toBe("true");
-      await activate(layout);
-      expect(await create.getAttribute("aria-expanded")).toBe("false");
-      await layoutMenu.waitFor();
-      expect(await layoutMenu.locator(".menu-group-title").count()).toBe(0);
-      await captureLayout(page, `inbox-layout-popover-${width}.png`);
-      await activate(layout);
-      await layoutMenu.waitFor({ state: "detached" });
+      // A phone's header closes the Inbox where wider ones offer layouts (#236).
+      expect(await layout.isVisible()).toBe(!hasTouch);
+      if (!hasTouch) {
+        await activate(layout);
+        expect(await create.getAttribute("aria-expanded")).toBe("false");
+        await layoutMenu.waitFor();
+        expect(await layoutMenu.locator(".menu-group-title").count()).toBe(0);
+        await captureLayout(page, `inbox-layout-popover-${width}.png`);
+        await activate(layout);
+        await layoutMenu.waitFor({ state: "detached" });
 
-      await activate(layout);
+        await activate(layout);
+      }
       await activate(jump);
+      expect(await create.getAttribute("aria-expanded")).toBe("false");
       await layoutMenu.waitFor({ state: "detached" });
       await picker.waitFor();
       await activate(page.locator("#inbox-header").locator(".inbox-title"));

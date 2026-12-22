@@ -169,6 +169,44 @@ describe("the shared list header", () => {
   });
 });
 
+describe("the Inbox's X on a phone", () => {
+  const openInbox = async (width) => {
+    window.innerWidth = width;
+    await shell.initInboxRail();
+    $("#inbox-header").innerHTML = '<span data-inbox-layout-slot></span>';
+    await vi.waitFor(() => expect($("#inbox-header [data-panel-close]")).not.toBeNull());
+    $("#inbox-open").click();
+  };
+
+  it("closes the Inbox and puts focus back on the opener", async () => {
+    await openInbox(PHONE);
+    expect(body().dataset.panelFills).toBe("");
+    expect($("#view").hasAttribute("inert")).toBe(true);
+    const close = $("#inbox-header [data-panel-close]");
+    expect(close.getAttribute("aria-label")).toBe("Close Inbox");
+    close.click();
+    expect(body().classList.contains("panel-open")).toBe(false);
+    expect($("#view").hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe($("#inbox-open"));
+  });
+
+  it("is no layout button, so nothing that opens the layout menu opens from it", async () => {
+    await openInbox(PHONE);
+    expect($("#inbox-header [data-panel-close]").matches("[data-layout-menu], [aria-haspopup]")).toBe(false);
+    expect($("#inbox-header [data-inbox-layout-slot]").children).toHaveLength(2);
+  });
+
+  it("offers no layouts from the header's context menu on a phone, and still does wider", async () => {
+    await openInbox(PHONE);
+    const ask = () => $("#inbox-header").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 9, clientY: 9 }));
+    ask();
+    expect($(".layout-menu")).toBeNull();
+    widthIs(DESKTOP);
+    ask();
+    expect($(".layout-menu")).not.toBeNull();
+  });
+});
+
 describe("the page's agents", () => {
   it("have no button where the page stands on no project", async () => {
     await shell.initInboxRail();

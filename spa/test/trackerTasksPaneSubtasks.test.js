@@ -29,7 +29,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 }));
 
 import { columns, task as wireTask } from "./trackerWireFixture.js";
-import { called, holds, painted } from "./waits.js";
+import { announced, called, holds, painted } from "./waits.js";
 
 const PROJECT_KEY = "dev-1|proj-1";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
@@ -105,7 +105,10 @@ const mountBoard = async () => {
 };
 const waitForChildren = (...titles) => painted(holds(() => expect(childTitles("p-1")).toEqual(titles)), host);
 const showPress = () => host.querySelector("[data-task-show-subtasks]");
-const savedUi = async () => (await (await import("../src/core/localUiStore.js")).readUiRecord(filtersAddress()))?.value;
+const savedUi = async () => (await ui.readUiRecord(filtersAddress()))?.value;
+const waitForSavedUi = (assertion) => announced(
+  (heard) => ui.subscribeUiRecords(filtersAddress(), heard), holds(async () => assertion(await savedUi())),
+);
 
 beforeEach(async () => {
   vi.resetModules();
@@ -225,11 +228,11 @@ describe("a bridge that lists sub-tasks", () => {
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(childTitles("p-1")).toEqual(["First piece", "Someday"]);
-    expect((await savedUi()).expandedCards).toEqual(["p-1"]);
+    await waitForSavedUi((saved) => expect(saved?.expandedCards).toEqual(["p-1"]));
 
     toggle.click();
     await painted(holds(() => expect(card("p-1").querySelector(".task-card-children")).toBeNull()), host);
-    expect((await savedUi()).expandedCards).toEqual([]);
+    await waitForSavedUi((saved) => expect(saved?.expandedCards).toEqual([]));
     expect(durable.release).toHaveBeenCalled();
   });
 

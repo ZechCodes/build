@@ -2,7 +2,7 @@
 use super::{projection, version};
 use crate::api::v1::reviews::{errors, ReviewCloseParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::tracker::reviews::observation::ReviewInvalidation;
+use crate::app::tracker::reviews::observation::{ReviewInvalidation, ReviewPublicationGuard};
 use crate::app::tracker::{StoredAnswer, TaskWrite};
 use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
@@ -11,16 +11,15 @@ use crate::store::Store;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::sync::Arc;
 
 struct CloseJob {
+    publication: ReviewPublicationGuard,
     store: Store,
     project: String,
     params: ReviewCloseParams,
     actor: Actor,
     completion: RefCell<Option<TaskWrite>>,
     observation: ReviewInvalidation,
-    _pending_publication: Arc<()>,
 }
 
 impl CloseJob {
@@ -39,6 +38,7 @@ impl CloseJob {
 
 impl DeferredGitWork for CloseJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.publication.start();
         let result = self.complete().map(|review| {
             projection::result(&self.store, review.clone()).unwrap_or_else(|error| {
                 // Completion is durable; optional observations cannot refuse it.
@@ -51,15 +51,19 @@ impl DeferredGitWork for CloseJob {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        if let Some(write) = self.completion.take() {
-            self.observation.install(app);
+        let published = if let Some(write) = self.completion.take() {
+            let observed = self.observation.install(app);
             app.publish_task_write(&self.project, &write);
             super::invalidates(app, self.observation.workspace());
+            observed
         } else {
             // A sync may have saved a revision while this close held off
             // publication, even if the close itself saved nothing.
             self.observation
-                .invalidate(app, &self.project, &self.params.task_id);
+                .invalidate(app, &self.project, &self.params.task_id)
+        };
+        if published {
+            self.publication.finish();
         }
     }
 
@@ -91,15 +95,15 @@ impl AppState {
             ));
         }
         let store = self.tracker_store()?.clone();
-        let pending_publication = self.hold_review_publication(&project_id, &review.workspace_id);
+        let observation = ReviewInvalidation::new(self, &review, &task);
         let job = CloseJob {
+            publication: observation.hold_publication(self, &project_id),
             store,
             project: project_id,
             params,
             actor,
             completion: RefCell::default(),
-            observation: ReviewInvalidation::new(self, &review, &task),
-            _pending_publication: pending_publication,
+            observation,
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),

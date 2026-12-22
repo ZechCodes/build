@@ -1236,18 +1236,21 @@ function speakerHeadHtml(message, user, { speakers, now }) {
     ${chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, now) })}`;
 }
 
+/// Whether a message row says who it is itself, so no speaker's head covers it:
+/// an action line, a message sent elsewhere, a notice and an arrival, or what
+/// went wrong with an undelivered one.
+const headsItself = (message) => Boolean(message.task_action || message.sent_to)
+  || incomingKindOf(message) !== INCOMING_KINDS.user
+  || (isReaderMessage(message) && hasDeliveryIssue(message));
+
 /// Which side a plain message is on and when it was said — what a speaker's
-/// run is read from. Nothing for every other row: an action line, a message
-/// sent elsewhere, a notice and an arrival each say who they are themselves,
-/// and an undelivered message says what went wrong instead.
+/// run is read from. Nothing for every other row.
 function runSideOf(item) {
   if (item?.type !== "message") return null;
   const message = item.data || {};
-  if (message.task_action || message.sent_to || incomingKindOf(message) !== INCOMING_KINDS.user) return null;
-  const reader = isReaderMessage(message);
-  if (reader && hasDeliveryIssue(message)) return null;
+  if (headsItself(message)) return null;
   return {
-    speaker: reader ? "user" : "agent",
+    speaker: isReaderMessage(message) ? "user" : "agent",
     createdAt: message.created_at,
     sequence: Number(message.sequence ?? NaN),
   };

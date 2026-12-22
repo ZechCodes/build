@@ -963,7 +963,7 @@ async fn authenticated_listener_rejects_rotated_and_wrong_tokens_and_keeps_canon
     let entity_id = adopted_run(&mut app, &repo, directory.path(), "authenticate-mcp");
     let agent_id = primary_agent_id(&app, &entity_id);
     let state = app.shared();
-    let (stale_reservation, current_reservation, stale_token, current_token) = {
+    let (current_reservation, stale_token, current_token) = {
         let mut app = state.lock().unwrap();
         let root = app.entity_agent_root(&entity_id).unwrap();
         let key = TabKey::agent(&root, &agent_id);
@@ -987,6 +987,9 @@ async fn authenticated_listener_rejects_rotated_and_wrong_tokens_and_keeps_canon
         .unwrap()
         .holding;
         let stale_token = stale.test_session_token().to_string();
+        // Release the first launch while leaving its token installed for the
+        // second launch to rotate.
+        drop(stale.claim);
         let current = reserve_agent_spawn(
             &mut app,
             &key,
@@ -1002,7 +1005,7 @@ async fn authenticated_listener_rejects_rotated_and_wrong_tokens_and_keeps_canon
         .unwrap()
         .holding;
         let current_token = current.test_session_token().to_string();
-        (stale, current, stale_token, current_token)
+        (current, stale_token, current_token)
     };
     let socket = directory.path().join("authenticated-mcp.sock");
     let listener = bind_done_listener(&socket).unwrap();
@@ -1057,7 +1060,6 @@ async fn authenticated_listener_rejects_rotated_and_wrong_tokens_and_keeps_canon
 
     server.abort();
     drop(current_reservation);
-    drop(stale_reservation);
 }
 
 #[cfg(unix)]

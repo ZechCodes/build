@@ -386,6 +386,12 @@ mod tests {
             "root".into(),
             false,
         );
+        app.reserve_row(crate::lifecycle::PendingRow::on_directory(
+            "unrelated-checkout".into(),
+            "Unrelated update".into(),
+            crate::lifecycle::PendingState::Updating,
+        ))
+        .unwrap();
         app.warm_snapshot_observations_for_test();
         let timer = app.frame_clock.frame("term.create");
         let state = Arc::new(AppMutex::new(app));
@@ -397,12 +403,6 @@ mod tests {
         let canonical = AppState::canonical_root(&link);
         {
             let mut app = state.lock().unwrap();
-            app.reserve_row(crate::lifecycle::PendingRow::on_directory(
-                "unrelated-checkout".into(),
-                "Unrelated update".into(),
-                crate::lifecycle::PendingState::Updating,
-            ))
-            .unwrap();
             app.record_snapshot_root_observation(&link, &canonical);
             app.workspaces.adopt_root(
                 "proj-1",

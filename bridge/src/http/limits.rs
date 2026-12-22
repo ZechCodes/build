@@ -659,13 +659,17 @@ fn mid_look() {
     }
 }
 
+// Declared here, not inside `tests`: the runtime harness also loads this file by
+// path, and only a file-level path means the same directory in both crates.
+#[cfg(test)]
+#[path = "limits/tests/large_calls.rs"]
+mod large_call_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use futures_util::FutureExt;
     use std::future::pending;
-
-    mod large_calls;
 
     #[test]
     fn sixteen_default_calls_keep_full_replies_and_leave_room_for_another_family() {

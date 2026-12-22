@@ -14,8 +14,8 @@ const listening = {
   agentOver: { model: "claude-opus-5-6", active_model: "claude-opus-5-6" },
 };
 const SURFACES = {
-  chat: { root: "#rail-composer", mount: (page, basePath, width) => mountChatMenu(page, basePath, String(width), listening) },
-  task: { root: "[data-task-composer]", mount: (page, basePath) => mountTaskReply(page, basePath, { theme: "dark" }) },
+  chat: { root: "#rail-composer", outside: "#rail-body", mount: (page, basePath, width) => mountChatMenu(page, basePath, String(width), listening) },
+  task: { root: "[data-task-composer]", outside: ".task-chat-transcript", mount: (page, basePath) => mountTaskReply(page, basePath, { theme: "dark" }) },
 };
 const SIZES = [[320, 640], [390, 844], [1320, 850]];
 const HIT_TARGET = 36;
@@ -47,26 +47,27 @@ const readCorner = (page, root) => page.evaluate((root) => {
   };
 }, root);
 
+// Soft, so one run reads and captures every state.
 function expectEvenGap({ right, bottom, curve }) {
-  expect(bottom).toBeCloseTo(right, 1);
-  expect(curve).toBeCloseTo(right, 1);
+  expect.soft(bottom).toBeCloseTo(right, 1);
+  expect.soft(curve).toBeCloseTo(right, 1);
 }
 
 function expectCompact(corner) {
-  expect(corner).toMatchObject({ expanded: false, size: [HIT_TARGET, HIT_TARGET], sendRadius: HIT_TARGET / 2 });
+  expect.soft(corner).toMatchObject({ expanded: false, size: [HIT_TARGET, HIT_TARGET], sendRadius: HIT_TARGET / 2 });
   expectEvenGap(corner);
 }
 
 function expectFitted(corner) {
-  expect(corner).toMatchObject({ expanded: true, size: [HIT_TARGET, HIT_TARGET] });
-  expect(corner.sendRadius).toBeLessThan(HIT_TARGET / 2);
+  expect.soft(corner).toMatchObject({ expanded: true, size: [HIT_TARGET, HIT_TARGET] });
+  expect.soft(corner.sendRadius).toBeLessThan(HIT_TARGET / 2);
   expectEvenGap(corner);
 }
 
 const cases = Object.keys(SURFACES).flatMap((surface) => SIZES.map(([width, height]) => [surface, width, height]));
 
 it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, width, height) => {
-  const { root, mount } = SURFACES[surface];
+  const { root, outside, mount } = SURFACES[surface];
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     const read = async (state) => {
@@ -76,7 +77,8 @@ it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, 
       return corner;
     };
     const field = page.locator(`${root} textarea:visible`).first();
-    const leave = () => page.evaluate(() => document.activeElement.blur());
+    // A press outside: the composer stays open after a press on its own controls.
+    const leave = () => page.locator(outside).click();
     await page.evaluate(useToneForMicrophone);
     await mount(page, basePath, width);
     expectCompact(await read("compact"));

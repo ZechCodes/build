@@ -6,6 +6,8 @@ export async function groupInboxBy(page, grouping) {
   await groupBy.selectOption(grouping);
   await page.keyboard.press("Escape");
   await page.locator(".inbox-filter-panel").waitFor({ state: "hidden" });
+  // The choice is saved first and painted from the cache after that.
+  await page.locator(`#inbox-list[data-view="${grouping}"]`).waitFor({ state: "attached" });
 }
 
 export const projectGroup = (page, projectKey) => page.locator(`[data-inbox-group="project:${projectKey}"]`);

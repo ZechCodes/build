@@ -32,7 +32,9 @@
    columns are weighed by their default words, so all four are read whole. */
 @container inbox-panel (min-width:444px) {
   .inbox-filter-row { --panel-gap:6px;
-    grid-template-columns:minmax(0,1.24fr) minmax(0,.97fr) minmax(0,1.14fr) minmax(0,.97fr); }
+    grid-template-columns:minmax(0,1.22fr) minmax(0,.99fr) minmax(0,1.12fr) minmax(0,.99fr); }
+  /* "Build & 1 more" needs the arrow's room as well. */
+  .inbox-filter-row .select-face:has(.fmenu-press-more) { --select-chevron:none; --select-arrow-room:2px; }
 }
 @media (pointer:coarse) {
   .inbox-filter-row { --select-height:44px; }

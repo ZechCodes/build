@@ -134,7 +134,7 @@ it("narrows by several projects, names them, and clears them all", async () => {
     expect(await projects.textContent().then((text) => text.trim())).toBe("Build & 1 more");
     const more = projects.locator(".fmenu-press-more");
     expect((await box(more)).right).toBeLessThanOrEqual((await box(projects.locator(".fmenu-press-label"))).right + 0.5);
-    expect((await box(projects.locator(".fmenu-press-name"))).width).toBeGreaterThan(12);
+    expect(await clippedSelectors(page)).toEqual([]);
     expect(await count.innerText()).toBe("6 conversations");
     await panel(page).getByRole("combobox", { name: "Type" }).selectOption("task");
     expect(await count.innerText()).toBe("2 conversations");

@@ -19,7 +19,7 @@ mod sources;
 pub(in crate::app) use execution::execute;
 #[cfg(test)]
 use execution::project_step;
-pub(in crate::app) use service::{dispatch, start};
+pub(in crate::app) use service::{dispatch, start, CreationDispatches};
 #[cfg(test)]
 mod tests;
 

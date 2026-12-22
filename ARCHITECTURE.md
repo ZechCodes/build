@@ -3123,8 +3123,10 @@ The workspace step checkpoints its immutable reservation and completed sources,
 then uses `WorkspaceCreateWork` unpublished with ownership-checked recovery.
 Existing Ready manifests are reused, including plain copies and later edits.
 Pending creation roots share the existing retry, reclaim, lock and writer fences;
-startup restores those reservations before serving requests. Cleanup uses its own
-reserved identity while ordinary writers remain excluded.
+startup restores those reservations before serving requests. Terminal settlement
+signals in-flight admissions for the same operation as it releases the claims.
+A replay with a stale journal record then leaves the claims released. Cleanup uses
+its own reserved identity while ordinary writers remain excluded.
 `environment.create` reserves a fresh opaque environment ID and prepares its
 sources inside the same journaled attempt before environment config is published.
 Environment IDs use `env-<operation_id>`, so concurrent same-ID admission

@@ -74,15 +74,21 @@ fn reach_final_check(path: &Path) {
     }
 }
 
-/// A second look at one checkout, by code that has no settings to ask. Its
-/// caller must already have passed [`verify_all_removable`].
+/// A second look at one checkout, just before its files go. With the bridge's
+/// `roots` it is [`verify_removable`] again, so a marker lost since the first
+/// look refuses. Without them the caller is taking back a checkout it has just
+/// made, or one kept outside every location, and the marker alone decides.
 pub(super) fn verify_still_removable(
+    roots: Option<&StorageRoots>,
     source: &Path,
     path: &Path,
     name: &str,
 ) -> Result<(), WorktreeError> {
     #[cfg(test)]
     reach_final_check(path);
+    if let Some(roots) = roots {
+        return verify_removable(roots, source, path, name);
+    }
     let placement = if in_workspace_location(path) {
         Placement::Location
     } else {

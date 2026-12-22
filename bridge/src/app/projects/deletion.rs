@@ -43,6 +43,7 @@ impl DeferredGitWork for DeleteProjectFiles {
             if path.exists() {
                 crate::worktree::WorktreeManager::new(source, path.parent().unwrap_or(path))
                     .with_rift_registry_root(&self.rift_root)
+                    .with_storage_roots(&self.storage_roots)
                     .remove_checkout(path)
                     .map_err(|error| {
                         format!(

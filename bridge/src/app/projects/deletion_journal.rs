@@ -263,7 +263,7 @@ fn validate_plan(
     sources: &[PathBuf],
 ) -> Result<(), String> {
     for checkout in &deletion.plan.checkouts {
-        crate::isolation::WorktreeBackend
+        crate::isolation::WorktreeBackend::default()
             .verify_recorded(&checkout.source, &checkout.path, &checkout.registered_name)
             .map_err(|e| e.to_string())?;
     }

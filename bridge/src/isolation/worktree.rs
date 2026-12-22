@@ -3,18 +3,23 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{
     checkout_name, local_branch_ref, location_lock, teardown_in_git_dir, BranchTeardown, Isolation,
     IsolationBackend, WorktreeError,
 };
 use crate::git_process::{git_failure, run_git, run_git_with_deadline};
+use crate::workspace::StorageRoots;
 
 /// Materializes a checkout as a git linked worktree of the project repository.
 /// The project repo already holds every ref, so publishing and base-syncing are
 /// nothing at all.
-#[derive(Clone, Debug)]
-pub struct WorktreeBackend;
+#[derive(Clone, Debug, Default)]
+pub struct WorktreeBackend {
+    /// Where the bridge knows workspaces to be, for the check before a removal.
+    storage_roots: Option<Arc<StorageRoots>>,
+}
 
 const REVIEW_TARGET_MARKER: &str = "build-review-temporary-target";
 const REVIEW_PROCESS_MARKER: &str = "build-review-process";
@@ -75,6 +80,12 @@ fn recorded_process_dead(git_dir: &Path) -> bool {
 }
 
 impl WorktreeBackend {
+    pub(crate) fn with_storage_roots(roots: Arc<StorageRoots>) -> Self {
+        Self {
+            storage_roots: Some(roots),
+        }
+    }
+
     /// A durable cleanup plan retains the registry name even after its workspace
     /// manifest has disappeared. A reused name never authorizes another path.
     pub(crate) fn verify_recorded(
@@ -109,7 +120,7 @@ impl WorktreeBackend {
         // cannot reach the registry would leave a record naming a directory it
         // can no longer prune, so it refuses while there is still nothing lost.
         let repo = git2::Repository::open(project)?;
-        location_lock::verify_still_removable(project, path, name)?;
+        location_lock::verify_still_removable(self.storage_roots.as_deref(), project, path, name)?;
         if path.exists() {
             std::fs::remove_dir_all(path)?;
         }
@@ -334,7 +345,7 @@ fn review_target_branch(project: &Path, path: &Path) -> Result<String, String> {
         return Err("review checkout registry path changed".into());
     }
     if path.exists() {
-        WorktreeBackend
+        WorktreeBackend::default()
             .verify(project, path, "")
             .map_err(|error| error.to_string())?;
     }
@@ -422,7 +433,7 @@ pub fn recover_review_target(project: &Path, path: &Path) -> Result<(), String> 
 /// Remove only the temporary checkout recorded as Build-owned. Never remove
 /// an existing user checkout or the target branch itself.
 pub fn remove_review_target(project: &Path, branch: &str, path: &Path) -> Result<(), String> {
-    WorktreeBackend
+    WorktreeBackend::default()
         .verify(project, path, branch)
         .map_err(|error| error.to_string())?;
     if super::branch_teardown(path).map_err(|error| error.to_string())?
@@ -557,7 +568,7 @@ mod tests {
                     let registry_was_absent = !registry.exists();
                     ready.wait();
                     assert!(registry_was_absent, "the registry starts empty");
-                    WorktreeBackend.materialize(project, branch, &checkout)
+                    WorktreeBackend::default().materialize(project, branch, &checkout)
                 })
             });
             workers.map(|worker| worker.join().unwrap())
@@ -566,7 +577,7 @@ mod tests {
         for (branch, result) in branches.into_iter().zip(results) {
             result?;
             assert!(registry.join(branch).is_dir());
-            WorktreeBackend.verify(&project, &dir.path().join(branch), branch)?;
+            WorktreeBackend::default().verify(&project, &dir.path().join(branch), branch)?;
         }
         Ok(())
     }
@@ -581,7 +592,7 @@ mod tests {
         let checkout = dir.path().join("first");
         std::fs::write(&registry, b"keep this file").unwrap();
 
-        let error = WorktreeBackend
+        let error = WorktreeBackend::default()
             .materialize(&project, "first", &checkout)
             .unwrap_err();
 
@@ -614,7 +625,7 @@ mod tests {
         std::fs::remove_dir_all(&checkout).unwrap();
 
         assert_eq!(
-            WorktreeBackend
+            WorktreeBackend::default()
                 .teardown_record(&project, "borrowed")
                 .unwrap(),
             Some(BranchTeardown::KeepsBranch),
@@ -634,7 +645,7 @@ mod tests {
         std::fs::remove_dir_all(&checkout).unwrap();
 
         assert_eq!(
-            WorktreeBackend
+            WorktreeBackend::default()
                 .teardown_record(&project, "by-hand")
                 .unwrap(),
             Some(BranchTeardown::DeletesBranch),
@@ -654,7 +665,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let checkout = root.join("csv-export");
 
-        WorktreeBackend
+        WorktreeBackend::default()
             .materialize(&project, "csv-export", &checkout)
             .unwrap();
 
@@ -662,28 +673,32 @@ mod tests {
             project.join(".git/worktrees/csv-export").is_dir(),
             "git registered the checkout under its own directory name"
         );
-        WorktreeBackend
+        WorktreeBackend::default()
             .verify(&project, &checkout, "csv-export")
             .unwrap();
-        assert!(WorktreeBackend
+        assert!(WorktreeBackend::default()
             .holds_record(&project, "csv-export")
             .unwrap());
         record_branch_teardown(&checkout, BranchTeardown::KeepsBranch).unwrap();
         assert_eq!(
-            WorktreeBackend
+            WorktreeBackend::default()
                 .teardown_record(&project, "csv-export")
                 .unwrap(),
             Some(BranchTeardown::KeepsBranch),
         );
         assert_eq!(
-            WorktreeBackend.discover(&project, &root).unwrap(),
+            WorktreeBackend::default()
+                .discover(&project, &root)
+                .unwrap(),
             vec![std::fs::canonicalize(&checkout).unwrap()],
         );
 
-        WorktreeBackend.remove(&project, &checkout).unwrap();
+        WorktreeBackend::default()
+            .remove(&project, &checkout)
+            .unwrap();
 
         assert!(!checkout.exists());
-        assert!(!WorktreeBackend
+        assert!(!WorktreeBackend::default()
             .holds_record(&project, "csv-export")
             .unwrap());
     }
@@ -695,7 +710,7 @@ mod tests {
         let (_dir, project) = init_repo();
 
         assert_eq!(
-            WorktreeBackend
+            WorktreeBackend::default()
                 .teardown_record(&project, "never-here")
                 .unwrap(),
             None,

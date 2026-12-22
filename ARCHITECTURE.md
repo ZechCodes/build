@@ -3663,8 +3663,10 @@ choice (`StorageRoots`).
   checkout's lock: one a user made, or one that cannot be read, refuses and
   leaves everything in place. The roots the bridge loaded decide what is in a
   location (`StorageRoots::placement`), so one that loses its marker while the
-  bridge runs refuses too. Unregistering checks the reason again. Ordinary
-  workspaces keep the older order, where Git refuses after the files are gone.
+  bridge runs refuses too. Where checkouts go one at a time, each is checked
+  the same way again just before its files. Unregistering checks the reason
+  again. Ordinary workspaces keep the older order, where Git refuses after the
+  files are gone.
   A Rift copy needs its source and the location on one filesystem.
 - Each root has its own `StorageAnchor`. Callers ask for
   `storage_anchor_for(path)`, so creation, retry, reclaim and deletion are

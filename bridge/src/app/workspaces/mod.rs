@@ -444,7 +444,8 @@ impl WorkspaceCreateWork {
                     &source.path,
                     directory.path.parent().unwrap_or(&directory.path),
                 )
-                .with_rift_registry_root(&self.rift_root);
+                .with_rift_registry_root(&self.rift_root)
+                .with_storage_roots(&self.storage_roots);
                 manager.remove(&Worktree {
                     name: directory
                         .path

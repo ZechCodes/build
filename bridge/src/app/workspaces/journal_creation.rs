@@ -198,7 +198,7 @@ impl DeferredGitWork for CleanupCreation {
 /// processes' effects and a positive typed report for every Git unwind in this
 /// process. Replay from not_started may qualify; path absence alone never does.
 pub(super) fn cleanup_directories(
-    roots: &StorageRoots,
+    roots: &Arc<StorageRoots>,
     workspace: &Workspace,
     rift_root: &Path,
     unrecorded_refs_proven_absent: bool,
@@ -220,7 +220,7 @@ pub(super) fn cleanup_directories(
         .rev()
         .filter(|d| d.is_git || d.branch.is_some())
     {
-        cleanup_git_directory(directory, rift_root)?;
+        cleanup_git_directory(directory, roots, rift_root)?;
     }
     for directory in workspace
         .directories
@@ -252,12 +252,17 @@ pub(super) fn verify_locks(roots: &StorageRoots, workspace: &Workspace) -> Resul
     .map_err(|e| e.to_string())
 }
 
-fn cleanup_git_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {
+fn cleanup_git_directory(
+    directory: &WorkspaceDirectory,
+    storage_roots: &Arc<StorageRoots>,
+    rift_root: &Path,
+) -> Result<(), String> {
     let manager = WorktreeManager::new(
         &directory.source_path,
         directory.path.parent().unwrap_or(&directory.path),
     )
-    .with_rift_registry_root(rift_root);
+    .with_rift_registry_root(rift_root)
+    .with_storage_roots(storage_roots);
     if let Some(branch) = &directory.branch {
         manager
             .remove(&Worktree {

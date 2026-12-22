@@ -252,7 +252,7 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
         }
         validate_topology(std::slice::from_ref(&self.workspace_revision))?;
         self.verify_lock()?;
-        unmaterialize_directory(&self.directory, &self.rift_root)?;
+        unmaterialize_directory(&self.directory, &self.storage_roots, &self.rift_root)?;
         let mut registry = WorkspaceRegistry::empty(self.registry_root.clone());
         registry.reload_workspace(&self.workspace_id, &self.workspace_root)?;
         let workspace = registry.forget_directory(&self.workspace_id, &self.directory.id)?;
@@ -306,11 +306,16 @@ impl RemoveWorkspaceDirectory {
 /// makes the same name unusable next time. A copy and a clone are nobody's
 /// worktree and only have the folder to lose. The branch is left standing —
 /// what a checkout put on it is the user's, and Delete leaves it too.
-fn unmaterialize_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {
+fn unmaterialize_directory(
+    directory: &WorkspaceDirectory,
+    storage_roots: &Arc<StorageRoots>,
+    rift_root: &Path,
+) -> Result<(), String> {
     let path = &directory.path;
     if directory.is_git && Isolation::of(path).is_some() {
         WorktreeManager::new(&directory.source_path, path.parent().unwrap_or(path))
             .with_rift_registry_root(rift_root)
+            .with_storage_roots(storage_roots)
             .remove_checkout(path)
             .map_err(|error| {
                 format!(

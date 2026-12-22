@@ -10,6 +10,8 @@ protocol versions; see
 
 ### Added
 
+- Claude agents, headless and terminal, start with Claude Code's artifact tools
+  turned on. Your Claude settings and managed policy still apply (#308).
 - `models.list` says which models listen to recordings, `audio_input`. None do
   yet: a route is marked only once a recording was heard on it (#261, wire
   3.60.0).

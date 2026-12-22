@@ -5334,6 +5334,13 @@ retires its pending row and releases the drain's registry lease.
 | `CodexAppServer` | `bridge/src/harness/codex_app_server/` | Codex's app-server JSON protocol |
 | `Pi` | `bridge/src/harness/pi.rs` | Pi, with the `build-tools.ts` extension |
 
+Both Claude providers set `CLAUDE_CODE_ARTIFACT=1` on the agent process
+(`ARTIFACTS_ON` in `claude.rs`), on new and resumed launches in every scope.
+Claude Code then adds its own artifacts MCP server beside Build's and the
+user's. Build changes no setting or permission for it, so the user's Claude
+settings and managed policy still apply. Other providers, the model-list probe
+and the user's terminals do not get the variable from Build.
+
 The provider command table distinguishes native app-server commands from text
 sent to a terminal or stream-json harness. For Codex app-server, `/compact` keeps
 its existing routing; other command-shaped input in standalone human submissions
@@ -7746,6 +7753,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   keeps `ui-*` records until they are carried. Both databases share the
   connection handling in `spa/src/core/idbDatabase.js` and the key, stamp and
   announcement helpers in `spa/src/core/idbRecords.js`.
+- **Create agent drafts in two tabs** (#283). Every tab's create modal opens on
+  one saved draft, the slot. A form that is behind it never writes over it:
+  `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
+  that writes, for an autosave, a page-exit replay, a draft put back after a
+  failed create, and a clear. A refused edit goes on a shelf record under its
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
+  (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
+  changes the form on its own. Both edits keep the draft's creation id, so they
+  still make one agent. A changed project alone is not a conflict. The slot
+  passes its own `store` to `watchUiState`; other records keep newest-wins.
 - **Draft ownership cleanup** (#209). `spa/src/core/uiDraftLifetime.js`
   runs after an ordinary sync pass or push delivery finishes writing,
   detached from the path that paints the cache. Each list's write transaction
@@ -9182,8 +9200,10 @@ in use: focus, a press on one of its controls, or a hold taken by a popover or
 a recording. Opening changes one class. The same nodes are laid out
 differently, so focus, caret, undo and an IME composition carry on. Files and
 viewing context stand in a scrolling strip above the box. A file's tile shows
-its picture or type; `composerTip.js` shows its name and
-`composerAttachmentPopover.js` its actions.
+its picture or type, and `composerTip.js` its name. One press on a picture
+opens its preview, and its Remove stands beside the tile, never over it. Any
+other file, and a picture whose upload failed, opens
+`composerAttachmentPopover.js` with its name, state and actions.
 
 `composerSettings.js` holds the model and its reasoning in one popover. Both are
 a draft until Apply. Popovers stand on `document.body`, take Escape with

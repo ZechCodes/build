@@ -40,7 +40,7 @@ const childDone = task({ id: "c-2", number: 2, title: "First piece", status: "do
 const childLater = task({ id: "c-3", number: 3, title: "Someday", later: true, links: { parent_task_id: "p-1" } });
 const childParams = { project_id: "proj-1", parent_task_id: "p-1" };
 
-let host, pane, cache, trackerCache, ui, mountTasksPane;
+let host, pane, cache, trackerCache, ui, uiStore, mountTasksPane;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
@@ -105,9 +105,9 @@ const mountBoard = async () => {
 };
 const waitForChildren = (...titles) => painted(holds(() => expect(childTitles("p-1")).toEqual(titles)), host);
 const showPress = () => host.querySelector("[data-task-show-subtasks]");
-const savedUi = async () => (await ui.readUiRecord(filtersAddress()))?.value;
+const savedUi = async () => (await uiStore.readUiRecord(filtersAddress()))?.value;
 const waitForSavedUi = (assertion) => announced(
-  (heard) => ui.subscribeUiRecords(filtersAddress(), heard), holds(async () => assertion(await savedUi())),
+  (heard) => uiStore.subscribeUiRecords(filtersAddress(), heard), holds(async () => assertion(await savedUi())),
 );
 
 beforeEach(async () => {
@@ -120,6 +120,7 @@ beforeEach(async () => {
   cache = await import("../src/core/localCache.js");
   trackerCache = await import("../src/core/trackerCache.js");
   ui = await import("../src/core/localUiState.js");
+  uiStore = await import("../src/core/localUiStore.js");
   ({ mountTasksPane } = await import("../src/core/trackerTasksPane.js"));
 });
 afterEach(() => pane?.dispose());
@@ -243,10 +244,9 @@ describe("a bridge that lists sub-tasks", () => {
     expect(showPress().getAttribute("aria-pressed")).toBe("false");
 
     showPress().click();
-    await flush();
-    expect(cards().sort()).toEqual(["c-2", "c-3", "p-1", "t-4"]);
+    await painted(holds(() => expect(cards().sort()).toEqual(["c-2", "c-3", "p-1", "t-4"])), host);
     expect(showPress().getAttribute("aria-pressed")).toBe("true");
-    expect((await savedUi()).showSubtasks).toBe(true);
+    await waitForSavedUi((saved) => expect(saved?.showSubtasks).toBe(true));
   });
 
   it("draws the List top-level too", async () => {

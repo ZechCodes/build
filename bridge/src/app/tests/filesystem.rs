@@ -2070,6 +2070,78 @@ fn project_source_files_tree_read_and_write_use_the_selected_configured_root() {
 }
 
 #[test]
+fn project_source_file_save_publishes_only_shared_checkout_views() {
+    use crate::app::snapshot_projection::work_counts::{self, detail_scans};
+
+    let (directory, mut state, project_id, repo, plain) = project_files_fixture();
+    let alias = directory.path().join("alias");
+    std::os::unix::fs::symlink(&plain, &alias).unwrap();
+    for (id, root, source, git) in [
+        ("direct", plain, "source-2", false),
+        ("alias", alias, "source-2", false),
+        ("unrelated", repo, "source-1", true),
+    ] {
+        state
+            .workspaces
+            .adopt_root(&project_id, id.into(), id.into(), root, source.into(), git);
+    }
+    state.initialize_snapshot_projection();
+    let previous = state.read_view.load();
+    let board_revision = state.changes.board_revision();
+    let params = project_file_params(&project_id, "source-2", "notes.md");
+    let ((write, renders), work) =
+        work_counts::measure(|| detail_scans::measure(|| state.handle(req("fs.write", params))));
+    assert_eq!(write["ok"], true, "{write}");
+    for workspace in ["direct", "alias"] {
+        let read = state.handle(req(
+            "fs.read",
+            json!({"workspace_id": workspace, "source_id": "source-2", "path": "notes.md"}),
+        ));
+        assert_eq!(read["ok"], true, "{read}");
+        assert_eq!(read["result"]["revision"], write["result"]["revision"]);
+        assert_eq!(read["result"]["content_b64"], b64encode(b"after\n"));
+    }
+    assert_eq!(renders.base_renders, 2, "{renders:?}");
+    assert_eq!(work.workspace_details_full, 0, "{work:?}");
+    assert_eq!(work.watched_tasks, 0, "{work:?}");
+    assert_eq!(state.changes.board_revision(), board_revision);
+    let current = state.read_view.load();
+    for (method, owner) in [("board.list", ""), ("workspace.get", "unrelated")] {
+        assert!(previous
+            .get_shared(method, owner)
+            .unwrap()
+            .ptr_eq(current.get_shared(method, owner).unwrap()));
+    }
+}
+
+#[test]
+fn project_source_file_save_publishes_an_unobserved_workspace_on_fallback() {
+    let (directory, mut state, project_id, _repo, plain) = project_files_fixture();
+    state.initialize_snapshot_projection();
+    let alias = directory.path().join("late-alias");
+    std::os::unix::fs::symlink(&plain, &alias).unwrap();
+    state.workspaces.adopt_root(
+        &project_id,
+        "late".into(),
+        "late".into(),
+        alias,
+        "source-2".into(),
+        false,
+    );
+    let params = project_file_params(&project_id, "source-2", "notes.md");
+    let (write, work) = crate::app::snapshot_projection::work_counts::measure(|| {
+        state.handle(req("fs.write", params))
+    });
+    assert_eq!(write["ok"], true, "{write}");
+    assert_eq!(work.workspace_details_full, 1, "{work:?}");
+    assert!(state
+        .read_view
+        .load()
+        .get_shared("workspace.get", "late")
+        .is_some());
+}
+
+#[test]
 fn project_source_files_refuse_unknown_cross_project_and_mixed_scope_ids() {
     let (directory, mut state, project_id, repo, plain) = project_files_fixture();
     let other = directory.path().join("other-project");

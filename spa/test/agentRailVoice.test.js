@@ -44,12 +44,12 @@ const branchRow = (agentOver = {}) => ({
   run: { run_id: "run-3", thread: { items: [], sessions: [] } },
 });
 
-let rail, repository, calls;
+let rail, repository, calls, postReply;
 const call = async (method, params) => {
   calls.push({ method, params });
   if (method === "models.list") return CATALOG;
   if (method === "thread.attach") return VOICE;
-  if (method === "thread.post") return { posted_sequence: 7 };
+  if (method === "thread.post") return { ...postReply, operation_id: params.operation_id };
   return {};
 };
 const posts = () => calls.filter(({ method }) => method === "thread.post");
@@ -83,6 +83,7 @@ beforeEach(async () => {
   mockVoiceBrowser();
   recorders.length = 0;
   calls = [];
+  postReply = { posted_sequence: 7 };
   notifyError.mockClear();
   repository = createChatRepository({ scope: scopeFor("dev-1"), call });
 });
@@ -168,5 +169,35 @@ describe("a voice message in the conversation", () => {
     expect(edit()).toBeTruthy();
     expect(composer().value).toBe("words already here");
     expect(recorder().state().phase).toBe("recording");
+  });
+
+  describe("when its delivery reports an error", () => {
+    const START_ERROR = "The harness could not be started";
+    const headingAfterSending = async (agentOver, reply) => {
+      postReply = { posted_sequence: 7, ...reply };
+      await open(branchRow(agentOver));
+      recorder().move(READY);
+      await vi.waitFor(() => expect([send().dataset.action, send().disabled]).toEqual(["send", false]));
+      send().click();
+      const entry = () => document.querySelector(".chat-recovery-entry");
+      await vi.waitFor(() => expect(entry()).toBeTruthy());
+      expect(entry().textContent).toContain(reply.operation_error);
+      return entry().querySelector("strong").textContent;
+    };
+
+    it("says a running agent refused the recording", async () => {
+      expect(await headingAfterSending({}, { operation_status: "delivered", operation_error: "This model can’t listen" }))
+        .toBe("Recording not sent");
+    });
+
+    it("does not call it unsent when the running agent may have it", async () => {
+      expect(await headingAfterSending({}, { operation_status: "uncertain", operation_error: "The connection closed" }))
+        .toBe("Delivery uncertain");
+    });
+
+    it("still says that the agent did not start when it was not running", async () => {
+      expect(await headingAfterSending({ state: "idle", start_error: START_ERROR },
+        { operation_status: "delivered", operation_error: START_ERROR })).toBe("Message saved; agent did not start");
+    });
   });
 });

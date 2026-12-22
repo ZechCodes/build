@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInboxAgent } from "../src/core/inboxCreateAgent.js";
+import { withCreatedAgents } from "../src/core/createdAgents.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft } from "../src/core/inboxCreateModel.js";
 
 const project = { key: "dev-1/proj-1", deviceId: "dev-1", projectId: "proj-1", label: "Build" };
@@ -32,6 +33,13 @@ describe("createInboxAgent", () => {
     ]);
     expect(made.agent.id).toBe("agent-9");
     expect(made.route).toEqual({ name: "project", projectId: "proj-1", deviceId: "dev-1", agent: "agent-9" });
+  });
+
+  it("keeps the agent the bridge answered with for the chat that opens on it", async () => {
+    const agent = { id: "agent-kept", conversation_id: "chat-kept", provider: "codex_app_server" };
+    const call = bridge({ "agent.add": { agent } });
+    await createInboxAgent({ call, project, draft: draft(), capabilities: workers, creationId: "c-1" });
+    expect(withCreatedAgents({ deviceId: "dev-1", entityId: "run-p" }, [])).toEqual([agent]);
   });
 
   it("leaves the name off when none was typed", async () => {

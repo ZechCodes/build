@@ -10,7 +10,7 @@ import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
 import { called, holds, painted } from "./waits.js";
-import { tileName } from "./composerTiles.js";
+import { tileName, tileNames } from "./composerTiles.js";
 import { applySettings, chosen, offered, pressSettings, settingsButton } from "./composerSettingsControl.js";
 
 /** The one bridge this file's device answers through: a test that hands over
@@ -63,6 +63,22 @@ vi.mock("../src/core/threadSync.js", async (original) => {
       conversationReadReceipts.windowRequests.push(args[0]);
     }
     return promise;
+  } };
+});
+
+// One agent's saved draft, read from the real store and delivered late: the
+// read sees what was saved when it was asked, as a slow one does.
+const lateDraft = vi.hoisted(() => ({ agentId: null, gate: null, reads: 0, readNow: null }));
+vi.mock("../src/core/localUiStore.js", async (original) => {
+  const actual = await original();
+  lateDraft.readNow = actual.readUiRecord;
+  const isLate = ({ kind, sub = "" }) => lateDraft.gate && kind === "ui-draft" && sub.split(":").includes(lateDraft.agentId);
+  return { ...actual, readUiRecord: (address) => {
+    const read = actual.readUiRecord(address);
+    if (!isLate(address)) return read;
+    lateDraft.reads += 1;
+    const { gate } = lateDraft;
+    return read.then((record) => gate.then(() => record));
   } };
 });
 
@@ -357,6 +373,13 @@ const pushRow = async (row = payload) => {
   payload = row;
   await writeRailWorkItem(row);
   await flush();
+};
+
+/** The box is there to write in, and nothing can leave it: no agent the rail
+ *  has read is behind it yet. */
+const expectHeldComposer = () => {
+  expect(railHost().querySelector("#railinput")).not.toBeNull();
+  expect(railHost().querySelector("#railsend").disabled).toBe(true);
 };
 
 beforeEach(async () => {
@@ -1464,7 +1487,7 @@ describe("the rail over a machine that is asked nothing", () => {
 
     const body = railHost().querySelector("#rail-body");
     expect(body.textContent).toContain("remembered cached words");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expectHeldComposer();
 
     deliverRoster({
       task_id: "plan-1",
@@ -1494,7 +1517,7 @@ describe("the rail over a machine that is asked nothing", () => {
     await flush();
     const body = railHost().querySelector("#rail-body");
     expect(body.textContent).toContain("workspace words before roster");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expectHeldComposer();
 
     await writeRailWorkItem(branchRow({ agents: [agent({ id: "ag-first", ordinal: 1 })] }));
     await flush();
@@ -2281,8 +2304,8 @@ describe("the rail over a machine that is asked nothing", () => {
     await writeRailThread("run-3", "ag-1", { items: [said(1, "Already cached words")] });
     rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-unwatched" }));
     await flush();
-    expect(headWho()).toBe("New agent");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expect(headWho()).toBe("Agent");
+    expectHeldComposer();
 
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, {
       items: [], runs: [{ run_id: "run-3", project_id: "p1", agents: [agent({ watched: false })] }],
@@ -9133,6 +9156,8 @@ describe("a link to an agent the cached roster does not hold yet", () => {
   const projectPin = () => agent({ id: "project-pin", conversation_id: "pin-chat", project_role: "coordinator", name: "Coordinator" });
   const projectSide = {
     fallback: "project-pin",
+    entityId: "run-project",
+    fallbackAgent: () => projectPin(),
     inHand: () => ({ kind: "project", entity_id: "run-project", project_id: "p1", pinned_agent_id: "project-pin", agents: [projectPin()] }),
     async roster(agents = []) {
       await writeCached({ deviceId: "dev-1", entityId: "run-project", kind: "project-agents" },
@@ -9151,6 +9176,8 @@ describe("a link to an agent the cached roster does not hold yet", () => {
   const workspaceRow = (agents) => ({ kind: "workspace", entity_id: "workspace-owner", project_id: "p1", agents: [watchedAgent(), ...agents] });
   const workspaceSide = {
     fallback: "ag-watched",
+    entityId: "workspace-owner",
+    fallbackAgent: () => watchedAgent(),
     inHand: () => workspaceRow([]),
     roster: (agents = []) => pushRow(workspaceRow(agents)),
     async mount(context) {
@@ -9214,11 +9241,29 @@ describe("a link to an agent the cached roster does not hold yet", () => {
       expect(callsTo("thread.post")).toEqual([]);
 
       await arrive();
-      await vi.waitFor(() => expect(panel().querySelector("#railinput")).toBeTruthy());
-      expect(panel().querySelector("#railinput").value).toBe("");
+      // What the attempt wrote is the new agent's, and the fallback's draft is its own.
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("for the new agent"));
       railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
       await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("half a thought"));
       expect(callsTo("thread.post")).toEqual([]);
+    });
+
+    it("keeps what was written for the missing agent, for that agent alone", async () => {
+      await follow({ panelOpen: true });
+      expectHeldComposer();
+      const input = panel().querySelector("#railinput");
+      input.value = "written while waiting";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railsend").title).toBe("Send message"));
+      expect(panel().querySelector("#railinput").value).toBe("");
+
+      await arrive();
+      railHost().querySelector(`[data-agent="${NEW_AGENT}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("written while waiting"));
+      expect(callsTo("thread.post")).toEqual([]);
+      expect(callsTo("agent.add")).toEqual([]);
     });
 
     it("keeps the agent the reader picked before the roster arrived", async () => {
@@ -9259,6 +9304,177 @@ describe("a link to an agent the cached roster does not hold yet", () => {
       await arrive();
       expect(panel().getAttribute("aria-hidden")).toBe("true");
       expect(link.open().selected).toBe(NEW_AGENT);
+    });
+
+    describe("while the agent's saved draft is still being read", () => {
+      const SAVED_FILE = { name: "notes.txt", size: 12, mime: "text/plain", status: "ready",
+        descriptor: { filename: "notes.txt", path: "attachments/notes.txt", mime: "text/plain", size: 12 }, error: "" };
+      const BOTH = "earlier\n\nhello there";
+      let deliverDraft = () => {};
+
+      const box = () => panel().querySelector("#railinput");
+      const draftOf = async (agentId, conversationId) => (await lateDraft.readNow(
+        chatRepository.draftAddress({ entityId: side.entityId, agentId, conversationId })))?.value ?? null;
+      const savedDraft = () => draftOf(NEW_AGENT, "new-chat");
+      const pick = (agentId) => railHost().querySelector(`[data-agent="${agentId}"]`).click();
+      /** The draft's own debounce and write, with room to spare. */
+      const pastTheDraftWrite = () => new Promise((done) => setTimeout(done, 400));
+
+      const expectBothOnce = async () => {
+        await vi.waitFor(() => expect(box().value).toBe(BOTH));
+        await vi.waitFor(async () => expect(await savedDraft()).toMatchObject({ body: BOTH, attachments: [SAVED_FILE] }));
+        await vi.waitFor(() => expect(tileNames(panel())).toEqual([SAVED_FILE.name]));
+      };
+
+      /** Write "hello" for the agent before the roster names it, and go on to
+       *  " there" in its own composer, its saved "earlier" not read yet. */
+      const writeAcrossTheArrival = async () => {
+        await follow({ panelOpen: true });
+        const held = box();
+        held.focus();
+        typeMessage("hello", held);
+        await arrive();
+        await vi.waitFor(() => expect(box()).not.toBe(held));
+        await vi.waitFor(() => expect(lateDraft.reads).toBeGreaterThan(0));
+        expect(box().value).toBe("hello");
+        expect(document.activeElement).toBe(box());
+        typeMessage("hello there", box());
+      };
+
+      beforeEach(async () => {
+        await writeUiRecord(chatRepository.draftAddress({ entityId: side.entityId, agentId: NEW_AGENT, conversationId: "new-chat" }),
+          { body: "earlier", attachments: [SAVED_FILE], secrets: [], owner: "an earlier page" });
+        const gate = new Promise((resolve) => { deliverDraft = () => { lateDraft.gate = null; resolve(); }; });
+        Object.assign(lateDraft, { agentId: NEW_AGENT, gate, reads: 0 });
+      });
+      // A test that failed early must not leave the store waiting on it.
+      afterEach(() => deliverDraft());
+
+      it("keeps the saved draft, the held words and what is typed next, each once", async () => {
+        await writeAcrossTheArrival();
+        deliverDraft();
+        await expectBothOnce();
+        typeMessage(`${BOTH} again`, box());
+        await vi.waitFor(async () => expect(await savedDraft()).toMatchObject({ body: `${BOTH} again`, attachments: [SAVED_FILE] }));
+        expect(box().value).toBe(`${BOTH} again`);
+        expect(callsTo("thread.post")).toEqual([]);
+      });
+
+      it("keeps the caret and focus in the words being written", async () => {
+        await writeAcrossTheArrival();
+        box().setSelectionRange(8, 8);
+        deliverDraft();
+        await vi.waitFor(() => expect(box().value).toBe(BOTH));
+        const caret = "earlier\n\n".length + 8;
+        expect([box().selectionStart, box().selectionEnd]).toEqual([caret, caret]);
+        expect(document.activeElement).toBe(box());
+      });
+
+      it("writes nothing over the saved text and file before they are read", async () => {
+        await writeAcrossTheArrival();
+        await pastTheDraftWrite();
+        const saved = await savedDraft();
+        expect(saved.body).toContain("earlier");
+        expect(saved.attachments).toEqual([SAVED_FILE]);
+        deliverDraft();
+        await expectBothOnce();
+      });
+
+      it("has both texts and the file when the page is opened again", async () => {
+        await writeAcrossTheArrival();
+        deliverDraft();
+        await expectBothOnce();
+
+        // A new page holds nothing in memory: only the store can answer it.
+        rail.dispose();
+        chatRepository.dispose();
+        resetAgentRailMemory();
+        chatRepository = createChatRepository({ scope: scopeFor("dev-1"), call: (method, params) => bridge.call(method, params) });
+        await follow({ panelOpen: true });
+        await arrive();
+        await expectBothOnce();
+      });
+
+      it("joins them once when the conversation is reopened before the read", async () => {
+        await writeAcrossTheArrival();
+        rail.dispose();
+        await follow({ panelOpen: true });
+        await arrive();
+        deliverDraft();
+        await expectBothOnce();
+      });
+
+      it("keeps a file attached before the read beside the saved one", async () => {
+        const answer = bridge.call;
+        bridge.call = vi.fn(async (method, params) => (method === "thread.attach"
+          ? { path: `uploads/${params.filename}`, name: params.filename } : answer(method, params)));
+        await writeAcrossTheArrival();
+        const drop = new Event("drop", { bubbles: true, cancelable: true });
+        drop.dataTransfer = { files: [new File(["more"], "more.txt", { type: "text/plain" })] };
+        box().dispatchEvent(drop);
+        await vi.waitFor(() => expect(panel().querySelector(".composer-chip.ready")).toBeTruthy());
+        box().setSelectionRange(8, 8);
+        deliverDraft();
+        await vi.waitFor(() => expect(box().value).toBe(BOTH));
+        await vi.waitFor(() => expect(tileNames(panel())).toEqual([SAVED_FILE.name, "more.txt"]));
+        expect(document.activeElement).toBe(box());
+        expect(box().selectionStart).toBe("earlier\n\n".length + 8);
+        typeMessage(`${BOTH} again`, box());
+        await vi.waitFor(async () => {
+          const saved = await savedDraft();
+          expect(saved.body).toBe(`${BOTH} again`);
+          expect(saved.attachments.map(({ name }) => name)).toEqual([SAVED_FILE.name, "more.txt"]);
+        });
+      });
+
+      it("takes the saved file off for good once it has joined", async () => {
+        await writeAcrossTheArrival();
+        deliverDraft();
+        await expectBothOnce();
+        panel().querySelector(".composer-chip.ready").click();
+        document.querySelector('[data-file-action="remove"]').click();
+        await vi.waitFor(async () => expect(await savedDraft()).toMatchObject({ body: BOTH, attachments: [] }));
+        expect(tileNames(panel())).toEqual([]);
+      });
+
+      it("sends what was written before the read and leaves the saved draft", async () => {
+        await writeAcrossTheArrival();
+        panel().querySelector("#railsend").click();
+        await waitForCall("thread.post");
+        expect(callsTo("thread.post").map(({ params }) => params)).toEqual([
+          expect.objectContaining({ agent_id: NEW_AGENT, body: "hello there" }),
+        ]);
+        deliverDraft();
+        await vi.waitFor(() => expect(box().value).toBe("earlier"));
+        await vi.waitFor(() => expect(tileNames(panel())).toEqual([SAVED_FILE.name]));
+        await pastTheDraftWrite();
+        expect(await savedDraft()).toMatchObject({ body: "earlier", attachments: [SAVED_FILE] });
+      });
+
+      it("moves neither draft nor focus to another agent opened before the read", async () => {
+        await writeAcrossTheArrival();
+        const left = box();
+        pick(side.fallback);
+        await vi.waitFor(() => expect(box()).not.toBe(left));
+        await vi.waitFor(() => expect(openBubble()).toBe(side.fallback));
+        const other = box();
+        const expectUntouched = () => {
+          expect(box()).toBe(other);
+          expect(other.value).toBe("");
+          expect(document.activeElement).not.toBe(other);
+          expect(tileNames(panel())).toEqual([]);
+        };
+        expectUntouched();
+        deliverDraft();
+        await pastTheDraftWrite();
+        expectUntouched();
+        const { id, conversation_id: conversationId } = side.fallbackAgent();
+        expect((await draftOf(id, conversationId))?.body || "").toBe("");
+
+        pick(NEW_AGENT);
+        await expectBothOnce();
+        expect(callsTo("thread.post")).toEqual([]);
+      });
     });
   });
 

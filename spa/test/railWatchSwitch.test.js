@@ -107,28 +107,9 @@ describe("the head's half of it", () => {
     expect(switchIn(head({}))).toBe(null);
   });
 
-  it("draws one, saying what it was given, when there is", () => {
-    const control = switchIn(head({ watch: { watching: true, watchers: 3, pending: false } }));
-    expect(control).not.toBe(null);
-    expect(control.getAttribute("aria-pressed")).toBe("true");
-    expect(control.getAttribute("title")).toBe("Watching · 3");
-    expect(control.disabled).toBe(false);
-  });
-
-  // The head is rewritten whole whenever what it says changes, and the rail
-  // repaints on the feed's beat. A rewrite landing mid-verb must not come back
-  // offering a press the switch is going to ignore.
-  it("draws it unpressable when the rewrite lands mid-verb", () => {
-    expect(switchIn(head({ watch: { watching: true, watchers: 3, pending: true } })).disabled).toBe(true);
-  });
-
-  // The switch stands between Done and the pin. Its place is what makes it
-  // reachable by thumb on a phone rather than under the menu.
-  it("stands after the remove button and before the pin", () => {
-    const node = head({ removable: true, watch: { watching: false, watchers: 0, pending: false } });
-    const classes = [...node.children].map((child) => child.className);
-    const at = (name) => classes.findIndex((value) => String(value).includes(name));
-    expect(at("rail-remove")).toBeLessThan(at("rail-watch"));
-    expect(at("rail-watch")).toBeLessThan(at("pinbtn"));
+  // #203: Watch moved into the ⋮ menu's Conversation group. Whatever the head
+  // is handed, it carries no switch of its own; agentRailDom covers the menu.
+  it("draws none even where the machine carries watching", () => {
+    expect(switchIn(head({ removable: true, watch: { watching: true, watchers: 3, pending: false } }))).toBe(null);
   });
 });

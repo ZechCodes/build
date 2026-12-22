@@ -51,6 +51,11 @@ pub struct ExternalWorktree {
     pub uncommitted: crate::diff::DiffStat,
 }
 
+/// A checkout described in full, or what could be said of it. A description
+/// taken while its base could not be brought up to date is listed all the same,
+/// but is not one to keep.
+pub(crate) type Description = Result<ExternalWorktree, Option<Box<ExternalWorktree>>>;
+
 /// The order a checkout list is served in: freshest commit first, canonical
 /// path as the tie-break. Shared, because a list amended in place has to stay
 /// in the order the scan that filled it used.
@@ -179,11 +184,24 @@ impl WorktreeManager {
     /// collects them makes no filesystem call), with a review summary each. Read-only apart
     /// from the base sync each checkout needs before its counts mean anything.
     /// A checkout whose summary cannot be computed is skipped — one broken
-    /// stray must not fail the scan.
+    /// stray must not fail the scan. A scan is also when the line counts kept
+    /// for checkouts that have left the disk are dropped.
     pub fn discover(
         &self,
         base_branch: &str,
         excluded: &HashSet<PathBuf>,
+    ) -> Result<Vec<ExternalWorktree>, WorktreeError> {
+        self.discover_with(base_branch, excluded, |_, describe| describe())
+    }
+
+    /// [`discover`](Self::discover), except that `summarize` decides whether a
+    /// checkout is described again: it is handed the work rather than its
+    /// result, and can answer with a summary it already has.
+    pub(crate) fn discover_with(
+        &self,
+        base_branch: &str,
+        excluded: &HashSet<PathBuf>,
+        summarize: impl Fn(&Path, &dyn Fn() -> Description) -> Description,
     ) -> Result<Vec<ExternalWorktree>, WorktreeError> {
         let excluded: HashSet<PathBuf> = excluded.iter().map(|path| canonical_root(path)).collect();
         let mut paths: Vec<PathBuf> = Vec::new();
@@ -197,14 +215,19 @@ impl WorktreeManager {
         let now = unix_now();
         let mut found: Vec<ExternalWorktree> = Vec::new();
         for path in paths {
-            if let Err(error) = self.sync_base(&path, base_branch) {
-                eprintln!("discover: base sync failed for {}: {error}", path.display());
-            }
-            if let Some(summary) = describe_checkout(&path, base_branch, now) {
-                found.push(summary);
-            }
+            let description = summarize(&path, &|| {
+                let synced = self.sync_base(&path, base_branch);
+                let summary = describe_checkout(&path, base_branch, now);
+                if let Err(error) = synced {
+                    eprintln!("discover: base sync failed for {}: {error}", path.display());
+                    return Err(summary.map(Box::new));
+                }
+                summary.ok_or(None)
+            });
+            found.extend(description.map_or_else(|partial| partial.map(|listed| *listed), Some));
         }
         sort_checkouts(&mut found);
+        crate::diff::forget_missing_checkouts();
         Ok(found)
     }
 }

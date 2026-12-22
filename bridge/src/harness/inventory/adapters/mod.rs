@@ -132,7 +132,7 @@ const MAX_METADATA_BYTES: u64 = 1024 * 1024;
 /// read. Opened without blocking and without following a FIFO's wait: a
 /// non-regular file (a FIFO, a device, a directory) is refused by the
 /// descriptor's own type, and the read is bounded.
-pub(super) fn read_metadata(path: &Path) -> Result<Option<Vec<u8>>, ObservationFailed> {
+pub(in crate::harness) fn read_metadata(path: &Path) -> Result<Option<Vec<u8>>, ObservationFailed> {
     use std::io::Read;
     let mut options = std::fs::OpenOptions::new();
     options.read(true);

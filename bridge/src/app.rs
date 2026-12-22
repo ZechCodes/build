@@ -14,6 +14,7 @@
 mod board;
 mod board_index;
 mod captures;
+mod checkout_counts;
 mod config;
 mod creation;
 mod device_lifecycle;
@@ -34,6 +35,7 @@ mod projects;
 mod push_keys;
 mod read_context;
 mod read_view;
+mod rift_install;
 mod rpc;
 mod rtc;
 mod runs;
@@ -420,6 +422,8 @@ pub struct AppState {
     /// Update checks and installs live outside the app mutex and survive app
     /// requests finishing. Each greeted session gets one status watch task.
     updates: Option<Arc<crate::update::UpdateService>>,
+    /// The device's one Rift install, outside the app mutex like `updates`.
+    rift_install: Option<Arc<crate::rift_install::RiftInstallService>>,
     /// What the installed agent CLIs said, for the `models.changed` push.
     cli_readings: Arc<crate::harness::installed::Readings>,
     /// The harness inventory service, for the `harnesses.changed` push.
@@ -951,6 +955,7 @@ impl AppState {
             captures: HashMap::new(),
             router_sessions: HashMap::new(),
             updates: None,
+            rift_install: None,
             cli_readings: Arc::clone(crate::harness::installed::readings()),
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
             session_pushes: Default::default(),

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createScopedSyncEngine, SYNC_HEAD_INTERVAL_MS } from "../src/core/scopedSyncEngine.js";
+import { SNAPSHOT_RESUME_MS } from "../src/core/scopedSnapshotStage.js";
 
 const scope = { kind: "task", task_id: "t1" };
 const response = (extra = {}) => ({ status: "ok", incarnation: "i", bridge_epoch: "e", ...extra });
@@ -237,4 +238,132 @@ it("resnapshots device leases and preserves large opaque page and change continu
   expect(request.mock.calls[5][1]).toEqual({ scope: device, cursor: "opaque-S", continuation });
   expect(store.publish.mock.calls.map(([batch]) => batch.expectedCursor)).toEqual([null, "opaque-S", "C1"]);
   expect(store.reset).toHaveBeenCalledTimes(1);
+});
+
+// A slow first sync. Page one lands; the page after it is what fails.
+const timeout = () => Object.assign(new Error("sync.snapshot timed out"), { timedOut: true, uncertain: true });
+const refusal = (code, extra = {}) => Object.assign(new Error(code), { bridgeRefusal: true, error_code: code, ...extra });
+const pagesAsked = (rpc) => rpc.mock.calls.filter(([method]) => method === "sync.snapshot").map(([, params]) => params.page ?? null);
+const keys = (batch) => batch.records.map((record) => record.key);
+const first = () => snapshot({ records: [{ key: "t1" }], next_page: "p2" });
+const second = (extra = {}) => snapshot({ records: [{ key: "t2" }], ...extra });
+
+it.each([["timeout", timeout], ["busy bridge", () => refusal("unavailable", { retryable: true })],
+  ["lost carrier", () => new Error("closed")]])("resumes at the page that failed after a %s", async (_name, failure) => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(failure())
+    .mockResolvedValueOnce(second()).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  expect(await engine.catchUp(scope)).toBe(false);
+  expect(store.publish).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", "p2"]);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["t1", "t2"]);
+  expect(store.publish.mock.calls[0][0]).toMatchObject({ snapshot: true, response: { cursor: "opaque-S" } });
+});
+
+it("publishes a resumed snapshot against the capture taken before its first page", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(second()).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  const before = { fence: "before page one" };
+  store.capture.mockResolvedValueOnce(before).mockResolvedValue({ fence: "later" });
+  await engine.catchUp(scope); await vi.advanceTimersByTimeAsync(1000);
+  expect(store.publish.mock.calls[0][0].capture).toBe(before);
+});
+
+it("starts over when a newer write refuses a resumed snapshot", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout()).mockResolvedValueOnce(second())
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "fresh" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  store.publish.mockResolvedValueOnce(false);
+  await engine.catchUp(scope); await vi.advanceTimersByTimeAsync(3000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", "p2", null]);
+  expect(keys(store.publish.mock.calls[1][0])).toEqual(["fresh"]);
+});
+
+it("keeps a slow page's predecessors through several failures and backs off afresh after progress", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout()).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(second({ next_page: "p3" })).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "t3" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(1000); await vi.advanceTimersByTimeAsync(2000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", "p2", "p2", "p3"]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", "p2", "p2", "p3", "p3"]);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["t1", "t2", "t3"]);
+});
+
+it("starts over once the lease behind the held pages must have lapsed", async () => {
+  const slow = deferred();
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockReturnValueOnce(slow.promise.then(() => { throw timeout(); }))
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "fresh" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  const pending = engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(SNAPSHOT_RESUME_MS);
+  slow.resolve(); await pending;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", null]);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["fresh"]);
+});
+
+it("starts over when the bridge says the resumed lease expired", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(response({ status: "resync_required", reason: "lease_expired" }))
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "fresh" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  await engine.catchUp(scope); await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", "p2", null]);
+  expect(store.publish.mock.calls.filter(([batch]) => batch.snapshot).map(([batch]) => keys(batch))).toEqual([["fresh"]]);
+});
+
+it("retries when the store refuses to reset an expired lease", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(response({ status: "resync_required", reason: "lease_expired" }))
+    .mockResolvedValueOnce(second()).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  store.reset.mockResolvedValueOnce(false);
+  expect(await engine.catchUp(scope)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["t2"]);
+});
+
+it("starts over when the bridge refuses the held page outright", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(refusal("invalid_params", { retryable: false }))
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "fresh" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  await engine.catchUp(scope); await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", null]);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["fresh"]);
+});
+
+it("never carries held pages into another opening", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(snapshot({ bridge_epoch: "e2", records: [{ key: "fresh" }] }))
+    .mockResolvedValue(changes({ bridge_epoch: "e2" }));
+  const { engine, store, epoch } = await fixture(rpc);
+  await engine.catchUp(scope); epoch("e2");
+  expect(await engine.catchUp(scope)).toBe(true);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", null]);
+  expect(keys(store.publish.mock.calls[0][0])).toEqual(["fresh"]);
+});
+
+it("drops held pages when another writer moved the stored cursor", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockRejectedValueOnce(timeout())
+    .mockResolvedValueOnce(snapshot({ records: [{ key: "fresh" }] })).mockResolvedValue(changes());
+  const { engine, store } = await fixture(rpc);
+  await engine.catchUp(scope);
+  store.readCursor.mockResolvedValueOnce({ cursor: "other-tab", incarnation: "i", snapshotRequired: true });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(pagesAsked(rpc)).toEqual([null, "p2", null]);
+  expect(store.publish.mock.calls[0][0].expectedCursor).toBe("other-tab");
+});
+
+it("keeps backing off when whole multipage snapshots are refused again and again", async () => {
+  const rpc = vi.fn(async (_method, params) => params.page ? second() : first());
+  const { engine, store } = await fixture(rpc);
+  store.publish.mockResolvedValue(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(1000); expect(store.publish).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1999); expect(store.publish).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1); expect(store.publish).toHaveBeenCalledTimes(3);
 });

@@ -13,6 +13,7 @@
 // the real cache, and the mounted rail paints from that cache. The session's
 // `call` answers with the bridge's own recorded answers for the current step.
 import { taskInboxSelector } from "./inboxTaskFixture.js";
+import { columnName } from "../src/core/trackerModel.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -141,7 +142,8 @@ async function expectTaskInBothGroupings(task, { group, unread, facts = [] }) {
     })), WAIT).toEqual([{
       group: expectedGroup,
       counts: unread > 0 ? [unread] : [],
-      context: [projectName, `#${task.number}`, ...facts].filter(Boolean).join(" · "),
+      // The board column follows the number (#201); a fact that repeats it is said once.
+      context: [...new Set([projectName, `#${task.number}`, columnName(null, task.status), ...facts].filter(Boolean))].join(" · "),
     }]);
   }
 
@@ -181,7 +183,8 @@ describe("a watched task in the inbox, over the real wire", () => {
     // Completion changes the group even while the task has unread history.
     const completed = listedTask(done, taskId);
     expect(completed.unread_count).toBeGreaterThan(0);
-    await expect.poll(() => groupOf(taskId), WAIT).toBe(`project:${DEVICE}/${wire.project_id}`);
+    // Grouped by project, a Done task leaves its project (#201).
+    await expect.poll(() => groupOf(taskId), WAIT).toBeUndefined();
     await inGroupedInbox(async () => {
       await expect.poll(() => groupOf(taskId), WAIT).toBe("done");
       expect(conversationFor(taskId).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Done");

@@ -15,7 +15,7 @@ import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { ATTENTION_REASONS, askParentOf, watchedTaskReasons } from "./trackerAttentionModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskWaitingText, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
-import { changedSince, taskStatus } from "./trackerModel.js";
+import { changedSince, columnName, taskStatus } from "./trackerModel.js";
 import { hasSessionSummary, sessionTimes } from "./sessionSpans.js";
 
 /** Why the row is there, in the inbox's words. */
@@ -100,11 +100,12 @@ function lastCommentMs(task, detail) {
   return Math.max(listed, cached);
 }
 
-function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent) {
+function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf, reviewSupport, reviewFacts, parent, columns) {
   const working = taskAgentIsRunning(task, runningAgentIds, projectAgentId);
   const group = taskIsHeld(task) ? taskActivityGroup(task, working) : "backlog";
   const activity = taskActivityWord(task, group);
-  const facts = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean).join(" · ");
+  const factList = [activity, taskWaitingText(task), ...reasons.map((reason) => reasonWord(reason, askedOnly))].filter(Boolean);
+  const facts = factList.join(" · ");
   const unreadCount = unreadOf(task, detail);
   const status = taskStatus(task);
   return {
@@ -123,6 +124,8 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     name: taskRowName(task, parent),
     title: titleOf(task),
     parent,
+    // The board column, named as the project's cached columns name it (#201).
+    statusLabel: columnName(columns, status),
     reviewSummary: summaryFor(task, reviewFacts),
     reviewSupport,
     // Attention, running, and unread are independent facts about a watched task.
@@ -133,6 +136,8 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     quiet: reasons.length === 0,
     reason: facts,
     facts,
+    // The same facts, one per entry, so the row can drop one its column already says (#202).
+    factList,
     unreadCount,
     // Watch confirmation follows record updates, independently of row order.
     updatedMs: ms(task.updated_at),
@@ -146,11 +151,11 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
   };
 }
 
-const SOURCE_DEFAULTS = { tasks: [], details: new Map(), askedOnly: false, runningAgentIds: new Set(),
+const SOURCE_DEFAULTS = { tasks: [], columns: null, details: new Map(), askedOnly: false, runningAgentIds: new Set(),
   projectAgentId: null, unreadOf: taskUnreadCount, reviewSupport: {}, reviewFacts: new Map() };
 
 function entriesFromSource(source, includeFinished) {
-  const { project, tasks, details, askedOnly, runningAgentIds, projectAgentId, workspaces,
+  const { project, tasks, columns, details, askedOnly, runningAgentIds, projectAgentId, workspaces,
     unreadOf, reviewSupport, reviewFacts } = { ...SOURCE_DEFAULTS, ...source };
   const entries = [];
   for (const task of tasks) {
@@ -159,7 +164,7 @@ function entriesFromSource(source, includeFinished) {
     const reasons = watchedTaskReasons(task, detail, askedOnly, reviewSupport);
     if (!includeFinished && isFinished(task) && reasons.length === 0) continue;
     entries.push(toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, projectAgentId, workspaces, unreadOf,
-      reviewSupport, reviewFacts, askParentOf(task, detail, tasks)));
+      reviewSupport, reviewFacts, askParentOf(task, detail, tasks), columns));
   }
   return entries;
 }

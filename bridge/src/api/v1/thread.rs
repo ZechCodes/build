@@ -337,7 +337,7 @@ pub struct AgentAddParams {
     /// the first one made rather than making a second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creation_id: Option<String>,
-    /// What to CALL the agent: one or two meaningful words, replacing "Agent
+    /// What to CALL the agent: a short, meaningful name, replacing "Agent
     /// 1" everywhere it is drawn. Optional — an agent nobody names is asked to
     /// name itself the first time the user writes to it — and refused when
     /// another agent on the conversation already has it.

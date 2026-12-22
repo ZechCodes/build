@@ -7,11 +7,21 @@
 //! also answers the plan-phase enforcement question — *did anything change
 //! outside `.build/`?* — so the UI can flag a planning agent that wrote code.
 
+use counts::{stat_dirty_workdir, LineSource};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+mod counts;
+mod key;
 mod saved;
+pub(crate) use counts::forget_missing_checkouts;
+#[cfg(test)]
+pub(crate) use counts::holds_counts_of;
 pub(crate) use saved::diff_between_saved_commits_bounded;
+#[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
+pub(crate) mod spy;
 
 /// Where plan-phase work is supposed to stay confined.
 pub const PLAN_SCOPE_PREFIX: &str = ".build/";
@@ -159,11 +169,12 @@ pub fn diff_against_base_for(
 
 /// [`diff_against_base`]'s counts alone, without rendering the patch. This is
 /// the poll-surface entry point: the numbers cost a tree walk, not a full
-/// patch of every file in the worktree.
+/// patch of every file in the worktree, and lines are counted only when the
+/// checkout or the base changed since the last count (`diff/counts.rs`).
 pub fn stat_against_base(worktree_path: &Path, base_branch: &str) -> Result<DiffStat, DiffError> {
     let repo = git2::Repository::open(worktree_path)?;
     let base_tree = base_tree(&repo, base_branch)?;
-    stat_tree_to_dirty_workdir(&repo, Some(&base_tree))
+    stat_dirty_workdir(&repo, Some(&base_tree), LineSource::Stats)
 }
 
 fn base_tree<'repo>(
@@ -204,7 +215,7 @@ pub fn stat_against_merge_base(
 ) -> Result<DiffStat, DiffError> {
     let repo = git2::Repository::open(worktree_path)?;
     let merge_base_tree = merge_base_tree(&repo, base_branch)?;
-    stat_tree_to_dirty_workdir(&repo, Some(&merge_base_tree))
+    stat_dirty_workdir(&repo, Some(&merge_base_tree), LineSource::Stats)
 }
 
 fn merge_base_tree<'repo>(
@@ -276,12 +287,20 @@ pub(crate) fn is_mcp_config(path: &str) -> bool {
 }
 
 fn delta_path(delta: &git2::DiffDelta) -> String {
-    delta
-        .new_file()
-        .path()
-        .or_else(|| delta.old_file().path())
+    native_delta_path(delta)
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The path as git holds it, to find the file by. [`delta_path`] is for
+/// reading: it replaces any bytes that are not UTF-8.
+fn native_delta_path<'a>(delta: &git2::DiffDelta<'a>) -> Option<&'a Path> {
+    delta.new_file().path().or_else(|| delta.old_file().path())
+}
+
+/// Where a delta's file is on disk, or `None` in a bare repository.
+fn workdir_file(repo: &git2::Repository, delta: &git2::DiffDelta<'_>) -> Option<PathBuf> {
+    Some(repo.workdir()?.join(native_delta_path(delta)?))
 }
 
 /// How much of a changeset a read covers.
@@ -376,18 +395,27 @@ pub fn diff_against_commit_for(
     paths: DiffPaths<'_>,
 ) -> Result<WorktreeDiff, DiffError> {
     let repo = git2::Repository::open(worktree_path)?;
-    diff_against_commit_in(&repo, base, paths)
+    let tree = commit_tree(&repo, base)?;
+    diff_tree_to_dirty_workdir(&repo, tree.as_ref(), paths)
 }
 
-pub(crate) fn diff_against_commit_in(
+/// The counts of the patch [`diff_against_commit`] renders. The patch is
+/// rendered only when the checkout or `base` changed since the last count.
+pub(crate) fn patch_stat_against_commit(
     repo: &git2::Repository,
     base: Option<git2::Oid>,
-    paths: DiffPaths<'_>,
-) -> Result<WorktreeDiff, DiffError> {
-    let tree = base
-        .map(|oid| repo.find_commit(oid).and_then(|commit| commit.tree()))
-        .transpose()?;
-    diff_tree_to_dirty_workdir(repo, tree.as_ref(), paths)
+) -> Result<DiffStat, DiffError> {
+    stat_dirty_workdir(repo, commit_tree(repo, base)?.as_ref(), LineSource::Patch)
+}
+
+/// The tree `commit` holds, or `None` for the empty tree.
+fn commit_tree(
+    repo: &git2::Repository,
+    commit: Option<git2::Oid>,
+) -> Result<Option<git2::Tree<'_>>, DiffError> {
+    Ok(commit
+        .map(|oid| repo.find_commit(oid)?.tree())
+        .transpose()?)
 }
 
 /// Cheap identity corresponding exactly to [`diff_against_commit`].
@@ -396,9 +424,7 @@ pub fn key_against_commit(
     base: Option<git2::Oid>,
 ) -> Result<String, DiffError> {
     let repo = git2::Repository::open(worktree_path)?;
-    let tree = base
-        .map(|oid| repo.find_commit(oid).and_then(|commit| commit.tree()))
-        .transpose()?;
+    let tree = commit_tree(&repo, base)?;
     dirty_diff_key(&repo, tree.as_ref())
 }
 
@@ -417,61 +443,12 @@ fn dirty_diff_key(
 ) -> Result<String, DiffError> {
     let mut opts = dirty_workdir_options(false);
     let diff = repo.diff_tree_to_workdir_with_index(old_tree, Some(&mut opts))?;
-    let root = repo.workdir().unwrap_or_else(|| repo.path());
-    let mut material = String::new();
-    if let Some(tree) = old_tree {
-        material.push_str(&tree.id().to_string());
-    }
-    for delta in diff.deltas() {
-        let path = delta_path(&delta);
-        if is_mcp_config(&path) {
-            continue;
-        }
-        let old = delta.old_file();
-        let new = delta.new_file();
-        use std::fmt::Write as _;
-        let _ = write!(
-            material,
-            "\0{:?}\0{}\0{}\0{}\0{:?}\0{:?}",
-            delta.status(),
-            path,
-            old.id(),
-            new.id(),
-            old.mode(),
-            new.mode()
-        );
-        if let Ok(metadata) = std::fs::symlink_metadata(root.join(&path)) {
-            let modified_nanos = metadata
-                .modified()
-                .ok()
-                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |duration| duration.as_nanos());
-            let _ = write!(material, "\0{}\0{modified_nanos}", metadata.len());
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt as _;
-                let _ = write!(
-                    material,
-                    "\0{}\0{}\0{}",
-                    metadata.ino(),
-                    metadata.ctime(),
-                    metadata.ctime_nsec()
-                );
-            }
-        } else {
-            material.push_str("\0deleted");
-        }
-    }
-    Ok(fnv1a64_hex(&material))
-}
-
-fn stat_tree_to_dirty_workdir(
-    repo: &git2::Repository,
-    old_tree: Option<&git2::Tree>,
-) -> Result<DiffStat, DiffError> {
-    let mut opts = dirty_workdir_options(false);
-    let diff = repo.diff_tree_to_workdir_with_index(old_tree, Some(&mut opts))?;
-    diff_stat_without_rendering(repo, &diff)
+    let marks = key::file_marks(repo, &diff);
+    Ok(key::delta_key(
+        old_tree.map(|tree| tree.id()),
+        &diff,
+        &marks,
+    ))
 }
 
 /// The roll-up counts of `diff`, computed from libgit2's own line stats rather
@@ -486,6 +463,9 @@ fn diff_stat_without_rendering(
     repo: &git2::Repository,
     diff: &git2::Diff<'_>,
 ) -> Result<DiffStat, DiffError> {
+    #[cfg(test)]
+    spy::record_line_count();
+
     let stats = diff.stats()?;
     let mut insertions = stats.insertions();
     let mut deletions = stats.deletions();
@@ -503,8 +483,8 @@ fn diff_stat_without_rendering(
         }
         files_changed += 1;
         if delta.status() == git2::Delta::Untracked {
-            if let Some(workdir) = repo.workdir() {
-                insertions += added_lines(&workdir.join(&path));
+            if let Some(file) = workdir_file(repo, &delta) {
+                insertions += added_lines(&file);
             }
         }
     }
@@ -605,7 +585,10 @@ fn patch_prints_on_this_thread() -> usize {
 
 fn worktree_diff_from_git_diff(diff: &git2::Diff<'_>) -> Result<WorktreeDiff, DiffError> {
     #[cfg(test)]
-    PATCH_PRINTS.with(|count| count.set(count.get() + 1));
+    {
+        PATCH_PRINTS.with(|count| count.set(count.get() + 1));
+        spy::record_line_count();
+    }
 
     let mut files: Vec<ChangedFile> = diff
         .deltas()
@@ -732,7 +715,7 @@ pub fn diff_against_head_for(
 pub fn stat_against_head(repo_path: &Path) -> Result<DiffStat, DiffError> {
     let repo = git2::Repository::open(repo_path)?;
     let head_tree = repo.head()?.peel_to_tree()?;
-    stat_tree_to_dirty_workdir(&repo, Some(&head_tree))
+    stat_dirty_workdir(&repo, Some(&head_tree), LineSource::Stats)
 }
 
 /// Like [`diff_against_head`], but an unborn HEAD (a repo with no commits yet)
@@ -756,7 +739,7 @@ pub fn diff_uncommitted_for(
 pub fn stat_uncommitted(repo_path: &Path) -> Result<DiffStat, DiffError> {
     let repo = git2::Repository::open(repo_path)?;
     let head_tree = head_tree_if_born(&repo)?;
-    stat_tree_to_dirty_workdir(&repo, head_tree.as_ref())
+    stat_dirty_workdir(&repo, head_tree.as_ref(), LineSource::Stats)
 }
 
 /// One changed path's line counts, without its patch.
@@ -792,7 +775,7 @@ pub fn uncommitted_file_deltas(repo_path: &Path) -> Result<Vec<FileDelta>, DiffE
             continue;
         }
         deltas.push(if delta.status() == git2::Delta::Untracked {
-            untracked_file_delta(repo.workdir(), path)
+            untracked_file_delta(workdir_file(&repo, &delta), path)
         } else {
             tracked_file_delta(&diff, index, path)?
         });
@@ -803,10 +786,9 @@ pub fn uncommitted_file_deltas(repo_path: &Path) -> Result<Vec<FileDelta>, DiffE
 /// An untracked file's lines, counted off disk because its content was never
 /// loaded into the diff. A file with bytes but no countable line is what
 /// libgit2 would print as `Binary files … differ`.
-fn untracked_file_delta(workdir: Option<&Path>, path: String) -> FileDelta {
-    let absolute = workdir.map(|root| root.join(&path));
-    let added = absolute.as_deref().map(added_lines).unwrap_or(0);
-    let bytes = absolute
+fn untracked_file_delta(file: Option<PathBuf>, path: String) -> FileDelta {
+    let added = file.as_deref().map(added_lines).unwrap_or(0);
+    let bytes = file
         .and_then(|file| std::fs::symlink_metadata(file).ok())
         .map_or(0, |metadata| metadata.len());
     FileDelta {
@@ -893,7 +875,6 @@ fn head_tree_if_born(repo: &git2::Repository) -> Result<Option<git2::Tree<'_>>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     use crate::git_fixture::{git_in, init_repo_with_readme};
     use crate::git_process::run_git;
@@ -915,7 +896,7 @@ mod tests {
     /// tracked modification, a tracked deletion, a staged addition, untracked
     /// text without a trailing newline, an untracked binary, an untracked file
     /// past [`LARGE_FILE_BYTES`], and the excluded MCP config.
-    fn mixed_fixture() -> (tempfile::TempDir, PathBuf) {
+    pub(super) fn mixed_fixture() -> (tempfile::TempDir, PathBuf) {
         let (dir, repo) = init_repo();
         std::fs::write(repo.join("tracked-delete.txt"), "gone\nlines\n").unwrap();
         std::fs::write(repo.join("tracked-modify.txt"), "one\ntwo\n").unwrap();
@@ -1333,6 +1314,63 @@ mod tests {
         let rendered = diff_uncommitted(&repo).unwrap();
         assert_eq!(rendered.files().len(), 1, "{:?}", rendered.files());
         assert_eq!(stat_uncommitted(&repo).unwrap(), rendered.stat());
+    }
+
+    /// Git allows any bytes in a name, so the file is found by those bytes and
+    /// not by the readable path the row shows. Linux only: macOS refuses to
+    /// create such a name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_name_that_is_not_utf8_counts_like_its_patch() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_dir, repo) = init_repo();
+        let folder = repo.join(std::ffi::OsStr::from_bytes(b"d\xe9p\xf4t"));
+        std::fs::create_dir(&folder).unwrap();
+        for (file, content) in [
+            (
+                repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt")),
+                "a\nb\n",
+            ),
+            (folder.join("plain.txt"), "c\nd\nno-newline"),
+        ] {
+            std::fs::write(file, content).unwrap();
+        }
+
+        let rendered = diff_uncommitted(&repo).unwrap();
+        assert_eq!(rendered.stat().insertions, 5, "{}", rendered.patch());
+        assert_eq!(stat_uncommitted(&repo).unwrap(), rendered.stat());
+
+        let counted: Vec<_> = uncommitted_file_deltas(&repo)
+            .unwrap()
+            .into_iter()
+            .map(|delta| (delta.path, delta.added, delta.binary))
+            .collect();
+        let printed: Vec<_> = rendered
+            .files()
+            .iter()
+            .map(|file| (file.path.clone(), file.additions, false))
+            .collect();
+        assert_eq!(counted, printed);
+    }
+
+    /// A binary file is marked binary whatever bytes its name holds.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_untracked_binary_whose_name_is_not_utf8_is_marked_binary() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let (_dir, repo) = init_repo();
+        let file = repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.bin"));
+        std::fs::write(file, [0u8, 1, 2, b'\n']).unwrap();
+
+        let deltas = uncommitted_file_deltas(&repo).unwrap();
+        assert_eq!(deltas.len(), 1, "{deltas:?}");
+        assert!(deltas[0].binary, "{deltas:?}");
+        assert_eq!(
+            stat_uncommitted(&repo).unwrap(),
+            diff_uncommitted(&repo).unwrap().stat()
+        );
     }
 
     #[test]

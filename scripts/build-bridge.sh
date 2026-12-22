@@ -21,10 +21,15 @@ for tool in cargo rustc cc cmake pkg-config; do
 done
 
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# Cargo reads .cargo/config.toml from the working directory up, so run from
+# the repo for its heavy-build guard (docs/heavy-builds.md) to apply.
+cd "$repo_dir"
 # Explicit target/output paths keep the artifact location predictable even
-# when the caller has configured a shared Cargo target directory.
+# when the caller has configured a shared Cargo target directory. Under
+# scripts/heavy-build.sh that is the gated target on the policy drive.
+target_dir=${BUILD_HEAVY_CARGO_TARGET_DIR:-$repo_dir/bridge/target}
 host_target=$(rustc -vV | sed -n 's/^host: //p')
 cargo build --manifest-path "$repo_dir/bridge/Cargo.toml" \
   --release --locked --bin build-bridge --target "$host_target" \
-  --target-dir "$repo_dir/bridge/target"
-printf '\nBridge built: %s/bridge/target/%s/release/build-bridge\n' "$repo_dir" "$host_target"
+  --target-dir "$target_dir"
+printf '\nBridge built: %s/%s/release/build-bridge\n' "$target_dir" "$host_target"

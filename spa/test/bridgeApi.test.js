@@ -148,6 +148,7 @@ describe("adapter selection", () => {
       environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
       workspaces: { measureSizes: false, setLocked: false },
       webhooks: { v1: false },
+      rift: { install: false },
     });
   });
 

@@ -44,10 +44,12 @@ import { PRIORITIES, columnsOf } from "./trackerModel.js";
 import { assignRefusalText } from "./trackerAssignee.js";
 import {
   assigneeControlHtml,
+  assigneeDraftReshapes,
   draftAssignee,
   draftStartsWork,
   draftWaitsOnAWorkspace,
   emptyAssigneeDraft,
+  refusesWorkerName,
   wireAssigneeControl,
 } from "./trackerAssigneeControl.js";
 import { fieldTraits } from "./fieldTraits.js";
@@ -360,9 +362,7 @@ export function openTaskComposer(host, {
     wireAssigneeControl(assigneeHost, state.draft, {
       prefix: PREFIX,
       onDraft: (next) => {
-        const previous = state.draft;
-        const reshaped = next.optionId !== previous.optionId || next.choiceOpen !== previous.choiceOpen
-          || next.choice.provider !== previous.choice.provider || next.choice.model !== previous.choice.model;
+        const reshaped = assigneeDraftReshapes(state.draft, next);
         state.draft = next;
         saveDraft(!reshaped);
         if (reshaped) paintAssignee();
@@ -416,6 +416,10 @@ export function openTaskComposer(host, {
       say("A task needs a title.");
       title.focus();
       return "untitled";
+    }
+    if (refusesWorkerName(assigneeHost, options, state.draft, PREFIX)) {
+      say("");
+      return "worker-name";
     }
     if (attachments?.hasFailed()) {
       say(FAILED_ATTACHMENT_NOTE);

@@ -24,6 +24,44 @@ def scratch_for(task):
     return Path("/home/zech/Projects/.agent-scratch") / str(task)
 
 
+# What scripts/heavy-build.sh sets for the job; kept so cargo stays capped.
+GATED_CARGO_SETTINGS = ("BUILD_HEAVY_CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "CARGO_INCREMENTAL",
+                        "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG")
+
+
+def gated():
+    return bool(os.environ.get("BUILD_HEAVY_CARGO_TARGET_DIR"))
+
+
+def cargo_target(scratch=None):
+    """The heavy-build gate's target when run under it, else the task scratch target."""
+    if gated():
+        return Path(os.environ["BUILD_HEAVY_CARGO_TARGET_DIR"])
+    return (scratch or SCRATCH) / "target"
+
+
+def heavy_build_policy():
+    """The policy path scripts/heavy-build.sh reads, if this machine has one."""
+    configured = os.environ.get("BUILD_HEAVY_POLICY")
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path(os.environ.get("HOME", "/")) / ".config")
+    policy = Path(configured) if configured else Path(config) / "build/heavy-build.conf"
+    return policy if policy.exists() else None
+
+
+def cargo_environment():
+    """Cargo settings for the run. The disposable HOME would hide the machine's
+    heavy-build policy from the rustc guard, so its path is passed on."""
+    settings = {"CARGO_TARGET_DIR": str(cargo_target())}
+    if gated():
+        settings.update({key: os.environ[key] for key in GATED_CARGO_SETTINGS if key in os.environ})
+    else:
+        settings["CARGO_BUILD_JOBS"] = "8"
+    policy = heavy_build_policy()
+    if policy:
+        settings["BUILD_HEAVY_POLICY"] = str(policy)
+    return settings
+
+
 def install_shutdown_handlers():
     def shutdown(number, _frame):
         raise SystemExit(128 + number)
@@ -39,7 +77,7 @@ def qualification_binary(raw):
     if not path.is_absolute():
         raise ValueError("BUILD_HTTP_QUALIFICATION_BINARY must be absolute")
     path = path.resolve(strict=True)
-    if not path.is_relative_to((SCRATCH / "target").resolve()):
+    if not path.is_relative_to(cargo_target().resolve()):
         raise ValueError("Only the task scratch cargo target binary may run")
     if not path.is_file() or not os.access(path, os.X_OK):
         raise ValueError("Qualification binary must be an executable file")
@@ -54,8 +92,7 @@ def base_environment(run_dir):
         "XDG_CACHE_HOME": str(run_dir / "home/.cache"),
         "XDG_DATA_HOME": str(run_dir / "home/.local/share"),
         "XDG_STATE_HOME": str(run_dir / "home/.local/state"),
-        "TMPDIR": str(run_dir / "tmp"), "CARGO_BUILD_JOBS": "8",
-        "CARGO_TARGET_DIR": str(SCRATCH / "target"),
+        "TMPDIR": str(run_dir / "tmp"), **cargo_environment(),
         "CHROMIUM_PATH": os.environ.get("CHROMIUM_PATH", "/usr/bin/chromium"),
     }
 

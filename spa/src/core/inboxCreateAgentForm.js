@@ -8,7 +8,11 @@
 import { esc, messageOf } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { AGENT_PLACEMENTS, agentDraftRefusal, workspaceChoices } from "./inboxCreateModel.js";
+import { agentNameRefusal } from "./agentName.js";
+import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import { createInboxAgent } from "./inboxCreateAgent.js";
+
+const NAME_ID = "inbox-create-agent-name";
 
 const PLACEMENT_LABELS = [
   [AGENT_PLACEMENTS.project, "In the project", "Works beside the project's coordinator."],
@@ -38,10 +42,11 @@ const formHtml = (draft, choices) => `<form class="inbox-create-agent" novalidat
       <span>Workspace name</span>
       <input name="workspace-label" type="text" required ${fieldTraits("line")} placeholder="What the workspace is for" value="${esc(draft.workspaceName)}">
     </label>
-    <label class="inbox-create-field">
-      <span>Agent name <span class="sub">(optional)</span></span>
-      <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" value="${esc(draft.name)}">
-    </label>
+    <div class="inbox-create-field">
+      <label for="${NAME_ID}">Agent name <span class="sub">(optional)</span></label>
+      <input name="agent-label" type="text" ${fieldTraits("line")} placeholder="Named on its first message if left blank" ${agentNameInputAttributes(NAME_ID, draft.name)}>
+      ${agentNameNoteHtml(NAME_ID, draft.name)}
+    </div>
     <p class="warn inbox-create-error" role="alert" hidden></p>
     <div class="inbox-create-row">
       <button class="btn" type="button" data-create-cancel>Cancel</button>
@@ -74,6 +79,7 @@ export function mountAgentForm(host, {
   const form = host.querySelector("form");
   const errorLine = form.querySelector(".inbox-create-error");
   const press = form.querySelector("[data-create-agent]");
+  const nameInput = form.querySelector("[name=agent-label]");
   let busy = false;
 
   const say = (text) => {
@@ -116,6 +122,11 @@ export function mountAgentForm(host, {
       say(refusal);
       return;
     }
+    // The note under the field already says why.
+    if (agentNameRefusal(draft.name)) {
+      nameInput.focus();
+      return;
+    }
     busy = true;
     say("");
     paint();
@@ -133,6 +144,7 @@ export function mountAgentForm(host, {
     }
   }
 
+  wireAgentNameField(nameInput);
   form.addEventListener("input", edit);
   form.addEventListener("change", edit);
   form.addEventListener("submit", (event) => {

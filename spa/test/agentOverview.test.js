@@ -232,6 +232,13 @@ describe("expanded agent overview", () => {
     reader.close();
   });
 
+  it("draws no + on a workspace that takes no new agent, and keeps its heading", () => {
+    const workspaces = [{ workspaceId: "ws-held", name: "Held" }, { workspaceId: "ws-ready", name: "Ready" }];
+    const html = overview.overviewHtml([], { workspaces, takesNewAgent: (workspaceId) => workspaceId !== "ws-held" });
+    expect([...html.matchAll(/data-overview-add="([^"]+)"/g)].map((match) => match[1])).toEqual(["ws-ready"]);
+    expect(html).toContain('aria-label="Held"');
+  });
+
   it("reads a task agent's transcript through its cached execution context", async () => {
     const taskAddress = { deviceId: "dev-overview", entityId: "task-1", kind: "task", sub: "get" };
     const taskRow = { task_id: "task-1", agents: [agent("task-agent", { name: "Task agent", working: true,

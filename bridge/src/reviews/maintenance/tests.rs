@@ -284,6 +284,75 @@ fn allocation_report_does_not_claim_shared_source_blocks() {
 }
 
 #[test]
+fn terminal_cleanup_discards_a_packed_entry_older_than_its_loose_ref() {
+    use crate::git_fixture::git_in;
+    let f = Fixture::new();
+    let review = f.review();
+    let binding = &review.bindings[0];
+    let receiver = &binding.receiving_repository;
+    git_in(receiver, &["pack-refs", "--all"]);
+    let repository = git2::Repository::open_bare(receiver).unwrap();
+    let packed = repository
+        .find_reference(&binding.receiving_ref)
+        .unwrap()
+        .peel_to_commit()
+        .unwrap();
+    let author = git2::Signature::now("Build test", "test@example.com").unwrap();
+    repository
+        .commit(
+            Some(&binding.receiving_ref),
+            &author,
+            &author,
+            "Later push",
+            &packed.tree().unwrap(),
+            &[&packed],
+        )
+        .unwrap();
+    let packed_entry = format!("{} {}\n", packed.id(), binding.receiving_ref);
+    let packed_refs = std::fs::read_to_string(receiver.join("packed-refs")).unwrap();
+    assert!(packed_refs.contains(&packed_entry));
+    assert!(receiver.join(&binding.receiving_ref).is_file());
+    f.store
+        .finish_review(f.task_id(), review.version, &Actor::User, "Closed")
+        .unwrap();
+    std::fs::remove_dir_all(&f.request.workspace.root).unwrap();
+    let mut worker = Worker::new(f.store.clone(), f.request.receiver_root.clone());
+    assert_eq!(worker.turn_after_grace().unwrap().removed, 1);
+    assert!(!receiver.exists());
+}
+
+#[test]
+fn failing_receiver_does_not_stop_cleanup_of_other_receivers() {
+    let f = Fixture::new();
+    let review = f.review();
+    f.store
+        .finish_review(f.task_id(), review.version, &Actor::User, "Closed")
+        .unwrap();
+    std::fs::remove_dir_all(&f.request.workspace.root).unwrap();
+    let binding = &review.bindings[0];
+    let failing = &binding.receiving_repository;
+    let lock = failing.join(format!("{}.lock", binding.receiving_ref));
+    std::fs::write(&lock, "native receiving writer\n").unwrap();
+    let source = crate::git_fixture::init_repo_named(f._home.path(), "unrelated");
+    let unrelated =
+        crate::reviews::receivers::plan_receiver(&source, &f.request.receiver_root).unwrap();
+    crate::reviews::receivers::ensure_receiver(&unrelated).unwrap();
+
+    let mut worker = Worker::new(f.store.clone(), f.request.receiver_root.clone());
+    let mut failures = 0;
+    for now in [0, admission::ADMISSION_DRAIN_SECS] {
+        worker.now = now;
+        // One receiver is visited per turn, so two turns visit both.
+        for _ in 0..2 {
+            failures += usize::from(worker.turn().is_err());
+        }
+    }
+    assert_eq!(failures, 2, "the locked receiver fails on each visit");
+    assert!(failing.is_dir());
+    assert!(!unrelated.path.exists());
+}
+
+#[test]
 fn receiver_without_any_review_or_pending_opening_is_removed() {
     let (home, source) = crate::git_fixture::init_repo();
     let root = home.path().join("receivers");

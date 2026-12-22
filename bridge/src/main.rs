@@ -54,6 +54,7 @@
 //! by an account before anything is written. `uninstall-service` removes it.
 
 mod daemon_secrets;
+mod state_instance_lock;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,7 +82,15 @@ use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
-    run_main_runtime(dispatch());
+    match std::env::args().nth(1).as_deref() {
+        Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
+        _ => {
+            let config = bridge_config();
+            let _state_locks =
+                state_instance_lock::acquire(&config).unwrap_or_else(|error| exit_startup(error));
+            run_main_runtime(serve(config));
+        }
+    }
 }
 
 fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
@@ -95,15 +104,15 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
 }
 
-async fn dispatch() {
-    if std::env::args().nth(1).as_deref() == Some("--vault-format") {
+async fn dispatch(command: &str) {
+    if command == "--vault-format" {
         println!(
             "build-bridge vault-format {}",
             build_bridge::secrets::vault::format_floor::SUPPORTED_FORMAT
         );
         return;
     }
-    if std::env::args().nth(1).as_deref() == Some("install-runtime-launcher") {
+    if command == "install-runtime-launcher" {
         let result = std::env::current_exe()
             .and_then(|binary| build_bridge::runtime_launcher::install_sibling(&binary));
         if result.is_err() {
@@ -113,7 +122,7 @@ async fn dispatch() {
         return;
     }
     // Runtime retrieval must never resolve daemon configuration or open state.
-    if std::env::args().nth(1).as_deref() == Some("secrets") {
+    if command == "secrets" {
         let args: Result<Vec<_>, _> = std::env::args_os()
             .skip(2)
             .map(|arg| arg.into_string())
@@ -131,22 +140,21 @@ async fn dispatch() {
         Ok(config::Channel::Prod) => None,
         Err(error) => exit_startup(error),
     };
-    match std::env::args().nth(1).as_deref() {
-        Some("serve") | None => serve().await,
-        Some("mcp") => mcp_stdio(dev_config.as_ref()),
-        Some("provision") => provision(),
-        Some("pair") => pair().await,
-        Some("backup") => backup(),
-        Some("install-service") => install_service().await,
-        Some("uninstall-service") => uninstall_service(),
-        Some("update-helper") => update_helper(),
+    match command {
+        "mcp" => mcp_stdio(dev_config.as_ref()),
+        "provision" => provision(),
+        "pair" => pair().await,
+        "backup" => backup(),
+        "install-service" => install_service().await,
+        "uninstall-service" => uninstall_service(),
+        "update-helper" => update_helper(),
         // One repository's Git state for the workspace reclaim service, read
         // in a process of its own so the service can kill it at its budget.
-        Some("measure-git") => println!("{}", build_bridge::reclaim::git_reading_line()),
-        Some("--version") | Some("-V") => {
+        "measure-git" => println!("{}", build_bridge::reclaim::git_reading_line()),
+        "--version" | "-V" => {
             println!("build-bridge {}", env!("CARGO_PKG_VERSION"));
         }
-        Some(other) => {
+        other => {
             eprintln!(
                 "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service|uninstall-service|update-helper <job-path>|--version]"
             );
@@ -222,7 +230,7 @@ fn provision() {
     println!("{}", serde_json::to_string_pretty(&bundle).unwrap());
 }
 
-async fn serve() {
+async fn serve(config: BridgeConfig) {
     build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.
@@ -235,7 +243,6 @@ async fn serve() {
     // A power loss can remove the helper's transient service while leaving a
     // candidate that fails before full app construction. Relaunch recovery as
     // early as possible so that candidate cannot strand its prior binary.
-    let config = bridge_config();
     if config.channel == config::Channel::Prod {
         if let Err(error) = build_bridge::update::installer::ensure_recovery(&config.home) {
             eprintln!("bridge update recovery: {error}");

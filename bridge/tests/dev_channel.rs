@@ -5,6 +5,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn cli(home: &Path, channel: Option<&str>, args: &[&str]) -> Output {
+    cli_command(home, channel).args(args).output().unwrap()
+}
+
+fn cli_command(home: &Path, channel: Option<&str>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_build-bridge"));
     command
         .env_clear()
@@ -13,7 +17,7 @@ fn cli(home: &Path, channel: Option<&str>, args: &[&str]) -> Output {
     if let Some(channel) = channel {
         command.env("BRIDGE_CHANNEL", channel);
     }
-    command.args(args).output().unwrap()
+    command
 }
 
 #[test]
@@ -585,4 +589,71 @@ fn dev_backup_copies_populated_schema_26_without_migration_or_config() {
     assert!(c
         .prepare("SELECT environment_id FROM secret_project_membership")
         .is_err());
+}
+
+#[test]
+fn a_state_directory_owner_blocks_serve_before_startup_touches_state() {
+    use rustix::fs::{fcntl_lock, FlockOperation};
+    use std::fs::{self, File};
+
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join(".local/state/build-dev");
+    fs::create_dir_all(&root).unwrap();
+    // Refuse the next startup phase on the unpatched binary too, before any
+    // identity is read and without dialing a relay or pairing endpoint.
+    fs::write(root.join("worktrees"), b"fixture").unwrap();
+    let file = File::create(root.join("bridge-instance.lock")).unwrap();
+    fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).unwrap();
+    let expected = format!(
+        "another bridge is serving state directory {}",
+        root.canonicalize().unwrap().display()
+    );
+    for args in [&["serve"][..], &[][..]] {
+        let output = cli(home.path(), Some("dev"), args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(stderr.contains(&expected), "{stderr}");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    }
+    assert!(cli(home.path(), Some("dev"), &["--version"])
+        .status
+        .success());
+
+    drop(file);
+    let output = cli(home.path(), Some("dev"), &["serve"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot create worktrees root"), "{stderr}");
+}
+
+#[test]
+fn an_overridden_task_state_directory_also_excludes_a_second_daemon() {
+    use rustix::fs::{fcntl_lock, FlockOperation};
+    use std::fs::{self, File};
+
+    let home = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let root = home.path().join(".local/state/build-dev");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("worktrees"), b"fixture").unwrap();
+    let alias = home.path().join("task-state");
+    std::os::unix::fs::symlink(state.path(), &alias).unwrap();
+    let file = File::create(state.path().join("bridge-instance.lock")).unwrap();
+    fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive).unwrap();
+
+    let output = cli_command(home.path(), Some("dev"))
+        .env("BRIDGE_TASKS_DIR", alias.join("tasks"))
+        .arg("serve")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let root = state.path().canonicalize().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains(&format!(
+            "another bridge is serving state directory {}",
+            root.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!root.join("tasks").exists());
 }

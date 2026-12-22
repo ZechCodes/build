@@ -97,8 +97,8 @@ impl RepositoryRefresh {
         }
     }
 
-    /// Called after Git work, while its repository locks are still held. Both
-    /// common-directory discovery and source/availability probes run off-lock.
+    /// Observe after the Git work releases its repository locks. Resolve
+    /// common directories and probe source availability from captured inputs.
     pub(in crate::app) fn observe(&self, roots: &[PathBuf]) {
         self.observe_with(roots, |candidates| {
             (affected_repository_roots(candidates, roots), None)

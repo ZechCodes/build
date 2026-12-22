@@ -384,6 +384,64 @@ fn inherited_source_edit_admission_and_settlement_wait_for_every_member_project(
 }
 
 #[test]
+fn inherited_source_move_runs_beside_an_unrelated_project_grant() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let outsider = spare_project(&mut app, root.path(), "outsider");
+    let moved = crate::git_fixture::init_repo_named(root.path(), "moved-source");
+    let state = app.shared();
+    let method = "environment.update_source";
+    let params = json!({"environment_id":"env-1","source_id":"source-2","path":moved});
+    let (answer, work) = state.lock().unwrap().dispatch_deferring(method, &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let work = work.expect("a source move must defer its filesystem work");
+
+    // Keep the grant through the scoped worker, including its Git validation
+    // and configuration settlement. Capture and apply the outer reply separately.
+    let outside = state
+        .scopes()
+        .reserve(
+            "test.unrelated_environment_source_move",
+            ScopeSet::builder()
+                .exclusive(&OwnerChain::project(&outsider), ScopeLevel::Project)
+                .build(),
+            None,
+        )
+        .unwrap();
+    let (wake, woken) = mpsc::channel();
+    let (complete, completed) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        crate::timing::install_test_lock_witness(wake.clone());
+        complete.send(work.run()).unwrap();
+        wake.send(()).unwrap();
+    });
+    let event = woken.recv_timeout(Duration::from_secs(15));
+    let early = completed.try_recv();
+    drop(outside);
+    worker.join().unwrap();
+    event.expect("the move finished or reached scope admission");
+    let outcome = early.expect("the move must finish while the unrelated Project grant is held");
+
+    let mut app = state.lock().unwrap();
+    let reply = app.apply_deferred(method, &params, outcome).unwrap();
+    assert!(reply["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["id"] == "source-2" && source["path"] == json!(moved)));
+    for member in ["proj-1", "proj-2"] {
+        assert_eq!(
+            published_source(&app, member, &json!("source-2"))["path"],
+            json!(moved)
+        );
+    }
+}
+
+#[test]
 fn environment_home_source_edit_hands_its_claim_to_configuration() {
     use crate::lifecycle::{PendingRow, PendingState};
 

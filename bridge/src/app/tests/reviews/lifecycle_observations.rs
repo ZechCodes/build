@@ -560,6 +560,62 @@ async fn close_panic_retries_the_saved_review_publication() {
     assert!(reclaim.notified().now_or_never().is_none());
 }
 
+#[test]
+fn close_only_wakes_workspace_reclaim_once_after_saving() {
+    use crate::reviews::model::PullRequestStatus;
+
+    let method = "tasks.review.close";
+    let (probe, request) = BackgroundPublication::changing_action(method);
+    let task = probe.opened["task"]["id"].as_str().unwrap();
+    let (store, reclaim) = {
+        let app = probe.state.lock().unwrap();
+        (app.store.clone().unwrap(), app.reclaim_nudge.clone())
+    };
+    // Register both waiters before closing so two wakes cannot coalesce into one permit.
+    let first = reclaim.notified();
+    let second = reclaim.notified();
+    tokio::pin!(first, second);
+    assert!(!first.as_mut().enable());
+    assert!(!second.as_mut().enable());
+
+    let close = || {
+        let done = defer(&probe.state, method, &request).unwrap().run();
+        probe
+            .state
+            .lock()
+            .unwrap()
+            .apply_deferred(method, &request, done)
+    };
+
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TRIGGER reject_review_close BEFORE UPDATE ON reviews
+             BEGIN SELECT RAISE(ABORT, 'injected close write failure'); END;",
+        )
+        .unwrap();
+    let error = close().expect_err("the close write must fail");
+    assert!(error.contains("injected close write failure"), "{error}");
+    let saved = store.load_review(task).unwrap().unwrap();
+    assert_eq!(saved.pull_request.unwrap().status, PullRequestStatus::Open);
+    assert!(saved.completion.is_none());
+    assert!(first.as_mut().now_or_never().is_none());
+    assert!(second.as_mut().now_or_never().is_none());
+
+    store
+        .writer_for_test()
+        .execute_batch("DROP TRIGGER reject_review_close;")
+        .unwrap();
+    close().unwrap();
+    let saved = store.load_review(task).unwrap().unwrap();
+    assert_eq!(
+        saved.pull_request.unwrap().status,
+        PullRequestStatus::Closed
+    );
+    assert!(first.now_or_never().is_some());
+    assert!(second.now_or_never().is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reopen_panic_retries_the_saved_review_publication() {
     assert_action_panic_retries_publication("tasks.review.reopen").await;

@@ -4827,9 +4827,13 @@ advance the status generation. A deferred status observation preserves a newer
 parent for the same review; a different review taking over the workspace never
 inherits that parent overlay.
 Once opening has published durably, an observation failure does not turn it
-into an error or skip settlement. Close likewise returns its captured completed
-review if the subsequent optional sync/merge-intent projection fails, and still
-settles its captured task and completion notices once.
+into an error or skip settlement. The opening saves any automatic watch with
+the review and records its retry receipt at the commit. If the job drops
+before publishing its views, review sync publishes the saved workspace and
+watched-task summaries before sending their notices. Close likewise returns
+its captured completed review if the subsequent optional sync/merge-intent
+projection fails, and still settles its captured task and completion notices
+once.
 
 | RPC verb | MCP tool | Contract |
 | --- | --- | --- |

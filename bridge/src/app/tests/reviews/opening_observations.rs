@@ -1,7 +1,9 @@
 //! A successful opening must publish its workspace summary before replying.
 use super::*;
 use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn, MCP_CONTROL_METHOD};
+use crate::app::runtime::deferred::DeferredJob;
 use crate::app::AppMutex;
+use crate::tracker::{TaskEventKind, TimelineEntry};
 
 fn shared_handler(app: AppState) -> (Arc<AppMutex>, FrameHandler) {
     let shared = Arc::new(AppMutex::new(app));
@@ -103,16 +105,396 @@ async fn mcp_open_review_refreshes_initialized_workspace_observation_before_repl
     assert_workspace_review(&handler, &workspace, &answer["result"]);
 }
 
-fn deferred_open(
-    shared: &Arc<AppMutex>,
-    workspace: &str,
-) -> crate::app::runtime::deferred::DeferredJob {
+fn deferred_open(shared: &Arc<AppMutex>, workspace: &str) -> DeferredJob {
     let (result, job) = shared
         .lock()
         .unwrap()
         .dispatch_deferring("tasks.review.open", &open_params(workspace));
     result.unwrap();
     job.unwrap()
+}
+
+struct InterruptedOpening {
+    home: tempfile::TempDir,
+    repository: tempfile::TempDir,
+    shared: Arc<AppMutex>,
+    handler: FrameHandler,
+    workspace: String,
+    project: String,
+    bus: Arc<crate::changes::ChangeBus>,
+}
+
+impl InterruptedOpening {
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let (repository, repo) = init_repo();
+        let mut app = Self::load(home.path());
+        let project = added_project(&mut app, &std::fs::canonicalize(repo).unwrap());
+        let workspace = workspace(&mut app, &project, "interrupted opening");
+        Self::connect(home, repository, app, workspace, project)
+    }
+
+    fn load(home: &std::path::Path) -> AppState {
+        super::super::project_agent::rooted(home)
+            .with_config(home.join("config.json"))
+            .unwrap()
+            .with_task_store(home.join("store"))
+            .unwrap()
+    }
+
+    fn connect(
+        home: tempfile::TempDir,
+        repository: tempfile::TempDir,
+        mut app: AppState,
+        workspace: String,
+        project: String,
+    ) -> Self {
+        let bus = crate::changes::ChangeBus::new(Duration::ZERO);
+        app.changes = bus.clone();
+        let shared = app.shared();
+        let handler = AppState::handler(shared.clone());
+        Self {
+            home,
+            repository,
+            shared,
+            handler,
+            workspace,
+            project,
+            bus,
+        }
+    }
+
+    fn restart(self) -> Self {
+        let Self {
+            home,
+            repository,
+            shared,
+            handler,
+            workspace,
+            project,
+            ..
+        } = self;
+        drop(handler);
+        drop(shared);
+        let app = Self::load(home.path());
+        Self::connect(home, repository, app, workspace, project)
+    }
+
+    fn interrupt(&self, saved: bool) -> crate::reviews::model::ReviewOpening {
+        self.interrupt_job(deferred_open(&self.shared, &self.workspace), saved)
+    }
+
+    fn interrupt_job(&self, job: DeferredJob, saved: bool) -> crate::reviews::model::ReviewOpening {
+        use crate::app::snapshot_projection::WorkspaceReviewReader;
+        use crate::reviews::{model::ReviewOpeningState, opening::before_source_lock_for_test};
+
+        if saved {
+            WorkspaceReviewReader::before_next_load_for_test(|| {
+                panic!("injected review opening panic")
+            });
+        } else {
+            before_source_lock_for_test(0, || panic!("injected review opening panic"));
+        }
+        let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+        else {
+            panic!("the opening must unwind");
+        };
+        assert_eq!(
+            panic.downcast_ref::<&str>(),
+            Some(&"injected review opening panic")
+        );
+        let app = self.shared.lock().unwrap();
+        let store = app.tracker_store().unwrap();
+        let project_path = app.tracker_project_path(&self.project).unwrap();
+        let request = open_params(&self.workspace);
+        let opening = store
+            .load_review_opening(&project_path, request["request_id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(opening.state == ReviewOpeningState::Published, saved);
+        assert_eq!(
+            store.load_review(&opening.task.id).unwrap().is_some(),
+            saved
+        );
+        assert_eq!(
+            store.load_tracker_task(&opening.task.id).unwrap().is_some(),
+            saved
+        );
+        opening
+    }
+
+    fn watch_count(&self, task: &str) -> usize {
+        self.shared
+            .lock()
+            .unwrap()
+            .tracker_store()
+            .unwrap()
+            .load_tracker_timeline(task)
+            .unwrap()
+            .iter()
+            .filter(|entry| matches!(entry, TimelineEntry::Event(event) if event.kind == TaskEventKind::Watched))
+            .count()
+    }
+
+    fn versions(&self, task: &str) -> (Value, Value) {
+        let view = self.shared.read_view().load();
+        let workspace = view.get("workspace.get", &self.workspace).unwrap();
+        let board = view.get("board.list", "").unwrap();
+        let item = board["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == task);
+        (
+            workspace["active_review"]["version"].clone(),
+            item.map_or(Value::Null, |row| row["review_summary"]["version"].clone()),
+        )
+    }
+
+    async fn wait_for_versions(
+        &self,
+        sync: &mut crate::reviews::sync::ReviewSyncHandle,
+        task: &str,
+        expected: (Value, Value),
+    ) {
+        let published = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                sync.wait_for_completed_turn().await;
+                if self.versions(task) == expected {
+                    break;
+                }
+            }
+        });
+        assert!(
+            published.await.is_ok(),
+            "expected versions {expected:?}, got {:?}",
+            self.versions(task),
+        );
+    }
+
+    fn subscribe(&self, sender: &SessionSender) {
+        for (subscription, entity, kind) in [
+            ("tasks", &self.project, "tasks"),
+            ("workspace", &self.workspace, "state"),
+        ] {
+            self.bus
+                .try_subscribe(
+                    sender,
+                    serde_json::from_value(json!({
+                        "subscription_id":subscription, "scope":{"kind":"entity","id":entity},
+                        "kinds":[kind]
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_panic_after_save_publishes_the_review_without_a_restart() {
+    let probe = InterruptedOpening::new();
+    let (sender, mut receiver, key) = SessionSender::observable("opening-publication");
+    probe.subscribe(&sender);
+    let mut sync = AppState::spawn_review_sync(probe.shared.clone())
+        .await
+        .unwrap();
+    let saved = probe.interrupt(true);
+
+    probe
+        .wait_for_versions(&mut sync, &saved.task.id, (json!(1), json!(1)))
+        .await;
+    assert_eq!(probe.watch_count(&saved.task.id), 1);
+    tokio::time::timeout(Duration::from_secs(5), probe.bus.settle_for_test())
+        .await
+        .expect("the change flusher drains the review notices");
+    let mut changes = Vec::new();
+    while let Ok(envelope) = receiver.try_recv() {
+        let push = SessionSender::decrypt_push(&key, &envelope);
+        changes.extend(push["items"].as_array().unwrap().iter().cloned());
+    }
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(
+        changes.iter().any(|item| {
+            item["entity_id"] == probe.project
+                && item["tasks"]["task_ids"] == json!([saved.task.id])
+        }),
+        "{changes:?}"
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|item| item["entity_id"] == probe.workspace),
+        "{changes:?}"
+    );
+}
+
+#[test]
+fn opening_panic_after_save_keeps_the_watched_review_on_restart() {
+    let probe = InterruptedOpening::new();
+    let saved = probe.interrupt(true);
+    assert_eq!(probe.versions(&saved.task.id), (Value::Null, Value::Null));
+    assert!(saved.task.watched, "the watch must commit with the review");
+
+    let restarted = probe.restart();
+    assert_eq!(restarted.versions(&saved.task.id), (json!(1), json!(1)));
+    assert_eq!(restarted.watch_count(&saved.task.id), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_recovery_keeps_an_explicit_unwatch_across_sync_and_restart() {
+    let probe = InterruptedOpening::new();
+    let (retry, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    probe
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot_observations
+        .review_publication_retry
+        .attach(retry);
+    let saved = probe.interrupt(true);
+
+    // Let the user's choice land before the interrupted opening's publication.
+    call(
+        &probe.handler,
+        "tasks.unwatch",
+        json!({"task_id":saved.task.id}),
+    );
+    let mut sync = AppState::spawn_review_sync(probe.shared.clone())
+        .await
+        .unwrap();
+    probe
+        .shared
+        .lock()
+        .unwrap()
+        .request_review_publication_retry(receipts.try_recv().unwrap());
+    probe
+        .wait_for_versions(&mut sync, &saved.task.id, (json!(1), Value::Null))
+        .await;
+    assert_eq!(probe.watch_count(&saved.task.id), 1);
+    drop(sync);
+    let restarted = probe.restart();
+    assert_eq!(restarted.versions(&saved.task.id), (json!(1), Value::Null));
+    assert_eq!(restarted.watch_count(&saved.task.id), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_recovery_keeps_an_agent_review_unwatched_when_watch_was_disabled() {
+    let probe = InterruptedOpening::new();
+    let mut sync = AppState::spawn_review_sync(probe.shared.clone())
+        .await
+        .unwrap();
+    let job = {
+        let mut app = probe.shared.lock().unwrap();
+        app.watch_agent_filed_tasks = false;
+        let (owner, agent) = project_agent(&mut app, &probe.project);
+        let action = crate::mcp::BridgeAction::TrackerOpenReview {
+            params: serde_json::from_value(open_params(&probe.workspace)).unwrap(),
+        };
+        let (answer, job) = app.agent_action_deferring(&owner, &agent, action);
+        answer.unwrap();
+        job.unwrap()
+    };
+    let saved = probe.interrupt_job(job, true);
+    assert!(!saved.task.watched);
+    probe.shared.lock().unwrap().watch_agent_filed_tasks = true;
+    probe
+        .wait_for_versions(&mut sync, &saved.task.id, (json!(1), Value::Null))
+        .await;
+    assert_eq!(probe.watch_count(&saved.task.id), 0);
+    drop(sync);
+    let restart = probe.restart();
+    assert_eq!(restart.versions(&saved.task.id), (json!(1), Value::Null));
+    assert_eq!(restart.watch_count(&saved.task.id), 0);
+}
+
+#[test]
+fn normal_opening_publishes_once_without_queueing_a_retry() {
+    let probe = InterruptedOpening::new();
+    let (sender, _receiver, _) = SessionSender::observable("normal-opening");
+    probe.subscribe(&sender);
+    let revision = probe.bus.board_revision();
+    let (retry, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    probe
+        .shared
+        .lock()
+        .unwrap()
+        .snapshot_observations
+        .review_publication_retry
+        .attach(retry);
+
+    let opened = call(
+        &probe.handler,
+        "tasks.review.open",
+        open_params(&probe.workspace),
+    );
+    let task = opened["task"]["id"].as_str().unwrap();
+    assert_eq!(probe.versions(task), (json!(1), json!(1)));
+    assert_eq!(probe.bus.board_revision(), revision + 1);
+    assert_eq!(probe.watch_count(task), 1);
+    assert_eq!(
+        probe.bus.flush(),
+        2,
+        "one notice each for task and workspace"
+    );
+    assert!(matches!(
+        receipts.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert_eq!(probe.bus.flush(), 0);
+}
+
+#[test]
+fn opening_panic_after_save_replays_the_same_request_without_a_duplicate() {
+    let probe = InterruptedOpening::new();
+    let saved = probe.interrupt(true);
+    let store = probe.shared.lock().unwrap().store.clone().unwrap();
+    let review = store.load_review(&saved.task.id).unwrap().unwrap();
+
+    let replay = call(
+        &probe.handler,
+        "tasks.review.open",
+        open_params(&probe.workspace),
+    );
+    assert_eq!(replay["task"]["id"], saved.task.id);
+    assert_eq!(replay["task"]["number"], saved.task.number);
+    assert_eq!(replay["review"], json!(review));
+    assert_workspace_review(&probe.handler, &probe.workspace, &replay);
+    let tasks = call(
+        &probe.handler,
+        "tasks.list",
+        json!({"project_id":probe.project}),
+    );
+    assert_eq!(tasks["tasks"].as_array().unwrap().len(), 1, "{tasks}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_panic_before_save_publishes_neither_views_nor_notices() {
+    let probe = InterruptedOpening::new();
+    let (sender, mut receiver, _) = SessionSender::observable("unpublished-opening");
+    probe.subscribe(&sender);
+    let mut sync = AppState::spawn_review_sync(probe.shared.clone())
+        .await
+        .unwrap();
+    let reserved = probe.interrupt(false);
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        sync.wait_for_completed_turn().await;
+        sync.wait_for_completed_turn().await;
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        probe.versions(&reserved.task.id),
+        (Value::Null, Value::Null)
+    );
+    tokio::time::timeout(Duration::from_secs(5), probe.bus.settle_for_test())
+        .await
+        .expect("the change flusher drains any pending notices");
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
 }
 
 #[test]
@@ -256,7 +638,7 @@ fn failed_opening_observation_preserves_cache_and_same_request_retry_repairs_it(
 }
 
 #[test]
-fn fresh_opening_observation_failure_still_settles_automatic_watch() {
+fn fresh_opening_observation_failure_preserves_the_saved_automatic_watch() {
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut app, project) = tracked(home.path());
     let workspace = workspace(&mut app, &project, "failed fresh discovery");
@@ -279,7 +661,7 @@ fn fresh_opening_observation_failure_still_settles_automatic_watch() {
             .unwrap();
         row
     };
-    assert!(!store.load_tracker_task(&task).unwrap().unwrap().watched);
+    assert!(store.load_tracker_task(&task).unwrap().unwrap().watched);
     paused.release();
     let done = worker.join().unwrap();
     // Restore durable review readability after the failed observation, before
@@ -299,7 +681,7 @@ fn fresh_opening_observation_failure_still_settles_automatic_watch() {
     assert_eq!(opened["task"]["id"], task);
     assert_eq!(
         opened["task"]["watched"], true,
-        "settle must run after a failed observation"
+        "the saved watch survives a failed observation"
     );
     assert!(store.load_tracker_task(&task).unwrap().unwrap().watched);
     // Periodic observation maintenance repairs the accepted cache.

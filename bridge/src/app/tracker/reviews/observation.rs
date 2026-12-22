@@ -9,11 +9,30 @@ use std::sync::Arc;
 pub(super) struct ReviewPublicationGuard {
     hold: Option<Arc<()>>,
     needs_retry: Cell<bool>,
-    receipt: SyncResult,
+    receipt: Cell<Option<SyncResult>>,
     retries: PublicationRetries,
 }
 
 impl ReviewPublicationGuard {
+    pub(super) fn new(
+        app: &mut AppState,
+        project: &str,
+        workspace: &str,
+        receipt: Option<SyncResult>,
+    ) -> Self {
+        Self {
+            hold: Some(app.hold_review_publication(project, workspace)),
+            needs_retry: Cell::default(),
+            receipt: Cell::new(receipt),
+            retries: app.snapshot_observations.review_publication_retry.clone(),
+        }
+    }
+
+    pub(super) fn saved(&self, receipt: SyncResult) {
+        self.receipt.set(Some(receipt));
+        self.start();
+    }
+
     pub(super) fn start(&self) {
         self.needs_retry.set(true);
     }
@@ -22,12 +41,18 @@ impl ReviewPublicationGuard {
         self.needs_retry.set(false);
     }
 
+    pub(super) fn needs_retry(&self) -> bool {
+        self.needs_retry.get()
+    }
+
     pub(super) fn release(&mut self) {
         drop(self.hold.take());
         if self.needs_retry.replace(false) {
             // The service may have saved before unwinding or losing its
             // observation. Recover without taking the app or a Git lock.
-            self.retries.request(self.receipt.clone());
+            if let Some(receipt) = self.receipt.take() {
+                self.retries.request(receipt);
+            }
         }
     }
 }
@@ -83,12 +108,7 @@ impl ReviewInvalidation {
         app: &mut AppState,
         project: &str,
     ) -> ReviewPublicationGuard {
-        ReviewPublicationGuard {
-            hold: Some(app.hold_review_publication(project, self.workspace())),
-            needs_retry: Cell::default(),
-            receipt: self.retry.clone(),
-            retries: app.snapshot_observations.review_publication_retry.clone(),
-        }
+        ReviewPublicationGuard::new(app, project, self.workspace(), Some(self.retry.clone()))
     }
 
     pub(super) fn invalidate_parent(&self, changes: &crate::changes::ChangeBus, project: &str) {

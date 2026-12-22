@@ -3,6 +3,7 @@ use super::{validate_recorded_workspace, LiveOpeningHooks, OpeningJob};
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::AppState;
 use crate::reviews::opening::OpeningHooks;
+use crate::reviews::{records::Review, sync::reconcile::SyncResult};
 use crate::tracker::Task;
 use crate::workspace::Workspace;
 use std::cell::RefCell;
@@ -35,6 +36,20 @@ impl OpeningHooks for LiveOpeningHooks {
     /// Settlement installs the manifest this job wrote.
     fn workspace_changed(&self, _: &Workspace) -> Result<(), String> {
         Ok(())
+    }
+    fn review_published(&self, project_path: &str, review: &Review) {
+        if let Some(publication) = &self.publication {
+            publication.saved(SyncResult {
+                project_path: project_path.to_owned(),
+                task_id: review.task_id.clone(),
+                workspace_id: review.workspace_id.clone(),
+                persisted: true,
+                retry: false,
+            });
+        }
+    }
+    fn watch_on_create(&self) -> bool {
+        self.watch_on_create
     }
     fn delivers_at_settlement(&self) -> bool {
         true

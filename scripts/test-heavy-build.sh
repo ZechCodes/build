@@ -483,11 +483,10 @@ gated_rustc() {
 }
 # Each case is one or two rustc arguments, split on '|' so paths may hold spaces.
 gated_rustc_case() {
-    gc_ifs=$IFS; IFS='|'
-    # shellcheck disable=SC2086 # split on '|' only
-    set -- $1
-    IFS=$gc_ifs
-    gated_rustc src/lib.rs --crate-name demo "$@"
+    case $1 in
+        *'|'*) gated_rustc src/lib.rs --crate-name demo "${1%%'|'*}" "${1#*'|'}" ;;
+        *) gated_rustc src/lib.rs --crate-name demo "$1" ;;
+    esac
 }
 off="$WORK/elsewhere"
 for redirect in "--out-dir|$off/deps" "--out-dir=$off/deps" "-o|$off/bin" "-o$off/bin" \

@@ -405,7 +405,9 @@ impl ValidatedBoundary {
     }
 
     pub fn size_on_disk(&self, budget: &Budget) -> Result<u64, super::Unfinished> {
-        allocated_within(self.root.as_raw_fd(), budget)
+        let mut bytes = 0;
+        allocated_within(self.root.as_raw_fd(), budget, &mut bytes)?;
+        Ok(bytes)
     }
 
     /// The trash entries emptying skips, with their allocated bytes (#112):
@@ -420,16 +422,19 @@ impl ValidatedBoundary {
             }
             Err(_) => return Err(super::Unfinished),
         };
-        let names = directory_names(trash.as_raw_fd(), budget).map_err(|_| super::Unfinished)?;
-        let mut held = super::HeldTrash::default();
-        for name in names.into_iter().filter(|name| is_held(name)) {
+        let mut names =
+            directory_names(trash.as_raw_fd(), budget).map_err(|_| super::Unfinished)?;
+        names.retain(|name| is_held(name));
+        let mut bytes = 0;
+        let size = names.iter().try_for_each(|name| {
             budget.spend()?;
-            held.entries += 1;
-            held.bytes =
-                held.bytes
-                    .saturating_add(allocated_child(trash.as_raw_fd(), &name, budget)?);
-        }
-        Ok(held)
+            allocated_child(trash.as_raw_fd(), name, budget, &mut bytes)
+        });
+        Ok(super::HeldTrash {
+            entries: names.len() as u64,
+            bytes,
+            bytes_partial: size.is_err(),
+        })
     }
 
     pub fn manifest_created_ms(&self) -> Result<i64, super::Unfinished> {
@@ -810,34 +815,44 @@ impl ValidatedBoundary {
 
 /// Allocated bytes of `name` under `parent`: a file's blocks, or a
 /// directory walked from its own descriptor.
-fn allocated_child(parent: RawFd, name: &OsStr, budget: &Budget) -> Result<u64, super::Unfinished> {
+fn allocated_child(
+    parent: RawFd,
+    name: &OsStr,
+    budget: &Budget,
+    total: &mut u64,
+) -> Result<(), super::Unfinished> {
     let stat = child_stat(parent, name).map_err(|_| super::Unfinished)?;
     if stat.st_mode & libc::S_IFMT != libc::S_IFDIR {
-        return Ok((stat.st_blocks as u64).saturating_mul(512));
+        *total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+        return Ok(());
     }
     let directory = open_child(parent, name).map_err(|_| super::Unfinished)?;
-    allocated_within(directory.as_raw_fd(), budget)
+    allocated_within(directory.as_raw_fd(), budget, total)
 }
 
-/// Allocated bytes of everything under the directory `base`.
-fn allocated_within(base: RawFd, budget: &Budget) -> Result<u64, super::Unfinished> {
+/// Accumulate allocated bytes under `base`, retaining any measured bytes if
+/// the walk cannot finish.
+fn allocated_within(
+    base: RawFd,
+    budget: &Budget,
+    total: &mut u64,
+) -> Result<(), super::Unfinished> {
     let mut pending = vec![PathBuf::new()];
-    let mut total = 0u64;
     while let Some(relative) = pending.pop() {
         let directory = open_relative(base, &relative).map_err(|_| super::Unfinished)?;
         budget.spend()?;
-        total =
+        *total =
             total.saturating_add(fd_blocks(directory.as_raw_fd()).map_err(|_| super::Unfinished)?);
         for name in directory_names(directory.as_raw_fd(), budget).map_err(|_| super::Unfinished)? {
             let stat = child_stat(directory.as_raw_fd(), &name).map_err(|_| super::Unfinished)?;
             if stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
                 pending.push(relative.join(&name));
             } else {
-                total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
+                *total = total.saturating_add((stat.st_blocks as u64).saturating_mul(512));
             }
         }
     }
-    Ok(total)
+    Ok(())
 }
 
 /// Prefix of a trash entry that must not be deleted yet: moved aside before

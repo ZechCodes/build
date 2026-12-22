@@ -13,7 +13,6 @@ const RUNNING: usize = 40;
 const SINGLE_SEEN_ID: usize = RPC_SAMPLES;
 const SEEN: &str = "entity.seen";
 const TRACE_ENV: &str = "BUILD_TEST_SCOPE_TRACE";
-const DEBUG_WATCHDOG: Duration = Duration::from_secs(120);
 const FRAME_PHASES: [&str; 9] = [
     "frame.total",
     "frame.held",
@@ -34,11 +33,13 @@ struct TrialLimits {
     client_lock_wait_ms: f64,
     client_scope_wait_ms: f64,
     client_total_ms: f64,
+    agent_call_total_ms: f64,
     reconnect_ms: f64,
     agent_status_total_ms: f64,
     agent_delivery_total_ms: f64,
     agent_write_permit_wait_ms: f64,
-    foreground_queue_wait_ms: f64,
+    client_queue_wait_ms: f64,
+    reconnect_queue_wait_ms: f64,
 }
 
 const LIMITS: TrialLimits = TrialLimits {
@@ -48,13 +49,15 @@ const LIMITS: TrialLimits = TrialLimits {
     client_lock_wait_ms: 1_000.0,
     client_scope_wait_ms: 5_000.0,
     client_total_ms: 5_000.0,
+    agent_call_total_ms: 75_000.0,
     reconnect_ms: 1_000.0,
     // The debug sample peaked near 14.3 s for status, 5.7 s for delivery,
-    // 27.7 s for a write permit, and 2.4 s for the foreground queue.
+    // 27.7 s for a write permit, and 2.4 s for the longest client queue wait.
     agent_status_total_ms: 30_000.0,
     agent_delivery_total_ms: 15_000.0,
     agent_write_permit_wait_ms: 60_000.0,
-    foreground_queue_wait_ms: 10_000.0,
+    client_queue_wait_ms: 4_000.0,
+    reconnect_queue_wait_ms: 750.0,
 };
 
 #[test]
@@ -63,18 +66,10 @@ fn time_client_waits_with_40_busy_agents() {
     watchdog::with_runtime(run_client_waits);
 }
 
-async fn run_client_waits(cancel: &mut Option<std::sync::mpsc::Sender<()>>) {
+async fn run_client_waits(watchdog: &mut watchdog::Run) {
     let enforce_budgets = !cfg!(debug_assertions);
     let rounds = if enforce_budgets { ROUNDS } else { 1 };
     let mcp_calls = RUNNING * rounds * CONTROL_TOOLS.len();
-    let limit = if enforce_budgets {
-        REQUEST_PATIENCE
-    } else {
-        DEBUG_WATCHDOG
-    };
-    let (cancel_watchdog, expired, install_progress) =
-        watchdog::start(Instant::now(), limit, rounds);
-    *cancel = Some(cancel_watchdog);
     let (seed, history_items) = if enforce_budgets {
         (STANDARD_SEED, HISTORY_ITEMS)
     } else {
@@ -91,7 +86,7 @@ async fn run_client_waits(cancel: &mut Option<std::sync::mpsc::Sender<()>>) {
         )
     };
     let (busy, ()) = Busy::with_seed_size(RUNNING, "", history_items, seed, |_, _, _| ());
-    install_progress(&busy);
+    watchdog.install_progress(&busy, rounds);
     assert_eq!(busy.sessions.len(), RUNNING);
     let clock = Arc::clone(&busy.state.lock().unwrap().frame_clock);
     let intake = FrameIntake::with_pool(
@@ -119,6 +114,7 @@ async fn run_client_waits(cancel: &mut Option<std::sync::mpsc::Sender<()>>) {
     let marks = observe_requests(&clock, epoch, capture_trace);
     let load_start = load_average();
     let started = Instant::now();
+    let expired = watchdog.begin_workload();
     let work = async {
         start.wait().await;
         while completed.load(Ordering::Relaxed) == 0 {
@@ -142,6 +138,7 @@ async fn run_client_waits(cancel: &mut Option<std::sync::mpsc::Sender<()>>) {
         report = expired => panic!("40-agent workload did not drain: {}", report.unwrap()),
         result = work => result,
     };
+    watchdog.begin_teardown();
     let (measurements, (app_acquisitions, app_hold, _), diff_refresh_holds, barrier_to_idle_ms) =
         drained;
     let total_hold_ms = millis(app_hold);
@@ -427,11 +424,21 @@ fn phase_summary(measurements: &Value) -> BTreeMap<&str, Value> {
         .collect()
 }
 
-fn foreground_methods() -> BTreeSet<&'static str> {
+fn client_rpc_methods() -> BTreeSet<&'static str> {
     RPC_METHODS
         .into_iter()
         .chain(reconnect::RESUME_METHODS)
         .collect()
+}
+
+fn client_queue_limit_ms(method: &str) -> f64 {
+    // user.present uses the same presence lane for both cohorts, so its
+    // combined queue samples use the reconnect ceiling.
+    if reconnect::RESUME_METHODS.contains(&method) {
+        LIMITS.reconnect_queue_wait_ms
+    } else {
+        LIMITS.client_queue_wait_ms
+    }
 }
 
 fn extra_trial_violations(measurements: &Value) -> Vec<String> {
@@ -457,11 +464,11 @@ fn extra_trial_violations(measurements: &Value) -> Vec<String> {
                 LIMITS.agent_write_permit_wait_ms,
             )
         });
-    let queues = foreground_methods().into_iter().map(|method| {
+    let queues = client_rpc_methods().into_iter().map(|method| {
         (
             method.to_owned(),
             "frame.queued",
-            LIMITS.foreground_queue_wait_ms,
+            client_queue_limit_ms(method),
         )
     });
     waits
@@ -479,8 +486,8 @@ fn extra_trial_violations(measurements: &Value) -> Vec<String> {
 #[test]
 fn client_wait_trial_limits_check_internal_totals_and_each_queue() {
     let mut measurements = json!({});
-    for method in foreground_methods() {
-        measurements[method]["frame.queued"]["max_ms"] = json!(LIMITS.foreground_queue_wait_ms);
+    for method in client_rpc_methods() {
+        measurements[method]["frame.queued"]["max_ms"] = json!(client_queue_limit_ms(method));
     }
     for tool in CONTROL_TOOLS {
         measurements[format!("mcp.control:{tool}")]["frame.permit_wait"]["max_ms"] =
@@ -502,10 +509,11 @@ fn client_wait_trial_limits_check_internal_totals_and_each_queue() {
             "frame.permit_wait",
             LIMITS.agent_write_permit_wait_ms,
         ),
+        ("entity.seen", "frame.queued", LIMITS.client_queue_wait_ms),
         (
-            "entity.seen",
+            "user.present",
             "frame.queued",
-            LIMITS.foreground_queue_wait_ms,
+            LIMITS.reconnect_queue_wait_ms,
         ),
     ];
     for (method, phase, limit) in cases {
@@ -521,6 +529,69 @@ fn client_wait_trial_limits_check_internal_totals_and_each_queue() {
         assert!(violations
             .iter()
             .any(|entry| entry.starts_with(&format!("{method} {phase}.max_ms"))));
+    }
+}
+
+#[test]
+fn client_wait_permit_and_queue_can_fail_below_reply_limits() {
+    let mut measurements = json!({});
+    let methods = CONTROL_TOOLS
+        .into_iter()
+        .map(|tool| format!("mcp.control:{tool}"))
+        .chain(client_rpc_methods().into_iter().map(str::to_owned));
+    for method in methods {
+        measurements[method] = json!({
+            "frame.held": {"p95_ms": 0, "max_ms": 0},
+            "frame.queued": {"max_ms": 0},
+            "frame.permit_wait": {"max_ms": 0},
+            "frame.lock_wait": {"max_ms": 0},
+            "frame.scope_wait": {"max_ms": 0},
+            "client.total": {"max_ms": 0},
+        });
+    }
+    measurements["agent.poll_status"]["client.total"]["max_ms"] = json!(0);
+    measurements["agent.deliver"]["frame.total"]["max_ms"] = json!(0);
+    for (method, phase, wait_limit, total_limit) in [
+        (
+            "mcp.control:create_task",
+            "frame.permit_wait",
+            LIMITS.agent_write_permit_wait_ms,
+            LIMITS.agent_call_total_ms,
+        ),
+        (
+            "entity.seen",
+            "frame.queued",
+            LIMITS.client_queue_wait_ms,
+            LIMITS.client_total_ms,
+        ),
+        (
+            "session.hello",
+            "frame.queued",
+            LIMITS.reconnect_queue_wait_ms,
+            LIMITS.reconnect_ms,
+        ),
+    ] {
+        let client_total_ms = wait_limit + 2.0;
+        assert!(client_total_ms < total_limit);
+        let mut over_wait = measurements.clone();
+        over_wait[method][phase]["max_ms"] = json!(wait_limit + 1.0);
+        over_wait[method]["client.total"]["max_ms"] = json!(client_total_ms);
+        let reconnect = Reconnect {
+            elapsed_ms: client_total_ms,
+            calls: if reconnect::RESUME_METHODS.contains(&method) {
+                vec![ReconnectCall {
+                    method,
+                    client_total_ms,
+                    writers_completed_at_submit: 1,
+                    writers_completed_at_reply: 1,
+                }]
+            } else {
+                Vec::new()
+            },
+        };
+        let violations = budget_violations(0.0, &over_wait, &reconnect);
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].starts_with(&format!("{method} {phase}.max_ms")));
     }
 }
 
@@ -552,11 +623,15 @@ fn budget_violations(
             LIMITS.total_hold_ms
         ));
     }
-    let client_methods = CONTROL_TOOLS
+    let calls = CONTROL_TOOLS
         .into_iter()
-        .map(|tool| format!("mcp.control:{tool}"))
-        .chain(foreground_methods().into_iter().map(str::to_owned));
-    for method in client_methods {
+        .map(|tool| (format!("mcp.control:{tool}"), LIMITS.agent_call_total_ms))
+        .chain(
+            client_rpc_methods()
+                .into_iter()
+                .map(|method| (method.to_owned(), LIMITS.client_total_ms)),
+        );
+    for (method, total_limit) in calls {
         let phases = &measurements[&method];
         for (phase, stat, limit, strict) in [
             (
@@ -583,7 +658,7 @@ fn budget_violations(
                 LIMITS.client_scope_wait_ms,
                 false,
             ),
-            ("client.total", "max_ms", LIMITS.client_total_ms, false),
+            ("client.total", "max_ms", total_limit, false),
         ] {
             let actual = sample(&phases[phase], stat);
             if actual > limit || (strict && actual == limit) {

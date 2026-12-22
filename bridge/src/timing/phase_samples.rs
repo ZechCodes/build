@@ -18,18 +18,36 @@ type Measurements = BTreeMap<String, BTreeMap<String, Vec<f64>>>;
 #[derive(Default)]
 struct Capture {
     measurements: Measurements,
-    last_completion: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct PhaseSamples {
     capture: Arc<Mutex<Capture>>,
     active_frames: Arc<AtomicUsize>,
+    completions: Arc<CompletionClock>,
+}
+
+struct CompletionClock {
+    epoch: Instant,
+    latest_micros: AtomicU64,
+}
+
+impl Default for CompletionClock {
+    fn default() -> Self {
+        Self {
+            epoch: Instant::now(),
+            latest_micros: AtomicU64::new(0),
+        }
+    }
 }
 
 impl PhaseSamples {
     fn record(&self, method: &str, phase: &str, duration: Duration) {
-        self.capture.lock().unwrap().record(method, phase, duration);
+        let mut capture = self.capture.lock().unwrap();
+        capture.record(method, phase, duration);
+        if phase == "client.total" || (phase == "frame.total" && method == "agent.deliver") {
+            self.note_completion();
+        }
     }
 
     /// Caller-side latency, measured outside FrameTimer through parsed reply
@@ -42,6 +60,19 @@ impl PhaseSamples {
         let mut capture = self.capture.lock().unwrap();
         capture.record(method, "reconnect.total", elapsed);
         capture.record(method, "client.total", elapsed);
+        self.note_completion();
+    }
+
+    fn note_completion(&self) {
+        let at = micros(self.completions.epoch.elapsed()).saturating_add(1);
+        self.completions.latest_micros.store(at, Ordering::Release);
+    }
+
+    /// The watchdog can check progress even if a detailed report would block.
+    pub(crate) fn last_completion(&self) -> Option<Instant> {
+        let at = self.completions.latest_micros.load(Ordering::Acquire);
+        at.checked_sub(1)
+            .map(|at| self.completions.epoch + Duration::from_micros(at))
     }
 
     pub(crate) fn completion_counts(&self) -> (BTreeMap<String, (usize, usize)>, Option<Instant>) {
@@ -57,7 +88,7 @@ impl PhaseSamples {
                 )
             })
             .collect();
-        (counts, capture.last_completion)
+        (counts, self.last_completion())
     }
 
     pub(crate) fn active_frames(&self) -> usize {
@@ -65,7 +96,9 @@ impl PhaseSamples {
     }
 
     pub(crate) fn clear(&self) {
-        *self.capture.lock().unwrap() = Capture::default();
+        let mut capture = self.capture.lock().unwrap();
+        *capture = Capture::default();
+        self.completions.latest_micros.store(0, Ordering::Release);
     }
 
     pub(crate) fn snapshot(&self) -> Value {
@@ -87,9 +120,6 @@ impl PhaseSamples {
 
 impl Capture {
     fn record(&mut self, method: &str, phase: &str, duration: Duration) {
-        if phase == "client.total" || (phase == "frame.total" && method == "agent.deliver") {
-            self.last_completion = Some(Instant::now());
-        }
         self.measurements
             .entry(method.into())
             .or_default()
@@ -97,6 +127,40 @@ impl Capture {
             .or_default()
             .push(duration.as_secs_f64() * 1000.0);
     }
+}
+
+#[test]
+fn completion_clock_tracks_replies_and_delivery_frames_but_not_maintenance() {
+    let samples = PhaseSamples::default();
+    let observer = samples.clone();
+    samples.record("snapshot.maintenance", "frame.total", Duration::ZERO);
+    assert!(observer.last_completion().is_none());
+    samples.record_client_total("entity.seen", Duration::ZERO);
+    let replied = observer.last_completion().unwrap();
+    samples.record("snapshot.maintenance", "frame.total", Duration::ZERO);
+    assert_eq!(observer.last_completion(), Some(replied));
+    samples.clear();
+    assert!(observer.last_completion().is_none());
+    samples.record("agent.deliver", "frame.total", Duration::ZERO);
+    assert!(observer.last_completion().unwrap() >= replied);
+}
+
+#[test]
+fn completion_clock_can_be_read_while_measurements_are_locked() {
+    let samples = PhaseSamples::default();
+    samples.record_client_total("entity.seen", Duration::ZERO);
+    let replied = samples.last_completion();
+    std::thread::scope(|threads| {
+        let measurements = samples.capture.lock().unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let samples = &samples;
+        threads.spawn(move || {
+            let _ = sent.send(samples.last_completion());
+        });
+        let observed = received.recv_timeout(Duration::from_secs(5));
+        drop(measurements);
+        assert_eq!(observed, Ok(replied));
+    });
 }
 
 impl FrameClock {

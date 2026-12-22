@@ -40,6 +40,21 @@ struct SqlRetry {
     after: Instant,
     failures: u32,
 }
+
+impl PendingPublication {
+    fn fresh(result: SyncResult) -> Self {
+        Self {
+            result,
+            sql_retry: None,
+        }
+    }
+
+    fn same_owner(&self, result: &SyncResult) -> bool {
+        self.result.task_id == result.task_id
+            && self.result.project_path == result.project_path
+            && self.result.workspace_id == result.workspace_id
+    }
+}
 #[derive(Default)]
 struct Scan {
     after: Option<String>,
@@ -89,7 +104,26 @@ impl Worker {
             pending_publications: VecDeque::new(),
         }
     }
-    pub(super) fn turn(&mut self, stopped: &AtomicBool) {
+    pub(super) fn turn(
+        &mut self,
+        stopped: &AtomicBool,
+        retry_requests: &mut tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
+    ) {
+        for _ in 0..WORK_PER_TURN {
+            let Ok(result) = retry_requests.try_recv() else {
+                break;
+            };
+            // If a receipt is already queued, its next attempt reads the
+            // current durable state for this owner.
+            if !self
+                .pending_publications
+                .iter()
+                .any(|pending| pending.same_owner(&result))
+            {
+                self.pending_publications
+                    .push_back(PendingPublication::fresh(result));
+            }
+        }
         self.turn_at(stopped, Instant::now());
     }
     fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
@@ -124,18 +158,9 @@ impl Worker {
     }
     fn publish_reconciled(&mut self, result: SyncResult, now: impl FnOnce() -> Instant) {
         // A newer save gets a fresh attempt, including when its older result was delayed.
-        self.pending_publications.retain(|pending| {
-            pending.result.task_id != result.task_id
-                || pending.result.project_path != result.project_path
-                || pending.result.workspace_id != result.workspace_id
-        });
-        self.publish_or_retry(
-            PendingPublication {
-                result,
-                sql_retry: None,
-            },
-            now,
-        );
+        self.pending_publications
+            .retain(|pending| !pending.same_owner(&result));
+        self.publish_or_retry(PendingPublication::fresh(result), now);
     }
 
     // A later reconciliation can be a no-op, and closing can remove a

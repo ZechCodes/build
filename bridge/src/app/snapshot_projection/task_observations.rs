@@ -299,6 +299,17 @@ impl AppState {
             .map_or((0, 0), |project| self.project_task_counts_of(project))
     }
 
+    pub(in crate::app) fn project_task_observation_generation(&self, project: &str) -> Option<u64> {
+        let project = self.projects.get(project)?;
+        self.snapshot_observations
+            .project_tasks
+            .lock()
+            .unwrap()
+            .get(&project.id)
+            .filter(|row| row.registration.matches(project))
+            .map(|row| row.generation)
+    }
+
     pub(in crate::app) fn project_task_counts_of(&self, project: &Project) -> (u64, u64) {
         self.snapshot_observations
             .project_tasks

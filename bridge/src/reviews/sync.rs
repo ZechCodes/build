@@ -10,8 +10,9 @@ mod worker;
 use crate::store::Store;
 use reconcile::SyncResult;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Dropping the daemon's handle stops admission of further reconciliation work.
 pub struct ReviewSyncHandle {
@@ -48,11 +49,28 @@ pub(crate) enum PublicationOutcome {
 
 pub(crate) type SyncPublication = Arc<dyn Fn(&SyncResult) -> PublicationOutcome + Send + Sync>;
 
+/// A handle to the daemon's retry input that can be used without app state.
+#[derive(Clone, Default)]
+pub(crate) struct PublicationRetries(Arc<Mutex<Option<UnboundedSender<SyncResult>>>>);
+
+impl PublicationRetries {
+    pub(crate) fn attach(&self, sender: UnboundedSender<SyncResult>) {
+        *self.0.lock().unwrap() = Some(sender);
+    }
+
+    pub(crate) fn request(&self, result: SyncResult) {
+        if let Some(sender) = self.0.lock().unwrap().as_ref() {
+            let _ = sender.send(result);
+        }
+    }
+}
+
 pub(crate) fn spawn_admitted(
     store: Store,
     alive: Arc<dyn Fn() -> bool + Send + Sync>,
     publish: SyncPublication,
     admission: SyncAdmission,
+    mut retry_requests: tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
 ) -> ReviewSyncHandle {
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
@@ -69,13 +87,14 @@ pub(crate) fn spawn_admitted(
             }
             let stopping = stop.clone();
             let result = tokio::task::spawn_blocking(move || {
-                worker.turn(&stopping);
-                worker
+                worker.turn(&stopping, &mut retry_requests);
+                (worker, retry_requests)
             })
             .await;
             match result {
-                Ok(returned) => {
+                Ok((returned, requests)) => {
                     worker = returned;
+                    retry_requests = requests;
                     #[cfg(test)]
                     turn_finished.send_replace(());
                 }

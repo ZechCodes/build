@@ -4,6 +4,7 @@ use super::{comment_write, AnchorCommitCheck, CommentMetadata};
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::tracker::tools::DeferredCommentPost;
 use crate::app::tracker::{refs, TaskWrite};
+use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::store::TaskSecretRequest;
 use crate::tracker::TaskComment;
@@ -48,7 +49,7 @@ impl DeferredGitWork for DeferredCommentWrite {
 
     fn invalidate(&self, _: &mut AppState) {}
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         if let Some(caller) = &self.caller {
             caller.guard(app)?;
             app.refuse_archived_entity(&caller.entity_id)?;
@@ -60,7 +61,7 @@ impl DeferredGitWork for DeferredCommentWrite {
         if let Some(request) = &self.secret_request {
             app.recheck_task_secret_caller(request)?;
             if let Some(reply) = app.replay_secret_comment(request)? {
-                return Ok(reply);
+                return Ok(reply.into());
             }
         }
         let now = crate::store::now_rfc3339();
@@ -74,8 +75,10 @@ impl DeferredGitWork for DeferredCommentWrite {
             &self.agent_files,
         )?;
         match &self.post {
-            Some(post) => app.finish_deferred_comment_post(post, answer),
-            None => Ok(answer),
+            Some(post) => app
+                .finish_deferred_comment_post(post, answer)
+                .map(Into::into),
+            None => Ok(answer.into()),
         }
     }
 }
@@ -130,15 +133,15 @@ impl AppState {
     pub(in crate::app::tracker) fn defer_task_comment(
         &mut self,
         write: DeferredCommentWrite,
-    ) -> Result<Value, String> {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    ) -> Result<VerbReply, String> {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(write),
             params: Value::Null,
             invalidates: false,
             registry_change: false,
             #[cfg(test)]
             gate: None,
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 }

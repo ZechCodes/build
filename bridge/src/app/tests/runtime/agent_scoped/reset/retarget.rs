@@ -207,7 +207,7 @@ fn pause_eof(state: &Arc<AppMutex>, key: &TabKey) -> impl FnOnce() {
         let instance = app.session_registry.session_instance(key).unwrap();
         let artifact = app.state_root.join(format!("{}.log", instance.id));
         std::fs::write(&artifact, "old transcript").unwrap();
-        let tab = app.session_registry.test_tab_mut(key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(key).unwrap();
         tab.session = Arc::new(LateReport {
             report,
             artifact: artifact.clone(),

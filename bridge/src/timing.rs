@@ -32,6 +32,13 @@ pub(crate) mod phase_samples;
 
 mod elapsed;
 pub(crate) use elapsed::{ClockSample, Elapsed};
+mod sync_span;
+use sync_span::SpanStart;
+pub(crate) use sync_span::{driving_runtime, synchronous};
+#[cfg(test)]
+mod frame_cpu_tests;
+#[cfg(test)]
+mod frame_name_tests;
 
 mod app_lock;
 mod scoped_mutex;
@@ -302,8 +309,8 @@ impl FrameClock {
 
     /// A frame that never queued: the relay's session-close frame, and the
     /// direct calls tests make.
-    pub fn frame(self: &Arc<Self>, method: &str) -> FrameTimer {
-        self.queued().start(method)
+    pub fn frame(self: &Arc<Self>, name: &'static str) -> FrameTimer {
+        self.queued().start_internal(name)
     }
 
     /// The live sessions' declared clients. Lives here because this is the
@@ -352,8 +359,7 @@ impl FrameClock {
         })
     }
 
-    fn record_of(&self, method: &str) -> Arc<MethodRecord> {
-        let name = tracked_method(method);
+    fn record_of(&self, name: &'static str) -> Arc<MethodRecord> {
         if let Some(record) = self.methods.read().unwrap().get(name) {
             return Arc::clone(record);
         }
@@ -380,7 +386,7 @@ impl FrameClock {
         self.served.fetch_add(1, Ordering::Relaxed);
         if spent.total >= SLOW_FRAME {
             self.slow.fetch_add(1, Ordering::Relaxed);
-            self.say_slow(&frame.method.method, &spent);
+            self.say_slow(frame.method.method, &spent);
         }
     }
 
@@ -409,6 +415,10 @@ struct Spent {
     pool_wait: Option<Duration>,
     spawn_wait: Option<Duration>,
     held: Duration,
+    /// Wall time since a worker took the frame, and that thread's CPU over
+    /// it when both samples paired inside one synchronous span.
+    handler: Duration,
+    handler_cpu: Option<Duration>,
     total: Duration,
 }
 
@@ -418,11 +428,16 @@ fn slow_frame_line(method: &str, spent: &Spent, queue_depth: usize) -> String {
         format!(" spawn_wait_ms={:.1}", waited.as_secs_f64() * 1000.0)
     });
     format!(
-        "slow frame {method} total={} queued={} lock_wait={} held={}{}{}{}{spawn_wait} waiting={queue_depth}",
+        "slow frame {method} total={} queued={} lock_wait={} held={} handler={} handler_cpu_ms={}{}{}{}{spawn_wait} waiting={queue_depth}",
         millis(spent.total),
         millis(spent.queued),
         millis(spent.lock_wait),
         millis(spent.held),
+        millis(spent.handler),
+        spent.handler_cpu.map_or_else(
+            || "unavailable".to_owned(),
+            |cpu| format!("{:.3}", cpu.as_secs_f64() * 1000.0)
+        ),
         optional_wait("permit_wait", spent.permit_wait),
         optional_wait("pool_wait", spent.pool_wait),
         optional_wait("scope_wait", spent.scope_wait),
@@ -456,14 +471,26 @@ impl QueuedFrame {
 
     /// A worker took the frame. The queue wait ends here and the frame's own
     /// record begins.
-    pub fn start(mut self, method: &str) -> FrameTimer {
+    /// A frame named by the bridge itself. Its name is a code constant, so
+    /// it keeps that name in stats and slow lines; the set stays bounded.
+    pub(crate) fn start_internal(self, name: &'static str) -> FrameTimer {
+        self.begin(name)
+    }
+
+    /// A frame for a client's method. An unregistered name is the client's
+    /// input, so it is counted under the one overflow record.
+    pub fn start(self, method: &str) -> FrameTimer {
+        self.begin(tracked_method(method))
+    }
+
+    fn begin(mut self, name: &'static str) -> FrameTimer {
         self.counted = false;
         self.clock
             .queue(self.priority)
             .depth
             .fetch_sub(1, Ordering::Relaxed);
         FrameTimer {
-            method: self.clock.record_of(method),
+            method: self.clock.record_of(name),
             clock: Arc::clone(&self.clock),
             priority: self.priority,
             queued: self.since.elapsed(),
@@ -478,6 +505,7 @@ impl QueuedFrame {
             spawn_wait_micros: AtomicU64::new(0),
             spawn_wait_recorded: AtomicBool::new(false),
             held_micros: AtomicU64::new(0),
+            cpu_start: SpanStart::here(),
             #[cfg(test)]
             sample_tool: Mutex::new(None),
             #[cfg(test)]
@@ -538,6 +566,7 @@ pub struct FrameTimer {
     spawn_wait_micros: AtomicU64,
     spawn_wait_recorded: AtomicBool,
     held_micros: AtomicU64,
+    cpu_start: Option<SpanStart>,
     #[cfg(test)]
     sample_tool: Mutex<Option<String>>,
     #[cfg(test)]
@@ -595,7 +624,7 @@ impl FrameTimer {
     }
 
     pub(crate) fn family(&self) -> &'static str {
-        tracked_method(&self.method.method)
+        self.method.method
     }
 
     pub(crate) fn lock_reserved<'a, T>(
@@ -653,6 +682,7 @@ impl FrameTimer {
     }
 
     fn spent(&self) -> Spent {
+        let handler = self.started.elapsed();
         Spent {
             queued: self.queued,
             lock_wait: Duration::from_micros(self.lock_wait_micros.load(Ordering::Relaxed)),
@@ -673,7 +703,9 @@ impl FrameTimer {
                 .load(Ordering::Relaxed)
                 .then(|| Duration::from_micros(self.spawn_wait_micros.load(Ordering::Relaxed))),
             held: Duration::from_micros(self.held_micros.load(Ordering::Relaxed)),
-            total: self.queued + self.started.elapsed(),
+            handler_cpu: SpanStart::cpu_since(self.cpu_start),
+            handler,
+            total: self.queued + handler,
         }
     }
 }
@@ -815,7 +847,7 @@ impl<'a, T> LockedFor<'a, T> {
         self.timer.mark_request("app_hold_end");
         self.record_hold(held.elapsed.wall);
         report_app_lock_hold(
-            &self.timer.method.method,
+            self.timer.method.method,
             held,
             None,
             self.timer.clock.sink.as_ref(),
@@ -883,7 +915,7 @@ impl Drop for SpawnWaitLog<'_> {
             // SAFETY: record advances count only after writing the slot.
             let (released_at, held) = unsafe { *slot.assume_init_ref() };
             report_app_lock_hold(
-                &self.timer.method.method,
+                self.timer.method.method,
                 held,
                 Some(released_at),
                 sink.as_ref(),
@@ -967,7 +999,7 @@ impl Histogram {
 /// One method's frames since boot: how long each took end to end, and how
 /// long each held the app mutex — the number that says whom it kept waiting.
 struct MethodRecord {
-    method: String,
+    method: &'static str,
     total: Histogram,
     queued: Histogram,
     lock_wait: Histogram,
@@ -978,9 +1010,9 @@ struct MethodRecord {
 }
 
 impl MethodRecord {
-    fn new(method: &str) -> MethodRecord {
+    fn new(method: &'static str) -> MethodRecord {
         MethodRecord {
-            method: method.to_string(),
+            method,
             total: Histogram::new(),
             queued: Histogram::new(),
             lock_wait: Histogram::new(),
@@ -1685,7 +1717,7 @@ mod tests {
     fn a_flood_of_invented_methods_collapses_into_one_record() {
         let (clock, _) = recording_clock();
         for n in 0..1_000 {
-            drop(clock.frame(&format!("made.up.{n}")));
+            drop(clock.queued().start(&format!("made.up.{n}")));
         }
         let stats = clock.stats();
         let methods = stats["methods"].as_object().unwrap();

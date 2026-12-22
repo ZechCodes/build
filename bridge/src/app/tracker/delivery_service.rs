@@ -8,7 +8,7 @@ use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
-use crate::timing::{FrameClock, FrameTimer};
+use crate::timing::{FrameClock, FrameTimer, LoggedAppLock};
 use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -22,7 +22,7 @@ impl AppState {
             return;
         };
         let (store, clock) = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(state, "tasks.delivery.start");
             let Some(store) = app.store.clone() else {
                 return;
             };
@@ -101,6 +101,9 @@ pub(in crate::app) fn delivery_step(
     }
     .run(page_size, &excluded);
     DeliveryRunner::drain(&state, &timer);
+    // A settlement under a narrow grant leaves the lifecycle dirty; the
+    // sweep queues its Device settle once nothing is held, as `routed` does.
+    state.settle_deferred_device_lifecycle(&timer);
     Some(delivery.and_then(|delivered| notice.map(|notified| delivered || notified)))
 }
 
@@ -141,6 +144,7 @@ pub(in crate::app) fn review_delivery_step(
             return Ok(());
         }
         {
+            // Legacy Device: review outboxes write device state; review fences stay out of scope until S9.
             let mut app = timer.lock(&state);
             app.drain_review_verdict_deliveries()?;
             app.drain_review_revision_dispatches()?;
@@ -262,6 +266,9 @@ impl DeliverySweep<'_> {
         candidate: &DeliveryIntent,
         grant: Reservation,
     ) -> Result<Preparation, String> {
+        let Some(reservation) = self.state.task_deliveries.try_reserve(&candidate.id) else {
+            return Ok(Preparation::Skipped);
+        };
         let Some(actual) = DeliveryTask::load(self.store, candidate)? else {
             return Ok(Preparation::Skipped);
         };
@@ -270,7 +277,6 @@ impl DeliverySweep<'_> {
             .claims(&app, candidate, DeliveryPhase::Resources)
             .unwrap_or_else(ScopeSet::legacy_exclusive);
         if !covers(app.reservation(), &required)
-            || app.task_delivery_in_flight.contains(&candidate.id)
             || app
                 .archived_project_keys()
                 .contains(&candidate.project_path)
@@ -297,7 +303,7 @@ impl DeliverySweep<'_> {
                 if !covers(app.reservation(), &required) {
                     return Ok(Preparation::Skipped);
                 }
-                Ok(match app.prepare_claimed_delivery(intent)? {
+                Ok(match app.prepare_claimed_delivery(intent, reservation)? {
                     Some(work) => Preparation::Work(Box::new(work)),
                     None => Preparation::Changed,
                 })

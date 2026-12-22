@@ -1,7 +1,7 @@
 use crate::api::v1::git::FsCreateDirectoryParams;
 use crate::api::v1::WireParams;
 use crate::api::ApiError;
-use crate::app::{expand_tilde, mime_hint};
+use crate::app::{expand_tilde, mime_hint, VerbReply};
 use crate::body_page::{page_len, BodyRange, BodySpan, FileRange};
 use crate::encoding::b64decode;
 use crate::scoped_file::{is_editable, replace_text, revision_hex, EDITABLE_MAX_BYTES};
@@ -316,14 +316,14 @@ impl AppState {
     pub(crate) fn fs_create_directory(
         &mut self,
         params: FsCreateDirectoryParams,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         self.create_scoped_entry(params, true)
     }
 
     pub(crate) fn fs_create_file(
         &mut self,
         params: FsCreateDirectoryParams,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         self.create_scoped_entry(params, false)
     }
 
@@ -331,7 +331,7 @@ impl AppState {
         &mut self,
         params: FsCreateDirectoryParams,
         directory: bool,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let scope = FileScope::parse(&params.scope.wire()).map_err(ApiError::classify)?;
         let target = FileTarget::capture(self, scope)?;
         Ok(self.file_mutation(target, move |root| {
@@ -357,7 +357,7 @@ impl AppState {
     /// The parent follows `fs.list`'s host-browsing authority; accepting the
     /// child separately keeps traversal and implicit parent creation out of the
     /// mutation surface.
-    pub(crate) fn fs_mkdir(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn fs_mkdir(&mut self, params: &Value) -> Result<VerbReply, String> {
         let parent = expand_tilde(&require_str(params, "parent")?);
         let target = FileTarget::host(parent);
         let params = params.clone();
@@ -386,7 +386,7 @@ impl AppState {
     /// Replace an existing editable text file after verifying the exact bytes
     /// the editor opened. The descriptor-relative helper holds the fenced
     /// parent through the atomic rename, defeating ancestor symlink swaps.
-    pub(crate) fn fs_write(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn fs_write(&mut self, params: &Value) -> Result<VerbReply, String> {
         let scope = FileScope::parse(params)?;
         let mut target = FileTarget::capture(self, scope).map_err(deferred::encode_error)?;
         target.destination = Some(require_str(params, "path")?);

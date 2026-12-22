@@ -403,7 +403,10 @@ impl AppState {
         Ok(())
     }
 
-    pub(crate) fn project_init_git(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_init_git(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         let project = self
@@ -440,7 +443,7 @@ impl AppState {
         state: PendingState,
         mutation: T,
         settlement: S,
-    ) -> Result<Value, String>
+    ) -> Result<crate::app::VerbReply, String>
     where
         T: WorktreeMutation,
         S: crate::app::runtime::lifecycle::LifecycleSettlement<T::Output>,
@@ -458,7 +461,10 @@ impl AppState {
     /// resolves and tasks can dispatch) inside `parent` — a browsed-to directory,
     /// or the projects folder by default — and register it. An optional `remote`
     /// is wired as `origin` at creation.
-    pub(crate) fn project_create(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_create(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         // A folder that is back answers as the project it was, not a new one.
         self.revive_parked_projects();
@@ -604,7 +610,7 @@ impl AppState {
         &mut self,
         params: &Value,
         explicit_name: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let entries = params
             .get("sources")
             .and_then(Value::as_array)
@@ -669,7 +675,10 @@ impl AppState {
     /// Forward-looking, like every project edit: a workspace already cut keeps
     /// the directories it was cut with, and `workspace.add_directory` is how
     /// one of them gets this folder.
-    pub(crate) fn project_add_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_add_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         let project = self.project_for(&project_id)?;
@@ -762,7 +771,10 @@ impl AppState {
     /// project has no remote of its own, so this is its first source's,
     /// edited the way `project.update_source` edits any source's. An empty
     /// url takes `origin` off.
-    pub(crate) fn project_set_remote(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_set_remote(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         let url = require_str(params, "url")?;
@@ -904,7 +916,7 @@ impl AppState {
         environment: &str,
         name: &str,
         params: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         self.refuse_pending_environment_creation(environment)?;
         let inherited = self
             .projects
@@ -924,7 +936,9 @@ impl AppState {
                 Vec::new(),
                 |_| Ok(()),
             )?;
-            return Ok(self.project_json(self.projects.get(&id).expect("published project")));
+            return Ok(self
+                .project_json(self.projects.get(&id).expect("published project"))
+                .into());
         }
         let mut taken = TakenSourceNames::over(&inherited);
         let first = super::next_source_number(&inherited);

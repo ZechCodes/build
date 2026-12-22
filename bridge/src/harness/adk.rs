@@ -262,6 +262,10 @@ impl Harness for AdkHarness {
         ClaudeHarness.conversation_artifacts(home, state_root, agent_id, cwd, id)
     }
 
+    fn conversation_artifact_roots(&self, home: &Path, state_root: &Path) -> Vec<PathBuf> {
+        ClaudeHarness.conversation_artifact_roots(home, state_root)
+    }
+
     fn native_history_namespace(&self) -> &'static str {
         ClaudeHarness.native_history_namespace()
     }

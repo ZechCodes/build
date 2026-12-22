@@ -39,7 +39,7 @@ fn capture_policy(
         )
         .unwrap();
     let key = TabKey::agent(&AppState::canonical_root(root), agent_id);
-    let tab = app.session_registry.test_tab_mut(&key).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
     tab.session =
         crate::harness::compaction::PolicySession::attach(Arc::clone(&tab.session), policy);
 }

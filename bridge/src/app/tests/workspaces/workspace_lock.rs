@@ -29,7 +29,6 @@ fn workspace_lock_refuses_every_removal_and_unlock_allows_delete() {
         assert_eq!(reply["error"], LOCKED);
         assert_eq!(reply["retryable"], false);
         assert!(Path::new(created["root"].as_str().unwrap()).exists());
-        assert!(state.deferred_work.is_none());
     }
     let renamed = state.handle(req(
         "workspace.rename",

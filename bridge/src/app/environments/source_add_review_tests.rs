@@ -237,7 +237,7 @@ fn clone_claim_after_repository_wait(final_duplicate: bool) {
         _ => panic!("expected clone claim discovery"),
     };
     let (held, _) =
-        crate::source_sync::SyncLock::acquire(&existing, Duration::from_secs(3)).unwrap();
+        crate::source_sync::SyncLock::acquire_elsewhere(&existing, Duration::from_secs(3)).unwrap();
     let (started, starting) = mpsc::channel();
     let (send, receive) = mpsc::channel();
     let worker = std::thread::spawn(move || {

@@ -17,9 +17,13 @@ impl AppState {
         };
         let excluded = self.archived_project_keys();
         let (deliveries, next) = store
-            .review_verdict_delivery_page(DELIVERY_PAGE, self.review_verdict_poll_after, &excluded)
+            .review_verdict_delivery_page(
+                DELIVERY_PAGE,
+                self.device_signals.review_verdict_poll_after(),
+                &excluded,
+            )
             .map_err(|error| error.to_string())?;
-        self.review_verdict_poll_after = next;
+        self.device_signals.advance_review_verdict_poll(next);
         for delivery in deliveries {
             if let Err(error) = self.deliver_review_verdict(&delivery) {
                 store

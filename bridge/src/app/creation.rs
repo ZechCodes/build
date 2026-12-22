@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 pub(in crate::app) const PRINCIPAL: &str = "device_user";
+mod claims;
 mod environment;
 mod execution;
 mod service;

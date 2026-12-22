@@ -14,6 +14,8 @@ mod post;
 mod read;
 mod reset;
 mod reset_files;
+mod reset_scope;
+pub(in crate::app) use reset_scope::ResetScope;
 mod retention;
 mod secrets;
 mod senders;
@@ -148,10 +150,7 @@ impl AppState {
         &self,
         address: &ConversationAddress,
     ) -> Result<(), String> {
-        if self
-            .resetting_conversations
-            .contains(&address.conversation_id)
-        {
+        if self.session_registry.reset_fenced(&address.conversation_id) {
             return Err(
                 "conversation.reset: conversation is being cleared; try again shortly".into(),
             );

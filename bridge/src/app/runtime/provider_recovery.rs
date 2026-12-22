@@ -444,7 +444,7 @@ impl AppState {
         if !newer && (!exists || working) {
             let mut report = DoneReport::new(DoneStatus::Failed, &episode.summary);
             report.message_id = Some(message_id);
-            self.done_deferring_for_agent(&scope.entity_id, &scope.agent_id, report);
+            self.done_for_agent(&scope.entity_id, &scope.agent_id, report);
             // The legacy report router logs persistence errors. This checked
             // flush keeps the outbox pending until the resulting owner saves.
             self.edit_agent_conversation(&scope.entity_id, &scope.agent_id, |_, _| Ok(()))?;

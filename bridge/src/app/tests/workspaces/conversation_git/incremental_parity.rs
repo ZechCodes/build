@@ -411,7 +411,8 @@ fn receipt_patch_survives_unrelated_owner_and_task_publication() {
     let project = state.projects.project_id_of("run-00").unwrap().to_owned();
     let task = state
         .tasks_create(&json!({"project_id":project, "title":"new task after receipt"}))
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.create");
     assert_eq!(task["task"]["title"], "new task after receipt");
     let next = state.read_view.load();
     assert_receipt(
@@ -489,7 +490,8 @@ fn retained_projection_roots_do_not_retain_replaced_or_removed_sessions() {
         .tasks_create(
             &json!({"project_id":project, "title":"task publication after registry removal"}),
         )
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.create");
     assert_eq!(
         task["task"]["title"],
         "task publication after registry removal"

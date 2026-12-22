@@ -39,7 +39,11 @@ pub(in crate::app) fn pause_before_ask_publication(
 
 impl AppState {
     /// Resolve both sides of a bound conversation before claiming its roster.
-    pub(super) fn task_notice_owners(&self, owner: &str, agent: &str) -> Option<Vec<OwnerChain>> {
+    pub(in crate::app) fn task_notice_owners(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<Vec<OwnerChain>> {
         let current = self.read_context.load();
         let members = current.as_deref()?.delivery_owners(owner, Some(agent))?;
         for member in &members {
@@ -57,18 +61,45 @@ impl AppState {
     }
 }
 
+/// Who owns the records a task edit touches. Locked callers read the app;
+/// an off-lock board move reads the published context it was admitted from.
+pub(in crate::app::tracker) trait EditOwners {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool;
+    fn task_owner(&self, task: &str) -> Option<OwnerChain>;
+}
+
+impl EditOwners for AppState {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool {
+        self.workspaces
+            .get(workspace)
+            .is_some_and(|row| row.project_id != project)
+    }
+
+    fn task_owner(&self, task: &str) -> Option<OwnerChain> {
+        self.resolve_scope_owner(Some(&ScopeKey::Task(task.to_owned())), None)
+            .ok()
+    }
+}
+
+impl EditOwners for ReadContext {
+    fn workspace_in_other_project(&self, workspace: &str, project: &str) -> bool {
+        self.tasks().workspace_in_other_project(workspace, project)
+    }
+
+    fn task_owner(&self, task: &str) -> Option<OwnerChain> {
+        self.resolve_scope_owner(Some(&ScopeKey::Task(task.to_owned())), None)
+            .ok()
+    }
+}
+
 pub(super) fn workspace_claims(
-    app: &AppState,
+    owners: &impl EditOwners,
     mut set: ScopeSetBuilder,
     project: &str,
     workspaces: &std::collections::BTreeSet<String>,
 ) -> Option<ScopeSetBuilder> {
     for id in workspaces {
-        if app
-            .workspaces
-            .get(id)
-            .is_some_and(|row| row.project_id != project)
-        {
+        if owners.workspace_in_other_project(id, project) {
             return None;
         }
         // Keep the key even for a retired workspace named by historical
@@ -134,10 +165,14 @@ fn user_task_id(verb: &str, params: &Value) -> Option<String> {
 pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRoute> {
     match method {
         DISMISS_ASK => Some(dismiss_ask),
-        board::UPDATE_TASK => Some(board::dispatch),
+        board::UPDATE_TASK => Some(board::dispatch_locked),
         COMMENT | ASSIGN => Some(task_mutation),
         _ => None,
     }
+}
+
+pub(in crate::app) fn unlocked_route(method: &str) -> Option<crate::app::rpc::UnlockedRoute> {
+    (method == board::UPDATE_TASK).then_some(board::dispatch_unlocked)
 }
 
 fn task_mutation<'a>(
@@ -252,9 +287,19 @@ pub(super) fn task_project_identity(
     task_id: &str,
 ) -> Result<(String, String), ApiError> {
     let changed = || ApiError::busy("task ownership changed during admission");
-    let keys = app.task_admission_keys.borrow();
-    let project_key = keys.get(task_id).ok_or_else(changed)?;
-    let project = app.project_by_key(project_key).ok_or_else(changed)?;
+    let project_key = app.task_admission_key(task_id).ok_or_else(changed)?;
+    let project = app.project_by_key(&project_key).ok_or_else(changed)?;
     app.refuse_archived_project(&project.id)?;
-    Ok((project.id.clone(), project_key.clone()))
+    Ok((project.id.clone(), project_key))
+}
+
+#[cfg(test)]
+impl AppState {
+    /// The scoped claims' task-to-project resolution, for ownership tests.
+    pub(in crate::app) fn task_project_identity_for_test(
+        &self,
+        task_id: &str,
+    ) -> Result<(String, String), ApiError> {
+        task_project_identity(self, task_id)
+    }
 }

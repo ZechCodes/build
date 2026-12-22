@@ -81,6 +81,11 @@ const sentVerbs = () => call.mock.calls.map(([method]) => method).filter((method
 
 const $ = (selector) => document.querySelector(selector);
 const block = () => $(`[data-inbox-group="project:${PROJECT_KEY}"]`);
+/** A project's ⋯ opens its actions as a menu over the list (#204). */
+const projectMenuItem = (action) => {
+  block().querySelector("[data-project-tools]").click();
+  return $(`.inbox-project-menu [data-action="${action}"]`);
+};
 const rowFor = (key) => [...document.querySelectorAll("#inbox-list :is(.inbox-entry, .conversation-row)")].find((row) => row.dataset.key === key) || null;
 const shown = (element) => Boolean(element && !element.hidden && element.textContent);
 
@@ -154,7 +159,7 @@ describe("a press on a machine that is away", () => {
   });
 
   it("says why a new workspace was not made, in the create dialog", async () => {
-    block().querySelector("[data-project-create]").click();
+    projectMenuItem("create").click();
     await vi.waitFor(() => expect($("[data-create-go]")).not.toBe(null), WAIT);
     $("#create-work-input").value = "fix";
     $("#create-work-input").dispatchEvent(new Event("input"));
@@ -254,10 +259,10 @@ describe("a press on a machine that is away", () => {
   });
 
   // Hide asks no machine anything, so it is the one press that works while the
-  // machine is away — directly on the head, as on every block.
+  // machine is away — from the head's menu, as on every block.
   it("hides the block from its head", async () => {
-    const hide = block().querySelector("[data-project-hide]");
-    expect(hide.disabled).toBe(false);
+    const hide = projectMenuItem("hide");
+    expect(hide.getAttribute("aria-disabled")).toBeNull();
     hide.click();
     await vi.waitFor(() => expect(block()).toBe(null), WAIT);
   });

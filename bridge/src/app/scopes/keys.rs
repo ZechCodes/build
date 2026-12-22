@@ -162,6 +162,17 @@ impl ScopeSetBuilder {
         self.add(chain, level, ScopeMode::Shared)
     }
 
+    /// Every claim of `set`, keeping the stronger mode on a key both hold.
+    pub(crate) fn include(mut self, set: &ScopeSet) -> Self {
+        for (key, mode) in &set.0 {
+            self.0
+                .entry(key.clone())
+                .and_modify(|old| *old = (*old).max(*mode))
+                .or_insert(*mode);
+        }
+        self
+    }
+
     fn add(mut self, chain: &OwnerChain, level: ScopeLevel, mode: ScopeMode) -> Self {
         for ancestor in level.ancestors() {
             for key in chain.keys(*ancestor) {

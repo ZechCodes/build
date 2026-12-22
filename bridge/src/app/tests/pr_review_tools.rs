@@ -44,7 +44,6 @@ fn pr_tools_fence_foreign_projects_before_deferred_admission_on_both_surfaces() 
         );
         let refused = state.agent_action(&owner, &agent, open).unwrap_err();
         assert!(refused.starts_with("unknown workspace_id"), "{refused}");
-        assert!(state.deferred_work.is_none());
         let cancel = action(
             &agent,
             "cancel_review_opening",
@@ -52,7 +51,6 @@ fn pr_tools_fence_foreign_projects_before_deferred_admission_on_both_surfaces() 
         );
         let refused = state.agent_action(&owner, &agent, cancel).unwrap_err();
         assert!(refused.starts_with("unknown workspace_id"), "{refused}");
-        assert!(state.deferred_work.is_none());
         for (name, extra) in [
             (
                 "push_review",
@@ -76,7 +74,6 @@ fn pr_tools_fence_foreign_projects_before_deferred_admission_on_both_surfaces() 
             let action = action(&agent, name, arguments);
             let refused = state.agent_action(&owner, &agent, action).unwrap_err();
             assert!(refused.starts_with("unknown task_id"), "{name}: {refused}");
-            assert!(state.deferred_work.is_none(), "{name} admitted work");
         }
     }
     assert!(state

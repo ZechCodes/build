@@ -1380,9 +1380,9 @@ async fn an_admitted_source_terminal_create_cannot_outlive_project_deletion() {
     let cleanup = {
         let mut app = state.lock().unwrap();
         assert_eq!(app.shell_tab_count(), 0);
-        app.project_delete(&deletion).unwrap();
+        let reply = app.project_delete(&deletion).unwrap();
         assert!(app.project_deletion_in_progress);
-        app.take_deferred().unwrap()
+        app.claim_returned(reply)
     };
     paused.release();
     let created = creating.join().unwrap();
@@ -1432,11 +1432,11 @@ async fn an_admitted_source_terminal_create_cannot_cross_a_serialized_source_mov
     };
     paused.wait_for_arrival();
     state.lock().unwrap().terminal_create_admission_gate = None;
-    let (held, _) = SyncLock::acquire(&sourced.second, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&sourced.second, Duration::ZERO).unwrap();
     let pending = {
         let mut app = state.lock().unwrap();
-        app.project_update_source_claimed(&params).unwrap();
-        app.take_deferred().unwrap()
+        let reply = app.project_update_source_claimed(&params).unwrap();
+        app.claim_returned(reply)
     };
     let (answered, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

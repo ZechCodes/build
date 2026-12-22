@@ -16,8 +16,11 @@ pub(super) fn attachment(
     timer: &FrameTimer,
     after_reply: &mut AfterReply,
 ) -> Result<TabAttachment, ApiError> {
-    TabRequest::new(sender, "term.attach", params)
-        .run(state, timer, after_reply, |app, key| app.attachment(key))
+    let request = TabRequest::new(sender, "term.attach", params);
+    if let Some(attached) = request.published_attachment(state) {
+        return attached;
+    }
+    request.run(state, timer, after_reply, |app, key| app.attachment(key))
 }
 
 pub(in crate::app) fn term_close(
@@ -104,6 +107,23 @@ impl<'a> TabRequest<'a> {
             after_reply.defer(move || sync.finish());
         }
         Ok(result)
+    }
+
+    /// An unscoped attach reads the published tab index and takes no lock.
+    /// A scoped attach, a malformed request, or an ambiguous wire id keeps
+    /// the locked path: its scope probe can install a workspace adoption.
+    fn published_attachment(&self, state: &AppMutex) -> Option<Result<TabAttachment, ApiError>> {
+        let term_id = require_str(self.params, "term_id").ok()?;
+        if !matches!(self.selector(), Ok(None)) {
+            return None;
+        }
+        if !self.sender.execution_is_live() {
+            return Some(Err(ApiError::unavailable(
+                "request authorization has ended",
+            )));
+        }
+        let attached = super::published_tab(state, &term_id)?.and_then(|tab| tab.attachment());
+        Some(attached.map_err(|error| self.refusal(error)))
     }
 
     fn selector(&self) -> Result<Option<Selector>, String> {

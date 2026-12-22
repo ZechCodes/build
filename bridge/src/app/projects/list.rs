@@ -1,5 +1,5 @@
 use super::{Project, ProjectSource};
-use crate::app::{AppState, DeferredRead, DeferredWork, ProjectListRow, ReadSubject};
+use crate::app::{AppState, DeferredRead, DeferredWork, ProjectListRow, ReadSubject, VerbReply};
 use serde_json::{json, Value};
 
 impl AppState {
@@ -85,7 +85,7 @@ impl AppState {
     /// repository and volume probes to the deferred-read drain. The answer is
     /// a coherent snapshot: registration changes while the probes run affect
     /// the next list request, not this one.
-    pub(crate) fn defer_project_list(&mut self) -> Value {
+    pub(crate) fn defer_project_list(&mut self) -> VerbReply {
         self.revive_parked_projects();
         let projects = self.project_list_rows();
         self.defer_project_rows(projects)
@@ -93,7 +93,7 @@ impl AppState {
 
     /// A router can only dispatch into active projects. Ordinary project lists
     /// retain archived rows for settings and read-only navigation.
-    pub(in crate::app) fn defer_router_project_list(&mut self) -> Value {
+    pub(in crate::app) fn defer_router_project_list(&mut self) -> VerbReply {
         self.revive_parked_projects();
         let projects = self
             .project_list_rows()
@@ -103,8 +103,8 @@ impl AppState {
         self.defer_project_rows(projects)
     }
 
-    fn defer_project_rows(&mut self, projects: Vec<ProjectListRow>) -> Value {
-        self.deferred_work = Some(DeferredWork::Read(Box::new(DeferredRead {
+    fn defer_project_rows(&mut self, projects: Vec<ProjectListRow>) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Read(Box::new(DeferredRead {
             subject: ReadSubject::ProjectList { projects },
             task_id: None,
             if_diff_key: None,
@@ -113,8 +113,7 @@ impl AppState {
             range: None,
             #[cfg(test)]
             gate: self.off_lock_project_list_gate.clone(),
-        })));
-        Value::Null
+        })))
     }
 
     /// The wire row for a project: what it is, and the whole isolation picture

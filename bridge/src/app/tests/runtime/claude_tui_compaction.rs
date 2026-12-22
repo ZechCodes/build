@@ -128,9 +128,10 @@ fn native_tui(agent: &CompactingAgent, directory: &Path) -> (EndingSession, TabK
         .with_session_identity(Some(SessionIdentitySource::Known("tui-native-test".into())));
     let activity = pty.activity().unwrap();
     let key = insert_agent_tab(&mut app, &agent.root, RUN, &agent.agent_id, pty);
-    let tab = app.session_registry.test_tab_mut(&key).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
     tab.session = PolicySession::attach(Arc::clone(&tab.session), policy);
     let session = EndingSession(Arc::clone(&tab.session));
+    drop(tab);
     drop(app);
     spawn_activity_pump(&agent.state, key.clone(), Some(activity));
     (session, key)

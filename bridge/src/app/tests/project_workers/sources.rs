@@ -361,7 +361,7 @@ async fn a_running_worker_holds_the_sources_until_it_stops() {
 fn a_moving_source_holds_worker_starts_until_it_settles() {
     let mut f = TwoSources::new();
     let params = f.move_params();
-    f.state.project_update_source(&params).unwrap();
+    let reply = f.state.project_update_source(&params).unwrap();
     let refused = f
         .state
         .refuse_worker_during_source_move(&f.owner, &f.worker)
@@ -371,7 +371,7 @@ fn a_moving_source_holds_worker_starts_until_it_settles() {
         .refuse_worker_during_source_move(&f.owner, &f.pin)
         .expect("the pin is no worker");
 
-    let deferred = f.state.take_deferred().expect("the move runs off the lock");
+    let deferred = f.state.claim_returned(reply);
     let done = deferred.run();
     let settled = f
         .state
@@ -390,8 +390,8 @@ fn a_rejected_duplicate_update_keeps_the_admitted_move_hold() {
     for retry_moves in [true, false] {
         let mut f = TwoSources::new();
         let params = f.move_params();
-        f.state.project_update_source(&params).unwrap();
-        let pending = f.state.take_deferred().unwrap();
+        let reply = f.state.project_update_source(&params).unwrap();
+        let pending = f.state.claim_returned(reply);
         f.assert_worker_starts_blocked();
 
         let retry = if retry_moves {
@@ -424,13 +424,13 @@ fn a_nonmoving_update_cannot_release_another_source_move_hold() {
     let mut f = TwoSources::new();
     f.add_another_move();
     let params = f.move_params();
-    f.state.project_update_source(&params).unwrap();
-    let pending = f.state.take_deferred().unwrap();
+    let reply = f.state.project_update_source(&params).unwrap();
+    let pending = f.state.claim_returned(reply);
     f.assert_worker_starts_blocked();
 
     let label = json!({ "project_id": f.project_id, "source_id": "source-3", "name": "Assets" });
-    f.state.project_update_source(&label).unwrap();
-    let relabel = f.state.take_deferred().unwrap();
+    let reply = f.state.project_update_source(&label).unwrap();
+    let relabel = f.state.claim_returned(reply);
     f.state
         .apply_deferred("project.update_source", &label, relabel.run())
         .unwrap();
@@ -459,10 +459,10 @@ fn overlapping_source_moves_hold_workers_until_both_settle() {
                 last_params["base_branch"] = json!("missing-branch");
             }
 
-            f.state.project_update_source(&first_params).unwrap();
-            let first = f.state.take_deferred().unwrap();
-            f.state.project_update_source(&last_params).unwrap();
-            let last = f.state.take_deferred().unwrap();
+            let reply = f.state.project_update_source(&first_params).unwrap();
+            let first = f.state.claim_returned(reply);
+            let reply = f.state.project_update_source(&last_params).unwrap();
+            let last = f.state.claim_returned(reply);
             f.assert_worker_starts_blocked();
 
             let settled =
@@ -491,11 +491,11 @@ fn source_move_keeps_worker_hold_and_releases_git_before_settlement() {
         let new = f.root.join("docs-moved");
         let replacement = init_repo_named(&f.root, "replacement");
         let shared = f.state.shared();
-        let (held, _) = SyncLock::acquire(&old, Duration::ZERO).unwrap();
+        let (held, _) = SyncLock::acquire_elsewhere(&old, Duration::ZERO).unwrap();
         let pending = {
             let mut app = shared.lock().unwrap();
-            app.project_update_source_claimed(&params).unwrap();
-            app.take_deferred().unwrap()
+            let reply = app.project_update_source_claimed(&params).unwrap();
+            app.claim_returned(reply)
         };
         let (answered, answers) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -561,7 +561,7 @@ fn a_worker_held_source_syncs_without_releasing_its_location_hold() {
     ));
     assert_eq!(asked["ok"], true, "{asked}");
     let shared = f.state.shared();
-    let (held, _) = SyncLock::acquire(&docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&docs, Duration::ZERO).unwrap();
     assert!(!shared.lock().unwrap().path_filesystem_busy(&docs));
     let syncing = Arc::clone(&shared);
     let (answered, answers) = std::sync::mpsc::channel();
@@ -648,7 +648,7 @@ async fn a_worker_held_syncing_source_accepts_a_terminal_and_keeps_both_holds() 
     let shared = f.state.shared();
     let handler = AppState::handler(Arc::clone(&shared));
     let scope = json!({"project_id": f.project_id, "source_id": "source-2", "source_path": docs});
-    let (held, _) = SyncLock::acquire(&docs, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&docs, Duration::ZERO).unwrap();
     let syncing = Arc::clone(&shared);
     let (answered, answers) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -832,8 +832,8 @@ fn environment_move_releases_worker_hold_after_concurrent_rename_or_removal() {
         let (environment, source) = f.inherit_docs();
         let target = init_repo_named(&f.root, "environment-moved");
         let params = json!({"environment_id":environment,"source_id":source,"path":target});
-        f.state.environment_update_source(&params).unwrap();
-        let filesystem = f.state.take_deferred().unwrap().run();
+        let reply = f.state.environment_update_source(&params).unwrap();
+        let filesystem = f.state.claim_returned(reply).run();
         let probe =
             match f
                 .state

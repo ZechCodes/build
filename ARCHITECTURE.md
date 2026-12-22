@@ -492,7 +492,9 @@ A stream also ends, and returns its reservation, on any of these:
 
 1. `signaling()`: `rtc.offer`, `rtc.ice`, `rtc.close`, answered without the app
    lock (`bridge/src/app/rtc.rs`).
-2. the update-admission gate (`bridge/src/update/admission.rs`).
+2. the update-admission gate (`bridge/src/update/admission.rs`). `AppMutex`
+   keeps the handle it was built with, so admission never waits for the app
+   mutex.
 3. `session_scoped()`: verbs that need the caller's own `SessionSender` or the
    shared state (`session.hello`, `bridge.stats`, `term.*`, `agent.attach`,
    `agent.start`, `agent.interrupt`).
@@ -837,6 +839,14 @@ Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`
 The guard unlocks state before returning its reservation, including on unwind.
 Direct callers retain poison recovery and immediate try-lock behavior.
 
+Small device-wide values live outside the mutex in `app/device_signals.rs`.
+Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup,
+the review-verdict poll deadline and `ConfigWrites`. `AppMutex::signals()`
+reaches it without a reservation. The creation worker holds the startup store writer and takes the
+app mutex only for the archive check of a retry whose backoff has elapsed.
+Applying committed thread items edits only the plan or run that hosts the
+conversation, under that record's scope.
+
 `app/scopes.rs` orders claims by device, project, workspace, record or
 tracker task, conversation, then agent. A plan and a run each own a complete
 roster and history. Their typed IDs are independent of tracker tasks.
@@ -863,10 +873,11 @@ records, conversations and agents in `ReadContext::delivery_owners`.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Taking exclusive
 Device remains necessary for unresolved ownership, linked plan checkouts,
-reset, global recovery, pending registry reconciliation, mixed task effects
-and spawn admission with parked projects.
+resets of a conversation with a plan member, global recovery, pending registry
+reconciliation, mixed task effects and spawn admission with parked projects.
 
-The RPC selector hands a `ReservedRoute` its existing timed guard. A scoped
+The RPC selector first offers an `UnlockedRoute` the request without any
+guard, then hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
 `AgentWrite` checks the addressed keys, project, roster bindings and thread
 generations before saving and again before installation. The old committed
@@ -875,12 +886,44 @@ checkout branch. A physical change reaches this field after a fresh checkout
 observation and a subsequent save. The shared SQL writer can still serialize
 saves. Publication and live roster replacement run under the app mutex.
 
+`ConfigWrites` (`app/config/writes.rs`) is config's own serialization
+service, a leaf below the app mutex: it never takes the mutex or a scope, so
+the lock order is app → leaf. Its *settings turn* orders `settings.set`
+operations end to end and is taken before any reservation. Its *slot* orders
+every config file write: `persist_config` claims it under the app mutex, and
+a settings write holds it through its file write and membership reconcile.
+Settings that reached the disk but are not installed yet stay *committed* in
+the slot, and a writer composing config from memory in that window overlays
+them so it never writes them back. `settings.set` is an `UnlockedRoute`. Under
+a Device-shared grant it validates and claims the slot, writes the file with
+the app mutex released, then relocks to install and publish. Settings never
+change which projects exist, so the write leaves the device lifecycle clean
+and board moves keep their unlocked route. The settings write closes its
+membership revision before it frees the slot, so a waiting writer's own
+revision begins cleanly.
+
 The tracker publishes task-to-project ownership after a committed task write.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through
-publication of committed task and dependency observations. The task row
-version advances on every SQLite update, including dependency and
+publication of committed task and dependency observations.
+
+A board move (`tasks.update`) is an `UnlockedRoute` and waits for the app
+mutex only to publish after its commit. It reserves from the published read
+context and, under the grant, rereads that context. It continues only while
+the context is warm, the lifecycle flag shared with `AppMutex` is clean, no
+project deletion is in progress, and the task's project is neither archived
+nor deletion-pending. Writers that archive, delete or move task ownership
+exclude the grant and publish before releasing it. A manual source edit can
+mark the lifecycle dirty while it holds only its member projects. It excludes
+moves in those projects, changes none of the facts a move elsewhere reads, and
+any move admitted after its mark takes the locked route. The affected set
+comes from the published workspace-to-project map and task owners. Identities
+are captured from the edit's own SQL snapshot plus the published live overlay,
+as reads derive them. A roster change whose save failed therefore reaches
+neither. Anything the context cannot clear, including a move naming another
+guarded address, takes the locked route, which checks under exclusive Device.
+The task row version advances on every SQLite update, including dependency and
 reconciliation writes. A whole-row writer checks that version in its
 transaction before saving.
 
@@ -925,14 +968,17 @@ build. On a miss it unlocks state, releases the stale grant and retries up to
 three times. Unresolved ownership takes exclusive Device after both releases.
 Published facts and independent SQL reads bypass the gate. A source
 subscription missing from facts tries a shared project claim. Cloning the
-startup update-admission handle takes shared Device. The update readiness
-probe scans live records and tries exclusive Device.
+update-admission handle reads the copy `AppMutex` kept at construction and
+takes no scope, so request and delivery admission never wait for the app
+mutex. The update readiness probe scans live records and tries exclusive
+Device.
 Secret publication retries on contention.
 
 End each reservation before deferred work or a delivery drain. Callbacks,
-settles and cleanup each enter separately. Git and review fences with live
-app callbacks must precede reservations until the order audit in step 5b of
-`planning/v2/Bridge Concurrency Plan.md`. A transferable `Reservation` enters
+settles and cleanup each enter separately. Lock classes, outermost first:
+reservation, review fences, Git common directory, state guards, SQLite. A
+thread holding a `SyncLock` may not reserve, and a Git wait under the app
+mutex is refused (`bridge/src/app/scopes.rs`). A transferable `Reservation` enters
 a synchronous `ActiveReservation` on the worker doing the work. Converting
 a timed guard back to a reservation unlocks the mutex while preserving the
 keys through a save and publication. App guards and activation cannot cross
@@ -2571,7 +2617,10 @@ refused without blocking sources elsewhere. Startup evidence is checked by the c
 
 Final deletion reconciliation refreshes secret membership as well as device
 registry rows, including after a post-file projection error and on completed
-journal retries. It captures config and a memory revision under app, waits for
+journal retries. When a workspace removal settles under its own narrow
+grant, this refresh runs as a Device settle queued right after that settlement
+releases its grant: at the end of the routed verb, the MCP frame or the
+delivery sweep step that ran it, once its drain holds nothing. It captures config and a memory revision under app, waits for
 in-flight config commits off-lock, and checks the revision inside the writer
 transaction before applying membership. Superseded snapshots are recaptured;
 clear/publication happens only after the result still matches current app state.
@@ -3699,10 +3748,22 @@ checkout placements and locks, retrying the probe if a relevant placement
 changes while it runs. The deletion lease takes over
 writer exclusion after the final reclaim check and keeps it through settlement.
 Work with unresolved ownership keeps its device-wide lease. Source edit
-admission checks worker and queue state, and settlement
-can reconcile the device registry. Both sections take exclusive Device while
-the Git and configuration probes run outside the reservation. An inherited
-edit keeps the source-move fences for every member through the off-lock work.
+admission and settlement each reserve every project the source reaches: the
+owner of a project's own source, or every member of the environment that
+shares an inherited one. Each section resolves the reach again under its guard
+and widens the grant until it covers it, and settlement keeps the projects
+admission reserved. A remote change, an unknown project, environment or
+source, an environment with no members, or a workspace outside the reach that
+uses the source path or the resolved folder it moves to keeps exclusive
+Device, as does a reach that keeps moving after three attempts. A settlement
+under such a narrow grant does not reconcile the device registry: it leaves
+the device lifecycle dirty for the next Device dispatch, which is either the
+next routed verb or the Device settle queued once that grant is released
+(by the routed verb, the MCP frame or the delivery sweep step).
+The Git and configuration probes run outside the reservation, and an inherited
+edit keeps the source-move fences for every member through that off-lock work.
+The routed dispatch and its final settlement around these sections still take
+Device.
 
 Deferred workspace writers publish their own manifests at settlement. While a
 writer is in flight, a registry reload preserves the previously published row
@@ -4189,6 +4250,24 @@ other projects. Reclaim and prune give any sync already running on one of the
 workspace's Git sources time to finish. The sync service retains a request
 when a live reclaim or prune already holds that source.
 
+The sweep's sections take scope grants, not exclusive Device (#131,
+`app/workspaces/reclaim/scopes.rs`). Capture reads under shared Device. Each
+prune section claims what explicit reclaim's probe claims: every workspace
+overlapping the pruned one, exclusively. Settlement shares each measured
+workspace and takes each task a prune is noted on. Digest publication takes
+the project agent's roster and conversation owners, shares each quiet
+workspace it lists and takes each task it notes first. Each section plans its
+claims under shared Device, then reserves them and replans until the grant
+matches, three times at most (`LoggedAppLock::lock_planned`). An unsettled
+registry, an unresolved owner, or a project agent that would have to be made
+or bound falls back to exclusive Device, where the digest provisions the
+agent as before. So does a section that would reconcile device-wide state:
+settlement dropping the lifecycle record of a removed workspace, or a due
+digest forgetting the sent day of a removed project. A digest whose agent
+changed after planning waits a sweep. Both sections publish the workspace list
+without marking the device registry: it holds no lifecycle row, and its
+reconcile needs exclusive Device.
+
 The bridge never removes a workspace on its own. `workspace.reclaim` (the
 project agent's `reclaim_workspace`, `app/workspaces/reclaim/explicit.rs`)
 refuses at once on the holds the app state knows, then reserves the workspace
@@ -4214,6 +4293,18 @@ The answer names each repository's outcome (`deleted`, `kept`,
 the branch records the same entry as `branch_deleted` or `branch_kept`, under
 whoever reclaimed and without waking its trackers. The verdicts persist in the store's `meta`
 table (`bridge/src/store/workspace_lifecycle.rs`).
+
+`workspace.delete` and `workspace.finish` admit under the claims reclaim's
+probe takes: the workspace and every alias overlapping its root, exclusively
+(#10, `app/workspaces/scoped.rs`). A merged Done completes the open tasks
+linking the workspace, so it widens once to its project exclusively; that wait
+releases the app mutex, so after relocking it refuses a request whose
+authorization has ended. Under the
+guard the claims are resolved again; a grant that no longer matches them is
+refused as busy. An unsettled registry, an unknown workspace or an MCP caller
+falls back to exclusive Device. The settlement keeps the narrow grant as
+described for removals above, and leaves the device lifecycle for a Device
+settle.
 
 Before explicit reclaim deletes the workspace, it moves the checkout tree
 aside, rechecks Git and the checkout identity, and then deletes immediately.
@@ -5437,10 +5528,42 @@ reads. Each harness's exact bytes for each scenario are pinned in
 
 ### Conversation resets
 
-Reset still takes exclusive Device for claim and settlement. Its existing
-conversation fence spans the unlocked retirement interval. The pending turn
-and in-flight ticket checks include aliases. A stale completion cannot install
-authority for the replacement generation.
+Reset locks only the conversation's members. The claim reserves
+`roster_set(delivery_owners(entity, agent))`: the canonical record, the
+conversation and every member agent, aliases included. A plan member reserves
+its roster like a run member. Under that grant, the `conversation.reset` route
+checks that no plan in the roster has a linked implementation (one that can
+move the plan's location); a linked plan gives the grant back, takes exclusive
+Device and runs the routed admission checks again. The deferred outcome
+carries a `ResetScope` (conversation, canonical owner, member IDs), and the
+claim is released before the retirement work. Settlement re-reserves, through
+`reserve_published`, the union of the live members and each carried member's
+current chain, so an alias that has moved since the claim is still covered,
+and applies the same linked-plan check. Unknown ownership, a linked plan or a
+set that does not settle within the retry budget falls back to exclusive
+Device. Before any mutation, `guard_reset_members` compares the live member
+IDs with the carried ones and refuses the reset if an agent joined or left the
+conversation in the unlocked interval; the held turns are then restored. An
+unrelated conversation proceeds throughout.
+
+The retirement job claims a filesystem footprint of paths, not the device:
+the members' attachment homes, each harness's
+`conversation_artifact_roots` for the members' current and lineage providers
+(Claude `.claude/projects`, Codex `.codex/sessions`, Pi's sessions directory),
+and the parent directory of every artifact a retired tab names, because
+cleanup stages each artifact beside itself. An unrelated checkout removal
+proceeds while the reset holds those paths; an overlapping one waits. An empty
+footprint is correct only when the reset touches nothing outside the store.
+
+The conversation fence is a `ResetFence` held by the reset request. Taking it
+marks the conversation resetting in the MCP read authority, which admission
+(`guard_conversation_reservation`) and delivery read; dropping it clears the
+mark. The claim takes it after the scope and in-flight checks pass, a refused
+claim takes none and so cannot lift another reset's fence, and settlement
+drops it only after the complete commit or failure restoration. A job dropped
+without settling lifts its fence too. The pending turn and in-flight ticket
+checks include aliases. A stale completion cannot install authority for the
+replacement generation.
 
 An agent is a durable identity; its harness process and transcript are
 replaceable. `conversation.reset` keeps the agent ID, canonical conversation
@@ -8677,7 +8800,15 @@ name, unread count and time; its second holds where it lives. In both modes an
 open watched task row ends its second line with a menu button, whose checked
 Watch switch (`inboxRowMenu.js`) turns off through the same optimistic task
 watch update and rollback. That menu and the file context menu share
-`popupMenu.js`, which stands on the body so a cache redraw cannot replace it. Compose keeps queued captures and expires its settled capture
+`popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
+scroll shuts it only when the row or button it opened from has moved or gone,
+because a scroll event can arrive after the menu opened over a settled list.
+Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
+workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
+menus hang from their button through `anchoredMenu.js`. Because the menu is
+outside the list, the choice comes back to the list as an
+`inbox-project-action` event, which `inboxView.js` routes to the project's
+handlers. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

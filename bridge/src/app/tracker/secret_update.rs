@@ -3,6 +3,7 @@ use super::secret_receipts::{task_secret_store_error, task_secret_store_message}
 use super::{read, views, AppState, TaskWrite};
 use crate::api::ApiError;
 use crate::app::DeferredWork;
+use crate::app::VerbReply;
 use crate::execution::CallContext;
 use crate::store::secrets::{validate_body_ref_ids, BodySecretChanges};
 use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutation};
@@ -43,7 +44,7 @@ impl AppState {
         context: Option<&CallContext>,
         params: Value,
         now: &str,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
         let request =
             self.prepare_task_secret_write(caller, TaskSecretMethod::Update, params.clone())?;
@@ -101,17 +102,17 @@ impl AppState {
                     );
                 }
                 if retired.is_empty() {
-                    return Ok(reply);
+                    return Ok(reply.into());
                 }
                 let service = self
                     .secret_service
                     .clone()
                     .expect("authenticated device vault");
-                self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+                let work = DeferredWork::External(Box::new(move || {
                     service.delete_retired_task_blobs(&retired);
                     Ok(reply)
-                })));
-                Ok(Value::Null)
+                }));
+                Ok(VerbReply::deferred(work))
             }
             TaskSecretMutation::Replayed(_) => {
                 let mut reader = store
@@ -120,6 +121,7 @@ impl AppState {
                 reader
                     .read(|snapshot| Self::replay_secret_update(snapshot, &request))
                     .map_err(task_secret_store_error)?
+                    .map(VerbReply::from)
                     .map_err(task_secret_store_error)
             }
         }

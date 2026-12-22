@@ -231,7 +231,7 @@ fn contended_saved_retry(change: Drift) {
     drift(&mut fixture, change);
     let expected = oid(&fixture.saved_repo, "main");
     let shared = fixture.state.shared();
-    let (held, _) = SyncLock::acquire(&fixture.saved_repo, Duration::ZERO).unwrap();
+    let (held, _) = SyncLock::acquire_elsewhere(&fixture.saved_repo, Duration::ZERO).unwrap();
     let response = frame_on_a_thread(
         &shared,
         "retry",

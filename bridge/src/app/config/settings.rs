@@ -4,8 +4,12 @@ use crate::harness::harness_for;
 use crate::models::{self, AgentProvider, ProjectAgentChoice};
 use serde_json::{json, Value};
 
+mod route;
 mod values;
+mod write;
+pub(in crate::app) use route::unlocked_route;
 use values::SettingsValues;
+use write::SettingsStep;
 
 impl AppState {
     /// Every account setting this bridge holds. `agent_modes` is independent;
@@ -124,40 +128,14 @@ impl AppState {
     /// and how a new checkout is isolated.
     ///
     /// Which settings those are is [`SettingsPatch`]'s table; accepted values
-    /// are staged together by [`SettingsValues`].
+    /// are staged together by [`SettingsValues`]. The unlocked route runs the
+    /// same three steps with the app mutex released around the file write.
     pub(crate) fn settings_set(&mut self, params: &Value) -> Result<Value, String> {
-        let availability = self.account_availability();
-        let patch = SettingsPatch::parse(params, &availability)?;
-        let mut prospective = SettingsValues::accepted(self, &patch)?;
-        let compaction_changed = prospective.compaction_changed(self);
-        if params.as_object().is_some_and(|params| params.len() == 1)
-            && patch.compaction_thresholds.is_some()
-            && !compaction_changed
-        {
-            return Ok(self.settings_get_observed(json!(availability)));
-        }
-        let config = prospective.config(self);
-        let reclaim_changed = prospective.reclaim_changed(self);
-        // The app lock keeps this temporary candidate private. Restore the
-        // committed fields before persistence, retaining the fully owned delta
-        // and response for an infallible completion after the config commits.
-        prospective.swap(self);
-        let projection = self.prepare_all_snapshot_projection();
-        let response = self.settings_get_observed(json!(availability));
-        prospective.swap(self);
-        self.persist_config(&config)?;
-        prospective.swap(self);
-        self.publish_read_cold_harness_settings();
-        if let Some(projection) = projection {
-            self.publish_prepared_snapshot_projection(projection);
-        }
-        if reclaim_changed {
-            self.nudge_workspace_reclaim();
-        }
-        if compaction_changed {
-            self.note_compaction_changed("device", None);
-        }
-        self.settle_device_lifecycle();
-        Ok(response)
+        let write = match self.begin_settings_write(params)? {
+            SettingsStep::Unchanged(settings) => return Ok(settings),
+            SettingsStep::Write(write) => write,
+        };
+        let written = write.write();
+        self.finish_settings_write(written)
     }
 }

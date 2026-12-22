@@ -328,12 +328,13 @@ impl CompactingAgent {
         policy.native_settings = None;
         configure(&mut policy);
         let key = TabKey::agent(&AppState::canonical_root(&root), &agent_id);
-        let tab = app.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
         let mut session = Arc::clone(&tab.session);
         if let Some(failed) = extension_failed {
             session = ExtensionSession::carrying(session, &policy, failed);
         }
         tab.session = crate::harness::compaction::PolicySession::attach(session, policy);
+        drop(tab);
         CompactingAgent {
             _dir: dir,
             state: app.shared(),
@@ -486,7 +487,7 @@ pub(super) fn pause_compaction_check(
 ) -> OffLockGateHandle {
     let (pause, handle) = OffLockGate::new();
     let mut app = agent.state.lock().unwrap();
-    let tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
     tab.session = Arc::new(PausedCompactionCheck {
         inner: Arc::clone(&tab.session),
         first_check: std::sync::Mutex::new(Some(pause)),
@@ -715,9 +716,10 @@ fn claude_native_policy_never_schedules_wrapper_compaction_even_above_requested_
             )
             .unwrap();
         let key = TabKey::agent(&AppState::canonical_root(&agent.root), &agent.agent_id);
-        let tab = app.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
         tab.session =
             crate::harness::compaction::PolicySession::attach(Arc::clone(&tab.session), policy);
+        drop(tab);
         for spawned in [Spawned::Fresh, Spawned::Warm] {
             assert!(
                 !app.compaction_due_before(&turn, spawned, "wake"),
@@ -753,11 +755,12 @@ fn a_harness_that_cannot_compact_is_never_asked_to() {
             ),
         )
         .unwrap();
-    let tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
+    let mut tab = app.session_registry.test_tab_mut(&turn.tab_key()).unwrap();
     // Changing a queued provider cannot replace the policy of the live session.
     // This fixture needs the actual unqualified Pi snapshot it is exercising.
     tab.session =
         crate::harness::compaction::PolicySession::attach(Arc::clone(&tab.session), policy);
+    drop(tab);
 
     assert!(!app.compaction_due_before(&turn, Spawned::Warm, "warm"));
 }
@@ -1005,7 +1008,7 @@ fn native_policy_does_not_schedule_automatic_compaction_but_manual_commands_stil
     {
         let key = agent.turn(false).tab_key();
         let mut app = agent.state.lock().unwrap();
-        let tab = app.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
         let mut policy = tab.session.compaction_policy().unwrap().clone();
         policy.enforcement = crate::harness::compaction::CompactionEnforcement::Native;
         tab.session =

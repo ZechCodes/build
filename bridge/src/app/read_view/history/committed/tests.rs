@@ -139,3 +139,34 @@ fn sparse_committed_receipt_copies_only_advancing_matching_snapshot_chunks() {
         "repeating an applied receipt needs no chunk copies"
     );
 }
+
+mod scope {
+    use crate::app::scopes::{
+        ScopeKey,
+        ScopeLevel::{Agent, Record},
+    };
+    use crate::app::transactions::direct::tests::with_grant;
+    use crate::store::CommittedThreadItems;
+
+    fn apply_own_receipt(state: &mut crate::app::AppState, mut agent: crate::agent::Agent) {
+        agent.thread.post_user("receipt", None, "before");
+        state.apply_committed_thread_items(&CommittedThreadItems {
+            conversation_id: agent.id.clone(),
+            thread_id: agent.thread.id.clone(),
+            generation_revision: agent.thread.generation_revision,
+            sequence: agent.thread.last_sequence(),
+            items: agent.thread.items.clone(),
+        });
+    }
+
+    #[test]
+    fn committed_receipt_needs_only_its_hosts_record() {
+        with_grant(ScopeKey::Run("run".into()), &[Record], apply_own_receipt);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing exclusive owner scope for Run")]
+    fn uncovered_committed_receipt() {
+        with_grant(ScopeKey::Run("run".into()), &[Agent], apply_own_receipt);
+    }
+}

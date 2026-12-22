@@ -466,10 +466,14 @@ fn replay_worker(service: Weak<Service>, wakeup: Arc<tokio::sync::Notify>) {
             .collect();
         let service_handle = MutationService { inner };
         for subscription in subscriptions {
-            runtime.block_on(replay(&service_handle, subscription));
+            crate::timing::driving_runtime(|| {
+                runtime.block_on(replay(&service_handle, subscription))
+            });
         }
         drop(service_handle);
-        runtime.block_on(async { tokio::select! { _ = notified => (), _ = tokio::time::sleep(Duration::from_millis(100)) => () } });
+        crate::timing::driving_runtime(|| {
+            runtime.block_on(async { tokio::select! { _ = notified => (), _ = tokio::time::sleep(Duration::from_millis(100)) => () } })
+        });
     }
 }
 

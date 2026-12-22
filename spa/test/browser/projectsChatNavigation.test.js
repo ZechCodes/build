@@ -175,7 +175,7 @@ it.each([
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
     const tools = block("beast").locator("[data-project-tools]");
     await tools.press("Enter");
-    const workspaces = block("beast").getByRole("button", { name: "Open Workspaces" });
+    const workspaces = page.getByRole("menu", { name: "Project actions" }).getByRole("menuitem", { name: "Open Workspaces" });
     await workspaces.press("Enter");
     await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
       name: "project", deviceId: "beast", projectId: "build", tab: "workspaces",
@@ -523,7 +523,7 @@ it("opens a project's chat from its actions when its coordinator is unwatched", 
     await tools.waitFor();
     expect(await project.locator('.conversation-row[data-kind="chat"]').count()).toBe(0);
     await tools.press("Enter");
-    await project.getByRole("button", { name: "Chat", exact: true }).press("Enter");
+    await page.getByRole("menu", { name: "Project actions" }).getByRole("menuitem", { name: "Chat", exact: true }).press("Enter");
     await page.getByText("Message from the-beast", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Back to Inbox" }).press("Enter");
     await expect.poll(() => tools.evaluate(button => button === document.activeElement)).toBe(true);

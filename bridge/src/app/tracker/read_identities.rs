@@ -136,6 +136,24 @@ impl TaskIdentityContext {
         Ok(task)
     }
 
+    /// The writer's capture from published state: durable fields from the
+    /// edit's own snapshot, association and availability from the published
+    /// observation. Like the locked capture, it adds only the agents the task
+    /// mentions and resolves, merged with what the task already saved.
+    pub(super) fn capture_task(
+        &self,
+        source: &impl TaskReadSource,
+        task: &mut Task,
+        timeline: &[TimelineEntry],
+    ) {
+        let ids = mentioned(task, timeline);
+        let rosters = ReadRosters::default();
+        AppState::capture_identity_ids_with(task, ids, |id| {
+            let known = rosters.known.get_or_init(|| self.stored_identities(source));
+            known.get(id).map(|durable| self.identity(id, durable))
+        });
+    }
+
     pub(super) fn retain_live_owners(
         &mut self,
         previous: &Self,

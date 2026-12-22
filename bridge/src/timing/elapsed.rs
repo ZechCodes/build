@@ -89,6 +89,10 @@ impl std::ops::AddAssign for Elapsed {
 }
 
 impl Elapsed {
+    pub(crate) fn cpu(self) -> Option<Duration> {
+        self.cpu
+    }
+
     pub(crate) fn wall_ms(self) -> f64 {
         self.wall.as_secs_f64() * 1000.
     }

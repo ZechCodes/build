@@ -172,6 +172,12 @@ impl Harness for PiHarness {
         false
     }
 
+    /// The sessions directory, not the agent's own: cleanup stages the
+    /// agent directory beside it.
+    fn conversation_artifact_roots(&self, _: &Path, state_root: &Path) -> Vec<PathBuf> {
+        vec![state_root.join("harness/pi/sessions")]
+    }
+
     fn conversation_artifacts(
         &self,
         _home: &Path,

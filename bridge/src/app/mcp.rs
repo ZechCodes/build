@@ -10,7 +10,7 @@ use crate::app::tracker::scoped::mutation::TaskAdmission;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     apply_thread_action, off_the_workers, AppMutex, AppState, DeferredJob, DeferredNext,
-    DeliveryRunner, SessionRegistry,
+    DeliveryRunner, SessionRegistry, VerbReply,
 };
 #[cfg(unix)]
 use crate::mcp::control_timing;
@@ -146,7 +146,7 @@ impl ControlPlane {
             let timer = arrived.start(control_timing::READ);
             return Some(read_lane::answer(Arc::clone(&self.reads), frame, action, timer).await);
         }
-        let timer = arrived.start(control_timing::writer(&frame));
+        let timer = arrived.start_internal(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
         answer_off_the_workers(state, frame, timer, turn).await
     }
@@ -258,6 +258,7 @@ pub(in crate::app) async fn apply_off_the_socket(
     turn: &mut Turn,
     mut deferred: DeferredJob,
 ) -> Result<Value, String> {
+    let dispatch_scope = deferred.dispatch_scope();
     loop {
         let waiting = WaitTimer::start();
         let (done, pool_wait) = turn
@@ -277,7 +278,7 @@ pub(in crate::app) async fn apply_off_the_socket(
             done,
         ) {
             DeferredNext::Answered(answer) => return answer,
-            DeferredNext::Again(next) => deferred = next,
+            DeferredNext::Again(next) => deferred = next.under(dispatch_scope.clone()),
         }
     }
 }
@@ -376,9 +377,11 @@ async fn answer_off_the_workers(
     let waiting = WaitTimer::start();
     off_the_workers(move || {
         timer.record_pool_wait(waiting.elapsed());
-        runtime.block_on(handle_authenticated_mcp_frame(
-            &state, &frame, &timer, &mut turn,
-        ))
+        crate::timing::driving_runtime(|| {
+            runtime.block_on(handle_authenticated_mcp_frame(
+                &state, &frame, &timer, &mut turn,
+            ))
+        })
     })
     .await
 }
@@ -396,7 +399,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             .map(BridgeAction::tool_name)
             .unwrap_or("done"),
     );
-    let admission = state.update_admission_for(timer);
+    let admission = state.update_admission();
     let _lease = match admission {
         Some(gate) => match gate.try_enter() {
             Some(lease) => Some(lease),
@@ -432,7 +435,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             .map(str::to_string)
             .and_then(|agent_id| app.addressed_session(agent_id))
     };
-    match addressed {
+    let reply = match addressed {
         Some(AddressedSession::Router { capture_id, .. }) => {
             handle_router_mcp_frame(state, frame, &capture_id, timer, turn).await
         }
@@ -440,7 +443,10 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
             handle_coding_mcp_frame(state, frame, &generation, timer, turn).await
         }
         None => Some(json!({ "ok": false, "error": "unauthorized MCP session" })),
-    }
+    };
+    // Queued only once the frame holds nothing and has no stage or drain left.
+    state.settle_deferred_device_lifecycle(timer);
+    reply
 }
 
 pub(in crate::app) async fn handle_router_mcp_frame(
@@ -482,7 +488,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     if let Ok(report) =
         serde_json::from_value::<DoneReport>(frame.get("report").cloned().unwrap_or(Value::Null))
     {
-        let deferred = {
+        {
             let mut app = match crate::app::runtime::agents::scoped::completion::lock_done(
                 state,
                 timer,
@@ -501,12 +507,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
             {
                 return Some(mcp_action_response(Err(error)));
             }
-            app.done_deferring_for_agent(&generation.entity_id, &generation.agent_id, report)
-        };
-        if let Some(deferred) = deferred {
-            if let Err(error) = apply_off_the_socket(state, timer, turn, deferred).await {
-                eprintln!("done report {}: {error}", generation.entity_id);
-            }
+            app.done_for_agent(&generation.entity_id, &generation.agent_id, report);
         }
         DeliveryRunner::drain(state, timer);
         return None;
@@ -637,25 +638,21 @@ impl AppState {
     /// can release the guard before running it. The
     /// `done` twin of [`AppState::dispatch_deferring`].
     #[cfg(test)]
-    pub(in crate::app) fn done_deferring(
-        &mut self,
-        entity_id: &str,
-        report: DoneReport,
-    ) -> Option<DeferredJob> {
+    pub(in crate::app) fn done_for_entity(&mut self, entity_id: &str, report: DoneReport) {
         let agent_id = self
             .entity_agents(entity_id)
             .ok()
             .and_then(|agents| agents.primary())
             .map(|agent| agent.id.clone());
-        self.done_deferring_for_resolved_agent(entity_id, agent_id.as_deref(), report)
+        self.done_for_resolved_agent(entity_id, agent_id.as_deref(), report);
     }
 
-    fn done_deferring_for_resolved_agent(
+    fn done_for_resolved_agent(
         &mut self,
         entity_id: &str,
         agent_id: Option<&str>,
         report: DoneReport,
-    ) -> Option<DeferredJob> {
+    ) {
         if self.plans.contains_key(entity_id) {
             self.on_plan_agent_done(entity_id, agent_id, report);
         } else if self.runs.contains_key(entity_id) {
@@ -663,7 +660,6 @@ impl AppState {
         } else {
             eprintln!("on_agent_done: unknown entity {entity_id}");
         }
-        self.take_deferred()
     }
 
     /// Route a report while retaining the authenticated actor long enough to
@@ -672,12 +668,12 @@ impl AppState {
     /// The report is the user's to read, whoever started the turn. An agent
     /// that was asked for something by another agent answers it with
     /// `message_agent`; nothing here carries these words to anybody else.
-    pub(in crate::app) fn done_deferring_for_agent(
+    pub(in crate::app) fn done_for_agent(
         &mut self,
         entity_id: &str,
         agent_id: &str,
         report: DoneReport,
-    ) -> Option<DeferredJob> {
+    ) {
         self.record_agent_working_since(entity_id, agent_id, None);
         // A Complete hands the task the agent holds on to In review (spec:
         // Tasks → Automatic activity), and then says what it still holds
@@ -692,7 +688,7 @@ impl AppState {
             self.move_held_task_on_complete(entity_id, agent_id);
             self.remind_of_open_tasks(entity_id, agent_id);
         }
-        self.done_deferring_for_resolved_agent(entity_id, Some(agent_id), report)
+        self.done_for_resolved_agent(entity_id, Some(agent_id), report);
     }
 
     /// Execute an MCP thread request against the conversation owner resolved
@@ -749,12 +745,15 @@ impl AgentWrite<'_> {
         {
             // No registry reconciliation, deferred job or rollback checkpoint
             // may span a detached save. A send queues only an accepted receipt.
-            let answer = self.on_agent_mcp_action(
-                &generation.entity_id,
-                &generation.agent_id,
-                action,
-                &TaskAdmission::Unscoped,
-            );
+            let tool = action.tool_name();
+            let answer = self
+                .on_agent_mcp_action(
+                    &generation.entity_id,
+                    &generation.agent_id,
+                    action,
+                    &TaskAdmission::Unscoped,
+                )
+                .map(|reply| reply.expect_answered(tool));
             return Ok((answer, None));
         }
         Ok(self.agent_action_with_secret_deferring(
@@ -825,7 +824,14 @@ impl AppState {
         if answered.is_err() {
             self.drop_turns_queued_since(queued_before);
         }
-        let deferred = self.take_deferred();
+        let (answered, returned) = match answered.map(VerbReply::into_parts) {
+            Ok((answer, work)) => (Ok(answer), work),
+            Err(refusal) => (Err(refusal), None),
+        };
+        // Work the tool returned is the job.
+        let deferred = self
+            .returned_or_probe(returned)
+            .map(|work| self.claim_deferred(work, None).under_entered_grant());
         self.settle_device_lifecycle();
         (answered, deferred)
     }
@@ -889,12 +895,6 @@ impl AppState {
             BridgeAction::ListProjectSources => self.project_agent_sources(entity_id),
             BridgeAction::ListWorkspaceAgents { workspace_id } => {
                 self.project_agent_workspace_agents(entity_id, workspace_id)
-            }
-            BridgeAction::CreateWorkspace { name, isolation } => {
-                self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
-            }
-            BridgeAction::DeleteWorkspace { workspace_id } => {
-                self.project_agent_delete_workspace(entity_id, workspace_id)
             }
             BridgeAction::AddWorkspaceAgent {
                 workspace_id,
@@ -962,6 +962,18 @@ impl AppState {
                 },
                 body,
             ),
+            _ => return None,
+        })
+    }
+
+    /// The source tools, whose verbs hand back the git or configuration probe
+    /// they defer; `None` for any other tool.
+    fn source_tool_action(
+        &mut self,
+        entity_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<VerbReply, String>> {
+        Some(match action {
             BridgeAction::AddProjectSource {
                 path,
                 remote,
@@ -995,6 +1007,25 @@ impl AppState {
             ),
             BridgeAction::RemoveEnvironmentSource { source_id } => {
                 self.project_agent_remove_environment_source(entity_id, source_id)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The workspace tools, whose verbs hand back the filesystem work they
+    /// defer; `None` for any other tool.
+    fn workspace_tool_action(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<VerbReply, String>> {
+        Some(match action {
+            BridgeAction::CreateWorkspace { name, isolation } => {
+                self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
+            }
+            BridgeAction::DeleteWorkspace { workspace_id } => {
+                self.project_agent_delete_workspace(entity_id, workspace_id)
             }
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)
@@ -1032,12 +1063,20 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> Result<Value, String> {
-        AgentWrite::inline(self).on_agent_mcp_action(
+        let reply = AgentWrite::inline(self).on_agent_mcp_action(
             entity_id,
             agent_id,
             action,
             &TaskAdmission::Unscoped,
-        )
+        )?;
+        // Run what the tool returned the way the socket would, so the answer
+        // is the tool's final one.
+        let (answer, work) = reply.into_parts();
+        let Some(work) = work else {
+            return Ok(answer);
+        };
+        let job = self.claim_deferred(work, None);
+        self.apply_deferred(MCP_CONTROL_METHOD, &Value::Null, job.run())
     }
 }
 
@@ -1048,9 +1087,9 @@ impl AgentWrite<'_> {
         &mut self,
         entity_id: &str,
         agent_id: &str,
-        mut action: BridgeAction,
+        action: BridgeAction,
         task_admission: &TaskAdmission,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         // The surface a session is on is a property of the SESSION — its
         // agent's persisted purpose says which one, never its id's prefix or
         // anything its launch declared — and the gate is here as well as in
@@ -1076,7 +1115,9 @@ impl AgentWrite<'_> {
                 entity_id,
                 agent_id,
             };
-            return self.agent_message_agent(sender, target, body, attachments);
+            return self
+                .agent_message_agent(sender, target, body, attachments)
+                .map(VerbReply::from);
         }
         // The task tracker, before the per-surface tables: it is the one
         // family both working surfaces carry, so it is answered in one place
@@ -1089,10 +1130,31 @@ impl AgentWrite<'_> {
         {
             return answered;
         }
-        if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
+        // A hook's work comes back with its reply. No table before it names
+        // a hook tool, so answering it here keeps the order.
+        if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
-        if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
+        // A workspace tool's work comes back with its reply too. It was the
+        // first table `on_agent_tool_action` read, so the order holds.
+        if let Some(answered) = self.workspace_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
+        if let Some(answered) = self.source_tool_action(entity_id, &action) {
+            return answered;
+        }
+        self.on_agent_tool_action(entity_id, agent_id, action)
+            .map(VerbReply::from)
+    }
+
+    /// The tools past the tracker, each answered before it returns.
+    fn on_agent_tool_action(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        mut action: BridgeAction,
+    ) -> Result<Value, String> {
+        if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
             return answered;
         }
         let sender = crate::app::AgentSender {
@@ -1167,29 +1229,19 @@ impl AppState {
         })
     }
 
-    /// One agent's `done`, drained — the synchronous twin of
-    /// [`AppState::done_deferring`], for the tests that own the state directly
-    /// and have no guard to release. Running it is what the MCP control socket
-    /// does with the guard released.
+    /// One agent's `done`, for the tests that own the state directly: the
+    /// synchronous twin of what the MCP control socket does with a report.
     #[cfg(test)]
     pub(in crate::app) fn on_agent_done(&mut self, entity_id: &str, report: DoneReport) {
-        self.with_inline_deferred(|app| {
-            let agent_id = app
-                .entity_agents(entity_id)
-                .ok()
-                .and_then(|agents| agents.primary())
-                .map(|agent| agent.id.clone());
-            let deferred = match agent_id {
-                Some(agent_id) => app.done_deferring_for_agent(entity_id, &agent_id, report),
-                None => app.done_deferring(entity_id, report),
-            };
-            if let Some(deferred) = deferred {
-                let done = deferred.run();
-                if let Err(error) = app.apply_deferred(MCP_CONTROL_METHOD, &Value::Null, done) {
-                    eprintln!("on_agent_done {entity_id}: {error}");
-                }
-            }
-        })
+        let agent_id = self
+            .entity_agents(entity_id)
+            .ok()
+            .and_then(|agents| agents.primary())
+            .map(|agent| agent.id.clone());
+        match agent_id {
+            Some(agent_id) => self.done_for_agent(entity_id, &agent_id, report),
+            None => self.done_for_entity(entity_id, report),
+        }
     }
 }
 

@@ -40,7 +40,7 @@ async fn deferred_request_keeps_admission(fail: bool, cancel: bool) {
     let (entered, arrived) = mpsc::channel();
     let (release, released) = mpsc::channel();
     let weak = Arc::downgrade(&state);
-    state.lock().unwrap().deferred_work = Some(DeferredWork::External(Box::new(move || {
+    state.lock().unwrap().returned_work_probe = Some(DeferredWork::External(Box::new(move || {
         let unlocked = weak.upgrade().unwrap().try_lock().is_ok();
         let _ = entered.send(unlocked);
         released

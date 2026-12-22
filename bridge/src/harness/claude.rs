@@ -77,6 +77,15 @@ impl Harness for ClaudeHarness {
                 min_cli: Some("2.1.257"),
             },
             ModelOption {
+                id: "claude-opus-5-6",
+                label: "Claude Opus 5.6",
+                supports_effort: true,
+                efforts: &EFFORT_LEVELS,
+                context_window: Some(1_000_000),
+                // Claude Code CHANGELOG 2.1.354: "Added Claude Opus 5.6 (`claude-opus-5-6`) … 1M context"; 2.1.353's binary has no claude-opus-5-6 (observed 2026-12-21)
+                min_cli: Some("2.1.354"),
+            },
+            ModelOption {
                 id: "claude-opus-5-5",
                 label: "Claude Opus 5.5",
                 supports_effort: true,
@@ -102,6 +111,15 @@ impl Harness for ClaudeHarness {
                 context_window: Some(1_000_000),
                 // Claude Code CHANGELOG 2.1.154: "Opus 4.8 is here!" / "Added Claude Opus 4.8 support"
                 min_cli: Some("2.1.154"),
+            },
+            ModelOption {
+                id: "claude-sonnet-5-6",
+                label: "Claude Sonnet 5.6",
+                supports_effort: true,
+                efforts: &EFFORT_LEVELS,
+                context_window: Some(1_000_000),
+                // Claude Code CHANGELOG 2.1.354: "Added Claude Sonnet 5.6 (`claude-sonnet-5-6`) … 1M context"; 2.1.353's binary has no claude-sonnet-5-6 (observed 2026-12-21)
+                min_cli: Some("2.1.354"),
             },
             ModelOption {
                 id: "claude-sonnet-5-5",
@@ -324,6 +342,10 @@ impl Harness for ClaudeHarness {
         Ok(super::ConversationArtifact::file(home, &relative)?
             .into_iter()
             .collect())
+    }
+
+    fn conversation_artifact_roots(&self, home: &Path, _: &Path) -> Vec<PathBuf> {
+        vec![home.join(".claude/projects")]
     }
 
     fn native_history_cwd(&self, cwd: &Path) -> PathBuf {
@@ -556,6 +578,49 @@ mod tests {
                 .unavailable
                 .iter()
                 .any(|model| model.id == "claude-fable-5-2"));
+        }
+    }
+
+    #[test]
+    fn opus_and_sonnet_5_6_sit_above_their_5_5_siblings_from_claude_code_2_1_354() {
+        let rows = [
+            ("claude-opus-5-6", "Claude Opus 5.6", "claude-opus-5-5"),
+            (
+                "claude-sonnet-5-6",
+                "Claude Sonnet 5.6",
+                "claude-sonnet-5-5",
+            ),
+        ];
+        for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
+            let harness = crate::harness::harness_for(provider);
+            let catalog = harness.models();
+            let ids: Vec<_> = catalog.iter().map(|model| model.id).collect();
+            for (id, label, sibling) in rows {
+                let at = ids.iter().position(|row| *row == id).expect(id);
+                assert_eq!(ids[at + 1], sibling, "{provider:?}");
+                let model = &catalog[at];
+                assert_eq!(model.label, label);
+                assert!(model.supports_effort);
+                assert_eq!(model.efforts, &EFFORT_LEVELS);
+                assert_eq!(model.context_window, Some(1_000_000));
+                assert_eq!(model.min_cli, Some("2.1.354"));
+            }
+
+            let reading = |version: &str| installed::CliReading {
+                version: Some(version.parse().unwrap()),
+                ..Default::default()
+            };
+            let older = harness.offer(Some(&reading("2.1.353")));
+            let supported = harness.offer(Some(&reading("2.1.354")));
+            for (id, _, _) in rows {
+                assert!(!older.models.iter().any(|model| model.id == id));
+                assert!(older
+                    .unavailable
+                    .iter()
+                    .any(|model| model.id == id && model.requires_cli == "2.1.354"));
+                assert!(supported.models.iter().any(|model| model.id == id));
+                assert!(!supported.unavailable.iter().any(|model| model.id == id));
+            }
         }
     }
 

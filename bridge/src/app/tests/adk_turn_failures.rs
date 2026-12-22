@@ -386,9 +386,10 @@ impl ManagedBlockFixture {
         );
         let root = app.runs[&owner].worktree.path.clone();
         let key = insert_agent_tab(&mut app, &root, &owner, &agent, session);
-        let tab = app.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
         tab.session = PolicySession::attach(Arc::clone(&tab.session), policy);
         let worker = Arc::clone(&tab.session);
+        drop(tab);
         assert_managed_opening_state(worker.as_ref(), cold);
         let coordinator_root = app.runs[&coordinator_owner].worktree.path.clone();
         let coordinator_log = SessionLog::default();

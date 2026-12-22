@@ -7,8 +7,8 @@ use crate::reclaim::ReclaimSettings;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// Prospective canonical config only. Swapping these values while the caller
-/// owns AppState lets it prepare immutable responses without cloning sessions.
+/// Prospective canonical config only: what a `settings.set` writes, then
+/// installs once the file holds it.
 pub(super) struct SettingsValues {
     projects_dir: PathBuf,
     default_harness: AgentProvider,
@@ -87,23 +87,20 @@ impl SettingsValues {
         config
     }
 
-    pub(super) fn swap(&mut self, app: &mut AppState) {
-        std::mem::swap(&mut self.projects_dir, &mut app.projects_dir);
-        std::mem::swap(&mut self.default_harness, &mut app.default_harness);
-        std::mem::swap(&mut self.agent_modes, &mut app.agent_modes);
-        std::mem::swap(&mut self.isolation, &mut app.isolation);
-        std::mem::swap(&mut self.project_agent, &mut app.project_agent);
-        std::mem::swap(&mut self.role_models, &mut app.role_models);
-        std::mem::swap(
-            &mut self.watch_agent_filed_tasks,
-            &mut app.watch_agent_filed_tasks,
-        );
-        std::mem::swap(
-            &mut self.compact_above_tokens,
-            &mut app.compact_above_tokens,
-        );
-        std::mem::swap(&mut self.compaction_policies, &mut app.compaction_policies);
-        std::mem::swap(&mut self.reclaim_settings, &mut app.reclaim_settings);
+    /// Install committed settings. Only the device compaction policy is
+    /// settings' own: project and workspace policies keep whatever another
+    /// writer installed meanwhile.
+    pub(super) fn install(self, app: &mut AppState) {
+        app.projects_dir = self.projects_dir;
+        app.default_harness = self.default_harness;
+        app.agent_modes = self.agent_modes;
+        app.isolation = self.isolation;
+        app.project_agent = self.project_agent;
+        app.role_models = self.role_models;
+        app.watch_agent_filed_tasks = self.watch_agent_filed_tasks;
+        app.compact_above_tokens = self.compact_above_tokens;
+        app.compaction_policies.device = self.compaction_policies.device;
+        app.reclaim_settings = self.reclaim_settings;
     }
 }
 

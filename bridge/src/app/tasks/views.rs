@@ -1,5 +1,5 @@
 use crate::app::{
-    comment_json, require_str, run_state_str, view_thread_detail, AppState, DigestScope,
+    comment_json, require_str, run_state_str, view_thread_detail, AppState, DigestScope, VerbReply,
 };
 use crate::orchestrator::{ActivePlan, ActiveRun};
 use crate::plan::{PlanState, StageDoc, StageDocState};
@@ -136,7 +136,7 @@ impl AppState {
         Ok(view)
     }
 
-    pub(crate) fn task_stage_diff(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn task_stage_diff(&mut self, params: &Value) -> Result<VerbReply, String> {
         let task_id = require_str(params, "task_id")?;
         let stage_id = require_str(params, "stage_id")?;
         // Resolve the lineage that actually owns this immutable boundary, not

@@ -344,7 +344,8 @@ fn task_secret_body_same_timestamp_and_text_force_revision() {
             request,
             task["updated_at"].as_str().unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.update");
     assert_eq!(accepted["task"]["updated_at"], task["updated_at"]);
     assert_eq!(accepted["task"]["body"], task["body"]);
     assert!(revision(&f, &task) > initial);

@@ -206,6 +206,41 @@ async function openWhileReadingInventory(page, fail = false) {
   await page.evaluate(() => window.inventoryReadReached);
 }
 
+it.each([true, false])("paints the resolved recipient result first on a Secrets link (eligible: %s)", async eligible => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { hash: "#/inbox", snapshots: [[scope(pin), [pinGrant]]] });
+    if (!eligible) {
+      await page.evaluate(({ deviceId, agentId }) => window.writeProjectRoster(
+        window.__flowDevices[deviceId].roster.agents.map(agent =>
+          agent.id === agentId ? { ...agent, state: "ended" } : agent),
+      ), { deviceId, agentId: pin.agent_id });
+    }
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    await holdInventorySupportRead(page, false, "project-agents");
+    await page.evaluate(hash => {
+      window.firstLinkedSecrets = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          const root = document.querySelector(".chat-secret-grants");
+          if (!root) return;
+          observer.disconnect();
+          resolve(root.querySelector("[data-chat-secret-grants-list]").textContent);
+        });
+        observer.observe(document.querySelector("#agent-rail"), { childList: true, subtree: true });
+      });
+      location.hash = hash;
+    }, `${projectRoute}&agentView=secrets`);
+    await page.evaluate(() => window.inventoryReadReached);
+    await page.locator("#rail-panel").waitFor({ state: "attached" });
+    expect(await page.locator(".chat-secret-grants").count()).toBe(0);
+
+    await page.evaluate(() => window.releaseInventoryReads());
+    const first = await page.evaluate(() => window.firstLinkedSecrets);
+    expect(first).toContain(eligible ? pinGrant.name : "Secrets are unavailable for this chat.");
+    await page.clock.resume();
+  });
+}, 30_000);
+
 it.each(["slow", "failed", "never-finishing"])("opens usable Secrets controls with a %s cache read", async outcome => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
@@ -304,11 +339,25 @@ it("keeps the Secrets panel visible when a phone opens another agent's grants", 
     await page.clock.install();
     await page.clock.pauseAt(Date.now() + 2000);
     await holdInventorySupportRead(page);
-    await page.evaluate(agent => window.__layoutModules.app.setChatAgentView(agent, "secrets"), worker.agent_id);
+    await page.evaluate(({ agent, oldGrant }) => {
+      const host = document.querySelector("#agent-rail");
+      const oldPanel = host.querySelector(".chat-secret-grants");
+      const seen = { oldRow: false, unavailable: false };
+      const observer = new MutationObserver(() => {
+        const next = host.querySelector(".chat-secret-grants");
+        if (!next || next === oldPanel) return;
+        seen.oldRow ||= Boolean(next.querySelector(`[data-patch-key="${oldGrant}"]`));
+        seen.unavailable ||= next.textContent.includes("Secrets are unavailable for this chat.");
+      });
+      observer.observe(host, { childList: true, subtree: true });
+      window.finishSecretsHandoff = () => { observer.disconnect(); return seen; };
+      window.__layoutModules.app.setChatAgentView(agent, "secrets");
+    }, { agent: worker.agent_id, oldGrant: pinGrant.secret_id });
     await page.evaluate(() => window.inventoryReadReached);
 
     expect(await panel(page).isVisible()).toBe(true);
     expect(await panel(page).locator("[data-secret-row]").count()).toBe(0);
+    expect(await panel(page).getByText("Secrets are unavailable for this chat.").count()).toBe(0);
     const composer = page.locator("#rail-footer textarea");
     expect(await composer.count()).toBe(1);
     expect(await composer.isVisible()).toBe(false);
@@ -316,6 +365,31 @@ it("keeps the Secrets panel visible when a phone opens another agent's grants", 
     await page.clock.resume();
     await byId(page, workerGrant.secret_id).waitFor();
     expect(await byId(page, pinGrant.secret_id).count()).toBe(0);
+    expect(await page.evaluate(() => window.finishSecretsHandoff())).toEqual({ oldRow: false, unavailable: false });
+  }, { width: 390, height: 844 });
+}, 30_000);
+
+it("waits for the next inventory when the previous Secrets panel is hidden", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]], [scope(worker), [workerGrant]]] });
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    const attachedWhileHidden = await page.evaluate(() => {
+      const { shell } = window.__layoutModules;
+      shell.collapseChatOverPage();
+      return !shell.chatIsShown() && Boolean(document.querySelector(".chat-secret-grants"));
+    });
+    expect(attachedWhileHidden).toBe(true);
+    await holdInventorySupportRead(page);
+    await page.evaluate(agent => window.__layoutModules.app.setChatAgentView(agent, "secrets"), worker.agent_id);
+    await page.evaluate(() => window.inventoryReadReached);
+    expect(await page.locator(".chat-secret-grants").count()).toBe(0);
+
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.locator(`.chat-secret-grants [data-patch-key="${workerGrant.secret_id}"]`).waitFor({ state: "attached" });
+    await page.clock.resume();
   }, { width: 390, height: 844 });
 }, 30_000);
 

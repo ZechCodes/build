@@ -384,7 +384,7 @@ const sourceFingerprintParts = {
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
   // #1793: Repaint chat headers from the cached project list without changing RPC dispatch.
-  "core/agentRail.js": ["093b66f7", "f77d5543", "8d115fc0", "e93ad1e5", "0501d900", "11102a5c", "a6ed39c0", "d3af147c"],
+  "core/agentRail.js": ["bb2e7432", "965c2287", "52d10289", "75d1a977", "f5c1868b", "b10351f5", "7afbe5ad", "821ff4e2"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],

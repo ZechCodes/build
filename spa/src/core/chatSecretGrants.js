@@ -56,7 +56,7 @@ function inventoryScope(recipient, [projects, thread, workspaces]) {
 
 function watchRecipient(deviceId, recipient, current, publish) {
   if (!recipient) {
-    publish(null);
+    if (recipient === null) publish(null);
     return () => {};
   }
   const addresses = membershipAddresses(deviceId, recipient);
@@ -114,7 +114,6 @@ function createPanel(panel, onClose) {
     standsIn: host => host === panel && (!shown || root.parentElement === panel),
     waitForPaint(current) {
       if (shown) return;
-      clearTimeout(fallback);
       // Keep the way back available even when IndexedDB never answers.
       fallback = setTimeout(() => { if (current()) show(); }, FIRST_PAINT_WAIT_MS);
     },
@@ -181,24 +180,26 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     });
   }
 
-  function standView(panel) {
+  function standView(panel, current) {
     if (view?.standsIn(panel)) return;
     const keepShown = showImmediately || view?.shown;
     close();
     view = createPanel(panel, onClose);
     showImmediately = false;
     if (keepShown) view.show();
+    view.waitForPaint(() => active() && panel.isConnected && current());
   }
 
   function sync(panel, { recipient, open, current }) {
     if (!open) {
       const restoreFocus = panel && view?.root.contains(panel.ownerDocument.activeElement);
+      showImmediately = false;
       close();
       if (restoreFocus) restoreHeaderFocus(panel);
       return;
     }
-    standView(panel);
-    const key = JSON.stringify(recipient);
+    standView(panel, current);
+    const key = JSON.stringify(recipient) ?? null;
     if (key === recipientKey) return;
     recipientKey = key;
     stopWatching?.();
@@ -207,7 +208,6 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     const opening = view;
     const stands = () => active() && view === opening && opening.standsIn(panel)
       && panel.isConnected && current() && recipientKey === key;
-    opening.waitForPaint(stands);
     stopWatching = watchRecipient(context.deviceId, recipient, stands,
       (scope, storageFailed) => showScope(scope, stands, storageFailed));
   }

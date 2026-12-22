@@ -6,7 +6,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub(crate) type RequestObserver = dyn Fn(&Frame, &'static str, Instant) + Send + Sync;
 
 /// Join dispatcher marks and reservations by the opaque transport identity.
-/// No payload fields, including the application request ID, reach the trace.
+/// This ID uses only transport fields. The timing fixture separately records
+/// its synthetic numeric application request ID to match replies to samples.
 pub(crate) fn reservation_request_id(frame: &Frame) -> u64 {
     let mut id = DefaultHasher::new();
     (&frame.session_id, &frame.message_id).hash(&mut id);

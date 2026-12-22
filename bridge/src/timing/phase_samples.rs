@@ -6,6 +6,9 @@
 //! `frame.pool_wait` measures blocking-worker scheduling only. Sums across
 //! exclusive spans plus these waits explain the frame, apart from unscoped
 //! async dispatch overhead. `reply.serialization` starts after the frame ends.
+//! `frame.unattributed` is the part of each frame outside the top-level frame
+//! waits and mutex hold. The detailed stage samples and combined wait rows
+//! are reported separately.
 use super::*;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -179,27 +182,35 @@ pub(super) fn start_frame(clock: &FrameClock) -> Option<PhaseSamples> {
 
 pub(super) fn record_frame(timer: &FrameTimer) {
     if let Some(samples) = timer.phase_capture.as_ref() {
-        let spent = timer.spent();
-        let method = timer.sample_label();
-        let permit = spent.permit_wait.unwrap_or_default();
-        let pool = spent.pool_wait.unwrap_or_default();
-        for (name, elapsed) in [
-            ("frame.held", spent.held),
-            ("frame.lock_wait", spent.lock_wait),
-            ("frame.scope_wait", spent.scope_wait.unwrap_or_default()),
-            ("frame.queued", spent.queued),
-            ("frame.permit_wait", permit),
-            ("frame.pool_wait", pool),
-            (
-                "frame.queue_permit_and_lock_wait",
-                spent.queued + permit + spent.lock_wait,
-            ),
-            ("frame.queue_and_lock_wait", spent.queued + spent.lock_wait),
-            ("frame.total", spent.total),
-        ] {
-            samples.record(&method, name, elapsed);
-        }
+        record_spent(samples, &timer.sample_label(), &timer.spent());
         samples.active_frames.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn record_spent(samples: &PhaseSamples, method: &str, spent: &Spent) {
+    let permit = spent.permit_wait.unwrap_or_default();
+    let phases = [
+        ("frame.held", spent.held),
+        ("frame.lock_wait", spent.lock_wait),
+        ("frame.scope_wait", spent.scope_wait.unwrap_or_default()),
+        ("frame.queued", spent.queued),
+        ("frame.permit_wait", permit),
+        ("frame.pool_wait", spent.pool_wait.unwrap_or_default()),
+        ("frame.spawn_wait", spent.spawn_wait.unwrap_or_default()),
+    ];
+    let accounted = phases.iter().map(|(_, elapsed)| *elapsed).sum();
+    // A frame with overlapping samples contributes zero leftover time.
+    let unattributed = spent.total.saturating_sub(accounted);
+    for (name, elapsed) in phases.into_iter().chain([
+        (
+            "frame.queue_permit_and_lock_wait",
+            spent.queued + permit + spent.lock_wait,
+        ),
+        ("frame.queue_and_lock_wait", spent.queued + spent.lock_wait),
+        ("frame.total", spent.total),
+        ("frame.unattributed", unattributed),
+    ]) {
+        samples.record(method, name, elapsed);
     }
 }
 
@@ -498,8 +509,10 @@ fn phase_capture_records_permit_wait_and_combines_the_same_frame_only() {
         "frame.lock_wait",
         "frame.permit_wait",
         "frame.pool_wait",
+        "frame.spawn_wait",
         "frame.queue_permit_and_lock_wait",
         "frame.total",
+        "frame.unattributed",
     ] {
         assert_eq!(row[name]["count"], 2);
     }
@@ -513,5 +526,47 @@ fn phase_capture_records_permit_wait_and_combines_the_same_frame_only() {
             .as_f64()
             .unwrap()
             < independent_maxima
+    );
+}
+
+#[test]
+fn phase_capture_reports_unattributed_time_per_frame_and_method() {
+    let samples = PhaseSamples::default();
+    let ms = Duration::from_millis;
+    for (method, total, queued, permit) in [
+        ("agent.poll_status", 60, 20, 1),
+        ("agent.poll_status", 70, 1, 35),
+        ("agent.poll_status", 10, 9, 9),
+        ("agent.deliver", 100, 1, 1),
+    ] {
+        record_spent(
+            &samples,
+            method,
+            &Spent {
+                total: ms(total),
+                handler: ms(total - queued),
+                handler_cpu: None,
+                queued: ms(queued),
+                permit_wait: Some(ms(permit)),
+                pool_wait: Some(ms(5)),
+                spawn_wait: Some(ms(7)),
+                scope_wait: Some(ms(2)),
+                lock_wait: ms(3),
+                held: ms(4),
+            },
+        );
+    }
+
+    let captured = samples.snapshot();
+    let status = &captured["agent.poll_status"];
+    let leftover = &status["frame.unattributed"];
+    assert_eq!(leftover["count"], 3);
+    assert_eq!(leftover["sum_ms"], 31.0);
+    assert_eq!(leftover["max_ms"], 18.0);
+    assert_eq!(status["frame.queued"]["sum_ms"], 30.0);
+    assert_eq!(status["frame.spawn_wait"]["sum_ms"], 21.0);
+    assert_eq!(
+        captured["agent.deliver"]["frame.unattributed"]["max_ms"],
+        77.0
     );
 }

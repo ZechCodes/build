@@ -6865,10 +6865,12 @@ delivery latency.
 
 The nightly timing workflow also runs 40 writers with status observations,
 encrypted client requests, and a reconnect on the same execution service.
-It compares one `entity.seen` with eight concurrent calls and reports writer
-permit, foreground queue, reservation, AppState mutex, and client reply waits
-separately. It sums all AppState mutex holds, including internal service
-guards, and reports the longest individual acquisition per frame method.
+It compares one `entity.seen` with eight of those calls in a 40-request burst
+across five methods. It reports writer permit, foreground queue, reservation,
+AppState mutex, and client reply waits separately. Each method reports phase
+totals and the largest part of a frame outside the measured top-level phases.
+The test sums all AppState mutex holds, including internal service guards,
+and reports the longest individual acquisition per frame method.
 Diff-refresh settlement has a separate count, total and longest hold.
 The trial limits live with the workload so the report and checks use the
 same values.

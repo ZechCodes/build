@@ -6869,6 +6869,25 @@ describe("sending to an agent that is already there", () => {
     expect(callsTo("thread.post")).toHaveLength(0);
   });
 
+  it("sends two new messages once each and in order when the second follows before the first completes", async () => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    // Nothing is awaited between the two: the box must take the second at once.
+    pressSend("first new message");
+    pressSend("second new message");
+    expect(composer().value).toBe("");
+    await waitForCall("thread.post");
+    const bodies = () => callsTo("thread.post").map(({ params }) => params.body);
+    expect(bodies()).toEqual(["first new message"]);
+
+    release();
+    await vi.waitFor(() => expect(bodies()).toEqual(["first new message", "second new message"]));
+    await flush();
+    expect(bodies()).toEqual(["first new message", "second new message"]);
+    expect(new Set(callsTo("thread.post").map(({ params }) => params.operation_id)).size).toBe(2);
+  });
+
   it("sends the edited text once and leaves a deleted waiting message off the wire", async () => {
     payload = branchRow({ agents: [agent({ state: "live" })] });
     await mount();

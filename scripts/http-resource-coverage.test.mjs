@@ -366,6 +366,7 @@ const sourceFingerprintParts = {
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
+  // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
   "app.js": ["a8e48f57", "380c3e5d", "db85d32f", "61dcc2b5", "87b6750f", "9084a6e2", "b0c625b4", "302e6894"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.

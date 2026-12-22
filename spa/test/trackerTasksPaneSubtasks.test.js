@@ -40,7 +40,7 @@ const childDone = task({ id: "c-2", number: 2, title: "First piece", status: "do
 const childLater = task({ id: "c-3", number: 3, title: "Someday", later: true, links: { parent_task_id: "p-1" } });
 const childParams = { project_id: "proj-1", parent_task_id: "p-1" };
 
-let host, pane, cache, trackerCache, ui, uiStore, mountTasksPane;
+let host, pane, cache, trackerCache, ui, uiStore, readCache, mountTasksPane;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
@@ -103,7 +103,21 @@ const mountBoard = async () => {
   mount();
   await waitForCards();
 };
-const waitForChildren = (...titles) => painted(holds(() => expect(childTitles("p-1")).toEqual(titles)), host);
+async function waitForParentRead() {
+  const address = trackerCache.tasksQueryAddress("dev-1", "proj-1", childParams);
+  const indexOfRead = () => readCache.mock.calls.findLastIndex(([asked]) =>
+    Object.entries(address).every(([key, value]) => asked[key] === value));
+  await called(readCache, () => indexOfRead() !== -1);
+  // Join the read the pane already awaits. It applies the result before
+  // this test continues, including when the scoped record is absent.
+  await readCache.mock.results[indexOfRead()].value;
+}
+
+const waitForChildren = async (...titles) => {
+  await painted(holds(() => expect(childTitles("p-1")).toEqual(titles)), host);
+  await waitForParentRead();
+  expect(childTitles("p-1")).toEqual(titles);
+};
 const showPress = () => host.querySelector("[data-task-show-subtasks]");
 const savedUi = async () => (await uiStore.readUiRecord(filtersAddress()))?.value;
 const waitForSavedUi = (assertion) => announced(
@@ -118,12 +132,17 @@ beforeEach(async () => {
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
   cache = await import("../src/core/localCache.js");
+  const readCached = cache.readCached;
+  readCache = vi.spyOn(cache, "readCached").mockImplementation(readCached);
   trackerCache = await import("../src/core/trackerCache.js");
   ui = await import("../src/core/localUiState.js");
   uiStore = await import("../src/core/localUiStore.js");
   ({ mountTasksPane } = await import("../src/core/trackerTasksPane.js"));
 });
-afterEach(() => pane?.dispose());
+afterEach(() => {
+  pane?.dispose();
+  readCache?.mockRestore();
+});
 
 describe("a bridge that lists sub-tasks", () => {
   it("paints an opened parent cold from the cache: top-level cards, progress, and its scoped children", async () => {
@@ -164,6 +183,7 @@ describe("a bridge that lists sub-tasks", () => {
     });
     const frames = watchFrames();
     await mountBoard();
+    await waitForParentRead();
     expect(frames.length).toBeGreaterThan(0);
     for (const frame of frames) {
       expect(frame.children).toEqual(["First piece", "Someday"]);
@@ -178,6 +198,7 @@ describe("a bridge that lists sub-tasks", () => {
       query: { params: await labelQuery(), tasks: [labelled(parent), labelled(childDone)] },
     });
     await mountBoard();
+    await waitForParentRead();
     expect(card("p-1").querySelector(".task-card-children")).not.toBeNull();
     expect(childTitles("p-1")).toEqual([]);
     expect(host.querySelector(".task-subtask-empty")).toBeNull();

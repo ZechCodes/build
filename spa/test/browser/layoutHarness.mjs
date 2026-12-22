@@ -149,7 +149,8 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
     let closingContext;
     const dispose = () => closingContext ??= creatingContext.then(async (context) => {
       try {
-        await context.unrouteAll({ behavior: "wait" });
+        // A timed-out test may have left a route waiting for its next step.
+        await context.unrouteAll({ behavior: "ignoreErrors" });
       } finally {
         await context.close();
       }

@@ -138,9 +138,9 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   const basePath = server.config.base;
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
-    const page = await context.newPage();
-    if (bundle) bundleEntries.set(context, bundle.entries);
     try {
+      const page = await context.newPage();
+      if (bundle) bundleEntries.set(context, bundle.entries);
       // Serve real Vite-transformed modules through the driver, without an HTTP
       // proxy or retained APIResponse bodies. Host network notifications can
       // cancel Chromium's loopback module graph even when the server is healthy.
@@ -166,7 +166,11 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
       await page.goto(`http://127.0.0.1:${port}${basePath}src/styles.css`);
       return await check({ page, basePath, cacheDir: server.config.cacheDir });
     } finally {
-      await page.context().close();
+      try {
+        await context.unrouteAll({ behavior: "wait" });
+      } finally {
+        await context.close();
+      }
     }
   }
   return { withPage, close };

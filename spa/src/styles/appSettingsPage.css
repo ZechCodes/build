@@ -119,6 +119,26 @@
   max-width: 22rem;
 }
 
+.app-settings-frame [hidden] {
+  display: none;
+}
+
+.device-settings-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  align-items: center;
+}
+
+.device-settings-notice p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.device-settings-notice:has(p:not(:empty)) {
+  margin-bottom: 1.25rem;
+}
+
 .app-settings-index h1,
 .app-settings-index-link {
   display: none;

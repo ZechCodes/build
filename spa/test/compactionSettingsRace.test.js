@@ -20,7 +20,7 @@ it("a device project list read and its detail copies cannot overtake an authorit
   document.body.innerHTML = deviceProjectsPanelHtml();
   let finishOld;
   let finishFresh;
-  const old = mountDeviceProjects(document.body, { deviceId: "device", deviceName: "Device",
+  const old = mountDeviceProjects(document.body, { deviceId: "device",
     callRpc: () => new Promise((resolve) => { finishOld = resolve; }) });
   await vi.waitFor(() => expect(finishOld).toBeTypeOf("function"));
   const fresh = refreshCompactionCaches({ deviceId: "device", active: () => true,

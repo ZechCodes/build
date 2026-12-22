@@ -89,7 +89,7 @@ try {
   await page.waitForFunction(() => window.__qualification.requests.some((request) => request.path === "/api/devices" && request.status === 200));
   // A second document renders the device list the real first boot cached,
   // allowing settings even though no WebRTC relay runs in this fixture.
-  await page.goto(`${hostedOrigin}/app/#/device/${deviceId}/settings`);
+  await page.goto(`${hostedOrigin}/app/#/device/${deviceId}/settings/connection`);
   await page.reload();
   await page.locator("[data-http-add]").waitFor();
   await page.evaluate(() => sessionStorage.setItem("qualification-bad-proof", "1"));
@@ -279,7 +279,7 @@ async function qualifyTerminalDocument(browser, name) {
     await page.click("button[type=submit]");
     await page.goto(hostedOrigin + "/app/");
     await page.waitForResponse((response) => safePath(response.url()) === "/api/devices" && response.ok());
-    await page.goto(`${hostedOrigin}/app/#/device/${deviceId}/settings`);
+    await page.goto(`${hostedOrigin}/app/#/device/${deviceId}/settings/connection`);
     await page.reload();
     await page.locator("[data-http-add]").waitFor({ timeout: 20000 });
     const [document] = await Promise.all([
@@ -299,7 +299,7 @@ async function qualifyTerminalDocument(browser, name) {
     ]);
     await page.waitForFunction(() => document.querySelector("#device-transport")?.value === "http", undefined, { timeout: 20000 });
     assert.ok(responses.some(({ path, status }) => path === "/v1/sessions" && status === 201));
-    await page.locator("[data-settings-close]").click();
+    await page.locator("[data-settings-return]").click();
     if (terminalGate === "on") await qualifyBrowserShell(page, name);
     const evidence = await page.evaluate(() => window.__terminalQualification);
     assert.equal(evidence.sockets, terminalGate === "on" ? 3 : 0);

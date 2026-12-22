@@ -19,7 +19,7 @@ const settingsSessionShim = {
   name: "folder-picker-settings-session",
   enforce: "pre",
   resolveId(source, importer) {
-    return source === "../connection.js" && importer?.endsWith("/views/deviceSettings.js")
+    return source === "../../connection.js" && importer?.includes("/views/deviceSettings/")
       ? "\0folder-picker-settings-session" : null;
   },
   load(id) {

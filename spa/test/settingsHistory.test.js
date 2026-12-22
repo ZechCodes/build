@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeSettingsHistory,
+  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeDashboardHistory, writeSettingsHistory,
 } from "../src/core/settingsHistory.js";
 import { hashFromRoute } from "../src/core/router.js";
 import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
+import { deviceSettingsRoute } from "../src/core/deviceSettingsRoute.js";
 
 const INBOX = { name: "inbox" };
 const DEVICE = { name: "device", id: "d1" };
@@ -17,6 +18,27 @@ beforeEach(() => {
   vi.restoreAllMocks();
   document.body.innerHTML = '<div id="root"><h1>Inbox</h1><button id="cog">Settings</button></div>';
   history.replaceState(null, "", "#/inbox");
+});
+
+describe("the history a device's dashboard writes", () => {
+  const overview = "#/device/d1/overview";
+
+  it("adds an entry, and Back finds the control that opened it", () => {
+    const entries = history.length;
+    const replaced = vi.spyOn(history, "replaceState");
+    writeDashboardHistory(overview, document.querySelector("#cog"));
+    expect(history.length).toBe(entries + 1);
+    expect(location.hash).toBe(overview);
+    expect(history.state).toBeNull();
+    expect(replaced.mock.calls.at(-1)[0]).toEqual({ settingsReturn: { id: "cog" } });
+  });
+
+  it("writes nothing for the page already standing", () => {
+    writeDashboardHistory(overview);
+    const entries = history.length;
+    writeDashboardHistory(overview);
+    expect(history.length).toBe(entries);
+  });
 });
 
 describe("the history a settings visit writes", () => {
@@ -48,10 +70,32 @@ describe("the history a settings visit writes", () => {
     move(INBOX, index);
     move(index, appSettingsRoute("devices"));
     move(appSettingsRoute("devices"), DEVICE);
-    expect(visitOpening()).toMatchObject({ steps: 3, over: true });
-    const back = vi.spyOn(history, "back").mockReturnValue();
+    expect(visitOpening()).toMatchObject({ steps: 3, over: 1 });
+    const go = vi.spyOn(history, "go").mockReturnValue();
     expect(leaveDeviceSettings()).toBe(true);
-    expect(back).toHaveBeenCalledOnce();
+    expect(go).toHaveBeenCalledWith(-1);
+  });
+
+  it("closes a device's category past its index, onto the page under both", () => {
+    move(INBOX, index);
+    move(index, appSettingsRoute("devices"));
+    move(appSettingsRoute("devices"), DEVICE);
+    const entries = history.length;
+    move(DEVICE, deviceSettingsRoute("d1", "agents"));
+    move(deviceSettingsRoute("d1", "agents"), deviceSettingsRoute("d1", "updates"));
+    expect(history.length).toBe(entries + 1);
+    expect(visitOpening()).toMatchObject({ steps: 4, over: 2, fromIndex: true });
+    const go = vi.spyOn(history, "go").mockReturnValue();
+    expect(leaveDeviceSettings()).toBe(true);
+    expect(go).toHaveBeenCalledWith(-2);
+  });
+
+  it("forgets the index before it when a category leads to another device", () => {
+    move(INBOX, DEVICE);
+    move(DEVICE, deviceSettingsRoute("d1", "agents"));
+    move(deviceSettingsRoute("d1", "agents"), deviceSettingsRoute("d2", "agents"));
+    expect(visitOpening()).toMatchObject({ steps: 2, over: 2 });
+    expect(returnToCategoryIndex()).toBe(false);
   });
 
   it("replaces the entry when one device's settings lead to another's", () => {
@@ -59,17 +103,17 @@ describe("the history a settings visit writes", () => {
     const entries = history.length;
     move(DEVICE, OTHER_DEVICE);
     expect(history.length).toBe(entries);
-    expect(visitOpening()).toMatchObject({ steps: 1, over: true });
+    expect(visitOpening()).toMatchObject({ steps: 1, over: 1 });
   });
 
   it("keeps a device's entry under the App settings opened from it", () => {
     move(INBOX, DEVICE);
     const entries = history.length;
     const replace = vi.spyOn(history, "replaceState");
-    move(DEVICE, index, { trigger: document.querySelector("#cog"), backgroundHash: "#/inbox" });
+    move(DEVICE, index, { trigger: document.querySelector("#cog") });
     const [device] = replace.mock.calls[0];
-    expect(device.settings).toMatchObject({ steps: 1, over: true });
-    expect(device.settingsReturn).toEqual({ id: "cog", backgroundHash: "#/inbox" });
+    expect(device.settings).toMatchObject({ steps: 1, over: 1 });
+    expect(device.settingsReturn).toEqual({ id: "cog" });
     expect(history.length).toBe(entries + 1);
     expect(visitOpening()).toMatchObject({ steps: 1, over: false });
     expect(leaveDeviceSettings()).toBe(false);

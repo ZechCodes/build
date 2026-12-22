@@ -182,9 +182,9 @@ Closing progress leaves the attempt running; reopening the wizard can recover
 its saved progress, including after a page reload. Done offers **Open workspace**.
 
 Devices without environments support use the legacy workspace form. Devices
-without new-environment creation use **Add project…** in device settings;
+without new-environment creation use **Add project…** on the device’s overview;
 the legacy sheet registers sources and an initial project. New environment…
-in device settings starts with that device selected; the workspace picker
+on a device’s overview starts with that device selected; the workspace picker
 uses the selected target's device. Items from the capture compose box use the
 **Creation device** default on Settings.
 

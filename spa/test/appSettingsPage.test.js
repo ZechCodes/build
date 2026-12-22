@@ -175,15 +175,13 @@ describe("leaving App settings", () => {
     await vi.waitFor(() => expect(document.activeElement.dataset.settingsSection).toBe("downloads"));
   });
 
-  it("opens a device's settings over the page and closes back to it with the search kept", async () => {
+  it("goes to a device's settings and back to the category it left", async () => {
     await visit(settings("devices"));
-    const field = await search("pair");
     await visit({ name: "device", id: "laptop" });
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    document.querySelector("[data-settings-close]").click();
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-    expect(find("#app-settings-search")).toBe(field);
-    expect(field.value).toBe("pair");
+    expect(find("#device-settings-title").textContent).toBe("Laptop settings");
+    find("[data-settings-return]").click();
+    await vi.waitFor(() => expect(heading()).toBe("Devices & keys"));
+    expect(location.hash).toBe("#/account/settings/devices");
   });
 });
 

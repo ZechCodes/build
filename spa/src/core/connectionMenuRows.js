@@ -1,6 +1,11 @@
 import { bridgeUpdateNotifies, bridgeUpdateStatus } from "./bridgeUpdates.js";
 import { openedContext } from "./deviceContexts.js";
+import { deviceOverviewRoute } from "./deviceDashboardRoute.js";
+import { deviceMethodSupport } from "./deviceMethodSupport.js";
+import { deviceMetricsOf } from "./deviceMetrics.js";
+import { deviceReadings } from "./deviceReadings.js";
 import { ICON_SETTINGS } from "./icons.js";
+import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { usageLimitText, usageLimitsOf } from "./usageLimits.js";
 
@@ -15,15 +20,44 @@ function settingsButton(row) {
     aria-label="${esc(label)}" title="${esc(label)}"><span aria-hidden="true">${ICON_SETTINGS}</span>${dot}</button>`;
 }
 
+const readingHtml = (name, { text, label, note }) =>
+  `<span>${esc([name, text ?? "—", label].filter(Boolean).join(" "))}${note ? ` <em>${esc(note)}</em>` : ""}</span>`;
+
+/** One sentence where every reading is missing for the same reason. */
+function sharedNote({ cpu, memory, drives, drivesNote }) {
+  const missing = !drives.length && [cpu, memory].every(({ text, note }) => text === null && note === drivesNote);
+  return missing ? drivesNote : null;
+}
+
+function readingsLineHtml(readings) {
+  const { cpu, memory, disk, updated, stale, outdated } = readings;
+  return `<span class="connection-reading-values">${readingHtml("CPU", cpu)}${readingHtml("Mem", memory)}${readingHtml("Disk", disk)}</span>
+    <span class="connection-reading-age" data-stale="${stale}">${esc([updated, outdated].filter(Boolean).join(" · "))}</span>`;
+}
+
+function readingsHtml(row) {
+  const readings = deviceReadings(deviceMetricsOf(row.id), deviceMethodSupport(row.id, "device.metrics"));
+  const message = readings.message ?? sharedNote(readings);
+  return `<div class="connection-device-readings" id="${esc(readingsId(row))}">${message ? esc(message) : readingsLineHtml(readings)}</div>`;
+}
+
+const readingsId = (row) => `connection-readings-${row.id}`;
+
+/** The link covers its whole row (styles.css), readings included. */
+const overviewLink = (row) =>
+  `<a class="mt" href="${esc(hashFromRoute(deviceOverviewRoute(row.id)))}" data-device-overview="${esc(row.id)}"
+    aria-describedby="${esc(readingsId(row))}" title="${esc(row.name)}">${esc(row.name)}</a>`;
+
 export function connectionRowHtml(row, terminalFallback) {
   const limits = usageLimitsOf(row.id).map((limit) =>
     `<div class="connection-device-limit">${esc(usageLimitText(limit))}</div>`).join("");
-  return `<div class="mi" data-device="${esc(row.id)}" data-status="${esc(row.status)}" tabindex="-1">
+  return `<div class="mi" data-patch-key="${esc(row.id)}" data-device="${esc(row.id)}" data-status="${esc(row.status)}" tabindex="-1">
     <div class="connection-device-summary">
-      <span class="mt" title="${esc(row.name)}">${esc(row.name)}</span>
+      ${overviewLink(row)}
       <span class="md" title="${esc(row.label)}">${esc(row.label)}</span>
       ${settingsButton(row)}
     </div>
+    ${readingsHtml(row)}
     ${terminalFallback ? '<div class="connection-device-detail">Terminal over WebRTC</div>' : ""}
     ${limits}
   </div>`;

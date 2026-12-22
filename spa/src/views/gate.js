@@ -40,7 +40,6 @@ import { startGithubRepos } from "../core/githubRepos.js";
 import { initInboxRail } from "../core/inboxShell.js";
 import { initToolbar } from "../core/toolbar.js";
 import { fieldTraits } from "../core/fieldTraits.js";
-import { isAppSettings } from "../core/appSettingsRoute.js";
 import { isSettingsEntry } from "../core/settingsHistory.js";
 import { signOutHtml } from "../core/signOut.js";
 import { pendingDeviceHtml } from "../core/deviceFingerprint.js";
@@ -79,17 +78,17 @@ function setGate(on) {
 }
 
 /**
- * A gate screen that waits for a device. App settings needs none, so it may
+ * A gate screen that waits for a device. Settings need none, so they may
  * stand in for the screen: `paint` draws the screen again when the reader
  * leaves it, and a hold renewed while they are there leaves their page alone.
  */
 function holdPage(paint) {
-  const settingsAreStanding = Boolean(App.gateScreen) && isAppSettings(App.route);
+  const settingsAreStanding = Boolean(App.gateScreen) && isSettingsEntry(App.route);
   if (!settingsAreStanding) setGate(true);
   App.gateScreen = paint;
   document.body.classList.add("gate-settings");
   if (settingsAreStanding) return undefined;
-  const painted = isAppSettings(App.route) ? undefined : paint();
+  const painted = isSettingsEntry(App.route) ? undefined : paint();
   if (isSettingsEntry(App.route)) render();
   return painted;
 }

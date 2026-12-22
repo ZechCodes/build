@@ -8,9 +8,9 @@ const connectionFixture = {
   name: "channel-connection-fixture", enforce: "pre",
   config: () => ({ define: { "import.meta.env.VITE_BUILD_CHANNEL": JSON.stringify("dev") } }),
   resolveId(source, importer) {
-    if (!importer?.endsWith("/src/connectionStatus.js")) return null;
-    if (source === "./connection.js") return "\0channel-recovery";
-    if (source === "./core/deviceContexts.js") return "\0channel-contexts";
+    if (!/\/src\/(?:connectionStatus|core\/(?:deviceConnections|connectionMenuRows))\.js$/.test(importer || "")) return null;
+    if (/\/connection\.js$/.test(source)) return "\0channel-recovery";
+    if (/\/deviceContexts\.js$/.test(source)) return "\0channel-contexts";
     return null;
   },
   load(id) {

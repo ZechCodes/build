@@ -109,3 +109,46 @@ fn one_answer_budget_is_spent_across_the_files_in_request_order() {
         .iter()
         .all(|file| file["truncated"] == false && !file["patch"].as_str().unwrap().is_empty()));
 }
+/// A reader asks for the readable path a status row showed. The answer is that
+/// row's file, under that row's key, or the body would never read as current.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_row_whose_name_is_not_utf8_reads_its_own_patch_and_key() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join(native_name(b"caf\xe9.txt")), "bonjour\n").unwrap();
+
+    let row = status_payload(&repo).unwrap()["files"][0].clone();
+    let asked = [row["path"].as_str().unwrap().to_string()];
+    let range = crate::body_page::BodyRange {
+        offset: 0,
+        bytes: 4096,
+    };
+    for answer in [
+        file_patches(&repo, &asked).unwrap(),
+        file_patch_page(&repo, &asked, range).unwrap(),
+    ] {
+        let file = &answer["files"][0];
+        assert_eq!(file["path"], row["path"]);
+        assert_eq!(file["content_key"], row["content_key"]);
+        assert!(file["patch"].as_str().unwrap().contains("+bonjour"));
+    }
+}
+/// A readable path cannot say which of two colliding files it means, so it
+/// always means the first row's, and the patch and the key are of one file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_readable_path_two_files_share_reads_the_first_rows_file() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join(native_name(b"caf\xe9.txt")), "second file\n").unwrap();
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "first\n").unwrap();
+
+    let row = status_payload(&repo).unwrap()["files"][0].clone();
+    let asked = [row["path"].as_str().unwrap().to_string()];
+    let answer = file_patches(&repo, &asked).unwrap();
+    let file = &answer["files"][0];
+
+    assert_eq!(file["content_key"], row["content_key"]);
+    let patch = file["patch"].as_str().unwrap();
+    assert!(patch.contains("+first"), "{patch}");
+    assert!(!patch.contains("+second file"), "{patch}");
+}

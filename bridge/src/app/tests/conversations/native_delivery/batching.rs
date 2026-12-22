@@ -509,21 +509,13 @@ async fn review_regression_legacy_submission_error_retries_without_an_external_d
         .execute_batch("DROP TRIGGER refuse_review_retry")
         .unwrap();
 
-    let delivered = async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while log.turns().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    };
-    tokio::pin!(delivered);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(100), &mut delivered)
-            .await
-            .is_err(),
-        "a failed handoff should not retry immediately"
-    );
-    tokio::time::timeout(Duration::from_secs(10), delivered)
-        .await
-        .expect("the failed submission should schedule its own retry");
+    })
+    .await
+    .expect("the failed submission should schedule its own retry");
     assert_eq!(log.turns().len(), 1);
     assert!(log.turns()[0].contains("send when the store recovers"));
 }

@@ -19,6 +19,7 @@ import { contextFor } from "./deviceContexts.js";
 import { readReviewRowFacts, reviewRowsAddress } from "./taskReviewRowFacts.js";
 import { isFinished } from "./trackerAgentTasks.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
+import { projectColumnsAddress } from "./projectColumnsCache.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
 import { taskAgentIsRunning, watchedTaskEntries } from "./watchedTaskRows.js";
 import { taskUnreadTally } from "./taskUnread.js";
@@ -40,6 +41,8 @@ const callOn = (deviceId) => (method, params) => {
 function followProject(project, onChange, dependencies) {
   const { deviceId, id: projectId } = project;
   let tasks = [];
+  // The project's cached board columns name each row's status (#201).
+  let columns = null;
   let askedOnly = false;
   let reviewSupport = {};
   let reviewFacts = new Map();
@@ -66,22 +69,27 @@ function followProject(project, onChange, dependencies) {
     const record = await readTasksRecord(deviceId, projectId);
     if (!currentRead(before, session)) return;
     const next = record?.tasks || [];
-    const signature = JSON.stringify(next);
+    const nextColumns = record?.columns || null;
+    const signature = JSON.stringify([next, nextColumns]);
     if (signature === taskSignature) return;
     await display.updateTasks(next);
     if (!currentRead(before, session)) return;
     taskSignature = signature;
     tasks = next;
+    columns = nextColumns;
     tasksReady = true;
     notify();
     await details.updateTasks(tasks.filter(followsDetail));
   }
 
   const reread = trailingRead(readTasks, { generationOf: () => sessionOf(deviceId) });
-  const unsubscribe = subscribeCache(tasksAddress(deviceId, projectId), (address) => {
+  const onTasksChange = (address) => {
     if (!address.kind) invalidation += 1;
     void reread();
-  });
+  };
+  const unsubscribeTasks = subscribeCache(tasksAddress(deviceId, projectId), onTasksChange);
+  const unsubscribeColumns = subscribeCache(projectColumnsAddress(deviceId, projectId), onTasksChange);
+  const unsubscribe = () => { unsubscribeTasks(); unsubscribeColumns(); };
   let reviewFactsSerial = 0;
   async function rereadReviewFacts() {
     const serial = ++reviewFactsSerial;
@@ -105,7 +113,7 @@ function followProject(project, onChange, dependencies) {
   return {
     // A reconnect is a new session: reads the old one refused are asked again.
     session: sessionOf(deviceId),
-    source: () => ({ project, tasks: ready() ? tasks : [], details: details.read(), askedOnly, reviewSupport, reviewFacts, runningAgentIds, projectAgentId, workspaces,
+    source: () => ({ project, tasks: ready() ? tasks : [], columns, details: details.read(), askedOnly, reviewSupport, reviewFacts, runningAgentIds, projectAgentId, workspaces,
       unreadOf: display.preview }),
     rendered(entry) {
       const task = tasks.find((one) => one.id === entry.taskId);

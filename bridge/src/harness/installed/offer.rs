@@ -101,6 +101,33 @@ impl ModelOffer {
         }
     }
 
+    /// Claude advertises menu choices, with some explicit IDs absent. Use
+    /// the list for the picker and keep the known minimums for launch refusal.
+    pub fn claude(
+        catalog: &[ModelOption],
+        reading: Option<&CliReading>,
+        efforts: &'static [&'static str],
+    ) -> Self {
+        let mut offer = Self::by_version(catalog, reading);
+        if let Some(listed) = reading
+            .and_then(|reading| reading.listed.as_ref())
+            .filter(|listed| !listed.is_empty())
+        {
+            offer.models = listed
+                .iter()
+                .filter_map(|model| {
+                    let id = model.resolved_id.as_deref().unwrap_or(&model.id);
+                    if offer.unavailable.iter().any(|entry| names(entry.id, id)) {
+                        return None;
+                    }
+                    let known = catalog.iter().find(|option| names(option.id, id));
+                    Some(offered_from_list(model, known, efforts))
+                })
+                .collect();
+        }
+        offer
+    }
+
     /// What the CLI listed, in its order, labelled as the catalog labels a
     /// model it knows. A CLI that listed nothing, or an empty list, is offered
     /// the whole catalog: an empty list would refuse every session.
@@ -120,7 +147,10 @@ impl ModelOffer {
             models: listed
                 .iter()
                 .filter(|model| !model.hidden)
-                .map(|model| offered_from_list(model, catalog, efforts))
+                .map(|model| {
+                    let known = catalog.iter().find(|option| option.id == model.id);
+                    offered_from_list(model, known, efforts)
+                })
                 .collect(),
             unavailable: Vec::new(),
             starts: Starts::Listed(listed.iter().map(|model| model.id.clone()).collect()),
@@ -169,10 +199,9 @@ fn needs_newer(option: &ModelOption, installed: &Version) -> bool {
 
 fn offered_from_list(
     model: &ListedModel,
-    catalog: &[ModelOption],
+    known: Option<&ModelOption>,
     harness_efforts: &'static [&'static str],
 ) -> OfferedModel {
-    let known = catalog.iter().find(|option| option.id == model.id);
     // Only efforts the harness itself can pass: an effort a CLI lists that
     // Build has no flag for is one no selection could carry.
     let efforts: Vec<&'static str> = harness_efforts
@@ -182,7 +211,9 @@ fn offered_from_list(
         .collect();
     OfferedModel {
         id: model.id.clone(),
-        label: known.map_or_else(|| model.label.clone(), |option| option.label.to_string()),
+        label: known
+            .filter(|_| model.resolved_id.is_none())
+            .map_or_else(|| model.label.clone(), |option| option.label.to_string()),
         supports_effort: !efforts.is_empty(),
         efforts,
         context_window: known.and_then(|option| option.context_window),

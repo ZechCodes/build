@@ -51,7 +51,7 @@ pub struct AgentIdentity {
     pub owner: Option<AgentOwnerRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    /// What to CALL this agent — one or two words it or its maker chose. What
+    /// What to CALL this agent — a short name it or its maker chose. What
     /// a reader sees instead of "Agent 1" on every message it sent. Absent for
     /// an agent that has not been named, and for every message written before
     /// names existed.

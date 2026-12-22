@@ -176,6 +176,69 @@ describe("making an agent", () => {
     expect(methods()).toEqual(["workspace.ensure_conversation", "agent.add"]);
   });
 
+  describe("the agent name's limits", () => {
+    const name = () => field("[name=agent-label]");
+    const note = () => name().getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);
+
+    it("shows the limits up front and labels the field", async () => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      expect(note()).toEqual(["2–24 characters", "0 of 24"]);
+      expect(name().labels[0].textContent).toContain("Agent name");
+    });
+
+    it.each(["a", "a".repeat(25)])("makes nothing with %j, then sends the corrected name", async (refused) => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      choosePlacement("new_workspace");
+      type("[name=workspace-label]", "fresh");
+      type("[name=agent-label]", refused);
+      field("form").requestSubmit();
+      await flush();
+      expect(mocks.call).not.toHaveBeenCalled();
+      expect(name().value).toBe(refused);
+      expect(name().getAttribute("aria-invalid")).toBe("true");
+      expect(document.activeElement).toBe(name());
+
+      type("[name=agent-label]", "  Prompt  &  tool polish ");
+      expect(note()).toEqual(["2–24 characters", "20 of 24"]);
+      field("form").requestSubmit();
+      await flush();
+      expect(methods()).toEqual(["workspace.create", "workspace.ensure_conversation", "agent.add"]);
+      expect(mocks.call.mock.calls[2][1].name).toBe("Prompt & tool polish");
+    });
+
+    it("leaves a whitespace-only name to the agent", async () => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      type("[name=agent-label]", " \u0085 ");
+      field("form").requestSubmit();
+      await flush();
+      expect(methods()).toEqual(["project.ensure_conversation", "agent.add"]);
+      expect(mocks.call.mock.calls[1][1]).not.toHaveProperty("name");
+    });
+
+    it("counts a restored draft", async () => {
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      type("[name=agent-label]", "x".repeat(26));
+      await opened.close();
+      await flush(20);
+      await open("agent");
+      expect(name().value).toBe("x".repeat(26));
+      expect(note()).toEqual(["Too long. Use 2–24 characters.", "26 of 24"]);
+    });
+
+    it("keeps an older bridge's own refusal", async () => {
+      mocks.call.mockImplementation(async (method) => {
+        if (method === "agent.add") throw new Error("a name is at most three words");
+        return answers[method];
+      });
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      type("[name=agent-label]", "one two three four");
+      field("form").requestSubmit();
+      await flush();
+      expect(field(".inbox-create-error").textContent).toBe("a name is at most three words");
+      expect(name().value).toBe("one two three four");
+    });
+  });
+
   it("says so when the device cannot add project workers", async () => {
     mocks.capabilities = {};
     await open("agent", { projectKey: "dev-1/proj-1" });
@@ -218,6 +281,18 @@ describe("filing a task", () => {
       name: "trackerTask", projectId: "proj-2", deviceId: "dev-1", taskId: "task-1",
     });
     expect(dialog()).toBeNull();
+  });
+
+  it("offers a new agent in a ready workspace and not in one held for manual recovery", async () => {
+    const offered = () => [...field("[data-assignee-select]").options].map((option) => option.value);
+    const withStatus = (status) => workspaces.map((workspace) => ({ ...workspace, status }));
+    await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("ready") });
+    expect(offered()).toContain("new_agent:ws-1");
+    await opened.close();
+
+    await open("task", { projectKey: "dev-1/proj-1", workspaces: withStatus("recovery_blocked") });
+    expect(offered()).toContain("project_agent");
+    expect(offered()).not.toContain("new_agent:ws-1");
   });
 });
 

@@ -40,7 +40,8 @@
 //! (`github.repos`), [`harnesses`] (`harnesses.list`, `harnesses.refresh`), [`lifecycle`] (the `task.*` reads, `run.*`,
 //! `branch.dispatch/finish`, `entity.*`),
 //! [`workspace`] (`workspace.*`), [`updates`] (`bridge.update_status`,
-//! `bridge.check_update`, `bridge.install_update`), [`push`] (`push.registerKey`,
+//! `bridge.check_update`, `bridge.install_update`), [`rift_install`]
+//! (`bridge.rift_install_status`, `bridge.install_rift`), [`push`] (`push.registerKey`,
 //! `push.revokeKey`, the notification keys sealed push content goes to),
 //! [`tasks`] (`tasks.*`, the per-project
 //! tracker — NOT `lifecycle`'s singular `task.*`, which is the retired plan
@@ -55,6 +56,7 @@ pub mod harnesses;
 pub mod lifecycle;
 pub mod push;
 pub mod reviews;
+pub mod rift_install;
 pub mod secrets;
 pub mod sync;
 pub mod tasks;
@@ -276,6 +278,7 @@ answered_replies!(
     changes::Subscribed,
     changes::Unsubscribed,
     push::Acknowledged,
+    rift_install::RiftInstallAnswer,
     sync::HeadResult,
     sync::SnapshotResult,
     sync::ChangesResult,
@@ -470,7 +473,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 17] {
+fn families() -> [&'static [(&'static str, Handler)]; 18] {
     [
         board::methods(),
         environment::methods(),
@@ -481,6 +484,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 17] {
         harnesses::methods(),
         tasks::methods(),
         reviews::methods(),
+        rift_install::methods(),
         secrets::methods(),
         sync::methods(),
         lifecycle::methods(),

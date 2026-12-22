@@ -36,7 +36,12 @@ if [[ ! $slots =~ ^[1-9]$ ]]; then
   echo "SHARED_GATE_SLOTS must be a whole number from 1 to 9, not '$slots'." >&2
   exit 2
 fi
+# A machine with a heavy-build policy queues every heavy job, from every entry
+# point, on one lock instead. Each then runs alone and needn't share the CPUs.
+heavy_policy=${BUILD_HEAVY_POLICY:-${XDG_CONFIG_HOME:-$HOME/.config}/build/heavy-build.conf}
+if [[ -e $heavy_policy ]]; then slots=1; fi
 cd "$(dirname "$0")/.."
+root=$PWD
 cpus=$(nproc)
 share=$((cpus / slots))
 if ((share < 1)); then share=1; fi
@@ -62,6 +67,11 @@ if [[ $1 == cargo ]]; then
   if ((cpus > 4)); then cpus=4; fi
   [[ ${CARGO_BUILD_JOBS:-} =~ ^[1-$cpus]$ ]] || export CARGO_BUILD_JOBS="$cpus"
   [[ ${RUST_TEST_THREADS:-} =~ ^[1-$cpus]$ ]] || export RUST_TEST_THREADS="$cpus"
+fi
+
+# The policy drive's lock replaces the slots, and its output goes there.
+if [[ -e $heavy_policy ]]; then
+  exec sh "$root/scripts/heavy-build.sh" "$@"
 fi
 
 # Lock a stable directory outside any checkout. Only flock keeps the descriptor

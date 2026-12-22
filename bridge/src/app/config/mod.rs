@@ -587,12 +587,11 @@ impl AppState {
 
     /// What this machine can make, as the account asks it: one bridge serves
     /// one worktrees root, so the first registered project answers for the
-    /// account. Whether any project is registered is no fact of a volume, so
-    /// the probe never words it and this does.
+    /// account, and the device itself does before there is one.
     pub(in crate::app) fn account_availability(&self) -> IsolationAvailability {
         match self.projects.iter().next() {
             Some(project) => project.orch.worktrees().availability(),
-            None => IsolationAvailability::unavailable("no project registered yet"),
+            None => self.observe_device_isolation(),
         }
     }
 

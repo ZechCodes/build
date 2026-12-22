@@ -82,7 +82,7 @@ async function seedProjectWorkers({ scoped = false, activity = false } = {}) {
       ...(scoped ? { bridge_epoch: "epoch" } : {}), capabilities: window.__legacyWorkers ? [] : ["agents.projectWorkers", "tasks.assignProjectAgent",
         ...(scoped ? ["bridge.epoch", "changes.subscriptions", "sync.device", "sync.projectTasks", "sync.task"] : []),
         ...(activity ? ["agents.createdBy"] : [])] };
-    if (method === "models.list") return catalog;
+    if (method === "models.list") return window.__workerCatalog || catalog;
     if (method === "agent.list") return window.__workerRoster;
     if (activity && method === "board.list") return { items: [], runs: [
       { run_id: entityId, project_id: projectId, agents: [pin] },
@@ -386,6 +386,55 @@ it("names a worker through Add and sends only to each exact project conversation
     await openFlowOverview(page);
     await page.locator(overviewRow("created-worker")).waitFor();
   }, { width: 390, height: 844 });
+}, 40_000);
+
+it("refreshes a new chat's Opus choices in the open tab and sends the concrete pin", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    const offer = (version, push = true) => page.evaluate(({ version, push }) => {
+      window.__workerCatalog = {
+        default_provider: "claude_adk",
+        providers: [{
+          id: "claude_adk", label: "Claude Code", cli_version: "2.1.354", efforts: ["high"],
+          models: [
+            { id: "opus", label: `Latest Opus (Claude Opus ${version})`, supports_effort: true },
+            { id: `claude-opus-${version.replace(".", "-")}`, label: `Claude Opus ${version}`, supports_effort: true },
+          ],
+        }],
+      };
+      if (push) {
+        window.__layoutModules.events.dispatchChangeEvent({ type: "models.changed" }, "workers-device");
+      }
+    }, { version, push });
+    await offer("5.5", false);
+    await page.evaluate(() => window.__greetWorkers());
+    await followNewAgentLink(page);
+    await page.locator('.rail-harness-choice[data-provider="claude_adk"].chosen').waitFor();
+
+    const menu = page.locator(".composer-model .caret");
+    const alias = page.locator('.composer-model [data-action="model:opus"]');
+    const pin = page.locator('.composer-model [data-action="model:claude-opus-5-6"]');
+    await menu.click();
+    await expect.poll(() => alias.textContent()).toContain("Claude Opus 5.5");
+    expect(await pin.count()).toBe(0);
+    await menu.click();
+
+    await offer("5.6");
+    await menu.click();
+    await pin.waitFor();
+    expect(await alias.textContent()).toContain("Claude Opus 5.6");
+    await pin.click();
+
+    await offer("5.5");
+    await menu.click();
+    await expect.poll(() => alias.textContent()).toContain("Claude Opus 5.5");
+    await menu.click();
+    await page.locator(INPUT).fill("Check the project");
+    await page.locator(".composer-send").click();
+    await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "agent.add"));
+    const added = await page.evaluate(() => window.__workerCalls.find(({ method }) => method === "agent.add").params);
+    expect(added).toMatchObject({ provider: "claude_adk", model: "claude-opus-5-6" });
+  });
 }, 40_000);
 
 async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}) {

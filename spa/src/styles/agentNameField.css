@@ -1,0 +1,18 @@
+/* The note under an agent name input (core/agentNameField.js). */
+.agent-name-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.agent-name-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-name-note[data-refused="true"] { color: var(--red); }

@@ -35,7 +35,8 @@ import { wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
-import { deviceFor, onDevicesChanged } from "../devices.js";
+import { onDevicesChanged } from "../devices.js";
+import { shownDeviceName } from "./devicePolicy.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -132,7 +133,7 @@ import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { agentLabels as agentLabelsOf, assignableAgents } from "./trackerAssignee.js";
 import { toolbarIdentity } from "./toolbarModel.js";
-import { esc } from "./text.js";
+import { esc, workspaceTakesNoAgentText } from "./text.js";
 import {
   activityRunDrawn,
   activityRunThroughAt,
@@ -193,7 +194,7 @@ import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
-import { WATCH_BUTTON_SELECTOR, createWatchToggle, syncWatchButton, watchButtonHtml } from "./watchToggle.js";
+import { createWatchToggle, watchTitle } from "./watchToggle.js";
 import {
   compactionLimitOfOptionId,
   compactionMenuGroup,
@@ -207,9 +208,11 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { createAgentOverview, overviewAddFor, overviewHtml } from "./agentOverview.js";
-import { workspaceDisplayName } from "./workspaceModel.js";
+import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { ICON_CHAT_OVERVIEW } from "./icons.js";
 import { scopeLinkHtml } from "./scopeLink.js";
+import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
+import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
 import { fieldTraits } from "./fieldTraits.js";
 
@@ -235,6 +238,7 @@ const STRIP_BUTTONS = ".rail-strip > [data-bubble]";
 const OVERVIEW_BODY = "overview";
 const OVERVIEW_PANEL = `#rail-panel[data-body="${OVERVIEW_BODY}"]`;
 const COMPOSER_IDS = { input: "railinput", send: "railsend", hint: "railhint" };
+const NEW_AGENT_NAME_ID = "rail-new-agent-name";
 const RAIL_STATUS_ID = "rail-status";
 const RAIL_STATUS_LEAD_ID = "rail-status-lead";
 const RAIL_STATUS_PILLS_ID = "rail-status-pills";
@@ -247,6 +251,10 @@ const STANDING_PILL_SELECTOR = `.surface-pill:not([${EXITING_ATTRIBUTE}])`;
 const SURFACE_MENU_CLASS = "rail-surface-menu";
 const SURFACE_MENU_SELECTOR = `.${SURFACE_MENU_CLASS}`;
 const SURFACE_MENU_LABEL = "⋮";
+/// The ⋮'s conversation verbs, by the id their rows carry.
+const WATCH_OPTION = "conversation:watch";
+const SECRETS_OPTION = "conversation:secrets";
+const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
 const AGENT_NOT_YET_BORN = "ghost";
 const COMPACTION_REFUSED = "Build could not change when this chat compacts.";
@@ -812,25 +820,19 @@ const HEAD_DEFAULTS = Object.freeze({
   pinned: true,
   removalWho: "",
   projectChip: null,
-  /// Null on a rail that is not offering the switch — the project's side of a
-  /// swap, and any caller that predates it (#65).
-  watch: null,
   /// Where the conversation is, as `chatHeadPlace` says it (#1664). Null on a
   /// head that is not told, which then wears the compact form with no scope.
   place: null,
 });
 
-/** The watch switch, on a head that has one. */
-const railWatchButtonHtml = (watch) => (watch ? watchButtonHtml(watch) : "");
-
 export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   // The head's own markup is the conversation's (core/chatHeader.js); what the
   // rail adds to it are its controls, in the order they have always stood.
+  // Watching and the agent's secrets are in the ⋮ (`conversationMenuGroup`).
   const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
-    ${railWatchButtonHtml(head.watch)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
     ${surfaceMenuRegionHtml(head.menuGroups)}
@@ -1228,7 +1230,8 @@ function mountRailOnContext(host, context, swap) {
     onChange: (next, addressed) => {
       if (!standing() || addressed.agent_id !== selectedId) return;
       watchState = next;
-      syncWatchButton(host.querySelector(WATCH_BUTTON_SELECTOR), next);
+      // The ⋮ shuts as the row is chosen; its tick moves once it has shut.
+      motionSettled().then(paintSurfaceMenu);
       // The press moves the open bubble's unwatched mark at once (#105); the
       // row the bridge pushes after the verb is what keeps it there.
       repaintStrip();
@@ -1546,6 +1549,12 @@ function mountRailOnContext(host, context, swap) {
    *  workspace gets a name: a tracking notice is about somebody else's act
    *  (core/trackerNotice.js), so the row this rail stands on is not enough. */
   let feedView = null;
+  /** The workspaces of this machine the bridge would refuse a new agent in, off
+   *  the same cached list. The status is the workspace's, so neither its
+   *  conversation's row nor the entity read off that row carries it. */
+  let blockedWorkspaces = new Set();
+  const takesNewAgent = (workspaceId) => !blockedWorkspaces.has(workspaceId);
+  const pageTakesNewAgent = () => takesNewAgent(pageWorkspaceId(context, alongside));
   let statusTicker = null;
   let threadTimeWatcher = null;
   // One-shot: the composer steals focus the first time it paints, then never
@@ -1845,9 +1854,15 @@ function mountRailOnContext(host, context, swap) {
    *  the rail rather than in the choice, because it belongs to the one agent
    *  about to be made and not to the harness that will run it. */
   let pendingAgentName = "";
-  const newAgentName = () => pendingAgentName.trim();
-  const writeNewAgentName = (word) => {
-    pendingAgentName = String(word || "").slice(0, 24);
+  const newAgentName = () => normalizedAgentName(pendingAgentName);
+
+  /** Stop a send whose agent could not take the name typed for it, before the
+   *  message leaves the composer. */
+  const assertNewAgentName = () => {
+    const refusal = agentNameRefusal(pendingAgentName);
+    if (!refusal) return;
+    host.querySelector("[data-new-agent-name]")?.focus();
+    throw new Error(`Agent name: ${refusal}`);
   };
 
   /** The adopting caller for a checkout Build owns nothing in — an external
@@ -2375,7 +2390,7 @@ function mountRailOnContext(host, context, swap) {
     const list = host.querySelector(".rail-overview-list");
     if (!list) return;
     const markup = overviewHtml(read.rows, { showProjectAgents: !!projectId, scope: overviewScope,
-      workspaces: read.workspaces, tasks: read.tasks || [] });
+      workspaces: read.workspaces, tasks: read.tasks || [], takesNewAgent });
     patchInnerHtml(list, markup);
     list.onclick = (event) => {
       const add = overviewAddFor(event.target);
@@ -2452,14 +2467,23 @@ function mountRailOnContext(host, context, swap) {
     else overview.close();
   };
 
+  /** Whether the work item below the line takes another agent: its own payload
+   *  says, or its kind does while the rail is standing on it (null). */
+  const anotherAgentOffered = (below) => {
+    if (below.kind === "project") return below.canAdd;
+    if (!pageTakesNewAgent()) return false;
+    return onProjectAgentRail ? below.canAdd : null;
+  };
+
   const stripBubbles = () => {
     const below = belowTheLine();
     const bubbles = railBubbles({
       // Below the line are the work item's agents, whichever side of the swap
       // this rail is standing on.
       agents: withRollups(onProjectAgentRail ? alongsideEntity.agents : stripAgents()),
-      selectedId, selectedKind, kind: below.kind, chatCapable: below.chatCapable !== false,
-      canAdd: below.kind === "project" ? below.canAdd : onProjectAgentRail ? below.canAdd : null,
+      selectedId, selectedKind, kind: below.kind,
+      chatCapable: below.chatCapable !== false && pageTakesNewAgent(),
+      canAdd: anotherAgentOffered(below),
       pinnedAgentId: below.pinnedAgentId,
       projectAgent: projectAgentEntry(),
       projectName,
@@ -2614,10 +2638,19 @@ function mountRailOnContext(host, context, swap) {
   const conversationIsUnselected = () =>
     !visibleAgents().length && (!selectedId || isProvisionalKey(selectedId));
 
+  /** Whether the panel is where a new agent would be made, in a workspace that
+   *  takes none. The project's own conversation is not the workspace's. */
+  const newAgentIsRefused = () => context.kind === "workspace" && !resettingConversation
+    && (conversationIsUnselected() || addingAgent()) && !pageTakesNewAgent();
+
+  const offersComposer = () =>
+    !rememberedConversationIsLoading() && entity.chatCapable !== false && !newAgentIsRefused();
+
   const conversationBodyIdentity = (threadId) => threadId ? `conversation:${threadId}` : "conversation";
 
   const panelBodyIdentity = () => {
     if (resettingConversation) return "reset";
+    if (newAgentIsRefused()) return "refused";
     if (addingAgent()) return "new";
     // Every existing agent uses the same mounted conversation frame. Moving
     // between bubbles changes what the shared thread painter reconciles into
@@ -2747,10 +2780,10 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
-          ? `${rememberedConversationIsLoading() || entity.chatCapable === false ? "" : composerRowHtml()}`
+          ? `${offersComposer() ? composerRowHtml() : ""}`
           : ""}`;
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;
@@ -2759,7 +2792,7 @@ function mountRailOnContext(host, context, swap) {
       mountTitleMotion(panel);
       wireHead(panel);
       if (shownMode === "tui") mountTui();
-      else if (!rememberedConversationIsLoading() && entity.chatCapable !== false) {
+      else if (offersComposer()) {
         wireComposer(panel);
         deliverDroppedFiles();
         if (autofocusComposerPending) {
@@ -2774,7 +2807,6 @@ function mountRailOnContext(host, context, swap) {
       closeSurfaceMenu?.();
       disposeTitleMotion();
       panel.querySelector(".rail-head").outerHTML = panelHeadHtml(who, shownMode, {
-        watch: watchState,
         provider,
         removable,
         hasTerminal,
@@ -2813,7 +2845,6 @@ function mountRailOnContext(host, context, swap) {
     // Written onto the standing button rather than fingerprinted into the head:
     // a press moves this and nothing else, and rebuilding the head for it would
     // take the surface menu and the title's motion with it.
-    if (watchState) syncWatchButton(panel.querySelector(WATCH_BUTTON_SELECTOR), watchState);
     paintSurfaceMenu();
     syncSurfaceOverlay();
     if (shownMode === "chat") {
@@ -2852,20 +2883,25 @@ function mountRailOnContext(host, context, swap) {
   const closeGrants = () => setPlaceView(grantsAgentId);
 
   const chatSecretGrants = createChatSecretGrants({
-    context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
+    context, active: standing, onClose: closeGrants, onEdit: context.onSecretEdit,
     agentName: id => agentOf(id)?.name || id,
   });
 
+  const grantsChatShown = () => selectedKind === "agent" && shownPanelMode() === "chat";
+  const shownGrantsRecipient = () => (grantsChatShown() && !resettingConversation ? grantsRecipient() : null);
+  /** Whether the ⋮ offers this agent's secrets. */
+  function grantsCanOpen() {
+    return Boolean(context.secretManagementCache) && Boolean(shownGrantsRecipient()) && grantsRouteIsCurrent();
+  }
+
   const syncChatSecretGrants = () => {
     if (!context.secretManagementCache) return;
-    const chat = selectedKind === "agent" && shownPanelMode() === "chat";
-    const recipient = chat && !resettingConversation ? grantsRecipient() : null;
     chatSecretGrants.sync(host.querySelector("#rail-panel"), {
-      recipient,
-      open: chat && grantsAreShown(),
-      canOpen: Boolean(recipient) && grantsRouteIsCurrent(),
+      recipient: shownGrantsRecipient(),
+      open: grantsChatShown() && grantsAreShown(),
       current: grantsAreShown,
     });
+    paintSurfaceMenu();
   };
 
   /** The panel, painted for whatever the rail has selected. */
@@ -2885,8 +2921,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const syncDeviceLabel = () => {
-    const name = App.devices.length > 1 ? deviceFor(context.deviceId)?.name?.trim() : "";
-    syncChatHeaderDevice(host.querySelector("#rail-panel"), name || "");
+    syncChatHeaderDevice(host.querySelector("#rail-panel"), shownDeviceName(App.devices, context.deviceId));
   };
 
   const wireHead = (panel) => {
@@ -2902,8 +2937,6 @@ function mountRailOnContext(host, context, swap) {
     }
     const remove = panel.querySelector(".rail-remove");
     if (remove) remove.onclick = () => removeAgent(remove);
-    const watch = panel.querySelector(WATCH_BUTTON_SELECTOR);
-    if (watch) watch.onclick = () => watchSwitch.press();
     const chip = panel.querySelector(".rail-project-chip");
     if (chip) chip.onclick = (event) => {
       // The anchor's href is the reader's to open elsewhere; a plain press is
@@ -3191,11 +3224,12 @@ function mountRailOnContext(host, context, swap) {
       <p>Start a new conversation</p>
       ${notice}
       <div class="rail-harness-picker" role="group" aria-label="Agent harness">${choices}</div>
-      <label class="rail-newagent-name">
-        <span>Label <em>optional</em></span>
-        <input type="text" data-new-agent-name maxlength="24" ${fieldTraits("line")}
-          placeholder="Rail scroll" aria-label="What to call this agent" value="${esc(newAgentName())}">
-      </label>
+      <div class="rail-newagent-name">
+        <label for="${NEW_AGENT_NAME_ID}">Agent name <em>optional</em></label>
+        <input type="text" data-new-agent-name ${fieldTraits("line")}
+          placeholder="Rail scroll" ${agentNameInputAttributes(NEW_AGENT_NAME_ID, pendingAgentName)}>
+        ${agentNameNoteHtml(NEW_AGENT_NAME_ID, pendingAgentName)}
+      </div>
       <div class="rail-newagent-work">
         <label><span>Role <em>optional</em></span>
           <select data-new-agent-role aria-label="What this agent is to be">
@@ -3209,9 +3243,9 @@ function mountRailOnContext(host, context, swap) {
     body.dataset.newAgentProviders = offered;
     // Held outside the repaint: the picker rewrites itself when the harness
     // highlight moves, and a name half-typed must not go with it.
-    body.querySelector("[data-new-agent-name]").oninput = (event) => {
-      writeNewAgentName(event.target.value);
-    };
+    const nameInput = body.querySelector("[data-new-agent-name]");
+    wireAgentNameField(nameInput);
+    nameInput.oninput = () => { pendingAgentName = nameInput.value; };
     // The reader is told what "coding / deep" will actually start, before they
     // press: the device's grid answers it, and the answer is not guessable
     // from two words in a select.
@@ -3508,12 +3542,19 @@ function mountRailOnContext(host, context, swap) {
     () => conversationOpening,
   );
 
+  /// What stands where there is neither a conversation nor a way to start one.
+  const chatNoticeHtml = () => {
+    if (entity.chatCapable === false) return '<div class="rail-chat-loading">This workspace does not have an agent conversation yet.</div>';
+    return newAgentIsRefused() ? `<div class="rail-chat-loading rail-no-new-agent">${esc(workspaceTakesNoAgentText)}</div>` : "";
+  };
+
   const paintChat = ({ olderItemsPrepended = false } = {}) => {
     if (!chatIsVisible()) return;
     const body = host.querySelector("#rail-body");
     if (!body) return;
-    if (entity.chatCapable === false) {
-      body.innerHTML = '<div class="rail-chat-loading">This workspace does not have an agent conversation yet.</div>';
+    const notice = chatNoticeHtml();
+    if (notice) {
+      body.innerHTML = notice;
       return;
     }
     if (resettingConversation) {
@@ -3729,7 +3770,10 @@ function mountRailOnContext(host, context, swap) {
           }
           await controller.retryOperation(operationId, {
             beforeRetry: recoveryNeedsRefresh(recovery) ? refresh : undefined,
-            retryCreation: (submission) => postProvisional(controller, submission, { retry: true }),
+            retryCreation: (submission) => {
+              assertNewAgentName();
+              return postProvisional(controller, submission, { retry: true });
+            },
           });
           await refresh();
         } catch (error) {
@@ -4003,14 +4047,36 @@ function mountRailOnContext(host, context, swap) {
     surfaceMenuGroup(surfacesWithTasks(surfacesSeen().surfaces)),
     detailLevelMenuGroup(detailLevel()),
     compactionMenuGroupInFocus(),
-    clearConversationMenuGroup(),
+    conversationMenuGroup(),
   ].filter(Boolean);
 
-  const clearConversationMenuGroup = () => {
+  /** The conversation's own verbs, in the order they are reached for: whether
+   *  the reader is told about it, what the agent may use, and starting over. */
+  const conversationMenuGroup = () => {
+    const options = [watchMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    return options.length ? { id: "conversation", label: "Conversation", options } : null;
+  };
+
+  /** The watch switch (#65) as a row that is checked while the reader watches. */
+  const watchMenuOption = () => watchState && ({
+    id: WATCH_OPTION, label: "Watch", toggled: watchState.watching, disabled: watchState.pending,
+    description: watchTitle(watchState),
+  });
+
+  const secretsMenuOption = () => grantsCanOpen() && ({
+    id: SECRETS_OPTION, label: "Secrets", description: "Secrets this agent can use",
+  });
+
+  const clearConversationMenuOption = () => {
     if (!resetSupported || !settledAgentInFocus() || !entity.entityId || resettingConversation) return null;
-    return { id: "clear", label: "Conversation", options: [{
-      id: "conversation:clear", label: "Clear conversation", description: "Delete everything and start fresh", danger: true,
-    }] };
+    return { id: CLEAR_OPTION, label: "Clear conversation", description: "Delete everything and start fresh", danger: true };
+  };
+
+  /** The menu's fixed verbs, by the id their row carries. */
+  const conversationVerbs = {
+    [WATCH_OPTION]: () => void watchSwitch.press(),
+    [SECRETS_OPTION]: () => openGrants(),
+    [CLEAR_OPTION]: () => void beginConversationReset(),
   };
 
   const beginConversationReset = async () => {
@@ -4202,13 +4268,13 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
-  /** One menu, three kinds of choice: a level is a way of reading what is
-   *  already here, a compaction row is when the conversation compacts, a
-   *  surface kind opens what the agent made. */
+  /** One menu, four kinds of choice: a conversation verb acts on it, a level
+   *  is a way of reading what is already here, a compaction row is when the
+   *  conversation compacts, a surface kind opens what the agent made. */
   const chooseFromSurfaceMenu = (optionId) => {
     const level = detailLevelOfOptionId(optionId);
     const compaction = compactionLimitOfOptionId(optionId);
-    if (optionId === "conversation:clear") void beginConversationReset();
+    if (Object.hasOwn(conversationVerbs, optionId)) conversationVerbs[optionId]();
     else if (level) chooseDetailLevel(level);
     else if (compaction) return chooseCompaction(compaction.maxContextTokens);
     else openSurfaceOverlayForKind(optionId);
@@ -4619,6 +4685,7 @@ function mountRailOnContext(host, context, swap) {
     if (resettingConversation) return undefined;
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
+      assertNewAgentName();
       const submission = controller.captureProvisionalSubmission(
         message,
         { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
@@ -4781,7 +4848,7 @@ function mountRailOnContext(host, context, swap) {
    *  that stored the carrier no surface offers any more creates the agent every
    *  other surface would have created. */
   const openNewAgent = () => {
-    if (!entity.entityId) return;
+    if (!entity.entityId || !pageTakesNewAgent()) return;
     selectKind("add");
     recordRailSelection("add");
     // The browser's stored harness preference seeds the chooser's highlight,
@@ -4922,12 +4989,26 @@ function mountRailOnContext(host, context, swap) {
 
   // ---- lifecycle ------------------------------------------------------------
 
+  /** Take up which workspaces are blocked, and redraw what offers an agent
+   *  where that moved: no row moves with a workspace's status.
+   *  The snapshot replayed at subscribe is drawn by the first paint below. */
+  let firstPaintDone = false;
+  const learnBlockedWorkspaces = () => {
+    const next = new Set((feedView?.workspaces || []).filter(workspaceRecoveryBlocked)
+      .map((workspace) => workspace.workspace_id || workspace.id));
+    if (next.size === blockedWorkspaces.size && [...next].every((id) => blockedWorkspaces.has(id))) return;
+    blockedWorkspaces = next;
+    if (!firstPaintDone) return;
+    paint();
+    paintOverviewRows(overviewRead);
+  };
   const unsubscribeFeed = subscribeFeed((feed) => {
     // One machine's rows, not the merge: this work item is on the machine its
     // link named, and every machine mints a `proj-1` — so the row is looked for
     // by the machine and the project together.
     feedView = deviceFeedView(feed, context.deviceId);
     feedRow = toolbarIdentity(feedRoute(), feedView).row;
+    learnBlockedWorkspaces();
     paintRailStatus();
     // A tracking notice names the agent that acted, and that name comes off
     // the feed — so a feed that moved can change a line already on screen.
@@ -4955,6 +5036,7 @@ function mountRailOnContext(host, context, swap) {
     // would wipe the remembered choice the record is about to honor.
     settleSelection();
   }
+  firstPaintDone = true;
   paint();
   refresh();
   readProjectAgent();

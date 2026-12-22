@@ -559,7 +559,9 @@ export function createReviewPlug({
       needsPaint = true;
       return;
     }
-    if (repaintFrozen()) {
+    // A held draft freezes the stack it was written against, never the first
+    // paint: a restored note over an unread diff has nothing to protect yet.
+    if (host.querySelector(".diffbar") && repaintFrozen()) {
       recordHeld = true;
       return;
     }

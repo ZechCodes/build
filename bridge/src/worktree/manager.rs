@@ -45,11 +45,7 @@ impl WorktreeManager {
     }
 
     pub(crate) fn with_rift_registry_root(mut self, registry_root: impl Into<PathBuf>) -> Self {
-        self.rift = RiftBackend::with_registry_root(
-            &self.worktrees_root,
-            registry_root,
-            std::ffi::OsString::from("rift"),
-        );
+        self.rift = RiftBackend::with_registry_root(&self.worktrees_root, registry_root);
         self
     }
 
@@ -91,6 +87,12 @@ impl WorktreeManager {
     pub fn availability(&self) -> IsolationAvailability {
         IsolationAvailability::of(&self.repo_path, &self.worktrees_root)
     }
+
+    /// Why Rift cannot copy this repository, whether or not its CLI works.
+    pub fn rift_layout_reason(&self) -> Option<String> {
+        crate::isolation::probe::validate_paths(&self.repo_path, &self.worktrees_root).err()
+    }
+
     /// One slot per isolation there is, in the order [`Isolation::ALL`] names
     /// them: the backend that makes it, or nothing when this build has none.
     /// Keyed to the enum by length, so it is the one list of backends and a new

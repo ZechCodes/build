@@ -202,7 +202,8 @@ it.each([
         .toEqual({ control: true, prevented: false, hash: destination });
       expect(await readTask(page)).toEqual(before);
       await author.click();
-      await page.locator("#conversation-host [data-chat-open-project]").click();
+      // #203: the scope under the topic is the way to the conversation's page.
+      await page.locator("#conversation-host .rail-who a.chat-head-scope").click();
       await page.waitForFunction((hash) => location.hash === hash, destination);
     }
   }, { width, height: 844 });

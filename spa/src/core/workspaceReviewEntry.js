@@ -8,6 +8,7 @@ import { reviewCreateDraftAddress } from "./taskReviewDrafts.js";
 import { reviewFailure } from "./taskReviewCache.js";
 import { openReviewCreateForm, openReviewPushForm } from "./workspaceReviewForm.js";
 import { readWorkspaceReviewContext, boundSourceFacts, pendingReviewText, canPushSource, shortReviewRef, sourcePushDestination } from "./workspaceReviewState.js";
+import { workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { createWorkspaceReviewReads } from "./workspaceReviewReads.js";
 
 async function reviewOptions(options) {
@@ -101,12 +102,17 @@ const resumeOpeningHtml = (draft) => draft?.submitted
 const dispatchFailureHtml = (held) => held?.reviewer_dispatch?.state === "failed"
   ? `<p class="warn">${esc(held.reviewer_dispatch.error)}</p>` : "";
 
+function openReviewHtml(context) {
+  if (canOpenPullRequest(context)) return `<button type="button" class="btn" data-workspace-review>Request review</button>`;
+  return workspaceRecoveryBlocked(context.workspace) ? "" : `<span>Update the bridge to request reviews</span>`;
+}
+
 function entryHtml(context, options) {
   const { review, summary } = entryIdentity(context);
   const taskId = review?.task_id || summary?.task_id;
   if (taskId && review?.mode === "pull_request") return linkedReviewHtml(context, options, taskId);
   if (summary.task_id) return linkedReviewHtml(context, options, taskId);
-  return `<div class="workspace-review-heading"><h2>Changes</h2>${canOpenPullRequest(context) ? `<button type="button" class="btn" data-workspace-review>Request review</button>` : `<span>Update the bridge to request reviews</span>`}</div>`;
+  return `<div class="workspace-review-heading"><h2>Changes</h2>${openReviewHtml(context)}</div>`;
 }
 
 async function switchReviewBranch(options, fact) {

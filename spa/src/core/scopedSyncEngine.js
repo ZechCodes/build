@@ -1,5 +1,7 @@
 // Scope-independent durable recovery. Tokens stay opaque; only server heads
 // are compared, and publication owns the cache/cursor transaction boundary.
+import { createSnapshotStage } from "./scopedSnapshotStage.js";
+
 export const SYNC_HEAD_INTERVAL_MS = 30_000;
 const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
 // Registry reconciliation can last for a clone. It is ordinary cache weather,
@@ -7,8 +9,6 @@ const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
 const reconciling = (error) => (error?.code || error?.error_code) === "unavailable"
   && error?.retryable === true && error?.message === "sync_reconciling";
 const MAX_RESTARTS = 3;
-const MAX_SNAPSHOT_RECORDS = 100_000;
-const MAX_SNAPSHOT_PAGES = 1000;
 const identity = (scope) => JSON.stringify(scope);
 // The bridge leases one device watermark for five minutes and enforces a
 // byte limit on every page. After the first page, use its full row allowance
@@ -40,7 +40,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     const key = identity(scope);
     if (scopes.has(key)) return;
     scopes.set(key, { scope, store: storeFor(scope), running: null, trailing: null, fresh: true,
-      opening: null, validateCursor: false, lastCursor: null, retry: null, attempts: 0, failures: 0 });
+      opening: null, validateCursor: false, lastCursor: null, retry: null, attempts: 0, failures: 0, staged: null });
   }
   const stands = (entry) => current() && scopes.get(identity(entry.scope)) === entry;
   // A scope can outlive its transport; each operation belongs to exactly
@@ -53,6 +53,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     if (entry.opening !== token) {
       entry.validateCursor = !entry.fresh;
       entry.opening = token;
+      entry.staged = null;
     }
     return token;
   }
@@ -87,26 +88,46 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
       return false;
     }
     const committed = await entry.store.reset({ capture, expectedCursor, accept });
-    if (!committed) return false;
+    if (!committed) {
+      // As with a refused publication, a local write retired this capture.
+      scheduleRetry(entry, token);
+      return false;
+    }
     if (entry.opening === token) entry.lastCursor = null;
     return accept();
   }
 
-  async function snapshot(entry, token, capture, expectedCursor) {
-    let page, first, pages = 0;
-    const records = [];
+  /** The held pages of an interrupted snapshot, or a new stage whose capture
+   * precedes its first page. */
+  async function stageFor(entry, token, expectedCursor) {
+    if (entry.staged?.resumes(token, expectedCursor)) return entry.staged;
+    const stage = createSnapshotStage({ token, capture: await entry.store.capture(), expectedCursor });
+    if (accepts(entry, token)) entry.staged = stage;
+    return stage;
+  }
+  // An older opening's late page must not release its successor's stage.
+  const release = (entry, stage) => { if (entry.staged === stage) entry.staged = null; };
+
+  async function readPages(entry, token, stage) {
     do {
-      const answer = await read(entry, token, "sync.snapshot", snapshotParams(entry.scope, page));
-      pages += 1;
-      if (!answer) return null;
-      if (answer.status === "resync_required") return { resync: answer };
-      if (answer.status !== "ok") return null;
-      first ||= answer;
-      if (!sameSnapshot(first, answer)) return null;
-      records.push(...answer.records);
-      if (snapshotExceeded(records, answer, page, pages)) return null;
-      page = answer.next_page;
-    } while (page);
+      const answer = await read(entry, token, "sync.snapshot", snapshotParams(entry.scope, stage.page));
+      if (answer?.status === "resync_required") return { resync: answer };
+      if (answer?.status !== "ok" || !stage.admit(answer)) return null;
+    } while (stage.page);
+    return { complete: true };
+  }
+
+  async function snapshot(entry, token, stage) {
+    let result;
+    try {
+      result = await readPages(entry, token, stage);
+    } catch (error) {
+      if (!stage.survives(error)) release(entry, stage);
+      throw error;
+    }
+    release(entry, stage);
+    if (!result?.complete) return result;
+    const { first, records, capture, expectedCursor } = stage;
     const committed = await publish(entry, token, { response: first, records, capture, expectedCursor, snapshot: true });
     return publishedSnapshot(entry, first, committed);
   }
@@ -143,16 +164,19 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
 
   async function recoverOnce(entry, token, held) {
     if (held?.cursor && !needsSnapshot(entry, held)) return changes(entry, token, held.cursor);
-    const capture = await entry.store.capture();
     const cursor = cursorOf(held);
-    const result = await snapshot(entry, token, capture, cursor);
+    const stage = await stageFor(entry, token, cursor);
+    const result = await snapshot(entry, token, stage);
     if (!result) return false;
-    return result.resync ? { ...result, capture, cursor } : changes(entry, token, result.cursor);
+    return result.resync ? { ...result, capture: stage.capture, cursor } : changes(entry, token, result.cursor);
   }
 
   function scheduleRetry(entry, token) {
     if (!accepts(entry, token) || entry.retry) return;
-    const delay = RETRY_DELAYS_MS[Math.min(entry.attempts++, RETRY_DELAYS_MS.length - 1)];
+    // A page that lands restarts the wait for the next one. Whole snapshots
+    // that keep being refused still back off on the scope's own count.
+    const waiting = entry.staged?.page ? entry.staged : entry;
+    const delay = RETRY_DELAYS_MS[Math.min(waiting.attempts++, RETRY_DELAYS_MS.length - 1)];
     entry.retry = setTimeout(() => {
       entry.retry = null;
       if (accepts(entry, token)) void catchUp(entry.scope);
@@ -233,12 +257,6 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     },
   };
 }
-
-const sameSnapshot = (first, answer) => first.incarnation === answer.incarnation
-  && first.watermark === answer.watermark && first.cursor === answer.cursor
-  && first.bridge_epoch === answer.bridge_epoch;
-const snapshotExceeded = (records, answer, page, pages) => records.length > MAX_SNAPSHOT_RECORDS
-  || Boolean(page && answer.next_page === page) || Boolean(answer.next_page && pages >= MAX_SNAPSHOT_PAGES);
 
 function validatePosition(entry, held) {
   if (!entry.validateCursor) return;

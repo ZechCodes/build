@@ -187,11 +187,10 @@ describe("D5 first actual consumer lifecycle boundaries", () => {
     await mountActualInbox();
     await vi.waitFor(() => expect(writes.captured).toBeGreaterThan(0), WAIT);
     await sourceReadbacks(); const before = writes.captured;
-    // Cross a clock boundary so this draw needs a fresh template.
-    vi.setSystemTime(new Date("2026-10-30T12:01:30Z"));
+    // Rows say no time (#201), so switch the grouping: this draw needs a fresh template.
     const failed = failActualTemplateAfterHtml((html) => html.includes('data-kind="task"') && html.includes(taskId),
       () => shell.inboxListRouteChanged());
-    try { expect(() => shell.inboxListRouteChanged()).toThrow(failed.failure); } finally { failed.restore(); }
+    try { expect(() => shell.setInboxView("inbox")).toThrow(failed.failure); } finally { failed.restore(); }
     expect(failed.reached).toBe(1);
     expect(inboxRow()).not.toBeNull();
     expect(inboxRow().querySelector(".conversation-count")).not.toBeNull();

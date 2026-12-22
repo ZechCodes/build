@@ -108,11 +108,15 @@ await withLayoutPage(async ({ page, basePath }) => {
         : { items: [] },
     });
   });
-  const watch = page.locator('#agent-rail .rail-watch[aria-pressed="false"]');
+  // Watch is a checkbox row in the chat's ⋮ (#203), clear while nobody watches.
+  await page.locator("#agent-rail .rail-surface-menu .caret").click();
+  const watch = page.locator('#agent-rail .rail-surface-menu .mi[data-action="conversation:watch"]');
   await watch.waitFor();
-  if (await watch.getAttribute("title") !== "Not watching") throw new Error("Review agent's watch control is mislabeled");
+  if (await watch.getAttribute("aria-checked") !== "false") throw new Error("Review agent's Watch row is checked");
+  if (!(await watch.innerText()).includes("Not watching")) throw new Error("Review agent's Watch row is mislabeled");
   await watch.hover();
-  await page.locator("#agent-rail .rail-head").screenshot({ path: join(output, "agent-unwatched.png"), animations: "disabled" });
+  await page.locator("#agent-rail .rail-surface-menu .splitmenu").screenshot({ path: join(output, "agent-unwatched.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
   await page.locator(".rail-overview-toggle").click();
   const overview = page.locator('#agent-rail .rail-overview-row[data-overview-agent="review-agent"]');
   await overview.locator('.rail-overview-watch[aria-label="Not watching"]').waitFor();

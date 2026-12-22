@@ -214,7 +214,8 @@ fn stable_registry_reuses_a_plain_source_across_workspace_roots() {
     for name in ["first", "second"] {
         let workspace_root = dir.path().join(name);
         std::fs::create_dir(&workspace_root).unwrap();
-        let backend = RiftBackend::with_registry_root(&workspace_root, &registry_root, &executable);
+        let backend =
+            RiftBackend::with_registry_root(&workspace_root, &registry_root).running(&executable);
         backend
             .materialize_directory(&source, &workspace_root.join("notes"))
             .unwrap();
@@ -235,7 +236,8 @@ fn stable_registry_reuses_a_git_source_across_workspace_roots() {
     for name in ["first", "second"] {
         let workspace_root = dir.path().join(name);
         std::fs::create_dir(&workspace_root).unwrap();
-        let backend = RiftBackend::with_registry_root(&workspace_root, &registry_root, &executable);
+        let backend =
+            RiftBackend::with_registry_root(&workspace_root, &registry_root).running(&executable);
         backend
             .materialize(&project, "main", &workspace_root.join("repository"))
             .unwrap();

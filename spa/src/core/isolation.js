@@ -13,6 +13,7 @@
 
 import { watchSheetLifetime } from "./sheetLifetime.js";
 import { retainMarkup } from "./retainedMarkup.js";
+import { mountRiftInstall, riftInstallHtml } from "./riftInstall.js";
 import { esc } from "./text.js";
 import { deviceSettingsAddress, projectSettingsAddress, watchSettingsRecord, writeProjectSetting } from "./settingsRecords.js";
 
@@ -85,8 +86,9 @@ export function isolationFieldHtml(id) {
 export function isolationPanelHtml() {
   return `<div class="panel">
       <h3>🗂️ Work isolation</h3>
-      <div class="dim" style="font-size:13px;margin-bottom:10px">Rift uses copy-on-write checkouts that preserve the project's build caches. Install the Rift CLI on this device to use it. A git worktree shares the project's repository and starts empty.</div>
+      <div class="dim" style="font-size:13px;margin-bottom:10px">Rift uses copy-on-write checkouts that preserve the project's build caches. It needs the Rift CLI on this device. A git worktree shares the project's repository and starts empty.</div>
       ${isolationFieldHtml()}
+      ${riftInstallHtml()}
     </div>`;
 }
 
@@ -132,6 +134,12 @@ export async function mountIsolation(host, options) {
   const editor = startIsolationEditor(host, options);
   await editor?.ready;
   return editor;
+}
+
+/** The device's panel: its choice, and installing Rift where it is missing. */
+export async function mountDeviceIsolation(host, { callRpc, deviceId, deviceName }) {
+  const install = mountRiftInstall(host, { callRpc, deviceId, deviceName });
+  await Promise.all([mountIsolation(host, { callRpc, deviceId, target: DEVICE_ISOLATION }), install.ready]);
 }
 
 // The project sheet also needs the lifecycle controls while its read is pending.

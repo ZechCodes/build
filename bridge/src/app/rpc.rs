@@ -71,6 +71,7 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "branch.dispatch",
     "branch.finish",
     "bridge.install_update",
+    "bridge.install_rift",
     "capture.answer",
     "capture.cancel",
     "capture.create",
@@ -785,6 +786,7 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "bridge.stats"
             | "bridge.update_status"
             | "bridge.check_update"
+            | "bridge.rift_install_status"
             | "changes.subscribe"
             | "changes.unsubscribe"
             | "rtc.offer"

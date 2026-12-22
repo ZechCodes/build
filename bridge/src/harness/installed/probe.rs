@@ -21,6 +21,12 @@ pub trait CliProbe: Send + Sync {
     /// answers in words Build cannot read, reads as knowing nothing.
     fn read(&self, binary: &str) -> CliReading;
 
+    /// Evidence for the off-RPC spawn refusal. Model discovery and the
+    /// version check may have different costs for the same harness.
+    fn read_for_refusal(&self, binary: &str) -> CliReading {
+        self.read(binary)
+    }
+
     /// Whether this answer failed to learn what the probe asks for and
     /// should be asked again sooner than a successful answer.
     fn needs_retry(&self, reading: &CliReading) -> bool {
@@ -103,12 +109,14 @@ pub(crate) mod child;
 pub(crate) fn command_for_test(binary: &str, args: &[&str]) -> std::process::Command {
     child::command(binary, args, false)
 }
+mod claude_models;
 mod codex_list;
 mod codex_policy;
 pub(crate) use codex_policy::{read as codex_shell_policy, PolicyFailure};
 
 use child::ProbeChild;
 
+pub use claude_models::CLAUDE_MODELS;
 pub use codex_list::CODEX_MODEL_LIST;
 
 #[cfg(test)]

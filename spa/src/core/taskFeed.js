@@ -110,6 +110,9 @@ function feedSnapshot(record, view, live) {
     listKnowledge: view.listKnowledge,
     // An observed empty roster can precede the board that answers a deep link.
     resolutionReady,
+    // A runtime observation can write this record before any read has listed
+    // what the device holds; only a list, empty or not, is an answer.
+    boardListed: Array.isArray(record?.value?.items),
     pending: live ? board.pending || [] : [],
     cached: !live,
   };

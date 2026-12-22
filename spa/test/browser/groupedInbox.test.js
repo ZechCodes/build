@@ -244,7 +244,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
     await page.keyboard.press("Escape");
     await openAndCloseSearch(page, search);
-    expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12", "Build · Project"]);
+    expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12 · Ready", "Build · Project"]);
   }, { width, height: 800, hasTouch: mobile });
 }, 30_000);
 
@@ -266,8 +266,9 @@ for (const width of [1280, 390]) {
       expect(await unreadIcons.nth(2).locator('[data-harness-icon="claude_adk"] svg').isVisible()).toBe(true);
       expect(await list.locator("#group-unread .conversation-count").allTextContents()).toEqual(["3", "1", "2"]);
       expect(await list.locator("#group-unread .conversation-context").allTextContents())
-        .toEqual(["Build · #12", "Build · Project", "Notes · Project"]);
-      expect(await list.locator("#group-unread time").allTextContents()).toEqual(["2m", "8m", "9m"]);
+        .toEqual(["Build · #12 · Ready", "Build · Project", "Notes · Project"]);
+      // Rows keep their recency order but say no time (#201).
+      expect(await list.locator("#group-unread time").count()).toBe(0);
       expect(await groupsIn(list, "inbox-anchored")).toEqual(["working", "idle", "done"]);
       const foot = await list.locator(".inbox-anchored").boundingBox();
       const frame = await list.boundingBox();
@@ -456,7 +457,7 @@ it("shows Closed only when it has recent discarded tasks", async () => {
     expect(await closed.locator(".conversation-name").allTextContents()).toEqual(["Discarded review"]);
     expect(await done.locator(".conversation-name").allTextContents()).toEqual(["Completed work"]);
     expect(await closed.locator(".conversation-icon").getAttribute("aria-label")).toBe("Task, Closed");
-    expect(await closed.locator(".conversation-context").textContent()).toBe("Build · #14");
+    expect(await closed.locator(".conversation-context").textContent()).toBe("Build · #14 · Closed");
     expect(await page.locator("#group-unread .conversation-name").count()).toBe(3);
   }, { width: 1280, height: 800 });
 });
@@ -611,11 +612,11 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
       const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
       return [x, y, width, height];
     }));
-    const expectDot = async (visible) => {
+    const expectDot = async (visible, conversations = 4) => {
       await expect.poll(() => dot.isVisible()).toBe(visible);
       const label = await heading.getAttribute("aria-label");
-      expect(label).toBe(visible ? "Build, 4 conversations, unread activity" : "Build, 4 conversations");
-      expect(await count.textContent()).toBe("4");
+      expect(label).toBe(`Build, ${conversations} conversations${visible ? ", unread activity" : ""}`);
+      expect(await count.textContent()).toBe(String(conversations));
     };
     await heading.click();
     await expectDot(true);
@@ -651,12 +652,15 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     await expectDot(false);
     await writeBuildTaskUnread(page, 6);
     await expectDot(true);
+    // A Done task leaves its project group (#201), taking its unread activity with it.
     await writeBuildTaskUnread(page, 6, "done");
-    await expectDot(false);
+    await expectDot(false, 3);
   }, { width, height: 620, hasTouch: mobile });
 }, 30_000);
 
-it("shows the same agents and tasks in both groupings without workspace or capture rows", async () => {
+const finishedKey = key => key.endsWith(',"done"]') || key.endsWith(',"closed"]');
+
+it("shows the same agents and active tasks in both groupings without workspace or capture rows", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);
     await page.evaluate(async () => {
@@ -721,11 +725,13 @@ it("shows the same agents and tasks in both groupings without workspace or captu
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-status");
 
+      // Grouped by project, only active tasks stay (#201): agents and open tasks match.
+      const active = status.filter(key => !finishedKey(key));
       await filter.click();
       await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
-      expect(await count.textContent()).toBe(statusCount);
+      await expect.poll(async () => parseInt(await count.textContent(), 10)).toBe(active.length);
       await page.locator("[data-inbox-filter-done]").click();
-      expect(await keys()).toEqual(status);
+      expect(await keys()).toEqual(active);
       expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
@@ -750,6 +756,6 @@ it("shows the same agents and tasks in both groupings without workspace or captu
 
     await page.clock.fastForward(72 * 3600_000);
     const afterCutoff = await compare();
-    expect(afterCutoff).toEqual(initial.filter(key => !key.endsWith(',"done"]') && !key.endsWith(',"closed"]')));
+    expect(afterCutoff).toEqual(initial.filter(key => !finishedKey(key)));
   }, { width: 1280, height: 1080 });
 }, 30000);

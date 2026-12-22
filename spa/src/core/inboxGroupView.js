@@ -15,6 +15,7 @@ import "../styles/inboxGroups.css";
 
 const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
   done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" });
+const UNLISTED = "No conversations synced yet";
 const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", closed: "Closed in the last 72 hours" });
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
     ${ICON_CHECK_CHECK}Mark all read</button>`;
@@ -201,6 +202,12 @@ function paintGroupHeading(section, heading, label, rows) {
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }
 
+/** What an empty group says, from what the cache has been told. */
+function emptyText(id, { hiddenUnread, unlisted }) {
+  if (id === "unread" && hiddenUnread) return "No matches";
+  return (unlisted && UNLISTED) || EMPTY[id] || "No conversations";
+}
+
 function paintSection(section, model) {
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
@@ -214,7 +221,7 @@ function paintSection(section, model) {
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));
   const hint = section.querySelector(".conversation-empty");
-  say(hint, id === "unread" && model.hiddenUnread ? "No matches" : (EMPTY[id] || "No conversations"));
+  say(hint, emptyText(id, model));
   hint.hidden = Boolean(rows.length);
   const view = { group: id, showProject: !project, unwatch: Boolean(model.onUnwatch), activeKey: model.activeKey, now: model.now ?? Date.now() };
   paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, model);

@@ -145,8 +145,8 @@ carry in two fields. The refusal `settings.set` and `project.set_isolation` shar
 one private `accept_isolation` parses the wire word and is `availability.lock_reason(parsed).map_or(Ok(()), refuse)`.
 Neither spells a variant — which isolation a volume can lock is `IsolationAvailability`'s fact — so
 `Isolation::from_wire` is all §0.1 still carves out. `settings.get` owns the one availability sentence about a registry
-rather than a volume: with no project registered it answers `cow: Err("no project registered yet")`, beside the
-registry it just read (§5.4). The orchestrator holds no isolation state: creation entry points take the isolation as an
+rather than a volume: with no project registered the device itself answers, from the Rift CLI capability check
+plus the worktrees-root path check (§5.4). The orchestrator holds no isolation state: creation entry points take the isolation as an
 argument, and the reason, when present, joins the events a create already writes.
 
 Every lifecycle verb that cuts or restores a checkout asks the resolver in its decide phase, under the lock, and

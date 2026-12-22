@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_millis(500);
 const MAX_WAIT: Duration = Duration::from_secs(2);
 
+pub(super) fn retry_delay(failures: u32) -> Duration {
+    Duration::from_secs((1u64 << failures.min(5)).min(30))
+}
+
 #[derive(Default)]
 pub(super) struct Scheduler {
     tasks: BTreeMap<String, Pending>,
@@ -75,7 +79,7 @@ impl Scheduler {
         };
         if retry {
             entry.failures = entry.failures.saturating_add(1);
-            entry.retry_after = now + Duration::from_secs((1u64 << entry.failures.min(5)).min(30));
+            entry.retry_after = now + retry_delay(entry.failures);
             entry.due = entry.retry_after;
             entry.queued = true;
         } else {

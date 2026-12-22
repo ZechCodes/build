@@ -54,6 +54,7 @@ struct SyncJob {
     operation: SyncOperation,
     hooks: WorkspaceHooks,
     observation: ReviewInvalidation,
+    _pending_publication: std::sync::Arc<()>,
 }
 
 impl SyncJob {
@@ -270,9 +271,10 @@ impl AppState {
                 })
                 .collect(),
         };
-        Ok(self.defer_review_sync(SyncJob {
+        Ok(Self::defer_review_sync(SyncJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
+            _pending_publication: self.hold_review_publication(&project_id, &review.workspace_id),
             project_id,
             workspace_id: review.workspace_id,
             operation: SyncOperation::Reopen(request),
@@ -288,9 +290,10 @@ impl AppState {
         params.validate()?;
         let (project_id, task, review) = self.pull_request(&params.task_id)?;
         version(&review, params.expected_version)?;
-        Ok(self.defer_review_sync(SyncJob {
+        Ok(Self::defer_review_sync(SyncJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
+            _pending_publication: self.hold_review_publication(&project_id, &review.workspace_id),
             project_id,
             workspace_id: review.workspace_id,
             operation: SyncOperation::Refresh {
@@ -302,7 +305,7 @@ impl AppState {
         }))
     }
 
-    fn defer_review_sync(&mut self, job: SyncJob) -> VerbReply {
+    fn defer_review_sync(job: SyncJob) -> VerbReply {
         VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,

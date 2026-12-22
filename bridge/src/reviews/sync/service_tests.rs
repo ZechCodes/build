@@ -21,7 +21,8 @@ impl Running {
             fixture.store.clone(),
             Arc::new(move || living.load(Ordering::Acquire)),
             Arc::new(move |result| {
-                let _ = sender.send(result);
+                let _ = sender.send(result.clone());
+                PublicationOutcome::Complete
             }),
             Arc::new(move |_| {
                 (!admission_paused.load(Ordering::Acquire)).then(|| Box::new(()) as Box<dyn Send>)

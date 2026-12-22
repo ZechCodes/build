@@ -135,7 +135,9 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     git_in(working, &["push"]);
     let task = pr["task"]["id"].as_str().unwrap().to_owned();
     let store = state.store.as_ref().unwrap().clone();
-    let shared = state.shared();
+    state.initialize_snapshot_projection();
+    // Exercise the review worker without periodic Device waiters.
+    let shared = Arc::new(AppMutex::new(state));
     let (before_publish, gate) = OffLockGate::new();
     let view = {
         let mut app = shared.lock().unwrap();
@@ -147,6 +149,21 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
             .as_u64()
             .unwrap()
     };
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    let disjoint_task = OwnerChain {
+        task: Some("unrelated-task".into()),
+        ..OwnerChain::project("unrelated-project")
+    };
+    let disjoint = shared
+        .scopes()
+        .reserve(
+            "test.disjoint_task",
+            ScopeSet::builder()
+                .exclusive(&disjoint_task, ScopeLevel::Task)
+                .build(),
+            None,
+        )
+        .unwrap();
     let mut sync = AppState::spawn_review_sync(Arc::clone(&shared))
         .await
         .unwrap();
@@ -156,6 +173,15 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     })
     .await
     .unwrap();
+    let bindings = store
+        .load_review_sync_state(&task)
+        .unwrap()
+        .unwrap()
+        .bindings;
+    let journal =
+        crate::reviews::sync::reconcile::recovery::CaptureJournal::acquire(&task, &bindings)
+            .expect("review reconciliation released its capture fence before publication");
+    drop(journal);
     let committed_version = store.load_review(&task).unwrap().unwrap().version;
     assert_eq!(committed_version, 2);
     assert_eq!(published_version(), 1);
@@ -167,9 +193,13 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     tokio::pin!(turn);
     assert!(futures_util::poll!(turn.as_mut()).is_pending());
     tokio::time::advance(Duration::from_secs(4)).await;
+    tokio::time::resume();
     drop(gate);
-    turn.await;
+    tokio::time::timeout(Duration::from_secs(10), turn)
+        .await
+        .expect("review publication finishes with the disjoint Task grant held");
     assert_eq!(published_version(), committed_version);
+    drop(disjoint);
 }
 
 #[test]

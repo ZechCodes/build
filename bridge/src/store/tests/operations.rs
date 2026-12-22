@@ -27,7 +27,8 @@ fn frozen_legacy_delivery_rejects_a_replaced_durable_generation_without_writing(
             &old_id,
             old_generation,
             &[message],
-            MessageDeliveryStatus::Sent
+            MessageDeliveryStatus::Sent,
+            || true,
         )
         .unwrap()
         .is_none());
@@ -69,6 +70,7 @@ fn frozen_legacy_delivery_deduplicates_exact_selection_and_excludes_managed_mess
                 messages[1].clone(),
             ],
             MessageDeliveryStatus::Sent,
+            || true,
         )
         .unwrap()
         .unwrap();

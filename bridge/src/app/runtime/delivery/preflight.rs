@@ -570,17 +570,6 @@ pub(in crate::app) fn deliver(
         if say.is_none() && names.is_empty() {
             return Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))));
         }
-        if let Some(payload) = legacy_payload.as_ref() {
-            if let Err(error) = s.record_legacy_delivery_status(
-                owner,
-                agent_id,
-                payload,
-                crate::thread::MessageDeliveryStatus::Submitted,
-            ) {
-                names.release(&mut s, owner, agent_id);
-                return Err(error);
-            }
-        }
         if (names.agent || turn.reads_unread_thread())
             && s.store.is_some()
             && !handoff_still_current(
@@ -592,17 +581,11 @@ pub(in crate::app) fn deliver(
             )
         {
             names.release(&mut s, owner, agent_id);
-            if let Some(payload) = legacy_payload.as_ref() {
-                // No provider write was attempted. Make precisely the frozen
-                // messages eligible for the next delivery, including old rows.
-                s.record_legacy_delivery_status(
-                    owner,
-                    agent_id,
-                    payload,
-                    crate::thread::MessageDeliveryStatus::Queued,
-                )?;
-            }
             return Ok(DeliveryOutcome::Delivered(None));
+        }
+        if let Err(outcome) = submit_legacy_input(&mut s, turn, legacy_payload.as_ref()) {
+            names.release(&mut s, owner, agent_id);
+            return Ok(outcome);
         }
         if let (true, Some(instance)) = (
             *interrupt && spawned == Spawned::Warm,
@@ -762,6 +745,32 @@ pub(in crate::app) fn deliver(
         );
     }
     Ok(delivered)
+}
+
+/// Submit only once the exact binding and live tab have been checked. The
+/// same reservation protects them while SQLite checks the physical checkout.
+fn submit_legacy_input(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    payload: Option<&FrozenLegacyDelivery>,
+) -> Result<(), DeliveryOutcome> {
+    let Some(payload) = payload else {
+        return Ok(());
+    };
+    let raw = app.stored_checkout(&turn.owner);
+    match app.submit_legacy_delivery(&turn.owner, &turn.agent_id, payload, || {
+        raw.is_some_and(|raw| AppState::canonical_root(&raw) == turn.root)
+    }) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(DeliveryOutcome::Delivered(None)),
+        Err(error) => {
+            eprintln!(
+                "submit legacy delivery {}/{}: {error}",
+                turn.owner, turn.agent_id
+            );
+            Err(DeliveryOutcome::Deferred)
+        }
+    }
 }
 
 /// Update the clock under the same grant that checked for a concurrent completion.

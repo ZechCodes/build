@@ -225,8 +225,36 @@ impl AgentWrite<'_> {
         frozen: &FrozenLegacyDelivery,
         status: MessageDeliveryStatus,
     ) -> Result<(), String> {
+        self.record_checked_legacy_delivery_status(owner_id, agent_id, frozen, status, || true)
+            .map(|_| ())
+    }
+
+    pub(in crate::app) fn submit_legacy_delivery(
+        &mut self,
+        owner_id: &str,
+        agent_id: &str,
+        frozen: &FrozenLegacyDelivery,
+        target_is_current: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
+        self.record_checked_legacy_delivery_status(
+            owner_id,
+            agent_id,
+            frozen,
+            MessageDeliveryStatus::Submitted,
+            target_is_current,
+        )
+    }
+
+    fn record_checked_legacy_delivery_status(
+        &mut self,
+        owner_id: &str,
+        agent_id: &str,
+        frozen: &FrozenLegacyDelivery,
+        status: MessageDeliveryStatus,
+        target_is_current: impl FnOnce() -> bool,
+    ) -> Result<bool, String> {
         if frozen.payload.messages.is_empty() || !frozen.is_current(self, owner_id, agent_id) {
-            return Ok(());
+            return Ok(false);
         }
         let payload = &frozen.payload;
         let committed = match self.with_store(|store| {
@@ -236,14 +264,22 @@ impl AgentWrite<'_> {
                 frozen.generation_revision,
                 &payload.messages,
                 status,
+                target_is_current,
             )
         }) {
             Some(result) => {
                 let committed = result.map_err(|error| format!("legacy message store: {error}"))?;
                 let Some(committed) = committed else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 self.apply_delivery_items(&committed);
+                if status == MessageDeliveryStatus::Submitted {
+                    // The exact rows and the owner counter committed together.
+                    // Submission needs no second save before calling the provider.
+                    self.changes
+                        .note_entity(&frozen.address.conversation_entity_id);
+                    return Ok(true);
+                }
                 Some(committed)
             }
             None => None,
@@ -255,7 +291,7 @@ impl AgentWrite<'_> {
             }
             Ok(serde_json::Value::Null)
         })?;
-        Ok(())
+        Ok(true)
     }
 }
 

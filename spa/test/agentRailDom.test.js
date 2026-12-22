@@ -9013,6 +9013,48 @@ describe("cached project worker rail", () => {
     expect(panel().querySelector(".rail-project-agents-update")).toBeNull();
   });
 
+  it("remembers the project conversation owner after a rename on the project page", async () => {
+    const projectsAddress = { deviceId: "dev-1", entityId: "", kind: "projects" };
+    const project = { project_id: "p1", name: "Build", entity_id: owner };
+    payload = { kind: "project", entity_id: owner, project_id: "p1", pinned_agent_id: "project-pin", agents: [pin()] };
+    await writeRailBoard({
+      items: [payload, { kind: "workspace", entity_id: "workspace-owner", project_id: "p1", workspace_id: "ws",
+        agents: [agent({ id: "workspace-agent", topic: "Workspace work" })] }],
+      projects: [project],
+      workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }],
+    });
+    const projectPage = { kind: "project", entityId: owner, openAgentId: "project-pin" };
+    const workspacePage = railAddress({
+      kind: "workspace", workspaceId: "ws", openAgentId: "project-pin", projectAgent: { projectId: "p1" },
+    });
+    const projectLink = () => panel()?.querySelector(".chat-head-project");
+    const projectBubble = () => railHost().querySelector('[data-bubble="project"]');
+    const workspaceBubble = () => railHost().querySelector('[data-agent="workspace-agent"]');
+    await mount({ ...projectPage, projectName: project.name, hosted: true }, () => waitForRailPaint(() => {
+      expect(railHost().querySelector('[data-agent="project-pin"]')).toBeTruthy();
+      expect(projectLink()?.textContent).toBe("Build");
+    }));
+
+    expect(rail.retarget(workspacePage)).toBe(true);
+    await waitForRailPaint(() => expect(workspaceBubble()).toBeTruthy());
+    expect(rail.retarget(railAddress(projectPage))).toBe(true);
+    await writeCached(projectsAddress, [{ ...project, name: "Renamed Build" }]);
+    await waitForRailPaint(() => expect(projectLink()?.textContent).toBe("Renamed Build"));
+
+    // Clear the list so the next swap must use the remembered owner.
+    await writeCached(projectsAddress, []);
+    expect(rail.retarget(workspacePage)).toBe(true);
+    await waitForRailPaint(() => expect(workspaceBubble()).toBeTruthy());
+    workspaceBubble().click();
+    await waitForRailPaint(() => expect(headWho()).toBe("Workspace work"));
+    expect(projectBubble()?.dataset.agent).toBe(owner);
+
+    projectBubble().click();
+    await waitForRailPaint(() => expect(panel()?.querySelector(".chat-head-scope")?.dataset.scope).toBe("project"));
+    expect(projectLink()?.textContent).toBe("Renamed Build");
+    expect(callsTo("project.ensure_conversation")).toEqual([]);
+  });
+
   it("uses project-agent update copy when a cached chooser reaches an older bridge", async () => {
     await mountWorkers();
     railHost().querySelector('[data-bubble="add"]').click();

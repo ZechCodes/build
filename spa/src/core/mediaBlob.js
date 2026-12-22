@@ -12,6 +12,9 @@ export function createMediaBody(pages, mime, onBuilt = () => {}) {
   return { pages, mime: mime || "application/octet-stream", blob: null, onBuilt };
 }
 
+/** The body of a file the page already holds whole, such as a staged upload. */
+export const mediaBodyOfBlob = (blob) => ({ ...createMediaBody(null, blob.type), blob });
+
 function blobOf(body) {
   if (body.blob) return body.blob;
   let blob = null;

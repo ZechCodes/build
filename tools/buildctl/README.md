@@ -117,7 +117,13 @@ Individual lines over 4 KiB are omitted from the displayed tail.
 Staged binaries are immutable and reused for the same commit. The service
 installer runs quietly on success. On failure buildctl reports its exit code
 and redacted stderr. Undecodable bytes that remain after redaction appear as
-replacement characters. After installation,
+replacement characters. Before writing the unit, the installer makes a
+read-only pairing status request. It retries a transient request failure once.
+If the API asks for more than two seconds before retrying, the installer
+reports the failure immediately. A definitive pairing response ends the
+check. The installer runs its unit activation steps once after approval.
+
+After installation,
 systemd is reloaded, the dev unit is stopped, log positions are sampled, and the
 unit starts again. Up to 60 seconds are allowed for an active unit, the running
 executable's SHA-256 matching the staged binary, and fresh transport evidence.

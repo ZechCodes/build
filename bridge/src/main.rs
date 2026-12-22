@@ -1340,7 +1340,7 @@ async fn pair_device(
         eprintln!("{}", retired.notice(&cfg.home));
     }
     let loaded = load_stored_identity(cfg).await?;
-    let owner = approved_owner(cfg).await?;
+    let owner = approved_owner(cfg, PairingStatusCheck::Once).await?;
     Ok(loaded.outcome.paired_to(&owner))
 }
 
@@ -1350,7 +1350,7 @@ async fn pair_device(
 /// anything is written.
 async fn install_service() {
     let cfg = bridge_config();
-    let owner = match approved_owner(&cfg).await {
+    let owner = match approved_owner(&cfg, PairingStatusCheck::RetryTransient).await {
         Ok(owner) => owner,
         Err(reason) => {
             eprintln!("not installing: {reason}");
@@ -1421,12 +1421,17 @@ fn kept_identity_note(identity_file: &std::path::Path) -> Option<String> {
     })
 }
 
+enum PairingStatusCheck {
+    Once,
+    RetryTransient,
+}
+
 /// The install gate: a local identity AND a live api confirmation that this
 /// device is approved and owned by an account, never the local flag alone.
 /// `Err` is the reason, in the operator's words and with no prefix — the caller
 /// says what it is refusing to do, because `pair` and `install-service` refuse
 /// different things on the same answer.
-async fn approved_owner(cfg: &BridgeConfig) -> Result<String, String> {
+async fn approved_owner(cfg: &BridgeConfig, check: PairingStatusCheck) -> Result<String, String> {
     let identity_path = &cfg.identity_file;
     let stored = identity::load(identity_path)
         .map_err(|error| format!("could not load identity from {identity_path:?}: {error}"))?;
@@ -1434,9 +1439,15 @@ async fn approved_owner(cfg: &BridgeConfig) -> Result<String, String> {
         None => Err("no identity".to_string()),
         Some(stored) => {
             let client = pairing::status_client();
-            pairing::fetch_status(&client, &cfg.api_url, &stored.device_id)
-                .await
-                .map_err(|error| error.to_string())
+            let status = match check {
+                PairingStatusCheck::Once => {
+                    pairing::fetch_status(&client, &cfg.api_url, &stored.device_id).await
+                }
+                PairingStatusCheck::RetryTransient => {
+                    pairing::fetch_install_status(&client, &cfg.api_url, &stored.device_id).await
+                }
+            };
+            status.map_err(|error| error.to_string())
         }
     };
     service::check_install_gate(stored.as_ref(), api_status.as_ref().map_err(String::as_str))

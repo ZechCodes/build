@@ -1264,6 +1264,7 @@ mod tests {
 
     use super::*;
     use crate::app::AppMutex;
+    use crate::http::test_time::{with_manual_time, WATCHDOG};
     use crate::{execution::FrameHandler, timing::FrameClock};
     use axum::{body::Body, http::header::CONTENT_TYPE};
     use futures_util::stream;
@@ -1511,7 +1512,11 @@ mod tests {
         let handler = FrameHandler::new(clock, move |_, frame, _| {
             if call_count.fetch_add(1, Ordering::SeqCst) == 0 {
                 entered_tx.send(()).unwrap();
-                release_rx.lock().unwrap().recv().unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(WATCHDOG)
+                    .expect("the HTTP test releases its blocked handler");
             }
             json!({"id": frame.payload["id"], "ok": true, "result": {}})
         })
@@ -1531,7 +1536,7 @@ mod tests {
 
     async fn retire_test_grant(expires: bool, live: &AtomicBool) {
         if expires {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::advance(retirement_lifetime(true)).await;
         } else {
             live.store(false, Ordering::SeqCst);
         }
@@ -2422,14 +2427,17 @@ mod tests {
         socket_b.flush().await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn queued_request_keeps_its_exact_grant_after_overlapping_renewal() {
-        pending_request_is_not_renewed_by_an_overlapping_grant(false).await;
+        with_manual_time(pending_request_is_not_renewed_by_an_overlapping_grant(
+            false,
+        ))
+        .await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn queued_request_keeps_its_exact_expiry_after_overlapping_renewal() {
-        pending_request_is_not_renewed_by_an_overlapping_grant(true).await;
+        with_manual_time(pending_request_is_not_renewed_by_an_overlapping_grant(true)).await;
     }
 
     async fn live_requests_survive_later_grant_retirement(expire_b: bool) {
@@ -2519,14 +2527,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn live_in_handler_and_queued_requests_survive_later_expired_grant() {
-        live_requests_survive_later_grant_retirement(true).await;
+        with_manual_time(live_requests_survive_later_grant_retirement(true)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn live_in_handler_and_queued_requests_survive_later_revoked_grant() {
-        live_requests_survive_later_grant_retirement(false).await;
+        with_manual_time(live_requests_survive_later_grant_retirement(false)).await;
     }
 
     #[tokio::test]
@@ -3094,17 +3102,17 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn pending_live_output_survives_later_expired_grant() {
-        pending_live_output_survives_later_grant_retirement(true).await;
+        with_manual_time(pending_live_output_survives_later_grant_retirement(true)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn pending_live_output_survives_later_revoked_grant() {
-        pending_live_output_survives_later_grant_retirement(false).await;
+        with_manual_time(pending_live_output_survives_later_grant_retirement(false)).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn authenticated_trickle_body_cannot_outlive_grant() {
         let app = router_with(
             execution(),
@@ -3116,9 +3124,14 @@ mod tests {
                 )),
             }),
         );
-        let chunks = stream::unfold((), |_| async {
+        let chunks_read = Arc::new(AtomicUsize::new(0));
+        let chunks = stream::unfold(chunks_read.clone(), |count| async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            Some((Ok::<_, std::io::Error>(bytes::Bytes::from_static(b" ")), ()))
+            count.fetch_add(1, Ordering::SeqCst);
+            Some((
+                Ok::<_, std::io::Error>(bytes::Bytes::from_static(b" ")),
+                count,
+            ))
         });
         let response = tokio::time::timeout(
             std::time::Duration::from_millis(150),
@@ -3128,6 +3141,10 @@ mod tests {
         .expect("grant deadline ends a body that keeps beating the idle timeout")
         .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            chunks_read.load(Ordering::SeqCst) > 0,
+            "the grant was live at body admission"
+        );
     }
 
     #[tokio::test]
@@ -3156,8 +3173,12 @@ mod tests {
         drop(response);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn matrix_3_production_tls_socket_fences_revocation_and_expiry() {
+        with_manual_time(production_tls_socket_fences_revocation_and_expiry()).await;
+    }
+
+    async fn production_tls_socket_fences_revocation_and_expiry() {
         let dir = tempfile::tempdir().unwrap();
         let rcgen::CertifiedKey { cert, key_pair } =
             rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
@@ -3249,7 +3270,10 @@ mod tests {
             port: u16,
             request: String,
         ) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
-            let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            let socket = tokio::net::TcpSocket::new_v4().unwrap();
+            socket.set_recv_buffer_size(128 * 1024).unwrap();
+            let socket = socket
+                .connect((std::net::Ipv4Addr::LOCALHOST, port).into())
                 .await
                 .unwrap();
             let mut socket = connector
@@ -3292,34 +3316,12 @@ mod tests {
 
         let mut live_b = None;
         for revoke in [false, true] {
-            let socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .unwrap();
-            let mut socket = connector
-                .connect(
-                    rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-                    socket,
-                )
-                .await
-                .unwrap();
             let request = format!(
                 "PATCH /v1/settings HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://app.example\r\nAuthorization: Bearer grant-a\r\nX-Build-Session: {session_id}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
             );
-            socket.write_all(request.as_bytes()).await.unwrap();
+            let mut socket = request_socket(&connector, port, request).await;
             let authority = authority_rx.recv().await.unwrap();
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                loop {
-                    if authority.has_pending_write() {
-                        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                        if authority.has_pending_write() {
-                            break;
-                        }
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("the unread production TLS response must park a socket write");
+            wait_for_pending_output(&authority).await;
             if revoke {
                 let renewal = client
                     .patch(format!("{base}/v1/settings"))
@@ -3344,28 +3346,7 @@ mod tests {
                 live_b = Some(response_b);
                 a_live.store(false, Ordering::SeqCst);
             }
-            let mut response = Vec::new();
-            let read = tokio::time::timeout(
-                std::time::Duration::from_secs(4),
-                socket.read_to_end(&mut response),
-            )
-            .await
-            .expect("the socket response must settle");
-            let split = response
-                .windows(4)
-                .position(|window| window == b"\r\n\r\n")
-                .map(|position| position + 4)
-                .expect("HTTP response has headers");
-            let headers = std::str::from_utf8(&response[..split]).unwrap();
-            let content_length = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length: ")
-                        .and_then(|value| value.parse::<usize>().ok())
-                })
-                .expect("bounded resource response has a content length");
-            let received = response.len() - split;
+            let (read, received, content_length) = read_response(&mut socket).await;
             if revoke {
                 assert!(
                     read.is_err() || received < content_length,
@@ -3501,7 +3482,9 @@ mod tests {
             .lock()
             .unwrap()
             .expect("B verifier fixes one absolute deadline at admission");
-        tokio::time::sleep_until(expiry).await;
+        // End B's authority only after its socket has a pending write. Advance
+        // one timer tick past its exact deadline so its wake can run.
+        tokio::time::advance(expiry - Instant::now() + std::time::Duration::from_millis(1)).await;
         runtime.state.reap_ended();
 
         tokio::time::timeout(std::time::Duration::from_secs(2), async {

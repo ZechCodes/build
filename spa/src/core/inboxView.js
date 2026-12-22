@@ -33,7 +33,7 @@ import { shellSelection } from "./shell.js";
 import { messageOf } from "./text.js";
 import { followWatchedTasks } from "./watchedTaskFollower.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
-import { beginTaskWatchMutation, settleTaskWatchMutation } from "./taskWatchAuthority.js";
+import { beginTaskWatchMutation, fullTaskWatchAnswer, settleTaskWatchMutation } from "./taskWatchAuthority.js";
 import { createInboxClock } from "./inboxClock.js";
 
 let conversations = null;
@@ -255,8 +255,7 @@ async function unwatchTask(entry) {
 
 function validateUnwatchAnswer(entry, answer) {
   if (!answer || !Object.hasOwn(answer, "task")) return;
-  const task = answer.task;
-  if (task?.id !== entry.taskId || task.project_id !== entry.projectId || task.watched !== false || typeof task.body !== "string") {
+  if (!fullTaskWatchAnswer(answer, { taskId: entry.taskId, projectId: entry.projectId, watched: false })) {
     throw new Error("Expected a matching full task unwatch response");
   }
 }

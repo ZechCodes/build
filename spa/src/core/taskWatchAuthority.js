@@ -311,18 +311,28 @@ function watchAcknowledgment(owner, contentRead, context) {
     watchRetirementEpoch: context.watchRetirementEpoch };
 }
 
-const matchingWatchAnswer = (owner, answer) => answer?.task?.id === owner.taskId
-  && answer.task.project_id === owner.scope.projectId && typeof answer.task.body === "string"
-  && (answer.task.watched === true) === owner.watched;
+/** A watch reply for exactly this task and press, with its watch state spelled
+ * out, or null. A full bridge task omits `watched` when it is off, so only an
+ * absent key reads as false; a present value must be the boolean asked for. */
+export function fullTaskWatchAnswer(answer, { taskId, projectId, watched }) {
+  const task = answer?.task;
+  if (task?.id !== taskId || task.project_id !== projectId || typeof task.body !== "string") return null;
+  const answered = Object.hasOwn(task, "watched") ? task.watched : false;
+  return answered === watched ? { ...answer, task: { ...task, watched } } : null;
+}
+
+const ownerWatchAnswer = (owner, answer) => fullTaskWatchAnswer(answer,
+  { taskId: owner.taskId, projectId: owner.scope.projectId, watched: owner.watched });
 
 // Matching full acknowledgments use the action cache's one shared transaction.
 // Malformed/no-task answers only release their own pending owner; they cannot
 // establish a watch observation or fabricate a full canonical response.
 export async function settleTaskWatchMutation(owner, { answer, contentRead, rollback = false, accept = () => true } = {}) {
   if (!owner?.id || !owner.scope) return false;
-  if (!rollback && matchingWatchAnswer(owner, answer)) {
+  const matched = rollback ? null : ownerWatchAnswer(owner, answer);
+  if (matched) {
     const { cacheTaskWaitingOnResponse } = await import("./taskWaitingOnCache.js");
-    return cacheTaskWaitingOnResponse(owner.scope.deviceId, owner.scope.projectId, answer,
+    return cacheTaskWaitingOnResponse(owner.scope.deviceId, owner.scope.projectId, matched,
       { contentRead, issuedRead: contentRead?.readOrder, accept, watchOwner: owner });
   }
   const { cleanupTaskWatchMutation } = await import("./taskWaitingOnCache.js");

@@ -475,7 +475,8 @@ const sourceFingerprintParts = {
   // #1215 inboxView.js chatInBlock: the head Chat button reuses openEntry (markSeen + navigation); no RPC or mutation dispatch.
   // #1310: redraw from the device cache readback with the existing RPC call sites.
   // #206: the project menu hands its choice back as a DOM event to the same four actions; RPC call sites and assignment edges are unchanged.
-  "core/inboxView.js": ["3d97cceb", "4fde4e69", "a0e41809", "66cca355", "90888c7c", "5f3bd9fa", "f252e10c", "b01db27f"],
+  // #254: read an omitted watched in the unwatch reply as off; RPC call sites and params are unchanged.
+  "core/inboxView.js": ["3c0ef05d", "8831ac75", "dac87c8d", "5af42fab", "500286a0", "962070cc", "9dd13206", "2a4fdcf3"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
@@ -591,7 +592,8 @@ const sourceFingerprintParts = {
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
-  "core/trackerTaskPage.js": ["3217a2aa", "68f12a70", "3f9eb8dd", "e0434f06", "fa9c73dc", "b3b7bdaa", "e7c17ee3", "383ff334"],
+  // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
+  "core/trackerTaskPage.js": ["999da9ea", "e86c1538", "412267f4", "5cd545e3", "b038a790", "84afbf05", "03977a6b", "bf48740d"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

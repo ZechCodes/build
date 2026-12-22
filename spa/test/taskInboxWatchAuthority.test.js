@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { task } from "./trackerWireFixture.js";
 import { fakeSession } from "./deviceSessionFixture.js";
+import unwatchFixture from "../../fixtures/api/v1/tasks.unwatch.json";
 
 const deviceId = "inbox-shared-watch", projectId = "proj-1", taskId = "task-watch";
 const html = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -15,6 +16,10 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
+// The bridge's own serialized reply. A full task row says nothing about a watch
+// that is off, so its unwatch reply has no `watched` key.
+const serializedReply = (extra = {}) => ({ task: { ...structuredClone(unwatchFixture.result.task),
+  id: taskId, project_id: projectId, number: 42, ...extra } });
 let runtime;
 
 beforeEach(() => {
@@ -117,7 +122,40 @@ it("contains a refused inbox owner registration and sends no unwatch RPC", async
   expect(mounted.shownRow()).not.toBeNull();
 });
 
-it.each(["foreign task", "foreign project", "null task", "opposite watch", "missing body"])(
+it("accepts the bridge's serialized unwatch reply, stays gone after a refresh and returns when watched again", async () => {
+  const mounted = await mountInbox();
+  const notices = await import("../src/core/notify.js");
+  const watch = await import("../src/core/taskWatchAuthority.js");
+  const notice = vi.spyOn(notices, "notifyError").mockImplementation(() => {});
+  const reply = serializedReply({ updated_at: new Date(Date.parse(mounted.row.updated_at) + 60_000).toISOString() });
+  expect(reply.task).not.toHaveProperty("watched");
+  mounted.unwatch();
+  await vi.waitFor(() => expect(mounted.session.call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
+  mounted.pending.resolve(reply);
+  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  expect(notice).not.toHaveBeenCalled();
+  const held = (await runtime.tracker.readTasksRecord(deviceId, projectId)).tasks[0];
+  expect(held).toMatchObject({ watched: false, title: reply.task.title });
+  expect(held).not.toHaveProperty("__task_watch_intent");
+  expect(await watch.readTaskWatchState({ deviceId, projectId })).toMatchObject({ pendingCount: 0, uncertain: false, eligible: true });
+  expect(mounted.shownRow()).toBeNull();
+
+  // A remounted Inbox paints the same answer from the cache.
+  runtime.inbox.unmountInboxList();
+  runtime.inbox.mountInboxList(() => {});
+  await new Promise((done) => setTimeout(done, 50));
+  expect(mounted.shownRow()).toBeNull();
+
+  const contentRead = await runtime.content.captureTaskContentRead(mounted.address, { revalidate: "full" });
+  const again = { ...reply.task, watched: true, updated_at: new Date(Date.parse(reply.task.updated_at) + 60_000).toISOString() };
+  await runtime.tracker.writeTasksRecord(deviceId, projectId, runtime.tracker.tasksRecord([
+    runtime.content.observeTaskContent(again, { contentRead, coverage: "full" }),
+  ], [], contentRead.readOrder));
+  await vi.waitFor(() => expect(mounted.shownRow()).not.toBeNull());
+});
+
+it.each(["foreign task", "foreign project", "null task", "opposite watch", "missing body",
+  "null watch", "text watch", "undefined watch"])(
   "rolls back and reports an inbox acknowledgment with %s instead of a matching full task", async (kind) => {
     const mounted = await mountInbox();
     const notices = await import("../src/core/notify.js");
@@ -130,6 +168,9 @@ it.each(["foreign task", "foreign project", "null task", "opposite watch", "miss
     if (kind === "foreign project") answer.project_id = "foreign-project";
     if (kind === "opposite watch") answer.watched = true;
     if (kind === "missing body") delete answer.body;
+    if (kind === "null watch") answer.watched = null;
+    if (kind === "text watch") answer.watched = "false";
+    if (kind === "undefined watch") answer.watched = undefined;
     mounted.pending.resolve({ task: kind === "null task" ? null : answer });
     await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
     expect(notice).toHaveBeenCalledWith(expect.stringContaining("Couldn't stop watching"), expect.any(String));
@@ -153,4 +194,18 @@ it("retains the legacy no-task inbox acknowledgment without fabricating a full t
   expect(shared.pendingCount).toBe(0);
   expect(shared.uncertain).toBe(false);
   expect(shared.eligible).toBe(true);
+});
+
+it("keeps newer server state when the serialized unwatch reply is late", async () => {
+  const mounted = await mountInbox();
+  mounted.unwatch();
+  await vi.waitFor(() => expect(mounted.session.call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }));
+  const at = (minutes) => new Date(Date.parse(mounted.row.updated_at) + minutes * 60_000).toISOString();
+  const contentRead = await runtime.content.captureTaskContentRead(mounted.address, { revalidate: "full" });
+  await runtime.tracker.writeTasksRecord(deviceId, projectId, runtime.tracker.tasksRecord([
+    runtime.content.observeTaskContent({ ...mounted.row, title: "Newer title", updated_at: at(2) }, { contentRead, coverage: "full" }),
+  ], [], contentRead.readOrder));
+  mounted.pending.resolve(serializedReply({ title: "Older title", updated_at: at(1) }));
+  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  expect((await runtime.tracker.readTasksRecord(deviceId, projectId)).tasks[0]).toMatchObject({ title: "Newer title", watched: false });
 });

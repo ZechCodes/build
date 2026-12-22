@@ -20,10 +20,19 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups(TRACKER) }); }, 60_000);
 afterAll(async () => { await session?.close(); });
 
-const settle = (page) => page.evaluate(() =>
-  Promise.all(document.getAnimations().filter((effect) => effect.effect.getTiming().iterations !== Infinity)
-    .map((effect) => effect.finished.catch(() => {})))
-    .then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+/** Waits until nothing with an end is animating and the pills have stood still
+ *  for ten frames. A transition that is replaced ends early, so waiting for the
+ *  ones running at the start would measure a panel still on its way. */
+const settle = (page) => page.evaluate(async () => {
+  const moving = () => document.getAnimations().some((effect) => effect.effect.getTiming().iterations !== Infinity);
+  const top = () => document.querySelector("[data-floating-panels-bar]")?.getBoundingClientRect().top;
+  for (let still = 0, last = top(); still < 10;) {
+    await new Promise(requestAnimationFrame);
+    const now = top();
+    still = !moving() && now === last ? still + 1 : 0;
+    last = now;
+  }
+});
 
 /** Runs in the page: a long conversation, seven sub-agents and three tasks. */
 async function seedActivity({ deviceId, projectId, agentId, tasks }) {
@@ -168,7 +177,7 @@ describe.each([
       await expect.poll(async () => (await page.evaluate(seen)).scrollTop).toBeGreaterThan(before.scrollTop);
       await settle(page);
       const after = await page.evaluate(seen);
-      expect(after.bar.top).toBeCloseTo(before.bar.top, 0);
+      expect(after.bar).toEqual(before.bar);
       expectPillsClear(after);
       await page.keyboard.press("Escape");
       await settle(page);

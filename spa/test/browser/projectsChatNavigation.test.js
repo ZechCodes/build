@@ -447,6 +447,13 @@ it.each([
           : host.locator(".task-chat-message").first();
         await firstMessage.waitFor();
         expect((await firstMessage.boundingBox()).y).toBeGreaterThanOrEqual(measured.header.bottom);
+        if (kind === "task") {
+          // Only the bar shares the native controls' row: the title starts
+          // below it, in line with the messages.
+          const name = await head.locator(".task-chat-title").boundingBox();
+          expect(name.x).toBe((await firstMessage.boundingBox()).x);
+          expect(name.y).toBeGreaterThanOrEqual(44);
+        }
         await back.focus();
         await page.keyboard.press("Tab");
         const next = open;

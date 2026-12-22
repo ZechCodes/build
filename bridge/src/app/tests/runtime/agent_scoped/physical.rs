@@ -1063,6 +1063,15 @@ impl Alias {
     }
 
     fn startup_ends_with(&self, end: StartupEnd, confirm: impl FnOnce() -> bool + Send + 'static) {
+        self.end_at_next_handoff(end, confirm);
+        self.deliver_retry();
+    }
+
+    fn end_at_next_handoff(
+        &self,
+        end: StartupEnd,
+        confirm: impl FnOnce() -> bool + Send + 'static,
+    ) {
         use crate::app::runtime::sessions::SessionEndReason;
 
         let session = self.observe(false, false);
@@ -1104,7 +1113,6 @@ impl Alias {
             }
             assert_eq!(tab.end.reason(), Some(expected));
         }));
-        self.deliver_retry();
     }
 
     fn startup_exits_twice(&self, operation: &str) {
@@ -1534,6 +1542,16 @@ impl Alias {
         fixture
     }
 
+    fn start_project_agent(&self) {
+        crate::app::agent_start(
+            &self.state,
+            &SessionSender::detached("start"),
+            &json!({"id": self.turn.owner, "agent_id": self.turn.agent_id}),
+            &a_frame(&self.state),
+        )
+        .unwrap();
+    }
+
     fn post_project_message(&self, operation: &str, body: &str) {
         let reply = self.state.lock().unwrap().handle(req(
             "thread.post",
@@ -1566,13 +1584,7 @@ fn check_project_user_post_resume(explicit_start: bool) {
             !turns.is_empty(),
             "the post must be able to resume by itself"
         );
-        crate::app::agent_start(
-            &fixture.state,
-            &SessionSender::detached("start"),
-            &json!({"id": fixture.turn.owner, "agent_id": fixture.turn.agent_id}),
-            &a_frame(&fixture.state),
-        )
-        .unwrap();
+        fixture.start_project_agent();
         assert!(
             fixture.log.turns().is_empty(),
             "the start must wait for the post's batch"
@@ -1583,15 +1595,24 @@ fn check_project_user_post_resume(explicit_start: bool) {
     }
     fixture.deliver_retry();
 
-    for operation in ["original-project-post", "next-project-post"] {
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            ("next-project-post", "new words"),
+        ],
+    );
+}
+
+fn assert_project_posts_delivered(fixture: &Alias, posts: &[(&str, &str)]) {
+    let turns = fixture.log.turns();
+    assert_eq!(turns.len(), posts.len(), "{turns:?}");
+    for (turn, (operation, words)) in turns.iter().zip(posts) {
         let receipt = fixture.retry_receipt(operation);
         assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
         assert_eq!(receipt.execution_error, None);
+        assert!(turn.contains(words), "{turns:?}");
     }
-    let turns = fixture.log.turns();
-    assert_eq!(turns.len(), 2, "{turns:?}");
-    assert!(turns[0].contains("original words"), "{turns:?}");
-    assert!(turns[1].contains("new words"), "{turns:?}");
 }
 
 #[test]
@@ -1639,4 +1660,125 @@ fn project_agent_post_does_not_resume_paused_startup() {
         );
     }
     assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn project_user_task_dispatch_does_not_resume_paused_startup() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::paused_project_agent();
+    let operation = {
+        let mut app = fixture.state.lock().unwrap();
+        let project = app.project_of(&fixture.turn.owner).unwrap();
+        let task = crate::app::tests::tracker::filed(&mut app, &project, "Check the task dispatch");
+        let task_id = task["id"].as_str().unwrap();
+        let reply = app.handle(req(
+            "tasks.assign",
+            json!({
+                "task_id": task_id, "assignee": { "kind": "project_agent" },
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let dispatch = &reply["result"]["dispatch"];
+        assert_eq!(
+            dispatch["agent_id"].as_str(),
+            Some(fixture.turn.agent_id.as_str())
+        );
+        let operation = dispatch["operation_id"].as_str().unwrap();
+        let thread = app
+            .agent_conversation(&fixture.turn.owner, Some(&fixture.turn.agent_id))
+            .unwrap();
+        assert!(thread
+            .items
+            .iter()
+            .any(|item| matches!(item, ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(operation)
+                    && message.from_task.as_ref().is_some_and(|task| task.task_id == task_id)
+                    && message.from_agent.is_none()
+            )));
+        operation.to_owned()
+    };
+
+    fixture.deliver_retry();
+    assert_eq!(
+        fixture.retry_receipt(&operation).status,
+        OperationStatus::Queued
+    );
+    assert_eq!(
+        fixture.retry_receipt("original-project-post").status,
+        OperationStatus::Queued
+    );
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn project_agent_start_before_user_post_keeps_the_original_first() {
+    let fixture = Alias::paused_project_agent();
+    // Let the explicit start spend one unconfirmed attempt before the post.
+    fixture.end_at_next_handoff(StartupEnd::Unknown, || false);
+    fixture.start_project_agent();
+    assert!(fixture.log.turns().is_empty());
+
+    fixture.open_retry_tab();
+    fixture.post_project_message("next-project-post", "new words");
+    fixture.deliver_retry();
+
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            ("next-project-post", "new words"),
+        ],
+    );
+}
+
+#[test]
+fn project_startup_can_pause_again_after_a_user_post_resumes_it() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::paused_project_agent();
+    let next = "next-project-post";
+    fixture.post_project_message(next, "new words");
+
+    for attempt in 1..=3 {
+        fixture.startup_ends(StartupEnd::Unknown);
+        assert_eq!(
+            fixture.retry_receipt("original-project-post").status,
+            OperationStatus::Queued
+        );
+        assert_eq!(fixture.retry_receipt(next).status, OperationStatus::Queued);
+        let error = fixture
+            .state
+            .lock()
+            .unwrap()
+            .entity_agents(&fixture.turn.owner)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap()
+            .start_error
+            .clone();
+        if attempt == 3 {
+            let error = error.expect("the second pause should be visible");
+            assert_eq!(error.matches("Send another message to retry.").count(), 1);
+        } else {
+            assert_eq!(error, None, "the pause clears while trying the new budget");
+        }
+        fixture.open_retry_tab();
+    }
+
+    fixture.deliver_retry();
+    assert!(
+        fixture.log.turns().is_empty(),
+        "the second pause holds even with a healthy tab"
+    );
+    fixture.post_project_message("third-project-post", "retry words");
+    fixture.deliver_retry();
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            (next, "new words"),
+            ("third-project-post", "retry words"),
+        ],
+    );
 }

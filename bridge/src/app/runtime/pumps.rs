@@ -274,8 +274,12 @@ impl StatusPump {
             if let Some(reason) = ended.then(|| session.start_refused()).flatten() {
                 app.record_agent_start_refused(owner, &instance.agent_id, &reason);
             }
-            let turn_ended = snapshot.ended_turn_count > self.recorded_turn_end_count;
-            self.recorded_turn_end_count = snapshot.ended_turn_count;
+            let turn_ended = Self::observe_turn_end(
+                &mut app,
+                &instance.agent_id,
+                &mut self.recorded_turn_end_count,
+                snapshot.ended_turn_count,
+            );
             let retry_deferred = usage_limit_moved
                 || match snapshot.status {
                     // ADK can keep reporting Working after the parent turn closes.
@@ -308,6 +312,21 @@ impl StatusPump {
             DeliveryRunner::drain(&state, &timer);
         }
         !ended
+    }
+
+    fn observe_turn_end(
+        app: &mut AppState,
+        agent_id: &str,
+        recorded_count: &mut u64,
+        ended_turn_count: u64,
+    ) -> bool {
+        let previous = std::mem::replace(recorded_count, ended_turn_count);
+        if ended_turn_count > previous {
+            app.delivery_queue.note_clock_stop(agent_id);
+            true
+        } else {
+            false
+        }
     }
 
     /// A new native process reports Starting/Waiting before the restart

@@ -517,7 +517,7 @@ pub(in crate::app) fn deliver(
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
     let mut guard = lock_handoff(state, timer, turn);
-    let (session, instance, legacy_payload, (kind, names), maintenance) = loop {
+    let (session, instance, legacy_payload, (kind, names), maintenance, clock_stops) = loop {
         let s = guard;
         if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
@@ -618,6 +618,7 @@ pub(in crate::app) fn deliver(
             legacy_payload,
             (kind, names),
             maintenance,
+            s.delivery_queue.clock_stops(&key),
         );
     };
     if *interrupt && spawned == Spawned::Warm {
@@ -714,9 +715,9 @@ pub(in crate::app) fn deliver(
     if let Some(instance) = instance.as_ref() {
         // A process can exit during receipt SQL while EOF is still queued.
         // Poll outside admission, then fence both the binding and the exact
-        // session before restarting the clock. A completion can also arrive
-        // on that same agent without changing either binding or session.
-        let stops = app.delivery_queue.clock_stops(&key);
+        // session before restarting the clock. Keep the pre-handoff
+        // counter across the send, receipt and poll to catch a final report
+        // even if neither the binding nor the session changed.
         drop(app);
         let status = session.status();
         let (mut app, _) = lock_writeback(state, timer, turn, None);
@@ -729,7 +730,7 @@ pub(in crate::app) fn deliver(
                 status,
                 std::time::Instant::now(),
             )
-            || app.delivery_queue.clock_stops(&key) != stops
+            || app.delivery_queue.clock_stops(&key) != clock_stops
         {
             return Ok(delivered);
         }

@@ -1,0 +1,19 @@
+{
+  "now": "2026-12-22T03:10:05Z",
+  "cpu": {
+    "busy_percent": null,
+    "sampled_at": null,
+    "unavailable": "unsupported"
+  },
+  "memory": {
+    "used_bytes": null,
+    "total_bytes": null,
+    "sampled_at": null,
+    "unavailable": "unsupported"
+  },
+  "disks": {
+    "drives": [],
+    "partial": false,
+    "unavailable": "unsupported"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "method": "device.metrics",
+  "since": "3.59.0",
+  "params": {},
+  "result": {
+    "now": "2026-12-22T03:10:05Z",
+    "cpu": {
+      "busy_percent": 12.4,
+      "sampled_at": "2026-12-22T03:10:04Z",
+      "unavailable": null
+    },
+    "memory": {
+      "used_bytes": 21474836480,
+      "total_bytes": 67108864000,
+      "sampled_at": "2026-12-22T03:10:04Z",
+      "unavailable": null
+    },
+    "disks": {
+      "drives": [
+        {
+          "id": "drv_c81d04ab77e2f950",
+          "label": "Projects drive",
+          "status": "ok",
+          "used_bytes": 1200000000000,
+          "available_bytes": 800000000000,
+          "total_bytes": 2000000000000,
+          "sampled_at": "2026-12-22T03:10:04Z"
+        },
+        {
+          "id": "drv_5f0c2a9b1e7d4c36",
+          "label": "System drive",
+          "status": "ok",
+          "used_bytes": 410000000000,
+          "available_bytes": 90000000000,
+          "total_bytes": 500000000000,
+          "sampled_at": "2026-12-22T03:10:04Z"
+        }
+      ],
+      "partial": false,
+      "unavailable": null
+    }
+  },
+  "errors": [
+    "unavailable",
+    "internal"
+  ]
+}

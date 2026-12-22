@@ -1,12 +1,12 @@
 {
-  "sourceTask": 179,
-  "sourceCommit": "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
+  "sourceTask": 241,
+  "sourceCommit": "da2abc9a9b077f353dd69d779628bf5a27963a98",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602",
+  "sha256": "780c923a3a5058df0d5322a2f8c0d100ecb3c23ab93b4eeec2965584f4b78973",
   "predecessor": {
-    "sourceTask": 1519,
-    "sourceCommit": "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
-    "sha256": "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51"
+    "sourceTask": 179,
+    "sourceCommit": "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
+    "sha256": "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602"
   },
-  "scope": "#179 packages the 184-operation manifest with the Rift install resources."
+  "scope": "#241 packages the 185-operation manifest with the device metrics resource."
 }

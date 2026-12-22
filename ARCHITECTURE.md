@@ -8887,7 +8887,10 @@ workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
 outside the list, the choice comes back to the list as an
 `inbox-project-action` event, which `inboxView.js` routes to the project's
-handlers. Compose keeps queued captures and expires its settled capture
+handlers. The same heading shows the project header's identity tile before the
+name (#247): `conversationInbox.js` builds it with `rowIdentityBadgeHtml` from
+the cached project row. It is decorative, status headings have none, and a
+project missing from the cache shows only its name. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

@@ -3,6 +3,7 @@
 // the same watched message totals for unfinished conversations, including
 // the rows a filter hides.
 import { visibleProjectRows } from "./archivedProjectModel.js";
+import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
 import { publishInboxAttentionCount } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { activeFilterCount, deviceChoices, keptFilters, noFilters, withFilter } from "./inboxFilters.js";
@@ -167,17 +168,21 @@ function projectGroupLabel(project, rows) {
   return [project.name, device].filter(Boolean).join(" · ");
 }
 
+/** The project header's own tile, from the cached row that carries its environment. */
+const projectTile = (row, project) => (row && project ? rowIdentityBadgeHtml({ ...row, name: project.name }, "project") : "");
+
 function projectProjection(status, catalog, projects, shell, options) {
   const listed = catalog.filter(project => project.archived_at == null);
   const result = projectInboxGroups(status, listed, options);
   const names = new Map(projects.map(project => [project.key, project]));
+  const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
   const expanded = new Set();
   for (const [id, groupRows] of Object.entries(result.groups)) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, actions: Boolean(project) });
+    metadata.set(id, { projectKey, label, tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }
   return { result, metadata, options: { ...options, expanded } };

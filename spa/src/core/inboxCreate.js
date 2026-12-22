@@ -16,12 +16,12 @@
 import "../styles/inboxCreate.css";
 import { openModal, modalDialogHtml } from "./modal.js";
 import { esc, messageOf } from "./text.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
-import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
+import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, isBlankAgentDraft, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
@@ -53,8 +53,29 @@ const dialogHtml = (title) => modalDialogHtml(`
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
+/** Holds the agent draft out of the store while its create runs. A modal
+ *  opened meanwhile starts blank, under its own creation id, so a late answer
+ *  has nothing of the newer draft's to clear. A refusal puts the draft back,
+ *  unless something newer was typed or an account reset emptied the store. */
+function agentDraftHold({ record, address, save }) {
+  let taken = null;
+  const restored = (held) => (held && isBlankAgentDraft(held.agent) ? { ...record } : held);
+  return {
+    isHeld: () => taken !== null,
+    take() {
+      taken = save({ now: true, value: { projectKey: record.projectKey } }).catch(() => {});
+    },
+    giveBack() {
+      const takeSettled = taken;
+      taken = null;
+      void takeSettled.then(() => updateUiState(address, restored)).catch(() => {});
+    },
+  };
+}
+
 function mountAgentPanel(host, context) {
   const { project, record, options, finish } = context;
+  const hold = agentDraftHold(context);
   record.agent ||= emptyAgentDraft();
   record.creationId ||= newCreationId();
   return mountAgentForm(host, {
@@ -64,15 +85,17 @@ function mountAgentPanel(host, context) {
     call: creationCall(project.deviceId),
     capabilities: () => bridgeCapabilities(project.deviceId),
     creationId: () => record.creationId,
-    onChange: () => context.save(),
-    onBusy: context.holdPicker,
-    isDismissed: context.isDismissed,
-    onCreated: ({ route, page }) => {
-      Object.assign(record, { agent: emptyAgentDraft(), creationId: "" });
-      // The agent exists whether or not its spent draft could be cleared.
-      context.save({ now: true }).catch(() => {});
-      finish(route, page);
+    onChange: () => { if (!hold.isHeld()) context.save(); },
+    onSubmit: () => {
+      context.holdPicker(true);
+      hold.take();
     },
+    onRefused: () => {
+      context.holdPicker(false);
+      hold.giveBack();
+    },
+    isDismissed: context.isDismissed,
+    onCreated: ({ route, page }) => finish(route, page),
     onCancel: () => finish(null),
   });
 }
@@ -116,8 +139,9 @@ export function openInboxCreate(kind, options = {}) {
 
   // The record is read once, at mount. Later readbacks are this modal's own
   // writes, and adopting them would swap out the draft the form is editing.
-  const saved = watchUiState(draftAddress(kind), () => {}, { debounceMs: 180 });
-  const save = ({ now = false } = {}) => (now ? saved.write({ ...record }) : saved.schedule({ ...record }));
+  const address = draftAddress(kind);
+  const saved = watchUiState(address, () => {}, { debounceMs: 180 });
+  const save = ({ now = false, value = record } = {}) => (now ? saved.write({ ...value }) : saved.schedule({ ...value }));
 
   /** Close, then go to `route`. A reader who already dismissed the modal, or
    *  who left `page` since, stays where they are. */
@@ -129,7 +153,7 @@ export function openInboxCreate(kind, options = {}) {
     });
   }
 
-  const panelContext = (project) => ({ project, record, options, finish, save, madeWorkspaces: state.madeWorkspaces,
+  const panelContext = (project) => ({ project, record, address, options, finish, save, madeWorkspaces: state.madeWorkspaces,
     isDismissed: modal.isClosing, holdPicker: (held) => { picker.disabled = held; } });
 
   function mountPanel() {

@@ -466,7 +466,8 @@ const sourceFingerprintParts = {
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   "core/httpSession.js": ["7788d8ee", "bacf3883", "ffa643e1", "3b36a506", "db9dffd3", "dfa80080", "0c86ca72", "d14069e0"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
-  "core/inboxCreate.js": ["7ca3d3e4", "fae9b334", "304d846f", "8e2f2dd9", "068cc2d8", "2d7b2c5f", "b6058fc5", "c02f4a53"],
+  // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
+  "core/inboxCreate.js": ["155fd997", "4909b53d", "5294e47c", "d2ed0626", "5f525a76", "94597226", "a5a31c66", "78fceaaf"],
   "core/inboxCreateAgent.js": ["5ebd33ad", "e674c5da", "255d5356", "20180deb", "9c9a4908", "594edc85", "dfc56ecc", "f97e713a"],
   "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.

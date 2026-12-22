@@ -23,8 +23,8 @@
   position:absolute; inset:0 0 calc(0px - var(--floating-panels-feather)); z-index:-1; opacity:0;
   background:color-mix(in srgb, var(--chat, var(--panel)) 86%, transparent);
   -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
-  -webkit-mask-image:linear-gradient(#000 calc(100% - 64px), transparent);
-  mask-image:linear-gradient(#000 calc(100% - 64px), transparent);
+  -webkit-mask-image:linear-gradient(black calc(100% - 64px), transparent);
+  mask-image:linear-gradient(black calc(100% - 64px), transparent);
   transition:opacity var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
 .floating-panels[data-open] .floating-panels-veil { opacity:1; }

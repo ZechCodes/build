@@ -92,7 +92,7 @@
   color: inherit; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere;
 }
 .task-relation-link:hover { background: var(--hover, var(--row-hover)); }
-.task-relation .task-status { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.task-relation .task-status { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .task-relation-note { margin: 8px 0; color: var(--secondary, var(--dim)); font-size: 13px; }
 .task-relation-more { margin: 4px 0 0 -6px; }
 @media (any-pointer: coarse) {

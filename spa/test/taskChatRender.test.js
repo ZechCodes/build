@@ -81,7 +81,8 @@ describe("the identity line", () => {
   });
 
   const words = (task, over) => element(`<p>${taskChatIdentityHtml(task, context(over))}</p>`);
-  const parts = (line) => [...line.children].map((part) => part.textContent.trim());
+  const parts = (line) => [...line.children].map((part) => (
+    part.matches(".task-chat-identity-agent") ? part.lastElementChild : part).textContent.trim());
 
   it("puts the board status first, then the assignee, then the branch", () => {
     const line = words({ status: "in_progress", state: "open", assignee: agent, links: { branches: ["build/mint-task"] } });

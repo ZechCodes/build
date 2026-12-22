@@ -100,6 +100,8 @@ function seen() {
     first: box(".task-chat-transcript > li"), scrollTop: scroller.scrollTop,
     listScrolls: list.scrollHeight > list.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth
       || list.scrollWidth > list.clientWidth,
+    cutStatuses: [...document.querySelectorAll(".task-relation .task-status")]
+      .filter((chip) => chip.scrollWidth > chip.clientWidth).map((chip) => chip.textContent),
     draft: field.value, writing: document.activeElement === field, caret: field.selectionStart,
   };
 }
@@ -145,6 +147,7 @@ describe.each([
       expect(open.panel.right).toBeLessThanOrEqual(open.chat.right);
       expect(open.listScrolls).toBe(true);
       expect(open.sideways).toBe(false);
+      expect(open.cutStatuses).toEqual([]);
 
       await page.keyboard.type(" and more");
       expect(await field.inputValue()).toBe("Half a reply and more");
@@ -283,7 +286,9 @@ it("opens on the shared motion, turns round part way, and stands still without m
     await page.emulateMedia({ reducedMotion: "reduce" });
     const still = await pill(page, "blocked").evaluate((button) => {
       button.click();
-      return { height: document.querySelector("[data-floating-panels-clip]").getBoundingClientRect().height, moving: document.getAnimations().length };
+      // The page's own fallback still gives every colour a .01ms transition.
+      const moving = document.getAnimations().filter((animation) => animation.effect.getTiming().duration > 1);
+      return { height: document.querySelector("[data-floating-panels-clip]").getBoundingClientRect().height, moving: moving.length };
     });
     expect(still).toEqual({ height: 0, moving: 0 });
   }, { width: 390, height: 844 });

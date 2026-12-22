@@ -929,9 +929,11 @@ transaction before saving.
 
 A tracked board move publishes the committed row before it reserves any
 recipient conversation. Each recipient's notice rechecks that recipient's
-binding, the committed event and tracking state before saving. Finishing a
-task still sends the last notice to the trackers it removed. A failed
-conversation save leaves the task write and the other recipients intact.
+binding, the committed event and tracking state before saving. When task and
+recipient ownership resolve, this grant stays narrow during registry
+reconciliation. Finishing a task still sends the last notice to the trackers
+it removed. A failed conversation save leaves the task write and the other
+recipients intact.
 The last required child’s move to Done also checks the parent’s current
 assignee and required-child counts before sending the parent’s notice.
 

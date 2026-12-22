@@ -9,7 +9,10 @@ use crate::app::projects::scoped_source_edit::{
     reserve_source_edit_observed_for_test, SourceEditOperation,
 };
 use crate::app::scopes::{observe_queued_scope, ScopeKey, ScopeMode};
+use crate::app::tracker::scoped::pause_before_board_notices;
 use crate::app::AppState;
+use crate::mcp::BridgeAction;
+use crate::test_support::off_lock::OffLockGate;
 use serde_json::{json, Value};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -68,6 +71,16 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
     let (_repo, mut app, project) = tracker::tracked(home.path());
     let early = filed(&mut app, &project, "Admitted before the mark");
     let late = filed(&mut app, &project, "Admitted after the mark");
+    let (owner, tracker) = super::super::tracker_tools::coding_agent(&mut app, &project, "Tracker");
+    app.on_agent_mcp_action(
+        &owner,
+        &tracker,
+        BridgeAction::TrackerTrackTask {
+            task_id: early.clone(),
+        },
+    )
+    .unwrap();
+    let store = app.tracker_store().unwrap().clone();
     let early_status = saved_status(&app, &early);
     let late_status = saved_status(&app, &late);
     let elsewhere = home.path().join("elsewhere");
@@ -85,18 +98,17 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
     let (held, edit_holds) = mpsc::channel();
     let (mark, marking) = mpsc::channel::<()>();
     let (marked, edit_marked) = mpsc::channel();
-    let (leave, leaving) = mpsc::channel::<()>();
     let (release, released) = mpsc::channel::<()>();
     let edit = std::thread::spawn({
         let state = std::sync::Arc::clone(&state);
         move || {
-            let mut first = true;
+            let mut applied = None;
             let lease = reserve_source_edit_observed_for_test(
                 &state,
                 SourceEditOperation::EnvironmentUpdate,
                 &params,
                 |app| {
-                    if !std::mem::take(&mut first) {
+                    if applied.is_some() {
                         return;
                     }
                     held.send(()).unwrap();
@@ -106,26 +118,22 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
                     // As admission applies it: holds keep the reconcile for
                     // settlement, so the flag stays set past this section.
                     app.device_lifecycle_holds += 1;
-                    let applied = app.environment_update_source_claimed(&params);
+                    let result = app.environment_update_source_claimed(&params);
                     app.device_lifecycle_holds -= 1;
-                    marked
-                        .send((applied.map(|_| ()), app.device_lifecycle_dirty.get()))
-                        .unwrap();
-                    leaving
-                        .recv_timeout(BOUND)
-                        .expect("the test lets the hook leave");
+                    applied = Some((result.map(|_| ()), app.device_lifecycle_dirty.get()));
                 },
             );
             assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
-            released
-                .recv_timeout(BOUND)
-                .expect("the test releases the edit");
+            marked.send(applied.unwrap()).unwrap();
+            // A failed assertion drops the sender and releases the edit too.
+            let _ = released.recv();
         }
     });
     edit_holds.recv_timeout(BOUND).unwrap();
 
     // Admitted while the flag is clean: commits beside the edit's grant.
-    let early_move = spawn_move(&handler, &early, || {});
+    let (gate, before_notices) = OffLockGate::new();
+    let early_move = spawn_move(&handler, &early, move || pause_before_board_notices(gate));
     assert!(
         eventually(BOUND, || early_status() == "done"),
         "a move on another project waited for a member-only source edit"
@@ -134,12 +142,23 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
     let (applied, dirty) = edit_marked.recv_timeout(BOUND).unwrap();
     assert_eq!(applied, Ok(()));
     assert!(dirty, "the edit marks the device lifecycle dirty");
+    before_notices.wait_for_arrival();
+    before_notices.release();
+    let early_reply = early_move
+        .recv_timeout(BOUND)
+        .expect("the early move replies while the dirty source edit still holds its grant");
+    assert_eq!(early_reply["ok"], true, "{early_reply}");
+    assert_eq!(early_reply["result"]["task"]["status"], "done");
+    assert!(store.thread_items(&tracker).unwrap().iter().any(|item| {
+        matches!(item, crate::thread::ThreadItem::Message(message)
+            if message.task_notice.as_ref().is_some_and(|notice| notice.action == "moved")
+                && message.from_task.as_ref().is_some_and(|source| source.task_id == early))
+    }));
 
     // Admitted after the mark: witness this move queueing for Device while
     // the edit still holds its project grant.
     let (queued, waits) = mpsc::channel();
     let late_move = spawn_move(&handler, &late, move || observe_queued_scope(queued));
-    leave.send(()).unwrap();
     let scope = waits
         .recv_timeout(BOUND)
         .expect("the late move parks behind the source edit");
@@ -149,19 +168,12 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
         "done",
         "a move admitted on a dirty lifecycle ran beside the edit"
     );
-    // The early move's notices see the dirty lifecycle and wait for the
-    // device, so both replies arrive once the edit releases.
     release.send(()).unwrap();
     assert!(
         eventually(BOUND, || edit.is_finished()),
         "the edit thread ends once released"
     );
     edit.join().unwrap();
-    let early_reply = early_move
-        .recv_timeout(BOUND)
-        .expect("the early move replies once the edit releases");
-    assert_eq!(early_reply["ok"], true, "{early_reply}");
-    assert_eq!(early_reply["result"]["task"]["status"], "done");
     let late_reply = late_move
         .recv_timeout(BOUND)
         .expect("the late move runs once the edit releases");

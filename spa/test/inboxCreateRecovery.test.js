@@ -831,18 +831,24 @@ describe.each([["with", true], ["without", false]])("a newer draft saved in anot
     expect(stale.dialog.querySelector(".inbox-create-error").textContent).toContain("another tab");
   });
 
+  /** "Rail" is refused here and "Second" saved, so the stale tab may still
+   *  send "Rail". Answers with the device ready to make it. */
+  const sendableBehindSecond = async () => {
+    const stale = await railTwice();
+    let refuse;
+    answers["agent.add"] = () => new Promise((_done, reject) => { refuse = () => reject(new Error("The device is busy.")); });
+    await pressCreate();
+    await opened.close();
+    await saveSecond();
+    refuse();
+    await flush();
+    answers["agent.add"] = addAgent;
+    return stale;
+  };
+
   it.each([["", "Rail"], [" with an edit still waiting to be saved", "Late edit"]])(
     "keeps it when the stale tab creates its own draft%s", async (_when, name) => {
-      const stale = await railTwice();
-      let refuse;
-      answers["agent.add"] = () => new Promise((_done, reject) => { refuse = () => reject(new Error("The device is busy.")); });
-      await pressCreate();
-      await opened.close();
-      await saveSecond();
-      refuse();
-      await flush();
-
-      answers["agent.add"] = addAgent;
+      const stale = await sendableBehindSecond();
       if (name !== "Rail") rename(stale.form, name);
       submit(stale.form);
       await saved();
@@ -852,6 +858,37 @@ describe.each([["with", true], ["without", false]])("a newer draft saved in anot
       await open();
       expectSecond();
     });
+
+  it.each([
+    ["is refused", { name: "Rail" }],
+    ["is refused with an edit still waiting to be saved", { name: "Late edit" }],
+    ["gets no answer", { name: "Rail", uncertain: true }],
+    ["gets no answer with an edit still waiting to be saved", { name: "Late edit", uncertain: true }],
+  ])("keeps it when the stale tab's own create %s, and on its retry", async (_when, { name, uncertain = false }) => {
+    const stale = await sendableBehindSecond();
+    answers["agent.add"] = () => Promise.reject(Object.assign(new Error("The device said no."), { uncertain }));
+    if (name !== "Rail") rename(stale.form, name);
+    submit(stale.form);
+    await saved();
+    expect(paramsOf("agent.add")).toHaveLength(2);
+    expect(stale.form.querySelector(".inbox-create-error").textContent).toContain("The device said no.");
+    expect(nameIn(stale.dialog)).toBe(name);
+    await open();
+    expectSecond();
+    await opened.close();
+
+    // The draft it kept still makes one agent, under the same creation id.
+    answers["agent.add"] = addAgent;
+    submit(stale.form);
+    await saved();
+    const sent = paramsOf("agent.add");
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((params) => params.creation_id)).size).toBe(1);
+    expect(sent.at(-1).name).toBe(name);
+    expect(bridge.agents.size).toBe(1);
+    await open();
+    expectSecond();
+  });
 
   it("keeps a later edit of the same draft when the stale tab starts over", async () => {
     const stale = await railTwice();

@@ -327,7 +327,7 @@ fn configure_updates(app: AppState, runtime: &RuntimePaths) -> Result<AppState, 
     };
     let backend = build_bridge::update::release::ProductionBackend::new(
         home,
-        runtime.tasks_dir.clone(),
+        runtime.update_task_store().to_path_buf(),
         managed_binary.unwrap_or(running_binary),
         replaceable_development_build,
     );
@@ -394,6 +394,13 @@ struct RuntimePaths {
     harness_context: HarnessContext,
     mcp_socket: String,
     qa_agent: bool,
+}
+
+impl RuntimePaths {
+    /// Keep the configured path so the installer can detect a symlink at its leaf.
+    fn update_task_store(&self) -> &std::path::Path {
+        &self.config.tasks_dir
+    }
 }
 
 fn resolve_runtime_paths(
@@ -1666,6 +1673,35 @@ mod tests {
         assert!(!valid_release_repo("ZechCodes/build-releases/other"));
         assert!(!valid_release_repo("../build-releases"));
         assert!(!valid_release_repo("ZechCodes/repo\nExecStart=/other"));
+    }
+
+    #[test]
+    fn updater_uses_the_configured_symlink_and_refuses_to_update_the_store() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("state/store");
+        std::fs::create_dir_all(&target).unwrap();
+        let configured = root.path().join("state/tasks");
+        std::os::unix::fs::symlink(&target, &configured).unwrap();
+        let config = build_bridge::config::resolve(
+            |key| (key == "BRIDGE_TASKS_DIR").then(|| configured.to_string_lossy().into_owned()),
+            &root.path().join("home"),
+        )
+        .unwrap();
+        let resolved = config.resolve_tasks_dir().unwrap();
+        let runtime = super::resolve_runtime_paths(config, resolved.clone()).unwrap();
+
+        assert_eq!(runtime.tasks_dir, resolved);
+        assert_eq!(runtime.update_task_store(), configured);
+        let error = build_bridge::update::installer::create_job(
+            &runtime.config.home,
+            runtime.update_task_store(),
+            &root.path().join("build-bridge"),
+            "0.0.1",
+            "e2bfe0a5-cb01-4823-b310-e85f60fd33cd",
+            false,
+        )
+        .expect_err("the updater must refuse the linked store");
+        assert_eq!(error, "symlinked task store cannot be updated safely");
     }
 
     /// A config as `install-service` resolves one, from no environment at all.

@@ -12,7 +12,7 @@ const managementOperations = ["secrets_inventory", "secrets_edit"];
 const legacyOptionalOperations = [
   taskSecretDetailOperation, ...managementOperations,
   "project_set_task_stall_thresholds", "tasks_dismiss_ask", "thread_dismiss_failed",
-  "bridge_install_rift", "bridge_rift_install_status",
+  "bridge_install_rift", "bridge_rift_install_status", "device_metrics",
 ];
 // The current bridge withholds these from its opening until webhooks ship.
 const bridgeWithheldOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];

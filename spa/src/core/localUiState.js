@@ -156,7 +156,10 @@ export const updateUiState = (address, update, active) => updateUiRecord(address
 
 /** How a watched record is saved: a commit, and the replay of one that a page
  * exit left in the journal. */
-const NEWEST_WINS = Object.freeze({ write: writeUiRecord, replay: writeUiRecordIfNewer });
+const NEWEST_WINS = Object.freeze({
+  write: (...edit) => writeUiRecord(...edit),
+  replay: (...edit) => writeUiRecordIfNewer(...edit),
+});
 
 /** Watch one local record. `ready` is the mount's cache read; `write` waits for
  * the committed write and its announced readback. Drafts use `schedule`, then

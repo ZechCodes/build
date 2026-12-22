@@ -8,6 +8,13 @@ import { inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanel
 
 const session = await useLayoutSession([], sidePanelModuleGroups());
 
+/** A panel fades in even with motion reduced; the picture is of it at rest. */
+async function captureAtRest(page, name) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((animation) => animation.effect.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+  await captureLayout(page, name);
+}
+
 const box = (locator) => locator.evaluate((element) => element.getBoundingClientRect().toJSON());
 
 async function openPhoneInbox(page, basePath) {
@@ -25,14 +32,14 @@ it.each([320, 390])("spans a %spx phone with the filters and then the search", a
     const header = await box(page.locator("#inbox-header"));
     expect(await box(filters)).toMatchObject({ left: 0, right: width });
     expect((await box(filters)).top).toBeGreaterThanOrEqual(header.bottom - 1);
-    await captureLayout(page, `phone-inbox-filters-${width}.png`);
+    await captureAtRest(page, `phone-inbox-filters-${width}.png`);
 
     await page.locator("[data-inbox-search]").tap();
     const search = page.getByRole("dialog", { name: "Search" });
     await search.waitFor();
     expect(await filters.isVisible()).toBe(false);
     expect(await box(search)).toMatchObject({ left: 0, right: width });
-    await captureLayout(page, `phone-inbox-search-${width}.png`);
+    await captureAtRest(page, `phone-inbox-search-${width}.png`);
 
     await page.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });

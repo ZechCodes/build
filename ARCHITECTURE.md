@@ -9003,6 +9003,14 @@ Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
+A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
+It shows a chevron at zero and otherwise a bubble with how many agents and
+tasks have unread messages, up to 99; its accessible name gives the full number.
+`inboxGroups.js` counts each unread row once before filters and folding,
+`conversationInbox.js` publishes the count through `inboxAttention.js`, and the
+conversation host paints it onto the standing buttons. CSS transitions turn one
+shape into the other, so a reversal starts from the current shape.
+
 The Inbox (#1610) shows one conversation row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the saved agent name, with

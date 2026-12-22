@@ -62,7 +62,6 @@
   margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:14px; font-weight:550; cursor:pointer;
   -webkit-tap-highlight-color:transparent; }
-.chat-head-back svg { display:block; width:16px; height:16px; }
 .rail-head[data-chat-header="compact"] [data-chat-single] { display:none; }
 /* Keep the action buttons compact in narrow headers. */
 @container chat-header (width < 360px) {

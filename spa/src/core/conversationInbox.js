@@ -4,7 +4,7 @@
 // the rows a filter hides.
 import { visibleProjectRows } from "./archivedProjectModel.js";
 import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
-import { publishInboxAttentionCount } from "./inboxAttention.js";
+import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
 import { createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
@@ -147,6 +147,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     const { result, metadata } = projection;
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
+    publishUnreadConversations(result.unreadConversations);
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;

@@ -180,10 +180,10 @@ fn opening_observation_sql_finishes_while_app_mutex_is_held() {
     let (sent, completed) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || sent.send(job.run()).unwrap());
     paused.wait_for_arrival();
-    let writer = store.writer_for_test();
     let app_guard = shared
         .try_lock()
         .expect("observation does not hold app mutex");
+    let writer = store.writer_for_test();
     paused.release();
     assert!(matches!(
         completed.try_recv(),

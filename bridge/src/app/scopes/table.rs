@@ -4,6 +4,18 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+thread_local! {
+    static QUEUED_SCOPE_WITNESS: std::cell::RefCell<Option<std::sync::mpsc::Sender<Arc<ScopeSet>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Reports the next queued reservation on this thread, before it can proceed.
+#[cfg(test)]
+pub(crate) fn observe_queued_scope(signal: std::sync::mpsc::Sender<Arc<ScopeSet>>) {
+    QUEUED_SCOPE_WITNESS.with_borrow_mut(|slot| *slot = Some(signal));
+}
+
 /// The per-device reservation table. The mutex protects only admission metadata.
 #[derive(Clone, Default)]
 pub(crate) struct ScopeTable {
@@ -137,6 +149,9 @@ impl ScopeTable {
         {
             self.inner.queued.notify_all();
             crate::timing::witness_scope_wait();
+            if let Some(signal) = QUEUED_SCOPE_WITNESS.with_borrow_mut(Option::take) {
+                let _ = signal.send(Arc::clone(set));
+            }
         }
         loop {
             let now = Instant::now();

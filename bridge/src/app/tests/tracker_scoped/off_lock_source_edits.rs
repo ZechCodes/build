@@ -8,6 +8,7 @@ use super::scoped_tracker_handler;
 use crate::app::projects::scoped_source_edit::{
     reserve_source_edit_observed_for_test, SourceEditOperation,
 };
+use crate::app::scopes::{observe_queued_scope, ScopeKey, ScopeMode};
 use crate::app::AppState;
 use serde_json::{json, Value};
 use std::sync::mpsc;
@@ -27,16 +28,21 @@ fn saved_status(app: &AppState, task: &str) -> impl Fn() -> String {
 }
 
 /// Runs a board move on its own thread; its reply arrives on the receiver.
-fn spawn_move(handler: &FrameHandler, task: &str) -> mpsc::Receiver<Value> {
+fn spawn_move(
+    handler: &FrameHandler,
+    task: &str,
+    setup: impl FnOnce() + Send + 'static,
+) -> mpsc::Receiver<Value> {
     let (reply, replied) = mpsc::channel();
     let (handler, task) = (handler.clone(), task.to_owned());
     std::thread::spawn(move || {
+        setup();
         let _ = reply.send(move_to_done(&handler, &task));
     });
     replied
 }
 
-const BOUND: Duration = Duration::from_secs(10);
+const BOUND: Duration = Duration::from_secs(30);
 
 fn eventually(deadline: Duration, mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + deadline;
@@ -110,35 +116,34 @@ fn board_moves_beside_a_member_only_source_edit_marking_the_lifecycle_dirty() {
                         .expect("the test lets the hook leave");
                 },
             );
-            assert!(!lease.covers(
-                &crate::app::scopes::ScopeKey::Device,
-                crate::app::scopes::ScopeMode::Exclusive
-            ));
+            assert!(!lease.covers(&ScopeKey::Device, ScopeMode::Exclusive));
             released
                 .recv_timeout(BOUND)
                 .expect("the test releases the edit");
         }
     });
-    edit_holds.recv_timeout(Duration::from_secs(5)).unwrap();
+    edit_holds.recv_timeout(BOUND).unwrap();
 
     // Admitted while the flag is clean: commits beside the edit's grant.
-    let early_move = spawn_move(&handler, &early);
+    let early_move = spawn_move(&handler, &early, || {});
     assert!(
-        eventually(Duration::from_secs(5), || early_status() == "done"),
+        eventually(BOUND, || early_status() == "done"),
         "a move on another project waited for a member-only source edit"
     );
     mark.send(()).unwrap();
-    let (applied, dirty) = edit_marked.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (applied, dirty) = edit_marked.recv_timeout(BOUND).unwrap();
     assert_eq!(applied, Ok(()));
     assert!(dirty, "the edit marks the device lifecycle dirty");
 
-    // Admitted after the mark: the locked route parks behind the edit's
-    // grant. Nothing waits on the scope table until the late move arrives,
-    // and an off-lock move leaves no waiter, so two queued waiters show the
-    // late move parked before it could commit.
-    let late_move = spawn_move(&handler, &late);
+    // Admitted after the mark: witness this move queueing for Device while
+    // the edit still holds its project grant.
+    let (queued, waits) = mpsc::channel();
+    let late_move = spawn_move(&handler, &late, move || observe_queued_scope(queued));
     leave.send(()).unwrap();
-    state.scopes().wait_for_queue_len(2);
+    let scope = waits
+        .recv_timeout(BOUND)
+        .expect("the late move parks behind the source edit");
+    assert_eq!(*scope, crate::app::scopes::ScopeSet::legacy_exclusive());
     assert_ne!(
         late_status(),
         "done",

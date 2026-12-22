@@ -630,9 +630,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 #inbox-open:focus-visible {
   outline:2px solid var(--accent); outline-offset:-2px; border-radius:4px; }
 @media (min-width:901px) {
-  body:not(.inbox-collapsed) .inbox-head button:hover:not(:disabled, [aria-disabled="true"]) {
+  body:not(.inbox-collapsed) .inbox-head button:not(.inbox-panel *):hover:not(:disabled, [aria-disabled="true"]) {
     color:var(--accent); background:transparent; box-shadow:none; }
-  body:not(.inbox-collapsed) .inbox-head button:focus-visible {
+  body:not(.inbox-collapsed) .inbox-head button:not(.inbox-panel *):focus-visible {
     outline:2px solid var(--accent); outline-offset:-2px; }
 }
 @media (max-width:760px) {
@@ -1286,12 +1286,15 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 body.gated #global-controls,
 body.gated #side-panel,
 body.gated #toolbar,
-body.gated #status-tools,
+body.gated:not(.gate-settings) #status-tools,
 body.gated #console-region { display:none !important; }
 /* One track, not the panel's track at zero: a change in the number of tracks
    cannot be animated, so the page does not slide over as the gate lifts. */
 body.gated #shell { grid-template-columns:minmax(0, 1fr); }
 body.gated #view { grid-column:1; }
+/* With no toolbar above it the page would fall into the toolbar's row and end
+   where its content does; App settings fills the frame. */
+body.gate-settings #view-body { grid-row:2; }
 
 /* ---- shell view stubs (filled in by the views that land on top of them) ---- */
 .shell-stub { display:grid; place-content:center; gap:6px; text-align:center;

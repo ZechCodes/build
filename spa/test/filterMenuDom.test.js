@@ -49,6 +49,17 @@ beforeEach(() => {
   host = document.querySelector("#bar");
 });
 
+it.each([
+  ["more", ["bug", "tracker", "transport"], ["bug", " & 2 more"]],
+  ["first", ["bug", "tracker"], ["bug", " +1"]],
+  ["count", ["bug", "tracker"], ["Labels · 2"]],
+  ["more", ["bug"], ["bug"]],
+])("keeps how many more apart from the name a narrow press cuts: %s", (summary, chosen, parts) => {
+  mount({ summary }).update(LABELS, chosen);
+  expect([...host.querySelector(".fmenu-press-label").children].map((part) => part.textContent)).toEqual(parts);
+  expect(press().title).toBe(parts.join(""));
+});
+
 afterEach(() => menu?.dispose());
 
 describe("the press", () => {

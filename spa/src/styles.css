@@ -131,6 +131,12 @@
 }
 .connection-device-detail, .connection-device-limit { padding:0 6px 7px 0; font-size:11.5px; color:var(--dim); }
 .connection-device-limit { color:var(--amber); }
+.connection-no-devices { padding:10px 12px; }
+.connection-app-settings { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;
+  min-height:44px; padding:0 12px; border:0; border-top:1px solid var(--line); background:none;
+  color:var(--ink); font:inherit; font-size:13px; font-weight:550; text-align:left; cursor:pointer; }
+.connection-app-settings:hover { background:var(--accent-soft); }
+.connection-app-settings:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .connection-account-offline { padding:7px 12px; border-bottom:1px solid var(--line); }
 /* The row says the same thing the ring does, in the same colours. */
 .connection-menu .mi[data-status="connected"] .md { color:var(--green); }
@@ -311,18 +317,23 @@ a { color:inherit; }
   --select-height:36px; --select-compact-height:28px;
   --select-radius:8px; --select-menu-radius:10px;
 }
-select {
+/* `.select-face` is for a button that stands beside selects as one of them. */
+select, .select-face {
   --select-field-bg:var(--panel);
+  --select-arrow-room:30px; --select-chevron-inset:10px; --select-fade:16px;
+  --select-chevron-at:right calc(var(--select-chevron-inset) + 6px) center, right var(--select-chevron-inset) center;
   --select-chevron-color:var(--ink2);
   --select-chevron:linear-gradient(45deg, transparent calc(50% - 1px),
       var(--select-chevron-color) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
     linear-gradient(135deg, transparent calc(50% - 1px),
       var(--select-chevron-color) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));
+}
+select, button.select-face {
   appearance:none; -webkit-appearance:none;
   box-sizing:border-box; min-width:0; max-width:100%; height:var(--select-height);
   font:14px/1.4 var(--sans); color:var(--ink);
   background-color:var(--select-field-bg); border:1px solid var(--line); border-radius:var(--select-radius);
-  padding:0 32px 0 10px; cursor:pointer;
+  padding:0 calc(var(--select-arrow-room) + 2px) 0 10px; cursor:pointer;
   white-space:nowrap; text-overflow:ellipsis;
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
@@ -330,10 +341,16 @@ select {
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
-.inbox-filter-menu select { --select-field-bg:var(--input, var(--panel)); height:30px; padding-left:8px; font-size:12px; }
-.inbox-filter-menu select.filtered { border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
-@media (pointer:coarse) {
-  .inbox-filter-menu select { min-height:40px; }
+/* Several selects sharing one narrow row: the full height, with less around
+   the words. */
+select.snug, button.select-face.snug {
+  --select-arrow-room:20px; --select-chevron-inset:6px; --select-fade:6px;
+  font-size:12px; padding-left:8px;
+}
+button.select-face {
+  display:flex; align-items:center; width:100%;
+  background-image:var(--select-chevron); background-position:var(--select-chevron-at);
+  background-size:6px 6px; background-repeat:no-repeat;
 }
 /* The project source glyph sits inside the field and follows its text size. */
 .console-source-control { position:relative; display:inline-flex; flex:none; font-size:12px; }
@@ -342,16 +359,16 @@ select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); 
   color:var(--ink); pointer-events:none; }
 .console-source-icon svg { display:block; width:1em; height:1em; }
 .console-source-control:has(select:disabled) .console-source-icon { color:var(--dim); opacity:.7; }
-select:hover:not(:disabled) { border-color:var(--line3); }
-select:focus-visible {
+:is(select, button.select-face):hover:not(:disabled) { border-color:var(--line3); }
+select.filtered:not(:disabled), button.select-face.is-set:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+select:focus-visible, button.select-face:focus-visible {
   outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--focus-ring);
 }
 select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.7; cursor:not-allowed; }
 @supports not (appearance:base-select) {
   select {
     color-scheme:inherit;
-    background-image:var(--select-chevron);
-    background-position:right 16px center, right 10px center;
+    background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat;
   }
 }
@@ -361,14 +378,13 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   /* Chromium's implicit selected text cannot be targeted for ellipsis. Fade
      its last few pixels into the field before the reserved arrow space. */
   select::after {
-    content:""; position:absolute; inset-block:0; inset-inline-end:30px; width:16px;
+    content:""; position:absolute; inset-block:0; inset-inline-end:var(--select-arrow-room); width:var(--select-fade);
     background:linear-gradient(to right, transparent, var(--select-field-bg)); pointer-events:none;
   }
   select::picker-icon {
     content:""; position:absolute; inset-block:0; inset-inline-end:0;
-    width:30px; color:var(--ink2); background-color:var(--select-field-bg);
-    background-image:var(--select-chevron);
-    background-position:right 16px center, right 10px center;
+    width:var(--select-arrow-room); color:var(--ink2); background-color:var(--select-field-bg);
+    background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat; pointer-events:none;
   }
   select:disabled::picker-icon { color:var(--dim); }
@@ -410,12 +426,12 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select optgroup { font:inherit; color:var(--dim); }
 }
 @media (max-width:720px) {
-  select, select.mini { font-size:16px; }
+  select, select.mini, select.snug, button.select-face.snug { font-size:16px; }
   .console-source-control { font-size:16px; }
   select::picker(select) { font-size:16px; }
   select.mini { max-width:min(180px, 100%); }
 }
-@media (prefers-reduced-motion:reduce) { select { transition:none; } }
+@media (prefers-reduced-motion:reduce) { select, button.select-face { transition:none; } }
 /* End shared select controls */
 
 /* Shared text controls */
@@ -2773,7 +2789,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .device-settings #device-label { flex:1 1 180px; min-width:0; width:auto; }
 .device-settings #device-label-form .projfolder { max-width:480px; }
 .settings-content code { white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .settings-archive { margin-top:22px; }
+.settings-sidebar .settings-app { margin-top:22px; }
 @media (max-width:600px) {
   .settings-scrim { padding:8px; }
   .settings-modal { height:calc(100dvh - 16px); grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); }

@@ -24,10 +24,11 @@ import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
 import { connectionRowHtml, settingsAvailable } from "./core/connectionMenuRows.js";
 import { nothingAnswersMark } from "./core/text.js";
+import { appSettingsRoute } from "./core/appSettingsRoute.js";
 import { goFromInbox } from "./core/inboxShell.js";
 import { isPairingConnecting, onPairingChanged } from "./core/pendingPairing.js";
 import { onUsageLimitsChanged, readCachedUsageLimits, untilAnyTextChanges } from "./core/usageLimits.js";
-import { deviceFor, onDevicesChanged, readCachedDevices } from "./devices.js";
+import { onDevicesChanged, readCachedDevices } from "./devices.js";
 import { deviceRecoverySnapshot, onDeviceRecoveryChanged } from "./connection.js";
 import { liveContexts, onDeviceStateChanged, openedContext } from "./core/deviceContexts.js";
 import { CONNECTED, connectionStatus, isRestoringInPlace } from "./core/connectionStatusModel.js";
@@ -108,10 +109,13 @@ export function markNothingAnswers(on) {
 function partsOf(host) {
   let button = host.querySelector(".connection-status");
   if (!button) {
-    host.innerHTML = `<button type="button" class="connection-status" data-state="" data-from=""
+    host.innerHTML = `<button type="button" class="connection-status" id="connection-status-button" data-state="" data-from=""
         aria-controls="connection-device-menu" aria-expanded="false"
       ><span class="connection-radiate" aria-hidden="true"></span><span class="connection-centre" aria-hidden="true"></span></button>
-      <div class="connection-menu" id="connection-device-menu" role="group" aria-label="Devices" hidden></div>`;
+      <div class="connection-menu" id="connection-device-menu" role="group" aria-label="Devices and settings" hidden>
+        <div data-connection-rows></div>
+        <button type="button" class="connection-app-settings" data-app-settings>App settings <span aria-hidden="true">›</span></button>
+      </div>`;
     button = host.querySelector(".connection-status");
     mountBuildChannel(button);
     wirePress(host, button);
@@ -126,14 +130,15 @@ function partsOf(host) {
 function paintMenu(menu, status) {
   const notice = nothingAnswers && status.connectedCount === 0
     ? `<div class="connection-device-detail connection-account-offline">${nothingAnswersMark}</div>` : "";
-  const html = notice + status.rows.map((row) =>
-    connectionRowHtml(row, deviceFor(row.id), row.status === CONNECTED && terminalFallback(row.id))).join("");
+  const rows = status.rows.map((row) =>
+    connectionRowHtml(row, row.status === CONNECTED && terminalFallback(row.id))).join("");
+  const html = notice + (rows || '<div class="connection-device-detail connection-no-devices">No paired devices</div>');
   if (html === paintedRows) return;
   paintedRows = html;
   const focusRow = document.activeElement.closest(".mi");
   const focusedDevice = menu.contains(focusRow) ? focusRow.dataset.device : null;
   const scrollTop = menu.scrollTop;
-  menu.innerHTML = html;
+  menu.querySelector("[data-connection-rows]").innerHTML = html;
   if (menu.hidden) return;
   positionOpenMenu();
   menu.scrollTop = scrollTop;
@@ -234,7 +239,7 @@ async function moveSettingsFocus(event, host, button) {
   event.preventDefault();
   if (!menuIsOpen(button)) await setMenuOpen(host, true);
   if (!menuIsOpen(button)) return;
-  const settings = [...host.querySelectorAll("[data-settings-device]")];
+  const settings = [...host.querySelectorAll("[data-settings-device], [data-app-settings]")];
   const index = settings.indexOf(document.activeElement);
   settings[nextSettingIndex(event.key, index, settings.length)]?.focus();
 }
@@ -243,15 +248,12 @@ function wirePress(host, button) {
   button.onclick = () => setMenuOpen(host, !menuIsOpen(button), { restoreFocus: true });
   host.onkeydown = (event) => { void moveSettingsFocus(event, host, button); };
   host.querySelector(".connection-menu").onclick = (event) => {
-    const id = event.target.closest("[data-settings-device]")?.dataset.settingsDevice;
-    if (!id) return;
-    if (!settingsAvailable(deviceFor(id))) {
-      paint();
-      return;
-    }
+    const pressed = event.target.closest("[data-settings-device], [data-app-settings]");
+    if (!pressed) return;
+    const id = pressed.dataset.settingsDevice;
     button.focus({ preventScroll: true });
     void setMenuOpen(host, false);
-    goFromInbox({ name: "device", id });
+    goFromInbox(id ? { name: "device", id } : appSettingsRoute());
   };
 }
 
@@ -287,13 +289,10 @@ function paintRing(host, button, centre, status) {
   button.classList.remove(...STATE_CLASSES);
   button.classList.add(`is-${status.state}`);
   paintSync(button);
-  host.hidden = !status.visible;
+  host.hidden = false; // App settings is in its menu, whatever the account holds
   button.setAttribute("aria-label", status.label);
   button.setAttribute("title", status.label);
   centre.textContent = status.centre;
-  // A machine that has gone takes its menu with it: a menu standing over an
-  // account with nothing in it is a menu about nothing.
-  if (!status.visible && menuIsOpen(button)) setMenuOpen(host, false);
 }
 
 /** The countdown's own clock. Only a wait has one: a ring that is not counting
@@ -342,7 +341,7 @@ export function mountConnectionStatus() {
   takeUpDevices();
   menuRecord = watchUiState(uiAddress({ view: "connection", kind: "menu" }), (saved) => {
     const host = document.getElementById("connection-status");
-    if (host) paintMenuOpen(host, Boolean(saved?.open) && !host.hidden, restoreMenuFocus);
+    if (host) paintMenuOpen(host, Boolean(saved?.open), restoreMenuFocus);
     restoreMenuFocus = false;
   });
   return unmountConnectionStatus;

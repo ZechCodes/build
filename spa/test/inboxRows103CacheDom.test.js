@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { offered } from "./fixtures/inboxFilterControls.js";
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 let App, writeCached, startFeed, stopFeed, dropFeedDevice, mountInboxList, unmountInboxList, setInboxView;
@@ -103,7 +104,7 @@ describe("#103 inbox rows, from the cache", () => {
     await writeCached(address("projects"), [fresh]);
     mountInboxList();
     await startFeed();
-    await vi.waitFor(() => expect(document.querySelector('[data-inbox-filter="project"]')?.textContent).toContain("Fresh"));
+    await vi.waitFor(() => expect(offered("project")).toEqual(["Fresh"]));
     expect(document.querySelector(".conversation-row, .inbox-entry")).toBeNull();
   });
 

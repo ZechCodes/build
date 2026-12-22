@@ -226,6 +226,39 @@ describe("closing", () => {
     expect(popup()).toBeNull();
   });
 
+  it("opens under a mouse resting on the Inbox header's button, and only there", async () => {
+    const { HOVER_LEAVE_MS, HOVER_OPEN_MS } = await import("../src/core/hoverOpen.js");
+    await mountAt(WIDE);
+    const chosen = layout.layoutState().preferred;
+    const over = (target) => {
+      const event = new MouseEvent("pointerover", { bubbles: true });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      target.dispatchEvent(event);
+    };
+    vi.useFakeTimers();
+    try {
+      const outside = body().appendChild(document.createElement("button"));
+      outside.dataset.layoutMenu = "";
+      over(outside);
+      vi.advanceTimersByTime(HOVER_OPEN_MS);
+      expect(popup()).toBeNull();
+      over($("#inbox-header [data-layout-menu]"));
+      vi.advanceTimersByTime(HOVER_OPEN_MS - 1);
+      expect(popup()).toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(popup()).not.toBeNull();
+      over(rows()[2]);
+      vi.advanceTimersByTime(HOVER_OPEN_MS * 2);
+      expect(popup()).not.toBeNull();
+      expect(layout.layoutState().preferred).toBe(chosen);
+      over(body());
+      vi.advanceTimersByTime(HOVER_LEAVE_MS);
+      expect(popup()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("goes with the page when unmounted", async () => {
     await mountAt(WIDE);
     $("[data-layout-menu]").click();

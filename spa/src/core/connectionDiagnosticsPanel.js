@@ -29,7 +29,6 @@ const PRIVACY_NOTE =
 
 export function connectionDiagnosticsPanelHtml() {
   return `<div class="panel" id="diagnostics">
-      <h3>🔌 Diagnostics</h3>
       <div class="dim" style="font-size:13px;margin-bottom:8px">Connection events and sync timing this tab recorded. Useful when a device keeps dropping or the sync ring keeps spinning.</div>
       <div class="dim" style="font-size:12px;margin-bottom:10px">${esc(PRIVACY_NOTE)}</div>
       <div class="addproj">

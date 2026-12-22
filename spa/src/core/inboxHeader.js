@@ -1,22 +1,22 @@
-// The shared list header: title, filter, jump and creation, with
-// a slot the shell fills with its layout menu (#1667).
+// The shared list header: title, filter, search and creation, with
+// a slot the shell fills with its layout menu (#1667). Filter and Search open
+// panels over the top of the list (core/inboxPanel.js).
 //
 // The shell's `#inbox-header` is filled whole. A shell without one keeps its
-// own header and creation anchor, and the filter and jump stand in a row of
+// own header and creation anchor, and the filter and search stand in a row of
 // their own above the list.
 
 import { ICON_FOLDER_PLUS, ICON_SEARCH } from "./icons.js";
-import { createInboxFilterMenu } from "./inboxFilterMenu.js";
+import { createInboxFilterPanel } from "./inboxFilterPanel.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
 import { ICON_FILTER } from "./inboxIcons.js";
 import { inboxMotion } from "./inboxMotion.js";
 
 const TITLE = '<span class="inbox-title">Inbox</span>';
-const FILTER = `<span class="inbox-filter">
-  <button type="button" class="inbox-tool" data-inbox-filter-open title="Filter inbox">
+const FILTER = `<button type="button" class="inbox-tool" data-inbox-filter-open title="Filter inbox">
     ${ICON_FILTER}<span class="inbox-filter-count" hidden></span>
-  </button></span>`;
-const JUMP = `<button type="button" class="inbox-tool" data-inbox-jump title="Jump to… (Ctrl+K / ⌘K)" aria-keyshortcuts="Control+K Meta+K" aria-label="Jump to a project, workspace or task">${ICON_SEARCH}</button>`;
+  </button>`;
+const SEARCH = `<button type="button" class="inbox-tool" data-inbox-search title="Search (Ctrl+K / ⌘K)" aria-keyshortcuts="Control+K Meta+K" aria-label="Search">${ICON_SEARCH}</button>`;
 const SLOT = '<span class="inbox-divider" aria-hidden="true"></span><span data-inbox-layout-slot></span>';
 
 function build(page, html) {
@@ -62,20 +62,23 @@ function mountCreation(add, host, create) {
 
 /**
  * `host` is the shell's header element, or null where the shell has none.
- * `create(choice, button)` opens an editor, `jump(button)` the shell's jump
- * menu; the filter popover reports through `onFilter`, `onReset`, and `onGrouping`.
+ * `create(choice, button)` opens an editor. `mountSearch(button)` answers with
+ * the shell's search panel for that button, or is null where it has none. The
+ * filter panel reports through `onFilter`, `onReset`, and `onGrouping`.
  */
-export function createInboxHeader({ host, page = document, create, jump = null, onFilter, onReset, onGrouping }) {
+export function createInboxHeader({ host, page = document, create, mountSearch = null, onFilter, onReset, onGrouping }) {
   const row = host || Object.assign(page.createElement("div"), { className: "inbox-toolbar" });
   const add = addAnchor(page);
-  row.replaceChildren(build(page, TITLE + FILTER + (jump ? JUMP : "")));
+  row.replaceChildren(build(page, TITLE + FILTER + (mountSearch ? SEARCH : "")));
   if (host) row.append(add, build(page, SLOT));
   const filterButton = row.querySelector("[data-inbox-filter-open]");
   const badge = filterButton.querySelector(".inbox-filter-count");
-  const filters = createInboxFilterMenu({ button: filterButton, onChange: onFilter, onReset, onGrouping });
+  const filters = createInboxFilterPanel({ button: filterButton, onChange: onFilter, onReset, onGrouping });
+  const searchButton = row.querySelector("[data-inbox-search]");
+  const search = mountSearch?.(searchButton);
+  // Each panel follows its own button, so Tab goes from one into the other.
   filterButton.after(filters.element);
-  const jumpButton = row.querySelector("[data-inbox-jump]");
-  jumpButton?.addEventListener("click", () => jump(jumpButton));
+  if (search) searchButton.after(search.element);
   const addMenu = mountCreation(add, host, create);
   const paintCreation = host ? projectCreationAction(page, add) : null;
   let shownCount = null;
@@ -108,6 +111,7 @@ export function createInboxHeader({ host, page = document, create, jump = null, 
 
   function closeMenus() {
     filters.close({ returnFocus: false });
+    search?.close({ returnFocus: false });
     if (addMenu?.isOpen()) addMenu.closeMenu();
   }
 

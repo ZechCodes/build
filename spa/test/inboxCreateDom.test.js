@@ -323,7 +323,7 @@ describe("making an agent", () => {
     type("[name=workspace-label]", "fresh");
     field("form").requestSubmit();
     await flush();
-    expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }]);
+    expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }, { operationId: expect.any(String) }]);
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "ws-new" }));
   });
 

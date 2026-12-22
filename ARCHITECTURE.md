@@ -6873,18 +6873,26 @@ sources. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
 commit. Explicit links take precedence. The toolbar shows the project and workspace,
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
-restores the saved project face. Jump, its keyboard shortcut, and the workspace
-selector open one picker in different initial scopes. Jump lists Recent and
-alphabetical Other projects, with direct project and workspace search results.
-A project's separate chevron scopes the picker without changing the route.
-Arrow keys treat each result as a row (`pickerGridFocus.js`): Up and Down keep
-the label or chevron column, Right and Left cross a project row, and only
-activation acts.
-The scoped panel marks the current workspace, folds finished workspaces and
-keeps creation and management with that project. The workspace actions menu
+restores the saved project face. The workspace selector lists the current
+project's workspaces, marks the current one, folds finished ones and keeps
+creation and management with that project. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.
+
+One search (`globalSearch.js`) finds agents, tasks, projects and workspaces on
+every device, under All or a tab for each. The Inbox's search icon opens it
+over the Inbox. Ctrl+K or ⌘K (`searchShortcut.js`) opens it centered on any
+route, with the Inbox hidden too, and moves an open inline search there with its
+query and tab. The shortcut works in chat and task composers. It leaves
+terminals, code editors, IME composition, handled keys and other open dialogs
+alone. Escape puts focus and the caret back.
+`globalSearchSources.js` reads the cached rosters, task lists and navigation
+catalog and ignores the Inbox filters. Agents don't have to be watched. Tasks
+come from the lists this browser has cached, matched by title or `#number`, and
+the results say when some projects have no cached list. `globalSearchModel.js`
+ranks and tabs the rows, `globalSearchRows.js` and `globalSearchView.js` draw
+them, and `toolbar.js` opens the chosen row on its own device.
 
 A workspace the bridge reports as `recovery_blocked` reads "Needs manual
 recovery" in every list, in place of its work summary (`workspaceTroubleText` in
@@ -8704,8 +8712,9 @@ HTTP cache.
 ### Surfaces
 
 Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
-`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. Settings routes
-open as a modal (`spa/src/views/settingsModal.js`).
+`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings is a
+page (`spa/src/views/appSettingsPage.js`); a device's settings open as a modal
+over whichever page is standing (`spa/src/views/settingsModal.js`).
 
 | Surface | Files |
 | --- | --- |
@@ -8720,12 +8729,13 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
-| Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Workspace navigation | linked project ancestry, the local workspace selector in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
-| Settings | `spa/src/views/settingsModal.js`, `settings.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
+| App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
+| Device settings | `spa/src/views/settingsModal.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit
@@ -8736,7 +8746,29 @@ dependents and linked workspace or conversation. The task's close or reopen
 action is also available there. The dialog traps Tab focus, closes on Escape
 or backdrop click and returns focus to its opener.
 
-The welcome screen and local Settings share the quiet Sign out link from
+App settings holds what belongs to the account and this browser. Each category
+is a link, `#/account/settings/<category>`, and one is mounted at a time.
+`#/account/settings` alone is the category index on a phone and Account on a
+desktop; `#/account/devices`, `/environments` and `/archive` still open their
+categories. `APP_SETTINGS_SECTIONS` in `spa/src/views/appSettings/sections.js`
+gives each category its scope text and its mount, and a new control also gets an
+entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
+
+Opening App settings, a category from the index, or a device's settings adds one
+history entry. `settingsHistory.js` keeps on it how many steps back the page
+that was left is, so Back and the page's own Back link return there and restore
+focus. App settings opened from a device's settings returns to that device, over
+the page it stood on. Moving between devices keeps the one entry.
+
+App settings needs no device. The onboarding, waiting and presence-unavailable
+screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets
+`renderOverGate` in `spa/src/app.js` draw App settings, or a device's settings,
+over them. The page and anything typed in it stay when the gate hands the app
+back. The version gates set no `gateScreen` and still hold every route. The
+device menu always ends in App settings, and offline devices keep their settings
+cog.
+
+The welcome screen and App settings share the quiet Sign out link from
 `spa/src/core/signOut.js`. In a browser it leaves the document for the server's
 `/auth/logout` confirmation; Electron intercepts that exact same-origin path
 in `desktop/src/security-policy.mjs` and invokes the Account menu's existing
@@ -8874,11 +8906,23 @@ Retry takes a new snapshot using the filters and cached details then in
 effect. It can include activity received between clicks. Switching filters
 clears the previous selection's retry notice.
 
-The Inbox header offers **Group by** in Filters, with Status as the default
-and Project remembered using the existing Inbox view preference. Device,
-project and type filters apply in either grouping. Reset clears those filters
-and keeps the grouping. The filter icon, outside press and Escape dismiss the
-dialog. Opening it focuses Group by.
+The Inbox header's Filter and Search icons each open a full-width panel
+(`inboxPanel.js`) that hangs below the header over the list, so rows and the
+scroll position stay put. The filter panel (`inboxFilterPanel.js`) holds Group
+by, Projects, Type and Devices, four across where the Inbox is wide enough and
+two by two otherwise. Status is the default grouping, and Project is remembered
+using the existing Inbox view preference. Projects and Devices each take several
+choices; choosing none means all. The filters apply in either grouping. Reset
+clears them and keeps the grouping. `deviceFilter.js` stores the devices as
+`{ deviceIds }` and still reads the older `{ deviceId }`. The filter leaves the
+selected, home and creation devices alone, and creating from the Inbox starts
+on a device only when exactly one is chosen.
+
+Filter, Search, + and Layout also open after the pointer rests on them for one
+second (`hoverOpen.js`). Hover only opens: it never chooses anything or takes
+focus from a field in use. A menu opened this way closes shortly after the
+pointer leaves both it and its button. `openSurface.js` keeps one panel or menu
+open at a time. The icon, an outside press and Escape dismiss it.
 
 Both groupings share the disclosure, count and conversation row renderer.
 The chevron follows the label, actions precede the fixed trailing count,

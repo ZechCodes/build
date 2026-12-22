@@ -28,7 +28,7 @@ import {
 } from "../core/deviceContexts.js";
 import { deviceNameOf } from "../core/devicePolicy.js";
 import { markNothingAnswers } from "../connectionStatus.js";
-import { readCachedDevices, readPresence, refreshDevices, stopWatchingPresence, watchPresence } from "../devices.js";
+import { onDevicesChanged, readCachedDevices, readPresence, refreshDevices, stopWatchingPresence, watchPresence } from "../devices.js";
 import { renderAppBehindBridgeGate, renderBridgeBehindAppGate } from "./versionGate.js";
 import { approveDevice, fetchDownloads, lookupDevice, mintInstallCommand } from "../api.js";
 import { currentPlatformKey } from "../core/platform.js";
@@ -40,6 +40,8 @@ import { startGithubRepos } from "../core/githubRepos.js";
 import { initInboxRail } from "../core/inboxShell.js";
 import { initToolbar } from "../core/toolbar.js";
 import { fieldTraits } from "../core/fieldTraits.js";
+import { isAppSettings } from "../core/appSettingsRoute.js";
+import { isSettingsEntry } from "../core/settingsHistory.js";
 import { signOutHtml } from "../core/signOut.js";
 import { pendingDeviceHtml } from "../core/deviceFingerprint.js";
 import { accountReadCadence, isPairingConnecting, notePairingApproved, onPairingChanged } from "../core/pendingPairing.js";
@@ -61,7 +63,10 @@ let cacheReadersUp = false;
 // nothing is standing there (app.js renderUnlessStanding).
 function setGate(on) {
   App.gated = on;
+  App.gateScreen = null;
+  stopWatchingForFirstDevice();
   document.body.classList.toggle("gated", on);
+  document.body.classList.remove("gate-settings");
   if (on) {
     unmountView();
     cacheReadersUp = false;
@@ -71,6 +76,37 @@ function setGate(on) {
     stopWatchingPresence();
     stopWatchingForWake();
   }
+}
+
+/**
+ * A gate screen that waits for a device. App settings needs none, so it may
+ * stand in for the screen: `paint` draws the screen again when the reader
+ * leaves it, and a hold renewed while they are there leaves their page alone.
+ */
+function holdPage(paint) {
+  const settingsAreStanding = Boolean(App.gateScreen) && isAppSettings(App.route);
+  if (!settingsAreStanding) setGate(true);
+  App.gateScreen = paint;
+  document.body.classList.add("gate-settings");
+  if (settingsAreStanding) return undefined;
+  const painted = isAppSettings(App.route) ? undefined : paint();
+  if (isSettingsEntry(App.route)) render();
+  return painted;
+}
+
+let stopWatchingForFirstDevice = () => {};
+
+/** A device paired from App settings ends the first run, as one paired on the
+ *  gate's own screen does. */
+function watchForFirstDevice() {
+  stopWatchingForFirstDevice();
+  const stop = onDevicesChanged(() => {
+    if (App.devices.length) void boot();
+  });
+  stopWatchingForFirstDevice = () => {
+    stop();
+    stopWatchingForFirstDevice = () => {};
+  };
 }
 
 /** Start reading the cache: the sync layer, and the feed's seed. Neither says
@@ -136,7 +172,7 @@ async function paintFromCache() {
   await startCacheReaders();
   initInboxRail();
   initToolbar();
-  render(); // the hash route survives a reload, so deep links paint from disk too
+  renderUnlessStanding(); // the hash route survives a reload, so deep links paint from disk too
   return true;
 }
 
@@ -262,7 +298,7 @@ function holdForDevices() {
     showVersionGate(behind);
     return;
   }
-  renderWaiting(App.devices);
+  renderWaiting();
   // Whatever the screen is, the account is watched at the gate's own cadence:
   // a machine coming back is what hands the app — or the wire under a painted
   // shell — back to the reader.
@@ -470,7 +506,12 @@ export function openPairingLink(code) {
 // code before there is a bridge to print one, so the download comes first — on
 // the same screen, above the code the bridge will print.
 async function renderOnboarding() {
-  setGate(true);
+  const painted = holdPage(paintOnboarding);
+  watchForFirstDevice();
+  await painted;
+}
+
+async function paintOnboarding() {
   $("#root").innerHTML = onboardingStepsHtml();
   bindPairing();
   $("#ocode").focus({ preventScroll: true });
@@ -581,9 +622,12 @@ const waitingTitle = (devices) => {
 const watchingText = (devices) =>
   pairingOnScreen(devices) ? "⟳ checking every second…" : "⟳ watching for a device to come online…";
 
-function renderWaiting(devices) {
+function renderWaiting() {
   if (keepPaintedShell()) return;
-  setGate(true);
+  holdPage(() => paintWaitingScreen(App.devices));
+}
+
+function paintWaitingScreen(devices) {
   $("#root").innerHTML = `
     <div style="max-width:680px;margin:44px auto 0;padding:0 16px">
       <h1 style="margin:0 0 6px" id="waittitle">${esc(waitingTitle(devices))}</h1>
@@ -634,8 +678,11 @@ function renderDirectConnectionUnavailable(context) {
 }
 
 function renderPresenceUnavailable() {
-  if (keepPaintedShell()) return watchForBoot();
-  setGate(true);
+  if (!keepPaintedShell()) holdPage(paintPresenceUnavailable);
+  watchForBoot();
+}
+
+function paintPresenceUnavailable() {
   $("#root").innerHTML = `
     <div style="max-width:680px;margin:44px auto 0;padding:0 16px">
       <h1 style="margin:0 0 6px">Loading your devices…</h1>
@@ -643,7 +690,6 @@ function renderPresenceUnavailable() {
       <div class="wait-row"><button class="btn" id="retrybtn">Retry now</button></div>
     </div>`;
   $("#retrybtn").onclick = () => boot();
-  watchForBoot();
 }
 
 /** Ask the whole account again on the gate's cadence, for as long as this boot
@@ -749,7 +795,7 @@ async function finishFailedBoot(generation) {
   if (!refreshedDevices || generation !== gateGeneration) return;
   if (!refreshedDevices.length) return renderOnboarding();
   if (!allDevicesOffline()) return enterShellWhileRecovering();
-  renderWaiting(refreshedDevices);
+  renderWaiting();
   watchForOnline();
 }
 
@@ -787,6 +833,7 @@ function hasOnlineRecoveryCandidate() {
 export async function boot({ retry = false } = {}) {
   const generation = ++gateGeneration;
   stopWatchingForOnline();
+  stopWatchingForFirstDevice();
   // Before the network: the page the reader had is the page they get back.
   await paintFromCache();
   if (generation !== gateGeneration) return;

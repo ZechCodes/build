@@ -43,6 +43,14 @@ describe("a device's last reading", () => {
     expect(fresh.deviceMetricsOf("dev-1")).toEqual({ reading: warming, receivedAt: 7 });
   });
 
+  it("gives overlapping reads the latest write, not the value held before it", async () => {
+    await metrics.writeDeviceMetrics("dev-1", warming, 1);
+    await vi.waitFor(() => expect(metrics.deviceMetricsOf("dev-1")?.receivedAt).toBe(1));
+    await metrics.writeDeviceMetrics("dev-1", partial, 2);
+    const reads = await Promise.all([metrics.readDeviceMetrics("dev-1"), metrics.readDeviceMetrics("dev-1")]);
+    expect(reads.map((record) => record.receivedAt)).toEqual([2, 2]);
+  });
+
   it("forgets a reading when the cache is wiped for another account", async () => {
     await metrics.writeDeviceMetrics("dev-1", partial, 5000);
     await vi.waitFor(() => expect(metrics.deviceMetricsOf("dev-1")).not.toBeNull());

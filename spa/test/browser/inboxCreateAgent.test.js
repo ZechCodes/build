@@ -55,6 +55,7 @@ async function seed() {
   };
   const call = (method, params) => {
     window.__asked.push({ method, params });
+    if (method === "agent.add") window.__onCreated?.();
     return answers[method] ? Promise.resolve(answers[method]) : new Promise(() => {});
   };
   await cache.writeCached(cache.DEVICES_ADDRESS, [{ id: deviceId, name: "Laptop" }]);
@@ -101,18 +102,23 @@ const sendButton = (page) => page.locator("#agent-rail #railsend");
  *  on screen sooner. */
 const ROSTER_DELAY_MS = 5000;
 
-/** Runs in the page: note when the open chat first offers its composer, and
- *  deliver the roster late. */
+/** Runs in the page: note when `agent.add` answers and when the open chat first
+ *  shows a composer that can be written in, and deliver the roster `delay` after
+ *  the answer. */
 function startClock({ owner, delay }) {
   const started = performance.now();
-  window.__composerAfter = null;
+  const since = () => Math.round(performance.now() - started);
+  window.__clock = { created: null, composer: null };
+  window.__onCreated = () => {
+    window.__clock.created = since();
+    setTimeout(() => window.__roster(owner), delay);
+  };
+  const editable = (input) => input?.getBoundingClientRect().height > 0 && !input.disabled && !input.readOnly;
   const look = () => {
-    const input = document.querySelector("#agent-rail #railinput");
-    if (input?.getBoundingClientRect().height && location.hash.includes("ag-new")) window.__composerAfter = Math.round(performance.now() - started);
+    if (location.hash.includes("ag-new") && editable(document.querySelector("#agent-rail #railinput"))) window.__clock.composer = since();
     else requestAnimationFrame(look);
   };
   look();
-  if (delay) setTimeout(() => window.__roster(owner), delay);
 }
 
 async function openInbox(page, basePath) {
@@ -138,10 +144,10 @@ it.each(CASES)("offers the new $placement agent's composer on $form before its l
     await expect.poll(() => place(page)).toBe(hash);
     await settled(page);
     await captureLayout(page, `inbox-create-${placement}-${form}-waiting.png`);
-    await expect.poll(() => page.evaluate(() => window.__composerAfter), { timeout: 8000 }).not.toBeNull();
-    const after = await page.evaluate(() => window.__composerAfter);
-    console.info(`composer after ${after} ms (${placement}, ${form}, roster at ${ROSTER_DELAY_MS} ms)`);
-    expect(after).toBeLessThan(ROSTER_DELAY_MS / 2);
+    await expect.poll(() => page.evaluate(() => window.__clock.composer), { timeout: 8000 }).not.toBeNull();
+    const { created, composer: shown } = await page.evaluate(() => window.__clock);
+    console.info(`${placement}, ${form}: agent.add answered at ${created} ms; editable composer ${shown - created} ms later; roster ${ROSTER_DELAY_MS} ms later`);
+    expect(shown - created).toBeLessThan(ROSTER_DELAY_MS / 2);
   }, { width, height });
 }, 60_000);
 

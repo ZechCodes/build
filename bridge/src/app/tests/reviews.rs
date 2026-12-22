@@ -4,6 +4,7 @@ use super::project_agent::{added_project, project_agent, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
 
+mod fence_callbacks;
 mod for_task_invalidation;
 mod legacy_workspaces;
 mod lifecycle_observations;

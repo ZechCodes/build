@@ -201,6 +201,113 @@
           }
         ]
       }
+    },
+    {
+      "params": {
+        "entity_id": "run-project",
+        "include_project_workers": true
+      },
+      "result": {
+        "entity_id": "run-project",
+        "pinned_agent_id": "project-1",
+        "agents": [
+          {
+            "id": "project-1",
+            "conversation_id": "project-1",
+            "ordinal": 1,
+            "provider": "claude_adk",
+            "model": "",
+            "effort": "",
+            "active_model": "",
+            "state": "idle",
+            "unread_count": 0,
+            "read_through_sequence": 12,
+            "working": false,
+            "choice_revision": 0,
+            "has_terminal": false,
+            "compact_at_tokens": null,
+            "can_interrupt": false,
+            "created_at": "2026-10-12T09:00:00Z",
+            "project_role": "coordinator",
+            "compaction": {
+              "configured": {
+                "tokens": null,
+                "harness_default": true,
+                "source": {
+                  "kind": "device"
+                }
+              },
+              "inherited": {
+                "tokens": null,
+                "harness_default": true,
+                "source": {
+                  "kind": "device"
+                }
+              },
+              "active": null,
+              "enforcement": "unsupported",
+              "reason": "active_policy_unknown",
+              "pending_change": null
+            }
+          },
+          {
+            "id": "project-2",
+            "conversation_id": "project-2",
+            "ordinal": 2,
+            "provider": "codex",
+            "model": "gpt-5",
+            "effort": "high",
+            "active_model": "gpt-5",
+            "state": "idle",
+            "unread_count": 0,
+            "read_through_sequence": 0,
+            "working": false,
+            "choice_revision": 0,
+            "has_terminal": true,
+            "compact_at_tokens": null,
+            "can_interrupt": false,
+            "created_at": "2026-10-12T09:05:00Z",
+            "name": "Rail scroll",
+            "project_role": "worker",
+            "compaction": {
+              "configured": {
+                "tokens": null,
+                "harness_default": true,
+                "source": {
+                  "kind": "conversation",
+                  "id": "project-2"
+                }
+              },
+              "inherited": {
+                "tokens": 150000,
+                "source": {
+                  "kind": "project",
+                  "id": "proj-1"
+                }
+              },
+              "active": {
+                "tokens": null,
+                "harness_default": true,
+                "source": {
+                  "kind": "conversation",
+                  "id": "project-2"
+                },
+                "provider": "codex",
+                "evidence": "applied_at_start",
+                "qualification": {
+                  "version": "0.160.0",
+                  "evidence": "Harness default: Build injects no compaction threshold; the harness's own configuration decides when to compact"
+                },
+                "translated_trigger": null
+              },
+              "enforcement": "native",
+              "reason": "harness_default",
+              "pending_change": false
+            },
+            "max_context_tokens": "harness_default"
+          }
+        ]
+      }
     }
   ],
   "harness_thresholds": {
@@ -218,5 +325,16 @@
       "agents[].last_message_at",
       "agents[].ended_at"
     ]
+  },
+  "harness_default_compaction": {
+    "since": "3.58.0",
+    "capability": "compaction.harnessDefault",
+    "value": "harness_default",
+    "fields": [
+      "max_context_tokens",
+      "compact_at_tokens",
+      "compaction"
+    ],
+    "meaning": "max_context_tokens is the conversation's own choice; compact_at_tokens is null while no Build threshold applies. An active policy with harness_default true reports no trigger, because Build set none and does not know the harness's."
   }
 }

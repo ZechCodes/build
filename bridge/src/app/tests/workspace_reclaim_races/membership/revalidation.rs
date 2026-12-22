@@ -47,14 +47,14 @@ fn edit_checkout(checkout: &Path) -> PathBuf {
     file
 }
 
-fn reclaim_events(fixture: &Fixture) -> usize {
+pub(super) fn reclaim_events(fixture: &Fixture) -> usize {
     fixture.store.load_tracker_timeline(&fixture.first_task).unwrap()
         .iter().filter(|entry| matches!(
             entry, TimelineEntry::Event(event) if event.kind == TaskEventKind::WorkspaceReclaimed
         )).count()
 }
 
-fn link_task(fixture: &Fixture, workspace: &str) {
+pub(super) fn link_task(fixture: &Fixture, workspace: &str) {
     let linked = fixture
         .start_link(&fixture.first_task, workspace)
         .recv_timeout(ANSWER_TIMEOUT)
@@ -95,21 +95,27 @@ fn settle_reclaim(
 }
 
 #[test]
-fn reclaim_keeps_an_edit_while_final_device_settlement_waits() {
+fn reclaim_keeps_an_edit_while_its_removal_runs_beside_a_sibling() {
     let fixture = Fixture::new();
     let (_, checkout) = root_and_checkout(&fixture.state, &fixture.root);
     let params = json!({"workspace_id": fixture.root});
     let (gate, probe) = OffLockGate::new();
-    fixture.state.lock().unwrap().reclaim_probe_gate = Some(gate);
+    let (removal_gate, removal) = OffLockGate::new();
+    {
+        let mut app = fixture.state.lock().unwrap();
+        app.reclaim_probe_gate = Some(gate);
+        app.off_lock_gate = Some(removal_gate);
+    }
     let reclaiming = start_routed_reclaim(&fixture, &params);
     probe.wait_for_arrival();
     probe.release();
     probe.wait_for_arrival();
-    // Admission already ran, so the sibling blocks final settlement.
+    // Admission already ran; the unrelated sibling does not hold final settlement.
     let sibling = reserve_sibling(&fixture);
     probe.release();
-    fixture.state.scopes().wait_for_queue_len(1);
+    removal.wait_for_arrival();
     let edited = edit_checkout(&checkout);
+    removal.release();
     drop(sibling);
 
     let refusal = reclaiming.recv_timeout(ANSWER_TIMEOUT).unwrap();

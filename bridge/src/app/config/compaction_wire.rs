@@ -65,20 +65,20 @@ impl AppState {
         provider: AgentProvider,
     ) -> ResolvedCompactionPolicy {
         if let Some(scope) = scope {
-            if let Some(tokens) = self
+            if let Some(threshold) = self
                 .compaction_thresholds(scope)
                 .ok()
                 .and_then(|map| map.get(provider))
             {
                 return ResolvedCompactionPolicy {
-                    tokens,
+                    threshold,
                     source: scope.source(),
                 };
             }
             return self.scope_policy(self.scope_parent(scope).as_ref(), provider);
         }
         ResolvedCompactionPolicy {
-            tokens: crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS,
+            threshold: crate::compaction::CompactionThreshold::HarnessDefault,
             source: CompactionSource::Default,
         }
     }

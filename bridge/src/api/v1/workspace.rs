@@ -651,8 +651,9 @@ fn workspace_finish(
 }
 
 /// The checkout, the copy or the clone runs off the app mutex, so both of
-/// these answer the placeholder and the drain publishes the workspace detail
-/// `workspace.get` answers — one read repaints everything naming a directory.
+/// these return their work and answer nothing under the lock; the drain
+/// publishes the workspace detail `workspace.get` answers — one read repaints
+/// everything naming a directory.
 fn workspace_add_directory(
     app: &mut AppState,
     params: WorkspaceAddDirectoryParams,
@@ -690,9 +691,10 @@ fn workspace_set_locked(
     answer(app.workspace_set_locked(&params.wire())).map_err(refine)
 }
 
-/// The removal itself runs off the app mutex, but the shape never changes:
-/// the acknowledgement here and the value the drain publishes are the same
-/// `{workspace_id, deleted}`, so no placeholder is needed.
+/// The removal runs off the app mutex: the verb returns its work and answers
+/// nothing under the lock, and the drain publishes `{workspace_id, deleted}`,
+/// held to [`WorkspaceDeleteResult`] by [`Handler::check_result`]. There is
+/// no lock-held acknowledgement to read, so no [`deferral_placeholder`].
 fn workspace_delete(
     app: &mut AppState,
     params: WorkspaceIdParams,

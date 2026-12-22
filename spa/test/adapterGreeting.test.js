@@ -21,7 +21,7 @@ const NONE = {
       forTask: false, taskChoices: false, linkedTaskChoices: false,
       pullRequests: false, open: false, push: false, update: false, merge: false, close: false, reopen: false, refresh: false },
   tasks: { asks: false, timelinePaged: false, attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false },
-  compaction: { harnessThresholds: false },
+  compaction: { harnessThresholds: false, harnessDefault: false },
   secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
   conversations: { settings: false, reset: false },
   github: { repos: false },
@@ -98,7 +98,7 @@ describe("the adapter a greeting selects", () => {
       pullRequests: false, open: false, push: false, update: false, merge: false, close: false, reopen: false, refresh: false },
       // A greeting that names no task feature carries none of them.
       tasks: { asks: false, timelinePaged: false, attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, listPaged: false, listSummaries: false, filterChoices: false, counts: false, lookup: false, listWatched: false, listAttention: false, listLinkedWorkspace: false, listTracked: false, listReviewMode: false, listOrder: false, listReadiness: false, listExcludeAssignee: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, waitingOnReviewApproval: false, subtasks: false, listSubtasks: false, assignProjectAgent: false },
-      compaction: { harnessThresholds: false },
+      compaction: { harnessThresholds: false, harnessDefault: false },
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: false, reset: false },
       github: { repos: false },

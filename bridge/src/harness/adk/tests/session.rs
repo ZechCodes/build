@@ -1473,10 +1473,10 @@ fn a_child_running_another_model_than_asked_is_ended_with_that_as_its_epitaph() 
     let session = Arc::new(open_with(&stream_json_harness(&[RESULT]), &choice));
     let policy = crate::harness::harness_for(choice.provider)
         .prepare_compaction_policy(
-            crate::compaction::ResolvedCompactionPolicy {
-                tokens: 150_000,
-                source: crate::compaction::CompactionSource::Device,
-            },
+            crate::compaction::ResolvedCompactionPolicy::at(
+                150_000,
+                crate::compaction::CompactionSource::Device,
+            ),
             choice,
             None,
             crate::harness::compaction::CompactionLaunchIdentity::new("adk-mismatch"),

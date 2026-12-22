@@ -162,7 +162,7 @@ fn deferred_file_stages_keep_the_original_result_type_check() {
     let (answer, job) = app.dispatch_deferring("git.status", &params);
     answer.unwrap();
     let done = job.unwrap().run();
-    app.deferred_work = Some(crate::app::DeferredWork::External(Box::new(|| {
+    app.returned_work_probe = Some(crate::app::DeferredWork::External(Box::new(|| {
         Ok(json!({"branch":7}))
     })));
     let DeferredNext::Again(next) = app.apply_deferred_stage("git.status", &params, done) else {
@@ -218,7 +218,7 @@ fn deferred_file_stages_stamp_user_activity_once_after_final_success() {
     let (answer, job) = app.dispatch_deferring("git.stage", &params);
     answer.unwrap();
     let done = job.unwrap().run();
-    app.deferred_work = Some(crate::app::DeferredWork::External(Box::new(move || {
+    app.returned_work_probe = Some(crate::app::DeferredWork::External(Box::new(move || {
         std::thread::sleep(Duration::from_millis(10));
         Ok(status)
     })));

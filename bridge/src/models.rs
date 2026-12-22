@@ -824,7 +824,7 @@ mod tests {
         claude_providers_offer("claude-opus-5", "Claude Opus 5");
     }
 
-    /// Opus 5.5 (announced 2026-09-22) sits directly below Fable 5.1, above
+    /// Opus 5.5 (announced 2026-09-22) sits directly below Opus 5.6, above
     /// Opus 5, with the same effort levels and window as Opus 5.
     #[test]
     fn opus_5_5_is_in_both_claude_providers_catalogs_below_fable() {
@@ -836,8 +836,13 @@ mod tests {
                 .map(|model| model.id.clone())
                 .collect();
             assert_eq!(
-                &ids[1..4],
-                &["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5"]
+                &ids[1..5],
+                &[
+                    "claude-fable-5-1",
+                    "claude-opus-5-6",
+                    "claude-opus-5-5",
+                    "claude-opus-5"
+                ]
             );
         }
         assert_eq!(
@@ -846,8 +851,9 @@ mod tests {
         );
     }
 
-    /// Sonnet 5.5 (in the CLI's catalog from 2.1.284) sits directly above
-    /// Sonnet 5, with the same effort levels and window as Sonnet 5.
+    /// Sonnet 5.5 (in the CLI's catalog from 2.1.284) sits directly below
+    /// Sonnet 5.6 and above Sonnet 5, with the same effort levels and window
+    /// as Sonnet 5.
     #[test]
     fn sonnet_5_5_is_in_both_claude_providers_catalogs_above_sonnet_5() {
         claude_providers_offer("claude-sonnet-5-5", "Claude Sonnet 5.5");
@@ -861,7 +867,7 @@ mod tests {
                 .iter()
                 .position(|id| *id == "claude-sonnet-5-5")
                 .unwrap();
-            assert_eq!(ids[at - 1], "claude-opus-4-8");
+            assert_eq!(ids[at - 1], "claude-sonnet-5-6");
             assert_eq!(ids[at + 1], "claude-sonnet-5");
         }
         assert_eq!(

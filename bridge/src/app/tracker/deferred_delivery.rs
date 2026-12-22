@@ -46,6 +46,7 @@ macro_rules! stop_after {
 pub(in crate::app) struct TaskDeliveryWork {
     pub intent: DeliveryIntent,
     pub git: Option<DeferredGit>,
+    pub reservation: super::TaskDeliveryReservation,
 }
 
 impl AppState {
@@ -83,11 +84,11 @@ impl AppState {
             .delivery_candidate_page(0, i64::MAX, 100, &excluded)
             .stored()?;
         for (_, candidate) in candidates {
-            if self.task_delivery_in_flight.contains(&candidate.id) {
+            let Some(reservation) = self.task_deliveries.try_reserve(&candidate.id) else {
                 continue;
-            }
+            };
             if let Some(intent) = self.claim_task_delivery(&candidate)? {
-                if let Some(work) = self.prepare_claimed_delivery(intent)? {
+                if let Some(work) = self.prepare_claimed_delivery(intent, reservation)? {
                     return Ok(Some(work));
                 }
             }
@@ -98,10 +99,14 @@ impl AppState {
     pub(super) fn prepare_claimed_delivery(
         &mut self,
         mut intent: DeliveryIntent,
+        reservation: super::TaskDeliveryReservation,
     ) -> Result<Option<TaskDeliveryWork>, String> {
         if self.operation_receipt(&intent.operation_id)?.is_some() {
-            self.mark_task_delivery_in_flight(&intent);
-            return Ok(Some(TaskDeliveryWork { intent, git: None }));
+            return Ok(Some(TaskDeliveryWork {
+                intent,
+                git: None,
+                reservation,
+            }));
         }
         match self.prepare_delivery_resource(&mut intent) {
             Ok(git) => {
@@ -111,8 +116,11 @@ impl AppState {
                 if git.as_ref().is_some_and(|git| git.registry_change) {
                     self.active_device_registry_jobs += 1;
                 }
-                self.mark_task_delivery_in_flight(&intent);
-                Ok(Some(TaskDeliveryWork { intent, git }))
+                Ok(Some(TaskDeliveryWork {
+                    intent,
+                    git,
+                    reservation,
+                }))
             }
             Err(error) => {
                 self.fail_task_delivery(&intent, &error)?;
@@ -218,16 +226,10 @@ impl AppState {
         finished: Result<(), String>,
     ) -> Result<(), String> {
         self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
-        self.task_delivery_in_flight.remove(&intent.id);
         if let Err(error) = finished {
             self.fail_task_delivery(intent, &error)?;
         }
         Ok(())
-    }
-
-    pub(super) fn mark_task_delivery_in_flight(&mut self, intent: &DeliveryIntent) {
-        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(intent.task_id.clone()));
-        self.task_delivery_in_flight.insert(intent.id.clone());
     }
 
     pub(super) fn finish_task_delivery(
@@ -281,7 +283,8 @@ impl AppState {
         if git.invalidates || git.call.invalidates_on_error() {
             git.call.invalidate(self);
         }
-        let settled = settled?;
+        // Materializing the delivery's workspace answers; it hands nothing on.
+        let settled = settled?.expect_answered("tasks.delivery");
         if let Some(warnings) = settled.get("warnings") {
             intent.reservation["warnings"] = warnings.clone();
         }

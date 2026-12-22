@@ -91,9 +91,12 @@ const flush = async () => {
 const panel = () => document.getElementById("rail-panel");
 const menuCaret = () => panel().querySelector(".rail-surface-menu .caret");
 const menuItems = () => [...panel().querySelectorAll(".rail-surface-menu .mi")];
-/// The menu's surface rows, excluding the detail and compaction settings.
+const WATCH_ACTION = "conversation:watch";
+/// The menu's surface rows, excluding the detail and compaction settings and Watch.
 const surfaceMenuItems = () => menuItems().filter((item) =>
-  !item.dataset.action.startsWith("detail:") && !item.dataset.action.startsWith("compact:"));
+  !item.dataset.action.startsWith("detail:") && !item.dataset.action.startsWith("compact:") && item.dataset.action !== WATCH_ACTION);
+const conversationMenuActions = () =>
+  [...panel().querySelectorAll('.rail-surface-menu [data-group="conversation"] .mi')].map((item) => item.dataset.action);
 const menuItem = (kind) => panel().querySelector(`.rail-surface-menu .mi[data-action="${kind}"]`);
 const openMenuElement = () => panel().querySelector(".rail-surface-menu .splitmenu");
 const overlay = () => document.querySelector(".modal-surface");
@@ -354,8 +357,9 @@ describe("the conversation header's menu", () => {
     expect(menuCaret()).not.toBe(null);
     expect(surfaceMenuItems()).toEqual([]);
     expect(menuItems().map((item) => item.dataset.action)).toEqual([
-      "detail:all", "detail:messages", "detail:agent",
+      "detail:all", "detail:messages", "detail:agent", WATCH_ACTION,
     ]);
+    expect(conversationMenuActions()).toEqual([WATCH_ACTION]);
     expect(panel().querySelector('.rail-surface-menu [role="slider"]').getAttribute("aria-valuetext")).toBe("Use inherited setting");
     // The group of things to open is absent, not empty.
     expect(panel().querySelector('.rail-surface-menu [data-group="show"]')).toBe(null);
@@ -364,8 +368,9 @@ describe("the conversation header's menu", () => {
   it("heads the surfaces as things to show, apart from the settings under them", async () => {
     await mount();
     const groups = [...panel().querySelectorAll('.rail-surface-menu [role="group"]')];
-    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at"]);
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at", "Conversation"]);
     expect([...groups[0].querySelectorAll(".mi")].map((item) => item.dataset.action)).toEqual([WORKFLOW_ENTRY_KIND, SHELL_ENTRY_KIND]);
+    expect(conversationMenuActions()).toEqual([WATCH_ACTION]);
   });
 
   it("leaves an open menu open through a read that lists the same options", async () => {
@@ -403,6 +408,7 @@ describe("the conversation header's menu", () => {
 
     expect(menuCaret()).not.toBe(null);
     expect(surfaceMenuItems()).toEqual([]);
+    expect(conversationMenuActions()).toEqual([WATCH_ACTION]);
   });
 });
 

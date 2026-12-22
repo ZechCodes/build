@@ -19,17 +19,17 @@ fn pi_compaction_qualifies_hooks_but_delegates_native_threshold() {
         let identity = CompactionLaunchIdentity::new("thread-one");
         let policy = PiHarness
             .prepare_compaction_policy(
-                ResolvedCompactionPolicy {
+                ResolvedCompactionPolicy::at(
                     tokens,
-                    source: CompactionSource::Project("project-one".into()),
-                },
+                    CompactionSource::Project("project-one".into()),
+                ),
                 choice(),
                 Some("0.86.1".into()),
                 identity.clone(),
             )
             .unwrap();
         assert_eq!(policy.enforcement, CompactionEnforcement::Native);
-        assert_eq!(policy.requested.tokens, tokens);
+        assert_eq!(policy.requested.tokens(), Some(tokens));
         assert_eq!(policy.launch_identity, identity);
         assert_eq!(policy.choice, choice());
         assert!(!policy.capabilities.native_threshold);
@@ -51,10 +51,7 @@ fn pi_compaction_unknown_version_is_unsupported_without_rounding_intent() {
     for version in [None, Some("0.86.0"), Some("0.86.2"), Some("0.86.1-beta")] {
         let policy = PiHarness
             .prepare_compaction_policy(
-                ResolvedCompactionPolicy {
-                    tokens: 150_000,
-                    source: CompactionSource::Device,
-                },
+                ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
                 choice(),
                 version.map(str::to_owned),
                 CompactionLaunchIdentity::new("thread"),
@@ -64,7 +61,7 @@ fn pi_compaction_unknown_version_is_unsupported_without_rounding_intent() {
         assert!(!policy.capabilities.between_turn_compact);
         assert!(!policy.capabilities.native_threshold);
         assert_eq!(policy.reason.as_deref(), Some("pi_version_unqualified"));
-        assert_eq!(policy.requested.tokens, 150_000);
+        assert_eq!(policy.requested.tokens(), Some(150_000));
         assert!(!policy.automatic_due(Some(200_000)));
     }
 }
@@ -74,10 +71,7 @@ fn pi_compaction_preserves_unsafe_legacy_values_and_rejects_zero() {
     for tokens in [MAX_SAFE_TOKENS + 1, u64::MAX] {
         let policy = PiHarness
             .prepare_compaction_policy(
-                ResolvedCompactionPolicy {
-                    tokens,
-                    source: CompactionSource::Device,
-                },
+                ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
                 choice(),
                 Some("0.86.1".into()),
                 CompactionLaunchIdentity::new("thread"),
@@ -85,14 +79,11 @@ fn pi_compaction_preserves_unsafe_legacy_values_and_rejects_zero() {
             .unwrap();
         assert_eq!(policy.enforcement, CompactionEnforcement::Unsupported);
         assert_eq!(policy.reason.as_deref(), Some("unsupported_representation"));
-        assert_eq!(policy.requested.tokens, tokens);
+        assert_eq!(policy.requested.tokens(), Some(tokens));
     }
     assert!(PiHarness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 0,
-                source: CompactionSource::Device
-            },
+            ResolvedCompactionPolicy::at(0, CompactionSource::Device),
             choice(),
             Some("0.86.1".into()),
             CompactionLaunchIdentity::new("thread"),
@@ -106,16 +97,27 @@ fn options(
     version: Option<&str>,
     tokens: u64,
 ) -> crate::orchestrator::SpawnOptions {
+    requesting(
+        cwd,
+        owner,
+        version,
+        ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
+    )
+}
+
+fn requesting(
+    cwd: &std::path::Path,
+    owner: &str,
+    version: Option<&str>,
+    requested: ResolvedCompactionPolicy,
+) -> crate::orchestrator::SpawnOptions {
     crate::orchestrator::SpawnOptions {
         cwd: cwd.to_owned(),
         owner_id: owner.into(),
         compaction_policy: Some(
             PiHarness
                 .prepare_compaction_policy(
-                    ResolvedCompactionPolicy {
-                        tokens,
-                        source: CompactionSource::Device,
-                    },
+                    requested,
                     choice(),
                     version.map(str::to_owned),
                     CompactionLaunchIdentity::new("thread:agent-one:reset-generation"),
@@ -283,5 +285,62 @@ fn pi_compaction_legacy_spec_clears_parent_policy_without_inventing_snapshot() {
     for key in ["BUILD_PI_COMPACTION_POLICY", "BUILD_PI_TELEMETRY_LOG"] {
         assert!(spec.unset.iter().any(|item| item == key));
         assert!(!spec.env.iter().any(|(item, _)| item == key));
+    }
+}
+
+#[test]
+fn pi_harness_default_keeps_telemetry_and_the_command_without_a_threshold() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    let options = requesting(
+        checkout.path(),
+        "agent",
+        Some("0.86.1"),
+        ResolvedCompactionPolicy::harness_default(CompactionSource::Default),
+    );
+    let policy = options.compaction_policy.as_ref().unwrap();
+    assert!(policy.capabilities.between_turn_compact);
+    assert!(!policy.automatic_due(Some(u64::MAX)));
+    for _launch in ["start", "resume"] {
+        let spec = PiHarness
+            .spec(&choice(), &options, &context(state.path()))
+            .unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_str(&env(&spec, "BUILD_PI_COMPACTION_POLICY")).unwrap();
+        assert!(sent["tokens"].is_null());
+        assert_eq!(sent["harness_default"], true);
+        assert_eq!(sent["enabled"], false);
+        assert!(sent.get("tokens_decimal").is_none());
+        assert_eq!(&spec.pi_telemetry.as_ref().unwrap().policy, policy);
+    }
+}
+
+#[test]
+fn pi_numeric_policies_never_carry_the_harness_default_marker() {
+    let state = tempfile::tempdir().unwrap();
+    let checkout = tempfile::tempdir().unwrap();
+    for tokens in [150_000, u64::MAX] {
+        let options = options(checkout.path(), "agent", Some("0.86.1"), tokens);
+        let spec = PiHarness
+            .spec(&choice(), &options, &context(state.path()))
+            .unwrap();
+        let sent: serde_json::Value =
+            serde_json::from_str(&env(&spec, "BUILD_PI_COMPACTION_POLICY")).unwrap();
+        assert!(sent.get("harness_default").is_none());
+    }
+}
+
+#[test]
+fn pi_harness_default_keeps_the_command_off_on_unqualified_versions() {
+    for version in [None, Some("0.86.0"), Some("0.86.2")] {
+        let options = requesting(
+            std::path::Path::new("/unused"),
+            "agent",
+            version,
+            ResolvedCompactionPolicy::harness_default(CompactionSource::Default),
+        );
+        let policy = options.compaction_policy.unwrap();
+        assert!(!policy.capabilities.between_turn_compact);
+        assert_eq!(policy.enforcement, CompactionEnforcement::Native);
     }
 }

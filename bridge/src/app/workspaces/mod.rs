@@ -2,7 +2,9 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::projects::base_sync::{
     cut_start, cut_warnings, sync_before_cut, SyncSubject, Synced,
 };
-use crate::app::{model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
+use crate::app::{
+    model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork, VerbReply,
+};
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
 use crate::workspace::{
     ManifestPublication, StorageRoots, Workspace, WorkspaceDirectory, WorkspaceRegistry,
@@ -30,11 +32,13 @@ mod ownership;
 mod projection_rendering;
 mod reclaim;
 mod removal_aliases;
+pub(in crate::app) mod removal_scope;
 pub(in crate::app) mod scoped;
 mod secret_sources;
 mod sizes;
 mod snapshot_base;
 mod snapshots;
+pub(in crate::app) mod writer_revisions;
 
 #[cfg(test)]
 pub(in crate::app) use deletion::{
@@ -159,7 +163,11 @@ impl DeferredGitWork for WorkspaceCreateWork {
 
     /// Write what the base syncs concluded, and tell whoever asked for the
     /// workspace which bases it may have been cut from behind their remote.
-    fn settle(&self, app: &mut AppState, mut result: Value) -> Result<Value, String> {
+    fn settle(
+        &self,
+        app: &mut AppState,
+        mut result: Value,
+    ) -> Result<crate::app::VerbReply, String> {
         let synced = std::mem::take(
             &mut *self
                 .synced
@@ -171,7 +179,7 @@ impl DeferredGitWork for WorkspaceCreateWork {
         if !warnings.is_empty() {
             result["warnings"] = json!(warnings);
         }
-        Ok(result)
+        Ok(result.into())
     }
 
     fn invalidate(&self, app: &mut AppState) {
@@ -937,11 +945,8 @@ impl AppState {
             .collect()
     }
 
-    pub(crate) fn workspace_create(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_create(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
-        if self.deferred_work.is_some() {
-            return Err("another filesystem operation is still running".to_string());
-        }
         let project_id = require_str(params, "project_id")?;
         self.refuse_pending_creation(&project_id)?;
         let requested_name = params
@@ -988,7 +993,7 @@ impl AppState {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         workspace.remember_creation_name(requested_name);
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(WorkspaceCreateWork {
                 registry_root: self.workspaces.root().to_path_buf(),
                 storage_roots: self.workspaces.storage_roots(),
@@ -1021,11 +1026,11 @@ impl AppState {
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        }));
         // The record exists from here, provisioning, and the list names it.
         self.refresh_workspace_snapshot_observation(&workspace.id);
         self.note_board_lists_changed(crate::changes::BoardLists::WORKSPACES);
-        Ok(json!({ "workspace_id": workspace.id, "pending": true }))
+        Ok(VerbReply::deferred(work))
     }
 
     /// Whether an agent is working in this workspace right now: a turn the
@@ -1068,7 +1073,7 @@ impl AppState {
     /// away are both unbounded, and neither may hold the mutex. The record of
     /// what was finished is written on the way out; the live record and the
     /// files do not come back. Recovery is pulling the remote.
-    pub(crate) fn workspace_finish(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_finish(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         self.finish_workspace(params, None)
     }
@@ -1081,7 +1086,7 @@ impl AppState {
         &mut self,
         params: &Value,
         delete_branch: Option<&str>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let workspace = self.workspace_to_remove(params)?;
         if workspace.status != crate::workspace::WorkspaceStatus::Ready {
             return Err(
@@ -1111,8 +1116,8 @@ impl AppState {
             params,
             deletion::Removal::Finish(finishing),
             boundary,
-        )?;
-        Ok(json!({ "workspace_id": workspace.id, "pending": true }))
+        )
+        .map(VerbReply::deferred)
     }
 
     /// The lifecycle outcome selected from all runs on this root, including runs
@@ -1214,11 +1219,8 @@ impl AppState {
         self.workspace_get(&json!({ "workspace_id": workspace_id }))
     }
 
-    pub(crate) fn workspace_retry(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_retry(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
-        if self.deferred_work.is_some() {
-            return Err("another filesystem operation is still running".to_string());
-        }
         let workspace_id = require_str(params, "workspace_id")?;
         if self.workspace_manifest_busy(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
@@ -1237,41 +1239,42 @@ impl AppState {
         }
         let sources = WorkspaceRegistry::retry_sources(&workspace);
         let base_syncs = self.retry_sync_subjects(&workspace.project_id, &sources);
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(WorkspaceCreateWork {
-                registry_root: self.workspaces.root().to_path_buf(),
-                storage_roots: self.workspaces.storage_roots(),
-                rift_root: self.project_worktrees_root(&workspace.project_id),
-                workspace_id: workspace.id.clone(),
-                workspace_name: workspace
-                    .root
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                workspace: workspace.clone(),
-                unpublished: false,
-                recover_existing: false,
-                sources,
-                secret_sources,
-                isolation: workspace.isolation,
-                base_syncs,
-                source_state: self.source_validation_handle(),
-                synced: Default::default(),
-                observer: None,
-                no_prior_workspace_effects: false,
-                checkout_unwind: Default::default(),
-                _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(WorkspaceCreateWork {
+                    registry_root: self.workspaces.root().to_path_buf(),
+                    storage_roots: self.workspaces.storage_roots(),
+                    rift_root: self.project_worktrees_root(&workspace.project_id),
+                    workspace_id: workspace.id.clone(),
+                    workspace_name: workspace
+                        .root
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    workspace: workspace.clone(),
+                    unpublished: false,
+                    recover_existing: false,
+                    sources,
+                    secret_sources,
+                    isolation: workspace.isolation,
+                    base_syncs,
+                    source_state: self.source_validation_handle(),
+                    synced: Default::default(),
+                    observer: None,
+                    no_prior_workspace_effects: false,
+                    checkout_unwind: Default::default(),
+                    _manifest_publication: self.workspaces.hold_manifest_publication(&workspace.id),
+                    #[cfg(test)]
+                    prepared_gate: self.off_lock_workspace_prepared_gate.take(),
+                }),
+                params: params.clone(),
+                invalidates: true,
+                registry_change: true,
                 #[cfg(test)]
-                prepared_gate: self.off_lock_workspace_prepared_gate.take(),
-            }),
-            params: params.clone(),
-            invalidates: true,
-            registry_change: true,
-            #[cfg(test)]
-            gate: None,
-        })));
-        Ok(json!({ "workspace_id": workspace_id, "pending": true }))
+                gate: None,
+            },
+        ))))
     }
 
     /// The branches a project is configured to build on: its own base and
@@ -1293,7 +1296,7 @@ impl AppState {
     /// With `action: "delete"` it also deletes the local branch it resolved
     /// the workspace by (`branch_delete`); any other action, or none, keeps
     /// it.
-    pub(crate) fn workspace_finish_legacy(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_finish_legacy(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         self.adopt_legacy_workspaces()?;
         let branch = params.get("branch").and_then(Value::as_str);

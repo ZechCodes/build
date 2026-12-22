@@ -415,7 +415,7 @@ impl WorkspaceRegistry {
     /// The anchor of the storage root that owns `path`. A path no project
     /// location owns is judged against the primary root, which refuses it.
     pub fn storage_anchor_for(&self, path: &Path) -> crate::reclaim::containment::StorageAnchor {
-        self.storage.owner(path).anchor()
+        self.storage.anchor_for(path)
     }
 
     /// The roots this registry loaded, for work that runs off its lock.

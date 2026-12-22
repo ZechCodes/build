@@ -262,3 +262,48 @@ it("does not read or write localStorage while editing, saving, or inheriting", a
     for (const spy of spies) spy.mockRestore();
   }
 });
+
+const harnessButton = (provider = "codex") => row(provider).querySelector('[data-compaction-action="harness"]');
+async function mountWithHarnessDefault(options = {}) {
+  const call = await mount(options);
+  await writeCached(compactionSupportAddress("device"), { harnessThresholds: true, harnessDefault: true });
+  await controller.read();
+  return call;
+}
+const harnessDefaultSettings = () => {
+  const answer = settings();
+  answer.compaction_thresholds.codex = "harness_default";
+  answer.compaction.effective.codex = { tokens: null, harness_default: true, source: { kind: "project", id: "owner" } };
+  return answer;
+};
+
+it.each(["device", "project", "workspace"])("chooses the harness default at %s scope under a numeric parent", async (scope) => {
+  const call = vi.fn(async () => harnessDefaultSettings());
+  await mountWithHarnessDefault({ scope, callRpc: call });
+  expect(harnessButton().hidden).toBe(false);
+  harnessButton().click();
+  const method = { device: "settings.set", project: "project.set_compaction", workspace: "workspace.set_compaction" }[scope];
+  const owner = scope === "device" ? {} : { [`${scope}_id`]: "owner" };
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith(method, { ...owner, compaction_thresholds: { codex: "harness_default" } }));
+  await vi.waitFor(() => expect(harnessButton().getAttribute("aria-pressed")).toBe("true"));
+  expect(input().value).toBe("");
+  expect(row().textContent).toContain("Effective: Harness default");
+  expect(row().textContent).toContain("Inherit — 200k tokens from device");
+});
+
+it("switches from the harness default back to a number and to inheritance", async () => {
+  await writeCached(addresses.project(), harnessDefaultSettings());
+  const call = vi.fn(async (_method, params) => settings(params.compaction_thresholds.codex ?? 150000));
+  await mountWithHarnessDefault({ value: harnessDefaultSettings(), callRpc: call });
+  expect(harnessButton().getAttribute("aria-pressed")).toBe("true");
+  draft("250000"); save();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("project.set_compaction", { project_id: "owner", compaction_thresholds: { codex: 250000 } }));
+  await vi.waitFor(() => expect(input().value).toBe("250000"));
+  expect(harnessButton().getAttribute("aria-pressed")).toBe("false");
+});
+
+it("does not offer the harness default to a bridge that has not announced it", async () => {
+  await mount();
+  expect(harnessButton().hidden).toBe(true);
+  expect(harnessButton().disabled).toBe(true);
+});

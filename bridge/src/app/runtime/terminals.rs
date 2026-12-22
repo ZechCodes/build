@@ -1,9 +1,11 @@
-use super::sessions::ShellTabFact;
+use super::busy_ticks::{tick_lock, BusySkips};
+use super::pumps::capture_conversation_names_within;
+use super::sessions::{PublishedTab, ShellTabFact, WireLookup};
 use crate::api::clients::DeclaredClient;
 use crate::api::API_VERSION;
 use crate::app::{
-    capture_conversation_names, err, off_the_workers, record_idle_in_thread, require_str, AppMutex,
-    AppState, HarnessExit, IdleObservation, TabKey,
+    err, off_the_workers, record_idle_in_thread, require_str, AppMutex, AppState, HarnessExit,
+    IdleObservation, TabKey,
 };
 use crate::changes::{Kind, ANNOUNCED_EVENTS, MAX_BATCH_MS, MIN_BATCH_MS};
 use crate::encoding::b64decode;
@@ -11,7 +13,7 @@ use crate::execution::{AfterReply, CallContext as SessionSender};
 use crate::models::AgentProvider;
 use crate::pty::HarnessSpec;
 use crate::screen::{AttachSnapshot, SnapshotTooLarge, TerminalHandle};
-use crate::timing::{FrameTimer, LoggedAppLock};
+use crate::timing::FrameTimer;
 use portable_pty::PtySize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -175,11 +177,19 @@ pub(in crate::app) fn session_hello(
 ) -> Result<Value, String> {
     // The client record happens with the app mutex released — it takes its
     // own leaf lock, and nothing in this daemon may nest one lock inside
-    // another it did not have to.
-    let greeting = timer.lock(state).session_greeting(sender.bridge_epoch());
-    if sender.has_events() {
-        timer.lock(state).subscribe_session_pushes(sender);
-    }
+    // another it did not have to. The greeting and the pushes come from the
+    // handler's capture when it has one, so a greeting never queues behind
+    // a device writer.
+    let greeting = match state.session_leaves() {
+        Some(leaves) => leaves.greet(sender),
+        None => {
+            let greeting = timer.lock(state).session_greeting(sender.bridge_epoch());
+            if sender.has_events() {
+                timer.lock(state).subscribe_session_pushes(sender);
+            }
+            greeting
+        }
+    };
     timer.clock().clients().record(
         sender.session_id(),
         DeclaredClient::from_hello_params(params),
@@ -311,10 +321,10 @@ pub(in crate::app) fn term_attach(
 /// ([`no_terminal_here`]) before its state is consulted: that is a property of
 /// the session, not of whether it happens to be running.
 ///
-/// The handle is taken under the lock and written to with it RELEASED. A child
-/// that has stopped draining its pty blocks the write for as long as it likes;
-/// under the mutex that one child wedges the whole daemon, and off it, one
-/// worker.
+/// The handle is read from the published tab index, so the write never waits
+/// for the app mutex, and is written to with no lock held. A child that has
+/// stopped draining its pty blocks the write for as long as it likes; under
+/// the mutex that one child wedges the whole daemon, and off it, one worker.
 pub(in crate::app) fn term_input(
     state: &Arc<AppMutex>,
     sender: &SessionSender,
@@ -323,18 +333,10 @@ pub(in crate::app) fn term_input(
 ) -> Result<Value, String> {
     let term_id = require_str(params, "term_id")?;
     let data = b64decode(&require_str(params, "data")?)?;
-    let terminal = {
-        let s = timer.lock(state);
-        if !sender.execution_is_live() {
-            return Err("request authorization has ended".into());
-        }
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        let (live, terminal) = s.session_registry.terminal_access(&key)?;
-        if !live {
-            return Err("no active agent session".to_string());
-        }
-        terminal
-    };
+    let (live, terminal) = terminal_access(state, sender, &term_id, timer)?;
+    if !live {
+        return Err("no active agent session".to_string());
+    }
     if !sender.execution_is_live() {
         return Err("request authorization has ended".into());
     }
@@ -361,14 +363,7 @@ pub(in crate::app) fn term_resize(
     let term_id = require_str(params, "term_id")?;
     let cols = params.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
     let rows = params.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
-    let (live, terminal) = {
-        let s = timer.lock(state);
-        if !sender.execution_is_live() {
-            return Err("request authorization has ended".into());
-        }
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        s.session_registry.terminal_resize_access(&key)?
-    };
+    let (live, terminal) = terminal_access(state, sender, &term_id, timer)?;
     if live {
         if !sender.execution_is_live() {
             return Err("request authorization has ended".into());
@@ -396,13 +391,16 @@ pub(in crate::app) fn term_ack(
         .get("cursor")
         .and_then(Value::as_u64)
         .ok_or("missing cursor")?;
-    let screen = {
-        let s = timer.lock(state);
-        let key = s.tab_key_of_wire_id(&term_id)?;
-        // A client that was never allowed to attach has nothing to acknowledge,
-        // so it hears the same refusal rather than acking into a screen that is
-        // not there.
-        s.session_registry.terminal_screen(&key)?
+    // A client that was never allowed to attach has nothing to acknowledge,
+    // so it hears the same refusal rather than acking into a screen that is
+    // not there.
+    let screen = match published_tab(state, &term_id) {
+        Some(tab) => tab?.terminal_handle()?.screen().clone(),
+        None => {
+            let s = timer.lock(state);
+            let key = s.tab_key_of_wire_id(&term_id)?;
+            s.session_registry.terminal_screen(&key)?
+        }
     };
     // The ack may push one resync snapshot to the caller, so it happens with the
     // app mutex released like every other write to a screen.
@@ -411,6 +409,41 @@ pub(in crate::app) fn term_ack(
     }
     screen.ack(sender.terminal_client_id(), cursor);
     Ok(json!({ "ok": true }))
+}
+
+/// One tab by wire id from the published index, which every registry write
+/// republishes before it releases the app mutex. `None` when several tabs
+/// answer to the id: the registry's own pick among them follows its map
+/// order, so the caller asks it under the lock.
+fn published_tab(state: &AppMutex, term_id: &str) -> Option<Result<Arc<PublishedTab>, String>> {
+    match state.tabs().load().by_wire_id(term_id) {
+        WireLookup::Unknown => Some(Err("unknown term_id".into())),
+        WireLookup::One(tab) => Some(Ok(tab)),
+        WireLookup::Ambiguous => None,
+    }
+}
+
+/// Whether a tab's session is live, and its terminal, for input and resize.
+fn terminal_access(
+    state: &AppMutex,
+    sender: &SessionSender,
+    term_id: &str,
+    timer: &FrameTimer,
+) -> Result<(bool, TerminalHandle), String> {
+    let Some(tab) = published_tab(state, term_id) else {
+        let s = timer.lock(state);
+        if !sender.execution_is_live() {
+            return Err("request authorization has ended".into());
+        }
+        let key = s.tab_key_of_wire_id(term_id)?;
+        return s.session_registry.terminal_access(&key);
+    };
+    if !sender.execution_is_live() {
+        return Err("request authorization has ended".into());
+    }
+    let tab = tab?;
+    let terminal = tab.terminal_handle()?;
+    Ok((tab.session_is_live(), terminal))
 }
 
 /// The attach reply, written in one place so both verbs answer in one shape.
@@ -516,13 +549,16 @@ impl AppState {
     /// hand). Runs beside `spawn_idle_monitor`.
     pub fn spawn_terminal_reaper(state: Arc<AppMutex>, interval: Duration) {
         tokio::spawn(async move {
+            let mut skips = BusySkips::default();
             loop {
                 tokio::time::sleep(interval).await;
                 let reaping = Arc::clone(&state);
-                let reaped = off_the_workers(move || Self::reap_orphaned_terminals(&reaping)).await;
-                for term_id in reaped {
-                    eprintln!("terminal reaper: closed {term_id} (worktree gone)");
-                }
+                let wait = skips.wait();
+                let reaped = off_the_workers(move || {
+                    Self::reap_orphaned_terminals_within(&reaping, std::path::Path::exists, wait)
+                })
+                .await;
+                skips.record(reaped.is_some());
             }
         });
     }
@@ -694,19 +730,67 @@ impl AppState {
         poll_interval: Duration,
     ) {
         tokio::spawn(async move {
+            let mut sweep_skips = BusySkips::default();
+            let mut capture_skips = BusySkips::default();
             loop {
                 tokio::time::sleep(poll_interval).await;
                 let sweeping = Arc::clone(&state);
-                off_the_workers(move || AppState::sweep_idle(&sweeping, quiet_threshold)).await;
+                (sweep_skips, capture_skips) = off_the_workers(move || {
+                    AppState::idle_monitor_tick(
+                        &sweeping,
+                        quiet_threshold,
+                        &mut sweep_skips,
+                        &mut capture_skips,
+                    );
+                    (sweep_skips, capture_skips)
+                })
+                .await;
             }
         });
     }
 
+    /// One tick of [`Self::spawn_idle_monitor`], recording its outcome in
+    /// the loop's run counters. The sweep and the name capture each keep
+    /// their own: a sweep that runs says nothing about whether the capture
+    /// after it did. A skipped sweep never reached the capture, so the
+    /// capture's counter is left as it was.
+    fn idle_monitor_tick(
+        state: &Arc<AppMutex>,
+        quiet_threshold: Duration,
+        sweep_skips: &mut BusySkips,
+        capture_skips: &mut BusySkips,
+    ) {
+        let captured = Self::sweep_idle_within(
+            state,
+            quiet_threshold,
+            sweep_skips.wait(),
+            capture_skips.wait(),
+        );
+        sweep_skips.record(captured.is_some());
+        if let Some(captured) = captured {
+            capture_skips.record(captured);
+        }
+    }
+
+    /// One tick of the idle monitor that skips a busy device.
+    #[cfg(test)]
+    fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) -> bool {
+        Self::sweep_idle_within(state, quiet_threshold, false, false).is_some()
+    }
+
     /// One tick of the idle monitor: demote, reap finished routers, then ask
-    /// the live agents their conversations' names.
-    fn sweep_idle(state: &Arc<AppMutex>, quiet_threshold: Duration) {
+    /// the live agents their conversations' names. Unless `wait`, a sweep
+    /// whose guard would queue is skipped and answers `None`; otherwise the
+    /// answer is whether the capture ran, which unless `capture_wait` skips
+    /// a busy guard of its own ([`super::busy_ticks`]).
+    fn sweep_idle_within(
+        state: &Arc<AppMutex>,
+        quiet_threshold: Duration,
+        wait: bool,
+        capture_wait: bool,
+    ) -> Option<bool> {
         let (demoted, routers) = {
-            let mut app = LoggedAppLock::lock(state, "agent.idle_monitor.sweep");
+            let mut app = tick_lock(state, "agent.idle_monitor.sweep", wait)?;
             // A router process that died mid-decision told nobody, and its
             // capture would otherwise read as being routed forever.
             let demoted = app.mark_idle_tasks(quiet_threshold);
@@ -725,10 +809,25 @@ impl AppState {
         for capture_id in routers {
             eprintln!("idle monitor: the router on {capture_id} stopped");
         }
+        #[cfg(test)]
+        AFTER_IDLE_SWEEP.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
         // Asked with the lock RELEASED: a terminal answers this off its
-        // harness's transcript tree, which is a filesystem read.
-        capture_conversation_names(state);
+        // harness's transcript tree, which is a filesystem read. A busy
+        // device skips it; the next tick asks again.
+        Some(capture_conversation_names_within(state, capture_wait))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs on the sweeping thread between the idle sweep's guard and the
+    /// name capture's.
+    static AFTER_IDLE_SWEEP: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Live reads sample the latest completed resize.
@@ -1158,6 +1257,18 @@ mod greeting_tests {
 mod idle_monitor_tests {
     use super::*;
 
+    /// A tick that would queue behind a device writer is skipped instead;
+    /// the next tick demotes what this one did not.
+    #[test]
+    fn idle_sweep_returns_while_a_device_writer_waits() {
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let sweeping = Arc::clone(&state);
+        crate::app::scopes::legacy_waiter::with_device_waiter_behind_narrow(&state, move || {
+            AppState::sweep_idle(&sweeping, Duration::from_secs(600));
+        });
+    }
+
     #[test]
     fn idle_monitor_logs_its_appstate_hold() {
         let home = tempfile::tempdir().unwrap();
@@ -1166,7 +1277,106 @@ mod idle_monitor_tests {
             AppState::sweep_idle(&state, Duration::from_secs(600));
         });
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("app_lock_hold=agent.idle_monitor.sweep/125.0 cpu_ms="));
-        assert!(lines[1].starts_with("app_lock_hold=agent.self_report.capture/125.0 cpu_ms="));
+        assert!(lines[0].starts_with("app_lock_hold=agent.idle_monitor.sweep/250.0 cpu_ms="));
+        assert!(lines[1].starts_with("app_lock_hold=agent.self_report.capture/250.0 cpu_ms="));
+    }
+
+    /// A narrow hold with a whole-device writer queued behind it, so a guard
+    /// asked for now would queue. The hold ends on `release`, or after a
+    /// second so a capture that waits is granted.
+    struct Contention {
+        release: std::sync::mpsc::Sender<()>,
+        holder: std::thread::JoinHandle<()>,
+        waiter: std::thread::JoinHandle<()>,
+    }
+
+    impl Contention {
+        fn start(state: &Arc<AppMutex>) -> Self {
+            use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+            let (held_tx, held) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let holding = Arc::clone(state);
+            let holder = std::thread::spawn(move || {
+                let hold = ScopeSet::builder()
+                    .exclusive(
+                        &OwnerChain::project("idle-monitor-hold"),
+                        ScopeLevel::Project,
+                    )
+                    .build();
+                let reservation = holding
+                    .scopes()
+                    .try_reserve("idle-monitor.hold", hold)
+                    .expect("the narrow hold is free");
+                held_tx.send(()).unwrap();
+                let _ = released.recv_timeout(Duration::from_secs(1));
+                drop(reservation);
+            });
+            held.recv().unwrap();
+            let waiting = Arc::clone(state);
+            let waiter = std::thread::spawn(move || {
+                drop(waiting.lock().unwrap_or_else(|error| error.into_inner()));
+            });
+            state.scopes().wait_for_queue_len(1);
+            Self {
+                release,
+                holder,
+                waiter,
+            }
+        }
+
+        fn end(self) {
+            let _ = self.release.send(());
+            self.holder.join().unwrap();
+            self.waiter.join().unwrap();
+        }
+    }
+
+    /// The name capture keeps its own run of skips: while the sweep's guard
+    /// is granted every tick and the capture's keeps coming back busy, the
+    /// capture waits on the tick after its fifth skip.
+    #[test]
+    fn name_capture_waits_after_its_own_skip_limit_while_the_sweep_runs() {
+        use crate::app::runtime::busy_ticks::SKIP_LIMIT;
+        let home = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(home.path(), "main", true, "unused").shared();
+        let contentions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let contending = Arc::clone(&state);
+        let started = std::rc::Rc::clone(&contentions);
+        AFTER_IDLE_SWEEP.with(|hook| {
+            hook.replace(Some(Box::new(move || {
+                started.borrow_mut().push(Contention::start(&contending));
+            })));
+        });
+        let (mut sweep_skips, mut capture_skips) = (BusySkips::default(), BusySkips::default());
+        let mut swept = Vec::new();
+        let mut captured = Vec::new();
+        for _ in 0..=SKIP_LIMIT + 1 {
+            let lines = crate::timing::capture_raw_holds_for_test(|| {
+                AppState::idle_monitor_tick(
+                    &state,
+                    Duration::from_secs(600),
+                    &mut sweep_skips,
+                    &mut capture_skips,
+                );
+            });
+            for contention in contentions.borrow_mut().drain(..) {
+                contention.end();
+            }
+            let held = |callsite: &str| {
+                lines
+                    .iter()
+                    .any(|line| line.starts_with(&format!("app_lock_hold={callsite}/")))
+            };
+            swept.push(held("agent.idle_monitor.sweep"));
+            captured.push(held("agent.self_report.capture"));
+        }
+        AFTER_IDLE_SWEEP.with(|hook| hook.replace(None));
+        assert!(swept.iter().all(|ran| *ran), "every sweep ran: {swept:?}");
+        let mut expected = vec![false; SKIP_LIMIT as usize];
+        expected.extend([true, false]);
+        assert_eq!(
+            captured, expected,
+            "the capture waits on the tick after its fifth skip"
+        );
     }
 }

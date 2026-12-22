@@ -215,8 +215,8 @@ fn lifecycle_observation_read_job_does_not_fence_or_write_an_unchanged_registry(
     let (root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
     let before = dirty_generation(root.path());
-    app.defer_project_list();
-    let read = app.take_deferred().unwrap();
+    let reply = app.defer_project_list();
+    let read = app.claim_returned(reply);
     assert_eq!(app.filesystem_job_count(), 1);
     app.refresh_workspace_snapshot_observations();
     assert_registry_ready(&store);
@@ -297,17 +297,18 @@ fn lifecycle_observation_branch_change_marks_before_manifest_and_publishes_then_
 fn lifecycle_observation_unrelated_git_job_does_not_hold_an_existing_marker() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
-    app.defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+    let reply = app
+        .defer_git_work(UnrelatedGitFixture, |_, _| Ok(json!({})), &json!({}), true)
         .unwrap();
-    let job = app.take_deferred().unwrap();
+    let job = app.claim_returned(reply);
     app.mark_device_lifecycle_dirty().unwrap();
     app.settle_device_lifecycle();
     assert_registry_ready(&store);
     app.apply_deferred("fs.fixture", &json!({}), job.run())
         .unwrap();
     assert_eq!(app.filesystem_job_count(), 0);
-    app.defer_watch(crate::app::runtime::deferred::WatchAnswer::Unsubscribed);
-    let watch = app.take_deferred().unwrap();
+    let reply = app.defer_watch(crate::app::runtime::deferred::WatchAnswer::Unsubscribed);
+    let watch = app.claim_returned(reply);
     app.mark_device_lifecycle_dirty().unwrap();
     app.settle_device_lifecycle();
     assert_registry_ready(&store);
@@ -333,9 +334,12 @@ impl crate::app::git::deferred::DeferredGitWork for RefusedRegistryHandoff {
         Ok(json!({}))
     }
     fn invalidate(&self, _: &mut AppState) {}
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
-        app.defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
+        let reply = app
+            .defer_git_work(RegistryGitFixture, |_, _| Ok(json!({})), &json!({}), true)
             .unwrap();
+        // A refusal cannot hand work on: the stage it built goes with it.
+        drop(reply);
         Err("synthetic refused registry handoff".into())
     }
 }
@@ -345,19 +349,18 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
     app.mark_device_lifecycle_dirty().unwrap();
-    app.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    let work = DeferredWork::Git(Box::new(DeferredGit {
         call: Box::new(RefusedRegistryHandoff),
         params: Value::Null,
         invalidates: false,
         registry_change: true,
         gate: None,
-    })));
-    let job = app.take_deferred().unwrap();
+    }));
+    let job = app.claim_deferred(work, None);
     assert!(matches!(
         app.apply_deferred_stage("registry.fixture", &json!({}), job.run()),
         DeferredNext::Answered(Err(_))
     ));
-    assert!(app.deferred_work.is_none());
     assert_eq!(app.active_device_registry_jobs, 0);
     assert_eq!(app.filesystem_job_count(), 0);
     assert_registry_ready(&store);
@@ -367,8 +370,8 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
 fn lifecycle_observation_registry_job_settles_while_unrelated_read_remains_taken() {
     let (_root, mut app, store) = fixture();
     app.refresh_workspace_snapshot_observations();
-    app.defer_project_list();
-    let read = app.take_deferred().unwrap();
+    let reply = app.defer_project_list();
+    let read = app.claim_returned(reply);
     let params = json!({"project_id":"proj-1","name":"registry-job"});
     let (answer, job) = app.dispatch_deferring("workspace.create", &params);
     answer.unwrap();

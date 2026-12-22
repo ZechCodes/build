@@ -50,6 +50,8 @@ Design rules:
 ## Working rules
 
 - Always use TDD: write the test first, watch it fail, make it pass.
+- Small dev changes get focused checks, a review and a prompt dev rollout, not
+  the full suites. See [Validation scope](#validation-scope).
 - Always commit your changes as you make them.
 - Run gitleaks before every push and semgrep before you post ready (commands below). The roll gate runs both again on every merge.
 - Security checklists must be 100/100. The feature checklists live in
@@ -86,9 +88,14 @@ Design rules:
 
 Task branches start from `origin/dev` and pass through the serial merge gate
 into `dev`, the integration branch. A push to `dev` runs its own deploy-only
-workflow: image builds gate the dev rollout, with no CI tests or lint. Validate
-changes on `https://dev.getbuild.ing/app/` and `wss://relay-dev.getbuild.ing`
-before promotion. Once validated there, promote `dev` to `main` by fast-forward;
+workflow: image builds gate the dev rollout, with no CI tests or lint. The merge
+gate does not need the full suites for a small change
+([Validation scope](#validation-scope)). Once a change is reviewed and merged,
+ship it to dev promptly so it gets dogfooded, then check the changed behavior
+there; a green rollout alone is not that check. If it fails, fix forward with a
+reviewed change or roll back. Validate changes on
+`https://dev.getbuild.ing/app/` and `wss://relay-dev.getbuild.ing` before
+promotion. Once validated there, promote `dev` to `main` by fast-forward;
 main's `CI and deploy` runs the full validation graph, and both production
 rollouts require every test job to succeed or skip through its path filter.
 See [`deploy/k8s/dev/README.md`](deploy/k8s/dev/README.md#automatic-deployment-and-branch-ownership)
@@ -305,6 +312,40 @@ commit. A new function over the cap is split, not annotated.
 
 ## Gates
 
+### Validation scope
+
+**Small changes** run only the checks that cover them, before review, in the way
+[Running gates](#running-gates) describes:
+
+- **SPA:** the affected unit tests, plus a narrow Chromium test that renders the
+  changed view and exercises its interaction. From `spa/`:
+  `npx vitest run test/<unit>.test.js test/browser/<view>.test.js`. Also run
+  lint and the build.
+- **Bridge:** the affected tests, such as `cargo test --test <suite>` or
+  `cargo test --lib <module>`, plus `cargo fmt --check` and `cargo build`. After
+  the rollout, smoke-test the changed behavior on the live dev bridge and check
+  it with `buildctl --env dev bridge status` and `bridge logs`. The rollout
+  itself follows
+  [Deploying or rolling back the dev bridge](#deploying-or-rolling-back-the-dev-bridge).
+- **Other tiers:** the affected tests and that tier's linter.
+
+**Risky changes** run wider checks before merge, up to every affected tier's
+full suite. Risky means auth, crypto or other security boundaries, migrations or
+stored data, wire protocol or compatibility, concurrency or process lifecycle,
+dependencies, build or deploy tooling, and broad refactors. If unsure, treat the
+change as risky.
+
+**Full suites** run periodically against `dev`, outside the feature queue: by
+default daily, in idle capacity, when `dev` has changed. The project coordinator
+schedules them. Don't run them for each small change.
+
+Every change, whatever its size, still needs its review, the scans below, the
+security checklists and the heavy-build gate. Production rules don't change:
+main's full validation graph must pass, and production rollouts need Zech's
+authorization.
+
+### Running gates
+
 Run every gate under `nice -n 10`: gates run on the same machine as the bridge
 and apps they test, and niced they lose to both. **Judge every gate by its exit
 code**, never by grepping its summary: a suite can print "passed" and still
@@ -317,8 +358,11 @@ cmd > /tmp/gate.log 2>&1; echo "exit=$?"
 On a busy Linux bridge host, agents can queue the heaviest gates across
 workspaces with `scripts/shared-gate.sh bridge-test`, `scripts/shared-gate.sh
 bridge-clippy` or `scripts/shared-gate.sh spa-test` from the repo root after
-the usual dependency setup. These run the corresponding niced commands below
-with up to four Cargo jobs, Rust test threads or Vitest workers. `spa-test` runs
+the usual dependency setup. Up to three gates run at once
+(`SHARED_GATE_SLOTS`, 1–9, sets how many; 1 is a strict one-at-a-time queue).
+Each runs the corresponding niced command below with up to four Cargo jobs,
+Rust test threads or Vitest workers, and never more than its share of the CPUs
+(`nproc` divided by the slots). `spa-test` runs
 on the Node `spa/.nvmrc` pins: the one on `PATH` when it is that version,
 otherwise the copy mise or nvm installed, and it stops if there is none. Only
 invocations of this helper sharing the same home directory queue behind each
@@ -329,11 +373,11 @@ other. The helper uses util-linux `flock` and returns the gate's exit code. Run
 `scripts/heavy-build.sh`.** Heavy means anything that compiles Rust, SPA
 installs, tests and builds, and the bridge Pi-extension fixture commands. Write
 `../scripts/heavy-build.sh cargo test` in place of `nice -n 10 cargo test`, and
-the same for the rest. `scripts/shared-gate.sh` delegates to it on its own. The
-gate fails closed when the policy drive is missing or too full. It runs one
-heavy job at a time across every workspace and puts Cargo output, temp files
-and the npm cache on the policy drive, with one Cargo job, no incremental cache
-and reduced debug info. On such a machine the repo's `.cargo/config.toml`
+the same for the rest. `scripts/shared-gate.sh` delegates to it on its own, and
+`SHARED_GATE_SLOTS` has no effect there. The gate fails closed when the policy
+drive is missing or too full. It runs one heavy job at a time across every
+workspace and puts Cargo output, temp files and the npm cache on the policy
+drive, with one Cargo job, no incremental cache and reduced debug info. On such a machine the repo's `.cargo/config.toml`
 refuses any ungated `cargo` that would compile. Don't work around a refusal:
 exit 78 is a machine problem to report, and exit 75 means busy or full.
 `cargo fmt`, eslint, ruff, shellcheck and the scans don't need the gate;
@@ -343,6 +387,9 @@ checkout you run it from, so deploy from an up-to-date checkout. Never check
 the guard with a bridge build: `scripts/test-heavy-build-cargo.sh` uses a tiny
 offline crate instead. See [`docs/heavy-builds.md`](docs/heavy-builds.md) for
 the policy, how to install and smoke-test it, and its limits.
+
+These are the full commands for each tier. [Validation scope](#validation-scope)
+says when to run all of them and when to run a focused subset.
 
 | tier | from | commands |
 | --- | --- | --- |

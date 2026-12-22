@@ -17,20 +17,25 @@ const agent = { id: "agent", conversation_id: "conversation", compaction: observ
 const context = (call, active = () => true) => ({ deviceId: "device", call, capabilities, active });
 beforeEach(async () => { await wipeCache(); });
 
-it("gates thresholds independently by name and accepts its invalidation event", () => {
-  expect(capabilitiesOf(greeting).compaction).toEqual({ harnessThresholds: true });
-  expect(capabilitiesOf({ api_version: "3.24.0", capabilities: [] }).compaction).toEqual({ harnessThresholds: false });
+it("gates thresholds and the harness default independently by name and accepts their invalidation event", () => {
+  const announced = (names) => capabilitiesOf({ ...greeting, capabilities: names }).compaction;
+  expect(announced(["compaction.harnessThresholds"])).toEqual({ harnessThresholds: true, harnessDefault: false });
+  expect(announced(["compaction.harnessThresholds", "compaction.harnessDefault"])).toEqual({ harnessThresholds: true, harnessDefault: true });
+  expect(capabilitiesOf({ api_version: "3.24.0", capabilities: [] }).compaction).toEqual({ harnessThresholds: false, harnessDefault: false });
   const event = { type: "compaction.changed", scope: "device", owner_id: null };
   expect(parseEvent(event)).toEqual(event);
 });
 
 it("persists latest support including downgrade, refusing superseded storage writes", async () => {
-  await rememberCompactionSupport("device", capabilities);
-  expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: true });
+  const newest = { compaction: { harnessThresholds: true, harnessDefault: true } };
+  await rememberCompactionSupport("device", newest);
+  expect(await readCompactionSupport("device")).toEqual(newest.compaction);
   await rememberCompactionSupport("device", {}, () => false);
-  expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: true });
+  expect(await readCompactionSupport("device")).toEqual(newest.compaction);
+  await rememberCompactionSupport("device", capabilities);
+  expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: true, harnessDefault: false });
   await rememberCompactionSupport("device", {});
-  expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: false });
+  expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: false, harnessDefault: false });
 });
 
 it("admits exact new setters only on capable current adapters; old bridges receive no new shape", async () => {
@@ -168,7 +173,7 @@ it("one capable subscription catches up settings after acceptance and other-clie
   await vi.waitFor(async () => expect((await readCached(address("settings"))).value.compaction_thresholds.codex).toBe(200));
   const older = vi.fn(async () => ({ ...greeting, capabilities: ["changes.subscriptions"] }));
   await greetBridge(older, { deviceId: "device" });
-  await vi.waitFor(async () => expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: false }));
+  await vi.waitFor(async () => expect(await readCompactionSupport("device")).toEqual({ harnessThresholds: false, harnessDefault: false }));
   expect(older.mock.calls.filter(([method]) => method === "changes.subscribe")).toHaveLength(0);
   resetChangeEvents();
 });

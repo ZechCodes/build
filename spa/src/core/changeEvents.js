@@ -116,7 +116,7 @@ const NO_CAPABILITIES = Object.freeze({
     attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, asks: false,
     listPaged: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, assignProjectAgent: false,
   }),
-  compaction: Object.freeze({ harnessThresholds: false }),
+  compaction: Object.freeze({ harnessThresholds: false, harnessDefault: false }),
   secrets: Object.freeze({ attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false }),
   conversations: Object.freeze({ settings: false, reset: false }),
   github: Object.freeze({ repos: false }),

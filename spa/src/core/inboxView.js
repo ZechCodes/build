@@ -23,6 +23,7 @@ import { openJumpFrom } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
 import { hideProject } from "./projectHide.js";
+import { PROJECT_ACTION_EVENT } from "./inboxProjectMenu.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { openInboxProject } from "./inboxCreateProject.js";
@@ -123,14 +124,22 @@ function draw() {
 
 const projectOf = (projectKey) => projects.find(project => (project.projectKey || deviceKey(project.deviceId, project.id)) === projectKey) || splitDeviceKey(projectKey);
 
+/** What a project's tools do, by name, to the project with this key. */
+const PROJECT_ACTIONS = Object.freeze({
+  workspaces: openProjectWorkspaces, chat: chatInBlock, create: createInBlock, hide: hideBlock,
+});
+
 /** Project tools act on the project key stamped on each button. */
 const BLOCK_CONTROLS = [
-  ["data-project-workspaces", (control) => openProjectWorkspaces(control.dataset.projectWorkspaces)],
-  ["data-project-chat", (control) => chatInBlock(control)],
-  ["data-project-create", (control) => createInBlock(control.dataset.projectCreate)],
-  ["data-project-hide", (control) => hideBlock(control.dataset.projectHide)],
+  ["data-project-workspaces", (control) => PROJECT_ACTIONS.workspaces(control.dataset.projectWorkspaces)],
+  ["data-project-chat", (control) => PROJECT_ACTIONS.chat(control.dataset.projectChat)],
+  ["data-project-create", (control) => PROJECT_ACTIONS.create(control.dataset.projectCreate)],
+  ["data-project-hide", (control) => PROJECT_ACTIONS.hide(control.dataset.projectHide)],
   ["data-new-project", () => openNewProject()],
 ];
+
+/** A project group's ⋯ menu hands its choice back here (core/inboxProjectMenu.js). */
+const onProjectAction = ({ detail: { action, projectKey } }) => PROJECT_ACTIONS[action]?.(projectKey);
 
 function onListClick(event) {
   const button = event.target.closest("button");
@@ -147,13 +156,13 @@ function openProjectWorkspaces(projectKey) {
   if (project) goFromInbox({ ...projectRoute(project), tab: "workspaces" });
 }
 
-function chatInBlock(control) {
-  const project = projectOf(control.dataset.projectChat);
+function chatInBlock(projectKey) {
+  const project = projectOf(projectKey);
   if (!project) return;
   const { deviceId, projectId } = projectRoute(project);
   const route = conversationRoute({ kind: "project", deviceId, projectId });
   return openConversation({ kind: CHAT_ROW, route }, {
-    projectOrigin: { projectKey: control.dataset.projectChat, heading: true },
+    projectOrigin: { projectKey, heading: true },
   });
 }
 
@@ -415,7 +424,10 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
   }
   mounted = true;
   const list = $("#inbox-list");
-  if (list) list.onclick = onListClick;
+  if (list) {
+    list.onclick = onListClick;
+    list.addEventListener(PROJECT_ACTION_EVENT, onProjectAction);
+  }
   environmentWatcher = followEnvironmentNavigation(() => App.devices, context => {
     environmentNavigation = context;
     draw();

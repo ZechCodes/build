@@ -1,5 +1,5 @@
 //! Typed RPC admission for edit apply and receipt recovery.
-use super::{AppState, DeferredWork};
+use super::{AppState, DeferredWork, VerbReply};
 use crate::api::v1::{answer, Answer};
 use crate::api::ApiError;
 use crate::execution::CallContext;
@@ -37,13 +37,13 @@ impl AppState {
             return Err(ApiError::unavailable("unauthorized"));
         }
         let caller = caller.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             let reply = service
                 .admit_edit(&caller, request, &admission)
                 .map_err(edit_refusal)?;
             serde_json::to_value(reply).map_err(|_| "secret_unavailable".into())
-        })));
-        answer(Ok(serde_json::Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
 }
 

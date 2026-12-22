@@ -37,6 +37,8 @@ mod deferred_resources;
 mod delivery_acceptance;
 pub(in crate::app) mod delivery_admission;
 mod delivery_notices;
+mod delivery_reservation;
+pub(in crate::app) use delivery_reservation::{TaskDeliveryReservation, TaskDeliveryReservations};
 mod delivery_service;
 mod delivery_settlement;
 #[cfg(test)]
@@ -94,6 +96,7 @@ pub(in crate::app) use inbox::unread_since_mark;
 pub(in crate::app) use inbox::PreparedWatchedTask;
 pub(in crate::app) use views::columns_json;
 
+use crate::app::VerbReply;
 use crate::app::{require_str, AppState};
 use crate::store::{Store, TaskSecretRequest};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
@@ -270,7 +273,7 @@ impl AppState {
     }
 
     /// `tasks.comment` — say something, with typed references fenced twice.
-    pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn tasks_comment(&mut self, params: &Value) -> Result<VerbReply, String> {
         if crate::execution::dispatch::has_task_secret_write_fields(params) {
             return Err("unauthorized".into());
         }
@@ -281,7 +284,7 @@ impl AppState {
         &mut self,
         params: &Value,
         secret_request: Option<TaskSecretRequest>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
         task.require_commentable()?;
@@ -332,6 +335,7 @@ impl AppState {
             device_files.as_ref(),
             &[],
         )
+        .map(VerbReply::from)
     }
 
     /// What the retired `tasks.link` did (#207), for the tests that link a
@@ -784,17 +788,17 @@ impl AppState {
     }
 
     fn note_task_admission_keys<'a>(&self, entries: impl IntoIterator<Item = (&'a str, &'a str)>) {
-        let mut keys = self.task_admission_keys.borrow_mut();
-        let mut changed = false;
-        for (task, project) in entries {
-            if keys.get(task).map(String::as_str) != Some(project) {
+        let published = self.task_admission_keys();
+        let changed: Vec<(String, String)> = entries
+            .into_iter()
+            .filter(|(task, project)| published.get(*task).map(String::as_str) != Some(*project))
+            .map(|(task, project)| {
                 self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(task.to_owned()));
-                keys.insert(task.to_owned(), project.to_owned());
-                changed = true;
-            }
-        }
-        if changed {
-            self.publish_task_admission_keys(&keys);
+                (task.to_owned(), project.to_owned())
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.publish_task_admission(&changed);
         }
     }
 

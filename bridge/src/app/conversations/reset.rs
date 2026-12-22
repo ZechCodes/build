@@ -1,11 +1,12 @@
-use super::{reset_files::ResetFiles, AppState, ConversationAddress};
+use super::{reset_files::ResetFiles, AppState, ConversationAddress, ResetScope};
 use crate::agent::{Agent, AgentLifecycle};
 use crate::app::runtime::delivery::queue::{DeliveryCompletion, HeldConversationTurns};
+use crate::app::runtime::sessions::ResetFence;
 use crate::app::scopes::{self, ScopeKey};
-use crate::app::{model_choice_from, require_str, DigestScope, TabKey};
-use crate::harness::{AgentSession, HarnessConversationCleanup};
+use crate::app::{model_choice_from, require_str, DigestScope, TabKey, VerbReply};
+use crate::harness::{harness_for, AgentSession, HarnessConversationCleanup};
 use crate::lifecycle::{PendingRow, PendingState, Performed, WorktreeChange, WorktreeMutation};
-use crate::models::ModelChoice;
+use crate::models::{AgentProvider, ModelChoice};
 use crate::thread::{SessionInstance, SessionLineage, Thread};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,7 @@ const DELIVERY_BUSY: &str =
 
 impl AppState {
     /// Replace history, keeping every durable identity and ownership link.
-    pub(crate) fn conversation_reset(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn conversation_reset(&mut self, params: &Value) -> Result<VerbReply, String> {
         let entity_id = require_str(params, "entity_id")?;
         let project_id = require_str(params, "project_id")?;
         require_str(params, "agent_id")?;
@@ -49,13 +50,15 @@ impl AppState {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("conversation.reset: HOME is unavailable")?;
-        self.defer_lifecycle_holding(row, move |state| {
+        let scope = ResetScope::new(&address, &agents);
+        let footprint = reset_footprint(&home, &state_root, &native, &homes);
+        self.defer_scoped_lifecycle_holding(row, scope, footprint, move |state| {
             // The claim and this recheck share the app lock. A dispatch that
             // drained after initial validation cannot spawn from old resume data.
             let held = state.reserve_reset_turns(&address, &agents);
             let refusal = held.as_ref().err().cloned();
-            let held = held.ok();
-            let owns_reset_authority = held.is_some();
+            // A refused reset holds no fence, so it never lifts another's.
+            let (fence, held) = held.ok().unzip();
             let completions = state.reset_delivery_completions(&native);
             let native = if refusal.is_none() {
                 state.retire_reset_sessions(native)
@@ -73,11 +76,8 @@ impl AppState {
             };
             let settle = move |state: &mut AppState, outcome: Result<ResetArtifacts, String>| {
                 // Settlement has a new grant. Check every alias before
-                // removing the fence or committing any replacement.
+                // committing any replacement.
                 state.assert_reset_scope(&address.conversation_id, &agents);
-                state
-                    .resetting_conversations
-                    .remove(&address.conversation_id);
                 let outcome = outcome.and_then(|artifacts| {
                     state.commit_conversation_reset(
                         address.clone(),
@@ -96,14 +96,9 @@ impl AppState {
                         state.delivery_queue.restore_conversation(held);
                     }
                 }
-                // Keep independent readers fenced through the complete commit
+                // Keep every reader fenced through the complete commit
                 // (including committed cleanup errors) or failure restoration.
-                // A refused operation never clears another reset's reservation.
-                if owns_reset_authority {
-                    state
-                        .session_registry
-                        .set_mcp_resetting(&address.conversation_id, false);
-                }
+                drop(fence);
                 outcome
             };
             (work, settle)
@@ -119,6 +114,7 @@ impl AppState {
         mut artifacts: ResetArtifacts,
     ) -> Result<Value, String> {
         self.guard_thread_id(&address, Some(&Value::String(expected.clone())))?;
+        self.guard_reset_members(&address.conversation_id, &agents)?;
         for agent in &agents {
             let current = self.resolve_conversation_address(&agent.owner_id, Some(&agent.id))?;
             if current.conversation_id != address.conversation_id
@@ -227,10 +223,10 @@ impl AppState {
                     .ok_or("reset agent disappeared")?
                     .clone();
                 reset_process_fields(&mut current);
-                current.thread = desired.thread;
                 if current.id == address.conversation_id && selected_limit {
-                    current.max_context_tokens = desired.max_context_tokens;
+                    current.set_compaction_override(desired.compaction_override());
                 }
+                current.thread = desired.thread;
                 if current.id == address.agent_id {
                     current.choose(desired.choice);
                 } else {
@@ -291,7 +287,7 @@ impl AppState {
                 if value.is_null() {
                     Ok(None)
                 } else {
-                    crate::compaction::parse_tokens(value)
+                    crate::compaction::CompactionThreshold::parse(value)
                         .map(Some)
                         .map_err(|why| format!("invalid max_context_tokens: {why}"))
                 }
@@ -312,7 +308,7 @@ impl AppState {
                     agent.thread.generation_revision =
                         old.thread.generation_revision.saturating_add(1);
                     if let Some(limit) = limit {
-                        agent.max_context_tokens = limit;
+                        agent.set_compaction_override(limit);
                     }
                 }
                 if agent.id == address.agent_id {
@@ -401,23 +397,15 @@ impl AppState {
         &mut self,
         address: &ConversationAddress,
         agents: &[Agent],
-    ) -> Result<HeldConversationTurns, String> {
+    ) -> Result<(ResetFence, HeldConversationTurns), String> {
         self.guard_conversation_reservation(address)?;
         self.assert_reset_scope(&address.conversation_id, agents);
-        self.resetting_conversations
-            .insert(address.conversation_id.clone());
-        self.session_registry
-            .set_mcp_resetting(&address.conversation_id, true);
-        if let Err(error) = self.refuse_reset_in_flight(address, agents) {
-            self.resetting_conversations
-                .remove(&address.conversation_id);
-            self.session_registry
-                .set_mcp_resetting(&address.conversation_id, false);
-            return Err(error);
-        }
-        Ok(self
+        let fence = self.session_registry.fence_reset(&address.conversation_id);
+        self.refuse_reset_in_flight(address, agents)?;
+        let held = self
             .delivery_queue
-            .take_conversation(&address.conversation_id))
+            .take_conversation(&address.conversation_id);
+        Ok((fence, held))
     }
 
     fn reset_delivery_completions(&self, native: &[ResetNativeAgent]) -> Vec<DeliveryCompletion> {
@@ -748,6 +736,38 @@ impl WorktreeMutation for ResetConversationWork {
             },
         })
     }
+}
+
+/// Every directory the reset stages in: the members' attachment homes and
+/// the native histories their harnesses keep. An empty footprint is correct
+/// when nothing outside the store would be touched; it blocks nothing.
+fn reset_footprint(
+    home: &std::path::Path,
+    state_root: &std::path::Path,
+    native: &[ResetNativeAgent],
+    homes: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = homes.to_vec();
+    for input in native {
+        let providers = std::iter::once(input.agent.choice.provider).chain(
+            input
+                .lineages
+                .iter()
+                .filter_map(|lineage| AgentProvider::from_wire(&lineage.provider)),
+        );
+        for provider in providers {
+            paths.extend(harness_for(provider).conversation_artifact_roots(home, state_root));
+        }
+        // A session's own artifact is staged beside it.
+        let artifacts = input
+            .sessions
+            .iter()
+            .flat_map(|tab| tab.session.conversation_artifacts());
+        paths.extend(artifacts.filter_map(|path| path.parent().map(PathBuf::from)));
+    }
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 fn native_lineages_share(one: &SessionLineage, other: &SessionLineage) -> bool {

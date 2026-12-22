@@ -19,7 +19,7 @@ use super::reclaim::Reclaiming;
 use super::removal_aliases::RemovalAliases;
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
-use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
+use crate::app::{require_str, AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::{CheckoutCleanupMarker, ValidatedBoundary, WorkspaceBoundary};
 use crate::tracker::{Actor, TaskEventKind};
 use crate::workspace::{
@@ -92,6 +92,17 @@ pub(super) enum Removal {
     Reclaim(Box<Reclaiming>),
 }
 
+impl Removal {
+    /// Tasks known before settlement. A finish notes the tasks linking its
+    /// branches through versioned task writes, which need no claim.
+    fn noted_tasks(&self) -> Vec<&str> {
+        match self {
+            Self::Reclaim(reclaiming) => reclaiming.task_ids().collect(),
+            Self::Finish(_) | Self::Delete => Vec::new(),
+        }
+    }
+}
+
 /// What a Done does beyond a delete: where it writes the record of what it
 /// finished, and the local branches it deletes once the checkouts are gone.
 pub(super) struct Finishing {
@@ -108,6 +119,16 @@ struct CheckoutRegistration<'a> {
 }
 
 impl DeferredGitWork for DeleteWorkspaceFiles {
+    fn removal_scope(&self) -> Option<super::removal_scope::RemovalScope<'_>> {
+        Some(super::removal_scope::RemovalScope {
+            workspaces: std::iter::once(self.workspace_id.as_str())
+                .chain(self.aliases.iter().map(|(id, _)| id.as_str()))
+                .collect(),
+            runs: &self.run_ids,
+            tasks: self.removal.noted_tasks(),
+        })
+    }
+
     fn filesystem_paths(&self) -> Option<Vec<&Path>> {
         Some(
             std::iter::once(self.root.as_path())
@@ -208,7 +229,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         app.publish_read_metadata();
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         for candidate in &self.terminal_cleanup {
             app.reap_terminal_candidate(candidate);
         }
@@ -242,7 +263,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
             }
             Removal::Finish(_) | Removal::Delete => {}
         }
-        Ok(result)
+        Ok(result.into())
     }
 }
 
@@ -557,7 +578,7 @@ impl AppState {
     /// Answers the completion shape straight away, exactly as `project.delete`
     /// does — the acknowledgement and the drain's real answer are one type, so
     /// a client reads the same value whichever half it sees.
-    pub(crate) fn workspace_delete(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_delete(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_remove(params)?;
         let boundary = self.refuse_removing_what_is_not_builds(&workspace)?;
@@ -567,8 +588,8 @@ impl AppState {
                     .to_string(),
             );
         }
-        self.remove_workspace(&workspace, params, Removal::Delete, boundary)?;
-        Ok(json!({ "workspace_id": workspace.id, "deleted": true }))
+        self.remove_workspace(&workspace, params, Removal::Delete, boundary)
+            .map(VerbReply::deferred)
     }
 
     /// The workspace a removing verb was pointed at, with the filesystem free
@@ -577,8 +598,7 @@ impl AppState {
         let workspace_id = require_str(params, "workspace_id")?;
         // A workspace `workspace.reclaim` or the reclaim service is measuring
         // is theirs until they are done with it.
-        if self.deferred_work.is_some()
-            || self.workspace_removal_busy(&workspace_id)
+        if self.workspace_removal_busy(&workspace_id)
             || self.workspace_reserved(&workspace_id)
             || self.workspace_contains_pending_shell(&workspace_id)
         {
@@ -612,7 +632,7 @@ impl AppState {
         params: &Value,
         removal: Removal,
         boundary: WorkspaceBoundary,
-    ) -> Result<(), String> {
+    ) -> Result<DeferredWork, String> {
         let root = boundary
             .validate_removal()
             .map_err(|error| format!("Workspace root is outside managed storage: {error}"))?
@@ -656,7 +676,7 @@ impl AppState {
             .filter(|candidate| candidate.key().root.starts_with(&root))
             .collect();
         let retirements = self.retire_workspace_subtree_sessions(&root);
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+        Ok(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(DeleteWorkspaceFiles {
                 workspace_id: workspace.id.clone(),
                 root: workspace.root.clone(),
@@ -680,8 +700,7 @@ impl AppState {
             registry_change: true,
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
-        })));
-        Ok(())
+        })))
     }
 
     /// Everything that makes this workspace not Build's to remove, whether the

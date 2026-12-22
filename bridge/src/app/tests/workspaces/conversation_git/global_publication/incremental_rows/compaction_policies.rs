@@ -125,9 +125,9 @@ fn incremental_layout_policy_changes_and_resets_preserve_inherited_wire_and_fall
         assert_full_reference(&state, &actual);
     }
     for (index, tokens, source) in [
-        (2, 220_002, CompactionSource::Project(project)),
-        (1, 110_001, CompactionSource::Device),
-        (0, 200_000, CompactionSource::Default),
+        (2, json!(220_002), CompactionSource::Project(project)),
+        (1, json!(110_001), CompactionSource::Device),
+        (0, Value::Null, CompactionSource::Default),
     ] {
         let old = state.read_view.load();
         state
@@ -138,6 +138,11 @@ fn incremental_layout_policy_changes_and_resets_preserve_inherited_wire_and_fall
         let policy = workspace_policy(&actual);
         assert_eq!(policy["effective"]["claude"]["tokens"], tokens);
         assert_eq!(policy["effective"]["claude"]["source"], json!(source));
+        assert_eq!(
+            policy["effective"]["claude"]["harness_default"] == true,
+            source == CompactionSource::Default,
+            "only the built-in policy defers to the harness here"
+        );
         assert_full_reference(&state, &actual);
     }
 }
@@ -157,7 +162,7 @@ fn incremental_layout_reuses_committed_policy_after_each_failed_config_save() {
             let old = state.read_view.load();
             let retained = workspace_policy(&old);
             let disk = std::fs::read(tmp.path().join("config.json")).unwrap();
-            let stored = state.compaction_thresholds(&scope).unwrap().stored_value();
+            let stored = state.compaction_thresholds(&scope).unwrap().stored_values();
             state.config_persist_failure = Some(failure);
             assert!(state
                 .patch_compaction_thresholds(scope.clone(), &json!({"claude":456_789}))
@@ -165,7 +170,7 @@ fn incremental_layout_reuses_committed_policy_after_each_failed_config_save() {
             state.config_persist_failure = None;
             assert!(Arc::ptr_eq(&old, &state.read_view.load()));
             assert_eq!(
-                state.compaction_thresholds(&scope).unwrap().stored_value(),
+                state.compaction_thresholds(&scope).unwrap().stored_values(),
                 stored
             );
             assert_eq!(std::fs::read(tmp.path().join("config.json")).unwrap(), disk);

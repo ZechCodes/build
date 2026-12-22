@@ -105,5 +105,107 @@
       "compaction_thresholds",
       "compaction"
     ]
-  }
+  },
+  "harness_default_compaction": {
+    "since": "3.58.0",
+    "capability": "compaction.harnessDefault",
+    "value": "harness_default",
+    "patch": "\"harness_default\" overrides a numeric parent; null inherits it."
+  },
+  "examples": [
+    {
+      "params": {
+        "project_id": "proj-1",
+        "compaction_thresholds": {
+          "claude": "harness_default"
+        }
+      },
+      "result": {
+        "project_id": "proj-1",
+        "name": "build",
+        "path": "/home/ada/code/build",
+        "base_branch": "main",
+        "is_git": true,
+        "remote": "git@github.com:ada/build.git",
+        "isolation": "worktree",
+        "isolation_default": "worktree",
+        "isolation_effective": "worktree",
+        "isolation_available": {
+          "rift": false,
+          "reason": "rift is not installed on this device"
+        },
+        "compaction_thresholds": {
+          "claude": "harness_default"
+        },
+        "compaction": {
+          "inherited": {
+            "claude": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "claude_adk": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex_app_server": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "pi": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            }
+          },
+          "effective": {
+            "claude": {
+              "tokens": null,
+              "harness_default": true,
+              "source": {
+                "kind": "project",
+                "id": "proj-1"
+              }
+            },
+            "claude_adk": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex_app_server": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "pi": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

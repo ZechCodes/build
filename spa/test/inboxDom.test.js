@@ -111,6 +111,13 @@ const rows = () => [...document.querySelectorAll("#inbox-list .conversation-row"
 const blocks = () => [...document.querySelectorAll('#inbox-list [data-inbox-group^="project:"]:not([data-inbox-group="project:unassigned"])')];
 const projectOf = (block) => block?.dataset.inboxGroup.slice("project:".length);
 const groupOf = (row) => row.closest("[data-inbox-group]");
+const toolsOf = (projectKey) => document.querySelector(`[data-inbox-group="project:${projectKey}"] [data-project-tools]`);
+const projectMenuItems = () => [...document.querySelectorAll(".inbox-project-menu [data-action]")];
+/** A project's ⋯ opens its actions as a menu over the list (#204). */
+const chooseProjectAction = (projectKey, action) => {
+  toolsOf(projectKey).click();
+  projectMenuItems().find((item) => item.dataset.action === action).click();
+};
 const rowOf = (rowKey) => rows().find(row => row.dataset.key === rowKey) || null;
 
 let App;
@@ -201,13 +208,14 @@ describe("project grouping controls", () => {
     ]);
     expect(blocks().map((block) => block.querySelector(".conversation-heading b").textContent)).toEqual(["Payments", "Website"]);
     expect(document.querySelector("#inbox-list .inbox-new-project")).toBeNull();
-    expect(document.querySelectorAll("[data-project-create]")).toHaveLength(2);
+    expect(blocks().map((block) => block.querySelector("[data-project-tools]").dataset.projectTools))
+      .toEqual(["dev-1/project-1", "dev-1/project-2"]);
   });
 
   it("creates a workspace in the project named by its group, on that project's machine", () => {
     feed([workspace()]);
     setInboxView("projects");
-    document.querySelector('[data-project-create="dev-1/project-2"]').click();
+    chooseProjectAction("dev-1/project-2", "create");
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       projectId: "project-2",
       deviceId: "dev-1",
@@ -237,22 +245,28 @@ describe("an account with more than one device", () => {
   });
 
   // Which controls a block has is what the cache holds: Hide is in every
-  // block's head, whether its machine is answering, connecting or gone.
-  it("offers Hide directly in every block's head, whatever its machine is doing", () => {
+  // block's menu, whether its machine is answering, connecting or gone.
+  it("offers Hide in every block's menu, whatever its machine is doing", () => {
     let tick = Date.now();
     const clock = vi.spyOn(Date, "now").mockImplementation(() => tick++);
     try {
       twoDevices();
       setInboxView("projects");
-      const hides = () => [...document.querySelectorAll("[data-project-hide]")];
-      expect(hides().map((item) => item.dataset.projectHide)).toEqual(["dev-1/project-1", "dev-2/project-1"]);
+      /** Each block's project, with whether its menu offers Hide ready to take. */
+      const hides = () => blocks().map((block) => {
+        block.querySelector("[data-project-tools]").click();
+        const hide = projectMenuItems().find((item) => item.dataset.action === "hide");
+        document.body.click();
+        return [projectOf(block), Boolean(hide) && hide.getAttribute("aria-disabled") !== "true"];
+      });
+      const everyBlock = [["dev-1/project-1", true], ["dev-2/project-1", true]];
+      expect(hides()).toEqual(everyBlock);
 
       setContextOffline("dev-2", { offline: true });
-      expect(hides().map((item) => item.dataset.projectHide)).toEqual(["dev-1/project-1", "dev-2/project-1"]);
-      expect(hides().every((item) => !item.disabled)).toBe(true);
+      expect(hides()).toEqual(everyBlock);
 
       setContextOffline("dev-2", { offline: false });
-      expect(hides().map((item) => item.dataset.projectHide)).toEqual(["dev-1/project-1", "dev-2/project-1"]);
+      expect(hides()).toEqual(everyBlock);
     } finally {
       clock.mockRestore();
     }
@@ -266,7 +280,7 @@ describe("an account with more than one device", () => {
     setInboxView("projects");
     setContextOffline("dev-2", { offline: true });
 
-    document.querySelector('[data-project-hide="dev-2/project-1"]').click();
+    chooseProjectAction("dev-2/project-1", "hide");
 
     expect(hidden).toEqual([{ deviceId: "dev-2", projectKey: "dev-2/project-1" }]);
     expect(blocks().map(projectOf)).toEqual(["dev-1/project-1"]);
@@ -274,22 +288,17 @@ describe("an account with more than one device", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  // Hide is a native button in the tab order. jsdom does not perform trusted
-  // keyboard activation, so dispatch the key to check it is left to the
-  // browser, then click as the browser does for Enter or Space.
-  it.each(["Enter", " "])("keeps direct Hide focusable and lets %j activate it", (key) => {
+  // Hide is a menu item: the arrows reach it and Enter takes it.
+  it("reaches Hide from the keyboard and takes it with Enter", () => {
     twoDevices();
     setInboxView("projects");
     setContextOffline("dev-2", { offline: true });
-    document.querySelector('[data-inbox-group="project:dev-2/project-1"] [data-project-tools]').click();
-    const hide = document.querySelector('[data-project-hide="dev-2/project-1"]');
-    expect(hide.tagName).toBe("BUTTON");
-    expect(hide.tabIndex).toBe(0);
-    expect(hide.getAttribute("role")).toBeNull();
-    hide.focus();
-    expect(document.activeElement).toBe(hide);
-    expect(hide.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))).toBe(true);
-    hide.click();
+    const press = (element, key) => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    press(toolsOf("dev-2/project-1"), "ArrowDown");
+    press(document.activeElement, "End");
+    expect(document.activeElement.getAttribute("role")).toBe("menuitem");
+    expect(document.activeElement.textContent).toBe("Hide");
+    press(document.activeElement, "Enter");
     expect(hidden).toEqual([{ deviceId: "dev-2", projectKey: "dev-2/project-1" }]);
     expect(blocks().map(projectOf)).toEqual(["dev-1/project-1"]);
     expect(navigate).not.toHaveBeenCalled();
@@ -366,8 +375,7 @@ describe("cached environment inbox", () => {
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environments" }, [{ environment_id: "env", name: "Shared", project_ids: ["project-1", "project-2"] }]);
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "environment-support" }, { list: true, createProject: true });
     await vi.waitFor(() => expect(document.querySelector("[data-inbox-create=workspace]")).not.toBeNull());
-    blocks()[0].querySelector("[data-project-tools]").click();
-    blocks()[0].querySelector("[data-project-create]").click();
+    chooseProjectAction(projectOf(blocks()[0]), "create");
     expect(createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ projectId: "project-1", deviceId: "dev-1", fixedProject: true }));
     createWorkspace.mockClear();
     document.querySelector("[data-inbox-create=workspace]").click();

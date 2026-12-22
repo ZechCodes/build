@@ -138,12 +138,10 @@ fn secrets_project_create_and_multisource_admission_refuse_vault_before_deferrin
     let result = app
         .project_create(&json!({"name":"synthetic-source","parent":root.path().join("secrets")}));
     assert!(result.is_err());
-    assert!(app.deferred_work.is_none());
     assert!(!root.path().join("secrets/synthetic-source").exists());
     let result =
         app.project_create(&json!({"name":"synthetic-project","sources":[{"path":root.path()}]}));
     assert!(result.is_err());
-    assert!(app.deferred_work.is_none());
 }
 
 #[test]
@@ -187,7 +185,6 @@ fn secrets_source_add_and_move_refuse_vault_and_preserve_registered_sources() {
             &json!({"project_id":id,"source_id":"source-2","path":root.path().join("secrets")})
         )
         .is_err());
-    assert!(app.deferred_work.is_none());
     let after: Vec<PathBuf> = app
         .projects
         .get(&id)
@@ -205,10 +202,10 @@ fn secrets_safe_project_admission_remains_available() {
     let mut app = protected_app(root.path());
     let safe = root.path().join("synthetic-safe");
     std::fs::create_dir(&safe).unwrap();
-    assert!(app
+    let reply = app
         .project_create(&json!({"name":"synthetic-project","sources":[{"path":safe}]}))
-        .is_ok());
-    assert!(app.deferred_work.is_some());
+        .unwrap();
+    assert!(reply.is_deferred());
 }
 
 fn attached_synthetic_secret(app: &AppState) -> crate::secrets::SecretRecord {
@@ -481,11 +478,10 @@ fn secrets_degraded_startup_keeps_admission_fence_and_allows_disjoint_sources() 
     assert!(loaded
         .project_create(&json!({"name":"synthetic-blocked","parent":root.path().join("secrets")}))
         .is_err());
-    assert!(loaded.deferred_work.is_none());
-    assert!(loaded
+    let reply = loaded
         .project_create(&json!({"name":"synthetic-safe","parent":root.path()}))
-        .is_ok());
-    assert!(loaded.deferred_work.is_some());
+        .unwrap();
+    assert!(reply.is_deferred());
     assert!(!root.path().join("secrets").exists());
 }
 

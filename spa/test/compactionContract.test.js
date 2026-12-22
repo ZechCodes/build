@@ -5,6 +5,12 @@ import * as v1 from "../src/core/bridgeApi/v1/index.js";
 const fixture = (name) => JSON.parse(readFileSync(new URL(`../../fixtures/api/v1/${name}.json`, import.meta.url), "utf8"));
 const providers = ["claude", "claude_adk", "codex", "codex_app_server", "pi"];
 
+// A harness default never carries a count, and a count never claims to be one.
+function expectThresholdOrHarnessDefault(observation) {
+  if (observation.harness_default) expect(observation.tokens).toBeNull();
+  else expect(observation.tokens).toBeGreaterThan(0);
+}
+
 describe("compaction wire fixtures", () => {
   it("announces the feature, setters and invalidation in the additive minor", () => {
     const hello = fixture("session.hello").result;
@@ -35,7 +41,7 @@ describe("compaction wire fixtures", () => {
         expect(Object.keys(record.compaction[part]).sort()).toEqual(providers);
         for (const observation of Object.values(record.compaction[part])) {
           expect(observation.source.kind).toBeTypeOf("string");
-          expect(observation.tokens).toBeGreaterThan(0);
+          expectThresholdOrHarnessDefault(observation);
         }
       }
     }

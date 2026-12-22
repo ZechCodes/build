@@ -37,7 +37,10 @@ impl WorktreeMutation for AdmissionProbe {
 }
 
 impl AppState {
-    pub(crate) fn environment_add_source(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn environment_add_source(
+        &mut self,
+        params: &Value,
+    ) -> Result<crate::app::VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let id = require_str(params, "environment_id")?;
         self.refuse_pending_environment_creation(&id)?;
@@ -85,7 +88,7 @@ impl AppState {
         id: &str,
         params: &Value,
         observed: Option<&RenderedProjectSnapshotRefresh>,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let title = self
             .projects
             .environment(id)
@@ -145,7 +148,7 @@ impl AppState {
         &mut self,
         id: &str,
         mut prepared: PreparedSources,
-    ) -> Result<Value, String> {
+    ) -> Result<crate::app::VerbReply, String> {
         let mut sources = std::mem::take(&mut prepared.sources);
         let validation = (|| {
             self.projects.environment(id).ok_or("unknown environment")?;

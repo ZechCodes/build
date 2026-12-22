@@ -343,6 +343,11 @@ impl ManagedBlockFixture {
             ManagedBlockScenario::BeforeInit | ManagedBlockScenario::BeforeInitCommandAvailable
         );
         let session = open_managed_child(&input, &choice, cold).await;
+        app.patch_compaction_thresholds(
+            crate::compaction::CompactionScope::Device,
+            &json!({(choice.provider.wire_id()): 200_000}),
+        )
+        .unwrap();
         let mut policy = crate::harness::harness_for(choice.provider)
             .prepare_compaction_policy(
                 app.resolve_compaction_policy(&owner, &agent).unwrap(),
@@ -370,7 +375,7 @@ impl ManagedBlockFixture {
         let observation = app.agent_compaction_observation(&owner, &agent, Some(&policy), None);
         assert_eq!(observation["enforcement"], "between_turn");
         assert_eq!(observation["reason"], policy.reason.as_deref().unwrap());
-        let threshold = policy.requested.tokens;
+        let threshold = policy.requested.tokens().unwrap();
         app.record_agent_turn_context(
             &owner,
             &agent,
@@ -381,9 +386,10 @@ impl ManagedBlockFixture {
         );
         let root = app.runs[&owner].worktree.path.clone();
         let key = insert_agent_tab(&mut app, &root, &owner, &agent, session);
-        let tab = app.session_registry.test_tab_mut(&key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&key).unwrap();
         tab.session = PolicySession::attach(Arc::clone(&tab.session), policy);
         let worker = Arc::clone(&tab.session);
+        drop(tab);
         assert_managed_opening_state(worker.as_ref(), cold);
         let coordinator_root = app.runs[&coordinator_owner].worktree.path.clone();
         let coordinator_log = SessionLog::default();

@@ -31,5 +31,53 @@
       "compaction.inherited"
     ],
     "zero": "invalid_params"
-  }
+  },
+  "harness_default_compaction": {
+    "since": "3.58.0",
+    "capability": "compaction.harnessDefault",
+    "value": "harness_default",
+    "max_context_tokens": "\"harness_default\" overrides a numeric parent; null inherits it, and the result then leaves the field out. compact_at_tokens is null while no number applies."
+  },
+  "examples": [
+    {
+      "params": {
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "max_context_tokens": "harness_default"
+      },
+      "result": {
+        "agent_id": "agent-2",
+        "max_context_tokens": "harness_default",
+        "compact_at_tokens": null,
+        "compaction": {
+          "inherited": {
+            "tokens": 200000,
+            "source": {
+              "kind": "device"
+            }
+          }
+        }
+      }
+    },
+    {
+      "params": {
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "max_context_tokens": null
+      },
+      "result": {
+        "agent_id": "agent-2",
+        "compact_at_tokens": null,
+        "compaction": {
+          "inherited": {
+            "tokens": null,
+            "harness_default": true,
+            "source": {
+              "kind": "device"
+            }
+          }
+        }
+      }
+    }
+  ]
 }

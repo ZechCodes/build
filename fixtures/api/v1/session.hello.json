@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.57.0",
+    "api_version": "3.58.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -48,6 +48,7 @@
       "changes.subscribe",
       "changes.subscriptions",
       "changes.unsubscribe",
+      "compaction.harnessDefault",
       "compaction.harnessThresholds",
       "conversation.reset",
       "conversation.settings",
@@ -395,6 +396,13 @@
     "since": "3.22.0",
     "capability": "compaction.harnessThresholds",
     "subscription_kind": "compaction.changed"
+  },
+  "harness_default_compaction": {
+    "since": "3.58.0",
+    "capability": "compaction.harnessDefault",
+    "value": "harness_default",
+    "meaning": "Build sets no threshold, window or flag; the harness compacts as its own configuration says. Accepted in scope compaction_thresholds and conversation max_context_tokens; observations carry tokens null and harness_default true; compact_at_tokens is null.",
+    "fresh_install": "A device with no compaction configuration resolves every harness to the harness default."
   },
   "exact_task_queries": {
     "since": "3.27.0",

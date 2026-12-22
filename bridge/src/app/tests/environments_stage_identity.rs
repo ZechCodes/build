@@ -93,7 +93,6 @@ fn stage_reads_keep_existing_checkouts_and_resolved_project_homes() {
             app.plan_run_stage_diff(&params, None).is_ok(),
             "a resolvable retained key uses its project's home"
         );
-        let _ = app.take_deferred();
         let context = crate::app::observation_reads::scopes::ScopeReadContext::capture(&app);
         let answer = context
             .prepare(

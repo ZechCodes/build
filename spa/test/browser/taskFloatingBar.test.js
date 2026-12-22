@@ -277,10 +277,14 @@ it.each([
     await parkAtTail(page);
     await page.locator(field).fill("Line\n".repeat(100));
     await settleMotion(page.locator(".task-composer .composer-inline"));
-    await page.waitForFunction(() => {
+    // The resize observer can apply the final composer height a frame after
+    // the transition ends. The old clearance can already look like the tail.
+    await page.waitForFunction((bar) => {
       const pane = document.querySelector("#task-pane");
-      return Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;
-    });
+      const clearance = parseFloat(pane.style.getPropertyValue("--task-comment-clearance"));
+      return clearance === pane.querySelector(bar).getBoundingClientRect().height
+        && Math.abs(pane.scrollHeight - pane.clientHeight - pane.scrollTop) <= 1;
+    }, bar);
     const before = await measure(page);
     const changeViewport = (height) => page.evaluate(({ height, withFeedRepaint }) => {
       const viewport = window.visualViewport;

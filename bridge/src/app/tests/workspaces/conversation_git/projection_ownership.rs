@@ -107,7 +107,7 @@ fn assert_published_policy(
     tokens: u64,
     source: CompactionSource,
 ) {
-    let expected = crate::compaction::ResolvedCompactionPolicy { tokens, source };
+    let expected = crate::compaction::ResolvedCompactionPolicy::at(tokens, source);
     assert_eq!(
         state.resolve_compaction_policy(owner, agent).unwrap(),
         expected

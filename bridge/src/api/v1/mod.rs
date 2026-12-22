@@ -67,7 +67,7 @@ pub mod workspace;
 pub mod writes;
 
 use crate::api::ApiError;
-use crate::app::AppState;
+use crate::app::{AppState, VerbReply};
 use crate::execution::CallContext;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -92,8 +92,8 @@ pub struct Handler {
 
 #[derive(Clone, Copy)]
 enum HandlerCall {
-    State(fn(&mut AppState, &Value) -> Result<Value, ApiError>),
-    Context(fn(&mut AppState, Option<&CallContext>, &Value) -> Result<Value, ApiError>),
+    State(fn(&mut AppState, &Value) -> Result<VerbReply, ApiError>),
+    Context(fn(&mut AppState, Option<&CallContext>, &Value) -> Result<VerbReply, ApiError>),
 }
 
 impl Handler {
@@ -175,8 +175,7 @@ macro_rules! v1_optional_context_method {
                 |app, context, params| {
                     let parsed = $crate::api::v1::parse_params::<$params>(params)?;
                     let result = $handler(app, context, parsed)?;
-                    ::serde_json::to_value(result)
-                        .map_err(|error| $crate::api::ApiError::internal(error.to_string()))
+                    $crate::api::v1::V1Reply::into_reply(result)
                 },
                 $crate::api::v1::parse_as::<$params>,
                 $crate::api::v1::normalize_as::<$params>,
@@ -190,7 +189,7 @@ macro_rules! v1_optional_context_method {
 impl Handler {
     #[doc(hidden)]
     pub const fn new(
-        call: fn(&mut AppState, &Value) -> Result<Value, ApiError>,
+        call: fn(&mut AppState, &Value) -> Result<VerbReply, ApiError>,
         parse_params: fn(&Value) -> Result<(), String>,
         normalize_params: fn(&Value) -> Result<Value, ApiError>,
         round_trip_result: fn(&Value) -> Result<Value, String>,
@@ -207,7 +206,7 @@ impl Handler {
 
     #[doc(hidden)]
     pub const fn new_context(
-        call: fn(&mut AppState, Option<&CallContext>, &Value) -> Result<Value, ApiError>,
+        call: fn(&mut AppState, Option<&CallContext>, &Value) -> Result<VerbReply, ApiError>,
         parse_params: fn(&Value) -> Result<(), String>,
         normalize_params: fn(&Value) -> Result<Value, ApiError>,
         round_trip_result: fn(&Value) -> Result<Value, String>,
@@ -234,39 +233,77 @@ impl Handler {
 /// - the contract test holds every fixture to it;
 /// - in test builds [`answer`] checks the value the implementation produced
 ///   against it, here, where the handler answered directly;
-/// - a [`Value::Null`] is the deferral placeholder `AppState::deferred_work`
-///   documents — the handler resolved the request under the lock and queued
-///   the work, and the real value only exists after the mutex is released.
-///   There is nothing to check HERE, so [`dispatch`] hands the check
-///   ([`Handler::check_result`]) to the drain with the job, and
-///   `AppState::apply_deferred` runs it on the value it is about to publish.
+/// - a [`Value::Null`] is the placeholder a verb answers when it returns its
+///   work in a [`VerbReply`] — the handler resolved the request under the lock
+///   and handed the work back, and the real value only exists after the mutex
+///   is released. There is nothing to check HERE, so the dispatch hands the
+///   check (`result_check`) to the drain with the job, and the drain runs it
+///   on the value it is about to publish.
 ///   That is every `git.*` verb and every diff read, in release builds as
 ///   well as test ones; a mismatch is `internal`, naming the method and what
 ///   serde refused.
 pub struct Answer<R> {
-    value: Value,
+    reply: VerbReply,
     shape: PhantomData<R>,
 }
 
-impl<R> Serialize for Answer<R> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.value.serialize(serializer)
+/// What a typed handler's result becomes on the wire: an answer, or the work
+/// the answer waits on. [`Answer`] carries either; every other result type is
+/// an answer, serialised.
+pub trait V1Reply {
+    fn into_reply(self) -> Result<VerbReply, ApiError>;
+}
+
+impl<R> V1Reply for Answer<R> {
+    fn into_reply(self) -> Result<VerbReply, ApiError> {
+        Ok(self.reply)
     }
 }
+
+/// Result types that always answer under the lock.
+macro_rules! answered_replies {
+    ($($ty:ty),* $(,)?) => {$(
+        impl V1Reply for $ty {
+            fn into_reply(self) -> Result<VerbReply, ApiError> {
+                serde_json::to_value(self)
+                    .map(VerbReply::from)
+                    .map_err(|error| ApiError::internal(error.to_string()))
+            }
+        }
+    )*};
+}
+
+answered_replies!(
+    Value,
+    changes::Subscribed,
+    changes::Unsubscribed,
+    push::Acknowledged,
+    rift_install::RiftInstallAnswer,
+    sync::HeadResult,
+    sync::SnapshotResult,
+    sync::ChangesResult,
+    crate::api::writes::StatusResult,
+    crate::api::writes::SubscribeResult,
+    crate::harness::inventory::model::HarnessesSnapshot,
+    crate::harness::inventory::model::RefreshReceipt,
+    crate::update::UpdateStatus,
+);
 
 /// Wrap what an existing implementation answered, naming its shape. A bare
 /// `Err(String)` is given a code here — the facade is where the spec says the
 /// naming happens.
-pub fn answer<R: DeserializeOwned>(outcome: Result<Value, String>) -> Result<Answer<R>, ApiError> {
-    let value = outcome.map_err(ApiError::classify)?;
+pub fn answer<R: DeserializeOwned>(
+    outcome: Result<impl Into<VerbReply>, String>,
+) -> Result<Answer<R>, ApiError> {
+    let reply = outcome.map_err(ApiError::classify)?.into();
     #[cfg(test)]
-    if !value.is_null() {
+    if let Some(value) = reply.answered().filter(|value| !value.is_null()) {
         if let Err(error) = serde_json::from_value::<R>(value.clone()) {
             panic!("the answer does not match the type api/v1 declares for it: {error}\n{value}");
         }
     }
     Ok(Answer {
-        value,
+        reply,
         shape: PhantomData,
     })
 }
@@ -281,11 +318,11 @@ pub fn answer<R: DeserializeOwned>(outcome: Result<Value, String>) -> Result<Ans
 /// check yet" it gets from every other deferring verb. The declared result
 /// type is unchanged, and [`Handler::check_result`] still holds the value the
 /// drain publishes to it.
-pub fn deferral_placeholder(value: Value) -> Value {
-    match value.get("pending") {
+pub fn deferral_placeholder(reply: impl Into<VerbReply>) -> VerbReply {
+    reply.into().map_answer(|value| match value.get("pending") {
         Some(Value::Bool(true)) => Value::Null,
         _ => value,
-    }
+    })
 }
 
 /// The params of a v1 verb, as the pre-facade implementation still reads
@@ -411,30 +448,28 @@ pub fn round_trip_as<R: DeserializeOwned + Serialize>(result: &Value) -> Result<
 
 /// Run one typed handler over untyped params: parse, call, serialise.
 #[doc(hidden)]
-pub fn call_typed<P: DeserializeOwned + Serialize, R: Serialize>(
+pub fn call_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
     app: &mut AppState,
     params: &Value,
     handler: fn(&mut AppState, P) -> Result<R, ApiError>,
-) -> Result<Value, ApiError> {
+) -> Result<VerbReply, ApiError> {
     let parsed = parse_params::<P>(params)?;
-    let result = handler(app, parsed)?;
-    serde_json::to_value(result).map_err(|error| ApiError::internal(error.to_string()))
+    handler(app, parsed)?.into_reply()
 }
 
 /// Parse and call a contextual handler without ambient thread state.
 #[doc(hidden)]
-pub fn call_context_typed<P: DeserializeOwned + Serialize, R: Serialize>(
+pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
     app: &mut AppState,
     context: Option<&CallContext>,
     params: &Value,
     handler: fn(&mut AppState, &CallContext, P) -> Result<R, ApiError>,
-) -> Result<Value, ApiError> {
+) -> Result<VerbReply, ApiError> {
     let parsed = parse_params::<P>(params)?;
     let context = context.ok_or_else(|| {
         ApiError::unavailable("no session on this call — this method needs the initiating client")
     })?;
-    let result = handler(app, context, parsed)?;
-    serde_json::to_value(result).map_err(|error| ApiError::internal(error.to_string()))
+    handler(app, context, parsed)?.into_reply()
 }
 
 /// Every family's table, in one place.
@@ -488,8 +523,14 @@ pub fn dispatch(
     app: &mut AppState,
     method: &str,
     params: &Value,
-) -> Option<Result<Value, ApiError>> {
+) -> Option<Result<VerbReply, ApiError>> {
     dispatch_with_context(app, method, params, None)
+}
+
+/// The result type `method` declares, as the check its deferred reply must
+/// pass when the drain publishes it. `None` for a verb `api/v1` does not serve.
+pub(crate) fn result_check(method: &str) -> Option<crate::app::DeferredResultCheck> {
+    registry().get(method).map(|handler| handler.check_result)
 }
 
 /// Serve the same registry with an explicitly authenticated caller context.
@@ -498,19 +539,19 @@ pub fn dispatch_with_context(
     method: &str,
     params: &Value,
     context: Option<&CallContext>,
-) -> Option<Result<Value, ApiError>> {
+) -> Option<Result<VerbReply, ApiError>> {
     let handler = registry().get(method)?;
     if let Some(answered) = app.snapshot_read(method, params) {
-        return Some(answered);
+        return Some(answered.map(VerbReply::from));
     }
     let answered = match handler.call {
         HandlerCall::State(call) => call(app, params),
         HandlerCall::Context(call) => call(app, context, params),
     };
-    // A verb that handed its git to the drain answered `Value::Null` here, so
-    // the check in `answer` had nothing to look at. Send the declared type
-    // along with the work instead: it is checked when the real value lands.
-    app.expect_deferred_result(handler.check_result);
+    // A verb that returns its work answered a placeholder here, so the check
+    // in `answer` had nothing to look at; the dispatch sends the declared
+    // type along with the work instead (`result_check`), checked when the
+    // real value lands.
     Some(answered)
 }
 

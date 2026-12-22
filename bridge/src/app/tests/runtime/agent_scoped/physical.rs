@@ -170,7 +170,7 @@ struct CheckoutSession {
 impl Alias {
     fn observe(&self, retarget: bool, due: bool) -> Arc<CheckoutSession> {
         let mut app = self.state.lock().unwrap();
-        let tab = app
+        let mut tab = app
             .session_registry
             .test_tab_mut(&self.turn.tab_key())
             .unwrap();

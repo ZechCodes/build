@@ -1,8 +1,10 @@
 use super::super::StoredAnswer;
 use super::observation::ReviewInvalidation;
+use super::placement::PlacementRevision;
 use crate::api::v1::reviews::{errors, ReviewPushParams, ReviewUpdateParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::{AppMutex, AppState, DeferredGit, DeferredWork};
+use crate::app::VerbReply;
+use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::ReviewBranchBinding;
 use crate::reviews::publication::explicit::{
     self, BaseRequest, BaseSelection, PushRequest, PushSource,
@@ -13,7 +15,6 @@ use crate::tracker::Actor;
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Weak;
 
 enum PublicationRequest {
     Push(PushRequest),
@@ -27,7 +28,8 @@ struct PublicationJob {
     expected_version: u64,
     workspace: Workspace,
     bindings: Vec<ReviewBranchBinding>,
-    shared: Option<Weak<AppMutex>>,
+    off_lock: bool,
+    placement: Result<PlacementRevision, String>,
     registry_root: PathBuf,
     request: PublicationRequest,
     observation: ReviewInvalidation,
@@ -61,7 +63,7 @@ impl DeferredGitWork for PublicationJob {
 
 impl PublicationJob {
     fn run_publication(&self) -> Result<Value, String> {
-        if self.shared.is_some() {
+        if self.off_lock {
             crate::app::scopes::assert_no_reserved_wait("explicit review publication fences");
         }
         let check = || self.check_workspace();
@@ -85,12 +87,7 @@ impl PublicationJob {
 
     fn check_workspace(&self) -> Result<(), String> {
         explicit::check_workspace(&self.workspace, &self.bindings)?;
-        if let Some(shared) = &self.shared {
-            let app = shared
-                .upgrade()
-                .ok_or("unavailable: bridge state disappeared")?;
-            return super::opening::validate_live_workspace(&app.lock().unwrap(), &self.workspace);
-        }
+        self.placement.as_ref().map_err(Clone::clone)?.check()?;
         super::opening::validate_recorded_workspace(&self.registry_root, &self.workspace)
     }
 }
@@ -100,7 +97,7 @@ impl AppState {
         &mut self,
         params: ReviewPushParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let refusal = |message| {
             errors::service(
                 message,
@@ -127,7 +124,8 @@ impl AppState {
                 })
                 .collect(),
         };
-        self.defer_publication(PublicationJob {
+        let placement = PlacementRevision::publication(self, &workspace);
+        Ok(self.defer_publication(PublicationJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -135,18 +133,18 @@ impl AppState {
             expected_version: params.expected_version,
             workspace,
             bindings: review.bindings,
-            shared: self.self_handle.clone(),
+            off_lock: self.self_handle.is_some(),
+            placement,
             registry_root: self.workspaces.root().into(),
             request: PublicationRequest::Push(request),
-        });
-        Ok(Value::Null)
+        }))
     }
 
     pub(crate) fn review_update(
         &mut self,
         params: ReviewUpdateParams,
         actor: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let refusal = |message| {
             errors::service(
                 message,
@@ -171,7 +169,8 @@ impl AppState {
                 })
                 .collect(),
         };
-        self.defer_publication(PublicationJob {
+        let placement = PlacementRevision::publication(self, &workspace);
+        Ok(self.defer_publication(PublicationJob {
             observation: ReviewInvalidation::new(self, &review, &task),
             store: self.tracker_store()?.clone(),
             project_id,
@@ -179,22 +178,22 @@ impl AppState {
             expected_version: params.expected_version,
             workspace,
             bindings: review.bindings,
-            shared: self.self_handle.clone(),
+            off_lock: self.self_handle.is_some(),
+            placement,
             registry_root: self.workspaces.root().into(),
             request: PublicationRequest::Update(request),
-        });
-        Ok(Value::Null)
+        }))
     }
 
-    fn defer_publication(&mut self, job: PublicationJob) {
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
+    fn defer_publication(&mut self, job: PublicationJob) -> VerbReply {
+        VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,
             invalidates: true,
             registry_change: true,
             #[cfg(test)]
             gate: None,
-        })));
+        })))
     }
 
     fn review_publication_context(

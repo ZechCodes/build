@@ -181,7 +181,7 @@ async fn admitted_policy_survives_setting_edits_warm_reuse_and_browser_attach() 
         .compaction_policy
         .clone()
         .expect("builder receives the admitted policy");
-    assert_eq!(admitted.requested.tokens, 123_456);
+    assert_eq!(admitted.requested.tokens(), Some(123_456));
     assert_eq!(admitted.requested.source, CompactionSource::Device);
     assert_eq!(admitted.choice, fixture.choice);
     assert_eq!(opened.tab.session.compaction_policy(), Some(&admitted));
@@ -227,7 +227,7 @@ async fn resumed_session_captures_new_policy_and_preserves_previous_context_read
     fixture.publish(fixture.open(fixture.reserve())).unwrap();
     let session = fixture.session();
     let next = session.compaction_policy().unwrap();
-    assert_eq!(next.requested.tokens, 234_567);
+    assert_eq!(next.requested.tokens(), Some(234_567));
     assert_ne!(next.launch_identity.id, first.launch_identity.id);
     assert_eq!(
         next.launch_identity.thread_id,
@@ -392,7 +392,7 @@ fn frozen_provider_resolves_canonical_alias_scopes_after_the_choice_changes() {
     let captured = app
         .resolve_compaction_policy_for_provider(&alias_owner, &alias, AgentProvider::Claude)
         .unwrap();
-    assert_eq!(captured.tokens, 123_456);
+    assert_eq!(captured.tokens(), Some(123_456));
     assert_eq!(
         captured.source,
         CompactionSource::Project(canonical_project)
@@ -400,16 +400,20 @@ fn frozen_provider_resolves_canonical_alias_scopes_after_the_choice_changes() {
     assert_eq!(
         app.resolve_compaction_policy(&alias_owner, &alias)
             .unwrap()
-            .tokens,
-        234_567
+            .tokens(),
+        Some(234_567)
     );
-    app.set_conversation_context_limit(&owner, &canonical, Some(345_678))
-        .unwrap();
+    app.set_conversation_context_limit(
+        &owner,
+        &canonical,
+        Some(crate::compaction::CompactionThreshold::Tokens(345_678)),
+    )
+    .unwrap();
     assert_eq!(
         app.resolve_compaction_policy_for_provider(&alias_owner, &alias, AgentProvider::Claude,)
             .unwrap()
-            .tokens,
-        345_678
+            .tokens(),
+        Some(345_678)
     );
 }
 
@@ -452,7 +456,7 @@ async fn boot_roster_delivery_reopens_once_with_the_saved_policy_edit() {
     deliver_pending_agent_turns(&fixture.state);
     let session = fixture.session();
     let applied = session.compaction_policy().unwrap();
-    assert_eq!(applied.requested.tokens, 234_567);
+    assert_eq!(applied.requested.tokens(), Some(234_567));
     assert_ne!(applied.launch_identity.id, original.launch_identity.id);
     assert_eq!(
         applied.launch_identity.thread_id,
@@ -532,8 +536,8 @@ async fn idle_retirement_then_exact_reopen_preserves_context_with_the_new_policy
             .compaction_policy()
             .unwrap()
             .requested
-            .tokens,
-        234_567
+            .tokens(),
+        Some(234_567)
     );
     assert_eq!(
         fixture.builds.lock().unwrap()[1]
@@ -660,10 +664,7 @@ fn claude_native_window_observation_preserves_intent_without_claiming_an_exact_t
         fixture.set_threshold(tokens);
         let policy = crate::harness::harness_for(AgentProvider::Claude)
             .prepare_compaction_policy(
-                crate::compaction::ResolvedCompactionPolicy {
-                    tokens,
-                    source: CompactionSource::Device,
-                },
+                crate::compaction::ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
                 ModelChoice {
                     model: Some("claude-haiku-4-5".into()),
                     ..fixture.choice.clone()
@@ -716,10 +717,7 @@ fn cold_agent_wire_reports_admitted_fallback_without_promoting_an_unopened_nativ
     ] {
         let mut policy = crate::harness::harness_for(choice.provider)
             .prepare_compaction_policy(
-                crate::compaction::ResolvedCompactionPolicy {
-                    tokens: 200_000,
-                    source: CompactionSource::Device,
-                },
+                crate::compaction::ResolvedCompactionPolicy::at(200_000, CompactionSource::Device),
                 choice.clone(),
                 None,
                 crate::harness::compaction::CompactionLaunchIdentity::new("cold-wire"),
@@ -738,9 +736,10 @@ fn cold_agent_wire_reports_admitted_fallback_without_promoting_an_unopened_nativ
             &fixture.agent,
             DictatedSession::reporting(AgentStatus::Starting),
         );
-        let tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
+        let mut tab = app.session_registry.test_tab_mut(&fixture.key).unwrap();
         tab.session = PolicySession::attach(Arc::clone(&tab.session), policy);
         assert!(tab.session.compaction_policy().is_none());
+        drop(tab);
         let wire = app.agent_list(&json!({"entity_id": OWNER})).unwrap();
         let observation = &wire["agents"][0]["compaction"];
         assert_eq!(observation["active"], Value::Null);
@@ -756,4 +755,60 @@ fn cold_agent_wire_reports_admitted_fallback_without_promoting_an_unopened_nativ
             assert_eq!(observation["reason"], "active_policy_unknown");
         }
     }
+}
+
+/// Switching a scope to or from the harness default is for the next opening.
+#[tokio::test]
+async fn a_running_session_keeps_its_policy_when_the_scope_switches_to_and_from_harness_default() {
+    let fixture = PolicyLaunch::new(false);
+    let choose = |value: Value| {
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .patch_compaction_thresholds(CompactionScope::Device, &json!({"claude": value}))
+            .unwrap();
+    };
+    let reopen = || {
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .retire_tab(&fixture.key, "test restart");
+        fixture.publish(fixture.open(fixture.reserve())).unwrap();
+    };
+    let running = || {
+        fixture
+            .session()
+            .compaction_policy()
+            .unwrap()
+            .requested
+            .clone()
+    };
+    fixture.publish(fixture.open(fixture.reserve())).unwrap();
+    assert!(running().is_harness_default(), "a fresh device defers");
+    choose(json!(123_456));
+    assert!(
+        running().is_harness_default(),
+        "the running session keeps it"
+    );
+    reopen();
+    assert_eq!(running().tokens(), Some(123_456));
+    choose(json!("harness_default"));
+    assert_eq!(running().tokens(), Some(123_456));
+    reopen();
+    assert!(running().is_harness_default());
+    let builds = fixture.builds.lock().unwrap();
+    let launched: Vec<_> = builds
+        .iter()
+        .map(|options| {
+            options
+                .compaction_policy
+                .as_ref()
+                .unwrap()
+                .requested
+                .tokens()
+        })
+        .collect();
+    assert_eq!(launched, [None, Some(123_456), None]);
 }

@@ -1,6 +1,7 @@
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
+use crate::app::VerbReply;
 use crate::app::{
     agent_attach, agent_interrupt, agent_start, rtc_close, rtc_ice, rtc_offer, session_hello,
     stream_start, term_ack, term_attach, term_create, term_input, term_resize, AppMutex, AppState,
@@ -151,33 +152,14 @@ enum RequestAdmission {
     Bypassed,
 }
 
-impl AppMutex {
-    // Startup installs the service before sharing the state. Dereferencing
-    // that immutable handle needs no exclusion from unrelated roster saves.
-    pub(in crate::app) fn update_admission_for(
-        &self,
-        timer: &FrameTimer,
-    ) -> Option<Arc<crate::update::AdmissionGate>> {
-        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
-        let read = ScopeSet::builder()
-            .shared(&OwnerChain::default(), ScopeLevel::Device)
-            .build();
-        let grant = self
-            .scopes()
-            .reserve(timer.family(), read, None)
-            .expect("no deadline");
-        timer.lock_reserved(self, grant).update_admission()
-    }
-}
-
 impl RequestAdmission {
-    fn enter(state: &Arc<AppMutex>, method: &str, timer: &FrameTimer) -> Result<Self, ApiError> {
+    fn enter(state: &Arc<AppMutex>, method: &str) -> Result<Self, ApiError> {
         if matches!(method, "ping" | "bridge.stats" | "bridge.update_status") {
             return Ok(Self::Bypassed);
         }
         // The service is installed before sharing AppState. A completed lookup
         // finding no service is admitted and must not fetch it again at drain.
-        let gate = state.update_admission_for(timer);
+        let gate = state.update_admission();
         let lease = match gate {
             Some(gate) => Some(
                 gate.try_enter()
@@ -208,15 +190,7 @@ fn dispatch_frame(
     // browser disconnect): release its attachments so the bridge stops encrypting
     // terminal output into a session nobody will ever read.
     if frame.frame_type == transport::CLOSE_FRAME_TYPE {
-        let (changes, watchers) = {
-            let mut app = timer.lock(state);
-            app.drop_session(sender.session_id());
-            app.session_pushes.unsubscribe(sender.session_id());
-            (app.changes(), app.watchers())
-        };
-        changes.unsubscribe(sender.session_id());
-        // Its subscriptions went with it; the watchers they covered follow.
-        watchers.wake();
+        close_session(state, peers, sender.session_id(), &timer);
         timer.clock().clients().forget(sender.session_id());
         return json!({ "ok": true });
     }
@@ -251,7 +225,7 @@ fn dispatch_frame(
 
     // Keep a request admitted through its off-lock git work and queue drain.
     // The idle updater can claim the bridge only between complete requests.
-    let admission = match RequestAdmission::enter(state, &method, &timer) {
+    let admission = match RequestAdmission::enter(state, &method) {
         Ok(admission) => admission,
         Err(error) => return api::reply(id, Err(error)),
     };
@@ -345,6 +319,29 @@ pub(in crate::app) fn terminal_session_refusal(
     }
 }
 
+/// Release what an ended session held. With the handler's leaves installed
+/// this never waits for the app mutex: its uploads are dropped only if the
+/// guard is free now. A session's end drops them first
+/// (`FrameHandler::on_session_end`), and the output sweep drops any an
+/// opening left behind, so a skipped drop here is not a leak.
+fn close_session(state: &Arc<AppMutex>, peers: &PeersSlot, session_id: &str, timer: &FrameTimer) {
+    let Some(leaves) = state.session_leaves() else {
+        let (changes, watchers) = {
+            let mut app = timer.lock(state);
+            app.drop_session(session_id);
+            app.session_pushes.unsubscribe(session_id);
+            (app.changes(), app.watchers())
+        };
+        changes.unsubscribe(session_id);
+        watchers.wake();
+        return;
+    };
+    if let Ok(mut app) = state.try_lock() {
+        app.drop_ended_session_uploads(session_id);
+    }
+    leaves.close(state, peers, session_id);
+}
+
 /// Resume, Stop and a new terminal are answered by [`session_scoped`] and
 /// never reach `dispatch`, whose stamp is the only other one; so a
 /// successful one is noted here. A refusal is not the user being here.
@@ -356,6 +353,14 @@ fn noted_as_user_activity<E>(
 ) -> Result<Value, E> {
     if outcome.is_ok() && USER_ACTIVITY_VERBS.contains(&method) {
         let now = i64::try_from(crate::agent::now_ms()).unwrap_or(i64::MAX);
+        // Off the lock when the published project list allows; the store
+        // wait never extends an application guard either way.
+        let noted = state
+            .session_leaves()
+            .is_some_and(|leaves| leaves.note_activity(state, now));
+        if noted {
+            return outcome;
+        }
         if method == "term.create" {
             note_terminal_activity(state, now, timer);
         } else {
@@ -424,11 +429,43 @@ fn session_mutation_preflight(
     if deletion_allowed && !super::projects::archive_guard_required(method) {
         return Ok(());
     }
+    if let Some(admitted) = published_preflight(state, method, params, deletion_allowed) {
+        return admitted;
+    }
     let app = timer.lock(state);
     if !deletion_allowed && app.project_deletion_in_progress {
         return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
     }
     app.guard_archived_rpc(method, params)
+}
+
+/// Params [`AppState::guard_archived_rpc`] and the deletion fence check.
+/// A request naming none of them, and not a secret edit, is refused only
+/// while a project deletion is in progress, which the read context
+/// publishes; `None` sends everything else to the locked check.
+fn published_preflight(
+    state: &AppMutex,
+    method: &str,
+    params: &Value,
+    deletion_allowed: bool,
+) -> Option<Result<(), ApiError>> {
+    const ADDRESSES: [&str; 7] = [
+        "project_id",
+        "workspace_id",
+        "entity_id",
+        "run_id",
+        "plan_id",
+        "id",
+        "task_id",
+    ];
+    if method == "secrets.edit" || ADDRESSES.iter().any(|field| params.get(*field).is_some()) {
+        return None;
+    }
+    let context = state.read_context()?;
+    if !deletion_allowed && context.deleting_project() {
+        return Some(Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS)));
+    }
+    Some(Ok(()))
 }
 
 /// The verbs that cannot go through [`AppState::route`]: each needs the
@@ -478,7 +515,7 @@ fn session_scoped(
         // that asks what is wedging the daemon must not queue behind the wedge.
         "bridge.stats" => Ok(timer.clock().stats()),
         // QA-only (`BRIDGE_QA_AGENT=1`); unknown to everyone else.
-        "stream.start" if timer.lock(state).qa_agent => stream_start(state, params, timer),
+        "stream.start" if state.qa_agent() => stream_start(state, params, timer),
         "term.create" => {
             #[cfg(test)]
             pause_terminal_create_after_admission(state, timer);
@@ -535,6 +572,23 @@ pub(in crate::app) type ReservedRoute =
         &SessionSender,
     ) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>);
 
+/// A route that admits itself without the app mutex. It checks liveness,
+/// deletion and archive state from the published read context once its scope
+/// grant is held. `None` sends the request down the locked route.
+pub(in crate::app) type UnlockedRoute =
+    fn(
+        &AppMutex,
+        &FrameTimer,
+        &str,
+        &Value,
+        &SessionSender,
+    ) -> Option<(Result<Value, ApiError>, Option<crate::app::DeferredJob>)>;
+
+fn unlocked_route(method: &str) -> Option<UnlockedRoute> {
+    crate::app::tracker::scoped::unlocked_route(method)
+        .or_else(|| crate::app::config::unlocked_route(method))
+}
+
 fn reserved_route(method: &str) -> Option<ReservedRoute> {
     use crate::app::{runtime::agents, tracker, workspaces};
     agents::scoped::route(method)
@@ -566,6 +620,29 @@ pub(super) fn route_guard<'a>(
     Ok(app)
 }
 
+impl AppState {
+    /// The checks every routed verb passes under its dispatch guard. A route
+    /// that gives its grant back and takes a wider one runs them again.
+    pub(in crate::app) fn admit_routed(
+        &self,
+        method: &str,
+        params: &Value,
+        context: &SessionSender,
+    ) -> Result<(), ApiError> {
+        if !context.method_is_live(method) {
+            return Err(ApiError::unavailable("request authorization has ended"));
+        }
+        // Refuse before dispatch_deferring can take an existing deferred job
+        // or checkpoint queued work, just as the session precheck did.
+        if !allowed_during_project_deletion(method) && self.project_deletion_in_progress {
+            return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
+        }
+        // Archive admission precedes deferred-work/queue capture, under the
+        // dispatch guard already held by this route rather than a new entry.
+        self.guard_archived_rpc(method, params)
+    }
+}
+
 /// Everything else: `route` (v1 first, legacy second) under a short-held lock,
 /// with the git work it defers run with the mutex released.
 fn routed(
@@ -578,22 +655,16 @@ fn routed(
 ) -> Result<Value, ApiError> {
     // A verb whose git work must not run under the lock hands that work back
     // rather than doing it here; the drain below runs it with the mutex
-    // released. See `AppState::deferred_work`.
+    // released. See `VerbReply`.
     #[cfg(test)]
     timer.mark_request("dispatch_start");
-    let (dispatched, deferred) = {
+    let unlocked =
+        unlocked_route(method).and_then(|route| route(state, timer, method, params, context));
+    let (dispatched, deferred) = if let Some(unlocked) = unlocked {
+        unlocked
+    } else {
         let mut app = route_guard(state, timer, method, params)?;
-        if !context.method_is_live(method) {
-            return Err(ApiError::unavailable("request authorization has ended"));
-        }
-        // Refuse before dispatch_deferring can take an existing deferred job
-        // or checkpoint queued work, just as the session precheck did.
-        if !allowed_during_project_deletion(method) && app.project_deletion_in_progress {
-            return Err(ApiError::unavailable(PROJECT_DELETION_IN_PROGRESS));
-        }
-        // Archive admission precedes deferred-work/queue capture, under the
-        // dispatch guard already held by this route rather than a new entry.
-        app.guard_archived_rpc(method, params)?;
+        app.admit_routed(method, params, context)?;
         match reserved_route(method) {
             Some(route) => route(state, timer, app, method, params, context),
             None => app.dispatch_deferring_with_context(method, params, Some(context)),
@@ -644,6 +715,9 @@ fn routed(
         #[cfg(test)]
         timer.mark_request("drain_end");
     }
+    // Queued only once this request holds nothing and has no stage left, so
+    // no later stage or drain of its own waits behind the Device settle.
+    state.settle_deferred_device_lifecycle(timer);
     dispatched
 }
 
@@ -813,6 +887,7 @@ impl AppState {
             inventory,
             management,
             control,
+            leaves,
         ) = {
             let mut app = LoggedAppLock::lock(&state, "rpc.handler.initialize");
             app.initialize_snapshot_projection();
@@ -830,8 +905,10 @@ impl AppState {
                 app.secret_inventory_reader(),
                 app.secret_management,
                 app.session_control_services(&state),
+                app.session_leaves(),
             )
         };
+        state.install_session_leaves(leaves);
         let control = super::session_control::SessionControl::start(control);
         super::creation::start(&state);
         let ending = Arc::clone(&state);
@@ -1029,7 +1106,7 @@ impl AppState {
         method: &str,
         params: &Value,
         context: Option<&SessionSender>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("routing.handler");
         if self.project_deletion_in_progress && !allowed_during_project_deletion(method) {
@@ -1041,9 +1118,9 @@ impl AppState {
             return answered;
         }
         match self.route_legacy(method, params) {
-            Some(outcome) => {
-                outcome.map_err(|error| terminal_session_refusal(method, params, error))
-            }
+            Some(outcome) => outcome
+                .map(VerbReply::from)
+                .map_err(|error| terminal_session_refusal(method, params, error)),
             None => Err(ApiError::unknown_method(method)),
         }
     }
@@ -1308,6 +1385,27 @@ mod request_effect_lock_tests {
                 .unwrap();
             let request = sessions.request(&session, Arc::new(Sink), None).unwrap();
             let sender = SessionSender::from_request(&request);
+            if method != "term.create" {
+                // Input and resize read the published tab index and never
+                // wait for the app mutex (#158 S7): a cancelled request is
+                // refused at once, with the app still held elsewhere.
+                request.cancellation().cancel();
+                let held = state.lock().unwrap();
+                let result = match method {
+                    "term.input" => term_input(&state, &sender, &params, &timer),
+                    _ => term_resize(&state, &sender, &params, &timer),
+                };
+                drop(held);
+                assert!(
+                    result
+                        .unwrap_err()
+                        .contains("request authorization has ended"),
+                    "{method}"
+                );
+                assert_eq!(terminal.writes.load(Ordering::SeqCst), 1, "{method}");
+                assert_eq!(terminal.resizes.load(Ordering::SeqCst), 1, "{method}");
+                continue;
+            }
             let held = state.lock().unwrap();
             std::thread::scope(|scope| {
                 let (started, waiting) = std::sync::mpsc::channel();
@@ -1369,7 +1467,7 @@ mod request_effect_lock_tests {
 mod admission_scopes {
     use super::*;
     use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
-    use crate::timing::{install_test_lock_witness, FrameClock};
+    use crate::timing::install_test_lock_witness;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -1386,9 +1484,8 @@ mod admission_scopes {
         let (tx, rx) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             install_test_lock_witness(tx);
-            let clock = FrameClock::new();
             assert!(matches!(
-                RequestAdmission::enter(&state, "thread.post", &clock.frame("thread.post")),
+                RequestAdmission::enter(&state, "thread.post"),
                 Ok(RequestAdmission::Entered(Some(_)))
             ));
         });
@@ -1399,13 +1496,15 @@ mod admission_scopes {
         result.is_ok()
     }
 
+    /// The update gate is installed before the state is shared, so even a
+    /// whole-device holder does not delay a request's admission.
     #[test]
-    fn request_admission_during_a_sibling_save_only_waits_for_device() {
+    fn request_admission_never_waits_for_a_scope_holder() {
         let owner = OwnerChain {
             record: Some(ScopeKey::Run("sibling".into())),
             ..OwnerChain::project("project")
         };
-        assert!(post_lookup_contends(ScopeSet::legacy_exclusive()));
+        assert!(!post_lookup_contends(ScopeSet::legacy_exclusive()));
         assert!(!post_lookup_contends(
             ScopeSet::builder()
                 .exclusive(&owner, ScopeLevel::Record)
@@ -1413,3 +1512,6 @@ mod admission_scopes {
         ));
     }
 }
+
+#[cfg(test)]
+mod off_mutex_tests;

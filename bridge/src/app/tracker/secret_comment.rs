@@ -9,6 +9,7 @@ use crate::api::{
     ApiError,
 };
 use crate::app::AppState;
+use crate::app::VerbReply;
 use crate::execution::CallContext;
 use crate::store::task_secret_receipts::{ObservedTaskActivity, TaskSecretMutation};
 use crate::store::{
@@ -22,7 +23,7 @@ impl AppState {
         &mut self,
         context: Option<&CallContext>,
         params: TasksCommentParams,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let caller = context.ok_or_else(|| ApiError::unavailable("unauthorized"))?;
         let params = params.wire();
         let request =
@@ -31,7 +32,7 @@ impl AppState {
             .replay_secret_comment(&request)
             .map_err(ApiError::classify)?
         {
-            return Ok(reply);
+            return Ok(reply.into());
         }
         self.write_user_comment(&params, Some(request))
             .map_err(|error| refine(ApiError::classify(error)))

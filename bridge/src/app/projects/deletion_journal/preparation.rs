@@ -16,6 +16,7 @@ pub(super) struct PrepareDeletion {
     records: Mutex<Option<Vec<ProjectDeletion>>>,
     prior: Vec<ProjectDeletion>,
     failure: DeletionFailure,
+    handed_on: HandedOn,
     #[cfg(test)]
     gate: Option<crate::app::OffLockGate>,
 }
@@ -54,6 +55,7 @@ impl PrepareDeletion {
             records: Mutex::new(None),
             prior: app.project_deletion_cache.clone(),
             failure: DeletionFailure::capture(app),
+            handed_on: HandedOn::default(),
             #[cfg(test)]
             gate: app.off_lock_gate.clone(),
         })
@@ -106,7 +108,7 @@ impl DeferredGitWork for PrepareDeletion {
         *self.records.lock().unwrap() = Some(records);
         result.map(|deletion| json!(deletion))
     }
-    fn settle(&self, app: &mut AppState, value: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, value: Value) -> Result<crate::app::VerbReply, String> {
         self.operation.check(app)?;
         if let Some(records) = self.records.lock().unwrap().clone() {
             app.publish_deletion_records(&self.operation.id, records);
@@ -117,8 +119,8 @@ impl DeferredGitWork for PrepareDeletion {
         app.project_deletion_provisional.remove(&self.operation.id);
         app.refresh_deletion_fences();
         app.publish_read_metadata();
-        app.queue_deletion_retirement(deletion, self.operation.clone())?;
-        Ok(Value::Null)
+        let retirement = app.deletion_retirement(deletion, self.operation.clone())?;
+        Ok(self.handed_on.hand_on(retirement))
     }
     fn invalidates_on_error(&self) -> bool {
         true
@@ -130,7 +132,7 @@ impl DeferredGitWork for PrepareDeletion {
         if let Some(records) = self.records.lock().unwrap().clone() {
             app.publish_deletion_records(&self.operation.id, records);
         }
-        if app.deferred_work.is_none() {
+        if !self.handed_on.get() {
             self.operation.finish(app);
         }
     }

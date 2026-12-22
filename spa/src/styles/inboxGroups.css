@@ -90,9 +90,6 @@
 .conversation-project-tools, .conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
 .conversation-project-tools { display:grid; width:28px; height:28px; padding:0; place-items:center; }
 .conversation-project-tools svg { width:16px; height:16px; }
-.conversation-project-actions { grid-column:1 / -1; grid-row:2; display:flex; flex-wrap:wrap; gap:4px;
-  padding:4px var(--bar-end) 8px var(--bar-start); }
-.conversation-project-actions[hidden] { display:none; }
 .conversation-heading svg { flex:none; height:14px; width:14px; color:var(--dim); }
 .conversation-heading[aria-expanded=true] svg { transform:rotate(90deg); }
 .conversation-mark-read { display:flex; align-items:center; gap:5px; height:26px; padding:0 8px; border:0;

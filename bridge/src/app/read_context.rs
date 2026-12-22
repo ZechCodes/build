@@ -16,7 +16,7 @@ pub(in crate::app) mod mcp_tasks;
 use super::conversations::sql_read::{ThreadReadContext, ThreadReadFence};
 use super::runtime::deferred::{BoardNoticePhase, BoardNoticeTiming};
 use super::scopes::owners::{record_id, OwnerResolveError, ScopeOwners};
-use super::scopes::{OwnerChain, ScopeKey};
+use super::scopes::{OwnerChain, ScopeKey, ScopeSet};
 use super::tracker::{TaskReadContext, TaskReadFence};
 use super::AppState;
 use crate::api::{self, ApiError};
@@ -56,6 +56,22 @@ pub(in crate::app) struct ReadService {
 }
 
 impl ReadContext {
+    pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        self.scope_owners.reclaim_probe_claims(id)
+    }
+
+    pub(in crate::app) fn tasks(&self) -> &TaskReadContext {
+        &self.tasks
+    }
+
+    pub(in crate::app) fn deleting_project(&self) -> bool {
+        self.deleting_project
+    }
+
+    pub(in crate::app) fn workspace_scope_owner(&self, id: &str) -> Option<OwnerChain> {
+        self.scope_owners.workspace_owner(id)
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(
@@ -97,6 +113,15 @@ impl ReadContext {
 }
 
 impl AppState {
+    pub(in crate::app) fn current_reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
+        let current = self.read_context.load();
+        let context = current.as_deref()?;
+        if !context.scope_owners.observations_current(self) {
+            return None;
+        }
+        context.reclaim_probe_claims(id)
+    }
+
     pub(crate) fn resolve_scope_owner(
         &self,
         record: Option<&ScopeKey>,
@@ -137,6 +162,18 @@ impl AppState {
         self.assert_presence_projects(&initial);
         self.read_context
             .compare_and_swap(&None::<Arc<ReadContext>>, Some(initial));
+        self.adopt_cold_task_admission();
+    }
+
+    /// A commit that saw the overlay cold recorded its keys only in the seed,
+    /// possibly after the overlay's first capture. Take the seed again now that
+    /// every later commit also reaches the overlay.
+    fn adopt_cold_task_admission(&self) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks.admission_keys = (**self.task_admission_seed.load()).clone();
+            next
+        });
     }
 
     /// Only this owner's durable save can add identities to read admission.
@@ -158,7 +195,7 @@ impl AppState {
                 next.threads.retain_owner_agents(self, owner);
                 Arc::make_mut(&mut next.addresses).retain_owner_agents(self, owner);
             }
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.tasks
                 .retain_live_owners(&previous.tasks, self, Some((owner, saved)));
             next.deleting_project = self.project_deletion_in_progress;
@@ -180,7 +217,7 @@ impl AppState {
                     Arc::make_mut(&mut next.bootstrap).update_owner(self, owner);
                 }
             }
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.scope_owners.refresh_metadata(self);
             next.tasks
                 .retain_saved_owners(&previous.tasks, self, owners);
@@ -199,7 +236,7 @@ impl AppState {
             next.threads.forget_owner(owner);
             next.scope_owners.forget_owner(self, key);
             Arc::make_mut(&mut next.addresses).forget_owner(self, owner);
-            next.tasks = self.task_read_context();
+            next.tasks = self.task_read_context_after(&previous.tasks);
             next.tasks.retain_live_owners(&previous.tasks, self, None);
             next.tasks.forget_live_owner(owner);
             next.mutations = super::mutations::MutationAuthority::capture(self);
@@ -281,12 +318,67 @@ impl AppState {
         });
     }
 
+    /// Task ownership for admission, as the latest overlay publishes it. The
+    /// attach-time seed answers only until the overlay first exists.
+    pub(in crate::app) fn task_admission_keys(&self) -> imbl::HashMap<String, String> {
+        self.read_context.load().as_deref().map_or_else(
+            || (**self.task_admission_seed.load()).clone(),
+            |context| context.tasks.admission_keys.clone(),
+        )
+    }
+
+    pub(in crate::app) fn task_admission_key(&self, task: &str) -> Option<String> {
+        match self.read_context.load().as_deref() {
+            Some(context) => context.tasks.admission_keys.get(task).cloned(),
+            None => self.task_admission_seed.load().get(task).cloned(),
+        }
+    }
+
     /// Task commits can add an admission key without publishing any new agent
-    /// or project observations.
-    pub(in crate::app) fn publish_task_admission_keys(&self, keys: &imbl::HashMap<String, String>) {
+    /// or project observations. A commit never starts the overlay: a cold
+    /// overlay keeps admission on the whole-device fallback, and the seed
+    /// carries the key until the overlay adopts it.
+    pub(in crate::app) fn publish_task_admission(&self, entries: &[(String, String)]) {
+        let insert = |keys: &mut imbl::HashMap<String, String>| {
+            for (task, key) in entries {
+                keys.insert(task.clone(), key.clone());
+            }
+        };
+        self.publish_task_admission_change(insert);
+    }
+
+    /// A finished task deletion retires every key of the deleted project.
+    pub(in crate::app) fn retire_task_admission_project(&self, project_key: &str) {
+        let retire = |keys: &mut imbl::HashMap<String, String>| {
+            keys.retain(|_, key| key.as_str() != project_key);
+        };
+        self.publish_task_admission_change(retire);
+    }
+
+    /// The seed changes first, so an overlay started after this commit read
+    /// the seed either already holds the change or receives it here.
+    fn publish_task_admission_change(&self, change: impl Fn(&mut imbl::HashMap<String, String>)) {
+        self.task_admission_seed.rcu(|current| {
+            let mut next = (**current).clone();
+            change(&mut next);
+            next
+        });
         self.update_read_overlay(|previous| {
             let mut next = previous.clone();
-            next.tasks.admission_keys = keys.clone();
+            change(&mut next.tasks.admission_keys);
+            next
+        });
+    }
+
+    /// Stand in for a producer that published this task's project key, so a
+    /// test can tell the overlay apart from any other record of ownership.
+    #[cfg(test)]
+    pub(in crate::app) fn publish_task_admission_for_test(&self, task: &str, key: &str) {
+        self.update_read_overlay(|previous| {
+            let mut next = previous.clone();
+            next.tasks
+                .admission_keys
+                .insert(task.to_owned(), key.to_owned());
             next
         });
     }
@@ -309,7 +401,7 @@ impl AppState {
         scope_owners.refresh_metadata(self);
         let mut next = ReadContext {
             scope_owners,
-            tasks: self.task_read_context(),
+            tasks: self.task_read_context_after(&previous.tasks),
             threads: previous.threads.clone(),
             addresses,
             bootstrap: Arc::clone(&previous.bootstrap),

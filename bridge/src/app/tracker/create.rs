@@ -1,6 +1,6 @@
 //! Prepare and publish a filing through the same tracker path on both writes.
 use super::{edits, handoff::Handoff, waiting_on_api, AssignTarget, StoredAnswer};
-use crate::app::{require_str, AppState};
+use crate::app::{require_str, AppState, VerbReply};
 use crate::store::{task_secret_receipts::ObservedTaskCreate, TrackerTaskPublication};
 use crate::tracker::{Actor, Placement, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ pub(super) struct PreparedTaskCreate {
 
 impl AppState {
     /// File and publish the task before handing it to the ordinary assignment path.
-    pub(crate) fn tasks_create(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn tasks_create(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project = require_str(params, "project_id")?;
         let PreparedTaskCreate {
             draft,
@@ -77,13 +77,14 @@ impl AppState {
         publication: TrackerTaskPublication,
         target: Option<AssignTarget>,
         note: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.note_observed_tasks_changed(project, &publication);
         let Some(target) = target else {
             return Ok(json!({
                 "task": self.observed_task_json(project, &publication.current),
                 "dispatch": Value::Null,
-            }));
+            })
+            .into());
         };
         self.assign_task_to(
             project,
@@ -93,5 +94,6 @@ impl AppState {
             Actor::User,
             None,
         )
+        .map(|accepted| accepted.reply)
     }
 }

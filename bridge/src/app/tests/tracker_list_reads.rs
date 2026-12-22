@@ -314,7 +314,11 @@ async fn workspace_reads_publish_reopened_task_identity_availability() {
 
 /// An agent on a checkout of its own, named so its identity has something to
 /// carry.
-fn agent_on_checkout(state: &mut AppState, project_id: &str, name: &str) -> (String, String) {
+pub(super) fn agent_on_checkout(
+    state: &mut AppState,
+    project_id: &str,
+    name: &str,
+) -> (String, String) {
     let ws = workspace(state, project_id, name);
     let ensured = state.handle(req(
         "workspace.ensure_conversation",

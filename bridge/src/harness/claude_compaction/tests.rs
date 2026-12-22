@@ -79,10 +79,7 @@ fn claude_compaction_native_settings_override_inherited_policy_preserve_hooks_an
             let choice = choice(provider);
             let policy = harness
                 .prepare_compaction_policy(
-                    ResolvedCompactionPolicy {
-                        tokens: 150_000,
-                        source: CompactionSource::Device,
-                    },
+                    ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
                     choice.clone(),
                     Some("2.1.284".into()),
                     CompactionLaunchIdentity::new("thread"),
@@ -129,10 +126,7 @@ pub(super) fn native_policy(
 ) -> AppliedCompactionPolicy {
     let mut policy = fallback_policy(
         harness_for(provider),
-        ResolvedCompactionPolicy {
-            tokens: translation.trigger,
-            source: CompactionSource::Device,
-        },
+        ResolvedCompactionPolicy::at(translation.trigger, CompactionSource::Device),
         choice(provider),
         Some("2.1.284".into()),
         CompactionLaunchIdentity::new("fixture"),
@@ -175,16 +169,13 @@ fn claude_compaction_production_uses_native_window_without_exact_trigger_claim()
             ] {
                 let policy = harness_for(provider)
                     .prepare_compaction_policy(
-                        ResolvedCompactionPolicy {
-                            tokens,
-                            source: CompactionSource::Device,
-                        },
+                        ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
                         choice(provider),
                         version.map(str::to_owned),
                         CompactionLaunchIdentity::new("native-window"),
                     )
                     .unwrap();
-                assert_eq!(policy.requested.tokens, tokens);
+                assert_eq!(policy.requested.tokens(), Some(tokens));
                 assert_eq!(policy.enforcement, CompactionEnforcement::Native);
                 assert!(policy.capabilities.native_threshold);
                 assert!(
@@ -235,10 +226,7 @@ fn managed_disable_selects_fallback_but_window_override_keeps_native() {
         let harness = harness_for(choice.provider);
         let policy = prepare_observed(
             harness,
-            ResolvedCompactionPolicy {
-                tokens: 150_000,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
             choice,
             Some("2.1.284".into()),
             CompactionLaunchIdentity::new("thread"),
@@ -252,7 +240,7 @@ fn managed_disable_selects_fallback_but_window_override_keeps_native() {
         assert_eq!(policy.enforcement, expected);
         assert_eq!(policy.capabilities.between_turn_compact, !command_disabled);
         assert_eq!(policy.automatic_due(Some(150_000)), disabled);
-        assert_eq!(policy.requested.tokens, 150_000);
+        assert_eq!(policy.requested.tokens(), Some(150_000));
         assert!(policy.reason.as_deref().unwrap().contains("managed policy"));
     }
 }
@@ -264,10 +252,7 @@ fn prepare_managed_launch(
     let selection = choice(provider);
     let policy = harness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 150_000,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
             selection.clone(),
             Some("2.1.284".into()),
             CompactionLaunchIdentity::new("managed-launch"),
@@ -339,7 +324,7 @@ fn claude_managed_files_select_fallback_through_public_prepare_and_both_specs() 
                 CompactionEnforcement::BetweenTurn,
                 "{key}: {provider:?}"
             );
-            assert_eq!(policy.requested.tokens, 150_000);
+            assert_eq!(policy.requested.tokens(), Some(150_000));
             assert_eq!(policy.native_settings, None);
             assert_eq!(policy.translated_trigger, None);
             assert_eq!(policy.capabilities.between_turn_compact, !command_disabled);
@@ -439,4 +424,83 @@ fn claude_managed_launch_root_scopes_restore_after_nested_panic() {
         prepare_managed_launch(selection, disabled.path()).enforcement,
         CompactionEnforcement::Native
     );
+}
+
+fn harness_default_policy(
+    provider: AgentProvider,
+    managed: managed::Observation,
+) -> AppliedCompactionPolicy {
+    prepare_observed(
+        harness_for(provider),
+        ResolvedCompactionPolicy::harness_default(CompactionSource::Default),
+        choice(provider),
+        Some("2.1.284".into()),
+        CompactionLaunchIdentity::new("thread"),
+        managed,
+    )
+    .unwrap()
+}
+
+#[test]
+fn claude_harness_default_injects_nothing_on_start_or_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let context = HarnessContext {
+        channel: crate::config::Channel::Prod,
+        bridge_exe: "/fake/bridge".into(),
+        mcp_socket: root.path().join("socket"),
+        state_root: root.path().join("state"),
+    };
+    for provider in [AgentProvider::Claude, AgentProvider::ClaudeAdk] {
+        for (resume_session_id, continue_session) in [
+            (None, false),
+            (Some("exact".to_string()), true),
+            (None, true),
+        ] {
+            let options = SpawnOptions {
+                compaction_policy: Some(harness_default_policy(
+                    provider,
+                    managed::Observation::default(),
+                )),
+                resume_session_id,
+                continue_session,
+                ..SpawnOptions::default()
+            };
+            let spec = harness_for(provider)
+                .spec(&choice(provider), &options, &context)
+                .unwrap();
+            let sent = format!("{:?} {:?}", spec.args, spec.env).to_lowercase();
+            for control in [
+                "auto_compact",
+                "autocompact",
+                "disable_compact",
+                "compactenabled",
+            ] {
+                assert!(!sent.contains(control), "{control} in {sent}");
+            }
+            let at = spec
+                .args
+                .iter()
+                .position(|arg| arg == "--settings")
+                .unwrap();
+            let settings: Value = serde_json::from_str(&spec.args[at + 1]).unwrap();
+            assert!(settings["hooks"]["PreCompact"].is_array());
+        }
+    }
+}
+
+#[test]
+fn claude_harness_default_respects_a_managed_command_block() {
+    for (disables_auto, disables_command) in [(false, false), (true, false), (true, true)] {
+        let policy = harness_default_policy(
+            AgentProvider::Claude,
+            managed::Observation {
+                disables_auto,
+                disables_command,
+                ..managed::Observation::default()
+            },
+        );
+        assert_eq!(policy.enforcement, CompactionEnforcement::Native);
+        assert_eq!(policy.capabilities.between_turn_compact, !disables_command);
+        assert!(!policy.automatic_due(Some(u64::MAX)));
+    }
 }

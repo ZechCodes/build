@@ -94,8 +94,8 @@ impl AppState {
             }
         }
         if let Some(task) = params["task_id"].as_str() {
-            if let Some(key) = self.task_admission_keys.borrow().get(task) {
-                self.refuse_deleting_identity("", key)
+            if let Some(key) = self.task_admission_key(task) {
+                self.refuse_deleting_identity("", &key)
                     .map_err(ApiError::classify)?;
             }
         }

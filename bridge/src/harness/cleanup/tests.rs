@@ -495,3 +495,33 @@ fn native_history_cwd_keys_find_codex_aliases_and_claude_encoded_collisions() {
         );
     }
 }
+
+#[test]
+fn every_provider_stages_inside_the_roots_a_reset_claims() {
+    let f = Fixture::new();
+    write(&f.claude(SESSION), "old conversation");
+    f.write_rollout(&f.codex(SESSION), f.cwd.path(), SESSION);
+    write(&f.pi(AGENT).join("old.jsonl"), "old Pi session");
+    for provider in AgentProvider::ALL {
+        let harness = harness_for(provider);
+        let roots = harness.conversation_artifact_roots(f.home.path(), f.state.path());
+        let artifacts = harness
+            .conversation_artifacts(
+                f.home.path(),
+                f.state.path(),
+                AGENT,
+                Some(f.cwd.path()),
+                Some(SESSION),
+            )
+            .unwrap();
+        assert!(!artifacts.is_empty(), "{provider:?} found nothing to check");
+        for artifact in artifacts {
+            let staging = artifact.path.parent().unwrap();
+            assert!(
+                roots.iter().any(|root| staging.starts_with(root)),
+                "{provider:?} stages {} outside {roots:?}",
+                staging.display()
+            );
+        }
+    }
+}

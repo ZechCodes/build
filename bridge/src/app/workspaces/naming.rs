@@ -7,8 +7,7 @@ impl AppState {
     }
 
     pub(super) fn workspace_manifest_busy(&self, id: &str) -> bool {
-        self.deferred_work.is_some()
-            || self.workspaces.manifest_publication_held(id)
+        self.workspaces.manifest_publication_held(id)
             || self.workspace_filesystem_busy(id)
             || self.workspace_reserved(id)
     }

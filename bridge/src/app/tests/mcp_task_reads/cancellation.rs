@@ -49,7 +49,7 @@ async fn cancelled_mcp_read_keeps_update_admission_until_blocking_query_finishes
     let mut fixture = Fixture::new();
     let backend = Arc::new(Backend::default());
     let updates = update_service(fixture._root.path(), Arc::clone(&backend));
-    fixture.state.lock().unwrap().updates = Some(Arc::clone(&updates));
+    fixture.state.install_update_service(Arc::clone(&updates));
     updates.check().await.unwrap();
     updates.install(InstallWhen::Idle, true).await.unwrap();
     let (gate, held) = OffLockGate::new();

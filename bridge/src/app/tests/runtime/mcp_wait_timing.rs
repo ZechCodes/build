@@ -213,11 +213,11 @@ fn mcp_deferred_pool_wait_excludes_job_execution() {
     let (_dir, state, plane, lines) = fixture();
     let job = {
         let mut app = state.lock().unwrap();
-        app.deferred_work = Some(crate::app::DeferredWork::External(Box::new(|| {
+        let work = crate::app::DeferredWork::External(Box::new(|| {
             std::thread::sleep(WAIT);
             Ok(json!({ "finished": true }))
-        })));
-        app.take_deferred().unwrap()
+        }));
+        app.claim_deferred(work, None)
     };
     runtime.block_on(async {
         let timer = plane.clock.frame("mcp.control.workspace");

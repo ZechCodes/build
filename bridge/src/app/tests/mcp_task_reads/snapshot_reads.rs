@@ -56,7 +56,7 @@ fn work_digest(board: &Value) -> Value {
 fn deferred_sentinel(fixture: &Fixture) -> Arc<AtomicUsize> {
     let ran = Arc::new(AtomicUsize::new(0));
     let observe = Arc::clone(&ran);
-    fixture.state.lock().unwrap().deferred_work =
+    fixture.state.lock().unwrap().returned_work_probe =
         Some(crate::app::DeferredWork::External(Box::new(move || {
             observe.fetch_add(1, Ordering::SeqCst);
             Ok(json!({"unrelated_deferred_work":true}))
@@ -147,7 +147,7 @@ async fn mcp_router_snapshot_lists_reply_with_both_writer_turns_held() {
             "read ran maintenance/publication"
         );
         assert!(
-            app.deferred_work.is_some(),
+            app.returned_work_probe.is_some(),
             "read consumed unrelated deferred work"
         );
         assert_eq!(
@@ -193,7 +193,7 @@ async fn mcp_workspace_snapshot_list_keeps_caller_scope_and_ignores_foreign_extr
     assert!(!answer.to_string().contains("foreign-private-list"));
     let app = fixture.state.lock().unwrap();
     assert!(Arc::ptr_eq(&before, &app.read_view.load()));
-    assert!(app.deferred_work.is_some());
+    assert!(app.returned_work_probe.is_some());
     assert_eq!(ran.load(Ordering::SeqCst), 0);
     assert_eq!(held.len(), 2);
 }

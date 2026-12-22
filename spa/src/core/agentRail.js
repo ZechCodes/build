@@ -35,7 +35,8 @@ import { wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
-import { deviceFor, onDevicesChanged } from "../devices.js";
+import { onDevicesChanged } from "../devices.js";
+import { shownDeviceName } from "./devicePolicy.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -193,7 +194,7 @@ import { groupedMenuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { mountAgentTab } from "./surfaceTabs.js";
 import { harnessIconHtml } from "./harnessIcon.js";
 import { PIN_CLASS, pinButtonHtml, syncPinButton } from "./pinControl.js";
-import { WATCH_BUTTON_SELECTOR, createWatchToggle, syncWatchButton, watchButtonHtml } from "./watchToggle.js";
+import { createWatchToggle, watchTitle } from "./watchToggle.js";
 import {
   compactionLimitOfOptionId,
   compactionMenuGroup,
@@ -250,6 +251,10 @@ const STANDING_PILL_SELECTOR = `.surface-pill:not([${EXITING_ATTRIBUTE}])`;
 const SURFACE_MENU_CLASS = "rail-surface-menu";
 const SURFACE_MENU_SELECTOR = `.${SURFACE_MENU_CLASS}`;
 const SURFACE_MENU_LABEL = "⋮";
+/// The ⋮'s conversation verbs, by the id their rows carry.
+const WATCH_OPTION = "conversation:watch";
+const SECRETS_OPTION = "conversation:secrets";
+const CLEAR_OPTION = "conversation:clear";
 const SURFACE_MENU_TITLE = "Conversation menu";
 const AGENT_NOT_YET_BORN = "ghost";
 const COMPACTION_REFUSED = "Build could not change when this chat compacts.";
@@ -815,25 +820,19 @@ const HEAD_DEFAULTS = Object.freeze({
   pinned: true,
   removalWho: "",
   projectChip: null,
-  /// Null on a rail that is not offering the switch — the project's side of a
-  /// swap, and any caller that predates it (#65).
-  watch: null,
   /// Where the conversation is, as `chatHeadPlace` says it (#1664). Null on a
   /// head that is not told, which then wears the compact form with no scope.
   place: null,
 });
 
-/** The watch switch, on a head that has one. */
-const railWatchButtonHtml = (watch) => (watch ? watchButtonHtml(watch) : "");
-
 export function panelHeadHtml(who, mode, given = {}) {
   const head = { ...HEAD_DEFAULTS, ...given };
   // The head's own markup is the conversation's (core/chatHeader.js); what the
   // rail adds to it are its controls, in the order they have always stood.
+  // Watching and the agent's secrets are in the ⋮ (`conversationMenuGroup`).
   const controlsHtml = `
     ${railTuiButtonHtml(mode, head.hasTerminal)}
     ${railRemoveButtonHtml(head.removalWho || who, head.removable)}
-    ${railWatchButtonHtml(head.watch)}
     ${railProjectChipHtml(head.projectChip)}
     ${pinButtonHtml({ subject: PANEL_SUBJECT, pinned: head.pinned })}
     ${surfaceMenuRegionHtml(head.menuGroups)}
@@ -1231,7 +1230,8 @@ function mountRailOnContext(host, context, swap) {
     onChange: (next, addressed) => {
       if (!standing() || addressed.agent_id !== selectedId) return;
       watchState = next;
-      syncWatchButton(host.querySelector(WATCH_BUTTON_SELECTOR), next);
+      // The ⋮ shuts as the row is chosen; its tick moves once it has shut.
+      motionSettled().then(paintSurfaceMenu);
       // The press moves the open bubble's unwatched mark at once (#105); the
       // row the bridge pushes after the verb is what keeps it there.
       repaintStrip();
@@ -2780,7 +2780,7 @@ function mountRailOnContext(host, context, swap) {
       disposeTitleMotion();
       disposeTui();
       releaseConversationChrome();
-      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, watch: watchState, place: headerPlace })}
+      panel.innerHTML = `${panelHeadHtml(who, shownMode, { provider, removable, hasTerminal, menuGroups: surfaceMenuGroupsInFocus(), heading, pinned, removalWho, projectChip: chip, place: headerPlace })}
         <div class="rail-body" id="rail-body"></div>
         ${shownMode === "chat"
           ? `${offersComposer() ? composerRowHtml() : ""}`
@@ -2807,7 +2807,6 @@ function mountRailOnContext(host, context, swap) {
       closeSurfaceMenu?.();
       disposeTitleMotion();
       panel.querySelector(".rail-head").outerHTML = panelHeadHtml(who, shownMode, {
-        watch: watchState,
         provider,
         removable,
         hasTerminal,
@@ -2846,7 +2845,6 @@ function mountRailOnContext(host, context, swap) {
     // Written onto the standing button rather than fingerprinted into the head:
     // a press moves this and nothing else, and rebuilding the head for it would
     // take the surface menu and the title's motion with it.
-    if (watchState) syncWatchButton(panel.querySelector(WATCH_BUTTON_SELECTOR), watchState);
     paintSurfaceMenu();
     syncSurfaceOverlay();
     if (shownMode === "chat") {
@@ -2885,20 +2883,25 @@ function mountRailOnContext(host, context, swap) {
   const closeGrants = () => setPlaceView(grantsAgentId);
 
   const chatSecretGrants = createChatSecretGrants({
-    context, active: standing, onOpen: openGrants, onClose: closeGrants, onEdit: context.onSecretEdit,
+    context, active: standing, onClose: closeGrants, onEdit: context.onSecretEdit,
     agentName: id => agentOf(id)?.name || id,
   });
 
+  const grantsChatShown = () => selectedKind === "agent" && shownPanelMode() === "chat";
+  const shownGrantsRecipient = () => (grantsChatShown() && !resettingConversation ? grantsRecipient() : null);
+  /** Whether the ⋮ offers this agent's secrets. */
+  function grantsCanOpen() {
+    return Boolean(context.secretManagementCache) && Boolean(shownGrantsRecipient()) && grantsRouteIsCurrent();
+  }
+
   const syncChatSecretGrants = () => {
     if (!context.secretManagementCache) return;
-    const chat = selectedKind === "agent" && shownPanelMode() === "chat";
-    const recipient = chat && !resettingConversation ? grantsRecipient() : null;
     chatSecretGrants.sync(host.querySelector("#rail-panel"), {
-      recipient,
-      open: chat && grantsAreShown(),
-      canOpen: Boolean(recipient) && grantsRouteIsCurrent(),
+      recipient: shownGrantsRecipient(),
+      open: grantsChatShown() && grantsAreShown(),
       current: grantsAreShown,
     });
+    paintSurfaceMenu();
   };
 
   /** The panel, painted for whatever the rail has selected. */
@@ -2918,8 +2921,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const syncDeviceLabel = () => {
-    const name = App.devices.length > 1 ? deviceFor(context.deviceId)?.name?.trim() : "";
-    syncChatHeaderDevice(host.querySelector("#rail-panel"), name || "");
+    syncChatHeaderDevice(host.querySelector("#rail-panel"), shownDeviceName(App.devices, context.deviceId));
   };
 
   const wireHead = (panel) => {
@@ -2935,8 +2937,6 @@ function mountRailOnContext(host, context, swap) {
     }
     const remove = panel.querySelector(".rail-remove");
     if (remove) remove.onclick = () => removeAgent(remove);
-    const watch = panel.querySelector(WATCH_BUTTON_SELECTOR);
-    if (watch) watch.onclick = () => watchSwitch.press();
     const chip = panel.querySelector(".rail-project-chip");
     if (chip) chip.onclick = (event) => {
       // The anchor's href is the reader's to open elsewhere; a plain press is
@@ -4047,14 +4047,36 @@ function mountRailOnContext(host, context, swap) {
     surfaceMenuGroup(surfacesWithTasks(surfacesSeen().surfaces)),
     detailLevelMenuGroup(detailLevel()),
     compactionMenuGroupInFocus(),
-    clearConversationMenuGroup(),
+    conversationMenuGroup(),
   ].filter(Boolean);
 
-  const clearConversationMenuGroup = () => {
+  /** The conversation's own verbs, in the order they are reached for: whether
+   *  the reader is told about it, what the agent may use, and starting over. */
+  const conversationMenuGroup = () => {
+    const options = [watchMenuOption(), secretsMenuOption(), clearConversationMenuOption()].filter(Boolean);
+    return options.length ? { id: "conversation", label: "Conversation", options } : null;
+  };
+
+  /** The watch switch (#65) as a row that is checked while the reader watches. */
+  const watchMenuOption = () => watchState && ({
+    id: WATCH_OPTION, label: "Watch", toggled: watchState.watching, disabled: watchState.pending,
+    description: watchTitle(watchState),
+  });
+
+  const secretsMenuOption = () => grantsCanOpen() && ({
+    id: SECRETS_OPTION, label: "Secrets", description: "Secrets this agent can use",
+  });
+
+  const clearConversationMenuOption = () => {
     if (!resetSupported || !settledAgentInFocus() || !entity.entityId || resettingConversation) return null;
-    return { id: "clear", label: "Conversation", options: [{
-      id: "conversation:clear", label: "Clear conversation", description: "Delete everything and start fresh", danger: true,
-    }] };
+    return { id: CLEAR_OPTION, label: "Clear conversation", description: "Delete everything and start fresh", danger: true };
+  };
+
+  /** The menu's fixed verbs, by the id their row carries. */
+  const conversationVerbs = {
+    [WATCH_OPTION]: () => void watchSwitch.press(),
+    [SECRETS_OPTION]: () => openGrants(),
+    [CLEAR_OPTION]: () => void beginConversationReset(),
   };
 
   const beginConversationReset = async () => {
@@ -4117,7 +4139,7 @@ function mountRailOnContext(host, context, swap) {
         ${["all", "messages", "agent"].map((level) => `<option value="${level}"${level === reset.level ? " selected" : ""}>${level === "all" ? "All" : level === "messages" ? "Messages" : "Agent replies"}</option>`).join("")}
       </select></label>
       <label>Compact at <select data-clear-compact aria-label="Fresh conversation compact at">
-        ${compactionMenuOptions({ ...reset.agent, max_context_tokens: reset.maxContextTokens }).map((option) => `<option value="${esc(option.id)}"${option.selected ? " selected" : ""}${option.disabled ? " disabled" : ""}>${esc(option.label)}</option>`).join("")}
+        ${compactionMenuOptions({ ...reset.agent, max_context_tokens: reset.maxContextTokens }, bridgeCapabilities(context.deviceId).compaction).map((option) => `<option value="${esc(option.id)}"${option.selected ? " selected" : ""}${option.disabled ? " disabled" : ""}>${esc(option.label)}</option>`).join("")}
       </select></label>
       <p class="dim">Model and effort are selected below.</p>
       <div class="row"><button class="btn" data-clear-cancel>Cancel</button>
@@ -4138,7 +4160,7 @@ function mountRailOnContext(host, context, swap) {
   const compactionMenuGroupInFocus = () => {
     const agent = settledAgentInFocus();
     if (!agent || !entity.entityId) return null;
-    return compactionMenuGroup(agent);
+    return compactionMenuGroup(agent, bridgeCapabilities(context.deviceId).compaction);
   };
 
   const mountSurfaces = (panel) => {
@@ -4246,13 +4268,13 @@ function mountRailOnContext(host, context, swap) {
     });
   };
 
-  /** One menu, three kinds of choice: a level is a way of reading what is
-   *  already here, a compaction row is when the conversation compacts, a
-   *  surface kind opens what the agent made. */
+  /** One menu, four kinds of choice: a conversation verb acts on it, a level
+   *  is a way of reading what is already here, a compaction row is when the
+   *  conversation compacts, a surface kind opens what the agent made. */
   const chooseFromSurfaceMenu = (optionId) => {
     const level = detailLevelOfOptionId(optionId);
     const compaction = compactionLimitOfOptionId(optionId);
-    if (optionId === "conversation:clear") void beginConversationReset();
+    if (Object.hasOwn(conversationVerbs, optionId)) conversationVerbs[optionId]();
     else if (level) chooseDetailLevel(level);
     else if (compaction) return chooseCompaction(compaction.maxContextTokens);
     else openSurfaceOverlayForKind(optionId);

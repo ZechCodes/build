@@ -360,6 +360,10 @@ impl StorageRoots {
             .unwrap_or(&self.primary)
     }
 
+    pub(crate) fn anchor_for(&self, path: &Path) -> StorageAnchor {
+        self.owner(path).anchor()
+    }
+
     /// Whether every place this project's workspaces may be can be read.
     pub(super) fn verify_project(&self, project_id: &str) -> Result<(), String> {
         if let Some(error) = &self.unreadable {

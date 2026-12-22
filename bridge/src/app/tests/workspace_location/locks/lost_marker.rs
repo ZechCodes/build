@@ -62,8 +62,8 @@ impl Placed {
         self.relock(1, &["--reason", "mine"]);
         let before = self.contents();
         let params = self.project_params();
-        self.fixture.app.project_delete(&params).unwrap();
-        let Some(DeferredWork::Git(work)) = self.fixture.app.deferred_work.take() else {
+        let reply = self.fixture.app.project_delete(&params).unwrap();
+        let (_, Some(DeferredWork::Git(work))) = reply.into_parts() else {
             panic!("the deletion queued no file work");
         };
         self.set_marker(NO_MARKER);

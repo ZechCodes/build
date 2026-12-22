@@ -209,7 +209,7 @@ describe("clear conversation on the shared rail", () => {
     await mountWorkspaceRail();
     expect(panel().querySelector('[data-group="compact"] [role="slider"]')).toBeTruthy();
     expect([...panel().querySelectorAll(".rail-surface-menu .menu-group")].map((group) => group.dataset.group).slice(-2))
-      .toEqual(["compact", "clear"]);
+      .toEqual(["compact", "conversation"]);
     expect(menuItems().at(-1)?.textContent).toContain("Clear conversation");
     expect(menuItems().at(-1)?.classList.contains("danger")).toBe(true);
   });

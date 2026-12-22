@@ -6,6 +6,7 @@ import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
+import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
 import { patchList } from "./patchList.js";
@@ -67,14 +68,9 @@ export function mountInboxAdd(host, onChoose) {
   });
 }
 
-const projectActions = (project, panelId) => `<button type="button" class="iconbtn conversation-project-tools"
-    data-project-tools aria-expanded="false" aria-controls="${panelId}">${ICON_ELLIPSIS}</button>
-  <div class="conversation-project-actions" data-project-tool-list id="${panelId}" hidden>
-    <button class="btn mini" type="button" data-project-workspaces="${esc(project.projectKey)}">Open Workspaces</button>
-    <button class="btn mini" type="button" data-project-chat="${esc(project.projectKey)}">Chat</button>
-    <button class="btn mini" type="button" data-project-create="${esc(project.projectKey)}">New workspace</button>
-    <button class="btn mini" type="button" data-project-hide="${esc(project.projectKey)}">Hide</button>
-  </div>`;
+/** The ⋯ opens the project's actions as a menu over the list (core/inboxProjectMenu.js). */
+const projectActions = (project) => `<button type="button" class="iconbtn conversation-project-tools"
+    data-project-tools="${esc(project.projectKey)}" aria-haspopup="menu" aria-expanded="false">${ICON_ELLIPSIS}</button>`;
 
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
@@ -82,7 +78,7 @@ const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(i
       ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span>' : ""}
       <b></b>${ICON_CHEVRON_RIGHT}
     </span>
-  </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project, `${foldId}-actions`) : ""}
+  </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project) : ""}
   <span class="conversation-group-count" aria-hidden="true"></span>
   <div class="conversation-fold" id="${foldId}">
     <div class="conversation-rows"></div>
@@ -103,7 +99,7 @@ const FRAME = `<div class="inbox-scroll">
 /** One listener serves every paint: it reads the model of the moment. */
 const ACTIONS = Object.freeze([
   [".conversation-heading", (model, hit) => model.onToggle(hit.closest("[data-inbox-group]").dataset.inboxGroup)],
-  ["[data-project-tools]", (_model, hit) => toggleProjectTools(hit)],
+  ["[data-project-tools]", (_model, hit, frame) => frame.projectMenu.toggle(hit)],
   ["[data-row-menu]", (_model, hit, frame) => frame.rowMenu.toggle(hit)],
   ["[data-conversation-key]", (model, hit) => model.onOpen(hit.dataset.conversationKey)],
   ["[data-inbox-mark-read]", (model, hit) => hit.getAttribute("aria-disabled") !== "true" && model.onMarkRead?.()],
@@ -117,31 +113,19 @@ function onPress(frame, event) {
   }
 }
 
-function toggleProjectTools(button) {
-  const panel = button.nextElementSibling;
-  panel.hidden = !panel.hidden;
-  button.setAttribute("aria-expanded", String(!panel.hidden));
-}
-
-function closeProjectToolsOnEscape(event) {
-  if (event.key !== "Escape" || !event.target.closest("[data-project-tools], [data-project-tool-list]")) return;
-  const button = event.target.closest("[data-inbox-group]").querySelector("[data-project-tools]");
-  if (button.getAttribute("aria-expanded") !== "true") return;
-  event.stopPropagation();
-  toggleProjectTools(button);
-  button.focus({ preventScroll: true });
-}
+const MENUS = Object.freeze(["rowMenu", "projectMenu"]);
+const eachMenu = (frame, act) => MENUS.forEach((name) => frame?.[name][act]());
 
 function mount(list) {
-  frames.get(list)?.rowMenu.dispose();
+  eachMenu(frames.get(list), "dispose");
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
     sections: Object.create(null), model: null, nextFoldId: 0 };
   scroll.addEventListener("click", (event) => onPress(frame, event));
   frame.rowMenu = createInboxRowMenu(list.ownerDocument, () => frame.model);
-  scroll.addEventListener("keydown", closeProjectToolsOnEscape);
-  scroll.addEventListener("keydown", frame.rowMenu.onKey);
+  frame.projectMenu = createInboxProjectMenu(list.ownerDocument);
+  for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
   walkInboxWithArrows(scroll);
   frames.set(list, frame);
   return frame;
@@ -251,8 +235,8 @@ function holdView(frame, model, fresh, inline) {
   };
 }
 
-/** Shut the open row menu before its pane hides. */
-export const closeInboxRowMenu = (list) => frames.get(list)?.rowMenu.close();
+/** Shut the open row or project menu before its pane hides. */
+export const closeInboxRowMenu = (list) => eachMenu(frames.get(list), "close");
 
 export function renderInboxGroups(list, model) {
   const fresh = !frames.get(list)?.scroll.isConnected;
@@ -265,7 +249,7 @@ export function renderInboxGroups(list, model) {
   placeGroups(frame, model.expanded, Boolean(model.metadata));
   for (const id of frame.ids) paintSection(frame.sections[id], model);
   if (frame.sections.unread) paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
-  frame.rowMenu.settle();
+  eachMenu(frame, "settle");
   restoreFocus();
   restoreView();
 }

@@ -142,7 +142,7 @@ pub(super) fn timeline_kinds(state: &Arc<AppMutex>, task: &str) -> Vec<Value> {
 }
 
 /// What Build said on the project agent's conversation.
-fn project_agent_notices(state: &Arc<AppMutex>, project_id: &str) -> Vec<String> {
+pub(super) fn project_agent_notices(state: &Arc<AppMutex>, project_id: &str) -> Vec<String> {
     let owner = call(
         state,
         "project.ensure_conversation",
@@ -924,4 +924,68 @@ fn archived_reclaim_keeps_work_until_restore() {
         .contains_key(&project));
     AppState::sweep_workspaces(&state, &impatient(), at);
     assert_eq!(timeline_kinds(&state, &task).len(), 1);
+}
+
+/// Review probe (#153): control. The fixture fences the registry on a dirty
+/// mark, and a settle with nothing in flight reconciles and lifts it.
+#[test]
+fn review153_control_fixture_fences_on_a_dirty_mark() {
+    let (_tmp, shared, _project, _ws, _task) = linked_workspace();
+    let state = shared.lock().unwrap();
+    let store = state.store.clone().expect("a store");
+    state.mark_device_lifecycle_dirty().unwrap();
+    assert!(
+        store
+            .writer()
+            .device_registry_generation()
+            .unwrap()
+            .is_some(),
+        "a dirty mark fences the registry"
+    );
+    state.settle_device_lifecycle();
+    assert!(
+        store
+            .writer()
+            .device_registry_generation()
+            .unwrap()
+            .is_none(),
+        "a settle with nothing in flight reconciles"
+    );
+}
+
+/// Review probe (#153): the final probe marks the registry dirty and hands
+/// the removal on. Before E2 the removal waited in the slot, which kept
+/// `can_reconcile_device_lifecycle` false until the removal settled.
+#[test]
+fn review153_reclaim_removal_keeps_the_registry_fenced_until_it_settles() {
+    let (_tmp, shared, _project, ws, task) = linked_workspace();
+    finish(&shared, &task);
+    let params = json!({ "workspace_id": ws });
+    let (answer, job) = shared
+        .lock()
+        .unwrap()
+        .dispatch_deferring("workspace.reclaim", &params);
+    answer.unwrap();
+    let final_probe = next_reclaim_work(&shared, &params, job.expect("the initial probe"));
+    let removal = next_reclaim_work(&shared, &params, final_probe);
+    let store = shared.lock().unwrap().store.clone().expect("a store");
+    assert!(
+        store
+            .writer()
+            .device_registry_generation()
+            .unwrap()
+            .is_some(),
+        "the registry was reconciled while the reclaim removal was still to run"
+    );
+    let done = removal.run();
+    let next = shared
+        .lock()
+        .unwrap()
+        .apply_deferred_stage("workspace.reclaim", &params, done);
+    assert!(matches!(next, DeferredNext::Answered(Ok(_))));
+    assert!(store
+        .writer()
+        .device_registry_generation()
+        .unwrap()
+        .is_none());
 }

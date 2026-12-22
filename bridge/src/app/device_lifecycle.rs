@@ -1,13 +1,31 @@
 //! Non-SQL owners mark before effects and reconcile only authoritative fields.
-use super::AppState;
+use super::{AppMutex, AppState};
+use crate::app::scopes::ScopeSet;
 use crate::store::sync::Entity;
+use crate::timing::FrameTimer;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 mod adoption_sync;
 pub(in crate::app) use adoption_sync::AdoptionSync;
 #[cfg(test)]
 pub(in crate::app) use adoption_sync::{AdoptionObserver, AdoptionPhase};
+
+/// Shared with `AppMutex`, so dispatch can see pending reconciliation
+/// without waiting for the app mutex.
+#[derive(Clone, Default)]
+pub(in crate::app) struct DirtyFlag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl DirtyFlag {
+    pub(in crate::app) fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(in crate::app) fn set(&self, dirty: bool) {
+        self.0.store(dirty, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 impl AppState {
     pub(in crate::app) fn mark_device_lifecycle_dirty(&self) -> Result<(), String> {
@@ -32,10 +50,6 @@ impl AppState {
         self.device_lifecycle_dirty.get()
             && !self.deletion_reconciliation_failed.get()
             && self.device_lifecycle_holds == 0
-            && !self
-                .deferred_work
-                .as_ref()
-                .is_some_and(super::DeferredWork::changes_device_registry)
             && self.active_device_registry_jobs == own_jobs
             && !self.project_deletion_in_progress
             && self.project_deletion_operations.is_empty()
@@ -49,6 +63,14 @@ impl AppState {
         if !self.can_reconcile_device_lifecycle(0) {
             return Ok(());
         }
+        // The reconcile reads and rewrites every registry row. Under a narrow
+        // grant it stays dirty for a Device settle once that grant is gone.
+        if crate::app::scopes::entered_set()
+            .is_some_and(|set| !set.includes(&ScopeSet::legacy_exclusive()))
+        {
+            self.device_signals.defer_lifecycle_settle();
+            return Ok(());
+        }
         let Some(store) = &self.store else {
             return Ok(());
         };
@@ -60,6 +82,8 @@ impl AppState {
             return Ok(());
         };
         started();
+        #[cfg(test)]
+        note_registry_reconcile_grant();
         let markers = writer
             .device_registry_markers()
             .map_err(|error| error.to_string())?;
@@ -128,6 +152,18 @@ impl AppState {
 #[cfg(test)]
 thread_local! {
     pub(in crate::app) static REGISTRY_OBSERVER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Registry reconciles this thread ran under a grant narrower than
+    /// exclusive Device.
+    pub(in crate::app) static NARROW_REGISTRY_RECONCILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn note_registry_reconcile_grant() {
+    let narrow = crate::app::scopes::entered_set()
+        .is_some_and(|set| !set.includes(&crate::app::scopes::ScopeSet::legacy_exclusive()));
+    if narrow {
+        NARROW_REGISTRY_RECONCILES.with(|calls| calls.set(calls.get() + 1));
+    }
 }
 
 type RegistryRows = (BTreeMap<Entity, Value>, BTreeMap<String, String>);
@@ -211,6 +247,23 @@ impl DeviceLifecycleSnapshot {
     }
     pub(in crate::app) fn is_current(&self, app: &AppState) -> Result<bool, String> {
         Ok(self.0 == app.device_registry_rows()?)
+    }
+}
+
+impl AppMutex {
+    /// Called after a settlement's guard is released: a lifecycle a narrow
+    /// grant left dirty is reconciled as its own Device dispatch, which waits
+    /// for any sibling grant without delaying the answer.
+    pub(in crate::app) fn settle_deferred_device_lifecycle(self: &Arc<Self>, timer: &FrameTimer) {
+        if !self.signals().take_deferred_lifecycle_settle() {
+            return;
+        }
+        let state = Arc::clone(self);
+        let clock = Arc::clone(timer.clock());
+        std::thread::spawn(move || {
+            let timer = clock.frame("device.lifecycle_settle");
+            timer.lock(&state).settle_device_lifecycle();
+        });
     }
 }
 

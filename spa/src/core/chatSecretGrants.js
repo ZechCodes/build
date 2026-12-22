@@ -1,12 +1,11 @@
 import { panelCloseHtml } from "./hostedChatHead.js";
-import { ICON_LOCK } from "./icons.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { isProvisionalKey } from "./optimistic.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import { mountSecretInventory } from "./secretInventoryPanel.js";
 
 const title = "Secrets this agent can use";
-const triggerSelector = "[data-chat-secret-grants-trigger]";
+const menuOpenerSelector = ".rail-head .rail-surface-menu .caret";
 
 export function effectiveGrantRecipient(agent, { projectId, ownerId, workspaceId }) {
   if (!projectId || !ownerId || !agent?.id || !agent.thread_id || agent.state === "ended" || isProvisionalKey(agent.id)) return null;
@@ -74,24 +73,10 @@ function watchRecipient(deviceId, recipient, current, publish) {
   };
 }
 
-function syncTrigger(panel, enabled, onOpen) {
-  const head = panel?.querySelector(".rail-head");
-  if (!head) return;
-  const existing = head.querySelector(triggerSelector);
-  if (!enabled) { existing?.remove(); return; }
-  if (existing) return;
-  const template = panel.ownerDocument.createElement("template");
-  template.innerHTML = `<button class="chat-head-icon chat-secret-grants-trigger" type="button"
-    data-chat-secret-grants-trigger title="${title}" aria-label="${title}">${ICON_LOCK}</button>`;
-  const trigger = template.content.firstElementChild;
-  trigger.onclick = onOpen;
-  const actions = head.querySelector("[data-chat-head-actions]");
-  if (actions) actions.prepend(trigger);
-  else head.querySelector(".rail-who")?.after(trigger);
-}
-
+/** Back from the panel lands on the ⋮ that opened it (core/agentRail.js),
+ *  or on the head itself where the menu has gone. */
 function restoreHeaderFocus(panel) {
-  const target = panel.querySelector(triggerSelector) || panel.querySelector(".rail-who");
+  const target = panel.querySelector(menuOpenerSelector) || panel.querySelector(".rail-who");
   if (!target) return;
   if (target.matches(".rail-who")) target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -114,7 +99,7 @@ function createPanel(panel, onClose) {
   return { root, heading };
 }
 
-export function createChatSecretGrants({ context, onOpen, onClose, active, onEdit, agentName }) {
+export function createChatSecretGrants({ context, onClose, active, onEdit, agentName }) {
   let view, stopWatching, inventory, recipientKey, scopeKey;
   const inventoryContext = { deviceId: context.deviceId, rpc: context.call,
     secretManagementCache: context.secretManagementCache, accountActive: active };
@@ -155,8 +140,7 @@ export function createChatSecretGrants({ context, onOpen, onClose, active, onEdi
     });
   }
 
-  function sync(panel, { recipient, open, canOpen, current }) {
-    syncTrigger(panel, canOpen, onOpen);
+  function sync(panel, { recipient, open, current }) {
     if (!open) {
       const restoreFocus = view?.root.contains(panel.ownerDocument.activeElement);
       close();

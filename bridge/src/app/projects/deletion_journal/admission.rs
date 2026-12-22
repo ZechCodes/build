@@ -13,7 +13,7 @@ impl AppState {
         &mut self,
         id: &str,
         delete_tasks: bool,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let captured = self.capture_deletion(id, delete_tasks)?;
         let operation = self.claim_deletion(
             &captured.plan,
@@ -23,8 +23,7 @@ impl AppState {
                 .map(|(source, checkout, _)| (source.as_path(), checkout.as_path())),
         )?;
         let job = super::preparation::PrepareDeletion::new(self, captured, operation)?;
-        self.defer_project_deletion(job);
-        Ok(json!({"project_id":id,"deleted":true}))
+        Ok(VerbReply::deferred(Self::project_deletion_work(job)))
     }
     fn capture_deletion(&self, id: &str, delete_tasks: bool) -> Result<CapturedDeletion, String> {
         let project = self.projects.get(id).ok_or("unknown project")?;

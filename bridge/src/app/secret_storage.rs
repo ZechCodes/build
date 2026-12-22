@@ -99,6 +99,11 @@ impl AppState {
         path: Option<&Path>,
         config: &serde_json::Value,
     ) -> Result<(), String> {
+        let writes = self.device_signals.config_writes();
+        let _slot = writes.claim();
+        let mut config = config.clone();
+        writes.with_committed_settings(&mut config);
+        let config = &config;
         let _revision = self.secret_membership_revision.begin()?;
         self.mark_secret_membership_dirty()?;
         if let Some(path) = path {

@@ -25,7 +25,7 @@ async fn app_lock_job_settlement_distinguishes_apply_and_abandon() {
     ] {
         assert!(
             line.starts_with(&format!(
-                "app_lock_hold=app.off_lock_job.apply.{family}/125.0 cpu_ms="
+                "app_lock_hold=app.off_lock_job.apply.{family}/250.0 cpu_ms="
             )),
             "{line}"
         );
@@ -78,7 +78,8 @@ fn app_lock_job_labels_are_fixed_and_distinguish_refresh_inputs() {
         assert!(!state.lock().unwrap().diff_refresh_is_running(&key));
         assert_eq!(lines.len(), 1);
         assert!(
-            lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 cpu_ms=")
+            lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/"),
+            "{lines:?}"
         );
         let totals = if expected == "external_scan" {
             " scan_unchanged_total=0 scan_age_only_total=0 scan_material_total=0"
@@ -86,7 +87,9 @@ fn app_lock_job_labels_are_fixed_and_distinguish_refresh_inputs() {
             ""
         };
         assert!(
-            lines[0].ends_with(&format!(" job_kind={expected} settlement=apply{totals}")),
+            lines[0].contains(&format!(
+                " job_kind={expected} settlement=apply{totals} outcome=no_entry install_claim_ms="
+            )),
             "{lines:?}"
         );
     }
@@ -143,6 +146,21 @@ fn settle_scan(
     settle_job::<DiffRefreshJob>(state, JobKind::ExternalScan, claim, Ok(Some(entry)));
 }
 
+/// The scan fields of an external-scan apply line: after its labels, before
+/// the install outcome and timing that every diff refresh appends.
+fn scan_fields(line: &str) -> &str {
+    let suffix = line
+        .split_once(" job_kind=external_scan settlement=apply")
+        .unwrap_or_else(|| panic!("{line}"))
+        .1;
+    let end = [" outcome=", " install_claim_ms="]
+        .iter()
+        .filter_map(|field| suffix.find(field))
+        .min()
+        .unwrap_or_else(|| panic!("{line}"));
+    &suffix[..end]
+}
+
 #[test]
 fn three_short_scans_and_one_long_scan_report_all_four_on_one_line() {
     let (_root, state, project, mut row) = scan_fixture();
@@ -155,11 +173,10 @@ fn three_short_scans_and_one_long_scan_report_all_four_on_one_line() {
         settle_scan(&state, &project, Some(vec![row]), false, 125);
     });
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/125.0 "));
-    assert!(
-        lines[0].ends_with(
-            " job_kind=external_scan settlement=apply scan_result=age-only scan_unchanged_total=1 scan_age_only_total=2 scan_material_total=1"
-        ),
+    assert!(lines[0].starts_with("app_lock_hold=app.off_lock_job.apply.diff_refresh/"));
+    assert_eq!(
+        scan_fields(&lines[0]),
+        " scan_result=age-only scan_unchanged_total=1 scan_age_only_total=2 scan_material_total=1",
         "{lines:?}"
     );
 }
@@ -181,12 +198,8 @@ fn external_scan_totals_cover_direct_and_claimed_scans_and_exclude_stale_results
             settle_scan(&state, &project, rows, stale, 125);
         });
         assert_eq!(lines.len(), 1, "{lines:?}");
-        let suffix = lines[0]
-            .split_once(" job_kind=external_scan settlement=apply")
-            .unwrap()
-            .1;
         assert_eq!(
-            suffix,
+            scan_fields(&lines[0]),
             format!("{result} scan_unchanged_total={unchanged} scan_age_only_total={age} scan_material_total={material}")
         );
     };

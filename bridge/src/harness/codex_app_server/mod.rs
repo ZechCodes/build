@@ -285,6 +285,10 @@ impl Harness for CodexAppServerHarness {
         CodexHarness.conversation_artifacts(home, state_root, agent_id, cwd, id)
     }
 
+    fn conversation_artifact_roots(&self, home: &Path, state_root: &Path) -> Vec<PathBuf> {
+        CodexHarness.conversation_artifact_roots(home, state_root)
+    }
+
     fn native_history_namespace(&self) -> &'static str {
         CodexHarness.native_history_namespace()
     }

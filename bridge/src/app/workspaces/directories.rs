@@ -16,7 +16,9 @@
 
 use super::{materialize_source, workspace_json};
 use crate::app::git::deferred::{acquire_validated, validate_topology, DeferredGitWork};
-use crate::app::{expand_tilde, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
+use crate::app::{
+    expand_tilde, require_str, AppMutex, AppState, DeferredGit, DeferredWork, VerbReply,
+};
 use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::workspace::{
@@ -102,13 +104,14 @@ impl DeferredGitWork for AddWorkspaceDirectory {
         );
     }
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.validate_topology()?;
         if let Some(source) = &self.captured_source {
             app.validate_source_location(source)?;
         }
         reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
+            .map(Into::into)
     }
 }
 
@@ -271,10 +274,11 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
         );
     }
 
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         validate_topology(std::slice::from_ref(&self.workspace_revision))?;
         reload(app, &self.workspace_id, &self.workspace_root)?;
         app.workspace_get(&json!({ "workspace_id": self.workspace_id }))
+            .map(Into::into)
     }
 }
 
@@ -380,7 +384,7 @@ impl AppState {
     ///
     /// Answers `workspace.get`'s shape from the drain: one read repaints every
     /// surface that names the workspace's directories.
-    pub(crate) fn workspace_add_directory(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_add_directory(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_change(params)?;
         let seed = self.directory_seed(&workspace, params)?;
@@ -415,35 +419,36 @@ impl AppState {
             .topology_revision(&workspace.id)
             .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
         let manifest_publication = self.workspaces.hold_manifest_publication(&workspace.id);
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(AddWorkspaceDirectory {
-                registry_root: self.workspaces.root().to_path_buf(),
-                rift_root: self.project_worktrees_root(&workspace.project_id),
-                workspace_id: workspace.id.clone(),
-                workspace_root: workspace.root.clone(),
-                workspace_revision,
-                _manifest_publication: manifest_publication,
-                workspace_name: workspace
-                    .root
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                directory_id: directory.id,
-                isolation: workspace.isolation,
-                seed,
-                captured_source,
-                source_state: self.source_validation_handle(),
-                source_topology,
-                secret_sources,
-            }),
-            params: params.clone(),
-            invalidates: true,
-            registry_change: true,
-            #[cfg(test)]
-            gate: None,
-        })));
-        Ok(json!({ "workspace_id": workspace.id, "pending": true }))
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(AddWorkspaceDirectory {
+                    registry_root: self.workspaces.root().to_path_buf(),
+                    rift_root: self.project_worktrees_root(&workspace.project_id),
+                    workspace_id: workspace.id.clone(),
+                    workspace_root: workspace.root.clone(),
+                    workspace_revision,
+                    _manifest_publication: manifest_publication,
+                    workspace_name: workspace
+                        .root
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    directory_id: directory.id,
+                    isolation: workspace.isolation,
+                    seed,
+                    captured_source,
+                    source_state: self.source_validation_handle(),
+                    source_topology,
+                    secret_sources,
+                }),
+                params: params.clone(),
+                invalidates: true,
+                registry_change: true,
+                #[cfg(test)]
+                gate: None,
+            },
+        ))))
     }
 
     /// `workspace.remove_directory` — one directory leaves a workspace.
@@ -455,7 +460,10 @@ impl AppState {
     /// agent working at the workspace root — its session is keyed at the root,
     /// so it is working in every directory of the workspace at once and the
     /// files being removed are the ones it is writing.
-    pub(crate) fn workspace_remove_directory(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn workspace_remove_directory(
+        &mut self,
+        params: &Value,
+    ) -> Result<VerbReply, String> {
         let workspace = self.workspace_to_change(params)?;
         self.refuse_recovery_directory_removal(&workspace)?;
         self.mark_device_lifecycle_dirty()?;
@@ -480,25 +488,26 @@ impl AppState {
             .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
         let manifest_publication = self.workspaces.hold_manifest_publication(&workspace.id);
         let retirements = self.retire_everything_at(&path);
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(RemoveWorkspaceDirectory {
-                registry_root: self.workspaces.root().to_path_buf(),
-                storage_roots: self.workspaces.storage_roots(),
-                rift_root: self.project_worktrees_root(&workspace.project_id),
-                workspace_id: workspace.id.clone(),
-                workspace_root: workspace.root.clone(),
-                workspace_revision,
-                _manifest_publication: manifest_publication,
-                directory,
-                retirements,
-            }),
-            params: params.clone(),
-            invalidates: true,
-            registry_change: true,
-            #[cfg(test)]
-            gate: None,
-        })));
-        Ok(json!({ "workspace_id": workspace.id, "pending": true }))
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(RemoveWorkspaceDirectory {
+                    registry_root: self.workspaces.root().to_path_buf(),
+                    storage_roots: self.workspaces.storage_roots(),
+                    rift_root: self.project_worktrees_root(&workspace.project_id),
+                    workspace_id: workspace.id.clone(),
+                    workspace_root: workspace.root.clone(),
+                    workspace_revision,
+                    _manifest_publication: manifest_publication,
+                    directory,
+                    retirements,
+                }),
+                params: params.clone(),
+                invalidates: true,
+                registry_change: true,
+                #[cfg(test)]
+                gate: None,
+            },
+        ))))
     }
 
     fn refuse_recovery_directory_removal(&self, workspace: &Workspace) -> Result<(), String> {

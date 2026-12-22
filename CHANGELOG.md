@@ -10,6 +10,9 @@ protocol versions; see
 
 ### Added
 
+- `device.metrics` reports this machine's CPU, memory and drive use, for the
+  drives holding Build data and projects. Linux only; other platforms answer
+  that it is unsupported (#241, wire 3.59.0).
 - Choose **Harness default** for Compact at on a device, project, workspace or
   conversation, so the harness decides when to compact. New installations use
   it; existing numbers are kept (#205, wire 3.58.0).

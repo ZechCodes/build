@@ -140,12 +140,13 @@ describe("making an agent", () => {
 
   describe("while the device is still answering", () => {
     /** Submit with `agent.add` held; the returned handle settles it. */
-    const submitHeld = async () => {
+    const submitHeld = async (name = "") => {
       const held = {};
       mocks.call.mockImplementation((method) => (method === "agent.add"
         ? new Promise((resolve, reject) => { Object.assign(held, { resolve: () => resolve(answers[method]), reject }); })
         : Promise.resolve(answers[method])));
       await open("agent", { projectKey: "dev-1/proj-1" });
+      if (name) type("[name=agent-label]", name);
       field("form").requestSubmit();
       await flush();
       return held;
@@ -179,6 +180,91 @@ describe("making an agent", () => {
       held.reject(new Error("The device refused."));
       await flush();
       expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith("Could not create the agent", "The device refused.");
+    });
+
+    describe("and the reader has dismissed the modal and opened another", () => {
+      const reopen = async () => {
+        escape();
+        await flush(20);
+        await open("agent");
+      };
+      const dismissAndReopen = async () => {
+        escape();
+        await new Promise((done) => setTimeout(done, 220));
+        await flush(20);
+        await open("agent");
+      };
+      const creationIds = () => mocks.call.mock.calls.filter(([method]) => method === "agent.add").map(([, params]) => params.creation_id);
+
+      it("keeps the newer draft when the first agent is made, and makes it as its own agent", async () => {
+        const held = await submitHeld();
+        await reopen();
+        type("[name=agent-label]", "Second");
+        held.resolve();
+        await flush(20);
+        expect(field("[name=agent-label]").value).toBe("Second");
+        await dismissAndReopen();
+        expect(field("[name=agent-label]").value).toBe("Second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(added()).toHaveLength(1);
+
+        field("form").requestSubmit();
+        await flush();
+        expect(new Set(creationIds()).size).toBe(2);
+      });
+
+      it("keeps the newer draft when it was saved before the first agent was made", async () => {
+        const held = await submitHeld();
+        await reopen();
+        type("[name=agent-label]", "Second");
+        escape();
+        await flush(20);
+        held.resolve();
+        await flush(20);
+        await open("agent");
+        expect(field("[name=agent-label]").value).toBe("Second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(added()).toHaveLength(1);
+      });
+
+      it("keeps the newer draft when the first agent's workspace is cut late", async () => {
+        const held = {};
+        mocks.call.mockImplementation((method) => (method === "workspace.create"
+          ? new Promise((resolve) => { held.resolve = () => resolve(answers[method]); }) : Promise.resolve(answers[method])));
+        await open("agent", { projectKey: "dev-1/proj-1" });
+        choosePlacement("new_workspace");
+        type("[name=workspace-label]", "first");
+        field("form").requestSubmit();
+        await flush();
+        await reopen();
+        choosePlacement("new_workspace");
+        type("[name=workspace-label]", "second");
+        escape();
+        await flush(20);
+        held.resolve();
+        await new Promise((done) => setTimeout(done, 220));
+        await flush(20);
+        await open("agent");
+        expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
+        expect(field("[name=workspace-label]").value).toBe("second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(methods().filter((method) => method === "workspace.create")).toHaveLength(1);
+      });
+
+      it.each([
+        ["gives the refused draft back when nothing newer was typed", "", "First"],
+        ["keeps the newer draft when the first agent is refused", "Second", "Second"],
+      ])("%s", async (_name, typed, kept) => {
+        const held = await submitHeld("First");
+        await reopen();
+        if (typed) type("[name=agent-label]", typed);
+        escape();
+        await flush(20);
+        held.reject(new Error("The device refused."));
+        await flush(20);
+        await open("agent");
+        expect(field("[name=agent-label]").value).toBe(kept);
+      });
     });
 
     it("shows a refusal in the open form and lets the reader retry", async () => {

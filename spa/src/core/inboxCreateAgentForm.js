@@ -66,13 +66,13 @@ const fieldValues = (form) => ({
  * Mount the agent form into `host` for `project`.
  *
  * `onCreated({agent, route, page})` runs once the agent exists, with the page
- * the reader pressed Create on. `onBusy` hears a create start and fail. A
- * workspace cut on the way becomes the draft's, so a retry after a refused
- * agent does not cut a second one. A refusal that comes back after the form
- * `isDismissed` is a notice.
+ * the reader pressed Create on. `onSubmit` hears a create start and
+ * `onRefused` hears it fail. A workspace cut on the way becomes the draft's,
+ * so a retry after a refused agent does not cut a second one. A refusal that
+ * comes back after the form `isDismissed` is a notice.
  */
 export function mountAgentForm(host, {
-  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel, onBusy, isDismissed,
+  project, workspaces, draft, call, capabilities, creationId, onChange, onCreated, onCancel, onSubmit, onRefused, isDismissed,
 }) {
   const choices = workspaceChoices(workspaces, project?.key || "");
   if (draft.placement === AGENT_PLACEMENTS.workspace && !choices.some(option => option.id === draft.workspaceId)) {
@@ -96,7 +96,6 @@ export function mountAgentForm(host, {
   };
   const setBusy = (next) => {
     busy = next;
-    onBusy(next);
     paint();
   };
   const edit = () => {
@@ -138,6 +137,7 @@ export function mountAgentForm(host, {
     const page = location.hash;
     say("");
     setBusy(true);
+    onSubmit();
     try {
       const made = await createInboxAgent({
         call, project, draft: { ...draft }, capabilities: capabilities(), creationId: creationId(),
@@ -145,12 +145,10 @@ export function mountAgentForm(host, {
       });
       onCreated({ ...made, page });
     } catch (error) {
-      if (isDismissed()) {
-        notifyError("Could not create the agent", messageOf(error));
-        return;
-      }
-      say(messageOf(error));
       setBusy(false);
+      onRefused();
+      if (isDismissed()) notifyError("Could not create the agent", messageOf(error));
+      else say(messageOf(error));
     }
   }
 

@@ -236,7 +236,8 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
         await page.keyboard.press("Escape");
         expect(await trigger.evaluate((button) => document.activeElement === button)).toBe(true);
         if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
-          await page.locator("#inbox-open").click();
+          // A phone's open Inbox covers its opener, so its own X closes it (#236).
+          await page.locator(width <= 520 ? "#inbox-header [data-panel-close]" : "#inbox-open").click();
         }
       }
       await page.keyboard.press("Control+k");

@@ -167,10 +167,14 @@ impl<const N: usize> Ring<N> {
 
     /// Lock-free and allocation-free: safe inside an atfork handler.
     fn record(&self, sample: ForkSample) {
-        let mut index = self.head.load(Ordering::Relaxed);
+        self.record_at(sample, self.head.load(Ordering::Relaxed));
+    }
+
+    fn record_at(&self, sample: ForkSample, mut index: u64) {
         loop {
-            // The tail only grows, so a stale read can only make this cautious.
-            if index - self.tail.load(Ordering::Acquire) >= N as u64 {
+            // A writer and the drainer can both advance past our head snapshot.
+            // The compare-exchange below refreshes that stale head before we write.
+            if index.saturating_sub(self.tail.load(Ordering::Acquire)) >= N as u64 {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 return;
             }
@@ -253,6 +257,19 @@ mod tests {
         ring.record(sample(3));
         assert_eq!(ring.drain(), vec![sample(2), sample(3)]);
         assert_eq!(ring.dropped(), 0);
+    }
+
+    #[test]
+    fn a_writer_resumes_after_the_drainer_passes_its_head_snapshot() {
+        let ring = Ring::<2>::new();
+        let snapshot = ring.head.load(Ordering::Relaxed);
+        ring.record(sample(1));
+        assert_eq!(ring.drain(), vec![sample(1)]);
+
+        ring.record_at(sample(2), snapshot);
+
+        assert_eq!(ring.dropped(), 0);
+        assert_eq!(ring.drain(), vec![sample(2)]);
     }
 
     #[test]

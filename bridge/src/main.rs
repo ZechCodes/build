@@ -81,7 +81,6 @@ use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
-    build_bridge::core_dump::report_fork_timing();
     run_main_runtime(dispatch());
 }
 
@@ -224,6 +223,7 @@ fn provision() {
 }
 
 async fn serve() {
+    build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.
     relay::install_crypto_provider();

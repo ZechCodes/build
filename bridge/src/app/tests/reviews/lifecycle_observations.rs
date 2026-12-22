@@ -4,6 +4,7 @@ use crate::app::runtime::deferred::DeferredJob;
 use crate::app::snapshot_projection::WorkspaceReviewReader;
 use crate::app::AppMutex;
 use crate::reviews::sync::reconcile::SyncResult;
+use futures_util::FutureExt;
 
 fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<AppMutex>, Value) {
     let home = tempfile::tempdir().unwrap();
@@ -547,24 +548,51 @@ async fn merge_panic_retries_the_saved_review_publication() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_panic_retries_the_saved_review_publication() {
-    assert_lifecycle_panic_retries_publication("tasks.review.close", "closed").await;
+    let method = "tasks.review.close";
+    let (probe, request) = BackgroundPublication::changing_action(method);
+    let reclaim = probe.state.lock().unwrap().reclaim_nudge.clone();
+    assert!(reclaim.notified().now_or_never().is_none());
+    assert_lifecycle_panic_retries_publication(&probe, method, &request, "closed").await;
+    assert!(
+        reclaim.notified().now_or_never().is_some(),
+        "closing a review linked to a workspace must still wake reclaim after a panic"
+    );
+    assert!(reclaim.notified().now_or_never().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reopen_panic_retries_the_saved_review_publication() {
-    assert_lifecycle_panic_retries_publication("tasks.review.reopen", "open").await;
+    assert_action_panic_retries_publication("tasks.review.reopen").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refresh_panic_retries_the_saved_review_publication() {
-    assert_lifecycle_panic_retries_publication("tasks.review.refresh", "open").await;
+    assert_action_panic_retries_publication("tasks.review.refresh").await;
 }
 
-async fn assert_lifecycle_panic_retries_publication(method: &str, status: &str) {
-    let probe = BackgroundPublication::for_lifecycle(method);
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn base_update_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.update").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.push").await;
+}
+
+async fn assert_action_panic_retries_publication(method: &str) {
+    let (probe, request) = BackgroundPublication::changing_action(method);
+    assert_lifecycle_panic_retries_publication(&probe, method, &request, "open").await;
+}
+
+async fn assert_lifecycle_panic_retries_publication(
+    probe: &BackgroundPublication,
+    method: &str,
+    request: &Value,
+    status: &str,
+) {
     let mut requests = probe.capture_retry_requests();
-    let request = params(method, &probe.opened);
-    let job = defer(&probe.state, method, &request).unwrap();
+    let job = defer(&probe.state, method, request).unwrap();
     let hold = probe.hold_publication();
     let before = probe.versions();
     let version = before.0.as_u64().unwrap();
@@ -585,9 +613,74 @@ async fn assert_lifecycle_panic_retries_publication(method: &str, status: &str) 
         panic.downcast_ref::<&str>(),
         Some(&"injected panic after saving lifecycle action")
     );
+    let receipt = requests.try_recv();
+    assert!(matches!(
+        requests.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
     probe
-        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, status)
+        .assert_retry_publishes_after_hold(receipt, hold, before, status)
         .await;
+}
+
+#[test]
+fn successful_review_actions_publish_once_without_scheduling_a_retry() {
+    for method in [
+        "tasks.review.merge",
+        "tasks.review.close",
+        "tasks.review.reopen",
+        "tasks.review.refresh",
+        "tasks.review.update",
+        "tasks.review.push",
+    ] {
+        let (probe, request) = BackgroundPublication::changing_action(method);
+        let mut requests = probe.capture_retry_requests();
+        let before = probe.versions();
+        let done = defer(&probe.state, method, &request).unwrap().run();
+        let answer = probe
+            .state
+            .lock()
+            .unwrap()
+            .apply_deferred(method, &request, done)
+            .unwrap();
+        let version = &answer["review"]["version"];
+        assert_ne!(&before.0, version, "{method} must save a change");
+        assert_eq!(
+            probe.versions(),
+            (version.clone(), version.clone()),
+            "{method}"
+        );
+        probe.assert_notices();
+        assert!(
+            matches!(
+                requests.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ),
+            "{method} queued a retry after notifying successfully"
+        );
+        probe.assert_no_publication_hold();
+    }
+}
+
+#[test]
+fn dropping_an_unrun_push_or_base_update_releases_publication() {
+    for method in ["tasks.review.push", "tasks.review.update"] {
+        let (probe, request) = BackgroundPublication::changing_action(method);
+        let mut requests = probe.capture_retry_requests();
+        let job = defer(&probe.state, method, &request).unwrap();
+        let workspace = probe.opened["review"]["workspace_id"].as_str().unwrap();
+        assert!(probe
+            .state
+            .lock()
+            .unwrap()
+            .workspace_review_publication_pending(workspace));
+        drop(job);
+        probe.assert_no_publication_hold();
+        assert!(matches!(
+            requests.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -709,6 +802,32 @@ struct BackgroundPublication {
 }
 
 impl BackgroundPublication {
+    fn changing_action(method: &str) -> (Self, Value) {
+        let probe = Self::for_lifecycle(method);
+        let binding = &probe.opened["review"]["bindings"][0];
+        let mut request = params(method, &probe.opened);
+        match method {
+            "tasks.review.update" => {
+                let source = std::path::Path::new(binding["source_repository"].as_str().unwrap());
+                git_in(source, &["branch", "review-target"]);
+                request["bases"][0]["branch"] = json!("review-target");
+            }
+            "tasks.review.push" => {
+                let working = std::path::Path::new(binding["working_repository"].as_str().unwrap());
+                Self::commit_revision(working);
+                let head = git2::Repository::open(working)
+                    .unwrap()
+                    .head()
+                    .unwrap()
+                    .target()
+                    .unwrap();
+                request["sources"][0]["expected_head"] = json!(head.to_string());
+            }
+            _ => (),
+        }
+        (probe, request)
+    }
+
     fn for_lifecycle(method: &str) -> Self {
         let mut probe = Self::new();
         match method {
@@ -783,6 +902,15 @@ impl BackgroundPublication {
         app.hold_review_publication(&project, workspace)
     }
 
+    fn assert_no_publication_hold(&self) {
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        assert!(!self
+            .state
+            .lock()
+            .unwrap()
+            .workspace_review_publication_pending(workspace));
+    }
+
     async fn assert_retry_publishes_after_hold(
         &self,
         receipt: Result<SyncResult, tokio::sync::mpsc::error::TryRecvError>,
@@ -851,10 +979,14 @@ impl BackgroundPublication {
                 .as_str()
                 .unwrap(),
         );
+        Self::commit_revision(working);
+        git_in(working, &["push"]);
+    }
+
+    fn commit_revision(working: &std::path::Path) {
         std::fs::write(working.join("saved.txt"), "review revision").unwrap();
         git_in(working, &["add", "saved.txt"]);
         git_in(working, &["commit", "-m", "Save a review revision"]);
-        git_in(working, &["push"]);
     }
 
     async fn park_sync(&self) -> (crate::reviews::sync::ReviewSyncHandle, OffLockGateHandle) {

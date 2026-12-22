@@ -63,6 +63,7 @@ impl AppState {
         ))
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn request_review_publication_retry(&self, result: SyncResult) {
         self.snapshot_observations
             .review_publication_retry

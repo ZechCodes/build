@@ -11,6 +11,8 @@ use crate::store::Store;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::sync::Arc;
+use tokio::sync::Notify;
 
 struct CloseJob {
     publication: ReviewPublicationGuard,
@@ -20,6 +22,7 @@ struct CloseJob {
     actor: Actor,
     completion: RefCell<Option<TaskWrite>>,
     observation: ReviewInvalidation,
+    reclaim_nudge: Arc<Notify>,
 }
 
 impl CloseJob {
@@ -72,6 +75,22 @@ impl DeferredGitWork for CloseJob {
     }
 }
 
+impl Drop for CloseJob {
+    fn drop(&mut self) {
+        if self
+            .completion
+            .get_mut()
+            .as_ref()
+            .is_some_and(TaskWrite::finishes_a_workspace_task)
+        {
+            // Settlement has not taken the saved completion. The reclaim
+            // sweep can check it once this job releases the publication hold.
+            self.publication.release();
+            self.reclaim_nudge.notify_one();
+        }
+    }
+}
+
 impl AppState {
     pub(crate) fn review_close(
         &mut self,
@@ -104,6 +123,7 @@ impl AppState {
             actor,
             completion: RefCell::default(),
             observation,
+            reclaim_nudge: self.reclaim_nudge.clone(),
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),

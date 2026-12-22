@@ -21,16 +21,20 @@ impl ReviewPublicationGuard {
     pub(super) fn finish(&self) {
         self.needs_retry.set(false);
     }
-}
 
-impl Drop for ReviewPublicationGuard {
-    fn drop(&mut self) {
+    pub(super) fn release(&mut self) {
         drop(self.hold.take());
-        if self.needs_retry.get() {
+        if self.needs_retry.replace(false) {
             // The service may have saved before unwinding or losing its
             // observation. Recover without taking the app or a Git lock.
             self.retries.request(self.receipt.clone());
         }
+    }
+}
+
+impl Drop for ReviewPublicationGuard {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -108,9 +112,5 @@ impl ReviewInvalidation {
         self.invalidate_parent(&app.changes, project);
         super::lifecycle::invalidates(app, self.workspace());
         has_observation
-    }
-
-    pub(super) fn request_retry(&self, app: &AppState) {
-        app.request_review_publication_retry(self.retry.clone());
     }
 }

@@ -765,6 +765,8 @@ fn submit_legacy_input(
     };
     let raw = app.stored_checkout(&turn.owner);
     match app.submit_legacy_delivery(&turn.owner, &turn.agent_id, payload, || {
+        #[cfg(test)]
+        crate::app::transactions::save_probe::at_save_boundary();
         raw.is_some_and(|raw| AppState::canonical_root(&raw) == turn.root)
     }) {
         Ok(true) => Ok(()),

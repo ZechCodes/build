@@ -557,16 +557,16 @@ fn changed_checkout_during_submitted_save_prevents_warm_handoff() {
     check_handoff_during_save(true);
 }
 
-fn legacy_status(items: &[ThreadItem]) -> MessageDeliveryStatus {
+fn legacy_status(items: &[ThreadItem]) -> Option<MessageDeliveryStatus> {
     items
         .iter()
         .find_map(|item| match item {
             ThreadItem::Message(message) if message.body == "legacy input" => {
-                message.delivery_status
+                Some(message.delivery_status)
             }
             _ => None,
         })
-        .expect("legacy input has a delivery status")
+        .expect("legacy input exists")
 }
 
 fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<AtomicBool> {
@@ -581,10 +581,7 @@ fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<Atom
             let agent = app.runs[A].agents.primary().unwrap();
             assert_eq!(agent.name_asked, legacy);
             if legacy {
-                assert_eq!(
-                    legacy_status(&agent.thread.items),
-                    MessageDeliveryStatus::Submitted
-                );
+                assert_eq!(legacy_status(&agent.thread.items), None);
             }
             drop(app);
             if retarget {
@@ -597,8 +594,8 @@ fn probe_handoff_save(fixture: &Alias, legacy: bool, retarget: bool) -> Arc<Atom
         .unwrap();
     };
     if legacy {
-        // The naming save runs first. Pause the roster save after the
-        // frozen messages have been marked Submitted in the store.
+        // The naming save runs first. Repoint the checkout after the
+        // submission writes, while SQLite can still roll them back.
         save_probe::on_next_save(move || save_probe::on_next_save(probe));
     } else {
         save_probe::on_next_save(probe);
@@ -651,9 +648,9 @@ fn assert_saved_handoff(fixture: &Alias, legacy: bool, retarget: bool) {
         let stored = app.require_store().unwrap().thread_items(agent).unwrap();
         let thread = app.agent_conversation(A, Some(agent)).unwrap();
         let expected = if retarget {
-            MessageDeliveryStatus::Queued
+            None
         } else {
-            MessageDeliveryStatus::Sent
+            Some(MessageDeliveryStatus::Sent)
         };
         assert_eq!(legacy_status(&stored), expected);
         assert_eq!(legacy_status(&thread.items), expected);

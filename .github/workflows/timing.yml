@@ -208,7 +208,7 @@ jobs:
           grep -Fx -- "$test: test" <<< "$listed"
           nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
-      - name: Terminal and MCP SQL reads with locks held
+      - name: Terminal, board, and MCP reads during blocked work
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -216,12 +216,25 @@ jobs:
             app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held \
             app::tests::runtime::terminals::observations::terminal_observation_lists_created_shell_within_100ms \
             app::tests::runtime::terminals::observations::terminal_observation_lists_before_and_after_close_within_100ms \
+            app::tests::git::diff_cache::stale_diffstat_answers_within_300ms_during_refresh \
+            app::tests::git::diff_cache::board_list_answers_within_100ms_during_scan \
             app::tests::mcp_task_reads::guardfree::mcp_guardfree_sql_reads_meet_latency_budget
           do
             listed=$(nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test")
             grep -Fx -- "$test: test" <<< "$listed"
             nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
           done
+
+      - name: Native snapshot reads with the app mutex held
+        if: ${{ !cancelled() }}
+        env:
+          BUILD_TEST_NATIVE_READ_TIMING: "1"
+        run: |
+          suite=app::tests::runtime::native_reads::
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --list "$suite")
+          grep -Fx -- "${suite}stream_snapshots_publish_each_append_completion_and_bounded_replay: test" <<< "$listed"
+          grep -Fx -- "${suite}plan_docs::delayed_negative_document_observation_cannot_undo_successful_ingestion: test" <<< "$listed"
+          nice -n 10 cargo test --release --locked --lib -- --test-threads=1 --nocapture "$suite"
 
   bounded-task-carrier:
     name: Bounded task carrier latency (release)

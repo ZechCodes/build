@@ -140,11 +140,20 @@ fn watch_run_stat_computes(
 /// publishes what it found.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stale_diffstat_answers_the_poll_while_it_refreshes_behind_it() {
+    assert_stale_diffstat_answers_during_refresh(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "timing: isolated release run in .github/workflows/timing.yml"]
+async fn stale_diffstat_answers_within_300ms_during_refresh() {
+    assert_stale_diffstat_answers_during_refresh(Duration::from_millis(300)).await;
+}
+
+async fn assert_stale_diffstat_answers_during_refresh(budget: Duration) {
     let (dir, repo) = init_repo();
     let (state, handler, run_id, worktree) = daemon_with_a_run_to_diff(&repo, dir.path());
 
-    // The first poll has nothing to serve and answers null; the refresh it
-    // claimed is what fills the cache.
+    // Wait until the producer has filled the cache for the first time.
     let first = seeded_run_stat(&handler, &run_id).await;
     let before = first["uncommitted"]["files_changed"]
         .as_u64()
@@ -154,27 +163,17 @@ async fn a_stale_diffstat_answers_the_poll_while_it_refreshes_behind_it() {
         "the worktree carries the file just written: {first:?}"
     );
 
-    // One more file, and every cache aged past its TTL: the next poll is a
-    // stale one, and its recompute is held open long enough to be caught in
-    // the act.
+    // Age the caches and park the run-stat refresh for the new file.
     std::fs::write(worktree.join("second.txt"), "two\n").unwrap();
-    watch_run_stat_computes(&state, Duration::from_millis(600));
+    let gate = gate_diff_computes(&state, |key| matches!(key, DiffCacheKey::RunStat(_)));
     state.lock().unwrap().force_stale_diff_caches = true;
     produce_board_observations(&state).await;
 
-    let started = std::time::Instant::now();
     let stale = {
         let handler = handler.clone();
         let run_id = run_id.clone();
-        tokio::task::spawn_blocking(move || polled_run_stat(&handler, &run_id))
-            .await
-            .unwrap()
+        poll_with_gated_diff(gate, budget, move || polled_run_stat(&handler, &run_id)).await
     };
-    let waited = started.elapsed();
-    assert!(
-        waited < Duration::from_millis(300),
-        "the poll waited for the recompute instead of answering from cache: {waited:?}"
-    );
     assert_eq!(
         stale["uncommitted"]["files_changed"],
         json!(before),
@@ -429,6 +428,27 @@ fn gate_diff_computes(
     handle
 }
 
+async fn poll_with_gated_diff(
+    gate: OffLockGateHandle,
+    budget: Duration,
+    poll: impl FnOnce() -> Value + Send + 'static,
+) -> Value {
+    gate.wait_for_arrival();
+    let started = std::time::Instant::now();
+    let reply = tokio::time::timeout(budget, tokio::task::spawn_blocking(poll)).await;
+    let elapsed = started.elapsed();
+    // Release the producer even if the poll incorrectly waited for it.
+    drop(gate);
+    let reply = reply
+        .expect("the poll must answer before releasing the diff")
+        .expect("the poll does not panic");
+    assert!(
+        elapsed < budget,
+        "the poll took {elapsed:?} while the diff was gated, budget {budget:?}"
+    );
+    reply
+}
+
 /// Poll until the board has stopped saying it is scanning.
 async fn settled_board(handler: &FrameHandler) -> Value {
     tokio::time::timeout(Duration::from_secs(20), async {
@@ -454,25 +474,29 @@ async fn settled_board(handler: &FrameHandler) -> Value {
 /// after a restart the slowest frame of the session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn board_list_answers_warmed_rows_while_the_refresh_producer_is_gated() {
+    assert_board_answers_during_scan(Duration::from_secs(5)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "timing: isolated release run in .github/workflows/timing.yml"]
+async fn board_list_answers_within_100ms_during_scan() {
+    assert_board_answers_during_scan(Duration::from_millis(100)).await;
+}
+
+async fn assert_board_answers_during_scan(budget: Duration) {
     let (dir, repo) = init_repo();
     let (state, handler) = shared_qa_state_and_handler(&repo, dir.path());
     add_external_worktree(&repo, dir.path(), "loose", "feature-loose");
     let gate = gate_scan_computes(&state);
     refresh_external_observations(&state).await;
 
-    let started = std::time::Instant::now();
     let board = {
         let handler = handler.clone();
-        tokio::task::spawn_blocking(move || call(&handler, "board.list", json!({})))
-            .await
-            .unwrap()
+        poll_with_gated_diff(gate, budget, move || {
+            call(&handler, "board.list", json!({}))
+        })
+        .await
     };
-    let waited = started.elapsed();
-
-    assert!(
-        waited < Duration::from_millis(100),
-        "the board waited for a scan it had claimed: {waited:?}"
-    );
     assert_eq!(
         board["result"]["external_worktrees"],
         json!([]),
@@ -484,8 +508,6 @@ async fn board_list_answers_warmed_rows_while_the_refresh_producer_is_gated() {
         "the authoritative startup observation remains visible during refresh: {board:?}"
     );
 
-    gate.wait_for_arrival();
-    gate.release();
     let settled = board_with_branch(&handler, "feature-loose").await;
     let listed = settled["result"]["external_worktrees"]
         .as_array()

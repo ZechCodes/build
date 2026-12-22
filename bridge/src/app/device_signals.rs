@@ -18,10 +18,19 @@ struct Signals {
     stall_sweep_wakeup: Arc<tokio::sync::Notify>,
     review_verdict_poll_after: AtomicI64,
     lifecycle_settle_deferred: AtomicBool,
+    shutting_down: AtomicBool,
     config_writes: ConfigWrites,
 }
 
 impl DeviceSignals {
+    pub(crate) fn begin_shutdown(&self) {
+        self.0.shutting_down.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.0.shutting_down.load(Ordering::Acquire)
+    }
+
     /// Whether `entity_id` may push at `now`, spending its window when it may.
     pub(crate) fn should_notify(&self, entity_id: &str, now: i64) -> bool {
         self.0

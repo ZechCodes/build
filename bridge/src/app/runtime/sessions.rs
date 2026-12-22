@@ -97,6 +97,28 @@ impl TabRole {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum SessionEndReason {
+    ProviderExit,
+    RequestedStop,
+    BridgeShutdown,
+    Unknown,
+}
+
+/// The first end observation belongs to this registration even after removal.
+#[derive(Clone, Debug, Default)]
+pub(in crate::app) struct SessionEnd(Arc<std::sync::OnceLock<SessionEndReason>>);
+
+impl SessionEnd {
+    pub(in crate::app) fn record(&self, reason: SessionEndReason) {
+        let _ = self.0.set(reason);
+    }
+
+    pub(in crate::app) fn reason(&self) -> Option<SessionEndReason> {
+        self.0.get().copied()
+    }
+}
+
 /// A live tab: one agent session rooted in a worktree, plus the authoritative
 /// screen model that makes reconnect a snapshot (current screen + cursor)
 /// rather than a byte replay.
@@ -130,6 +152,7 @@ pub(in crate::app) struct Tab {
     /// process dies so the tab still shows the last screen; a shell tab is
     /// removed by its pump instead, so this is only ever false for an agent.
     pub(in crate::app) live: bool,
+    pub(in crate::app) end: SessionEnd,
     pub(in crate::app) call_sequences: HashMap<String, MintedCallRow>,
     /// When Build last submitted a turn here.
     ///
@@ -342,6 +365,7 @@ impl Tab {
                 session,
                 session_instance: None,
                 live: true,
+                end: Default::default(),
                 call_sequences: HashMap::new(),
                 last_delivered_at: None,
             },

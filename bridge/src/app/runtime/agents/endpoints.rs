@@ -230,6 +230,11 @@ pub(in crate::app) fn agent_start(
             s.refuse_run_recovery(entity_id)?;
         }
         let agent = s.addressed_agent(params)?;
+        s.delivery_queue.resume_paused_startup(
+            &agent.entity_id,
+            &agent.agent_id,
+            &agent.conversation_id,
+        );
         s.delivery_queue.enqueue(PendingAgentTurn {
             operation_id: None,
             root: agent.root.clone(),

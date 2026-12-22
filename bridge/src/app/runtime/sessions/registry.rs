@@ -14,7 +14,10 @@ use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
 
-use super::{LifecycleDiagnostic, MintedCallRow, Tab, TabKey, TabPumps, TabRole};
+use super::{
+    LifecycleDiagnostic, MintedCallRow, SessionEnd, SessionEndReason, Tab, TabKey, TabPumps,
+    TabRole,
+};
 use crate::app::runtime::terminals::{TabAttachment, TabFacts};
 
 mod spawn_claims;
@@ -241,6 +244,7 @@ pub(in crate::app) struct AgentSessionSnapshot {
     pub session: Arc<dyn AgentSession>,
     pub instance: Option<SessionInstance>,
     pub live: bool,
+    pub end: SessionEnd,
 }
 
 impl AgentSessionSnapshot {
@@ -489,6 +493,7 @@ impl SessionRegistry {
     }
 
     fn begin_retirement(&mut self, tab: &Tab, project: Option<String>) -> Retirement {
+        tab.end.record(SessionEndReason::RequestedStop);
         let receipt = Retirement::begin(Arc::clone(&tab.session));
         if let Some(project) = project {
             self.retiring.retain(|entry| !entry.receipt.is_reaped());
@@ -1158,6 +1163,7 @@ impl SessionRegistry {
             session: Arc::clone(&tab.session),
             instance: tab.session_instance.clone(),
             live: tab.live,
+            end: tab.end.clone(),
         })
     }
 
@@ -1276,6 +1282,7 @@ impl SessionRegistry {
                 session: Arc::clone(&tab.session),
                 instance: tab.session_instance.clone(),
                 live: tab.live,
+                end: tab.end.clone(),
             })
             .collect()
     }
@@ -1465,6 +1472,7 @@ impl SessionRegistry {
         key: &TabKey,
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
+        reason: SessionEndReason,
     ) -> Option<Vec<u64>> {
         let mut tab = self.tabs.get_mut(key)?;
         if !Arc::ptr_eq(&tab.session, session)
@@ -1473,6 +1481,7 @@ impl SessionRegistry {
         {
             return None;
         }
+        tab.end.record(reason);
         tab.live = false;
         let mut unanswered: Vec<u64> = std::mem::take(&mut tab.call_sequences)
             .into_values()
@@ -1513,6 +1522,7 @@ impl SessionRegistry {
         key: &TabKey,
         session: &Arc<dyn AgentSession>,
         instance: &SessionInstance,
+        reason: SessionEndReason,
         diagnostic: LifecycleDiagnostic<'_>,
     ) -> bool {
         let Some(mut tab) = self.tabs.get_mut(key) else {
@@ -1525,6 +1535,7 @@ impl SessionRegistry {
             return false;
         }
         tab.log_lifecycle(diagnostic);
+        tab.end.record(reason);
         tab.live = false;
         self.secret_authority.revoke(&instance.agent_id);
         true

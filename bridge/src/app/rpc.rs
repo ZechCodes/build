@@ -1384,6 +1384,7 @@ mod request_effect_lock_tests {
                 session_instance: None,
                 screen: Some(crate::screen::ScreenHandle::new("term-1", 80, 24)),
                 live: true,
+                end: Default::default(),
                 call_sequences: Default::default(),
                 last_delivered_at: None,
             };

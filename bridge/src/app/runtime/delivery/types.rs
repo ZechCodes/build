@@ -1,3 +1,4 @@
+use super::super::sessions::SessionEndReason;
 use super::super::stall_activity::is_stall_maintenance_message;
 use super::compaction::has_qualified_compaction_command;
 use crate::app::runtime::agents::scoped::drain::covers_turn;
@@ -299,13 +300,58 @@ pub(in crate::app) enum DeliveryOutcome {
     /// No provider turn has started. The durable intent is safe to queue.
     Deferred,
     /// A transient fault before provider input needs a scheduled retry.
-    RetryBeforeHandoff,
+    RetryBeforeHandoff {
+        /// The end of the exact session ensured for this native turn.
+        /// Legacy submission errors carry no session end.
+        session_end: Option<SessionEndReason>,
+    },
     /// A live model change must wait for this session's open turn to finish.
     WaitingForTurnEnd,
     /// The agent's session was not running, and starting one was refused
     /// before anything started: the installed CLI cannot run its model. The
     /// sentence says so to the person who chose it. Certainly not delivered.
     Refused(String),
+}
+
+/// In-memory restart history for one queued native message.
+#[derive(Clone, Copy, Default)]
+pub(in crate::app) struct StartupRetries {
+    provider_exits: u8,
+    unknown_exits: Option<u8>,
+}
+
+const STARTUP_EXIT_LIMIT: u8 = 3;
+
+impl StartupRetries {
+    pub(super) fn note(&mut self, end: SessionEndReason) {
+        match end {
+            SessionEndReason::ProviderExit => self.provider_exits += 1,
+            SessionEndReason::Unknown => *self.unknown_exits.get_or_insert(0) += 1,
+            SessionEndReason::RequestedStop | SessionEndReason::BridgeShutdown => {}
+        }
+    }
+
+    pub(super) fn next_provider_exit_reaches_limit(self) -> bool {
+        self.provider_exits == STARTUP_EXIT_LIMIT - 1
+    }
+
+    pub(super) fn provider_limit_reached(self) -> bool {
+        self.provider_exits >= STARTUP_EXIT_LIMIT
+    }
+
+    pub(super) fn is_paused(self) -> bool {
+        self.unknown_exits
+            .is_some_and(|exits| exits >= STARTUP_EXIT_LIMIT)
+    }
+
+    pub(super) fn preserves_order(self) -> bool {
+        self.provider_exits != 0 || self.unknown_exits.is_some()
+    }
+
+    pub(super) fn resume(&mut self) {
+        // Keep the ordering claim through the newly granted attempts.
+        self.unknown_exits = Some(0);
+    }
 }
 
 pub(in crate::app) enum DeliveryPreflight {
@@ -345,6 +391,37 @@ impl PendingTurns {
     pub(in crate::app) fn next_turn(&mut self) -> Option<(PendingAgentTurn, TurnMark)> {
         self.turns.pop_front()
     }
+
+    /// A notice (or another input) already taken in the same batch must wait
+    /// behind the retried message. Keep other checkouts moving.
+    pub(super) fn requeue(
+        &mut self,
+        app: &mut AppState,
+        retry: PendingAgentTurn,
+        startup_retries: StartupRetries,
+    ) {
+        if !startup_retries.preserves_order() {
+            app.delivery_queue.requeue(retry, startup_retries);
+            return;
+        }
+        let key = retry.tab_key();
+        let mut followers = Vec::new();
+        let mut next = std::collections::VecDeque::new();
+        for (turn, mark) in std::mem::take(&mut self.turns) {
+            if turn.owner == retry.owner
+                && turn.conversation_id == retry.conversation_id
+                && turn.tab_key() == key
+            {
+                followers.push((turn, mark.startup_retries));
+                mark.settle(app);
+            } else {
+                next.push_back((turn, mark));
+            }
+        }
+        self.turns = next;
+        app.delivery_queue
+            .requeue_startup(retry, startup_retries, followers);
+    }
 }
 
 impl Drop for PendingTurns {
@@ -364,13 +441,19 @@ impl Drop for PendingTurns {
 pub(in crate::app) struct TurnMark {
     ticket: Option<super::queue::DeliveryTicket>,
     state: SettlingHandle,
+    pub(super) startup_retries: StartupRetries,
 }
 
 impl TurnMark {
-    fn new(ticket: super::queue::DeliveryTicket, state: SettlingHandle) -> Self {
+    fn new(
+        ticket: super::queue::DeliveryTicket,
+        state: SettlingHandle,
+        startup_retries: StartupRetries,
+    ) -> Self {
         Self {
             ticket: Some(ticket),
             state,
+            startup_retries,
         }
     }
     pub(in crate::app) fn settle(mut self, app: &mut AppState) {
@@ -541,10 +624,11 @@ impl AppState {
         // turn while the provider's runs on. The status pump releases it on
         // the turn's last snapshot, and a session end withdraws it. A session
         // with no status pump is never held: nothing would release it.
-        let mut ready = self
-            .delivery_queue
-            .take_ready(|turn| hold(turn) || waits_for_compaction(&compacting_first, turn));
-        for turn in &mut ready {
+        let mut ready = self.delivery_queue.take_ready_for_delivery(|turn| {
+            hold(turn) || waits_for_compaction(&compacting_first, turn)
+        });
+        for entry in &mut ready {
+            let turn = &mut entry.turn;
             self.forget_agent_start_error(&turn.owner, &turn.agent_id);
             let Some(say) = turn.say.as_mut() else {
                 continue;
@@ -562,10 +646,10 @@ impl AppState {
         }
         let state = self.settling_handle();
         let mut turns = std::collections::VecDeque::with_capacity(ready.len());
-        for turn in ready {
-            let ticket = self.delivery_queue.start(&turn);
-            let mark = TurnMark::new(ticket, state.clone());
-            turns.push_back((turn, mark));
+        for entry in ready {
+            let ticket = self.delivery_queue.start(&entry.turn);
+            let mark = TurnMark::new(ticket, state.clone(), entry.startup_retries);
+            turns.push_back((entry.turn, mark));
         }
         PendingTurns {
             turns,

@@ -22,7 +22,12 @@ fn a_delayed_working_snapshot_does_not_restore_the_clock_after_eof() {
         let mut app = fixture.state.lock().unwrap();
         let instance = app.session_registry.session_instance(&fixture.key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &fixture.agent, &instance);
     }
@@ -76,7 +81,12 @@ fn a_working_report_received_after_session_exit_cannot_reopen_the_clock() {
         let mut app = fixture.state.lock().unwrap();
         let instance = app.session_registry.session_instance(&fixture.key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &fixture.agent, &instance);
         app.on_agent_mcp_action(
@@ -239,7 +249,12 @@ impl Fixture {
         let mut app = self.state.lock().unwrap();
         let instance = app.session_registry.session_instance(key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(key, session, &instance)
+            .end_agent_stream_if_current(
+                key,
+                session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &self.agent, &instance);
     }

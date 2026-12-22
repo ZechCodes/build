@@ -164,6 +164,7 @@ struct CheckoutSession {
     during_status: bool,
     due: bool,
     checked: AtomicBool,
+    provider_exited: AtomicBool,
     next_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -180,6 +181,7 @@ impl Alias {
             during_status: self.turn.interrupt,
             due,
             checked: AtomicBool::new(false),
+            provider_exited: AtomicBool::new(false),
             next_admission: Mutex::new(None),
         });
         tab.session = probe.clone();
@@ -225,6 +227,9 @@ impl AgentSession for CheckoutSession {
     }
     fn exited_within(&self, _: Duration) -> bool {
         false
+    }
+    fn confirmed_provider_exit(&self) -> bool {
+        self.provider_exited.load(Ordering::SeqCst)
     }
     fn end(&self) {}
     fn backdate_last_output(&self, _: Duration) {}
@@ -986,7 +991,12 @@ fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
         let session = Arc::clone(&tab.session);
         assert!(app
             .session_registry
-            .end_agent_stream_if_current(&key, &session, &instance)
+            .end_agent_stream_if_current(
+                &key,
+                &session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown
+            )
             .is_some());
         app.record_agent_session_end(A, &instance.agent_id, &instance);
         if !owner_still_open {
@@ -1015,4 +1025,760 @@ fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
         );
         assert!(app.delivery_queue.fixture_is_drained());
     }
+}
+
+enum StartupEnd {
+    ProviderExit,
+    RequestedStop,
+    BridgeShutdown,
+    Unknown,
+}
+
+impl Alias {
+    fn retry_receipt(&self, operation: &str) -> crate::operation::OperationReceipt {
+        self.state
+            .lock()
+            .unwrap()
+            .operation_receipt(operation)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn open_retry_tab(&self) {
+        insert_agent_tab(
+            &mut self.state.lock().unwrap(),
+            &self.turn.root,
+            &self.turn.owner,
+            &self.turn.agent_id,
+            DictatedSession::reporting(AgentStatus::Waiting).recording_into(&self.log),
+        );
+    }
+
+    fn deliver_retry(&self) {
+        DeliveryRunner::drain(&self.state, &a_frame(&self.state));
+    }
+
+    fn startup_ends(&self, end: StartupEnd) {
+        self.startup_ends_with(end, || true);
+    }
+
+    fn startup_ends_with(&self, end: StartupEnd, confirm: impl FnOnce() -> bool + Send + 'static) {
+        self.end_at_next_handoff(end, confirm);
+        self.deliver_retry();
+    }
+
+    fn end_at_next_handoff(
+        &self,
+        end: StartupEnd,
+        confirm: impl FnOnce() -> bool + Send + 'static,
+    ) {
+        use crate::app::runtime::sessions::SessionEndReason;
+
+        let session = self.observe(false, false);
+        let observed_session = Arc::downgrade(&session);
+        let peer = Arc::clone(&self.state);
+        let key = self.turn.tab_key();
+        *session.next_admission.lock().unwrap() = Some(Box::new(move || {
+            let tab = peer
+                .lock()
+                .unwrap()
+                .session_registry
+                .agent_snapshot(&key)
+                .unwrap();
+            let expected = match end {
+                StartupEnd::ProviderExit => SessionEndReason::ProviderExit,
+                StartupEnd::RequestedStop => SessionEndReason::RequestedStop,
+                StartupEnd::BridgeShutdown => SessionEndReason::BridgeShutdown,
+                StartupEnd::Unknown => SessionEndReason::Unknown,
+            };
+            if matches!(end, StartupEnd::BridgeShutdown) {
+                // Even positive exit evidence cannot override a daemon stop.
+                peer.begin_shutdown();
+            }
+            let confirmed = confirm();
+            if matches!(end, StartupEnd::ProviderExit | StartupEnd::BridgeShutdown) {
+                observed_session
+                    .upgrade()
+                    .unwrap()
+                    .provider_exited
+                    .store(confirmed, Ordering::SeqCst);
+            }
+            if matches!(end, StartupEnd::RequestedStop) {
+                peer.lock()
+                    .unwrap()
+                    .retire_tab(&key, "requested stop")
+                    .unwrap();
+            } else {
+                ActivityProbe::new(&peer, key, &tab.session, tab.instance.unwrap()).close();
+            }
+            assert_eq!(tab.end.reason(), Some(expected));
+        }));
+    }
+
+    fn startup_exits_twice(&self, operation: &str) {
+        for _ in 0..2 {
+            self.startup_ends(StartupEnd::ProviderExit);
+            assert_eq!(
+                self.retry_receipt(operation).status,
+                crate::operation::OperationStatus::Queued
+            );
+            self.open_retry_tab();
+        }
+    }
+}
+
+#[test]
+fn startup_retry_three_provider_exits_fail_the_visible_message() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "exits-until-capped";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.startup_ends(StartupEnd::ProviderExit);
+
+    let settled = fixture.retry_receipt(operation);
+    assert_eq!(
+        settled.status,
+        OperationStatus::Delivered,
+        "the third exit settles the operation"
+    );
+    let reason = settled
+        .execution_error
+        .expect("the operation carries the start refusal");
+    let app = fixture.state.lock().unwrap();
+    assert!(app.delivery_queue.fixture_is_drained());
+    assert!(fixture.log.turns().is_empty());
+    assert_eq!(
+        app.entity_agents(A)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap()
+            .start_error
+            .as_deref(),
+        Some(reason.as_str())
+    );
+    let thread = app
+        .agent_conversation(A, Some(&fixture.turn.agent_id))
+        .unwrap();
+    assert!(thread.items.iter().any(|item| matches!(
+        item,
+        ThreadItem::Message(message) if message.operation_id.as_deref() == Some(operation)
+            && message.delivery_status == Some(MessageDeliveryStatus::Failed)
+            && message.body == "parked reply"
+    )));
+}
+
+#[test]
+fn startup_retry_shutdown_after_two_provider_exits_preserves_the_message() {
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "stop-after-two-exits";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.startup_ends(StartupEnd::BridgeShutdown);
+
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, crate::operation::OperationStatus::Queued);
+    assert_eq!(receipt.execution_error, None);
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn startup_retry_stop_and_unknown_end_do_not_spend_the_last_attempt() {
+    use crate::operation::OperationStatus;
+
+    for end in [StartupEnd::RequestedStop, StartupEnd::Unknown] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let operation = "stop-before-handoff";
+        scoped_post(&fixture.state, operation).unwrap();
+        fixture.startup_exits_twice(operation);
+        fixture.startup_ends(end);
+
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        fixture.open_retry_tab();
+        fixture.startup_ends(StartupEnd::ProviderExit);
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Delivered
+        );
+        assert!(fixture.retry_receipt(operation).execution_error.is_some());
+        assert!(fixture.log.turns().is_empty());
+    }
+}
+
+#[test]
+fn startup_retry_accepted_delivery_clears_the_count() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "accepted-after-two-exits";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.deliver_retry();
+    let accepted = fixture.retry_receipt(operation);
+    assert_eq!(accepted.status, OperationStatus::Delivered);
+    assert_eq!(accepted.execution_error, None);
+    assert_eq!(fixture.log.turns().len(), 1);
+
+    // The next message can come after an execution replacement too.
+    fixture.open_retry_tab();
+    let next = "next-input-gets-its-own-attempts";
+    scoped_post(&fixture.state, next).unwrap();
+    fixture.startup_exits_twice(next);
+    fixture.startup_ends(StartupEnd::ProviderExit);
+    let failed = fixture.retry_receipt(next);
+    assert_eq!(failed.status, OperationStatus::Delivered);
+    assert!(failed.execution_error.is_some());
+    assert_eq!(fixture.log.turns().len(), 1);
+}
+
+#[test]
+fn startup_retry_keeps_a_notice_behind_the_message() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let state = &fixture.state;
+    let agent_id = &fixture.turn.agent_id;
+    let operation = "queued-before-notice";
+    scoped_post(state, operation).unwrap();
+    let launches = {
+        let mut app = state.lock().unwrap();
+        app.set_agent_name(A, agent_id, "Tracker").unwrap();
+        let project = app.project_at(0).id.clone();
+        let row = crate::app::tests::tracker::filed(&mut app, &project, "Tracked work");
+        let task = row["id"].as_str().unwrap();
+        app.on_agent_mcp_action(
+            A,
+            agent_id,
+            crate::mcp::BridgeAction::TrackerTrackTask {
+                task_id: task.to_owned(),
+            },
+        )
+        .unwrap();
+        app.delivery_queue
+            .set_notice_settle_window_for_test(Duration::ZERO);
+        let moved = app.handle(req(
+            "tasks.update",
+            json!({"task_id":task,"status":"in_progress"}),
+        ));
+        assert_eq!(moved["ok"], true, "{moved}");
+        assert!(app
+            .delivery_queue
+            .drain_candidates()
+            .any(|turn| turn.phase == "task_notice"));
+        super::reset::capture_spawns(&mut app, fixture.other.clone())
+    };
+
+    for _ in 0..2 {
+        fixture.startup_ends(StartupEnd::ProviderExit);
+        assert!(
+            launches.lock().unwrap().is_empty(),
+            "the notice did not overtake the retry"
+        );
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        assert!(fixture.log.turns().is_empty());
+        fixture.open_retry_tab();
+    }
+
+    // Supply a healthy replacement after the third exit, at the settlement
+    // boundary. Only the notice can reach the replacement.
+    use crate::app::runtime::delivery::runner::settlement_probe;
+    std::thread::scope(|threads| {
+        let mut gate = settlement_probe::Gate::install(state, operation);
+        let fixture = &fixture;
+        let delivery = threads.spawn(move || {
+            let _background = settlement_probe::background();
+            fixture.startup_ends(StartupEnd::ProviderExit);
+        });
+        gate.entered();
+        fixture.open_retry_tab();
+        gate.release();
+        delivery.join().unwrap();
+    });
+
+    let turns = fixture.log.turns();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert!(turns[0].contains("Tracked work"), "{turns:?}");
+    assert!(!turns[0].contains("parked reply"), "{turns:?}");
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert!(receipt.execution_error.is_some());
+    assert!(launches.lock().unwrap().is_empty());
+    assert!(state.lock().unwrap().delivery_queue.fixture_is_drained());
+}
+
+#[test]
+fn startup_retry_eof_before_reap_counts_toward_the_cap() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "eof-then-exit";
+    scoped_post(&fixture.state, operation).unwrap();
+
+    for attempt in 1..=3 {
+        let trigger = fixture.dir.path().join(format!("close-stdout-{attempt}"));
+        let spec = HarnessSpec::new("sh")
+            .arg("-c")
+            .arg(r#"while [ ! -f "$1" ]; do sleep 0.005; done; exec 1>&-; sleep 0.1; exit 7"#)
+            .arg("sh")
+            .arg(trigger.to_string_lossy().into_owned());
+        let provider = AgentProvider::CodexAppServer;
+        let opened = crate::harness::open_session(
+            provider,
+            test_agent_session_request(
+                provider,
+                spec,
+                fixture.turn.root.clone(),
+                PtySize::default(),
+            ),
+        )
+        .unwrap();
+        fixture.startup_ends_with(StartupEnd::ProviderExit, move || {
+            fs::write(trigger, b"exit").unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !matches!(opened.session.status(), AgentStatus::Ended { .. })
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                opened.session.status(),
+                AgentStatus::Ended { code: Some(7) }
+            );
+            opened.session.confirmed_provider_exit()
+        });
+        let receipt = fixture.retry_receipt(operation);
+        if attempt < 3 {
+            assert_eq!(receipt.status, OperationStatus::Queued);
+            fixture.open_retry_tab();
+        } else {
+            assert_eq!(receipt.status, OperationStatus::Delivered);
+            assert!(receipt.execution_error.is_some());
+        }
+    }
+}
+
+#[test]
+fn startup_retry_outside_signal_counts_toward_the_cap() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "external-signal";
+    scoped_post(&fixture.state, operation).unwrap();
+
+    for attempt in 1..=3 {
+        let spec = HarnessSpec::new("sh").arg("-c").arg("exec sleep 30");
+        let process = crate::pty::PtySession::spawn(&spec, None, PtySize::default()).unwrap();
+        let pid = process.pid().unwrap();
+        fixture.startup_ends_with(StartupEnd::ProviderExit, move || {
+            assert!(std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status()
+                .unwrap()
+                .success());
+            assert!(process.exited_within(Duration::from_secs(5)));
+            process.confirmed_provider_exit()
+        });
+        let receipt = fixture.retry_receipt(operation);
+        if attempt < 3 {
+            assert_eq!(receipt.status, OperationStatus::Queued);
+            fixture.open_retry_tab();
+        } else {
+            assert_eq!(receipt.status, OperationStatus::Delivered);
+            assert!(receipt.execution_error.is_some());
+        }
+    }
+}
+
+#[test]
+fn startup_retry_unknown_eof_pauses_with_visible_error_until_explicit_start() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let state = &fixture.state;
+    let operation = "unattributed-eof";
+    scoped_post(state, operation).unwrap();
+    let failure = "The selected model is unavailable.";
+    for _ in 0..2 {
+        fixture.startup_ends(StartupEnd::Unknown);
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        fixture.open_retry_tab();
+    }
+    let peer = Arc::clone(state);
+    let agent_id = fixture.turn.agent_id.clone();
+    fixture.startup_ends_with(StartupEnd::Unknown, move || {
+        let mut app = peer.lock().unwrap();
+        crate::app::transactions::AgentWrite::inline(&mut app)
+            .record_agent_start_refused(A, &agent_id, failure);
+        false
+    });
+    assert_eq!(
+        fixture.retry_receipt(operation).status,
+        OperationStatus::Queued
+    );
+
+    {
+        let app = state.lock().unwrap();
+        let agent = app
+            .entity_agents(A)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap();
+        assert!(agent.start_error.as_ref().is_some_and(
+            |error| error.contains(failure) && error.contains("Send another message to retry.")
+        ));
+        let thread = app
+            .agent_conversation(A, Some(&fixture.turn.agent_id))
+            .unwrap();
+        assert!(thread.items.iter().any(|item| matches!(item,
+            ThreadItem::Message(message) if message.operation_id.as_deref() == Some(operation)
+                && message.delivery_status != Some(MessageDeliveryStatus::Failed)
+        )));
+    }
+
+    fixture.open_retry_tab();
+    fixture.deliver_retry();
+    assert_eq!(
+        fixture.retry_receipt(operation).status,
+        OperationStatus::Queued
+    );
+    assert!(fixture.log.turns().is_empty());
+
+    crate::app::agent_start(
+        state,
+        &SessionSender::detached("start"),
+        &json!({"id": A}),
+        &a_frame(state),
+    )
+    .unwrap();
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert_eq!(receipt.execution_error, None);
+    assert_eq!(
+        fixture
+            .log
+            .turns()
+            .iter()
+            .filter(|turn| turn.contains("parked reply"))
+            .count(),
+        1
+    );
+    assert!(state.lock().unwrap().delivery_queue.fixture_is_drained());
+}
+
+impl Alias {
+    fn paused_project_agent() -> Self {
+        use crate::app::tests::project_agent::{added_project, project_agent, rooted};
+
+        let (dir, repo) = init_repo();
+        let mut app = rooted(dir.path())
+            .with_config(dir.path().join("config.json"))
+            .unwrap()
+            .with_task_store(dir.path().join("store"))
+            .unwrap();
+        let project = added_project(&mut app, &repo);
+        let (owner, agent_id) = project_agent(&mut app, &project);
+        app.set_agent_model_choice(
+            &owner,
+            &agent_id,
+            ModelChoice {
+                provider: AgentProvider::CodexAppServer,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut turn = PendingAgentTurn::for_run(
+            &owner,
+            app.runs.get_mut(&owner).unwrap(),
+            AgentTurn {
+                cold: "cold".into(),
+                warm: "warm".into(),
+                phase: "test",
+            },
+        );
+        turn.wants_catch_up = false;
+        assert_eq!(turn.agent_id, agent_id);
+        let alias = turn.root.clone();
+        app.delivery_queue.clear_queued();
+        app.initialize_snapshot_projection();
+        app.initialize_read_context();
+        let fixture = Self {
+            dir,
+            state: Arc::new(AppMutex::new(app)),
+            turn,
+            alias,
+            other: AppState::canonical_root(&repo),
+            log: SessionLog::default(),
+        };
+        fixture.post_project_message("original-project-post", "original words");
+        for _ in 0..3 {
+            fixture.open_retry_tab();
+            fixture.startup_ends(StartupEnd::Unknown);
+        }
+        assert_eq!(
+            fixture.retry_receipt("original-project-post").status,
+            crate::operation::OperationStatus::Queued
+        );
+        fixture.open_retry_tab();
+        assert!(fixture
+            .state
+            .lock()
+            .unwrap()
+            .session_registry
+            .test_tab(&fixture.turn.tab_key())
+            .unwrap()
+            .session
+            .terminal()
+            .is_none());
+        fixture
+    }
+
+    fn start_project_agent(&self) {
+        crate::app::agent_start(
+            &self.state,
+            &SessionSender::detached("start"),
+            &json!({"id": self.turn.owner, "agent_id": self.turn.agent_id}),
+            &a_frame(&self.state),
+        )
+        .unwrap();
+    }
+
+    fn post_project_message(&self, operation: &str, body: &str) {
+        let reply = self.state.lock().unwrap().handle(req(
+            "thread.post",
+            json!({
+                "entity_id": self.turn.owner, "agent_id": self.turn.agent_id,
+                "operation_id": operation, "body": body,
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+}
+
+#[test]
+fn project_user_post_resumes_paused_startup() {
+    check_project_user_post_resume(false);
+}
+
+#[test]
+fn project_user_post_and_agent_start_share_the_paused_retry() {
+    check_project_user_post_resume(true);
+}
+
+fn check_project_user_post_resume(explicit_start: bool) {
+    let fixture = Alias::paused_project_agent();
+    fixture.post_project_message("next-project-post", "new words");
+    if explicit_start {
+        // The post's drain has reserved the turns but has yet to hand them off.
+        let turns = fixture.state.lock().unwrap().take_pending_turns();
+        assert!(
+            !turns.is_empty(),
+            "the post must be able to resume by itself"
+        );
+        fixture.start_project_agent();
+        assert!(
+            fixture.log.turns().is_empty(),
+            "the start must wait for the post's batch"
+        );
+        DeliveryRunner::run(&fixture.state, turns);
+    } else {
+        fixture.deliver_retry();
+    }
+    fixture.deliver_retry();
+
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            ("next-project-post", "new words"),
+        ],
+    );
+}
+
+fn assert_project_posts_delivered(fixture: &Alias, posts: &[(&str, &str)]) {
+    let turns = fixture.log.turns();
+    assert_eq!(turns.len(), posts.len(), "{turns:?}");
+    for (turn, (operation, words)) in turns.iter().zip(posts) {
+        let receipt = fixture.retry_receipt(operation);
+        assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
+        assert_eq!(receipt.execution_error, None);
+        assert!(turn.contains(words), "{turns:?}");
+    }
+}
+
+#[test]
+fn project_agent_post_does_not_resume_paused_startup() {
+    let fixture = Alias::paused_project_agent();
+    // An idempotent repeat of the original user's post also grants no retry.
+    fixture.post_project_message("original-project-post", "original words");
+    fixture.deliver_retry();
+    assert!(fixture.log.turns().is_empty());
+
+    let operation = "agent-project-post";
+    let requester = {
+        let mut app = fixture.state.lock().unwrap();
+        let root = fixture.other.clone();
+        insert_run(&mut app, &root, fixture.dir.path(), B, RunState::Building);
+        let sender = crate::agent::derived_agent_id(B);
+        let conversation_id = app
+            .resolve_conversation_address(B, Some(&sender))
+            .unwrap()
+            .conversation_id;
+        crate::operation::OperationRequester {
+            agent_id: sender,
+            entity_id: B.to_owned(),
+            conversation_id,
+        }
+    };
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .thread_post_from_agent(
+            &json!({
+                "entity_id": fixture.turn.owner, "agent_id": fixture.turn.agent_id,
+                "operation_id": operation, "body": "agent words",
+            }),
+            requester,
+        )
+        .unwrap();
+    fixture.deliver_retry();
+
+    for operation in ["original-project-post", operation] {
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            crate::operation::OperationStatus::Queued
+        );
+    }
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn project_user_task_dispatch_does_not_resume_paused_startup() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::paused_project_agent();
+    let operation = {
+        let mut app = fixture.state.lock().unwrap();
+        let project = app.project_of(&fixture.turn.owner).unwrap();
+        let task = crate::app::tests::tracker::filed(&mut app, &project, "Check the task dispatch");
+        let task_id = task["id"].as_str().unwrap();
+        let reply = app.handle(req(
+            "tasks.assign",
+            json!({
+                "task_id": task_id, "assignee": { "kind": "project_agent" },
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+        let dispatch = &reply["result"]["dispatch"];
+        assert_eq!(
+            dispatch["agent_id"].as_str(),
+            Some(fixture.turn.agent_id.as_str())
+        );
+        let operation = dispatch["operation_id"].as_str().unwrap();
+        let thread = app
+            .agent_conversation(&fixture.turn.owner, Some(&fixture.turn.agent_id))
+            .unwrap();
+        assert!(thread
+            .items
+            .iter()
+            .any(|item| matches!(item, ThreadItem::Message(message)
+                if message.operation_id.as_deref() == Some(operation)
+                    && message.from_task.as_ref().is_some_and(|task| task.task_id == task_id)
+                    && message.from_agent.is_none()
+            )));
+        operation.to_owned()
+    };
+
+    fixture.deliver_retry();
+    assert_eq!(
+        fixture.retry_receipt(&operation).status,
+        OperationStatus::Queued
+    );
+    assert_eq!(
+        fixture.retry_receipt("original-project-post").status,
+        OperationStatus::Queued
+    );
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn project_agent_start_before_user_post_keeps_the_original_first() {
+    let fixture = Alias::paused_project_agent();
+    // Let the explicit start spend one unconfirmed attempt before the post.
+    fixture.end_at_next_handoff(StartupEnd::Unknown, || false);
+    fixture.start_project_agent();
+    assert!(fixture.log.turns().is_empty());
+
+    fixture.open_retry_tab();
+    fixture.post_project_message("next-project-post", "new words");
+    fixture.deliver_retry();
+
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            ("next-project-post", "new words"),
+        ],
+    );
+}
+
+#[test]
+fn project_startup_can_pause_again_after_a_user_post_resumes_it() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::paused_project_agent();
+    let next = "next-project-post";
+    fixture.post_project_message(next, "new words");
+
+    for attempt in 1..=3 {
+        fixture.startup_ends(StartupEnd::Unknown);
+        assert_eq!(
+            fixture.retry_receipt("original-project-post").status,
+            OperationStatus::Queued
+        );
+        assert_eq!(fixture.retry_receipt(next).status, OperationStatus::Queued);
+        let error = fixture
+            .state
+            .lock()
+            .unwrap()
+            .entity_agents(&fixture.turn.owner)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap()
+            .start_error
+            .clone();
+        if attempt == 3 {
+            let error = error.expect("the second pause should be visible");
+            assert_eq!(error.matches("Send another message to retry.").count(), 1);
+        } else {
+            assert_eq!(error, None, "the pause clears while trying the new budget");
+        }
+        fixture.open_retry_tab();
+    }
+
+    fixture.deliver_retry();
+    assert!(
+        fixture.log.turns().is_empty(),
+        "the second pause holds even with a healthy tab"
+    );
+    fixture.post_project_message("third-project-post", "retry words");
+    fixture.deliver_retry();
+    assert_project_posts_delivered(
+        &fixture,
+        &[
+            ("original-project-post", "original words"),
+            (next, "new words"),
+            ("third-project-post", "retry words"),
+        ],
+    );
 }

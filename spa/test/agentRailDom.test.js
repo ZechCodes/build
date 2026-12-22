@@ -2287,6 +2287,29 @@ describe("the rail over a machine that is asked nothing", () => {
     expect(railHost().querySelector("#railinput")).not.toBeNull();
   });
 
+  it("shows a paused start in a terminal-less project agent's chat", async () => {
+    const startError = "Automatic restarts paused. Send another message to retry.";
+    await wipeCache();
+    await wipeUiRecords();
+    await writeRailBoard({ projects: [{ project_id: "p1", name: "build", entity_id: "run-3" }] });
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, {
+      items: [], runs: [{ run_id: "run-3", project_id: "p1", agents: [
+        agent({ watched: false, provider: "claude_adk", has_terminal: false, state: "exited", start_error: startError }),
+      ] }],
+    });
+    await writeRailThread("run-3", "ag-1", { items: [said(1, "Project conversation words")] });
+    rail = mountAgentRail(railHost(), railAddress({
+      kind: "project", projectId: "p1", entityId: "run-3", openAgentId: "ag-1",
+    }));
+    await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Project conversation words"));
+
+    const status = railHost().querySelector("#rail-footer #rail-start-error[role=status]");
+    expect(status).not.toBeNull();
+    expect(status.textContent).toContain(startError);
+    expect(status.closest("[hidden]")).toBeNull();
+    expect(railHost().querySelector("#railinput")).not.toBeNull();
+  });
+
   it("turns a stale remembered workspace conversation into the new-agent view after an authoritative empty roster", async () => {
     await wipeCache();
     await wipeUiRecords();
@@ -5786,6 +5809,7 @@ describe("the agent's surfaces, carried by the status row", () => {
       // now (#34), drawn behind a pill in the status row like every other
       // kind rather than as a block of its own above it.
       "rail-status",
+      "rail-start-error",
       "rail-chat-recovery",
       "rail-composer",
       "railinputgauge",

@@ -510,7 +510,7 @@ fn refusal_leaves_ticketed_work_and_its_retry_alone() {
     let delivered = queue.take_ready(|_| false).pop().unwrap();
     let ticket = queue.start(&delivered);
     let key = delivered.tab_key();
-    queue.requeue(delivered);
+    queue.requeue(delivered, Default::default());
     queue.refuse_since(failed);
 
     assert!(queue.agent_in_flight(&key));
@@ -665,4 +665,31 @@ fn retiring_a_record_removes_only_its_unticketed_turns() {
     assert!(!queue.is_idle());
     queue.settle(ticket);
     assert!(queue.is_idle());
+}
+
+#[test]
+fn explicit_start_keeps_the_budget_already_resumed_by_a_user_post() {
+    use crate::app::runtime::sessions::SessionEndReason;
+
+    let mut queue = DeliveryQueue::default();
+    let mut history = StartupRetries::default();
+    for _ in 0..3 {
+        history.note(SessionEndReason::Unknown);
+    }
+    queue.requeue(operation_turn("owner", "agent"), history);
+    assert!(queue.take_ready_for_delivery(|_| false).is_empty());
+
+    queue.resume_paused_startup("owner", "agent", "conversation-agent");
+    let mut retry = queue.take_ready_for_delivery(|_| false).pop().unwrap();
+    assert!(retry.startup_retries.preserves_order());
+    retry.startup_retries.note(SessionEndReason::Unknown);
+    queue.requeue(retry.turn, retry.startup_retries);
+
+    // The paired start arrives just after an attempt failed.
+    queue.resume_paused_startup("owner", "agent", "conversation-agent");
+    let mut retry = queue.take_ready_for_delivery(|_| false).pop().unwrap();
+    retry.startup_retries.note(SessionEndReason::Unknown);
+    assert!(!retry.startup_retries.is_paused());
+    retry.startup_retries.note(SessionEndReason::Unknown);
+    assert!(retry.startup_retries.is_paused());
 }

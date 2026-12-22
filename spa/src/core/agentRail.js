@@ -3676,6 +3676,7 @@ function mountRailOnContext(host, context, swap) {
       ${railViewerHostHtml()}
       ${railObservationHostHtml()}
       ${railStatusRowHtml()}
+      <p class="rail-start-error" id="rail-start-error" role="status" hidden></p>
       <div class="chat-recovery" id="rail-chat-recovery"></div>
       <div class="rail-composer" id="rail-composer">${composerHtml({
         inputId: COMPOSER_IDS.input,
@@ -3728,6 +3729,7 @@ function mountRailOnContext(host, context, swap) {
       composerControl.setBlocked(composerController?.choice().pending, "Applying model…");
       composerControl.setSecretAttachable(canAttachSecret(composerController));
     }
+    syncChatStartError();
     syncChatRecovery();
     syncContextGauge();
     if (!composerModelMenu) return;
@@ -3741,6 +3743,15 @@ function mountRailOnContext(host, context, swap) {
   /// every push repaints the rail from. It writes its own node, so the box
   /// being typed into beside it is never touched.
   const syncContextGauge = () => composerGauge?.set(agentInFocus(), catalog);
+
+  const syncChatStartError = () => {
+    const status = host.querySelector("#rail-start-error");
+    if (!status) return;
+    const error = resettingConversation ? "" : agentStartFailure(agentInFocus());
+    if (status.textContent !== error) status.textContent = error;
+    const hidden = !error;
+    if (status.hidden !== hidden) status.hidden = hidden;
+  };
 
   const syncChatRecovery = () => {
     const recoveryHost = host.querySelector("#rail-chat-recovery");

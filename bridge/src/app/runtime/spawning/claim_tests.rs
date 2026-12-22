@@ -292,6 +292,7 @@ fn warm_spawn_checks_the_process_without_a_reservation_then_rechecks_identity() 
             session_instance: None,
             screen: None,
             live: true,
+            end: Default::default(),
             call_sequences: HashMap::new(),
             last_delivered_at: None,
         };
@@ -304,7 +305,7 @@ fn warm_spawn_checks_the_process_without_a_reservation_then_rechecks_identity() 
         if retire {
             f.abandon(decision);
         } else {
-            assert!(matches!(decision, SpawnDecision::Live(id) if id == f.key.tab_id));
+            assert!(matches!(decision, SpawnDecision::Live(tab) if tab.wire_id == f.key.tab_id));
         }
     }
 }

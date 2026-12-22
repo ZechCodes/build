@@ -474,7 +474,7 @@ fn a_failure_before_the_send_keeps_the_workspace_name_ask() {
     connection.execute_batch("CREATE TRIGGER refuse_workspace_delivery BEFORE UPDATE ON thread_items WHEN json_extract(NEW.item, '$.data.delivery_status') = 'submitted' BEGIN SELECT RAISE(ABORT, 'injected pre-send failure'); END;").unwrap();
     assert!(matches!(
         crate::app::deliver(&f.state, &turn, &timer).unwrap(),
-        DeliveryOutcome::RetryBeforeHandoff
+        DeliveryOutcome::RetryBeforeHandoff { session_end: None }
     ));
     assert!(f.log.turns().is_empty());
     assert_eq!(f.record()["waiting_for_name"], true);

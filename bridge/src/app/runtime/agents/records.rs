@@ -649,6 +649,20 @@ impl AgentWrite<'_> {
         });
     }
 
+    pub(in crate::app) fn record_agent_start_paused(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        reason: &str,
+    ) {
+        self.edit_agent_record("record_agent_start_paused", owner, agent_id, |agent| {
+            agent.start_error = Some(match agent.start_error.take() {
+                Some(previous) => format!("{previous} {reason}"),
+                None => reason.to_string(),
+            });
+        });
+    }
+
     /// What the agent says its conversation is about, written onto its record
     /// and answered back so the tool result confirms what the header now wears.
     pub(in crate::app) fn set_agent_topic(

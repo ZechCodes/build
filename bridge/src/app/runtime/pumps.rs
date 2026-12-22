@@ -1,5 +1,6 @@
 use super::agents::records::record_activity_in;
 use super::agents::scoped::spawn::{assert_agent, device};
+use super::sessions::SessionEndReason;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
@@ -583,6 +584,16 @@ pub(in crate::app) fn still_pumping_instance(
         .agent_pump_matches(key, session, instance)
 }
 
+fn observed_session_end(state: &AppMutex, provider_exit: bool) -> SessionEndReason {
+    if state.signals().is_shutting_down() {
+        SessionEndReason::BridgeShutdown
+    } else if provider_exit {
+        SessionEndReason::ProviderExit
+    } else {
+        SessionEndReason::Unknown
+    }
+}
+
 /// The death rites of the session a byte pump was watching.
 ///
 /// The app mutex is taken twice, with the reading a dying session owes between
@@ -597,6 +608,9 @@ pub(in crate::app) fn end_of_session(
     instance: Option<&SessionInstance>,
     screen: &ScreenHandle,
 ) {
+    let provider_exit = instance.is_some()
+        && !state.signals().is_shutting_down()
+        && session.confirmed_provider_exit();
     let ended_agent = {
         let mut s = LoggedAppLock::lock(state, "agent.session_end.capture");
         if !still_pumping(&s, key, session) {
@@ -623,6 +637,7 @@ pub(in crate::app) fn end_of_session(
                     key,
                     session,
                     instance,
+                    observed_session_end(state, provider_exit),
                     LifecycleDiagnostic {
                         event: "session_ended_observed",
                         origin: "session_output_closed",
@@ -964,6 +979,8 @@ impl ActivityPump {
             return;
         };
         let said = SelfReport::read(&session);
+        let provider_exit =
+            !state.signals().is_shutting_down() && session.confirmed_provider_exit();
         // Protocol sessions publish their final status before closing the
         // activity stream. Consume that exact boundary here as well as in the
         // watch pump: the two tasks race, and EOF must not call a completed
@@ -979,10 +996,12 @@ impl ActivityPump {
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return;
         }
-        let Some(unanswered_call_sequences) = s
-            .session_registry
-            .end_agent_stream_if_current(&self.key, &session, instance)
-        else {
+        let Some(unanswered_call_sequences) = s.session_registry.end_agent_stream_if_current(
+            &self.key,
+            &session,
+            instance,
+            observed_session_end(&state, provider_exit),
+        ) else {
             return;
         };
         match said.named {

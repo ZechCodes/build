@@ -974,6 +974,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         &local_transport,
     )
     .await;
+    app.begin_shutdown();
     // First, and without the app lock: a webhook step still running claims,
     // runs and posts nothing more.
     webhook_stop

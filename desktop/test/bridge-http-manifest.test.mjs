@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51";
+  "b8286793665e1f1962b0dc4564e5e8a6be38091adefa1a163f7de89918c53d39";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -31,12 +31,12 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 1535,
-    sourceCommit: "6952b376d7e5def71a2d070b1d994226f20c7b54",
-    sha256: "26e594a2574b58c4fcceaaba04cf66ec01effe03f9959221ed86a56f0c87ad82",
+    sourceTask: 1519,
+    sourceCommit: "ee0786b0c971e35c50de97cd019d2d0f70a97e96",
+    sha256: "38025228b055bab4b6e2bb11e257c5eb38e04640afe7f0b076e68622c70acf51",
   });
-  assert.equal(provenance.sourceTask, 1519);
-  assert.equal(provenance.sourceCommit, "ee0786b0c971e35c50de97cd019d2d0f70a97e96");
+  assert.equal(provenance.sourceTask, 1764);
+  assert.equal(provenance.sourceCommit, "25835ff9ace01fc81f34a0600c23dcb29c304340");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
@@ -174,8 +174,9 @@ test("reviewed upload exceptions and stream requirements remain exact", () => {
   assert.equal(route("thread.attach").requestMaxBytes, 7056044);
   assert.equal(route("fs.uploadChunk").requestMaxBytes, 5657944);
   assert.equal(route("fs.write").requestMaxBytes, 1463640);
+  const smallReplies = ["tasks.attach", "thread.attach", "fs.uploadChunk"];
   for (const operation of m.operations)
-    assert.equal(operation.responseMaxBytes, 8388608);
+    assert.equal(operation.responseMaxBytes, smallReplies.includes(operation.method) ? 65536 : 8388608);
   for (const method of [
     "changes.subscribe",
     "changes.unsubscribe",

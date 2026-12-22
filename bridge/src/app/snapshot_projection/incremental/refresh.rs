@@ -1,16 +1,22 @@
-use super::cache::{agent_states, captures, stat_versions, GlobalProjection};
+use super::cache::{agent_states, captures, owner_sessions, stat_versions, GlobalProjection};
 use super::layout::Layout;
+use super::owner_inputs::ActiveOwnerInputs;
 use super::rows::{self, Row};
 use super::*;
 use crate::app::DigestScope;
 use crate::thread::ThreadDetail;
+
+pub(super) struct OwnerChanges {
+    pub(super) dirty: BTreeSet<String>,
+    pub(super) elapsed: BTreeSet<String>,
+}
 
 impl GlobalProjection {
     pub(super) fn refresh(
         &self,
         app: &AppState,
         requested: &BTreeSet<String>,
-    ) -> Option<(Self, BTreeSet<String>)> {
+    ) -> Option<(Self, OwnerChanges)> {
         #[cfg(test)]
         let _layout_phase =
             crate::timing::phase_samples::phase("publication.incremental.layout_check");
@@ -21,11 +27,11 @@ impl GlobalProjection {
         }
         #[cfg(test)]
         drop(_layout_phase);
-        let (mut next, owners) = self.refresh_inputs(app, requested, current);
-        refresh_runs(app, &owners, &mut next.runs);
-        refresh_winners(app, &owners, &mut next.winners);
-        refresh_workspaces(app, &owners, &mut next.workspaces)?;
-        refresh_projects(app, &owners, &mut next.projects, projects);
+        let (mut next, changes) = self.refresh_inputs(app, requested, current);
+        refresh_runs(app, &changes.dirty, &mut next.runs);
+        refresh_winners(app, &changes.dirty, &mut next.winners);
+        refresh_workspaces(app, &changes.dirty, &mut next.workspaces)?;
+        refresh_projects(app, &changes.dirty, &mut next.projects, projects);
         next.tasks = rows::tasks(app.snapshot_watched_task_shared_rows(), &self.tasks);
         next.captures = captures(app);
         #[cfg(test)]
@@ -69,7 +75,7 @@ impl GlobalProjection {
         );
         #[cfg(test)]
         drop(_dynamic_phase);
-        Some((next, owners))
+        Some((next, changes))
     }
 
     pub(super) fn refresh_inputs(
@@ -77,12 +83,11 @@ impl GlobalProjection {
         app: &AppState,
         requested: &BTreeSet<String>,
         current: Arc<Layout>,
-    ) -> (Self, BTreeSet<String>) {
+    ) -> (Self, OwnerChanges) {
         #[cfg(test)]
         let _owners_phase =
             crate::timing::phase_samples::phase("publication.incremental.owner_inputs");
         let mut requested = requested.clone();
-        requested.extend(self.active_owners.iter().cloned());
         let agent_states = agent_states(app);
         requested.extend(
             agent_states
@@ -97,9 +102,41 @@ impl GlobalProjection {
                 .filter(|(id, token)| self.stat_versions.get(*id) != Some(*token))
                 .map(|(id, _)| id.clone()),
         );
-        let (owners, active_owners) = current.expand_owner_sets(app, &requested);
+        let sessions = owner_sessions(app);
+        requested.extend(
+            sessions
+                .iter()
+                .filter(|(id, summary)| self.owner_sessions.get(*id) != Some(*summary))
+                .map(|(id, _)| id.clone()),
+        );
+        let (changes, active_owners, owner_inputs) =
+            current.with_active_owners(app, |indexes, active| {
+                let inputs = ActiveOwnerInputs::capture_all(app, &active);
+                // A departing active owner gets one cleanup, even without a receipt.
+                requested.extend(self.active_owners.difference(&active).cloned());
+                requested.extend(
+                    active
+                        .iter()
+                        .filter(|owner| {
+                            let observed = inputs.get(*owner);
+                            observed.is_none() || observed != self.owner_inputs.get(*owner)
+                        })
+                        .cloned(),
+                );
+                let dirty = indexes.expand(&requested);
+                let elapsed = active
+                    .difference(&dirty)
+                    .filter(|owner| {
+                        inputs
+                            .get(*owner)
+                            .is_some_and(ActiveOwnerInputs::has_working_clock)
+                    })
+                    .cloned()
+                    .collect();
+                (OwnerChanges { dirty, elapsed }, active, inputs)
+            });
         #[cfg(test)]
-        super::super::work_counts::owner_closure::outputs(&owners, &active_owners);
+        super::super::work_counts::owner_closure::outputs(&changes.dirty, &active_owners);
         #[cfg(test)]
         drop(_owners_phase);
         #[cfg(test)]
@@ -109,15 +146,17 @@ impl GlobalProjection {
         next.layout = Some(current);
         next.structure = app.snapshot_projection_structure();
         next.active_owners = active_owners;
+        next.owner_inputs = Arc::new(owner_inputs);
+        next.owner_sessions = Arc::new(sessions);
         next.stat_versions = Arc::new(stat_versions);
         next.agent_states = Arc::new(agent_states);
         #[cfg(test)]
         drop(_clone_phase);
-        (next, owners)
+        (next, changes)
     }
 }
 
-fn run_stat(app: &AppState, owner: &str) -> Value {
+pub(super) fn run_stat(app: &AppState, owner: &str) -> Value {
     app.board
         .diff()
         .run_stat(owner)
@@ -198,7 +237,7 @@ fn refresh_projects(
             projects.contains(row.project_id.as_str())
                 || previous
                     .get(row.project_id.as_str())
-                    .is_some_and(|cached| project_counts_changed(row, cached))
+                    .is_some_and(|cached| project_row_changed(row, cached))
         })
         .map(|row| (row.project_id.clone(), row))
         .collect::<HashMap<_, _>>();
@@ -221,9 +260,12 @@ fn refresh_projects(
 
 /// Counts change without changing the registry's layout or requesting an owner.
 /// Project rows are rendered leaves, so inspecting them does not materialize a list.
-fn project_counts_changed(captured: &crate::app::ProjectListRow, cached: &Row) -> bool {
+fn project_row_changed(captured: &crate::app::ProjectListRow, cached: &Row) -> bool {
     let previous = cached.value.leaf().expect("project row is a rendered leaf");
     previous["open_tasks"].as_u64() != Some(captured.open_tasks)
         || previous["total_tasks"].as_u64() != Some(captured.total_tasks)
         || previous["workspaces"].as_u64() != u64::try_from(captured.workspaces).ok()
+        || previous["conversations"].as_array() != Some(&captured.conversations)
+        || previous["session_started_ms"].as_i64() != captured.session.session_started_ms
+        || previous["last_activity_ms"].as_i64() != captured.session.last_activity_ms
 }

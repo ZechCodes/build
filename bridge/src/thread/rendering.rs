@@ -112,7 +112,7 @@ impl Thread {
         }
     }
 
-    fn latest_digest_event(&self) -> Option<(ThreadEventKind, &str)> {
+    pub(crate) fn latest_digest_event(&self) -> Option<(ThreadEventKind, &str)> {
         self.items.iter().rev().find_map(|item| match item {
             ThreadItem::Event(event) => Some((event.event, event.created_at.as_str())),
             ThreadItem::Message(_) => None,

@@ -155,10 +155,6 @@ impl Layout {
         }
     }
 
-    pub fn expand_owners(&self, app: &AppState, requested: &BTreeSet<String>) -> BTreeSet<String> {
-        self.with_owner_inputs(app, |indexes, active| indexes.expand(active, requested))
-    }
-
     /// Keep a status-only publication compatible with the next incremental
     /// build. Every other captured layout input keeps its original fence.
     pub(super) fn refresh_source_sync_statuses(&mut self, app: &AppState) {
@@ -182,16 +178,13 @@ impl Layout {
         }
     }
 
-    pub fn expand_owner_sets(
+    pub(super) fn with_active_owners<T>(
         &self,
         app: &AppState,
-        requested: &BTreeSet<String>,
-    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        capture: impl FnOnce(&OwnerIndexes<'_>, BTreeSet<String>) -> T,
+    ) -> T {
         self.with_owner_inputs(app, |indexes, active| {
-            (
-                indexes.expand(active, requested),
-                indexes.expand(active, &BTreeSet::new()),
-            )
+            capture(indexes, indexes.expand(active))
         })
     }
 
@@ -224,7 +217,7 @@ impl Layout {
     }
 }
 
-struct OwnerIndexes<'a> {
+pub(super) struct OwnerIndexes<'a> {
     owners: HashMap<&'a str, &'a OwnerLayout>,
     conversations: HashMap<&'a str, Vec<&'a str>>,
     roots: HashMap<(&'a str, &'a std::path::Path), Vec<&'a str>>,
@@ -261,9 +254,8 @@ impl<'a> OwnerIndexes<'a> {
         indexes
     }
 
-    fn expand(&self, active: &BTreeSet<String>, requested: &BTreeSet<String>) -> BTreeSet<String> {
+    pub(super) fn expand(&self, requested: &BTreeSet<String>) -> BTreeSet<String> {
         let mut owners = requested.clone();
-        owners.extend(active.iter().cloned());
         let mut pending = owners.iter().cloned().collect::<Vec<_>>();
         while let Some(id) = pending.pop() {
             for dependency in self.dependencies(&id) {

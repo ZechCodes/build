@@ -1389,14 +1389,24 @@ workspace and project topology rather than rendering every inherited policy to
 check for changes. Workspace detail refresh batches affected owners and aliases
 through one registry and dependency scan. Fresh base rows and agent variants
 share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate. Active-owner and
-elapsed-time fields are still rendered afresh on each publication.
+composed or legacy rows without materializing an aggregate.
 
 Each incremental refresh discovers current active owners once and builds one
-owner dependency index. Two independent closure walks compute dirty owners and
-the next active set. Previous active owners and explicit state/stat changes join
-the dirty set only; an idle owner receives its cleanup refresh without staying
-active. Each pending owner and its aliases carry a revision. Only an accepted
+owner dependency index. The active set identifies which native inputs to sample.
+The renderer and the input comparison share the session samples captured for
+the same candidate. The accepted root retains roster, canonical history,
+attention, run, and session inputs for reuse. Structural changes use the full
+producer, and an owner with an unknown input or a missing creation clock still
+gets rebuilt. Explicit, live, session-summary, state, and stat changes enter the
+dirty set and follow the conversation and checkout dependencies. An owner leaving
+the active set gets one cleanup refresh. Rows kept through an elapsed tick patch
+working seconds from the saved start times using the candidate's clock. The
+same update applies to board winners, workspace details, and the push states
+for both winning and losing runs.
+The opt-in test verifier renders the retained rows again and compares their
+wire fields except `working_time.seconds`, outside the publication work counts.
+
+Each pending owner and its aliases carry a revision. Only an accepted
 publication acknowledges its captured revisions. A second mark for the same
 owner, a new sibling mark, or a rejected candidate leaves work for the next
 flush. Aggregate candidates validate the cache and push facts they started

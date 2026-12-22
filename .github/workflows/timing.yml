@@ -17,6 +17,7 @@ name: Bridge timing tests
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
 # (tests/bounded_task_carrier_perf.rs), aggregate task query latency
 # (tests/bounded_task_query_perf.rs), guard-free MCP SQL, catalog and review reads,
+# grouped MCP reads with AppState and both writer turns held,
 # retained history and long task open, contended maintenance guard drop,
 # the four owner-commit native snapshot scale rows at 16 and 32 agents per run,
 # stalled_stream_leaves_push_latency_p50_p95
@@ -227,6 +228,29 @@ jobs:
             grep -Fx -- "$test: test" <<< "$listed"
             nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
           done
+
+      - name: Grouped MCP reads with the app mutex and both writer turns held
+        if: ${{ !cancelled() }}
+        env:
+          BUILD_TEST_MCP_READ_TIMING: "1"
+        shell: bash
+        run: |
+          suite=app::tests::mcp_task_reads::guardfree
+          tests=(
+            "${suite}::mcp_guardfree_snapshot_lists_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_history_reads_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_auth_and_surface_refusals_precede_sql_and_app_wait"
+            "${suite}::mcp_guardfree_old_token_lease_cannot_revoke_replacement"
+            "${suite}::mcp_guardfree_update_refusal_precedes_auth_and_app_wait"
+            "${suite}::mcp_guardfree_project_sources_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_project_sources_enforce_surface_token_and_bound_project"
+            "${suite}::mcp_guardfree_project_sources_follow_source_add_remove_commits"
+          )
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --exact --list "${tests[@]}")
+          for test in "${tests[@]}"; do
+            grep -Fx -- "$test: test" <<< "$listed"
+          done
+          nice -n 10 cargo test --release --locked --lib -- --exact --test-threads=1 --nocapture "${tests[@]}"
 
       - name: Native snapshot reads with the app mutex held
         if: ${{ !cancelled() }}

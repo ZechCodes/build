@@ -10,7 +10,7 @@ fn legacy_request(fixture: &Fixture, action: BridgeAction) -> held::Request {
 }
 
 async fn successful_group(fixture: &Fixture, requests: Vec<held::Request>) {
-    successful_group_with_budget(fixture, requests, held::READ_BUDGET).await;
+    successful_group_with_budget(fixture, requests, held::read_budget()).await;
 }
 
 async fn successful_group_with_budget(

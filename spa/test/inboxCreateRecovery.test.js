@@ -4,9 +4,9 @@
 // every module and opens the page again on the same storage.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
-const mocks = vi.hoisted(() => ({ call: null, service: null, navigate: vi.fn(), refusePending: false }));
+const mocks = vi.hoisted(() => ({ call: null, service: null, navigate: vi.fn() }));
 vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: vi.fn() }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: vi.fn() }));
@@ -17,10 +17,6 @@ vi.mock("../src/core/writeOperationRuntime.js", async (original) => ({
 vi.mock("../src/core/changeEvents.js", async (original) => ({
   ...await original(), bridgeCapabilities: () => ({ agents: { projectWorkers: true } }),
 }));
-vi.mock("../src/core/localUiState.js", async (original) => {
-  const actual = await original();
-  return { ...actual, updateUiState: (...args) => (mocks.refusePending ? Promise.resolve(false) : actual.updateUiState(...args)) };
-});
 vi.mock("../src/core/motion.js", async (original) => ({ ...await original(),
   reveal: async (el) => { el.hidden = false; }, hide: async (el) => { el.hidden = true; }, settleHidden: (el) => { el.hidden = true; },
 }));
@@ -33,13 +29,21 @@ const workspaces = [{ id: "ws-1", workspace_id: "ws-1", name: "wire", deviceId: 
 const identity = { accountId: "account", deviceId: "dev-1", principalId: "user:account" };
 const never = () => new Promise(() => {});
 
+const TabChannel = globalThis.BroadcastChannel;
+
 let page;
+let pagesOpened = 0;
+let channels = [];
 let opened;
 let asked;
 let answers;
 let bridge;
 
+/** Opens the page. A device call reaches the bridge only from the page now
+ *  open, whichever page its form was mounted in. */
 async function loadPage() {
+  const thisPage = ++pagesOpened;
+  mocks.call = (...args) => (thisPage === pagesOpened ? call(...args) : never());
   vi.resetModules();
   document.body.innerHTML = '<button id="opener">New</button>';
   const [modal, state, store, cache, writes, methods] = await Promise.all([
@@ -121,9 +125,13 @@ const fill = (placement, name = "Rail") => {
   type("[name=agent-label]", name);
 };
 
-/** The page goes away mid-create. Nothing it was waiting for comes back to it. */
+/** The page goes away mid-create. Its modules outlive it here, so it is cut off
+ *  from the tab channel and the device: otherwise it would hear the next page's
+ *  writes and finish the create itself. */
 async function reload(restart = null) {
   await flush();
+  for (const channel of channels) channel.onmessage = null;
+  channels = [];
   opened = null;
   mocks.service = null;
   await loadPage();
@@ -135,9 +143,14 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   mocks.navigate.mockClear();
-  mocks.refusePending = false;
   mocks.service = null;
-  mocks.call = call;
+  channels = [];
+  vi.stubGlobal("BroadcastChannel", class extends TabChannel {
+    constructor(name) {
+      super(name);
+      channels.push(this);
+    }
+  });
   asked = [];
   bridge = { creates: [], cache: null };
   answers = {
@@ -156,6 +169,8 @@ afterEach(async () => {
   await opened?.close();
   opened = null;
   await flush();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("a reload while the agent is being added", () => {
@@ -368,12 +383,16 @@ describe("what is saved", () => {
   });
 
   it("sends no workspace request it could not save", async () => {
-    mocks.refusePending = true;
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
+      if (String(key).includes("ui-pending")) throw new DOMException("The disk is full.", "QuotaExceededError");
+      return put.call(this, record, key);
+    });
     await open({ projectKey: "dev-1/proj-1" });
     fill("new_workspace");
     await pressCreate();
+    await vi.waitFor(() => expect(error()).toContain("no workspace was created"), { timeout: 5000 });
     expect(asked).toEqual([]);
-    expect(error()).toContain("no workspace was created");
     expect(field("[name=workspace-label]").value).toBe("fresh");
   });
 

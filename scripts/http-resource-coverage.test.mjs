@@ -582,7 +582,8 @@ const sourceFingerprintParts = {
   // Inbox marking uses existing thread seen and tasks.read_through operations.
   // Task chat shares its page's read cursors, ask, comment, body and attachment routes.
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
-  "core/conversationHost.js": ["6dc0de07", "33228c01", "1e8baec8", "76be2a71", "bc81b379", "ea5fa704", "9ee4e7ad", "9e718e6d"],
+  // #303: the unread Back badge follows a local count; no RPC or method producer.
+  "core/conversationHost.js": ["51821759", "988a3c41", "d6a9db57", "bbd0b024", "64b1fe25", "f0ac4f0b", "6e70264c", "83f52755"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

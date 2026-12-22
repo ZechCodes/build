@@ -1,8 +1,9 @@
 // One task's discussion as a chat, mounted (#1665, under #1661).
 //
 // The inbox opens a task here instead of on its full page
-// (core/trackerTaskPage.js): the title, who it is with, what was said, what
-// the agent did, and a box to reply in. It is a second face on the same
+// (core/trackerTaskPage.js): the title, where it stands and who it is with,
+// the tasks it is tied to (core/taskChatRelations.js), what was said, what the
+// agent did, and a box to reply in. It is a second face on the same
 // record, so it keeps nothing of its own:
 //
 //   - it paints from the task's cache record and repaints when that record is
@@ -41,11 +42,10 @@ import { onBridgeGreeted } from "./changeEvents.js";
 import { subscribeCache } from "./localCache.js";
 import { readTaskRecord, taskAddress, taskRecordAt } from "./trackerCache.js";
 import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
-import { columnsOf, taskStatus } from "./trackerModel.js";
+import { columnsOf } from "./trackerModel.js";
 import { agentLabels, agentProviders, assignableAgents, projectName } from "./trackerAssignee.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { patchInnerHtml } from "./domPatch.js";
-import { statusChipHtml } from "./trackerChips.js";
 import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
 import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
 import { createTaskTimelineVisit } from "./taskTimelineReading.js";
@@ -54,6 +54,7 @@ import { captureTaskAction, dispatchTaskAction, DISMISS_TASK_ASK } from "./taskA
 import { matchesTaskRecord } from "./trackerTimeline.js";
 import { taskChatTimeline } from "./taskChatModel.js";
 import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMentionOptions } from "./taskChatRender.js";
+import { mountTaskChatRelations } from "./taskChatRelations.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
@@ -74,10 +75,10 @@ function createHeader(host, view) {
   const parts = { back: part("back-label"), title: part("title"), crumb: part("crumb"), identity: part("identity") };
   const singleOnly = [...host.querySelectorAll("[data-task-chat-single]")];
 
-  function paintTask(task, context, preview) {
+  function paintTask(task, context) {
     setText(parts.title, String(task.title || ""));
     patchInnerHtml(parts.crumb, taskChatCrumbHtml(task, context));
-    const identity = preview ? statusChipHtml(context.columns, taskStatus(task)) : taskChatIdentityHtml(task, context);
+    const identity = taskChatIdentityHtml(task, context);
     patchInnerHtml(parts.identity, identity);
     parts.identity.hidden = !identity;
   }
@@ -86,7 +87,7 @@ function createHeader(host, view) {
     host.dataset.header = view.header;
     singleOnly.forEach((element) => { element.hidden = view.header === "compact"; });
     if (parts.back) setText(parts.back, view.backLabel);
-    if (task || preview) paintTask(task || preview, context, !task);
+    if (task || preview) paintTask(task || preview, context);
     else {
       setText(parts.title, "");
       patchInnerHtml(parts.crumb, "");
@@ -139,6 +140,9 @@ export function mountTaskChat(host, options) {
     ? { task: state.task, rows, partial: state.partial, head: state.head } : null);
 
   const paintHeader = createHeader(host, view);
+  const relations = mountTaskChatRelations(host.querySelector("[data-task-chat-panels]"), {
+    deviceId: state.deviceId, projectId: state.projectId, taskId: state.taskId, call: state.callRpc,
+  });
   const loading = host.querySelector("[data-task-chat-loading]");
 
   function paintIdentity(drawn) {
@@ -183,6 +187,7 @@ export function mountTaskChat(host, options) {
     if (state.disposed) return;
     const drawn = context();
     paintIdentity(drawn);
+    relations.update(state.task, drawn);
     transcript.paint(how, drawn);
     composer.sync();
     openingHistory.advance();
@@ -297,6 +302,7 @@ export function mountTaskChat(host, options) {
       host.removeEventListener("click", onClick);
       stops.forEach((stop) => stop());
       stopPreview();
+      relations.dispose();
       openingHistory.dispose();
       composer.dispose();
       readMarks.dispose();

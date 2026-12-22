@@ -59,6 +59,7 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0;
   color: var(--secondary, var(--dim)); font-size: 13px;
 }
+.task-chat-identity > .task-status { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .task-chat-identity-agent, .task-chat-identity-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .task-chat-identity-branch > span:last-child { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .task-chat-identity-branch svg { width: 14px; height: 14px; flex: none; }
@@ -79,6 +80,26 @@
 .task-chat-header-actions { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 .task-chat[data-header="compact"] .task-chat-bar + .task-chat-heading { padding-top: 8px; }
 .task-chat-identity-agent > span:last-child { overflow-wrap: anywhere; }
+
+/* ── Related tasks (core/taskChatRelations.js) ──────────────────────────
+   The pill floats over the transcript (styles/floatingPanels.css); this is
+   the air that keeps it off the first message. */
+.floating-panels:not([hidden]) + .task-chat-scroll::before { content: ""; display: block; height: 34px; }
+.task-relations { list-style: none; margin: 0; padding: 0; }
+.task-relation { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+.task-relation-link {
+  flex: 1 1 auto; min-width: 0; padding: 7px 6px; margin-left: -6px; border-radius: 8px;
+  color: inherit; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere;
+}
+.task-relation-link:hover { background: var(--hover, var(--row-hover)); }
+.task-relation .task-status { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.task-relation-note { margin: 8px 0; color: var(--secondary, var(--dim)); font-size: 13px; }
+.task-relation-more { margin: 4px 0 0 -6px; }
+@media (any-pointer: coarse) {
+  .floating-panels:not([hidden]) + .task-chat-scroll::before { height: 42px; }
+  .task-relation { min-height: 44px; }
+  .task-relation-link { padding-block: 11px; }
+}
 
 /* ── Transcript ────────────────────────────────────────────────────────── */
 .task-chat-scroll {

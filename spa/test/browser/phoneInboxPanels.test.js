@@ -12,6 +12,7 @@ const box = (locator) => locator.evaluate((element) => element.getBoundingClient
 
 async function openPhoneInbox(page, basePath) {
   page.setDefaultTimeout(6000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await mountSidePanel(page, basePath);
   await page.locator("#inbox-open").click();
   await inboxChatRow(page);

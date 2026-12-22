@@ -284,8 +284,10 @@ it.each([
     expect(await panelState()).toEqual([face, open]);
     const search = page.locator(panelSearchSelector);
     expect(await search.isVisible()).toBe(searchVisible);
-    const workspace = page.locator('[data-select="workspace"]');
-    await workspace.focus();
+    // A phone's open Inbox makes the toolbar under it inert (#236).
+    const origin = open && face === "list" ? search : page.locator('[data-select="workspace"]');
+    await origin.focus();
+    expect(await isFocused(origin)).toBe(true);
 
     for (const shortcut of ["Control+k", "Meta+k"]) {
       const field = await openCenteredSearch(page, shortcut);
@@ -299,7 +301,7 @@ it.each([
       await page.keyboard.press("Escape");
       await searchDialog(page).waitFor({ state: "detached" });
       expect(await panelState()).toEqual([face, open]);
-      expect(await isFocused(workspace)).toBe(true);
+      expect(await isFocused(origin)).toBe(true);
     }
   }, { width, height: 800, hasTouch: width < 900 });
 }, 40_000);

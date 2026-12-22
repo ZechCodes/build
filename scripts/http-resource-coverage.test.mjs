@@ -383,7 +383,8 @@ const sourceFingerprintParts = {
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
-  "core/agentRail.js": ["29f857ae", "2230de83", "268ef57a", "d994ee03", "4860674f", "54fa7c29", "01d38228", "8663f58b"],
+  // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
+  "core/agentRail.js": ["c9c19520", "3e5ce826", "0b6f4296", "db9a38db", "5c731363", "2684d0e8", "f16c05d5", "8da0ba91"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -425,7 +426,8 @@ const sourceFingerprintParts = {
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
   "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
-  "core/chatRepository.js": ["f9a6ffaf", "69ac456d", "a4d161ac", "9943e9b0", "b2cc134d", "aecb59ab", "439f5f8e", "a30ed7c8"],
+  // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
+  "core/chatRepository.js": ["42e3a6ec", "528c3592", "955ab5db", "a021a5f7", "10a0fb7c", "d665a40e", "ff532221", "71284c71"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -584,7 +586,6 @@ const sourceFingerprintParts = {
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
   "core/taskView.js": ["a0d33122", "69f0e302", "f681ae3c", "89bdf6d1", "ae39e249", "7491c131", "606c31f4", "980f2674"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
-  "core/taskWaitingOnPage.js": ["e7b3407b", "26df03bd", "133d0d64", "79709a84", "065defea", "e54972c8", "800eb19d", "771259f2"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],

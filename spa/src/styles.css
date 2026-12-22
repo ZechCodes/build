@@ -2083,8 +2083,8 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .thread-outcome.blocked .thread-outcome-icon { background:color-mix(in srgb, var(--red) 15%, var(--panel)); color:var(--red); }
 .thread-outcome.blocked strong { color:var(--red); }
 .thread-status, .thread-anchor { color:var(--dim); font-size:11px; }
-.delivery-status.uncertain { color:var(--amber); }
-.delivery-status.failed { color:var(--red); }
+.delivery-status.uncertain, .chat-issue-icon.uncertain { color:var(--amber); }
+.delivery-status.failed, .chat-issue-icon.failed { color:var(--red); }
 .thread-anchor { padding:7px 12px 0; font-family:var(--mono); overflow-wrap:anywhere; }
 .thread-body { padding:12px; min-width:0; color:var(--ink2); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 /* ---- a fenced code block, wherever markdown is rendered (#50) -------------
@@ -2536,7 +2536,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* The icon shares the heading row. The body and its actions use both columns. */
 .chat-msg { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:6px; }
 .chat-msg > * { grid-column:1 / -1; min-width:0; }
-.chat-msg > .chat-avatar { grid-column:1; grid-row:1; align-self:center; }
+.chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
@@ -2560,6 +2560,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:20px; line-height:20px; }
 .chat-author { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--text, var(--ink)); font-size:14px; font-weight:650; }
+.chat-issue-icon { display:grid; place-items:center; width:16px; height:16px; }
+.chat-issue-icon svg { width:16px; height:16px; }
+.chat-issue { min-width:0; font-size:14px; font-weight:650; }
 .chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
 /* A speaker going on (core/thread.js `continuesRunAt`) is not named again:
    the face and the head are dropped and the words close up under the last. */

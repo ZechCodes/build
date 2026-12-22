@@ -319,10 +319,13 @@ async fn delayed_background_review_observations_leave_the_newer_close_or_refresh
             )
         };
         let accepted = versions();
+        let turn = service.wait_for_completed_turn();
+        tokio::pin!(turn);
+        assert!(futures_util::poll!(turn.as_mut()).is_pending());
         loaded.release();
         shared.scopes().wait_for_queue_len(1);
         drop(hold);
-        tokio::time::timeout(Duration::from_secs(10), service.wait_for_completed_turn())
+        tokio::time::timeout(Duration::from_secs(10), turn)
             .await
             .unwrap();
         assert_eq!(versions(), accepted, "stale publication after {method}");

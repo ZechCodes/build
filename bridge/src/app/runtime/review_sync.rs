@@ -1,6 +1,6 @@
 //! Daemon registration and post-persistence invalidation only.
 use crate::app::scopes::{OwnerChain, Reservation, ScopeLevel, ScopeSet};
-use crate::app::snapshot_projection::{WorkspaceReviewObservation, WorkspaceReviewReader};
+use crate::app::snapshot_projection::WorkspaceReviewReader;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::{BoardLists, Kind};

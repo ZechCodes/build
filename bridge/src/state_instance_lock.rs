@@ -3,27 +3,36 @@
 use build_bridge::config::BridgeConfig;
 use rustix::fs::{fcntl_lock, FlockOperation};
 use rustix::io::Errno;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const LOCK_FILE: &str = "bridge-instance.lock";
 
-/// Normally the task store and upload ledger share the channel's state root.
-/// An overridden task directory can move them to another state root. Lock
-/// that root as well, accounting for path aliases.
-pub(super) fn acquire(config: &BridgeConfig) -> Result<Vec<File>, String> {
-    let state_root = prepare_directory(&config.state_root)?;
-    let mut locks = vec![lock_directory(&state_root)?];
-    let task_state_root = config.task_state_root();
-    if task_state_root != config.state_root {
-        let task_state_root = prepare_directory(task_state_root)?;
-        if task_state_root != state_root {
-            locks.push(lock_directory(&task_state_root)?);
+/// Lock the channel state, the configured task-state root that holds the
+/// upload ledger, and the resolved task store's parent. Return the resolved
+/// task directory so startup opens the same store it locked.
+pub(super) fn acquire(config: &BridgeConfig) -> Result<(Vec<File>, PathBuf), String> {
+    let tasks_dir = config
+        .resolve_tasks_dir()
+        .map_err(|error| lock_error(config.task_state_root(), error))?;
+    let store_root = tasks_dir.parent().unwrap_or(&tasks_dir);
+    let mut locked = HashSet::new();
+    let mut locks = Vec::new();
+    for root in [
+        config.state_root.as_path(),
+        config.task_state_root(),
+        store_root,
+    ] {
+        let root = prepare_directory(root)?;
+        let metadata = fs::metadata(&root).map_err(|error| lock_error(&root, error))?;
+        if locked.insert((metadata.dev(), metadata.ino())) {
+            locks.push(lock_directory(&root)?);
         }
     }
-    Ok(locks)
+    Ok((locks, tasks_dir))
 }
 
 fn prepare_directory(directory: &Path) -> Result<PathBuf, String> {
@@ -49,12 +58,16 @@ fn lock_directory(directory: &Path) -> Result<File, String> {
         return Err(lock_error(directory, "expected a regular lock file"));
     }
     // Process-owned record locks are released on exit even if a forked
-    // child still has a copy of the descriptor. The lock filename stays put
-    // so every contender opens the same inode.
+    // child still has a copy of the descriptor. Closing any descriptor for
+    // this file in the bridge releases the lock, so only this guard should
+    // open it. Keep the filename in place so contenders open the same inode.
     match fcntl_lock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(file),
         Err(Errno::ACCESS | Errno::AGAIN) => Err(format!(
-            "another bridge is serving state directory {}",
+            "another bridge is serving state directory {}. \
+             To continue, stop the other bridge or its service first, or give this bridge its own state directory. \
+             Keep {LOCK_FILE} in place. Starting after deleting it creates a new lock inode \
+             and can let two bridges serve the same state.",
             directory.display()
         )),
         Err(error) => Err(lock_error(directory, io::Error::from(error))),

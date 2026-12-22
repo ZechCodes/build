@@ -86,9 +86,12 @@ fn main() {
         Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
         _ => {
             let config = bridge_config();
-            let _state_locks =
+            // Take ownership before recovery can relaunch a helper that
+            // changes state. A lock error defers recovery until startup can
+            // establish that no other bridge is serving that state.
+            let (_state_locks, tasks_dir) =
                 state_instance_lock::acquire(&config).unwrap_or_else(|error| exit_startup(error));
-            run_main_runtime(serve(config));
+            run_main_runtime(serve(config, tasks_dir));
         }
     }
 }
@@ -230,7 +233,7 @@ fn provision() {
     println!("{}", serde_json::to_string_pretty(&bundle).unwrap());
 }
 
-async fn serve(config: BridgeConfig) {
+async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
     build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.
@@ -248,7 +251,7 @@ async fn serve(config: BridgeConfig) {
             eprintln!("bridge update recovery: {error}");
         }
     }
-    let runtime = match resolve_runtime_paths(config) {
+    let runtime = match resolve_runtime_paths(config, tasks_dir) {
         Ok(runtime) => runtime,
         Err(error) => exit_startup(error),
     };
@@ -393,7 +396,10 @@ struct RuntimePaths {
     qa_agent: bool,
 }
 
-fn resolve_runtime_paths(config: BridgeConfig) -> Result<RuntimePaths, String> {
+fn resolve_runtime_paths(
+    config: BridgeConfig,
+    tasks_dir: std::path::PathBuf,
+) -> Result<RuntimePaths, String> {
     // Placeholders and completed checkouts must hash the same canonical root.
     std::fs::create_dir_all(&config.worktrees).map_err(|error| {
         format!(
@@ -415,7 +421,6 @@ fn resolve_runtime_paths(config: BridgeConfig) -> Result<RuntimePaths, String> {
         std::env::var("BRIDGE_QA_AGENT").as_deref(),
         Ok("1") | Ok("true")
     );
-    let tasks_dir = config.tasks_dir.clone();
     let state_root = config.task_state_root();
     let harness_context = HarnessContext::resolved_for_channel(
         config.mcp_socket.clone(),

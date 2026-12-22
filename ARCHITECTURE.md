@@ -2538,10 +2538,12 @@ cannot fix it asks the user on the task).
   completion marker run during Store startup before the writer and read pool are
   published. Before opening state, `serve` takes a nonblocking, exclusive
   process-owned advisory lock on `bridge-instance.lock` at the channel state
-  root and at a separately configured task-state root. The files stay in place
-  and the kernel releases the locks when the process exits, including after
-  runtime shutdown. Deploy and rollback stop the old unit before starting its
-  replacement. Older binaries need the same stop-before-start discipline.
+  root, the configured task-state root, and the resolved task store's parent
+  when it differs. The daemon opens the resolved store path. The files stay
+  in place and the kernel releases the locks when the process exits,
+  including after runtime shutdown. Deploy and rollback stop the old unit
+  before starting its replacement. Older binaries need the same
+  stop-before-start discipline.
   `buildctl migrate` apply and rollback still require both units stopped, and
   treat a leftover lock file as operational metadata. Live migration preview
   and the online backup subcommand read through SQLite without taking the

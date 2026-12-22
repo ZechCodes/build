@@ -4599,8 +4599,8 @@ viewport; a cold review still opens with the usual responsive columns or tabs.
 
 The comment bar mounts once beside the task page frame and stays aligned to
 the reading column as the page switches layouts. It shares the chat composer
-surface and controls. An empty draft keeps the field inline, and text moves
-the same field above the actions. The bar measures its height for the
+surface and controls (see [The message composer](#the-message-composer)). The
+bar measures its height for the
 scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
 covers. The jump pill floats above the bar without taking up room inside it.
@@ -8659,6 +8659,7 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
@@ -8901,6 +8902,36 @@ compact “D” corner bubble and the accessible description “Dev build”.
 `core/buildChannel.js` sets the tab title before boot and decorates the button
 when `connectionStatus.js` creates it; connection transitions retain that node.
 Production builds have neither the bubble nor its description.
+
+### The message composer
+
+Conversations and task comments share one composer: `core/composer.js` for the
+markup, draft and attachments, and `styles/composer.css` for the layout, which
+follows the composer's own width, never the window's. Each surface keeps its
+own submission rules.
+
+At rest it is one line. `composerExpansion.js` opens it while anything in it is
+in use: focus, a press on one of its controls, or a hold taken by a popover or
+a recording. Opening changes one class. The same nodes are laid out
+differently, so focus, caret, undo and an IME composition carry on. Files and
+viewing context stand in a scrolling strip above the box. A file's tile shows
+its picture or type; `composerTip.js` shows its name and
+`composerAttachmentPopover.js` its actions.
+
+`composerSettings.js` holds the model and its reasoning in one popover. Both are
+a draft until Apply. Popovers stand on `document.body`, take Escape with
+`preventDefault`, and so close before anything behind them.
+
+`composerAction.js` alone decides what the primary button does: stop a
+recording, then send, then stop the agent. Viewing context never enables Send
+by itself.
+
+`voiceRecorder.js` owns the microphone and the finished recording. The caller
+keeps one per conversation, so a recording survives the view being rebuilt.
+Only `start()` asks for the microphone, and it is released when recording ends
+for any reason. `composerVoice.js` covers the message field, and the text draft
+under it stays. What a recording is to the bridge is under Recordings in
+[Messages to agents](#messages-to-agents).
 
 ### Mermaid fences (#889)
 

@@ -36,7 +36,7 @@
 // and a pick-one-of-a-list cannot say it.
 
 import { esc, messageOf } from "./text.js";
-import { composerPartIds, autoGrow, mountComposerAttachments } from "./composer.js";
+import { composerPartIds, composerPreviewsHtml, autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountFilterMenu } from "./filterMenuControl.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
 import { confirmAction } from "./confirm.js";
@@ -167,7 +167,7 @@ const savedDraftFields = (saved) => ({
 ///
 /// The paperclip and tray stand with the draft, including before the bridge
 /// has greeted. A refused upload stays in the tray and says why.
-const bodyBoxHtml = () => `<div class="composer-tray" id="${ids.tray}" hidden></div>
+const bodyBoxHtml = () => `${composerPreviewsHtml(INPUT_ID)}
   <div class="composer attachable task-compose-body">
     <textarea id="${INPUT_ID}" rows="3" ${fieldTraits("prose")} placeholder="Anything the title leaves out (markdown)"></textarea>
     <div class="composer-bar">

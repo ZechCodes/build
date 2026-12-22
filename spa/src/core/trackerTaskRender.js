@@ -12,9 +12,9 @@ import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, numberHtml, stateMarkHtml, statusChipHtml, taskStalledHtml } from "./trackerChips.js";
-import { composerControlHtml, composerPartIds } from "./composer.js";
+import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
-import { ICON_REPLY } from "./icons.js";
+import { ICON_REPLY, ICON_SEND } from "./icons.js";
 import { commentReplyIndex, commentReplyHtml, commentRepliesHtml } from "./taskCommentReplies.js";
 import { taskLinkedReviewsHtml } from "./taskWorkReview.js";
 import { taskReviewSummaryHtml, taskReviewSummaryFor } from "./taskReviewSummaryRender.js";
@@ -291,7 +291,6 @@ export function timelineHtml(rows, context) {
 /// The ids `mountComposerAttachments` reads on the comment box. The textarea
 /// keeps the id it always had, so everything already addressing it still does.
 export const COMMENT_INPUT_ID = "task-comment";
-const commentParts = composerPartIds(COMMENT_INPUT_ID);
 
 /**
  * The comment box.
@@ -303,7 +302,8 @@ const commentParts = composerPartIds(COMMENT_INPUT_ID);
 /// is a comment, so a tray with something in it is as good as a draft.
 export const canComment = (draft, busy, hasFiles) => !busy && (Boolean(draft.trim()) || hasFiles);
 
-export const commentSendLabel = (busy) => (busy ? "sending…" : "Comment");
+/// The send button is an arrow; this is what it says to a pointer and a reader.
+export const commentSendLabel = (busy) => (busy ? "Sending…" : "Comment");
 
 const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-dock" data-task-comment-navigation>
 <div class="task-comment-bar" data-task-comment-bar>
@@ -318,13 +318,13 @@ const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-
       <button class="btn mini" type="button" data-task-comment-status hidden>Change status</button>
     </div>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
-    <div class="composer-tray" id="${commentParts.tray}" hidden></div>
+    ${composerPreviewsHtml(COMMENT_INPUT_ID)}
     ${taskSecretFormStatusHtml}
     ${composerControlHtml({
       inputId: COMMENT_INPUT_ID, value: draft, readOnly: busy, placeholder: "Comment on this task",
-      attachable: true, glassy: true, inline: true,
+      attachable: true, glassy: true,
       right: `<button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
-        <button class="btn primary composer-send composer-send-label" type="submit"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${commentSendLabel(busy)}</button>`,
+        <button class="btn primary composer-send" type="submit" aria-label="${commentSendLabel(busy)}" title="${commentSendLabel(busy)}"${canComment(draft, busy, hasFiles) ? "" : " disabled"}>${ICON_SEND}</button>`,
     })}
   </form>
 </div>

@@ -6,9 +6,9 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { composerHtml, composerPartIds, sendControlHtml } from "../src/core/composer.js";
+import { composerHtml, composerPartIds, paintSendControl, sendControlHtml } from "../src/core/composer.js";
 
-const styles = ["../src/styles.css", "../src/styles/shell.css"]
+const styles = ["../src/styles.css", "../src/styles/shell.css", "../src/styles/composer.css"]
   .map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8"))
   .join("\n");
 const markup = (over = {}) =>
@@ -25,11 +25,18 @@ describe("the composer action row", () => {
     expect(send).toBeGreaterThan(attach);
   });
 
-  it("keeps contextual rows above the bordered input and omits visual shortcut and menu arrows", () => {
+  it("keeps what goes with the message in one row above the box", () => {
     const html = markup({ modelMenu: true });
-    expect(html.indexOf("composer-context")).toBeLessThan(html.indexOf('class="composer attachable"'));
-    expect(html.indexOf("composer-tray")).toBeLessThan(html.indexOf('class="composer attachable"'));
+    const box = html.indexOf('class="composer composer-row attachable"');
+    expect(html.indexOf('class="composer-previews"')).toBeGreaterThan(-1);
+    expect(html.indexOf("composer-tray")).toBeLessThan(html.indexOf("composer-context"));
+    expect(html.indexOf("composer-context")).toBeLessThan(box);
     expect(html).not.toContain("composer-shortcut");
+  });
+
+  it("scrolls the row above the box sideways instead of wrapping it", () => {
+    expect(styles).toMatch(/\.composer-previews\s*\{[^}]*overflow:auto hidden/);
+    expect(styles).toMatch(/\.composer-previews > :is\(\.composer-tray, \.composer-context\)\s*\{[^}]*flex-wrap:nowrap/);
   });
 
   it("renders send as an icon-only arrow", () => {
@@ -48,7 +55,7 @@ describe("the composer action row", () => {
 
   it("clears the create button vertically, never by stranding the actions", () => {
     expect(styles).not.toMatch(/\.composer-bar\s*\{[^}]*padding-right:\s*var\(--fab-clear\)/);
-    expect(styles).toMatch(/\.composer-actions\s*\{[^}]*margin-left:\s*auto/);
+    expect(styles).toMatch(/\.composer-row \.composer-actions\s*\{[^}]*grid-area:1 \/ 3/);
   });
 
   it("lets the rail footer overlay the transcript and reserves its measured height in the scroller", () => {
@@ -60,9 +67,7 @@ describe("the composer action row", () => {
     expect(styles).toMatch(/\.rail-footer\s*\{[^}]*display:flex[^}]*flex-direction:column/);
     expect(styles).toMatch(/\.rail-composer\s*\{[^}]*min-height:0[^}]*display:flex[^}]*flex-direction:column/);
     expect(styles).toMatch(/\.rail-composer \.thread-composer\s*\{[^}]*min-height:0[^}]*display:flex/);
-    expect(styles).toMatch(/\.rail-composer \.composer\s*\{[^}]*min-height:0[^}]*display:flex/);
-    expect(styles).toMatch(/\.rail-composer \.composer-bar\s*\{[^}]*flex:none/);
-    expect(styles).toMatch(/\.rail-composer \.composer textarea\s*\{[^}]*flex:1 1 auto[^}]*overflow-y:auto/);
+    expect(styles).toMatch(/\.rail-composer \.composer\s*\{[^}]*flex:0 1 auto[^}]*min-height:0/);
   });
 });
 
@@ -99,5 +104,19 @@ describe("the send control", () => {
     expect(markup()).toContain(`id="${parts.sendControl}"`);
     expect(sendControlHtml({ sendId: "s", canInterrupt: false })).toContain('id="s"');
     expect(sendControlHtml({ sendId: "s", canInterrupt: true })).toContain('data-action="stop"');
+  });
+
+  // The icon eases in when Send becomes Stop, never as the page first paints.
+  it("marks the control as swapped only when a painted action changes", () => {
+    const control = { innerHTML: "", dataset: {} };
+    const idle = sendControlHtml({ sendId: "s" });
+    const stop = sendControlHtml({ sendId: "s", canInterrupt: true });
+    expect(paintSendControl(control, idle, null)).toBe(true);
+    expect(control.dataset.swapped).toBeUndefined();
+    expect(paintSendControl(control, idle, idle)).toBe(false);
+    expect(control.dataset.swapped).toBeUndefined();
+    expect(paintSendControl(control, stop, idle)).toBe(true);
+    expect(control.innerHTML).toBe(stop);
+    expect(control.dataset.swapped).toBe("");
   });
 });

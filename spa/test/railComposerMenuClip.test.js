@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
-// How far the composer's model and reasoning menus may reach.
-//
-// The box they hang from is the panel's foot — three rows tall, with the
-// conversation above it — so both menus open UPWARD, over the thread. A model
-// name is wider than the button that states it, so on a phone the menu reaches
-// left of the composer's own edge as well.
-//
-// core/splitButton.js lifts a menu inside a scroller to `position:fixed`, which
-// takes it out of the FLOW but not out of a clip: an ancestor that hides its
-// overflow still cuts a fixed descendant wherever that ancestor is its
-// containing block, which the composer is on an engine that reads its glass
-// (-webkit-backdrop-filter) that way. So the boxes between the menu and the
-// panel must not clip at all.
+// How far the composer's model settings may reach. They are wider than the
+// button that opens them, so they stand on the page's body, where no box of the
+// panel can clip them. The boxes themselves stay unclipped for the tooltips and
+// focus rings on the row.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -42,6 +33,7 @@ const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agent
 const { mountComposerModelMenu } = await import("../src/core/composer.js");
 const { wipeCache } = await import("../src/core/localCache.js");
 const { writeRailWorkItem } = await import("./railCacheFixture.js");
+const { settingsButton, settingsPopover } = await import("./composerSettingsControl.js");
 
 const CATALOG = {
   default_provider: "claude",
@@ -70,13 +62,13 @@ let rail = null;
 
 const panel = () => document.getElementById("rail-panel");
 
-/** The rail's own composer under ag-1's conversation, with both menus painted
+/** The rail's own composer under ag-1's conversation, with its settings painted
  *  on it. The rail reads its agents off the cache, so the row goes there, and
  *  the agent's bubble says the conversation is up rather than the new-agent
  *  panel (#258). The rail asks its device for the catalog and this mount has no
- *  device, so the menus are hung here the way the rail hangs them once its
+ *  device, so the settings are hung here the way the rail hangs them once its
  *  answer lands. */
-const mountRailWithMenus = async () => {
+const mountRailWithSettings = async () => {
   await writeRailWorkItem(branchRow());
   rail = mountAgentRail(document.getElementById("agent-rail"), {
     kind: "branch",
@@ -95,13 +87,6 @@ const mountRailWithMenus = async () => {
   }).set(CATALOG, "claude", { provider: "claude", model: "claude-haiku-4-5", effort: "high" });
 };
 
-/** Every box between a menu and the panel — what has to let it out. */
-const boxesAroundMenu = (menu) => {
-  const chain = [];
-  for (let box = menu.parentElement; box && box !== panel(); box = box.parentElement) chain.push(box);
-  return chain;
-};
-
 beforeEach(async () => {
   document.body.innerHTML = bodyHtml;
   localStorage.clear();
@@ -115,36 +100,21 @@ afterEach(() => {
   rail = null;
 });
 
-describe("the menus on the composer's row", () => {
-  it("hangs both of them inside the composer's own box", async () => {
-    await mountRailWithMenus();
-    for (const selector of ["#railinputmodel", "#railinputreasoning"]) {
-      const menu = panel().querySelector(`${selector} .splitmenu`);
-      expect(menu).toBeTruthy();
-      const boxes = boxesAroundMenu(menu);
-      for (const ancestor of [".splitbtn", ".composer.attachable.composer-glass", ".thread-composer"]) {
-        expect(boxes.some((box) => box.matches(ancestor)), ancestor).toBe(true);
-      }
-    }
+describe("the model settings on the composer's row", () => {
+  it("open outside every box of the panel, so none of them can cut it", async () => {
+    await mountRailWithSettings();
+    settingsButton(panel()).click();
+    expect(settingsPopover()).not.toBeNull();
+    expect(settingsPopover().parentElement).toBe(document.body);
   });
 });
 
 describe("the rail composer's stylesheet", () => {
   const threadComposerRule = () => shellCss.match(/\.rail-composer \.thread-composer \{[^}]*\}/)[0];
   const composerBoxRule = () => shellCss.match(/\.rail-composer \.composer \{[^}]*\}/)[0];
-  const composerTextRule = () => shellCss.match(/\.rail-composer \.composer textarea \{[^}]*\}/)[0];
 
-  // Both boxes are flex columns whose rows scroll themselves (the tray, the
-  // text), so neither needs to hide what is inside it — and hiding it is what
-  // cut the model menu off at the composer's left edge.
-  it("lets a menu out of the boxes it hangs from", () => {
+  it("cuts nothing off at the composer's edge", () => {
     expect(threadComposerRule()).not.toMatch(/overflow:(hidden|clip|auto|scroll)/);
     expect(composerBoxRule()).not.toMatch(/overflow:(hidden|clip|auto|scroll)/);
-  });
-
-  // The rows inside still scroll rather than growing without end.
-  it("keeps the rows that scroll scrolling", () => {
-    expect(composerTextRule()).toMatch(/overflow-y:auto/);
-    expect(shellCss).toMatch(/\.rail-composer \.composer-context,\.rail-composer \.composer-tray\{[^}]*overflow-y:auto\}/);
   });
 });

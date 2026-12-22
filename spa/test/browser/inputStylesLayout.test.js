@@ -87,11 +87,11 @@ async function assertTextControls(page, surface) {
     }
     if (field.glass || field.editor) {
       expect(field.borderWidth, label).toBe("0px");
-      expect(field.radius, label).toBe(field.editor ? "0px" : "12px 12px 0px 0px");
+      expect(field.radius, label).toBe(field.editor ? "0px" : "8px");
       expect(field.resize, label).toBe("none");
       if (field.rail) {
-        expect(field.minHeight, label).toBe("36px");
-        expect(parseFloat(field.maxHeight), label).toBe(await page.evaluate(() => innerHeight * 0.4));
+        // Not in use, the field is one line whatever the draft holds.
+        expect(field.height, label).toBe("36px");
       }
     }
     if (field.tag === "INPUT") {

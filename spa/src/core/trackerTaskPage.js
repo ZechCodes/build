@@ -763,7 +763,10 @@ export function mountTaskPage(host, options) {
     const hasAttachments = state.files.length > 0 || commentSecretsForm.hasContent();
     send.disabled = !canComment(state.draft, field.readOnly || hasSubmittedComment(), hasAttachments);
     const label = commentSendLabel(state.sending);
-    if (send.textContent !== label) send.textContent = label;
+    if (send.title !== label) {
+      send.title = label;
+      send.setAttribute("aria-label", label);
+    }
   }
 
   function syncTerminalComment(field) {

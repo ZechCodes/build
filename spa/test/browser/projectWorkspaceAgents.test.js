@@ -411,24 +411,27 @@ it("refreshes a new chat's Opus choices in the open tab and sends the concrete p
     await followNewAgentLink(page);
     await page.locator('.rail-harness-choice[data-provider="claude_adk"].chosen').waitFor();
 
-    const menu = page.locator(".composer-model .caret");
-    const alias = page.locator('.composer-model [data-action="model:opus"]');
-    const pin = page.locator('.composer-model [data-action="model:claude-opus-5-6"]');
-    await menu.click();
-    await expect.poll(() => alias.textContent()).toContain("Claude Opus 5.5");
-    expect(await pin.count()).toBe(0);
-    await menu.click();
+    const settings = page.locator(".composer-model-button");
+    const option = (id) => page.locator(".composer-settings:not([inert]) .composer-option", {
+      has: page.locator(`input[value="${id}"]`),
+    });
+    const press = (action) => page.locator(`.composer-settings:not([inert]) [data-settings="${action}"]`).click();
+    await settings.click();
+    await expect.poll(() => option("opus").textContent()).toContain("Claude Opus 5.5");
+    expect(await option("claude-opus-5-6").count()).toBe(0);
+    await press("cancel");
 
     await offer("5.6");
-    await menu.click();
-    await pin.waitFor();
-    expect(await alias.textContent()).toContain("Claude Opus 5.6");
-    await pin.click();
+    await settings.click();
+    await option("claude-opus-5-6").waitFor();
+    expect(await option("opus").textContent()).toContain("Claude Opus 5.6");
+    await option("claude-opus-5-6").click();
+    await press("apply");
 
     await offer("5.5");
-    await menu.click();
-    await expect.poll(() => alias.textContent()).toContain("Claude Opus 5.5");
-    await menu.click();
+    await settings.click();
+    await expect.poll(() => option("opus").textContent()).toContain("Claude Opus 5.5");
+    await press("cancel");
     await page.locator(INPUT).fill("Check the project");
     await page.locator(".composer-send").click();
     await page.waitForFunction(() => window.__workerCalls.some(({ method }) => method === "agent.add"));

@@ -122,7 +122,6 @@
 /* The body box is the chat composer's, so the paperclip, the tray, the drop
    mask and the paste all look and behave the way they do in a conversation. */
 .task-compose-body { background:var(--panel); }
-.task-compose .composer-tray:not([hidden]) { display:flex; flex-wrap:wrap; gap:6px; }
 /* The bar under the body holds only the paperclip here — there is no model to
    pick and no arrow to send — so it hugs the box instead of sitting on a row
    of its own. */
@@ -821,28 +820,7 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
 .task-composer .composer-attach[hidden] { display:none; }
 .task-composer > [data-comment-recovery]:empty { display:none; }
 .task-composer > [data-comment-recovery] { max-height:20dvh; overflow:auto; }
-/* Keep the controls in the bottom right and grow a row underneath the same
-   editor as soon as it contains text. Focus and empty attachment drafts keep
-   the compact layout, and the textarea never leaves the grid. */
-.composer.composer-inline {
-  --composer-toolbar-height:calc(var(--composer-control-size) + 2 * var(--composer-toolbar-inset));
-  display:grid; grid-template-columns:minmax(0, 1fr) auto; grid-template-rows:auto 0px;
-  transition:border-color var(--motion-fast), box-shadow var(--motion-fast), grid-template-rows var(--motion-base) var(--ease-out);
-}
-.composer.composer-inline > textarea {
-  grid-area:1 / 1; min-height:var(--composer-toolbar-height);
-  max-height:calc(.4 * var(--task-comment-viewport-height, 100dvh)); overflow-y:auto;
-}
-.composer-inline > .composer-bar { grid-area:1 / 2 / 3 / 3; align-self:end; }
-.composer-inline:has(> textarea:not(:placeholder-shown)) { grid-template-rows:auto var(--composer-toolbar-height); }
-.composer-inline > textarea:not(:placeholder-shown) { grid-column-end:3; }
-.composer-inline .composer-attach .splitmenu { right:0; left:auto; }
-@media (prefers-reduced-motion:reduce) {
-  .composer.composer-inline { transition:none; }
-}
-.task-composer .composer-tray:not([hidden]) {
-  display:flex; flex-wrap:wrap; gap:6px; max-height:20dvh; overflow-y:auto;
-}
+.task-composer { --composer-text-max:calc(.4 * var(--task-comment-viewport-height, 100dvh)); }
 
 /* Task info and the dependency editor share the same section treatment. */
 .task-info-modal { width:100%; max-width:520px; max-height:90dvh; overflow:auto; overscroll-behavior:contain; }

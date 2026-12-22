@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mountComposerSettings } from "../src/core/composerSettings.js";
+import { chosen, offered, pickOption, pressSettings, settingsButton, settingsPopover } from "./composerSettingsControl.js";
+
+const CATALOG = {
+  default_provider: "claude_adk",
+  providers: [{
+    id: "claude_adk", label: "Claude Code", efforts: ["low", "high"],
+    models: [
+      { id: "claude-opus-5", label: "Claude Opus 5", supports_effort: true },
+      { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", supports_effort: false },
+    ],
+  }],
+};
+let slot, onChoose, release, settings;
+beforeEach(() => {
+  document.body.innerHTML = '<div id="slot"></div>';
+  slot = document.querySelector("#slot");
+  onChoose = vi.fn();
+  release = vi.fn();
+  settings = mountComposerSettings(slot, { onChoose, hold: () => release });
+  settings.set(CATALOG, "claude_adk", { provider: "claude_adk", model: "claude-opus-5", effort: "low" }, "claude-opus-5", "low");
+});
+const button = () => settingsButton(slot);
+
+describe("the composer's model settings", () => {
+  it("shows only the model's family, and says the version to a reader", () => {
+    expect(button().textContent.trim()).toBe("Opus");
+    expect(button().getAttribute("aria-label")).toContain("Opus 5");
+  });
+
+  it("applies a model and a reasoning level together", () => {
+    button().click();
+    pickOption("effort", "high");
+    expect(onChoose).not.toHaveBeenCalled();
+    pressSettings("apply");
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "claude-opus-5", effort: "high" }));
+    expect(settingsPopover()).toBeNull();
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("asks no reasoning level of a model that takes none", () => {
+    button().click();
+    pickOption("model", "claude-haiku-4-5");
+    expect(offered("effort")).toEqual([]);
+    pressSettings("apply");
+    expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ model: "claude-haiku-4-5", effort: "" }));
+  });
+
+  it("changes nothing on Cancel, and starts from the standing choice next time", () => {
+    button().click();
+    pickOption("model", "claude-haiku-4-5");
+    pressSettings("cancel");
+    expect(onChoose).not.toHaveBeenCalled();
+    button().click();
+    expect(chosen("model")).toBe("claude-opus-5");
+  });
+
+  it("keeps an unapplied choice when the catalog refreshes under it", () => {
+    button().click();
+    pickOption("model", "claude-haiku-4-5");
+    settings.set(structuredClone(CATALOG), "claude_adk", { provider: "claude_adk", model: "claude-opus-5", effort: "low" }, "claude-opus-5", "low");
+    expect(chosen("model")).toBe("claude-haiku-4-5");
+  });
+
+  it("closes when the conversation behind it moves to another harness", () => {
+    button().click();
+    settings.set(CATALOG, "codex", { provider: "codex", model: "", effort: "" });
+    expect(settingsPopover()).toBeNull();
+  });
+
+  it("closes on a second press of its button", () => {
+    button().click();
+    button().click();
+    expect(settingsPopover()).toBeNull();
+  });
+
+  it("offers the harness the agent is on, and no other", () => {
+    button().click();
+    expect(offered("model")).toEqual(["claude-opus-5", "claude-haiku-4-5"]);
+    expect(offered("effort")).toEqual(["low", "high"]);
+  });
+});
+
+describe("the model the agent is running on", () => {
+  const running = (choice, activeModel, activeEffort = "") =>
+    settings.set(CATALOG, "claude_adk", { provider: "claude_adk", model: "", effort: "", ...choice }, activeModel, activeEffort);
+
+  it("stands on the button and in the popover when nothing was chosen", () => {
+    running({}, "claude-opus-5", "high");
+    expect(button().textContent.trim()).toBe("Opus");
+    button().click();
+    expect(chosen("model")).toBe("claude-opus-5");
+    expect(chosen("effort")).toBe("high");
+  });
+
+  it("gives way on the button to the next start's model, which the title explains", () => {
+    running({ model: "claude-haiku-4-5" }, "claude-opus-5");
+    expect(button().textContent.trim()).toBe("Haiku");
+    expect(button().title).toBe("Running Claude Opus 5. Claude Haiku 4.5 at the next start.");
+  });
+
+  it("does not pass its reasoning level off as the next model's", () => {
+    running({ model: "claude-opus-5" }, "claude-haiku-4-5", "high");
+    button().click();
+    expect(chosen("effort")).toBeNull();
+  });
+
+  it("repaints the button when it moves", () => {
+    running({}, "claude-opus-5");
+    running({}, "claude-haiku-4-5");
+    expect(button().textContent.trim()).toBe("Haiku");
+  });
+});
+
+describe("the update note (#205)", () => {
+  const OLD_CLI = {
+    ...CATALOG,
+    providers: [{
+      ...CATALOG.providers[0], cli_name: "Claude Code", cli_version: "2.1.280",
+      unavailable: [{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", requires_cli: "2.1.284" }],
+    }],
+  };
+  const note = () => settingsPopover().querySelector(".model-update-note");
+
+  it("names the models this machine's CLI is too old for, and never offers them", () => {
+    settings.set(OLD_CLI, "claude_adk", { provider: "claude_adk", model: "", effort: "" });
+    button().click();
+    expect(note().textContent).toBe("Update Claude Code to 2.1.284+ for Claude Sonnet 5.5.");
+    expect(offered("model")).toEqual(["claude-opus-5", "claude-haiku-4-5"]);
+  });
+
+  it("is absent when the CLI runs every model", () => {
+    button().click();
+    expect(note()).toBeNull();
+  });
+});

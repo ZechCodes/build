@@ -10,6 +10,8 @@ import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
 import { called, holds, painted } from "./waits.js";
+import { tileName } from "./composerTiles.js";
+import { applySettings, chosen, offered, pressSettings, settingsButton } from "./composerSettingsControl.js";
 
 /** The one bridge this file's device answers through: a test that hands over
  *  a new `call` is that bridge answering differently, not another machine. */
@@ -240,10 +242,16 @@ const CATALOG = {
 
 const railHost = () => document.getElementById("agent-rail");
 const waitForRailPaint = (assertion) => painted(holds(assertion), railHost());
-const modelMenuButton = () => railHost().querySelector(".composer-model .caret");
-const menuItem = (action) => railHost().querySelector(`.composer-model .mi[data-action="${action}"]`);
-const reasoningMenuButton = () => railHost().querySelector(".composer-reasoning .caret");
-const reasoningMenuItem = (action) => railHost().querySelector(`.composer-reasoning .mi[data-action="${action}"]`);
+const modelButton = () => settingsButton(railHost());
+const modelSaid = () => modelButton().getAttribute("aria-label");
+const chooseSettings = (choice) => applySettings(railHost(), choice);
+/** What the open settings stand on, read and closed again. */
+const standingSettings = () => {
+  modelButton().click();
+  const standing = { model: chosen("model"), effort: chosen("effort") };
+  pressSettings("cancel");
+  return standing;
+};
 const bubbles = () => [...railHost().querySelectorAll(".rail-bubble")];
 const bubbleTooltip = (bubble) => JSON.parse(bubble.dataset.railTooltip);
 const livePainters = () => painters.filter((painter) => !painter.destroyed);
@@ -454,7 +462,7 @@ it("paints cached conversation, pills and models while enabled environment-secre
     await vi.waitFor(() => {
       expect(panel()?.textContent).toContain("cached conversation");
       expect(railHost().querySelector('[data-surface-kind="shells"]')).toBeTruthy();
-      expect(menuItem("model:claude-opus-5")).toBeTruthy();
+      expect(modelButton()).toBeTruthy();
     });
     expect(held).toEqual(expect.arrayContaining(["environment-support", "projects"]));
   } finally {
@@ -2070,7 +2078,7 @@ describe("the rail over a machine that is asked nothing", () => {
     drop.dataTransfer = { files: [new File(["notes"], "reopen.txt", { type: "text/plain" })], items: [], types: ["Files"] };
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').dispatchEvent(drop);
     await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("false"));
-    await waitForRailPaint(() => expect(panel()?.querySelector(".composer-chip-name")?.textContent).toBe("reopen.txt"));
+    await waitForRailPaint(() => expect(tileName(panel()?.querySelector(".composer-chip"))).toBe("reopen.txt"));
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-1"]);
   });
@@ -2907,7 +2915,7 @@ describe("the bubble strip", () => {
     expect(bubbles()[1].classList.contains("active")).toBe(true);
     expect(panel().getAttribute("aria-hidden")).toBe("false");
     const chips = [...panel().querySelectorAll(".composer-chip")];
-    expect(chips.map((chip) => chip.querySelector(".composer-chip-name").textContent)).toEqual(["shot.png"]);
+    expect(chips.map(tileName)).toEqual(["shot.png"]);
     expect(callsTo("thread.attach")[0].params).toMatchObject({ entity_id: "run-3", filename: "shot.png" });
   });
 
@@ -5106,7 +5114,7 @@ describe("the chat tab of a branch with no agent", () => {
     card("pi").click();
     await flush();
     expect(chosenCard().dataset.provider).toBe("pi");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(standingSettings().effort).toBe("high");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "pi", effort: "high" });
@@ -5149,8 +5157,8 @@ describe("the chat tab of a branch with no agent", () => {
     card("claude_adk").click();
     await flush();
     expect(chosenCard().dataset.provider).toBe("claude_adk");
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5166,7 +5174,7 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
     expect(chosenCard().dataset.provider).toBe("claude_adk");
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5203,13 +5211,12 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
     // Nothing on the wire: there is no agent yet to hold a choice, and this
     // checkout may never be adopted at all.
     expect(callsTo("agent.choose")).toEqual([]);
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5275,24 +5282,18 @@ describe("the composer's model menu", () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "low" })] });
     await mount();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("low");
-    modelMenuButton().click();
-    expect([...railHost().querySelectorAll(".composer-model .mi")].map((mi) => mi.dataset.action)).toEqual([
-      "model:claude-opus-5", "model:claude-haiku-4-5",
-    ]);
-    reasoningMenuButton().click();
-    expect([...railHost().querySelectorAll(".composer-reasoning .mi")].map((mi) => mi.dataset.action)).toEqual([
-      "effort:low", "effort:high",
-    ]);
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "low" });
+    modelButton().click();
+    expect(offered("model")).toEqual(["claude-opus-5", "claude-haiku-4-5"]);
+    expect(offered("effort")).toEqual(["low", "high"]);
   });
 
   it("persists the choice on the entity, saying nothing about the harness", async () => {
     payload = branchRow({ agents: [agent()] });
     await mount();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
 
     expect(callsTo("agent.choose")[0].params).toEqual({
@@ -5304,26 +5305,24 @@ describe("the composer's model menu", () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "" })] });
     await mount();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
-    reasoningMenuButton().click();
-    reasoningMenuItem("effort:high").click();
+    chooseSettings({ effort: "high" });
     await flush();
 
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "high" })] });
     await pushRow();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
   });
 
   it("says the model the open agent is actually running on, with no second round trip", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "claude-opus-5", active_effort: "high" })] });
     await mount();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
     expect(callsTo("agent.choose")).toEqual([]);
   });
 
@@ -5342,23 +5341,22 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
 
     expect(callsTo("agent.choose")[0].params).toEqual({
       entity_id: "run-3", agent_id: "ag-1", model: "claude-haiku-4-5", effort: "", expected_choice_revision: 0,
     });
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5 → Claude Haiku 4.5");
-    expect(menuItem("model:claude-haiku-4-5").className).toContain("on");
+    expect(modelSaid()).toContain("Running Claude Opus 5. Claude Haiku 4.5 at the next start.");
+    expect(standingSettings().model).toBe("claude-haiku-4-5");
   });
 
   it("says the harness's defaults stand when an agent has never run and chose nothing", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "" })] });
     await mount();
 
-    expect(modelMenuButton().textContent).toContain("Harness default");
-    expect(reasoningMenuButton().textContent).toContain("Default effort");
+    expect(modelButton().textContent.trim()).toBe("Model");
+    expect(standingSettings()).toEqual({ model: null, effort: null });
   });
 
   it("moves the label the instant a model is picked, before agent.choose answers", async () => {
@@ -5373,13 +5371,12 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
 
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
     expect(callsTo("agent.choose")).toHaveLength(1);
     await flush();
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
   });
 
   it("does not send with the old model while a newly picked model is still applying", async () => {
@@ -5395,8 +5392,7 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     const composer = panel().querySelector("#railinput");
     composer.value = "use the new model";
     composer.dispatchEvent(new Event("input", { bubbles: true }));
@@ -5432,14 +5428,11 @@ describe("the composer's model menu", () => {
     });
     await mount();
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
-    reasoningMenuButton().click();
-    reasoningMenuItem("effort:high").click();
+    chooseSettings({ effort: "high" });
     await flush();
 
     const composer = panel().querySelector("#railinput");
@@ -5476,17 +5469,15 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
     expect(callsTo("agent.choose")).toHaveLength(1);
 
     await pushRow(branchRow({ agents: [agent({ model: "claude-opus-5", topic: "Still on the old model" })] }));
     await waitForRailPaint(() => expect(headWho()).toBe("Still on the old model"));
 
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
-    modelMenuButton().click();
-    expect(menuItem("model:claude-haiku-4-5").className).toContain("on");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
+    expect(standingSettings().model).toBe("claude-haiku-4-5");
   });
 
   it("says a refusal the standard way and puts the menu back on what the bridge holds", async () => {
@@ -5499,15 +5490,14 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
 
     expect(notifyError).toHaveBeenCalledWith(
       "Could not set the model",
       "agent.choose: the agent is locked to Claude Code",
     );
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
   });
 });
 
@@ -6218,7 +6208,7 @@ describe("a workspace's conversation", () => {
       const drop = new Event("drop", { bubbles: true, cancelable: true });
       drop.dataTransfer = { files: [new File(["notes"], name, { type: "text/plain" })] };
       railHost().querySelector("#railinput").dispatchEvent(drop);
-      await waitForRailPaint(() => expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe(name));
+      await waitForRailPaint(() => expect(tileName(railHost().querySelector(".composer-chip.ready"))).toBe(name));
     };
     bridge.call = vi.fn(async (method, params) => {
       if (method === "workspace.ensure_conversation") return { entity_id: "run-workspace" };
@@ -6257,7 +6247,7 @@ describe("a workspace's conversation", () => {
       send();
       await refreshStarted.promise;
       expect(railHost().querySelector("#railinput").value).toBe("draft to retry");
-      expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe("retry.txt");
+      expect(tileName(railHost().querySelector(".composer-chip.ready"))).toBe("retry.txt");
 
       send();
       await retryStarted.promise;
@@ -7976,9 +7966,9 @@ describe("a new agent on a project's rail", () => {
 // is being dialled, and takes the machine's own answer once it has greeted.
 describe("the models a machine that has not answered yet offers", () => {
   const offeredModels = () => {
-    modelMenuButton().click();
-    const models = [...railHost().querySelectorAll(".composer-model .mi")].map((item) => item.dataset.action);
-    modelMenuButton().click();
+    modelButton().click();
+    const models = offered("model");
+    pressSettings("cancel");
     return models;
   };
 
@@ -8003,21 +7993,21 @@ describe("the models a machine that has not answered yet offers", () => {
     await writeCached(deviceModelsAddress("dev-1"), CATALOG);
     const standIn = await mountOverStandIn();
 
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
     await land(standIn);
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
   });
 
   it("offers what the machine answers once it has greeted, when nothing was on disk", async () => {
     const standIn = await mountOverStandIn();
-    expect(offeredModels()).not.toContain("model:claude-opus-5");
+    expect(offeredModels()).not.toContain("claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
     await land(standIn);
     expect(callsTo("models.list")).toHaveLength(1);
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
   });
 });
 

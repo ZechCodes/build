@@ -89,6 +89,7 @@ export const INPUT_FILE_SOURCES = {
   "core/taskComposer.js": "hidden task attachment picker",
 };
 export const INPUT_RADIO_SOURCES = {
+  "core/composerSettings.js": "model and reasoning choices (covered by composerSettings)",
   "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",

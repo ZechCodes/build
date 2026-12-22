@@ -18,7 +18,7 @@ import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
-import { composerControlHtml, composerPartIds } from "./composer.js";
+import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
   ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
@@ -45,14 +45,14 @@ const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
-  <div class="composer-tray" id="${esc(composerPartIds(inputId).tray)}" hidden></div>
+  ${composerPreviewsHtml(inputId)}
   ${composerControlHtml({
     inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true,
     beforeAttach: `<div class="task-chat-mention">
         <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
         <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>
       </div>`,
-    right: `<button type="submit" class="task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
+    right: `<button type="submit" class="composer-send task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
   })}
 </form>`;
 

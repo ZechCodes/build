@@ -9,6 +9,7 @@
 @import "./styles/markdownTasks.css";
 @import "./styles/markdown.css";
 @import "./styles/interactions.css";
+@import "./styles/composer.css";
 @import "./styles/window-controls.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
@@ -1289,11 +1290,6 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    heading says what the setting IS, so its rows can be bare values — and a
    rule stands between one group and the next. */
 .splitmenu .menu-group + .menu-group { border-top:1px solid var(--line2); }
-/* Text under a menu's rows that is not a choice (#205): muted like the
-   note under a model <select>, ruled off from the rows, and not pressable.
-   Pinned to the foot so a menu that scrolls (the composer caps its height)
-   still shows it. */
-.splitmenu .menu-note { position:sticky; bottom:0; margin:0; padding:8px 13px 10px; background:var(--raised); border-top:1px solid var(--line2); cursor:default; line-height:1.35; }
 .splitmenu .menu-group-title { padding:9px 13px 2px; font-size:10.5px; font-weight:600;
   letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
 /* A discrete setting uses the same words as its radio rows, but only the
@@ -2276,27 +2272,11 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-send { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:9px; padding:0; }
 .composer-send svg { width:15px; height:15px; }
 .composer-send-control { display:inline-flex; }
-/* The model menu sits at the row's other end, opposite the send: what the next
-   turn will run on. It states a standing answer rather than asking for a press,
-   so it is the quietest control on the row — the mini vocabulary in dim ink,
-   with its chrome arriving on hover. */
-.composer-choice-controls { flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:4px; }
-.composer-model { flex:1 1 auto; min-width:0; }
-.composer-reasoning { flex:0 0 auto; min-width:0; }
-.composer-model .btn.mini, .composer-reasoning .btn.mini { max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  color:var(--dim); background:none; border-color:transparent; }
-.composer-model .splitbtn, .composer-reasoning .splitbtn { min-width:0; max-width:100%; }
-.composer-model .btn.mini:hover, .composer-reasoning .btn.mini:hover { color:var(--ink2); border-color:var(--line); }
-/* One button, so it keeps its own left edge and its own corners. */
-.composer-model .splitbtn .caret, .composer-reasoning .splitbtn .caret { border-left:0; border-radius:8px; }
-/* Anchored to the left edge it hangs from, unlike the send's menu at the right. */
-.composer-model .splitmenu, .composer-reasoning .splitmenu { left:0; right:auto; max-height:280px; overflow-y:auto; }
 @media (max-width: 720px) {
   .composer-bar { gap:4px 8px; }
   .composer-bar .hint { order:2; }
   .composer-shortcut { display:none; }
   .composer-actions { order:2; }
-  .composer-model .btn.mini, .composer-reasoning .btn.mini { max-width:calc(50vw - 34px); }
 }
 .composer-attach { position:relative; flex:0 0 auto; display:inline-flex; }
 .composer-attach .splitbtn { display:inline-flex; }
@@ -2309,12 +2289,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* Give chat and task comments the same glass, field and action chrome. The
    pseudo-element blurs only the surface, leaving menus free to open above it. */
 .composer.composer-glass {
-  --composer-control-size:30px;
-  --composer-toolbar-inset:5px;
-  border:1px solid var(--line); border-radius:12px; background:transparent;
+  border:1px solid var(--line); background:transparent;
 }
-/* Preserve the compact toolbar height beneath the review actions. */
-.composer.composer-inline { --composer-toolbar-inset:3.5px; }
 .composer-glass::before { content:""; position:absolute; z-index:0; inset:0; border-radius:inherit;
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); pointer-events:none; }
@@ -2322,13 +2298,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-glass > .composer-dropmask { position:absolute; inset:0; z-index:2; }
 .composer.composer-glass:focus-within { border-color:var(--accent);
   box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-.composer-glass .composer-bar { padding:var(--composer-toolbar-inset); }
-.composer-glass .composer-send,
-.composer-glass .composer-attach,
-.composer-glass .composer-attach .caret {
-  width:var(--composer-control-size); height:var(--composer-control-size);
-}
-.composer-glass .composer-send-label { width:auto; padding:0 9px; white-space:nowrap; }
 /* How full the agent's context is, beside the paperclip: dim while there is
    room, the accent past half, amber past 80% where compaction is near. */
 .composer-gauge { flex:0 0 auto; font-size:11px; line-height:1; font-variant-numeric:tabular-nums;
@@ -2366,10 +2335,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .attachment-glyph[data-kind="archive"] { color:var(--amber); }
 .attachment-glyph[data-kind="sheet"] { color:var(--green); }
 .attachment-glyph[data-kind="video"], .attachment-glyph[data-kind="audio"] { color:var(--accent); }
-.composer-chip-meta { display:flex; flex-direction:column; gap:1px; min-width:0; }
-.composer-chip-name { color:var(--ink2); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.composer-chip-note { color:var(--dim); font-size:10.5px; }
-.composer-chip.failed .composer-chip-note { color:var(--red); }
 .composer-chip-remove { flex:0 0 auto; display:grid; place-items:center; width:20px; height:20px;
   border:0; border-radius:5px; background:none; color:var(--dim); cursor:pointer; }
 .composer-chip-remove:hover { background:var(--bg); color:var(--ink); }
@@ -2432,7 +2397,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* Drop state: the box says what will happen, covering its own contents so the
    target is unmistakable and nothing else on the page has to move. */
 .composer-dropmask { position:absolute; inset:0; display:none; place-items:center;
-  border-radius:12px; background:color-mix(in srgb, var(--accent) 12%, var(--bg));
+  border-radius:inherit; background:color-mix(in srgb, var(--accent) 12%, var(--bg));
   border:2px dashed var(--accent); color:var(--accent); font-size:12.5px; font-weight:600; }
 .composer.is-dropping .composer-dropmask { display:grid; }
 @media (max-width: 900px) {

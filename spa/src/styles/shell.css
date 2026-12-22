@@ -1027,9 +1027,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    overgrow — the text, the tray, the context — scroll themselves below. */
 .rail-composer .thread-composer { flex:1 1 auto; min-height:0; margin-left:0; display:flex; flex-direction:column; }
 .rail-footer .chat-recovery { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; }
-.rail-composer .composer { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
-.rail-composer .composer textarea { flex:1 1 auto; min-height:36px; max-height:40vh; overflow-y:auto; }
-.rail-composer .composer-bar { flex:none; }
+.rail-composer .composer { flex:0 1 auto; min-height:0; }
 /* The context gauge ticks as the agent works, so it lives in the footer, out of
    the box being typed in, and reads out over the room the bar keeps for it
    beside the paperclip. The room is as wide as the widest total and the
@@ -1045,15 +1043,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .rail-footer > .composer-gauge { position:absolute; z-index:1; right:92px; bottom:19px; height:30px;
   display:flex; align-items:center; }
 .rail-footer > .composer-gauge[hidden] { display:none; }
-/* Growing upward has to stop somewhere, or a pasted paragraph would swallow
-   the conversation it is a reply to. Past this the box scrolls its own text.
-   The panel is the height of the view column, so 40vh is about 40% of it.
-   Specific enough to beat the shared box's own ceiling whichever order the two
-   stylesheets land in. */
-.rail-composer .composer textarea { max-height:40vh; }
 .composer-context,.message-viewing-context{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
-.composer-context{padding:0 2px 5px}
-.rail-composer .composer-context,.rail-composer .composer-tray{flex:0 1 auto;min-height:0;max-height:min(18vh,110px);overflow-y:auto}
 .composer-context[hidden],.composer-tray[hidden],.chat-recovery[hidden]{display:none}
 .message-viewing-context{margin:0 0 7px}
 .viewing-context-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink2);font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

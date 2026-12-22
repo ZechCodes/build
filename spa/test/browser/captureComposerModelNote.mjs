@@ -41,19 +41,10 @@ for (const theme of ["dark", "light"]) {
       mountComposerModelMenu(host, { ids, onChoose: () => {} })
         .set(catalog, "claude_adk", { provider: "claude_adk", model: "", effort: "" });
     }, { theme, catalog: CATALOG });
-    await page.locator(".composer-model .caret").click();
+    await page.locator(".composer-model-button").click();
+    await page.locator(".composer-settings .model-update-note").waitFor();
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(output, `composer-model-note-${theme}-phone.png`) });
-    // From the keyboard, the last row scrolls into sight above the pinned note.
-    await page.locator(".composer-model .caret").focus();
-    await page.keyboard.press("ArrowUp");
-    await page.waitForTimeout(400);
-    const { rowBottom, noteTop } = await page.evaluate(() => ({
-      rowBottom: document.activeElement.getBoundingClientRect().bottom,
-      noteTop: document.querySelector(".composer-model .menu-note").getBoundingClientRect().top,
-    }));
-    if (rowBottom > noteTop + 0.5) throw new Error(`last row ends at ${rowBottom}, under the note at ${noteTop}`);
-    await page.screenshot({ path: join(output, `composer-model-note-${theme}-phone-keyboard.png`) });
   }, { width: 390, height: 844, deviceScaleFactor: 2 });
 }
 console.log(`wrote ${output}`);

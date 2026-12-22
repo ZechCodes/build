@@ -198,19 +198,14 @@
 .task-chat-composer { flex: none; margin: 0; padding: 0 var(--task-chat-side) 16px; }
 /* The shared glass composer already carries the field's frame on its panel
    and leaves the textarea bare; here the panel takes the chat's input tone. */
-.task-chat-composer .composer.composer-glass { border-radius: 14px; }
 .task-chat-composer .composer-glass::before {
   background: var(--input, var(--panel2)); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-/* One line until there is more to say, and never more than the transcript can
-   spare: past the ceiling the box scrolls its own text. */
-.task-chat-composer .composer textarea { min-height: 40px; max-height: 40vh; }
-.task-chat-composer .composer-tray { margin-bottom: 6px; }
 .task-chat-mention { position: relative; display: inline-flex; }
 /* The same quiet square as the paperclip beside it. */
 .task-chat-mention-press {
-  display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
-  border: 0; border-radius: 8px; background: none; color: var(--secondary, var(--dim));
+  display: grid; place-items: center; width: var(--composer-control-size); height: var(--composer-control-size); padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--secondary, var(--dim));
 }
 .task-chat-mention-press:hover { background: var(--hover, var(--row-hover)); color: var(--text, var(--ink)); }
 .task-chat-mention-press svg { width: 16px; height: 16px; }
@@ -229,12 +224,10 @@
 .task-chat-mention-option:hover, .task-chat-mention-option:focus { background: var(--hover, var(--row-hover)); }
 .task-chat-mention-none { margin: 0; padding: 6px 10px; color: var(--secondary, var(--dim)); font-size: 13px; }
 .task-chat-send {
-  display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0;
-  border: 0; border-radius: 50%; cursor: pointer;
+  border: 0; cursor: pointer;
   background: var(--mint, var(--accent-fill)); color: var(--on-mint, var(--accent-ink));
   transition: opacity var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
 }
-.task-chat-send svg { width: 15px; height: 15px; }
 .task-chat-send:disabled { opacity: .4; cursor: default; }
 
 @media (max-width: 720px) {

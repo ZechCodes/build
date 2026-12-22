@@ -21,6 +21,7 @@ import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
+import { mountComposerExpansion } from "./composerExpansion.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
@@ -109,6 +110,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
   const fit = autoGrow(field);
+  const expansion = mountComposerExpansion(form, {
+    box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
+  });
   const selection = createTaskChatSelection(field, session);
   let consuming = null;
   // The tray and the recovery notice report a change while they mount, before
@@ -323,6 +327,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     focus: () => field.focus({ preventScroll: true }),
     /** The last keystroke is saved on the way out; see `watchUiState`. */
     dispose() {
+      expansion.dispose();
       selection.dispose();
       mentionMenu.dispose();
       recovery.dispose();

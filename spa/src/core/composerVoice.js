@@ -140,7 +140,9 @@ export function mountComposerVoice(root, options) {
     const idle = phase === "idle";
     const title = enabled ? "Record a voice message" : reason;
     // Not `disabled`: the button must take focus and say why it is off.
-    mic.setAttribute("aria-disabled", String(!enabled || !idle));
+    // Asked again on every repaint, so it writes only what changed.
+    const off = String(!enabled || !idle);
+    if (mic.getAttribute("aria-disabled") !== off) mic.setAttribute("aria-disabled", off);
     mic.classList.toggle(RECORDS, phase === "recording");
     if (mic.title !== title) {
       mic.title = title;

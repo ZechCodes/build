@@ -114,13 +114,15 @@ describe("a voice message in the conversation", () => {
   it("finds the recording again on coming back to the conversation", async () => {
     await open();
     const first = recorder();
+    const made = recorders.length;
     first.move(READY);
     rail.dispose();
     document.body.innerHTML = bodyHtml;
     await mount();
 
     await vi.waitFor(() => expect(document.querySelector("#rail-composer [data-voice=play]")).toBeTruthy());
-    expect(recorders).toEqual([first]);
+    expect(recorders).toHaveLength(made);
+    expect(first.listeners.size).toBe(1);
   });
 
   it("refuses to bring a failed message back while a recording stands in the box", async () => {
@@ -130,12 +132,13 @@ describe("a voice message in the conversation", () => {
     })] });
     const edit = () => document.querySelector('#rail-body [data-thread-post-action="edit-failed"]');
     await vi.waitFor(() => expect(edit()).toBeTruthy());
+    type("words already here");
     recorder().move(RECORDING);
     edit().click();
 
     await vi.waitFor(() => expect(JSON.stringify(notifyError.mock.calls)).toContain("Send or discard the recording"));
     expect(edit()).toBeTruthy();
-    expect(composer().value).toBe("");
+    expect(composer().value).toBe("words already here");
     expect(recorder().state().phase).toBe("recording");
   });
 });

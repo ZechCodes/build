@@ -561,6 +561,8 @@ for (const reducedMotion of ["no-preference", "reduce"]) it(`paints the cached c
     } });
     const lead = page.locator(".rail-status-working");
     await page.getByRole("button", { name: /Shells/ }).waitFor();
+    // The clock enters after the pill, and nothing hidden can fade.
+    await lead.waitFor({ state: "visible" });
     const first = await lead.evaluate((node) => {
       const style = getComputedStyle(node);
       const theme = getComputedStyle(document.documentElement);

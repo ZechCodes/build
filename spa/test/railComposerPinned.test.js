@@ -26,6 +26,7 @@ const bridge = { call: null };
 
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
+const composerCss = readFileSync(resolve("src/styles/composer.css"), "utf8");
 
 vi.mock("../src/core/taskFeed.js", () => ({
   subscribeFeed: () => () => {},
@@ -210,7 +211,7 @@ describe("the panel's stylesheet", () => {
   const headRule = () => shellCss.match(/\.rail-head \{[^}]*\}/)[0];
   const bodyRule = () => shellCss.match(/\.rail-body \{[^}]*\}/)[0];
   const footerRule = () => shellCss.match(/\.rail-footer \{[^}]*\}/)[0];
-  const composerTextRule = () => shellCss.match(/\.rail-composer \.composer textarea \{[^}]*\}/)[0];
+  const openComposerRule = () => composerCss.match(/\.composer\.composer-row\.is-expanded \{[^}]*\}/)[0];
 
   it("makes the panel a column whose middle row is the only scroller", () => {
     expect(panelRule()).toMatch(/display:flex/);
@@ -228,6 +229,6 @@ describe("the panel's stylesheet", () => {
   // Growth has to stop somewhere: a pasted paragraph that kept growing would
   // swallow the conversation it is a reply to.
   it("caps how far the box may grow upward", () => {
-    expect(composerTextRule()).toMatch(/max-height:40vh/);
+    expect(openComposerRule()).toMatch(/max-height:calc\(var\(--composer-text-max, 40dvh\)/);
   });
 });

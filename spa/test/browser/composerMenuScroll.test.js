@@ -3,9 +3,10 @@
 // stays put. A menu whose own button is carried away still shuts.
 import { expect, it } from "vitest";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
-import { useLayoutSession } from "./layoutHarness.mjs";
+import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 
-const session = await useLayoutSession([...chatMenuModuleGroups, { splitButton: "src/core/splitButton.js" }].map(Object.values));
+const splitButtonModule = { splitButton: "src/core/splitButton.js" };
+const session = await useLayoutSession([...chatMenuModuleGroups, splitButtonModule].map(Object.values));
 const extraItems = Array.from({ length: 24 }, (_, index) => ({ type: "message", data: {
   id: `x${index}`, sequence: index + 3, role: index % 2 ? "agent" : "user", body: `Note ${index + 1}.`,
   created_at: new Date(Date.UTC(2026, 8, 24, 1, index + 3)).toISOString(),
@@ -43,14 +44,15 @@ it("keeps the chat's ⋮ menu open while the composer folds under it", async () 
 it("shuts a menu when a real scroll carries its button away", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountChatMenu(page, basePath, "1320", { theme: "dark", extraItems });
-    await page.evaluate(async (path) => {
-      const { mountSplitButton } = await import(path);
+    await loadBrowserModules(page, splitButtonModule, basePath);
+    await page.evaluate(() => {
+      const { mountSplitButton } = window.__layoutModules.splitButton;
       const host = document.createElement("div");
       host.id = "scrolled-menu";
       document.querySelector("#rail-body").firstElementChild.append(host);
       mountSplitButton(host, { options: [{ id: "one", label: "One" }, { id: "two", label: "Two" }], run: async () => {} });
       host.scrollIntoView({ block: "center" });
-    }, `${basePath}src/core/splitButton.js`);
+    });
     await settled(page);
     const caret = page.locator("#scrolled-menu .caret");
     const menu = page.locator("#scrolled-menu .splitmenu");

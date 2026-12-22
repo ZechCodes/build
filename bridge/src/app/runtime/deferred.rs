@@ -1314,6 +1314,7 @@ impl AppState {
             self.writer_revisions.reserve_row(&row.entity_id);
         }
         let row = Arc::new(row);
+        self.lifecycle_claims.add(&row);
         self.pending_rows.push(Arc::clone(&row));
         self.note_board_changed();
         Ok(row)
@@ -1323,19 +1324,14 @@ impl AppState {
     /// branch, checkout or task in the same project. One rule for what two
     /// lifecycle verbs collide on.
     pub(in crate::app) fn row_claiming(&self, row: &PendingRow) -> Option<&Arc<PendingRow>> {
-        self.pending_rows.iter().find(|held| {
-            held.project_id == row.project_id
-                && (held.entity_id == row.entity_id
-                    || (held.branch.is_some() && held.branch == row.branch)
-                    || (held.checkout_id.is_some() && held.checkout_id == row.checkout_id)
-                    || (held.implements.is_some() && held.implements == row.implements))
-        })
+        self.lifecycle_claims.claiming(row)
     }
 
     /// Retire a placeholder, whichever way its verb went. The real record — or
     /// nothing at all, on a failure — stands where it was.
-    pub(in crate::app) fn release_row(&mut self, entity_id: &str) {
-        self.pending_rows.retain(|row| row.entity_id != entity_id);
+    pub(in crate::app) fn release_row(&mut self, claim: &Arc<PendingRow>) {
+        self.lifecycle_claims.release(claim);
+        self.pending_rows.retain(|row| !Arc::ptr_eq(row, claim));
         self.note_board_changed();
     }
 

@@ -102,7 +102,7 @@ where
             settlement,
         } = *self;
         let project_id = reservation.row.project_id.clone();
-        state.release_row(&reservation.row.entity_id);
+        state.release_row(&reservation.row);
         match result {
             Ok(Performed { change, output }) => {
                 for root in &change.gone {

@@ -11,7 +11,7 @@ use crate::execution::AfterReply;
 use crate::harness::SessionOutput;
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 pub(super) fn create(
     state: &Arc<AppMutex>,
@@ -56,35 +56,52 @@ pub(super) fn create(
     {
         return Err(MOVED_TERMINAL_SOURCE.into());
     }
-    let ((pumps, attention_save), sync) =
-        scope_resolution::commit(state, timer, &resolved, |app| {
-            #[cfg(test)]
-            let _phase = crate::timing::phase_samples::phase("term.create.commit");
-            validate_identity(app, &selector, &captured.scope, &resolved)?;
-            if sender.is_some_and(|sender| !sender.execution_is_live()) {
-                return Err("request authorization has ended".to_string());
-            }
-            let (tab, output) = opened
-                .0
-                .take()
-                .expect("an unpublished shell owns its child");
-            let pumps = app
-                .session_registry
-                .insert_shell(reserved.key.clone(), tab, output);
-            reserved.hold.settle(app);
-            resolved.install_adoption(app);
-            app.record_snapshot_root_observation(&resolved.raw_root, &resolved.terminal.root);
-            app.note_terminals_at(&reserved.key.root);
-            // Capture attention with registration, before a later close/removal
-            // can prune the owner and advance its durable-map epoch.
-            let attention_save = params
-                .get("workspace_id")
-                .or_else(|| params.get("run_id"))
-                .or_else(|| params.get("worktree_id"))
-                .and_then(Value::as_str)
-                .and_then(|owner| app.touch_terminal_attention(owner));
-            Ok((pumps, attention_save))
-        })?;
+    let mut publish = |app: &mut AppState| {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("term.create.commit");
+        validate_identity(app, &selector, &captured.scope, &resolved)?;
+        if sender.is_some_and(|sender| !sender.execution_is_live()) {
+            return Err("request authorization has ended".to_string());
+        }
+        let (tab, output) = opened
+            .0
+            .take()
+            .expect("an unpublished shell owns its child");
+        let pumps = app
+            .session_registry
+            .insert_shell(reserved.key.clone(), tab, output);
+        let claim = reserved
+            .hold
+            .take()
+            .expect("the pending shell owns its claim");
+        app.session_registry.settle_spawn_claim(claim);
+        resolved.install_adoption(app);
+        app.record_snapshot_root_observation(&resolved.raw_root, &resolved.terminal.root);
+        app.note_terminals_at(&reserved.key.root);
+        // Capture attention with registration, before a later close/removal
+        // can prune the owner and advance its durable-map epoch.
+        let attention_save = params
+            .get("workspace_id")
+            .or_else(|| params.get("run_id"))
+            .or_else(|| params.get("worktree_id"))
+            .and_then(Value::as_str)
+            .and_then(|owner| app.touch_terminal_attention(owner));
+        Ok((pumps, attention_save))
+    };
+    let ((pumps, attention_save), sync) = if captured.claim.is_some() {
+        // Only a registered workspace has an initial scope. Adoption still
+        // uses the device commit and its durable reconciliation marker.
+        let mut app = state.lock_shell_claim(
+            timer,
+            &selector,
+            captured.claim.as_ref(),
+            &resolved.raw_root,
+            &resolved.terminal.root,
+        )?;
+        (publish(&mut app)?, None)
+    } else {
+        scope_resolution::commit(state, timer, &resolved, publish)?
+    };
     if let Some(sync) = sync {
         after_reply.defer(move || sync.finish());
     }
@@ -186,22 +203,22 @@ struct ScopeCapture {
     gate: Option<crate::app::OffLockGate>,
 }
 
-struct ReservedShell<'timer> {
+struct ReservedShell {
     key: TabKey,
     shell: String,
-    hold: ShellHold<'timer>,
+    hold: Option<SpawnClaimToken>,
     #[cfg(test)]
     spawn_gate: Option<crate::app::OffLockGate>,
 }
 
-fn reserve<'timer>(
+fn reserve(
     state: &Arc<AppMutex>,
     selector: &Selector,
     captured: &ScopeCapture,
     resolved: &ResolvedScope,
     sender: Option<&crate::execution::CallContext>,
-    timer: &'timer FrameTimer,
-) -> Result<ReservedShell<'timer>, String> {
+    timer: &FrameTimer,
+) -> Result<ReservedShell, String> {
     let mut app = state.lock_shell_claim(
         timer,
         selector,
@@ -237,7 +254,12 @@ fn reserve<'timer>(
         shell: app.term_shell.clone(),
         #[cfg(test)]
         spawn_gate: app.terminal_create_spawn_gate.clone(),
-        hold: ShellHold::take(&mut app, &key, resolved, state, timer),
+        hold: Some(app.session_registry.take_shell_spawn_claim(
+            key.clone(),
+            resolved.project_id.clone(),
+            resolved.workspace_id.clone(),
+            resolved.raw_root.clone(),
+        )),
         key,
     })
 }
@@ -264,63 +286,6 @@ fn validate_identity(
         return Err(crate::reclaim::RESERVED.into());
     }
     Ok(())
-}
-
-/// A checkout-scoped claim keeps its lifecycle and source identity stable
-/// until the child is registered or reaped, without blocking other checkouts.
-struct ShellHold<'timer> {
-    token: Option<SpawnClaimToken>,
-    state: Weak<AppMutex>,
-    timer: &'timer FrameTimer,
-}
-
-impl<'timer> ShellHold<'timer> {
-    fn take(
-        app: &mut AppState,
-        key: &TabKey,
-        resolved: &ResolvedScope,
-        state: &Arc<AppMutex>,
-        timer: &'timer FrameTimer,
-    ) -> Self {
-        Self {
-            token: Some(app.session_registry.take_shell_spawn_claim(
-                key.clone(),
-                resolved.project_id.clone(),
-                resolved.workspace_id.clone(),
-                resolved.raw_root.clone(),
-            )),
-            state: Arc::downgrade(state),
-            timer,
-        }
-    }
-
-    fn settle(&mut self, app: &mut AppState) {
-        if let Some(token) = self.token.take() {
-            app.session_registry.settle_spawn_claim(token);
-        }
-    }
-}
-
-impl Drop for ShellHold<'_> {
-    fn drop(&mut self) {
-        if let Some(token) = self.token.take() {
-            if let Some(state) = self.state.upgrade() {
-                if std::thread::panicking() || state.is_poisoned() {
-                    // Destructors must not panic a second time while recovering
-                    // a poisoned app; ordinary refusals use the frame timer.
-                    let mut app = state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    app.session_registry.settle_spawn_claim(token);
-                } else {
-                    let mut app = self.timer.lock(&state);
-                    #[cfg(test)]
-                    let _phase = crate::timing::phase_samples::phase("term.create.cancel");
-                    app.session_registry.settle_spawn_claim(token);
-                }
-            }
-        }
-    }
 }
 
 /// Revalidation errors and unwinding retire the exact unregistered child after
@@ -432,6 +397,12 @@ mod tests {
         let canonical = AppState::canonical_root(&link);
         {
             let mut app = state.lock().unwrap();
+            app.reserve_row(crate::lifecycle::PendingRow::on_directory(
+                "unrelated-checkout".into(),
+                "Unrelated update".into(),
+                crate::lifecycle::PendingState::Updating,
+            ))
+            .unwrap();
             app.record_snapshot_root_observation(&link, &canonical);
             app.workspaces.adopt_root(
                 "proj-1",
@@ -452,7 +423,7 @@ mod tests {
                 .build();
             let held = state.scopes().reserve("workspace", set, None).unwrap();
             let (signal, events) = mpsc::channel();
-            let mut slot = std::thread::scope(|threads| {
+            let slot = std::thread::scope(|threads| {
                 let worker = threads.spawn(|| {
                     crate::timing::install_test_lock_witness(signal.clone());
                     let slot =
@@ -464,10 +435,15 @@ mod tests {
                 drop(held);
                 worker.join().unwrap()
             });
-            let mut app = state.lock().unwrap();
-            assert_eq!(app.session_registry.pending_shell_count(), 1);
-            slot.hold.settle(&mut app);
-            assert_eq!(app.session_registry.pending_shell_count(), 0);
+            assert_eq!(
+                state.lock().unwrap().session_registry.pending_shell_count(),
+                1
+            );
+            drop(slot);
+            assert_eq!(
+                state.lock().unwrap().session_registry.pending_shell_count(),
+                0
+            );
             assert_eq!(events.try_recv().is_ok(), waits, "{id}");
         }
     }

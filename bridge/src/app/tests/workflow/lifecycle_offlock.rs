@@ -32,6 +32,32 @@ pub(in crate::app::tests) fn pending_on_the_board(board: &Value) -> Vec<Value> {
         .clone()
 }
 
+#[test]
+fn global_fences_lifecycle_settlement_releases_only_its_project_claim() {
+    use crate::lifecycle::{PendingRow, PendingState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused");
+    let row = |project: &str| {
+        let mut row =
+            PendingRow::on_directory("same".into(), project.into(), PendingState::Updating);
+        row.project_id = Some(project.into());
+        row
+    };
+    let first = app.reserve_row(row("project-one")).unwrap();
+    let second = app.reserve_row(row("project-two")).unwrap();
+
+    app.release_row(&first);
+
+    assert!(app.row_claiming(&first).is_none());
+    assert_eq!(
+        app.row_claiming(&second)
+            .map(|row| row.project_id.as_deref()),
+        Some(Some("project-two"))
+    );
+    assert_eq!(app.pending_rows.len(), 1, "the other project keeps its row");
+}
+
 /// Two dispatches of the same words name the same branch, and the branch is
 /// what they collide on: the ref is settled before either one runs git, so
 /// the second is refused rather than racing the first into `git worktree

@@ -504,12 +504,9 @@ pub struct AppState {
     #[cfg(test)]
     pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
     workspace_claims: workspaces::lifecycle_claims::WorkspaceLifecycleClaims,
-    /// Rows a lifecycle verb has claimed and not yet settled: the board's
-    /// carrier for a checkout being cut or discarded right now, and the claim
-    /// that keeps a second verb off the same name, branch or checkout while its
-    /// git runs. Never persisted — everything one leaves behind on a crash is
-    /// re-derived by the scan (see `Bridge Concurrency Primitives.md` §5).
+    /// Ordered board rows for lifecycle work in flight.
     pending_rows: Vec<Arc<crate::lifecycle::PendingRow>>,
+    lifecycle_claims: runtime::lifecycle::LifecycleClaims,
     /// Where who is working goes, so a death that runs no shutdown still
     /// leaves a roster to resume from. `None` outside the daemon.
     live_roster: Option<crate::resume::LiveRoster>,
@@ -999,6 +996,7 @@ impl AppState {
             creation_activity_pause: None,
             workspace_claims: Default::default(),
             pending_rows: Vec::new(),
+            lifecycle_claims: Default::default(),
             live_roster: None,
             #[cfg(test)]
             force_stale_diff_caches: false,

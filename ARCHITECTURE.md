@@ -1031,12 +1031,10 @@ A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
 applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 `mcp.control.*` families.
 
-A spawn waiter gives up Device while the predicate is still protected,
-then waits on the condition variable. The implicit wake guard is immediately
-released, including on timeout. The `spawn_wait_ms` interval ends with that
-release. The waiter then reserves Device again, recording a fresh `scope_wait`.
-The next hold starts when the waiter acquires the reserved mutex. It rechecks
-the predicate against the original deadline.
+A spawn waiter gives back its reservation before waiting on the agent's
+completion. The `spawn_wait_ms` interval covers this wait, including a
+timeout. Fresh admission records its own `scope_wait` and app-mutex hold,
+and rechecks the spawn target before deciding whether to wait again.
 
 Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
@@ -5074,13 +5072,19 @@ the roster identities and thread generations again on return. Only a successful
 save replaces the live roster. Its snapshot uses the latest committed peers,
 so another record can publish while that save is in flight.
 
-Agent and terminal creation share one set of spawn claims and a condition
-variable. Claim checks, registration and notification use the app mutex. The
-claim remains in the registry while the process starts outside admission.
-Waiting releases the reservation with the predicate protected, then waits
-atomically on the mutex. The wake guard is discarded before fresh admission
-and the final check against the original deadline. Shell capacity and ID
-allocation stay together with claim insertion.
+An agent's spawn claim follows its agent ID and retains the physical checkout
+for path conflicts. A waiting caller gives back its admission grant and waits
+for that claim's completion, then revalidates the target under a fresh grant.
+Another wait uses the original deadline. A shell claim retains the project,
+workspace and launch paths until registration or retirement. Shell capacity and ID
+allocation stay together with claim insertion, and registration for a known
+workspace takes its checkout scope. Dropping a claim releases it even when a
+launch unwinds outside the app mutex.
+
+Lifecycle work reserves its entity, branch, checkout or task within its
+owning project. Delivery and shell admission look up the affected entity
+or updating checkout. The board keeps ordered display rows. Settlement
+releases the exact claim and removes its display row.
 
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:

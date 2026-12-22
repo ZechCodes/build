@@ -497,9 +497,7 @@ impl AppState {
     }
 
     pub(in crate::app) fn delivery_turn_held(&self, turn: &PendingAgentTurn) -> bool {
-        self.pending_rows
-            .iter()
-            .any(|row| row.entity_id == turn.owner)
+        self.lifecycle_claims.holds_entity(&turn.owner)
             || self.workspace_claims.reclaim_contains(&turn.root)
             || self.checkout_removal_blocks_writers(&turn.root)
             || self.session_registry.reset_fenced(&turn.conversation_id)

@@ -13,6 +13,7 @@ import { renderTask } from "./views/taskView.js";
 import { renderTrackerTask } from "./views/trackerTaskView.js";
 import { isSettingsRoute, renderSettingsModal } from "./views/settingsModal.js";
 import { renderAppSettings } from "./views/appSettingsPage.js";
+import { renderDeviceDashboard } from "./views/deviceDashboard/page.js";
 import { renderCaptureDecision } from "./views/captureDecision.js";
 import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
@@ -367,6 +368,15 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   rememberChatHistory(App.route);
 }
 
+/** Record a place the standing page has moved to itself, as an entry of its own
+ *  so Back returns to the place it left. Like `markRoute`, it draws nothing. */
+export function enterPlace(route) {
+  const hash = standOn(route);
+  if (location.hash === hash) return;
+  history.pushState(null, "", hash);
+  mountedRoute = { ...App.route };
+}
+
 /** The route the URL names.
  *
  *  A pre-redesign `term-<n>` URL also names a terminal, and the canonical URL
@@ -509,12 +519,13 @@ function routeLinkHash(link) {
 }
 
 // Every route is one of these surfaces: the inbox (the landing route), a
-// project, a workspace, a branch, a task, a capture's decision page, App
-// settings, or the holding screen a pre-redesign URL waits on. A device's
+// project, a workspace, a branch, a task, a capture's decision page, a device's
+// dashboard, App settings, or the holding screen a pre-redesign URL waits on. A device's
 // settings are not here: they open as a modal over whichever of these the
 // reader was on.
 const VIEWS = {
   account: renderAppSettings,
+  deviceDashboard: renderDeviceDashboard,
   inbox: renderInbox,
   project: renderProject,
   branch: renderBranch,

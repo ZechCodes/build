@@ -87,6 +87,7 @@ import { rememberProjectTerminalSupport } from "./projectTerminalSupport.js";
 import { rememberProjectChangesSupport } from "./projectChangesSupport.js";
 import { rememberFileUploadSupport } from "./fileUploadSupport.js";
 import { rememberWorkspaceLockSupport } from "./workspaceLockSupport.js";
+import { rememberDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { rememberWorkspaceSizeSupport } from "./workspaceSizeSupport.js";
 import { rememberCompactionSupport } from "./compactionSupport.js";
 import { rememberEnvironmentSupport } from "./environmentSupport.js";
@@ -1319,6 +1320,8 @@ function publishGreeting(call, deviceId, greeting, adapter, onGreeting, isCurren
   void rememberFileUploadSupport(deviceId, state.adapter.capabilities);
   // And whether task body writes compare their original hash (#347).
   void rememberTaskChecklistSupport(deviceId, state.adapter.capabilities, () => bridgeFor(deviceId)?.adapter === adapter);
+  // And which of the device dashboard's reads it serves (#275).
+  void rememberDeviceMethodSupport(deviceId, greeting.capabilities);
   onGreeting(greeting);
   armChangeEvents(greeting, deviceId);
   adoptGreetedSession(state, call, Boolean(beforeRefresh));

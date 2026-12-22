@@ -385,7 +385,9 @@ const sourceFingerprintParts = {
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
   // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
-  "core/agentRail.js": ["c9c19520", "3e5ce826", "0b6f4296", "db9a38db", "5c731363", "2684d0e8", "f16c05d5", "8da0ba91"],
+  // #245: Waiting for a chosen agent runs the existing roster and feed refresh once per wait.
+  // #261: The composer, activity pill and voice recipient read cached state; sends keep the existing post route.
+  "core/agentRail.js": ["a61e7bc3", "d534fb38", "704cd500", "98c55689", "45ef64b9", "65638c7f", "20df5f7c", "04e59eef"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
@@ -429,7 +431,8 @@ const sourceFingerprintParts = {
   "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
-  "core/chatRepository.js": ["42e3a6ec", "528c3592", "955ab5db", "a021a5f7", "10a0fb7c", "d665a40e", "ff532221", "71284c71"],
+  // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
+  "core/chatRepository.js": ["97c488ca", "62940765", "04fa7b32", "928626b2", "865451c9", "300e6772", "b1dc68a8", "acc55c44"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.

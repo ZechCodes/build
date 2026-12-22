@@ -203,12 +203,16 @@ it("saves a clicked stop with slider focus, then saves a preview while walking d
     await page.waitForFunction(() => window.__menuSettingsAsked.length === 2);
     await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:300000");
     await settled(page);
-    expect(await page.evaluate(() => document.activeElement?.dataset.action)).toBe("conversation:clear");
+    // #203: Watch sits between the slider and Clear conversation.
+    const focusedAction = () => page.evaluate(() => document.activeElement?.dataset.action);
+    expect(await focusedAction()).toBe("conversation:watch");
     expect(await page.locator(CARET).getAttribute("aria-expanded")).toBe("true");
     await captureLayout(page, "compaction-after-change-with-clear.png");
     await page.keyboard.press("ArrowUp");
     expect(await slider.evaluate((element) => document.activeElement === element)).toBe(true);
     await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    expect(await focusedAction()).toBe("conversation:clear");
     await page.keyboard.press("Enter");
     await page.getByRole("dialog").waitFor();
     expect(await page.getByRole("dialog").textContent()).toContain("Clear this conversation?");

@@ -2,6 +2,7 @@ use crate::api::ApiError;
 use crate::app::device_lifecycle::RegistryJobLease;
 use crate::app::runtime::lifecycle::{LifecycleClaim, LifecycleOutcome, WorktreeLifecycleJob};
 use crate::app::scopes::ScopeSet;
+use crate::app::session_summaries::UserActivityWrite;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
@@ -1009,7 +1010,12 @@ impl AppState {
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (Result<VerbReply, String>, Option<DeferredResultCheck>, bool) {
+    ) -> (
+        Result<VerbReply, String>,
+        Option<DeferredResultCheck>,
+        bool,
+        Option<UserActivityWrite>,
+    ) {
         drop(done.filesystem);
         drop(done.registry);
         self.device_lifecycle_holds += 1;
@@ -1042,10 +1048,12 @@ impl AppState {
                 None => reply,
             }
         });
+        let mut activity = None;
         match &applied {
             Ok(reply) => {
                 if !reply.is_deferred() {
-                    self.stamp_interaction_for(method, params);
+                    let observed = self.observe_interaction_for(method, params);
+                    activity = UserActivityWrite::capture(self.store.as_ref(), observed);
                 }
                 // HERE, not before the drain: the decide half only claimed the
                 // checkout, and a browser told to refetch then would have read
@@ -1071,7 +1079,7 @@ impl AppState {
         {
             self.settle_device_lifecycle();
         }
-        (applied, check, wake_delivery)
+        (applied, check, wake_delivery, activity)
     }
 
     fn settle_deferred_outcome(
@@ -1105,8 +1113,9 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> DeferredNext {
-        self.apply_deferred_stage_with_delivery(method, params, done)
-            .0
+        let (next, _, activity) = self.apply_deferred_stage_with_delivery(method, params, done);
+        UserActivityWrite::persist(activity);
+        next
     }
 
     pub(in crate::app) fn apply_deferred_stage_with_delivery(
@@ -1114,8 +1123,8 @@ impl AppState {
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (DeferredNext, bool) {
-        let (applied, check, wake_delivery) =
+    ) -> (DeferredNext, bool, Option<UserActivityWrite>) {
+        let (applied, check, wake_delivery, activity) =
             self.apply_deferred_with_delivery(method, params, done);
         let next = match applied.map(VerbReply::into_parts) {
             // A refused write-back hands nothing on.
@@ -1133,7 +1142,7 @@ impl AppState {
                 DeferredNext::Answered(Self::checked_reply(method, check, Ok(value)))
             }
         };
-        (next, wake_delivery)
+        (next, wake_delivery, activity)
     }
 
     /// Hold a deferred reply to the result type its verb declares. Runs in
@@ -1199,7 +1208,7 @@ impl AppState {
         &mut self,
         job: DeferredJob,
     ) -> Result<(Value, Option<DeferredJob>), String> {
-        let (applied, check, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
+        let (applied, check, _, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
         let (value, work) = applied?.into_parts();
         Ok((value, work.map(|work| self.claim_deferred(work, check))))
     }

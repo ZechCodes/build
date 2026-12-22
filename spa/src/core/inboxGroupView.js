@@ -2,6 +2,7 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
@@ -9,6 +10,7 @@ import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
+import { claimSurface, releaseSurface } from "./openSurface.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { esc } from "./text.js";
@@ -21,6 +23,7 @@ const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", cl
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
     ${ICON_CHECK_CHECK}Mark all read</button>`;
 const frames = new WeakMap(); // #inbox-list -> its mounted frame
+const paintedTiles = new WeakMap(); // tile slot -> the markup it shows
 
 const CREATE_ACTIONS = [
   { id: "agent", label: "New Agent", icon: ICON_MESSAGE_CIRCLE },
@@ -55,10 +58,12 @@ export function mountInboxAdd(host, onChoose) {
   const placement = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
     placeCreateMenu(menu, host.closest("#inbox-rail"));
   }) : null;
-  return mountSplitMenu(host, {
+  const surface = { element: () => menu, close: () => control.closeMenu() };
+  const control = mountSplitMenu(host, {
     onChoose,
     liftFromScroller: false,
     onOpenChange(open) {
+      (open ? claimSurface : releaseSurface)(surface);
       if (open) {
         placement?.observe(menu);
         const rail = host.closest("#inbox-rail");
@@ -66,6 +71,11 @@ export function mountInboxAdd(host, onChoose) {
       } else placement?.disconnect();
     },
   });
+  openOnHover(host, ".caret", {
+    ...surface, isOpen: control.isOpen, open: () => control.openMenu(),
+    engage: () => host.querySelector(".caret").focus({ preventScroll: true }),
+  });
+  return control;
 }
 
 /** The ⋯ opens the project's actions as a menu over the list (core/inboxProjectMenu.js). */
@@ -75,7 +85,7 @@ const projectActions = (project) => `<button type="button" class="iconbtn conver
 const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}">
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
     <span class="conversation-heading-label">
-      ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span>' : ""}
+      ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span><span class="conversation-project-tile" aria-hidden="true"></span>' : ""}
       <b></b>${ICON_CHEVRON_RIGHT}
     </span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project) : ""}
@@ -186,6 +196,15 @@ function paintGroupHeading(section, heading, label, rows) {
   say(section.querySelector(".conversation-group-count"), count > 99 ? "99+" : String(count));
 }
 
+/** Decorative: the heading's accessible name already says the project. */
+function paintProjectTile(section, tile = "") {
+  const slot = section.querySelector(".conversation-project-tile");
+  if (!slot || paintedTiles.get(slot) === tile) return;
+  slot.innerHTML = tile;
+  slot.hidden = !tile;
+  paintedTiles.set(slot, tile);
+}
+
 /** What an empty group says, from what the cache has been told. */
 function emptyText(id, { hiddenUnread, unlisted }) {
   if (id === "unread" && hiddenUnread) return "No matches";
@@ -201,6 +220,7 @@ function paintSection(section, model) {
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
   paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows);
+  paintProjectTile(section, project?.tile);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));

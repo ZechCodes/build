@@ -9,7 +9,7 @@ import { mountProjectRail } from "../core/projectRail.js";
 import { projectReturnRoute } from "../core/projectRailState.js";
 import { PROJECT_SETTINGS_SECTIONS, projectSettingsSection } from "../core/projectSettingsRoute.js";
 import {
-  focusProjectSettingsHeading, focusProjectSettingsSection, leaveProjectSettings, projectSettingsOrigin, returnToSettingsIndex, sameProjectSettings,
+  focusSettingsHeading, focusSettingsSection, leaveProjectSettings, projectSettingsOrigin, returnToSettingsIndex, sameProjectSettings,
 } from "../core/projectSettingsHistory.js";
 import {
   deviceProjectsAddress, projectSettingsAddress, pullProjectSettings, watchSettingsRecord,
@@ -168,7 +168,7 @@ function openSettingsEnvironment(host, route, context, environmentId, trigger, o
     onDismiss: () => {
       if (!host.isConnected || App.route !== route) return;
       if (trigger.isConnected) trigger.focus({ preventScroll: true });
-      else focusProjectSettingsHeading();
+      else focusSettingsHeading();
     },
   });
 }
@@ -189,7 +189,7 @@ function followSettingsLink(event, control, route) {
   event.preventDefault();
   if (returnToSettingsIndex()) return;
   void Promise.resolve(go({ ...route, section: undefined })).then(opened => {
-    if (opened) focusProjectSettingsSection(route.section);
+    if (opened) focusSettingsSection(route.section);
   });
 }
 

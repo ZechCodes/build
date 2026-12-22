@@ -4,9 +4,10 @@ use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
-use crate::workspace::ManifestPublication;
+use crate::workspace::{ManifestPublication, StorageRoots};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod admission;
 mod execution;
@@ -262,7 +263,7 @@ fn validate_plan(
     sources: &[PathBuf],
 ) -> Result<(), String> {
     for checkout in &deletion.plan.checkouts {
-        crate::isolation::WorktreeBackend
+        crate::isolation::WorktreeBackend::default()
             .verify_recorded(&checkout.source, &checkout.path, &checkout.registered_name)
             .map_err(|e| e.to_string())?;
     }

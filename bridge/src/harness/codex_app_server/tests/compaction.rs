@@ -369,6 +369,7 @@ fn a_message_sent_into_a_turn_codex_started_on_its_own_steers_into_it() {
             thread_id: THREAD_ID.to_string(),
             turn_id: CODEX_TURN_ID.to_string(),
             input: "more".to_string(),
+            audio: Vec::new(),
         })]
     );
 }

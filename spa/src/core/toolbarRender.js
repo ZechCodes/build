@@ -78,7 +78,7 @@ function patchCrumbPrefix(link, next, selector, name) {
   else link.insertBefore(wanted, name);
 }
 
-const surfaceName = (name) => ({ inbox: "Inbox", account: "Settings", device: "Device settings", settings: "Settings" }[name] || "Build");
+const surfaceName = (name) => ({ inbox: "Inbox", account: "Settings", device: "Device settings", deviceDashboard: "Device", settings: "Settings" }[name] || "Build");
 
 /** Existing renderer-only fixtures may supply kind without a complete route. */
 export function toolbarHtml(shown) {

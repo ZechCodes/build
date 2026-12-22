@@ -21,6 +21,7 @@ export const INPUT_SOURCES = {
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",
   "core/fileEditor.js": "file editor",
+  "core/globalSearchView.js": "global search",
   "core/filesUploadActions.js": "New folder",
   "core/filterMenuControl.js": "filter menu / task composer",
   "core/httpTransportControls.js": "device settings",
@@ -39,7 +40,7 @@ export const INPUT_SOURCES = {
   "core/taskSubtaskSectionRender.js": "task controls / Add sub-task title",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite search",
   "core/thread.js": "sending message editor",
-  "core/toolbar.js": "toolbar projects / toolbar workspaces",
+  "core/toolbar.js": "toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
@@ -56,9 +57,10 @@ export const INPUT_SOURCES = {
   "sheets/projectSourceControls.js": "project settings / project remote",
   "sheets/projectSources.js": "project settings",
   "sheets/workspaceSettings.js": "workspace folder / workspace remote",
-  "views/deviceSettings.js": "device label",
+  "views/deviceSettings/labelForm.js": "device label",
   "views/gate.js": "source guard only: private onboarding pairing renderer",
   "views/projectTaskStallSettings.js": "project lifecycle",
+  "views/settingsPageFrame.js": "device settings / App settings search",
 };
 
 // Nonvisual textareas are deliberately included in the source inventory audit,
@@ -89,6 +91,7 @@ export const INPUT_FILE_SOURCES = {
   "core/taskComposer.js": "hidden task attachment picker",
 };
 export const INPUT_RADIO_SOURCES = {
+  "core/composerSettings.js": "model and reasoning choices (covered by composerSettings)",
   "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
@@ -122,7 +125,7 @@ export const INPUT_SURFACES = [
   { name: "device label", selectors: ["#device-label"] },
   { name: "filter menu", selectors: [".fmenu-search"] },
   { name: "workspace refs", selectors: [".workspace-refsearch"] },
-  { name: "toolbar projects", selectors: ['.tb-filter[aria-label="Search projects or workspaces"]'] },
+  { name: "global search", selectors: [".global-search-input"] },
   { name: "toolbar workspaces", selectors: ['.tb-filter[aria-label^="Search workspaces in "]'] },
   { name: "reroute", selectors: ["[data-reroute-branch]"] },
   { name: "task composer", selectors: [".task-compose-title", ".task-compose-body textarea", ".fmenu-search"] },
@@ -168,7 +171,7 @@ async function seedInputSurface({ name, theme }) {
   window.__inputDispose = async () => { for (const stop of disposers) await stop(); };
   m.app.App.devices = [device];
   m.app.App.selectedDeviceId = device.id;
-  m.app.App.deviceFilter = "all";
+  m.app.App.deviceFilter = [];
   const listing = { path: "/code", parent: "/", is_git: false, entries: [{ name: "Build", path: "/code/Build", is_git: true }] };
   const refs = { refs: [{ name: "main", full_ref: "refs/heads/main", kind: "branch", current: true }] };
   const callRpc = async (method) => ({ "fs.list": listing, "git.refs": refs })[method] || {};
@@ -222,7 +225,7 @@ async function seedInputSurface({ name, theme }) {
       await m.cache.writeCached(address, refs);
       dispose(m.refs.mountWorkspaceRefPicker(root, { scope: { entity_id: "input-refs" }, callRpc, cacheScope: { deviceId: device.id, address: () => address } }));
     },
-    "toolbar projects": async () => {
+    "global search": async () => {
       m.app.App.route = { name: "project", projectId: project.id, deviceId: device.id };
       await m.feed.startFeed();
       await m.toolbar.initToolbar();
@@ -323,7 +326,7 @@ async function openInputVariant(page, name) {
     "new project remote": () => page.locator("#nraddremote").click(),
     "filter menu": () => page.locator(".fmenu-press").click(),
     "workspace refs": () => page.locator("[data-refpicker-toggle]").click(),
-    "toolbar projects": () => page.keyboard.press("Control+k"),
+    "global search": () => page.keyboard.press("Control+k"),
     "toolbar workspaces": () => page.locator('[data-select="workspace"]').click(),
     "task composer": () => page.locator(".fmenu-press").first().click(),
   };

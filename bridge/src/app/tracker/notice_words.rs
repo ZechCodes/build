@@ -239,6 +239,7 @@ mod tests {
                 TurnAttachments {
                     replies: Vec::new(),
                     tools: vec![BuildTool::GetTask],
+                    ..Default::default()
                 },
                 "{body}"
             );

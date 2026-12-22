@@ -1023,11 +1023,11 @@ describe.each([false, true])("environment lists (device sync owns lists: %s)", (
     expect((await readEnvironments())[0].sources.map(source => source.id)).toEqual(["source-1", "new-inherited"]);
     expect((await read("", "projects")).value[0].sources.map(source => source.id)).toEqual(["source-1", "new-inherited", "extra"]);
     const { navigationCatalog } = await import("../src/core/navigationModel.js");
-    const { switcherModel } = await import("../src/core/environmentSwitcherModel.js");
-    const picker = switcherModel(navigationCatalog({ projects: (await read("", "projects")).value }), {
+    const { globalDestinations } = await import("../src/core/navigationPickerModel.js");
+    const { projects } = globalDestinations(navigationCatalog({ projects: (await read("", "projects")).value }), {
       support: { "dev-1": true }, environments: await readEnvironments(),
     });
-    expect(picker.groups[0].destinations[0].addedFolders).toBe(1);
+    expect(projects[0].addedFolders).toBe(1);
   });
 
   it("lands the capable device's environment.list in its cache for independent readers", async () => {

@@ -59,7 +59,7 @@ beforeEach(async () => {
     return immediate(() => { try { callback(); } finally { idbTasks -= 1; } });
   });
   host = document.createElement("div"); host.scrollTo = vi.fn(); document.body.append(host);
-  context = { deviceId: DEVICE, session: {}, active: () => true, cacheScope: { deviceId: DEVICE },
+  context = { deviceId: DEVICE, session: {}, active: () => true, modelCatalog: async () => null, cacheScope: { deviceId: DEVICE },
     greeted: Promise.resolve(), greeting: { epoch: EPOCH, current: () => true, capabilities: capabilities() } };
   cache = await import("../src/core/localCache.js");
   tracker = await import("../src/core/trackerCache.js");

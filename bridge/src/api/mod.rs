@@ -96,7 +96,9 @@ use std::collections::BTreeSet;
 /// 3.56.0 adds inbox message and completion facts (#1611).
 /// 3.57.0 adds the confirmed Rift install for Work isolation.
 /// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
-pub const API_VERSION: &str = "3.58.0";
+/// 3.59.0 adds `device.metrics`: CPU, memory and drive readings (#241).
+/// 3.60.0 marks the models that listen to recordings, `audio_input` (#261).
+pub const API_VERSION: &str = "3.60.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -221,6 +223,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "messages.taskNotices",
     "compaction.harnessThresholds", // Since 3.22.0: scoped policies and observations.
     "compaction.harnessDefault", // Since 3.58.0: "harness_default" as a scope or conversation choice.
+    "models.audioInput", // Since 3.60.0: audio_input on a model that a recording reaches as sound.
     "models.installedCli", // Since 2.2.0: models.list offers what the installed CLI runs, with cli_version/unavailable; models.changed push.
     "params.strict",
     "requests.priority",

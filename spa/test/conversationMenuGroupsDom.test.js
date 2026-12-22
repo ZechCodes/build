@@ -183,7 +183,7 @@ describe("the sections of the conversation's menu", () => {
     expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at", "Conversation"]);
     expect(rowsOf(groupNamed("Show")).map((each) => [each.dataset.action, rowLabel(each), each.querySelector(".md").textContent])).toEqual([
       ["shells", "Shells", "1 running"],
-      ["checklist", "Checklist", "1/2 completed"],
+      ["checklist", "Todos", "1/2 completed"],
     ]);
     expect(rowsOf(groupNamed("Detail")).map(rowLabel)).toEqual(["All", "All messages", "Agent only"]);
     expect(rowsOf(groupNamed("Compact at"))).toEqual([]);

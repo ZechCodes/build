@@ -52,8 +52,8 @@ pub(super) fn required_text(params: &Value, key: &str, cap: usize) -> Result<Str
     Ok(text)
 }
 
-pub(super) fn comment_body(params: &Value, has_secret_claim: bool) -> Result<String, String> {
-    if has_secret_claim
+pub(super) fn comment_body(params: &Value, says_enough: bool) -> Result<String, String> {
+    if says_enough
         && params["body"]
             .as_str()
             .is_some_and(|body| body.trim().is_empty())

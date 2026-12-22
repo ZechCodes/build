@@ -45,7 +45,6 @@ import { projectAgentChoiceOf } from "./projectAgentSetting.js";
 import { deviceKey, workspaceKey } from "./deviceKey.js";
 import {
   AGENT_STARTING,
-  QUIET_SHAPE,
   agentCanInterrupt,
   agentHeading,
   agentHasTerminal,
@@ -61,7 +60,6 @@ import {
   railBubbles,
   railEntity,
   railHeaderName,
-  railStatusShape,
   railWorkStatus,
   rememberedAgentId,
   removeAgentConfirm,
@@ -69,12 +67,11 @@ import {
   startFailuresLearned,
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-import { railStatusLeadClass, railStatusLeadHtml } from "./agentRailRender.js";
 import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout, syncChatHeaderDevice } from "./chatHeader.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
-import { NO_AGENT_CHOICE, activeModelLabel, chosenProviderId, reconcileAgentChoice } from "./agentChoice.js";
+import { NO_AGENT_CHOICE, activeModelLabel, chosenProviderId } from "./agentChoice.js";
 import { confirmAction, confirmActionAt } from "./confirm.js";
 import {
   insertRecord,
@@ -83,14 +80,14 @@ import {
   projectPending,
   removeRecord,
 } from "./optimistic.js";
-import { EXITING_ATTRIBUTE, patchList, rekeyEntry } from "./patchList.js";
+import { patchList, rekeyEntry } from "./patchList.js";
 import { patchInnerHtml } from "./domPatch.js";
+import { createAwaitedAgent } from "./awaitedAgent.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
 import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
-import { composerGaugeHtml, composerHtml, mountComposerModelMenu } from "./composer.js";
-import { mountContextGauge } from "./contextGauge.js";
+import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
 import { markSeen } from "./inboxView.js";
 import { agentReadCursor, createChatReadReporter, hasReadProgress } from "./chatReadReporter.js";
@@ -172,7 +169,9 @@ import { createUnreadMarker } from "./unreadAnchor.js";
 import { wireExpansionReveal } from "./revealExpanded.js";
 import { digestCovering, runDigestToFetch } from "./activityDigest.js";
 import { timedPaint } from "./paintTiming.js";
-import { mountAgentSurfaces, openSurfaceOverlay } from "./agentSurfaces.js";
+import { mountAgentActivity } from "./agentActivity.js";
+import { openSurfaceOverlay } from "./agentSurfaces.js";
+import { voiceAvailability } from "./voiceAvailability.js";
 import { mountAgentTasks } from "./trackerAgentTasksEntry.js";
 import { mountAgentLineage } from "./agentLineage.js";
 import { buildAgentChatRoute } from "./agentLineageModel.js";
@@ -241,13 +240,11 @@ const COMPOSER_IDS = { input: "railinput", send: "railsend", hint: "railhint" };
 const NEW_AGENT_NAME_ID = "rail-new-agent-name";
 const RAIL_STATUS_ID = "rail-status";
 const RAIL_STATUS_LEAD_ID = "rail-status-lead";
-const RAIL_STATUS_PILLS_ID = "rail-status-pills";
 const RAIL_STATUS_GIT_ID = "rail-status-git";
-const RAIL_VIEWER_ID = "rail-surfaces-viewer";
+const RAIL_RUNTIME_ID = "rail-runtime";
+const RAIL_ACTIVITY_ID = "rail-activity";
 const RAIL_OBSERVATION_ID = "rail-observation";
-const WORKING_WORD_SELECTOR = ".rail-status-working-word";
 const STATUS_TEXT_SELECTOR = ".rail-status-text";
-const STANDING_PILL_SELECTOR = `.surface-pill:not([${EXITING_ATTRIBUTE}])`;
 const SURFACE_MENU_CLASS = "rail-surface-menu";
 const SURFACE_MENU_SELECTOR = `.${SURFACE_MENU_CLASS}`;
 const SURFACE_MENU_LABEL = "⋮";
@@ -707,23 +704,27 @@ export function syncStripPainters(bubbles, painted, faces) {
   });
 }
 
-function paintStatusLead(lead, status) {
-  const shape = railStatusShape(status);
-  if (lead.dataset.shape !== shape) {
-    lead.dataset.shape = shape;
-    lead.className = railStatusLeadClass(shape);
-    lead.innerHTML = railStatusLeadHtml(shape);
-    if (status.working) lead.setAttribute("role", "img");
-    else lead.removeAttribute("role");
-  }
-  if (shape === QUIET_SHAPE) hide(lead, { axis: "width" });
-  else reveal(lead, { axis: "width" });
-  setData(lead, "workMode", status.workMode || "");
-  if (status.working) setAttr(lead, "aria-label", `${agentWorkLabel(status.workMode)} · ${status.working}`);
-  else lead.removeAttribute("aria-label");
-  const text = lead.querySelector(STATUS_TEXT_SELECTOR);
-  const words = status.working || status.starting || "";
-  if (text && text.textContent !== words) text.textContent = words;
+/** Write a line only when its words moved. */
+function setWords(element, words) {
+  const text = element.querySelector(STATUS_TEXT_SELECTOR);
+  if (text.textContent !== words) text.textContent = words;
+}
+
+/// How long the turn has run, over the room the composer keeps for it. It
+/// ticks, so it is a neighbour of the box and never writes inside it (#138).
+function paintRuntime(runtime, { working, workMode }) {
+  if (!working) return hide(runtime, { axis: "width" });
+  setData(runtime, "workMode", workMode || "");
+  setAttr(runtime, "aria-label", `${agentWorkLabel(workMode)} · ${working}`);
+  setWords(runtime, working);
+  return reveal(runtime, { axis: "width" });
+}
+
+/// How the agent's session is starting, until it has a turn to clock.
+function paintStatusLead(lead, { starting }) {
+  if (!starting) return hide(lead, { axis: "width" });
+  setWords(lead, starting);
+  return reveal(lead, { axis: "width" });
 }
 
 /// One ticker per git line, kept with the element it paints so a rail that is
@@ -747,12 +748,12 @@ function paintStatusGit(git, status) {
 
 const railStatusRowHtml = () =>
   `<div class="rail-status" id="${RAIL_STATUS_ID}" hidden>
-    <span class="rail-status-lead" id="${RAIL_STATUS_LEAD_ID}" hidden></span>
-    <div class="rail-status-pills scrollstrip" id="${RAIL_STATUS_PILLS_ID}" role="group" aria-label="Agent surfaces"></div>
+    <span class="rail-status-lead" id="${RAIL_STATUS_LEAD_ID}" hidden><span class="rail-status-text"></span></span>
     <span class="rail-status-git mono" id="${RAIL_STATUS_GIT_ID}" hidden></span>
   </div>`;
 
-const railViewerHostHtml = () => `<div class="rail-surfaces-viewer" id="${RAIL_VIEWER_ID}" hidden></div>`;
+const railRuntimeHtml = () =>
+  `<span class="rail-runtime rail-status-working" id="${RAIL_RUNTIME_ID}" role="img" hidden><span class="rail-status-text"></span></span>`;
 
 const railObservationHostHtml = () =>
   `<div class="agent-observation-host" id="${RAIL_OBSERVATION_ID}" hidden></div>`;
@@ -1090,13 +1091,15 @@ const alongsideKind = (context) => context.alongside?.kind || "project";
  *  nothing has read yet — a rail standing up for the first time. */
 const seedPayload = (side) => side?.payload || null;
 
-/** Whose conversation this mount opens on: the bubble that asked to come back
- *  here, or the one this rail was last left on — unless the reader does not
- *  watch that one, whose bubble went when they left it (#105). With a payload
- *  already in hand the choice settles the way a read settles it — the
- *  remembered conversation while it still exists, else this side's first. */
+/** Whose conversation this mount opens on: the one a link or a bubble named,
+ *  even before the agents in hand include it (#245), or the one this rail was
+ *  last left on — unless the reader does not watch that one, whose bubble went
+ *  when they left it (#105). With a payload already in hand the remembered
+ *  choice settles the way a read settles it — while it still exists, else this
+ *  side's first. */
 const openingAgentId = (context, railView, agents) => {
-  const remembered = context.openAgentId || rememberedAgentId(agents, railView.selectedAgentId());
+  if (context.openAgentId) return context.openAgentId;
+  const remembered = rememberedAgentId(agents, railView.selectedAgentId());
   return agents.length ? selectAgentId(agents, remembered) : remembered;
 };
 
@@ -1568,7 +1571,6 @@ function mountRailOnContext(host, context, swap) {
   let disposeComposerClearance = null;
   let composerModelMenu = null;
   const disposeComposerModelMenu = () => composerModelMenu?.dispose();
-  let composerGauge = null;
   let composerController = null;
   let composerSecrets = null;
   let secretMetadata = [];
@@ -1662,11 +1664,25 @@ function mountRailOnContext(host, context, swap) {
    *  switch says, which moves under the press before the row does. */
   const stripAgents = () => visibleAgents().map((agent) => (agent.id === selectedId && watchState
     ? { ...agent, watched: watchState.watching } : agent));
-  /** The conversation a read settles on: the one open while it still exists,
-   *  else the first watched. One reopened from memory before the agents were
-   *  known is dropped here if the reader does not watch it. */
+  /** An agent chosen by name that the roster does not list yet (#245). */
+  const awaitedAgent = createAwaitedAgent({
+    onMissing: () => void requestRoster(),
+    onExpired: () => {
+      settleSelection();
+      paint();
+    },
+  });
+  awaitedAgent.expect(context.openAgentId, entity.agents);
+  /** A choice the reader made is awaited like a link. Any other ends the wait,
+   *  and an agent still being made has no id a roster could name. */
+  const awaitChosen = (agentId, chosenByReader) =>
+    awaitedAgent.expect(chosenByReader && !isProvisionalKey(agentId) ? agentId : null, entity.agents);
+  /** The conversation a read settles on: the one open while it still exists or
+   *  is still awaited, else the first watched. One reopened from memory before
+   *  the agents were known is dropped here if the reader does not watch it. */
   const settleSelection = () => {
     const agents = visibleAgents();
+    if (awaitedAgent.holds({ roster: entity.agents, shown: agents })) return;
     const wanted = selectionFromMemory ? rememberedAgentId(agents, selectedId) : selectedId;
     if (agents.length) selectionFromMemory = false;
     const target = agents.some((agent) => agent.id === wanted) ? wanted : entity.pinnedAgentId || wanted;
@@ -1690,6 +1706,7 @@ function mountRailOnContext(host, context, swap) {
     if (selectedId !== agentId) {
       leaveUnreadMarker();
       conversationOpening += 1;
+      awaitChosen(agentId, recordRoute);
     }
     selectedId = agentId;
     syncWatchFromAgent();
@@ -1900,27 +1917,8 @@ function mountRailOnContext(host, context, swap) {
     if (!row) return;
     const lead = row.querySelector(`#${RAIL_STATUS_LEAD_ID}`);
     const git = row.querySelector(`#${RAIL_STATUS_GIT_ID}`);
-    const pills = row.querySelector(`#${RAIL_STATUS_PILLS_ID}`);
-    const populated = !lead.hidden || gitTickerFor(git).populated() || !!pills.querySelector(STANDING_PILL_SELECTOR);
-    if (populated) reveal(row, { axis: "height" });
+    if (!lead.hidden || gitTickerFor(git).populated()) reveal(row, { axis: "height" });
     else hide(row, { axis: "height" });
-  };
-
-  const collapseWorkingUnderPills = () => {
-    const row = statusRow();
-    if (!row) return;
-    const word = row.querySelector(WORKING_WORD_SELECTOR);
-    if (!word) return;
-    if (row.querySelector(`#${RAIL_STATUS_PILLS_ID}`).querySelector(STANDING_PILL_SELECTOR)) {
-      hide(word, { axis: "width" });
-    } else {
-      reveal(word, { axis: "width" });
-    }
-  };
-
-  const syncRailStatusRow = () => {
-    showRowIfPopulated();
-    collapseWorkingUnderPills();
   };
 
   const paintRailStatus = () => {
@@ -1929,10 +1927,11 @@ function mountRailOnContext(host, context, swap) {
     if (!row) return;
     const openAgentLabel = providerLabel((agentOf(selectedId) || {}).provider);
     const status = railWorkStatus(feedRow, Date.now(), loadedConversationItems(), openAgentLabel, lineage.decorate(agentInFocus()));
+    paintRuntime(host.querySelector(`#${RAIL_RUNTIME_ID}`), status);
     paintStatusLead(row.querySelector(`#${RAIL_STATUS_LEAD_ID}`), status);
-    paintStatusGit(row.querySelector(`#${RAIL_STATUS_GIT_ID}`), status).then(syncRailStatusRow);
-    syncRailStatusRow();
-    motionSettled().then(syncRailStatusRow);
+    paintStatusGit(row.querySelector(`#${RAIL_STATUS_GIT_ID}`), status).then(showRowIfPopulated);
+    showRowIfPopulated();
+    motionSettled().then(showRowIfPopulated);
   };
 
   const unsubscribePending = subscribeOptimistic(pendingAgentsScope(), () => paint());
@@ -2706,7 +2705,6 @@ function mountRailOnContext(host, context, swap) {
     composerControl = null;
     composerSecrets = null;
     composerModelMenu = null;
-    composerGauge = null;
   };
 
   /** Move the pinned controls to another conversation without touching the
@@ -3666,15 +3664,14 @@ function mountRailOnContext(host, context, swap) {
   /// typed into comes out of the thread above rather than pushing its own
   /// bottom edge past the panel.
   ///
-  /// The footer carries what moves while an agent works — the Working clock,
-  /// the git line, what it is observing, its context gauge — and the composer
-  /// row inside it carries only the box, which nothing an agent does writes
-  /// into. A phone's keyboard dropped swipes and taps while the rail rewrote
-  /// things around the text (#138). The gauge reads out over the room the box
-  /// keeps for it beside the paperclip.
+  /// The footer carries what moves while an agent works — the runtime, the git
+  /// line, what it is observing — and the composer row inside it carries only
+  /// the box, which nothing an agent does writes into. A phone's keyboard
+  /// dropped swipes and taps while the rail rewrote things around the text
+  /// (#138). The runtime reads out over the room the box keeps for it on its
+  /// left.
   const composerRowHtml = () =>
     `<div class="rail-footer${resettingConversation ? " rail-clearing" : ""}" id="rail-footer">
-      ${railViewerHostHtml()}
       ${railObservationHostHtml()}
       ${railStatusRowHtml()}
       <p class="rail-start-error" id="rail-start-error" role="status" hidden></p>
@@ -3688,9 +3685,10 @@ function mountRailOnContext(host, context, swap) {
         attachable: true,
         secretAttachable: canAttachSecret(),
         modelMenu: true,
+        voice: true,
         canInterrupt: agentCanInterrupt(agentOf(selectedId)),
       })}</div>
-      ${composerGaugeHtml(COMPOSER_IDS.input)}
+      ${railRuntimeHtml()}
     </div>`;
 
   /// The one thing on the composer a poll can change: whether the send offers
@@ -3721,6 +3719,13 @@ function mountRailOnContext(host, context, swap) {
     };
   };
 
+  /** The model a recording sent now would reach. */
+  const voiceRecipient = (controller) => {
+    const settled = controller.choice();
+    const { provider, model } = composerDisplayChoice(agentInFocus(), settled);
+    return { provider, model: model || settled.activeModel };
+  };
+
   const syncComposerDraft = () => composerControl?.syncDraft();
 
   const syncComposer = () => {
@@ -3732,18 +3737,12 @@ function mountRailOnContext(host, context, swap) {
     }
     syncChatStartError();
     syncChatRecovery();
-    syncContextGauge();
     if (!composerModelMenu) return;
     const agent = agentInFocus();
     const settled = composerController?.choice();
     const choice = composerDisplayChoice(agent, settled);
     composerModelMenu.set(catalog, choice.provider, choice, settled?.activeModel || "", settled?.activeEffort || "");
   };
-
-  /// The share of its window the agent's last turn held, off the same record
-  /// every push repaints the rail from. It writes its own node, so the box
-  /// being typed into beside it is never touched.
-  const syncContextGauge = () => composerGauge?.set(agentInFocus(), catalog);
 
   const syncChatStartError = () => {
     const status = host.querySelector("#rail-start-error");
@@ -3872,9 +3871,8 @@ function mountRailOnContext(host, context, swap) {
 
   async function actOnQueuedPost(controller, { action, operationId, body, sequence }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
-    if (action === "edit-failed" || action === "cancel-failed") {
-      return controller.resolveFailedPost({ operationId, sequence, edit: action === "edit-failed" });
-    }
+    if (action === "dismiss-failed") return controller.resolveFailedPost({ operationId, sequence, edit: false });
+    if (action === "edit-failed") return editFailedPost(controller, { operationId, sequence });
     if (action === "copy-edit") {
       if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
       repaintLostPostEdit(controller);
@@ -3890,6 +3888,20 @@ function mountRailOnContext(host, context, swap) {
       repaintLostPostEdit(controller);
     }
     return result.applied;
+  }
+
+  /// The words go back in the box and the caret after them. A reader who moved
+  /// to another conversation meanwhile keeps the focus they have.
+  async function editFailedPost(controller, { operationId, sequence }) {
+    // The words would come back to a box the recording stands in.
+    if (composerController === controller && composerControl?.holdsRecording()) {
+      throw new Error("Send or discard the recording before editing this message");
+    }
+    const restored = await controller.resolveFailedPost({ operationId, sequence, edit: true });
+    if (!restored || controllerInFocus() !== controller) return restored;
+    syncComposerDraft();
+    composerControl?.focus();
+    return restored;
   }
 
   function repaintLostPostEdit(controller) {
@@ -3971,13 +3983,19 @@ function mountRailOnContext(host, context, swap) {
         });
       },
       onError: (error) => notifyError("Message failed", error.message),
+      // The controller outlives the ids a new conversation is given, so the
+      // recording made before the first message is still this conversation's.
+      voice: {
+        key: controller,
+        deviceId: context.deviceId,
+        availability: (models) => voiceAvailability(models, voiceRecipient(controller)),
+      },
     });
     composerModelMenu = mountComposerModelMenu(panel, {
       ids: COMPOSER_IDS,
       onChoose: chooseModel,
       cacheKey: conversationKey(controller),
     });
-    composerGauge = mountContextGauge(panel, { ids: COMPOSER_IDS });
     unsubscribeComposerController?.();
     unsubscribeComposerController = controller.subscribe(syncComposer);
     mountSurfaces(panel);
@@ -4165,11 +4183,20 @@ function mountRailOnContext(host, context, swap) {
     return compactionMenuGroup(agent, bridgeCapabilities(context.deviceId).compaction);
   };
 
+  /** The activity panel hangs under the head, over the conversation. Its host
+   *  is no part of the footer, so it outlives a change of conversation. */
+  const activityHost = (panel) => {
+    const standingHost = panel.querySelector(`#${RAIL_ACTIVITY_ID}`);
+    if (standingHost) return standingHost;
+    const activity = document.createElement("div");
+    activity.id = RAIL_ACTIVITY_ID;
+    panel.insertBefore(activity, panel.querySelector("#rail-body"));
+    return activity;
+  };
+
   const mountSurfaces = (panel) => {
-    const pillHost = panel.querySelector(`#${RAIL_STATUS_PILLS_ID}`);
-    const viewerHost = panel.querySelector(`#${RAIL_VIEWER_ID}`);
     const observationHost = panel.querySelector(`#${RAIL_OBSERVATION_ID}`);
-    if (!pillHost || !viewerHost || !observationHost) return;
+    if (!observationHost) return;
     observationBlock = mountAgentObservation(observationHost);
     // The tasks are a surface kind now (#34), so this supplies rows rather
     // than drawing a block of its own. It reads a different source from the
@@ -4183,13 +4210,7 @@ function mountRailOnContext(host, context, swap) {
         paintSurfaceMenu();
       },
     });
-    surfacesBlock = mountAgentSurfaces({
-      pillHost,
-      viewerHost,
-      key: conversationKey(),
-      onPillsChanged: syncRailStatusRow,
-      ...surfaceViewerCallbacks(),
-    });
+    surfacesBlock = mountAgentActivity(activityHost(panel), { key: conversationKey(), ...surfaceViewerCallbacks() });
   };
 
   const disposeSurfaces = () => {
@@ -4482,6 +4503,11 @@ function mountRailOnContext(host, context, swap) {
       capabilities: () => bridgeCapabilities(context.deviceId), call: chatRepository.currentCall(), active: standing }).catch(() => null)
     : Promise.resolve();
 
+  /** Ask for the roster an awaited agent should be on. Its answer lands in the
+   *  cache, which is where the rail reads it. */
+  const requestRoster = () =>
+    Promise.all([refreshCompleteRoster(), refreshFeed(context.deviceId)]).catch(() => null);
+
   const createAgentWithMessage = (controller, submission, { retry = false } = {}) => {
     const provisionalAgentId = provisionalKey("agent");
     const provisionalMessageKey = provisionalKey("message");
@@ -4683,7 +4709,7 @@ function mountRailOnContext(host, context, swap) {
    *  verb of its own: Build never stops a turn without one to put in its place,
    *  and a second round trip is a window in which the agent starts a fresh turn
    *  or finishes. One send path, one flag. */
-  const sendFrom = (controller, body, attachments, { interrupt = false } = {}) => {
+  const sendFrom = (controller, body, attachments, { interrupt = false, standalone = false } = {}) => {
     if (resettingConversation) return undefined;
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
@@ -4691,12 +4717,12 @@ function mountRailOnContext(host, context, swap) {
       const submission = controller.captureProvisionalSubmission(
         message,
         { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
-        sharing(),
+        { ...sharing(), standalone },
       );
       void postProvisional(controller, submission);
       return undefined;
     }
-    void deliverSubmission(controller, controller.captureSubmission(message, sharing())).catch((error) => {
+    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone })).catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;
@@ -5104,6 +5130,7 @@ function mountRailOnContext(host, context, swap) {
   const stopListening = () => {
     if (!listening) return;
     listening = false;
+    awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
     overview.close();

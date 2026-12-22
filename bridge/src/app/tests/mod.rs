@@ -251,6 +251,7 @@ mod author_context;
 mod board;
 mod configuration;
 mod conversations;
+mod device_metrics;
 mod filesystem;
 mod git;
 mod github;
@@ -329,6 +330,7 @@ mod transactions;
 mod updates;
 mod usage_limits;
 mod user_session;
+mod voice_messages;
 mod web_push;
 mod webhook_admission;
 mod webhook_agent_tools;
@@ -358,6 +360,7 @@ mod tracker_query_choice_roundtrip;
 mod secret_lifecycle_e5;
 mod secret_session_authority;
 
+mod workspace_location;
 mod workspace_names;
 
 mod deletion_authority;

@@ -91,10 +91,6 @@ const openDevice = () =>
   });
 
 afterEach(() => {
-  if (document.body.classList.contains("settings-open")) {
-    App.route = { name: "inbox" };
-    render();
-  }
   App.viewDispose?.();
   stopShell();
   if (App.poll) clearInterval(App.poll);
@@ -293,13 +289,13 @@ describe("render dispatch", () => {
     expect(root().querySelector('[data-stage="s1"]').textContent).toContain("First half");
   });
 
-  it("opens a direct archive route in the settings modal", async () => {
+  it("opens a direct archive route on the App settings page", async () => {
     App.route = { name: "account", page: "archive" };
     render();
     await flush();
-    expect(root().className).toBe("");
-    expect(document.querySelector('[role="dialog"]').textContent).toContain("Archive");
-    expect(document.querySelector('.settings-archive').getAttribute('aria-current')).toBe('page');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(root().querySelector("#app-settings-heading").textContent).toBe("Archived work");
+    expect(root().querySelector('[data-settings-section="archive"]').getAttribute("aria-current")).toBe("page");
   });
 
   it("rewrites a legacy URL to the work item the feed says it is", async () => {
@@ -329,26 +325,22 @@ describe("render dispatch", () => {
     expect(App.poll).toBeNull();
   });
 
-  // Settings is configuration, not a place: it opens OVER the branch and the
-  // branch keeps running underneath. The teardown above is what a NAVIGATION
-  // does; opening a modal is not one, and the console's sessions, the rail and
-  // every read the page holds are still there when it closes.
-  it("opens settings over the standing page without taking it down", async () => {
+  it("gives a device's settings the page, and Back rebuilds the branch", async () => {
     openDevice();
-    App.route = { name: "branch", deviceId: "dev-1", projectId: "p-1", branch: "build/login", tab: "changes" };
+    const branch = { name: "branch", deviceId: "dev-1", projectId: "p-1", branch: "build/login", tab: "changes" };
+    App.route = branch;
+    render();
+    await flush();
+    App.route = { name: "device", id: "dev-1" };
+    render();
+    await flush();
+    expect(root().querySelector("#device-settings-heading")).toBeTruthy();
+    expect(root().querySelector(".gitpane")).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    App.route = branch;
     render();
     await flush();
     expect(root().querySelector(".gitpane")).toBeTruthy();
-    const console = document.getElementById("console-region").innerHTML;
-    expect(console).not.toBe("");
-    App.route = { name: "account", page: "settings" };
-    render();
-    await flush();
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    // The page under the scrim is still the branch's, not a rebuilt frame.
-    expect(root().querySelector(".gitpane")).toBeTruthy();
-    expect(document.getElementById("console-region").innerHTML).toBe(console);
-    expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
   });
 });
 

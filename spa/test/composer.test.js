@@ -6,11 +6,14 @@ import {
   composerHtml,
   formatAttachmentSize,
   mountComposerAttachments,
+  paintPrimaryButton,
   pasteIntent,
+  sendControlHtml,
 } from "../src/core/composer.js";
 import { createChatRepository } from "../src/core/chatRepository.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readUiRecord } from "../src/core/localUiStore.js";
+import { removeTile, tileName, tileNames } from "./composerTiles.js";
 
 const IDS = { input: "ti", send: "ts", hint: "th" };
 const MARKUP_IDS = { inputId: "ti", sendId: "ts", hintId: "th", placeholder: "Say something…" };
@@ -154,7 +157,7 @@ describe("attaching", () => {
     expect(uploads[0].file.name).toBe("pasted-text-1.txt");
     expect(atob(uploads[0].contentBase64)).toBe(wall);
     expect(controller.attachments()).toHaveLength(1);
-    expect(host.querySelector(".composer-chip-name").textContent).toBe("pasted-text-1.txt");
+    expect(tileNames(host)).toEqual(["pasted-text-1.txt"]);
   });
 
   it("attaches a dropped file and clears the drop state", async () => {
@@ -190,7 +193,7 @@ describe("attaching", () => {
     host.dispatchEvent(dropOf([new File(["a"], "a.txt"), new File(["b"], "b.txt")]));
     await settle();
 
-    host.querySelectorAll(".composer-chip-remove")[0].click();
+    removeTile(host.querySelector(".composer-chip"));
     expect(controller.attachments().map((a) => a.name)).toEqual(["b.txt"]);
     expect(host.querySelectorAll(".composer-chip")).toHaveLength(1);
   });
@@ -207,10 +210,10 @@ describe("attaching", () => {
     await settle();
 
     expect(controller.attachments().map((a) => a.name)).toEqual(["good.txt"]);
-    expect(host.querySelector(".composer-chip.failed .composer-chip-name").textContent).toBe("bad.txt");
+    expect(tileName(host.querySelector(".composer-chip.failed"))).toBe("bad.txt");
     expect(controller.busy()).toBe(false);
     expect(controller.hasFailed()).toBe(true);
-    host.querySelector(".composer-chip.failed .composer-chip-remove").click();
+    removeTile(host.querySelector(".composer-chip.failed"));
     expect(controller.hasFailed()).toBe(false);
     expect(controller.attachments().map((a) => a.name)).toEqual(["good.txt"]);
   });
@@ -328,5 +331,23 @@ describe("size for a human", () => {
     expect(formatAttachmentSize(999)).toBe("999 B");
     expect(formatAttachmentSize(2048)).toBe("2 KB");
     expect(formatAttachmentSize(1_500_000)).toBe("1.5 MB");
+  });
+});
+
+describe("the primary button", () => {
+  // The icon eases in when Send becomes Stop, never as the page first paints.
+  it("marks the button as swapped only when a painted action changes", () => {
+    const host = document.createElement("div");
+    host.innerHTML = sendControlHtml({ sendId: "s" });
+    const button = host.firstElementChild;
+    const send = { action: "send", label: "Send message", disabled: true };
+    paintPrimaryButton(button, send);
+    expect(button.dataset.swapped).toBeUndefined();
+    expect(button.disabled).toBe(true);
+    paintPrimaryButton(button, { action: "stop-agent", label: "Stop agent", disabled: false });
+    expect(button.dataset.swapped).toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Stop agent");
+    expect(button.innerHTML).toContain("lucide-square");
+    expect(host.firstElementChild).toBe(button);
   });
 });

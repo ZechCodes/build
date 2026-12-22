@@ -15,7 +15,7 @@ export async function hoverNavigationControl(page, control) {
   }
 }
 
-export const panelSearchSelector = "[data-inbox-jump]";
+export const panelSearchSelector = "[data-inbox-search]";
 
 export async function showPanelSearch(page) {
   const search = page.locator(panelSearchSelector);
@@ -60,7 +60,7 @@ export const navigationAppShim = {
       export function replaceChatSelection() {}
       export function setChatAgentView() {}
       export function render() {} export function rememberSelectedDevice() {}
-      export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
+      export function enterPlace() {} export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
   },
 };
 
@@ -161,8 +161,8 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
     await feed.startFeed(); await toolbar.initToolbar();
     // Mount the actual header with filters, layout and creation controls.
     if (inboxHeader) await window.__layoutModules.inbox.initInboxRail();
-    document.querySelectorAll("[data-select], [data-inbox-jump]").forEach((control) => control.addEventListener("click", () => {
-      window.__navigationHarness.focusInGesture = document.activeElement?.matches(".tb-filter") === true;
+    document.querySelectorAll("[data-select], [data-inbox-search]").forEach((control) => control.addEventListener("click", () => {
+      window.__navigationHarness.focusInGesture = document.activeElement?.matches(".tb-filter, .global-search-input") === true;
     }));
   }, { theme, longNames, kind, duplicateNames, preferred: layout, observeHash, inboxHeader });
   await page.locator(".toolbar").waitFor();

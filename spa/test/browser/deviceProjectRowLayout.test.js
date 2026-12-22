@@ -27,7 +27,6 @@ for (const { label, width, height } of [
         host.innerHTML = panel.deviceProjectsPanelHtml();
         await panel.mountDeviceProjects(host, {
           deviceId: "laptop",
-          deviceName: "Laptop",
           callRpc: async () => ({ projects }),
         });
       }, PROJECTS);

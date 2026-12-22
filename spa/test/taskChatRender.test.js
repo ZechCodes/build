@@ -51,6 +51,7 @@ describe("the frame", () => {
 
     expect(root.lastElementChild).toBe(form);
     expect(form.previousElementSibling.matches("[data-task-chat-scroll]")).toBe(true);
+    expect(form.previousElementSibling.previousElementSibling.matches("[data-task-chat-panels]")).toBe(true);
     expect(form.querySelector("textarea").placeholder).toBe("Reply to task…");
     expect(form.querySelector("textarea").id).toBe("reply-1");
     expect(form.querySelector("[data-task-chat-mention]").getAttribute("aria-label")).toBe("Mention someone");
@@ -79,10 +80,38 @@ describe("the identity line", () => {
     expect(line.querySelector(".task-chat-identity-branch .task-chat-identity-dot").textContent).toBe("·");
   });
 
-  it("says only what the task carries", () => {
-    expect(taskChatIdentityHtml({ assignee: null, links: { branches: [] } }, context())).toBe("");
-    const branchOnly = element(`<p>${taskChatIdentityHtml({ assignee: null, links: { branches: ["fix/x"] } }, context())}</p>`);
-    expect(branchOnly.textContent.trim()).toBe("fix/x");
+  const words = (task, over) => element(`<p>${taskChatIdentityHtml(task, context(over))}</p>`);
+  const parts = (line) => [...line.children].map((part) => (
+    part.matches(".task-chat-identity-agent") ? part.lastElementChild : part).textContent.trim());
+
+  it("puts the board status first, then the assignee, then the branch", () => {
+    const line = words({ status: "in_progress", state: "open", assignee: agent, links: { branches: ["build/mint-task"] } });
+
+    expect(line.firstElementChild.matches(".task-status")).toBe(true);
+    expect(parts(line)).toEqual(["In progress", "Atlas", expect.stringContaining("build/mint-task")]);
+  });
+
+  it("says a task nobody holds is unassigned", () => {
+    const line = words({ status: "ready", state: "open", assignee: null, links: { branches: [] } });
+    expect(parts(line)).toEqual(["Ready", "Unassigned"]);
+    const branch = words({ status: "ready", state: "open", assignee: null, links: { branches: ["fix/x"] } });
+    expect(parts(branch)).toEqual(["Ready", "Unassigned", expect.stringContaining("fix/x")]);
+  });
+
+  it.each([
+    ["a custom column by its name", { status: "qa_hold", state: "open" }, "QA hold"],
+    ["a column the project dropped by its slug", { status: "old_lane", state: "open" }, "old_lane"],
+    ["Done", { status: "done", state: "open" }, "Done"],
+    ["Closed over the column it was in", { status: "ready", state: "closed" }, "Closed"],
+  ])("names %s", (_name, task, status) => {
+    const line = words({ ...task, assignee: { kind: "user" }, links: {} }, {
+      columns: [{ id: "ready", name: "Ready" }, { id: "qa_hold", name: "QA hold" }, { id: "done", name: "Done" }],
+    });
+    expect(parts(line)).toEqual([status, "You"]);
+  });
+
+  it("leaves the assignee out of an opening preview, which does not carry one", () => {
+    expect(parts(words({ title: "Opening", number: 4, status: "ready", state: "open" }))).toEqual(["Ready"]);
   });
 });
 

@@ -2,7 +2,8 @@
 // project the chat's own head already names. Now the panel takes the whole
 // screen, so its head is the only one in view. The layout button there
 // becomes an X that puts the panel away and gives the page back, chat and
-// all. Wider windows keep the floating card and the layout menu. Measured in
+// all. Wider windows keep the floating card and the layout menu. The Inbox
+// list fills the phone the same way (phoneInboxPanelLayout.test.js). Measured in
 // Chromium on the production page and sheet (sidePanelSeed.mjs).
 
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -211,18 +212,5 @@ it("keeps the floating card and the layout menu above the phone width, and the d
     // A press on the panel kept focus in it, so the phone gets the chat back whole.
     expect(back.open).toBe(back.viewInert);
     if (back.open) expect(back.panel).toMatchObject({ top: 0, width: PHONE.width });
-  }, PHONE);
-});
-
-it("gives the phone's inbox list the floating card under the toolbar, as before", async () => {
-  await session.withPage(async ({ page, basePath }) => {
-    await mountSidePanel(page, basePath);
-    await page.locator("#inbox-open").click();
-    await settle(page);
-    const list = await page.evaluate(readPanel);
-    expect(list.face).toBe("list");
-    expect(list.panel.top).toBeGreaterThan(0);
-    expect(list.openerCovered).toBe(false);
-    expect(list.viewInert).toBe(false);
   }, PHONE);
 });

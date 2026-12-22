@@ -35,7 +35,7 @@ it.each([
     expect(await button.getAttribute("aria-expanded")).toBe("false");
     const normal = await measurePlus(button);
 
-    await page.locator("#inbox-header [data-inbox-jump]").focus();
+    await page.locator("#inbox-header [data-inbox-search]").focus();
     await page.keyboard.press("Tab");
     expect(await button.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
     const focused = await measurePlus(button);

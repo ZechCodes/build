@@ -38,7 +38,7 @@ describe("Inbox grouped by project", () => {
     expect(Object.keys(groupByProject(rows, catalog, {}).groups)).toEqual([
       "project:a/proj-2", "project:a/proj-10", "project:b/proj-2", "project:a/proj-50", "project:b/proj-30",
     ]);
-    expect(idsAndRows(groupByProject(rows, catalog, { deviceId: "a", projectKey: orphan.projectKey, kind: "task" })))
+    expect(idsAndRows(groupByProject(rows, catalog, { deviceIds: ["a"], projectKeys: [orphan.projectKey], kinds: ["task"] })))
       .toEqual([["project:a/proj-50", ["task"]]]);
   });
 });

@@ -48,51 +48,40 @@ async function seedProjectThread() {
   });
 }
 
-it("keeps the Tasks label readable above the composer when custody notices scroll underneath", async () => {
+it("keeps custody notices clear of the activity pill and the composer at rest, and under the pill when scrolled", async () => {
   await withPage(async ({ page, basePath }) => {
     await mountLayout(page, shellHtml("phone"), { basePath, styles: SHELL_STYLES });
     await loadBrowserModules(page, modules, basePath);
     await page.evaluate(standHostedLayout);
     await page.evaluate(seedProjectThread);
     const notices = page.locator(".thread-notice-more:not([open]) > summary");
-    const status = page.locator(".rail-status");
+    const pill = page.getByRole("button", { name: /^Tasks, / });
     await notices.last().waitFor({ timeout: 5000 });
-    await status.getByText("Tasks", { exact: true }).waitFor({ timeout: 5000 });
+    await pill.waitFor({ timeout: 5000 });
     await settled(page);
     expect(await notices.count()).toBe(2);
     const last = await notices.last().boundingBox();
-    const strip = await status.boundingBox();
-    expect(last.y + last.height).toBeLessThan(strip.y);
+    const composer = await page.locator(".rail-footer .composer").boundingBox();
+    expect(last.y + last.height).toBeLessThan(composer.y);
     await captureLayout(page, "custody-notices-at-bottom.png");
 
-    // Notices now start at the message gutter. Scroll the notice behind
-    // the status strip at the label's height, then compare the whole strip.
-    const overlap = await page.locator("#rail-body").evaluate((scroller) => {
-      const label = document.querySelector(".rail-status .surface-pill-label");
+    // The pill is glass over the conversation. A notice passing behind it is
+    // never drawn over it and never takes its press.
+    const { overlap, pressable } = await page.locator("#rail-body").evaluate((scroller) => {
+      const pill = document.querySelector(".floating-pill").getBoundingClientRect();
       const headline = document.querySelector(".thread-notice-more summary .thread-task-said");
-      function textRect(element) {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return range.getBoundingClientRect();
-      }
-      const task = textRect(label);
-      scroller.scrollTop += textRect(headline).top - task.top;
-      const notice = textRect(headline);
-      const statusBox = label.closest(".rail-status").getBoundingClientRect();
+      // The last notices cannot reach the top of the conversation on their own.
+      scroller.style.paddingBottom = "1200px";
+      scroller.scrollTop += headline.getBoundingClientRect().top - pill.top;
+      const notice = headline.getBoundingClientRect();
+      const top = document.elementFromPoint(pill.left + pill.width / 2, pill.top + pill.height / 2);
       return {
-        x: Math.min(statusBox.right, notice.right) - Math.max(statusBox.left, notice.left),
-        y: Math.min(task.bottom, notice.bottom) - Math.max(task.top, notice.top),
+        overlap: Math.min(pill.bottom, notice.bottom) - Math.max(pill.top, notice.top),
+        pressable: !!top?.closest(".floating-pill"),
       };
     });
-    expect(overlap.x).toBeGreaterThan(0);
-    expect(overlap.y).toBeGreaterThan(0);
+    expect(overlap).toBeGreaterThan(0);
+    expect(pressable).toBe(true);
     await captureLayout(page, "custody-notices-scrolled.png");
-
-    // The notice is behind the status strip. Hiding its text should leave
-    // every pixel in that strip unchanged.
-    const withNotice = await status.screenshot();
-    await notices.first().evaluate((summary) => { summary.style.visibility = "hidden"; });
-    const withoutNotice = await status.screenshot();
-    expect(withNotice.equals(withoutNotice)).toBe(true);
   }, { width: 390, height: 844, hasTouch: true });
 });

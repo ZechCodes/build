@@ -19,6 +19,7 @@ mod files;
 mod git;
 mod resolution;
 mod stages;
+mod storage;
 mod terminals;
 
 pub(in crate::app) const METHODS: &[&str] = &[

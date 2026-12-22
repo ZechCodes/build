@@ -93,6 +93,8 @@ scripts/buildctl --env dev bridge logs
 scripts/buildctl --env dev bridge logs -f
 scripts/buildctl --env dev bridge rollback
 scripts/buildctl --env dev bridge prune --keep 3
+scripts/buildctl --env dev bridge workspace-location <project-id> <path>
+scripts/buildctl --env dev bridge workspace-location <project-id> --default
 ```
 
 Deploy and rollback run in a transient systemd user service. It owns the
@@ -164,6 +166,43 @@ an older release also permits its missing runtime command; other launcher
 installation errors remain fatal. There is no automatic rollback. Prune
 keeps current, previous, any running managed build, and N newest build directories
 (default 3); it removes only directories inside the environment's binary root.
+
+## Workspace location
+
+`bridge workspace-location` chooses where one project's **new** workspaces are
+stored, for example on a larger drive. It takes the project id (such as
+`proj-1`) and an absolute path without symlinks. The path's parent must exist;
+the last directory is created, or may be an empty directory you own. The command
+marks the directory with an id and records it in
+`worktrees/workspaces/.workspace-locations.json`. It moves nothing, mounts
+nothing and does not restart the bridge: the setting applies at the next bridge
+start.
+
+- Existing workspaces keep their paths, branches and reviews. Other projects are
+  unaffected. `--default` sends new workspaces back to the standard directory;
+  workspaces already in the location stay there and keep loading.
+- If the drive is missing, the bridge refuses new workspaces for that project and
+  never falls back. Workspaces on other drives stay usable. Mount the drive before
+  the bridge starts; if it was missing at start, restart the bridge once it is back.
+- A bridge from before this setting ignores it. After a rollback to one,
+  workspaces in the location are not listed until a newer bridge runs again;
+  their files are untouched.
+- Refused: paths overlapping a bridge state directory or another location,
+  directories others can write to, and a known location whose marker is gone.
+- Checkouts still share the source repository's Git data where it already is.
+  Only working files and build output move.
+
+To verify after an authorized deploy (examples use `proj-1` and `~/Projects` on
+XFS):
+
+1. Save the workspace list and `git worktree list --porcelain`.
+2. Run `bridge workspace-location proj-1 "$HOME/Projects/.build-workspaces"`,
+   then restart the bridge from a local terminal as described in `AGENTS.md`.
+3. Create one test workspace. `findmnt -no FSTYPE -T <its path>` prints `xfs`,
+   and a workspace in another project still lands in the standard directory.
+4. Restart the bridge. Every saved workspace is listed with the same path and
+   branch, an old one opens, and the test workspace is still there.
+5. Delete the test workspace. The saved list and worktree list are unchanged.
 
 ## Optional dev HTTPS listener
 

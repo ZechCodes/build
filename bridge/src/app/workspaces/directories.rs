@@ -23,12 +23,13 @@ use crate::isolation::Isolation;
 use crate::lifecycle::{CloneRepo, WorktreeMutation};
 use crate::timing::LoggedAppLock;
 use crate::workspace::{
-    ManifestPublication, MaterializedDirectory, TopologyRevision, Workspace, WorkspaceDirectory,
-    WorkspaceRegistry, WorkspaceSource, WorkspaceStatus,
+    ManifestPublication, MaterializedDirectory, StorageRoots, TopologyRevision, Workspace,
+    WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource, WorkspaceStatus,
 };
 use crate::worktree::WorktreeManager;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// What one added directory is made from.
@@ -223,6 +224,7 @@ impl AddWorkspaceDirectory {
 /// What the drain removes, resolved before the mutex was released.
 struct RemoveWorkspaceDirectory {
     registry_root: PathBuf,
+    storage_roots: Arc<StorageRoots>,
     rift_root: PathBuf,
     workspace_id: String,
     workspace_root: PathBuf,
@@ -252,7 +254,8 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
             }
         }
         validate_topology(std::slice::from_ref(&self.workspace_revision))?;
-        unmaterialize_directory(&self.directory, &self.rift_root)?;
+        self.verify_lock()?;
+        unmaterialize_directory(&self.directory, &self.storage_roots, &self.rift_root)?;
         let mut registry = WorkspaceRegistry::empty(self.registry_root.clone());
         registry.reload_workspace(&self.workspace_id, &self.workspace_root)?;
         let workspace = registry.forget_directory(&self.workspace_id, &self.directory.id)?;
@@ -282,6 +285,22 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
     }
 }
 
+impl RemoveWorkspaceDirectory {
+    fn verify_lock(&self) -> Result<(), String> {
+        let directory = &self.directory;
+        let checkout = directory
+            .is_git
+            .then_some((directory.source_path.as_path(), directory.path.as_path()));
+        crate::isolation::location_lock::verify_all_removable(&self.storage_roots, checkout)
+            .map_err(|error| {
+                format!(
+                    "Removing the directory was refused at {}: {error}. Retry the removal",
+                    directory.path.display()
+                )
+            })
+    }
+}
+
 /// Hand one directory back to what it was made from and take the folder.
 ///
 /// The same two steps `workspace.delete` takes over a whole root, narrowed to
@@ -290,11 +309,16 @@ impl DeferredGitWork for RemoveWorkspaceDirectory {
 /// makes the same name unusable next time. A copy and a clone are nobody's
 /// worktree and only have the folder to lose. The branch is left standing —
 /// what a checkout put on it is the user's, and Delete leaves it too.
-fn unmaterialize_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {
+fn unmaterialize_directory(
+    directory: &WorkspaceDirectory,
+    storage_roots: &Arc<StorageRoots>,
+    rift_root: &Path,
+) -> Result<(), String> {
     let path = &directory.path;
     if directory.is_git && Isolation::of(path).is_some() {
         WorktreeManager::new(&directory.source_path, path.parent().unwrap_or(path))
             .with_rift_registry_root(rift_root)
+            .with_storage_roots(storage_roots)
             .remove_checkout(path)
             .map_err(|error| {
                 format!(
@@ -476,6 +500,7 @@ impl AppState {
             DeferredGit {
                 call: Box::new(RemoveWorkspaceDirectory {
                     registry_root: self.workspaces.root().to_path_buf(),
+                    storage_roots: self.workspaces.storage_roots(),
                     rift_root: self.project_worktrees_root(&workspace.project_id),
                     workspace_id: workspace.id.clone(),
                     workspace_root: workspace.root.clone(),
@@ -497,7 +522,7 @@ impl AppState {
         if workspace.status == WorkspaceStatus::RecoveryBlocked
             || self
                 .workspaces
-                .storage_anchor()
+                .storage_anchor_for(&workspace.root)
                 .checkout_cleanup_started(&workspace.root)
                 .map_err(|error| {
                     format!(

@@ -534,6 +534,16 @@ describe("shared durable thread writes", () => {
     expect(controller.readDraft().body).toBe("");
   });
 
+  it("keeps a file added to an empty box when a refused recording is retried", async () => {
+    const { controller, publish } = durableHarness();
+    const added = { name: "notes.txt", path: "/store/notes", mime: "text/plain", size: 4 };
+    controller.writeDraft({ body: "", attachments: [{ name: added.name, status: "ready", descriptor: added }] });
+    publish([failed({ draft: { body: "", attachments: [{ name: "voice.webm", path: "/store/voice", mime: "audio/webm", size: 5 }] } })]);
+    await controller.retryOperation("old-op");
+    expect(controller.readDraft().attachments).toHaveLength(1);
+    expect(controller.readDraft().attachments[0].descriptor).toMatchObject(added);
+  });
+
   it("retries a terminal refusal as a new action and keeps a newer composer draft", async () => {
     const { controller, publish, call, service } = durableHarness();
     controller.writeDraft({ body: "a newer thought" });

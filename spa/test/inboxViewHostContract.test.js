@@ -36,8 +36,8 @@ vi.mock("../src/core/conversationHost.js", () => ({
     return () => chosen.listeners.delete(listener);
   },
 }));
-const openJumpFrom = vi.fn();
-vi.mock("../src/core/toolbar.js", async (original) => ({ ...(await original()), openJumpFrom: (...args) => openJumpFrom(...args) }));
+const mountInboxSearch = vi.fn();
+vi.mock("../src/core/toolbar.js", async (original) => ({ ...(await original()), mountInboxSearch: (...args) => mountInboxSearch(...args) }));
 
 let modules;
 const lastUpdate = () => inbox.updates.at(-1);
@@ -53,7 +53,7 @@ beforeEach(async () => {
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = bodyHtml;
   const { App } = await import("../src/app.js");
-  Object.assign(App, { route: { name: "inbox" }, selectedDeviceId: DEVICE, deviceFilter: null,
+  Object.assign(App, { route: { name: "inbox" }, selectedDeviceId: DEVICE, deviceFilter: [],
     devices: [{ id: DEVICE, name: "Laptop", status: "online" }, { id: OTHER, name: "Tower", status: "online" }] });
   modules = {
     App,
@@ -82,11 +82,11 @@ afterEach(() => {
 });
 
 it("hands the feed over whole, with the picker's machine beside it", async () => {
-  expect(lastUpdate().deviceFilter).toBeNull();
-  modules.App.deviceFilter = OTHER;
+  expect(lastUpdate().deviceFilter).toEqual([]);
+  modules.App.deviceFilter = [OTHER];
   modules.inboxView.inboxListRouteChanged();
   const state = lastUpdate();
-  expect(state.deviceFilter).toBe(OTHER);
+  expect(state.deviceFilter).toEqual([OTHER]);
   expect(state.feed.workspaces.map((row) => row.deviceId).sort()).toEqual([DEVICE, OTHER].sort());
   expect(state.feed.projects.map((row) => row.deviceId).sort()).toEqual([DEVICE, OTHER].sort());
   expect(Array.isArray(state.feed.tasks)).toBe(true);
@@ -116,11 +116,11 @@ it("opens a row's conversation through the host and leaves the page where it sta
   expect(openConversation).toHaveBeenCalledTimes(1);
 });
 
-it("gives the Inbox the shell's jump and a way to change the machine shown", async () => {
+it("gives the Inbox the shell's search and a way to change the machine shown", async () => {
   const anchor = document.createElement("button");
-  inbox.options.jump(anchor);
-  expect(openJumpFrom).toHaveBeenCalledWith(anchor);
-  inbox.options.onDeviceFilter(OTHER);
-  await vi.waitFor(() => expect(modules.App.deviceFilter).toBe(OTHER), WAIT);
-  await vi.waitFor(() => expect(lastUpdate().deviceFilter).toBe(OTHER), WAIT);
+  inbox.options.mountSearch(anchor);
+  expect(mountInboxSearch).toHaveBeenCalledWith(anchor);
+  inbox.options.onDeviceFilter([OTHER]);
+  await vi.waitFor(() => expect(modules.App.deviceFilter).toEqual([OTHER]), WAIT);
+  await vi.waitFor(() => expect(lastUpdate().deviceFilter).toEqual([OTHER]), WAIT);
 });

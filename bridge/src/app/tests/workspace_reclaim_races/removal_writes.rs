@@ -534,7 +534,7 @@ fn failed_removal_preserves_pending_turns_and_the_same_id_plan() {
     let reopened = crate::workspace::WorkspaceRegistry::load(storage).unwrap();
     assert!(
         reopened
-            .storage_anchor()
+            .storage_anchor_for(&root)
             .checkout_cleanup_started(&root)
             .unwrap(),
         "the missing checkout must still be held after reopening the registry"
@@ -723,7 +723,7 @@ fn long_cleanup_marker_path_keeps_old_owner_out_of_a_reused_checkout() {
     let state = app.shared();
     let agent = agent_in(&state, &workspace);
     let root = state.lock().unwrap().entity_agent_root(&agent.0).unwrap();
-    let anchor = state.lock().unwrap().workspaces.storage_anchor();
+    let anchor = state.lock().unwrap().workspaces.storage_anchor_for(&root);
     let boundary = WorkspaceBoundary::new(anchor, &root, Vec::new()).unwrap();
     let pinned = boundary.validate_removal().unwrap();
     pinned.mark_cleanup_started().unwrap();

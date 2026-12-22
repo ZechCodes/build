@@ -11,7 +11,9 @@ import { renderWorkspace } from "./views/workspaceView.js";
 import { renderProject } from "./views/projectView.js";
 import { renderTask } from "./views/taskView.js";
 import { renderTrackerTask } from "./views/trackerTaskView.js";
-import { isSettingsRoute, renderSettingsModal } from "./views/settingsModal.js";
+import { renderAppSettings } from "./views/appSettingsPage.js";
+import { renderDeviceSettingsPage } from "./views/deviceSettingsPage.js";
+import { renderDeviceDashboard } from "./views/deviceDashboard/page.js";
 import { renderCaptureDecision } from "./views/captureDecision.js";
 import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
@@ -27,11 +29,15 @@ import { resetNavigationVisits } from "./core/navigationVisits.js";
 import { routeChanged } from "./core/cacheSync.js";
 import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, resetDeviceContexts } from "./core/deviceContexts.js";
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
+import { appSettingsCategory, isAppSettings, isAppSettingsIndex } from "./core/appSettingsRoute.js";
+import { deviceSettingsCategory, isDeviceSettingsIndex, sameDeviceSettings } from "./core/deviceSettingsRoute.js";
+import { isDeviceDashboard } from "./core/deviceDashboardRoute.js";
 import { isProjectSettings } from "./core/projectSettingsRoute.js";
+import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeDashboardHistory, writeSettingsHistory } from "./core/settingsHistory.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
-  focusProjectSettingsHeading, focusProjectSettingsSection, restoreProjectSettingsTrigger,
-  leaveProjectSettings, projectSettingsOrigin, projectSettingsReturn, rememberProjectSettingsRail,
+  focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
+  leaveProjectSettings, projectSettingsOrigin, rememberProjectSettingsRail,
   restoreProjectSettingsRail, sameProjectSettings, stateForSettingsSubview, writeProjectSettingsHistory,
 } from "./core/projectSettingsHistory.js";
 import { App, SELECTED_DEVICE_KEY } from "./appState.js";
@@ -79,12 +85,9 @@ export function resetApplication() {
   void resetWriteOperationRuntime().then(() => wipePendingOperations()).catch(() => {});
   resetUiWriters();
   resetNavigationVisits();
-  if (isProjectSettings(mountedRoute)) unmountView();
+  if (isProjectSettings(mountedRoute) || isSettingsEntry(mountedRoute)) unmountView();
   trackBridgeUpdateDevices([]);
-  settingsReturnRoute = { name: "inbox" };
   deletedProjects.clear();
-  modalDispose?.();
-  modalDispose = null;
   mountedRoute = null;
   routeAttempt += 1;
   pendingLeaveDecision = null;
@@ -151,9 +154,6 @@ function standOn(route) {
   // What the reader is looking at belongs to the PAGE (#21 has the task page
   // name its task, so the project agent beside it knows which one is open), so
   // it is dropped when the page is replaced and not merely when the URL moves.
-  // Opening a modal, and closing it again, is neither: the reader is still
-  // looking at the page under the scrim, and that page does not read again on
-  // the way back — so a clear here would be a clear for good.
   if (pageIsChanging(route)) App.viewingContext.clear();
   App.route = withDeviceOrResolve(route);
   // Every route the app takes up comes through here — a navigation and a move
@@ -163,18 +163,31 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { newEntry = false, automaticReviewOpening = false, trigger } = {}) {
+function applyRoute(route, { trigger, replaceEntry, ...entry } = {}) {
   route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
   const previous = App.route;
-  rememberSettingsBackground(previous, route);
   const hash = standOn(route);
   if (isProjectSettings(route)) {
     acceptProjectSettings(previous, route, hash, trigger);
     return;
   }
   rememberProjectSettingsRail(route);
+  if (isSettingsEntry(route)) {
+    writeSettingsHistory(previous, route, hash, { trigger, replaceEntry });
+    renderSettingsEntry();
+    return;
+  }
+  if (isDeviceDashboard(route)) {
+    writeDashboardHistory(hash, trigger);
+    renderSettingsEntry(focusDashboardTitle);
+    return;
+  }
+  acceptWorkRoute(hash, entry);
+}
+
+function acceptWorkRoute(hash, { newEntry = false, automaticReviewOpening = false }) {
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -196,23 +209,22 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false, t
   }
 }
 
-function rememberSettingsBackground(previous, next) {
-  // A page can change faces and sources without remounting. Save where it is
-  // now so a returned settings panel closes onto the last selected place.
-  if (mountedRoute && isSettingsRoute(next) && !isSettingsRoute(previous)) settingsReturnRoute = previous;
-}
-
 function acceptProjectSettings(previous, route, hash, trigger) {
-  const backgroundHash = isSettingsRoute(previous) ? hashFromRoute(settingsReturnRoute) : undefined;
-  writeProjectSettingsHistory(previous, route, hash, { trigger, backgroundHash });
+  writeProjectSettingsHistory(previous, route, hash, { trigger });
   if (sameProjectSettings(previous, route)) rememberProjectSettingsRail(route, { fromHistory: true });
   rememberChatHistory(route);
+  renderSettingsEntry();
+}
+
+/** A pushed entry fires no hashchange, so the page it names is rendered here,
+ *  once the view that navigated has settled. */
+function renderSettingsEntry(focusPage = focusSettingsHeading) {
   acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
-    if (App.gated || App.route !== standing) return;
+    if (!mayRender() || App.route !== standing) return;
     render();
-    focusProjectSettingsHeading();
+    focusPage();
   });
 }
 
@@ -271,9 +283,7 @@ function isChatHistoryChange(previous, next) {
 function updateChatPlace(place) {
   // The page still owns its standing and may be holding a write guard. Keep
   // its route objects live and change only the query fields the rail owns.
-  for (const route of [mountedRoute, settingsReturnRoute]) {
-    if (route && sameChatHost(App.route, route)) Object.assign(route, place);
-  }
+  if (mountedRoute && sameChatHost(App.route, mountedRoute)) Object.assign(mountedRoute, place);
   Object.assign(App.route, place);
   inboxRouteChanged();
 }
@@ -316,8 +326,7 @@ export function replaceChatSelection(place) {
   recordChatRoute(App.route);
 }
 
-// A deleted project may still be named by a Back or Forward entry, including
-// the page underneath an Account or Device settings panel.
+// A deleted project may still be named by a Back or Forward entry.
 const deletedProjects = new Set();
 const survivingRoute = route => deletedProjects.has(routeProjectKey(route)) ? { name: "inbox" } : route;
 
@@ -343,8 +352,17 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
   if (history.state?.taskReviewOpening === taskReviewOpening
     && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
-  history.replaceState(taskReviewOpening ? { taskReviewOpening } : null, "", hash);
+  history.replaceState(taskReviewOpening ? { taskReviewOpening } : keptSettingsState(route), "", hash);
   rememberChatHistory(App.route);
+}
+
+/** Record a place the standing page has moved to itself, as an entry of its own
+ *  so Back returns to the place it left. Like `markRoute`, it draws nothing. */
+export function enterPlace(route) {
+  const hash = standOn(route);
+  if (location.hash === hash) return;
+  history.pushState(null, "", hash);
+  mountedRoute = { ...App.route };
 }
 
 /** The route the URL names.
@@ -406,7 +424,7 @@ async function acceptHashChange() {
   if (acceptedHash === requestedHash) {
     acceptedHash = null;
     App.route = readRoute();
-    if (!App.gated) render();
+    if (mayRender()) render();
     return;
   }
   const attempt = ++routeAttempt;
@@ -422,24 +440,50 @@ async function acceptHashChange() {
     return;
   }
   notifyNavigationCommitted();
-  App.viewingContext.clear();
   const previous = App.route;
   App.route = readRoute();
-  if (!App.gated) void renderHashChange(previous);
+  if (pageIsChanging(App.route)) App.viewingContext.clear();
+  if (mayRender()) void renderHashChange(previous);
 }
 
 async function renderHashChange(previous) {
   const route = App.route;
-  if (!isProjectSettings(previous)) return render();
+  const [, returnTheFocus] = FOCUS_RETURNS.find(([left]) => left(previous)) || [];
+  if (!returnTheFocus) return render();
   const hash = location.hash;
   await render();
-  if (location.hash !== hash) return;
-  if (sameProjectSettings(previous, route)) {
-    if (route.section) focusProjectSettingsHeading();
-    else focusProjectSettingsSection(previous.section);
-  }
-  else if (!isProjectSettings(route) && !isSettingsRoute(route)) restoreProjectSettingsTrigger();
+  if (location.hash === hash) returnTheFocus(previous, route);
 }
+
+function returnFromProjectSettings(previous, route) {
+  if (sameProjectSettings(previous, route)) {
+    if (route.section) focusSettingsHeading();
+    else focusSettingsSection(previous.section);
+  }
+  else if (!isProjectSettings(route)) restoreProjectSettingsTrigger();
+}
+
+// What the category index of either settings surface needs to know of itself.
+const SETTINGS_SURFACES = [
+  { stays: (a, b) => isAppSettings(a) && isAppSettings(b), isIndex: isAppSettingsIndex, category: appSettingsCategory },
+  { stays: sameDeviceSettings, isIndex: isDeviceSettingsIndex, category: deviceSettingsCategory },
+];
+
+const focusDashboardTitle = () =>
+  document.querySelector("[data-dashboard-title]")?.focus({ preventScroll: true });
+
+function returnFromSettings(previous, route) {
+  const surface = SETTINGS_SURFACES.find(({ stays }) => stays(previous, route));
+  if (surface?.isIndex(route)) focusSettingsSection(surface.category(previous));
+  else if (!surface && settingsReturn()) restoreSettingsTrigger();
+  else if (isSettingsEntry(route)) focusSettingsHeading();
+}
+
+const FOCUS_RETURNS = [
+  [isProjectSettings, returnFromProjectSettings],
+  [isSettingsEntry, returnFromSettings],
+  [isDeviceDashboard, restoreSettingsTrigger],
+];
 
 function followRouteLink(event) {
   if (event.defaultPrevented || event.button !== 0) return;
@@ -467,11 +511,13 @@ function routeLinkHash(link) {
 }
 
 // Every route is one of these surfaces: the inbox (the landing route), a
-// project, a workspace, a branch, a task, a capture's decision page, or the
-// holding screen a pre-redesign URL waits on. The account and a device's
-// settings are not here: they are configuration rather than a place to stand,
-// so they open as a modal over whichever of these the reader was on.
+// project, a workspace, a branch, a task, a capture's decision page, a device's
+// dashboard or its settings, App settings, or the holding screen a pre-redesign
+// URL waits on.
 const VIEWS = {
+  account: renderAppSettings,
+  device: renderDeviceSettingsPage,
+  deviceDashboard: renderDeviceDashboard,
   inbox: renderInbox,
   project: renderProject,
   branch: renderBranch,
@@ -518,8 +564,10 @@ export function unmountView() {
   disposeFocus?.();
   disposeFocus = null;
   App.routeLeaveGuard = null;
+  App.viewFollows = null;
   mountedRoute = null;
   mountedIdentity = null;
+  mountedOverGate = false;
   if (App.poll) {
     App.poll.dispose();
     App.poll = null;
@@ -534,24 +582,19 @@ export function unmountView() {
   }
 }
 
-let settingsReturnRoute = { name: "inbox" };
 // The page standing in #root, as the route that built it. Null when nothing is
-// mounted; the answer to "is the reader already here?", which is what closing a
-// modal has to ask before it rebuilds a page that never went away.
+// mounted; the answer to "is the reader already here?".
 let mountedRoute = null;
 // Which device context the mounted page was built over, as the registry names
 // it. A retired machine or a new account mints another, and a page still
 // holding the old one is standing over a machine the registry has let go of.
 let mountedIdentity = null;
+// Whether that page was mounted while the gate held the app, so the shell has
+// still to be stood around it.
+let mountedOverGate = false;
 let disposeFocus = null;
-// The open modal's teardown, which is NOT App.viewDispose: that slot belongs to
-// the page underneath, and a modal that claimed it would tear that page down.
-let modalDispose = null;
-
-/** Whether taking up this route replaces the page in #root. A settings route
- *  lays a modal over the page instead, and a route the mounted page is already
- *  standing on is a modal closing back onto it. */
-const pageIsChanging = (route) => !isSettingsRoute(route) && !sameRoute(mountedRoute, route);
+/** Whether taking up this route replaces the page in #root. */
+const pageIsChanging = (route) => !sameRoute(mountedRoute, route);
 
 /** Whether two routes name the same standing. Compared field by field rather
  *  than by JSON: a route that has been round-tripped through
@@ -564,34 +607,12 @@ function sameRoute(a, b) {
   return [...keys].every((key) => a[key] === b[key]);
 }
 
-/**
- * Settings, the account and a device's settings are configuration rather than
- * a place to stand, so they open OVER the page the reader was on.
- *
- * A URL may still name one for a deep link. Landing on one cold has no page
- * under it, so the page it will close back to is stood up first: closing lands
- * somewhere real, and the frame behind the scrim is never bare.
- */
-function openSettingsOver() {
-  if (modalDispose) return; // already open — the modal owns which section shows
-  const returned = projectSettingsReturn();
-  const background = returned?.backgroundHash ? routeFromHash(returned.backgroundHash) : settingsReturnRoute;
-  const surviving = survivingRoute(background);
-  if (!mountedRoute || surviving !== background || (returned?.backgroundHash && !sameRoute(mountedRoute, surviving))) {
-    const opened = App.route;
-    App.route = surviving;
-    renderPage();
-    App.route = opened;
-  }
-  modalDispose = renderSettingsModal(settingsReturnRoute, { returnTriggerId: returned?.id });
-}
-
-/** Shut the modal, and say whether there was one. */
-function closeSettings() {
-  if (!modalDispose) return false;
-  modalDispose();
-  modalDispose = null;
-  return true;
+/** Draw what stands around a page while the app stands on another route. */
+function drawnAs(route, draw) {
+  const opened = App.route;
+  App.route = route;
+  draw();
+  App.route = opened;
 }
 
 /**
@@ -609,11 +630,19 @@ function closeSettings() {
  * has just landed: a render would have taken them there.
  */
 export function renderUnlessStanding() {
+  if (mountedOverGate) standShellAroundStandingPage();
   if (!routeIsStanding()) {
     render();
     return;
   }
   followRouteDevice();
+}
+
+/** Settings opened over a gate screen keep their page, and whatever is
+ *  typed in it, when the gate hands the app back. */
+function standShellAroundStandingPage() {
+  mountedOverGate = false;
+  drawnAs(mountedRoute, standAroundPage);
 }
 
 /**
@@ -637,22 +666,48 @@ function restandOverLandedMachine() {
 const routeIsStanding = () =>
   sameRoute(mountedRoute, App.route) && mountedIdentity === deviceContextIdentity(App.route.deviceId);
 
+/** Whether a route may be drawn. A gate screen owns the page, except that
+ *  settings stay reachable from the ones that wait for a device. */
+const mayRender = () => !App.gated || Boolean(App.gateScreen);
+
+/** App settings belong to the account and a device's are read from the cache, so
+ *  neither needs a device that answers or the shell around it. Every other
+ *  route waits behind the gate's own screen. */
+function renderOverGate() {
+  if (isSettingsEntry(App.route)) return mountOverGate();
+  if (!mountedRoute) return; // the gate's screen is up already
+  unmountView();
+  return App.gateScreen();
+}
+
+function mountOverGate() {
+  unmountView();
+  const mounted = mountPage();
+  mountedOverGate = true;
+  return mounted;
+}
+
+/** A page may take up a neighbouring route itself: a device's settings show
+ *  another category without losing what is typed in the last one. */
+function pageFollows() {
+  if (!App.viewFollows?.(App.route)) return false;
+  mountedRoute = { ...App.route };
+  return true;
+}
+
 export function render() {
-  if (isSettingsRoute(App.route)) {
-    openSettingsOver();
-    return;
-  }
-  // Closing a modal is not a navigation: the page under it never left, so it is
-  // not built again around the same rail, the same reads and the same scroll.
-  // Unless its machine was retired while the modal was open (#171): the page
-  // under it stands over a context the registry has let go of.
-  if (closeSettings() && routeIsStanding()) return;
+  if (pageFollows()) return;
+  if (App.gated && App.gateScreen) return renderOverGate();
   return renderPage();
 }
 
 function renderPage() {
   unmountView();
-  settingsReturnRoute = { ...App.route };
+  standAroundPage();
+  return mountPage();
+}
+
+function standAroundPage() {
   inboxRouteChanged(); // keep the rail tracking the route
   toolbarRouteChanged(); // …and the toolbar naming where you are standing
   // …and the conversation rail and console standing on what this route is OF
@@ -660,6 +715,9 @@ function renderPage() {
   // page that mounted its own rail could forget one, and the task page did.
   standShell(App.route);
   followRouteDevice(); // …and the terminals typing at the machine it names
+}
+
+function mountPage() {
   // The shell's grid owns the columns; #root is one cell. A view states its own
   // chrome (`surface` for a full-height work surface, nothing for a reading
   // page), so the outgoing view's never leaks into the incoming one.
@@ -669,7 +727,7 @@ function renderPage() {
   const route = App.route;
   const standing = mountedRoute;
   const mounted = (VIEWS[route.name] || renderInbox)({
-    isCurrent: () => mountedRoute === standing && (App.route === route || isSettingsRoute(App.route)),
+    isCurrent: () => mountedRoute === standing && App.route === route,
   });
   disposeFocus = mountFocusMemory($("#root"), hashFromRoute(App.route), {
     deviceId: App.route.deviceId || "",

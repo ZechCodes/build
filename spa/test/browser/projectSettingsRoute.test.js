@@ -272,8 +272,8 @@ it.each([
   }, { width, height: 800, hasTouch: width < 760 });
 }, 30_000);
 
-const modalOrigins = [
-  { name: "Device Projects", hash: "#/device/flow-device/settings", row: "#projlist a.projsettings" },
+const callerOrigins = [
+  { name: "Device Projects", hash: "#/device/flow-device/overview", row: "#projlist a.projsettings" },
   { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]' },
 ];
 const background = "#/device/other-device/project/p/changes?source=docs";
@@ -303,7 +303,7 @@ async function openCallerPanel(page, basePath, hash) {
   }, hash);
 }
 
-it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
+it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
   "opens the cached project from $name at $width px, retains its environment sheet, and restores the caller on Back",
   async ({ hash, row, width }) => {
     await session.withPage(async ({ page, basePath }) => {
@@ -313,7 +313,6 @@ it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, wi
       await page.waitForFunction(hash => location.hash === hash, settings);
       const frame = page.locator("[data-settings-frame]");
       await frame.waitFor();
-      expect(await page.locator(".settings-scrim").count()).toBe(0);
       expect(await page.locator("#scrim.show").count()).toBe(0);
       if (width < 760) await frame.getByRole("link", { name: "General" }).click();
       const name = frame.getByLabel("Project name");
@@ -352,12 +351,10 @@ it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, wi
       await page.goBack();
       await page.waitForFunction(hash => location.hash === hash, hash);
       expect(await page.locator("#scrim.show").count()).toBe(0);
-      expect(await page.locator(".settings-scrim").count()).toBe(1);
       await trigger.waitFor();
       await expect.poll(() => trigger.evaluate(node => node === document.activeElement)).toBe(true);
-      await page.getByRole("button", { name: "Close settings" }).click();
+      await page.goBack();
       await page.waitForFunction(hash => location.hash === hash, background);
-      expect(await page.locator(".settings-scrim").count()).toBe(0);
       await page.locator('[data-directory="docs"]').waitFor();
       expect(await page.locator("[data-settings-frame]").count()).toBe(0);
     }, { width, height: 800, hasTouch: width < 760 });

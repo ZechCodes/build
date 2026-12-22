@@ -1825,7 +1825,14 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.58.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.60.0 adds the `models.audioInput` capability: `models.list` puts
+  `audio_input: true` on a model that a recording reaches as sound (#261). It is
+  the answer delivery itself uses, and is absent on every other model.
+  3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
+  (#241). The method name is the capability; clients gate on it and keep the
+  operation optional, because older bridges have none. The opening lists all
+  185 operations. See [Machine readings](#machine-readings).
   3.58.0 adds the `compaction.harnessDefault` capability: device, project and
   workspace compaction maps and `conversation.settings` /
   `conversation.reset` `max_context_tokens` accept `"harness_default"`
@@ -3324,6 +3331,45 @@ orphan cleanup active. For an offline detailed report, copy the tasks directory
 first, then run `cargo run --example retention_report -- <copied-tasks-directory>`.
 Opening that copy initializes its schema; it never starts the daemon or prunes.
 
+#### Machine readings
+
+`bridge/src/device_metrics/` answers `device.metrics` for the whole machine,
+outside the app mutex. It never walks a directory: the inputs are `/proc/stat`,
+`/proc/meminfo`, `/proc/self/mountinfo`, udev's by-uuid and by-label links, and
+one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
+`unavailable: "unsupported"` and clients should stop asking.
+
+- **CPU and memory** are sampled every 15 seconds and again on a request when
+  the last sample is at least two seconds old. CPU is the busy share between
+  two samples, so it is `warming_up` until there are two, and again after a
+  counter reset.
+- **Drives** are read only when a client asks, so an idle bridge does not wake
+  a sleeping disk. The roots are the bridge's own directories, the folders
+  holding checkouts, and project sources
+  (`app/observation_reads/scopes/storage.rs`). They are grouped by filesystem,
+  so btrfs subvolumes such as `/` and `/home` are one drive even though their
+  device numbers differ.
+- **A drive that hangs** holds one reader thread, and path lookup holds at most
+  one more, however many requests arrive. A reply waits about half a second at
+  most, then lists the drive as `slow` with its last sizes.
+- **Sizes belong to the drive named.** A drive is read only at a mount point
+  where a lookup reaches it, following mountinfo's parent IDs, because a later
+  mount hides earlier ones on or below its directory. The table is read again
+  after `statvfs`, and the sizes are dropped if another mount covers it by then.
+- **Missing is never zero.** A value that could not be refreshed keeps its last
+  reading and `sampled_at` beside the reason. `partial` says that some storage
+  could not be matched to a drive. That includes a root whose path has not
+  been resolved yet: it is listed by its path as written, which a link could
+  make wrong. A root resolved before keeps its known drive and is not partial.
+- **Drive IDs** are `drv_` and the first 16 hex digits of a domain-separated
+  SHA-256 over the filesystem UUID. The same filesystem therefore keeps its ID
+  across restarts, remounts and new mount points, with nothing stored. Without
+  a UUID the mount source is hashed, less its subvolume suffix, and the ID
+  lasts while that source does. The hash is not a secret: someone who already
+  knows a UUID could confirm it. Replies carry no path, mount point, device
+  name or UUID. Labels are "System drive", the filesystem's own label with
+  path-like text removed, or what the drive holds.
+
 #### Compaction policy configuration
 
 `bridge/src/compaction.rs` defines sparse per-harness threshold maps, and
@@ -3635,7 +3681,7 @@ native compaction is activity within the ongoing turn.
 Actual reopening, including recovery after process loss or bridge restart,
 resolves the policy again. Exact resume preserves the conversation's saved
 context reading and timestamp, including for an idle reopen or bridge recovery.
-That reading remains available for the context gauge, threshold decisions and
+That reading remains available for threshold decisions and
 compaction before/after reporting. A resume probe that establishes the recorded
 session is gone clears its reading when the replacement starts fresh;
 conversation reset also clears it. Warm turns, idle demotion (which retains
@@ -3714,6 +3760,48 @@ Sources with no git repository bypass the manager. The workspace code in
 under worktree isolation. Under Rift isolation it makes a Rift snapshot, and it
 falls back to a plain copy, recorded as a downgrade, when Rift is unavailable
 or fails before writing anything.
+
+**Where workspaces are stored.** The primary root is `<worktrees>/workspaces`:
+one directory per project, plus the sidecar records (`.locks`, `.legacy`,
+`.delivery-reservations`, `.creation-reservations`), which always stay there. A
+project can also have locations on another drive, each laid out as
+`<location>/<project>/<workspace>`. `bridge/src/workspace/storage.rs` owns that
+choice (`StorageRoots`).
+
+- The setting picks the root for new workspaces only. An existing workspace
+  never moves, so every location a project has used stays listed and is loaded
+  beside the primary root. With no setting everything uses the primary root.
+- `buildctl --env dev bridge workspace-location` writes
+  `.workspace-locations.json` in the primary root and an id marker in the
+  location. `WorkspaceRegistry::recover`, which only a bridge start calls, copies
+  the settings to `.workspace-locations.active.json`; every registry opened
+  while that bridge runs reads the copy, so they all agree.
+- The bridge never creates a location. A path without its marker is a missing
+  drive: new workspaces, resumed reservations and deletion of that project are
+  refused, with no fallback to the primary root. Other workspaces keep loading.
+  Rows already in memory stay; after a start without the drive, its workspaces
+  are absent until the bridge starts again with it.
+- A checkout on a missing drive is away, not deleted. Boot recovery and the
+  vanished-run sweep leave its conversations alone
+  (`WorkspaceRegistry::storage_away`). Git worktrees made in a location are
+  locked (`git worktree lock`), so no prune drops their registration, and
+  receiver maintenance keeps a closed review whose locked checkout is out of
+  sight. Build's locks carry their own reason (`isolation/location_lock.rs`).
+  Before a removal takes any file or record in a location, it checks every
+  checkout's lock: one a user made, or one that cannot be read, refuses and
+  leaves everything in place. The roots the bridge loaded decide what is in a
+  location (`StorageRoots::placement`), so one that loses its marker while the
+  bridge runs refuses too. Where checkouts go one at a time, each is checked
+  the same way again just before its files. Unregistering checks the reason
+  again. Ordinary workspaces keep the older order, where Git refuses after the
+  files are gone.
+  A Rift copy needs its source and the location on one filesystem.
+- Each root has its own `StorageAnchor`. Callers ask for
+  `storage_anchor_for(path)`, so creation, retry, reclaim and deletion are
+  contained in the root that owns the workspace. A location serves only the
+  projects configured for it.
+- Unreadable settings refuse every new workspace; an invalid entry refuses only
+  its own project. Existing workspaces in the primary root load either way.
 
 **Environments, projects and sources.** An environment owns source references
 and their monotonic source-ID counter. A project is a line of work under one
@@ -4647,8 +4735,8 @@ viewport; a cold review still opens with the usual responsive columns or tabs.
 
 The comment bar mounts once beside the task page frame and stays aligned to
 the reading column as the page switches layouts. It shares the chat composer
-surface and controls. An empty draft keeps the field inline, and text moves
-the same field above the actions. The bar measures its height for the
+surface and controls (see [The message composer](#the-message-composer)). The
+bar measures its height for the
 scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
 covers. The jump pill floats above the bar without taking up room inside it.
@@ -5597,6 +5685,21 @@ harness it says to load them with `ToolSearch select:`, and elsewhere it adds
 nothing. Attachments ride in the turn's text after the body: no harness has a
 per-turn system channel, and the app server's receipts match the echoed text,
 so the transport and the wire are untouched.
+
+**Recordings.** A voice message is an ordinary audio attachment, on a thread
+post or a task comment. `turn_attachments` also collects the audio files of the
+messages a turn delivers, and `deliver` puts them on `Turn::audio` when
+`installed::listens` answers true for the turn's model. That takes both a route
+in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
+installed CLI listing the model with audio input. A route is added only after a
+real recording was heard on it, and the list is empty today, so no agent is
+handed sound yet. Codex takes recordings as `localAudio` input beside the text
+on `turn/start` and `turn/steer`. The text is the first input and names every
+file either way, so a model that cannot listen still sees that a recording came
+and the echo receipts keep matching. A task comment's recordings go only with
+the notice of the agent the comment is for: its addressee, or the holder when it
+has none. Watchers get the line alone. A comment may consist of files with no
+words; one with neither words, files nor secrets is refused.
 
 Stored thread bodies (tracker, dependency and runtime notices) name tools
 bare, because they are thread content any harness may later read; the
@@ -6880,18 +6983,26 @@ sources. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
 commit. Explicit links take precedence. The toolbar shows the project and workspace,
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
-restores the saved project face. Jump, its keyboard shortcut, and the workspace
-selector open one picker in different initial scopes. Jump lists Recent and
-alphabetical Other projects, with direct project and workspace search results.
-A project's separate chevron scopes the picker without changing the route.
-Arrow keys treat each result as a row (`pickerGridFocus.js`): Up and Down keep
-the label or chevron column, Right and Left cross a project row, and only
-activation acts.
-The scoped panel marks the current workspace, folds finished workspaces and
-keeps creation and management with that project. The workspace actions menu
+restores the saved project face. The workspace selector lists the current
+project's workspaces, marks the current one, folds finished ones and keeps
+creation and management with that project. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.
+
+One search (`globalSearch.js`) finds agents, tasks, projects and workspaces on
+every device, under All or a tab for each. The Inbox's search icon opens it
+over the Inbox. Ctrl+K or ⌘K (`searchShortcut.js`) opens it centered on any
+route, with the Inbox hidden too, and moves an open inline search there with its
+query and tab. The shortcut works in chat and task composers. It leaves
+terminals, code editors, IME composition, handled keys and other open dialogs
+alone. Escape puts focus and the caret back.
+`globalSearchSources.js` reads the cached rosters, task lists and navigation
+catalog and ignores the Inbox filters. Agents don't have to be watched. Tasks
+come from the lists this browser has cached, matched by title or `#number`, and
+the results say when some projects have no cached list. `globalSearchModel.js`
+ranks and tabs the rows, `globalSearchRows.js` and `globalSearchView.js` draw
+them, and `toolbar.js` opens the chosen row on its own device.
 
 A workspace the bridge reports as `recovery_blocked` reads "Needs manual
 recovery" in every list, in place of its work summary (`workspaceTroubleText` in
@@ -7290,12 +7401,22 @@ rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
-Failed posts offer Edit and Cancel. Retryable failed posts also offer Retry
-and resume on reconnect when their saved state allows it. Edit first saves
-the message text, attachment descriptors and viewing context in an empty
-composer draft. An occupied draft leaves the failed post in place. Cancel
-leaves the draft alone.
-An unacknowledged failure is removed from the thread cache immediately.
+An uncertain or failed post is headed by an alert icon and its delivery issue
+in place of the avatar, name and time (`core/undeliveredPost.js`). It offers
+Edit and Dismiss, and Retry when its saved intent can be sent again. Retry
+takes its place in the ordered send queue on the press, under the same
+operation ID, and rewrites the cached row as a fresh `sending` message at the
+end of the conversation. The queued send waits for that write, so a message
+sent meanwhile follows it; a write that fails gives up the place.
+Repeat presses join nothing, and another failure returns to the same row. Edit
+first saves the message text, attachment descriptors and viewing context in an
+empty composer draft, then removes the row and focuses the composer. An
+occupied draft leaves both the draft and the post in place. Dismiss leaves the
+draft alone. Some interrupted posts also resume on reconnect when their saved
+state allows it.
+An unacknowledged post is removed from the thread cache immediately. If the
+bridge had taken it after all, it arrives later as ordinary history. An
+uncertain post the bridge has already numbered is history and has no actions.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read
 with a truncated dismissal delta discards the stale window and reloads
@@ -7406,10 +7527,10 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   preferences are stored in localStorage. The conversation menu uses the digest's
   inherited observation and preserves its existing scalar override. Legacy numeric
   observations remain read-only and can be cleared separately; absent observations
-  show the older-bridge update copy without start/resume timing claims. The gauge
-  measures usage against applied policy (translated trigger for native enforcement),
-  labels applied-at-start evidence and pending settings separately, and falls back
-  to the model window when active policy or native trigger is unknown.
+  show the older-bridge update copy without start/resume timing claims. The menu
+  labels applied-at-start evidence and pending settings separately. The composer
+  shows no context usage (#261); the reading is still recorded and still drives
+  compaction.
 - **Waiting-on capability history** (#564). `taskWaitingOnSupport.js` keeps
   the per-device `task-waiting-on-support` cache record beside other capability
   flags. `waitingOn` describes the latest greeting for rendering Waiting on /
@@ -8701,24 +8822,32 @@ HTTP cache.
 ### Surfaces
 
 Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
-`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. Settings routes
-open as a modal (`spa/src/views/settingsModal.js`).
+`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings
+(`spa/src/views/appSettingsPage.js`) and a device's settings
+(`spa/src/views/deviceSettingsPage.js`) are pages in one frame,
+`spa/src/views/settingsPageFrame.js`.
 
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
-| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
-| Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
+| Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
+| What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
+| How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
+| Workspace navigation | linked project ancestry, the local workspace selector in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
-| Settings | `spa/src/views/settingsModal.js`, `settings.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
+| App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
+| Device overview | `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit
@@ -8729,7 +8858,49 @@ dependents and linked workspace or conversation. The task's close or reopen
 action is also available there. The dialog traps Tab focus, closes on Escape
 or backdrop click and returns focus to its opener.
 
-The welcome screen and local Settings share the quiet Sign out link from
+App settings holds what belongs to the account and this browser. Each category
+is a link, `#/account/settings/<category>`, and one is mounted at a time.
+`#/account/settings` alone is the category index on a phone and Account on a
+desktop; `#/account/devices`, `/environments` and `/archive` still open their
+categories. `APP_SETTINGS_SECTIONS` in `spa/src/views/appSettings/sections.js`
+gives each category its scope text and its mount, and a new control also gets an
+entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
+
+Opening App settings, a category from the index, or a device's settings adds one
+history entry. `settingsHistory.js` keeps on it how many steps back the page
+that was left is, so Back and the page's own Back link return there and restore
+focus. App settings opened from a device's settings returns to that device.
+Moving between devices keeps the one entry.
+
+A device's settings use the same frame and categories as links,
+`#/device/<id>/settings/<category>`; `#/device/<id>` and `/settings` alone are
+the index. All categories are mounted once and moving between them only shows
+another, so the page's connection and anything typed stay. An offline device
+shows its last saved settings with the controls that need it disabled.
+
+The device menu and a device's overview, `#/device/<id>/overview`, paint the
+last `device.metrics` reading from the cache. While either is open and the page
+is visible, `deviceMetricsRefresh.js` asks each connected device again every five
+seconds and writes the answer to the cache; nothing is asked when both are shut.
+`deviceReadings.js` turns a reading into words. A number that was not measured
+is never shown as zero, and one older than a minute says how old it is. Whether
+a bridge serves a method comes from the methods its last greeting named, kept
+per device by `deviceMethodSupport.js`.
+The overview adds every drive, the agents and workspaces counted off the cached
+feed (`deviceWork.js`), and the device's projects. `sections.js` registers what
+else stands on it: a feature gets a host and `{ deviceId, …, onRangeChange }` or
+`onDayChange`, and answers `{ dispose() }`. An unregistered feature has no link
+and no route of its own.
+
+App settings needs no device. The onboarding, waiting and presence-unavailable
+screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets
+`renderOverGate` in `spa/src/app.js` draw App settings, or a device's settings,
+over them. The page and anything typed in it stay when the gate hands the app
+back. The version gates set no `gateScreen` and still hold every route. The
+device menu always ends in App settings, and offline devices keep their settings
+cog.
+
+The welcome screen and App settings share the quiet Sign out link from
 `spa/src/core/signOut.js`. In a browser it leaves the document for the server's
 `/auth/logout` confirmation; Electron intercepts that exact same-origin path
 in `desktop/src/security-policy.mjs` and invokes the Account menu's existing
@@ -8816,6 +8987,11 @@ current page. `layoutController.js` stores the preferred layout locally.
 Workspace floats the panel. One column (the default) docks it from 901 px.
 Two columns shows list and detail together from 1280 px. Narrowing falls
 back to the nearest layout that fits without overwriting the preference.
+On a phone (up to 520 px) the Inbox list and an open conversation each fill
+the screen, clear of the safe areas, with the page and its controls inert
+underneath. Their heads show an X in place of the layout button
+(`panelEndHtml` in `hostedChatHead.js`). Only the empty conversation pane
+keeps the floating card.
 Choosing One column or Workspace from Two columns keeps an open conversation
 visible. If the Inbox list had focus, the conversation panel takes focus.
 The outgoing face becomes inert immediately and stops reporting reads.
@@ -8862,11 +9038,23 @@ Retry takes a new snapshot using the filters and cached details then in
 effect. It can include activity received between clicks. Switching filters
 clears the previous selection's retry notice.
 
-The Inbox header offers **Group by** in Filters, with Status as the default
-and Project remembered using the existing Inbox view preference. Device,
-project and type filters apply in either grouping. Reset clears those filters
-and keeps the grouping. The filter icon, outside press and Escape dismiss the
-dialog. Opening it focuses Group by.
+The Inbox header's Filter and Search icons each open a full-width panel
+(`inboxPanel.js`) that hangs below the header over the list, so rows and the
+scroll position stay put. The filter panel (`inboxFilterPanel.js`) holds Group
+by, Projects, Type and Devices, four across where the Inbox is wide enough and
+two by two otherwise. Status is the default grouping, and Project is remembered
+using the existing Inbox view preference. Projects and Devices each take several
+choices; choosing none means all. The filters apply in either grouping. Reset
+clears them and keeps the grouping. `deviceFilter.js` stores the devices as
+`{ deviceIds }` and still reads the older `{ deviceId }`. The filter leaves the
+selected, home and creation devices alone, and creating from the Inbox starts
+on a device only when exactly one is chosen.
+
+Filter, Search, + and Layout also open after the pointer rests on them for one
+second (`hoverOpen.js`). Hover only opens: it never chooses anything or takes
+focus from a field in use. A menu opened this way closes shortly after the
+pointer leaves both it and its button. `openSurface.js` keeps one panel or menu
+open at a time. The icon, an outside press and Escape dismiss it.
 
 Both groupings share the disclosure, count and conversation row renderer.
 The chevron follows the label, actions precede the fixed trailing count,
@@ -8913,12 +9101,17 @@ watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
+Split button menus follow the same rule (`anchorWatch.js`): pressing a chat's ⋮
+folds the composer, which scrolls the messages under a header that stays put.
 Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
 workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
 outside the list, the choice comes back to the list as an
 `inbox-project-action` event, which `inboxView.js` routes to the project's
-handlers. Compose keeps queued captures and expires its settled capture
+handlers. The same heading shows the project header's identity tile before the
+name (#247): `conversationInbox.js` builds it with `rowIdentityBadgeHtml` from
+the cached project row. It is decorative, status headings have none, and a
+project missing from the cache shows only its name. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page
@@ -8954,6 +9147,60 @@ compact “D” corner bubble and the accessible description “Dev build”.
 `core/buildChannel.js` sets the tab title before boot and decorates the button
 when `connectionStatus.js` creates it; connection transitions retain that node.
 Production builds have neither the bubble nor its description.
+
+### The message composer
+
+Conversations and task comments share one composer: `core/composer.js` for the
+markup, draft and attachments, and `styles/composer.css` for the layout, which
+follows the composer's own width, never the window's. Each surface keeps its
+own submission rules.
+
+At rest it is one line. `composerExpansion.js` opens it while anything in it is
+in use: focus, a press on one of its controls, or a hold taken by a popover or
+a recording. Opening changes one class. The same nodes are laid out
+differently, so focus, caret, undo and an IME composition carry on. Files and
+viewing context stand in a scrolling strip above the box. A file's tile shows
+its picture or type; `composerTip.js` shows its name and
+`composerAttachmentPopover.js` its actions.
+
+`composerSettings.js` holds the model and its reasoning in one popover. Both are
+a draft until Apply. Popovers stand on `document.body`, take Escape with
+`preventDefault`, and so close before anything behind them.
+
+`composerAction.js` alone decides what the primary button does: stop a
+recording, then send, then stop the agent. Viewing context never enables Send
+by itself.
+
+`voiceRecorder.js` owns the microphone and the finished recording.
+`voiceRecordings.js` keeps one per conversation or task, so a recording survives
+the view being rebuilt.
+Only `start()` asks for the microphone, and it is released when recording ends
+for any reason. `composerVoice.js` covers the message field, and the text draft
+under it stays. What a recording is to the bridge is under Recordings in
+[Messages to agents](#messages-to-agents).
+
+Who may use the microphone is decided outside the SPA. The app server's
+`permissions-policy` header allows it to Build's own origin only.
+`desktop/src/security-policy.mjs` grants `media` only to the main frame
+of the Build origin, and only when audio is all that is asked for. The packaged
+Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
+`desktop/package.json`.
+
+`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
+microphone is off and says why, and a finished recording can be played or
+discarded but not sent. It goes by `audio_input` on the running model, as the
+machine's cached catalog lists it; on a task, the recipient is the agent that
+holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
+recording's delivery and the primary button. `taskVoice.js` adapts it to both
+task reply boxes. A recording is a comment
+of its own, with the tray's files; words and secrets in the box stay a draft. It
+is let go once the comment is taken or the write queue holds it. A refused one
+stays in the composer and is not restored to the tray as a file as well.
+
+A conversation sends a recording the same way, through `wireThreadComposer` and
+a `standalone` submission in `chatRepository.js`. That takes the files and the
+viewing context, and leaves the words and their secrets as the draft. Refused,
+it is kept as a failed message beside the draft, never put over it.
 
 ### Mermaid fences (#889)
 

@@ -13,7 +13,10 @@
 //   #/project/<projectId>/branch/<name>/<tab>   — tab is changes | files
 //   #/project/<projectId>/plan/<planId>[/stage/<stageId>]
 //   #/capture/<captureId>                       — what to do with a capture
-//   #/account[/<page>]                          — page is settings | devices | archive | environments
+//   #/account/settings[/<category>]            — App settings (core/appSettingsRoute.js)
+//   #/account/<page>                            — its older links: devices | archive | environments
+//   #/device/<id>/settings                      — one device's settings
+//   #/device/<id>/overview                      — its dashboard (core/deviceDashboardRoute.js)
 //
 // Every URL the pre-redesign client could mint still opens the nearest of
 // those. Conversation and Agent are the agent rail now, terminals are the
@@ -30,6 +33,8 @@
 //
 // Pure mapping both ways; the app shell owns the hashchange listener.
 
+import { appSettingsRoute, appSettingsSection } from "./appSettingsRoute.js";
+import { dashboardHash, dashboardPlace, devicePage } from "./deviceDashboardRoute.js";
 import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
 import { parseReviewRoute, reviewRoutePath, reviewRouteQuery } from "./taskReviewSelection.js";
@@ -304,7 +309,8 @@ function placeInSurface(route, query) {
   // Both Tasks faces read their layout; the project opens Dashboard and a
   // named workspace opens List. Board is available on either face.
   const view = TASKS_SURFACES.has(route.name) && route.tab === TASKS_TAB ? tasksView(query, route) : null;
-  const position = { ...place, ...agent, ...view, ...commit, ...projectSourcePlace(route, query) };
+  const position = { ...place, ...agent, ...view, ...commit, ...projectSourcePlace(route, query),
+    ...dashboardPlace(route, query) };
   return Object.keys(position).length ? position : null;
 }
 
@@ -422,17 +428,29 @@ function extraProjectFace(projectId, collection, section) {
   return section ? { ...route, section: projectSettingsSection(section) } : route;
 }
 
-// eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 19, cap 10 — reduce it, then drop this line
+function accountPage(page, section) {
+  if (page === "settings" && section) return appSettingsRoute(appSettingsSection(section));
+  return ACCOUNT_PAGES.has(page) ? { name: "account", page } : appSettingsRoute();
+}
+
+const accountPath = ({ page, section }) => {
+  if (ACCOUNT_PAGES.has(page) && page !== "settings") return page;
+  return section ? `settings/${encode(section)}` : "settings";
+};
+
+const deviceSurface = (id, page, part) => (id ? devicePage(id, page, part) : inbox());
+
+// eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 18, cap 10 — reduce it, then drop this line
 function surfaceFromSegments(parts) {
   switch (parts[0]) {
     case "device":
-      return parts[1] ? { name: "device", id: parts[1] } : inbox();
+      return deviceSurface(parts[1], parts[2], parts[3]);
     case "inbox":
       return inbox();
     case "account":
-      return { name: "account", page: ACCOUNT_PAGES.has(parts[1]) ? parts[1] : "settings" };
+      return accountPage(parts[1], parts[2]);
     case "settings":
-      return { name: "account", page: "settings" };
+      return appSettingsRoute();
     case "capture":
       // A capture belongs to no project until something routes it, so the
       // decision page is named by the capture and nothing else.
@@ -609,9 +627,10 @@ const HASH_WRITERS = Object.freeze({
     const base = `${projectPrefix(route)}/plan/${encode(route.id)}`;
     return route.stage ? `${base}/stage/${encode(route.stage)}` : base;
   },
-  device: (route) => (route.id ? `#/device/${encode(route.id)}/settings` : null),
+  device: ({ id, section }) => (id ? `#/device/${encode(id)}/settings${section ? `/${encode(section)}` : ""}` : null),
+  deviceDashboard: (route) => dashboardHash(route, hashQuery),
   capture: (route) => (route.id ? `#/capture/${encode(route.id)}` : null),
-  account: (route) => `#/account/${ACCOUNT_PAGES.has(route.page) ? route.page : "settings"}`,
+  account: (route) => `#/account/${accountPath(route)}`,
 });
 
 /**

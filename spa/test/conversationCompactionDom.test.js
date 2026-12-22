@@ -169,28 +169,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("the context gauge beside the paperclip", () => {
-  const gauge = () => panel().querySelector("#railinputgauge");
-
-  it("uses the model window while the active policy is unknown", async () => {
-    await mountWorkspaceRail();
-
-    expect(gauge().hidden).toBe(false);
-    expect(gauge().textContent).toBe("120k");
-    expect(gauge().dataset.step).toBe("dim");
-    expect(gauge().title).toBe("120k of 1M window, 12% used, as of its last turn");
-  });
-
-  it("does not mistake a configured override for an applied threshold", async () => {
-    digestCompaction = { max_context_tokens: 300000, compact_at_tokens: 300000 };
-    await mountWorkspaceRail();
-
-    expect(gauge().textContent).toBe("120k");
-    expect(gauge().dataset.step).toBe("dim");
-    expect(gauge().title).toBe("120k of 1M window, 12% used, as of its last turn");
-  });
-
-  it("moves with a new record and leaves the box being typed in alone", async () => {
+describe("a new context record", () => {
+  it("shows no usage in the composer and leaves the box being typed in alone", async () => {
     await mountWorkspaceRail();
     const input = panel().querySelector("#railinput");
     input.value = "half a sentence";
@@ -201,18 +181,10 @@ describe("the context gauge beside the paperclip", () => {
     await writeRailWorkItem(workspacePayload(), { deviceId: DEVICE_ID });
     await flush();
 
-    expect(gauge().textContent).toBe("190k");
-    expect(gauge().dataset.step).toBe("dim");
+    expect(panel().querySelector(".rail-footer").textContent).not.toMatch(/190k|120k/);
     expect(panel().querySelector("#railinput")).toBe(input);
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(4);
-  });
-
-  it("takes no space for an agent that has not run a turn", async () => {
-    digestCompaction = { ...digestCompaction, last_context_tokens: null };
-    await mountWorkspaceRail();
-
-    expect(gauge().hidden).toBe(true);
   });
 });
 

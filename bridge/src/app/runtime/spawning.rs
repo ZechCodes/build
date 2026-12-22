@@ -644,7 +644,11 @@ pub(in crate::app) fn open_agent_session(
         } else {
             agent_recovery_context(&app, owner, agent_id).map(Some)
         };
-        (context, app.workspaces.storage_anchor(), directory_pins)
+        (
+            context,
+            app.workspaces.storage_anchor_for(&key.root),
+            directory_pins,
+        )
     };
     #[cfg(test)]
     after_spawn_admission::run();

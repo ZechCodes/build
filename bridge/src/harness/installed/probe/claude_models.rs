@@ -248,6 +248,7 @@ fn add_model(
         label,
         hidden: false,
         efforts: efforts.to_vec(),
+        audio_input: false,
     });
 }
 

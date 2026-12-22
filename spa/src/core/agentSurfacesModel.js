@@ -16,19 +16,20 @@ export const TASKS_ENTRY_KIND = "tasks";
  *  sub-agents, grouped apart from them. */
 export const BUILD_AGENTS_KEY = "build_agents";
 
+/** In the order the reader sees them, in the pill and in the ⋮ menu (#212). */
 export const SURFACE_KINDS = [
-  WORKFLOW_ENTRY_KIND,
   AGENT_ENTRY_KIND,
   SHELL_ENTRY_KIND,
-  CHECKLIST_ENTRY_KIND,
   TASKS_ENTRY_KIND,
+  WORKFLOW_ENTRY_KIND,
+  CHECKLIST_ENTRY_KIND,
 ];
 
 const KIND_LABELS = {
   [WORKFLOW_ENTRY_KIND]: "Workflows",
   [AGENT_ENTRY_KIND]: "Agents",
   [SHELL_ENTRY_KIND]: "Shells",
-  [CHECKLIST_ENTRY_KIND]: "Checklist",
+  [CHECKLIST_ENTRY_KIND]: "Todos",
   [TASKS_ENTRY_KIND]: "Tasks",
 };
 

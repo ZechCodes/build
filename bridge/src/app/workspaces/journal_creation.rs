@@ -1,18 +1,23 @@
 //! Saved creation reservations use the ordinary unpublished workspace worker.
 use super::*;
-use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
-    static PREPARATION_FAILURE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static PREPARATION_FAILURE: std::cell::RefCell<Option<Box<dyn FnOnce() -> String>>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::app) fn fail_next_preparation_for_test(error: &str) {
-    PREPARATION_FAILURE.with_borrow_mut(|saved| *saved = Some(error.into()));
+    let error = error.to_string();
+    fail_next_preparation_with_for_test(move || error);
+}
+#[cfg(test)]
+pub(in crate::app) fn fail_next_preparation_with_for_test(fail: impl FnOnce() -> String + 'static) {
+    PREPARATION_FAILURE.with_borrow_mut(|saved| *saved = Some(Box::new(fail)));
 }
 #[cfg(test)]
 pub(super) fn take_preparation_failure() -> Option<String> {
-    PREPARATION_FAILURE.with_borrow_mut(Option::take)
+    let fail = PREPARATION_FAILURE.with_borrow_mut(Option::take)?;
+    Some(fail())
 }
 
 pub(in crate::app) enum WorkspaceCreationEvent {
@@ -110,6 +115,7 @@ impl AppState {
         Ok(DeferredGit {
             call: Box::new(WorkspaceCreateWork {
                 registry_root: self.workspaces.root().to_path_buf(),
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&reserved.project_id),
                 workspace_id: reserved.id.clone(),
                 workspace_name: reserved
@@ -149,6 +155,7 @@ impl AppState {
         work.call = Box::new(CleanupCreation {
             work: work.call,
             registry_root: self.workspaces.root().to_path_buf(),
+            storage_roots: self.workspaces.storage_roots(),
             reserved: reserved.clone(),
             rift_root: self.project_worktrees_root(&reserved.project_id),
         });
@@ -159,6 +166,7 @@ impl AppState {
 struct CleanupCreation {
     work: Box<dyn DeferredGitWork>,
     registry_root: PathBuf,
+    storage_roots: Arc<StorageRoots>,
     reserved: Workspace,
     rift_root: PathBuf,
 }
@@ -170,7 +178,7 @@ impl DeferredGitWork for CleanupCreation {
     fn run(&self, _: &Value) -> Result<Value, String> {
         let registry = WorkspaceRegistry::load(&self.registry_root)?;
         registry.validate_creation_cleanup(&self.reserved)?;
-        cleanup_directories(&self.reserved, &self.rift_root, false)?;
+        cleanup_directories(&self.storage_roots, &self.reserved, &self.rift_root, false)?;
         match std::fs::remove_dir_all(&self.reserved.root) {
             Ok(()) => Ok(Value::Null),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
@@ -190,6 +198,7 @@ impl DeferredGitWork for CleanupCreation {
 /// processes' effects and a positive typed report for every Git unwind in this
 /// process. Replay from not_started may qualify; path absence alone never does.
 pub(super) fn cleanup_directories(
+    roots: &Arc<StorageRoots>,
     workspace: &Workspace,
     rift_root: &Path,
     unrecorded_refs_proven_absent: bool,
@@ -203,6 +212,7 @@ pub(super) fn cleanup_directories(
     {
         return Err("Git rollback not proven: an uncheckpointed branch may remain".into());
     }
+    verify_locks(roots, workspace)?;
     // All Git removals must succeed before removing any materialized directory.
     for directory in workspace
         .directories
@@ -210,7 +220,7 @@ pub(super) fn cleanup_directories(
         .rev()
         .filter(|d| d.is_git || d.branch.is_some())
     {
-        cleanup_git_directory(directory, rift_root)?;
+        cleanup_git_directory(directory, roots, rift_root)?;
     }
     for directory in workspace
         .directories
@@ -231,12 +241,28 @@ pub(super) fn cleanup_directories(
     Ok(())
 }
 
-fn cleanup_git_directory(directory: &WorkspaceDirectory, rift_root: &Path) -> Result<(), String> {
+/// Every way a failed creation is cleaned up asks this about all its checkouts
+/// before it removes the first.
+pub(super) fn verify_locks(roots: &StorageRoots, workspace: &Workspace) -> Result<(), String> {
+    let checkouts = workspace.directories.iter().filter(|d| d.is_git);
+    crate::isolation::location_lock::verify_all_removable(
+        roots,
+        checkouts.map(|d| (d.source_path.as_path(), d.path.as_path())),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn cleanup_git_directory(
+    directory: &WorkspaceDirectory,
+    storage_roots: &Arc<StorageRoots>,
+    rift_root: &Path,
+) -> Result<(), String> {
     let manager = WorktreeManager::new(
         &directory.source_path,
         directory.path.parent().unwrap_or(&directory.path),
     )
-    .with_rift_registry_root(rift_root);
+    .with_rift_registry_root(rift_root)
+    .with_storage_roots(storage_roots);
     if let Some(branch) = &directory.branch {
         manager
             .remove(&Worktree {

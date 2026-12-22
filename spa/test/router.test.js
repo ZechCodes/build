@@ -318,6 +318,7 @@ describe("routeFromHash", () => {
     expect(routeFromHash("#/account/devices")).toEqual({ name: "account", page: "devices" });
     expect(routeFromHash("#/account/archive")).toEqual({ name: "account", page: "archive" });
     expect(routeFromHash("#/account/bogus")).toEqual({ name: "account", page: "settings" });
+    expect(routeFromHash("#/account/settings/new-work")).toEqual({ name: "account", page: "settings", section: "new-work" });
   });
 });
 
@@ -473,6 +474,7 @@ describe("hashFromRoute", () => {
     for (const route of [
       { name: "inbox" },
       { name: "account", page: "settings" },
+      { name: "account", page: "settings", section: "diagnostics" },
       { name: "account", page: "devices" },
       { name: "account", page: "archive" },
       { name: "branch", projectId: "p", branch: "main", tab: "changes" },

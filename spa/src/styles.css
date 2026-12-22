@@ -9,6 +9,7 @@
 @import "./styles/markdownTasks.css";
 @import "./styles/markdown.css";
 @import "./styles/interactions.css";
+@import "./styles/composer.css";
 @import "./styles/window-controls.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
@@ -110,18 +111,23 @@
    status can wrap without shrinking the settings tap target. */
 .connection-menu {
   position:fixed; z-index:39; width:max-content;
-  min-width:min(180px, calc(100vw - 16px)); max-width:min(288px, calc(100vw - 16px));
+  min-width:min(180px, calc(100vw - 16px)); max-width:min(340px, calc(100vw - 16px));
   padding:2px 0; border:1px solid var(--line); border-radius:10px;
   background:var(--raised); box-shadow:0 10px 30px var(--shadow);
   overflow:auto; text-align:left;
 }
 .connection-menu[hidden] { display:none; }
-.connection-menu .mi { padding:0 6px 0 12px; font-size:13px; line-height:1.4; }
+.connection-menu .mi { position:relative; padding:0 6px 0 12px; font-size:13px; line-height:1.4; }
+.connection-menu .mi:hover { background:var(--accent-soft); }
 .connection-device-summary { display:flex; align-items:center; gap:8px; min-height:44px; }
 .connection-menu .mt { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  color:var(--ink); font-weight:550; }
+  color:var(--ink); font-weight:550; text-decoration:none; }
+/* The name is the link; its press covers the row, and the cog stands over it. */
+.connection-menu a.mt::after { content:""; position:absolute; inset:0; border-radius:7px; }
+.connection-menu a.mt:focus-visible { outline:none; }
+.connection-menu a.mt:focus-visible::after { outline:2px solid var(--accent); outline-offset:-2px; }
 .connection-menu .md { max-width:55%; overflow-wrap:anywhere; color:var(--dim); font-size:11.5px; }
-.connection-device-settings { position:relative; flex:none; display:grid; place-items:center; width:44px; height:44px;
+.connection-device-settings { position:relative; z-index:1; flex:none; display:grid; place-items:center; width:44px; height:44px;
   padding:0; border:0; border-radius:7px; background:none; color:var(--dim); cursor:pointer; }
 .connection-device-settings svg { display:block; width:16px; height:16px; }
 .connection-device-settings:hover, .connection-device-settings:focus-visible { color:var(--accent); background:var(--accent-soft); }
@@ -130,6 +136,19 @@
 }
 .connection-device-detail, .connection-device-limit { padding:0 6px 7px 0; font-size:11.5px; color:var(--dim); }
 .connection-device-limit { color:var(--amber); }
+.connection-device-readings { display:grid; gap:2px; padding:0 6px 8px 0; color:var(--dim); font-size:11.5px; }
+.connection-reading-values { display:flex; flex-wrap:wrap; gap:2px 12px; color:var(--ink2); font-variant-numeric:tabular-nums; }
+.connection-reading-values em { color:var(--dim); }
+.connection-reading-age { font-variant-numeric:tabular-nums; }
+@media (max-width:760px) {
+  .connection-menu { width:calc(100vw - 16px); max-width:none; }
+}
+.connection-no-devices { padding:10px 12px; }
+.connection-app-settings { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;
+  min-height:44px; padding:0 12px; border:0; border-top:1px solid var(--line); background:none;
+  color:var(--ink); font:inherit; font-size:13px; font-weight:550; text-align:left; cursor:pointer; }
+.connection-app-settings:hover { background:var(--accent-soft); }
+.connection-app-settings:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .connection-account-offline { padding:7px 12px; border-bottom:1px solid var(--line); }
 /* The row says the same thing the ring does, in the same colours. */
 .connection-menu .mi[data-status="connected"] .md { color:var(--green); }
@@ -310,18 +329,23 @@ a { color:inherit; }
   --select-height:36px; --select-compact-height:28px;
   --select-radius:8px; --select-menu-radius:10px;
 }
-select {
+/* `.select-face` is for a button that stands beside selects as one of them. */
+select, .select-face {
   --select-field-bg:var(--panel);
+  --select-arrow-room:30px; --select-chevron-inset:10px; --select-fade:16px;
+  --select-chevron-at:right calc(var(--select-chevron-inset) + 6px) center, right var(--select-chevron-inset) center;
   --select-chevron-color:var(--ink2);
   --select-chevron:linear-gradient(45deg, transparent calc(50% - 1px),
       var(--select-chevron-color) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
     linear-gradient(135deg, transparent calc(50% - 1px),
       var(--select-chevron-color) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));
+}
+select, button.select-face {
   appearance:none; -webkit-appearance:none;
   box-sizing:border-box; min-width:0; max-width:100%; height:var(--select-height);
   font:14px/1.4 var(--sans); color:var(--ink);
   background-color:var(--select-field-bg); border:1px solid var(--line); border-radius:var(--select-radius);
-  padding:0 32px 0 10px; cursor:pointer;
+  padding:0 calc(var(--select-arrow-room) + 2px) 0 10px; cursor:pointer;
   white-space:nowrap; text-overflow:ellipsis;
   transition:border-color var(--motion-fast), box-shadow var(--motion-fast);
 }
@@ -329,10 +353,16 @@ select {
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
-.inbox-filter-menu select { --select-field-bg:var(--input, var(--panel)); height:30px; padding-left:8px; font-size:12px; }
-.inbox-filter-menu select.filtered { border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
-@media (pointer:coarse) {
-  .inbox-filter-menu select { min-height:40px; }
+/* Several selects sharing one narrow row: the full height, with less around
+   the words. */
+select.snug, button.select-face.snug {
+  --select-arrow-room:20px; --select-chevron-inset:6px; --select-fade:6px;
+  font-size:12px; padding-left:8px;
+}
+button.select-face {
+  display:flex; align-items:center; width:100%;
+  background-image:var(--select-chevron); background-position:var(--select-chevron-at);
+  background-size:6px 6px; background-repeat:no-repeat;
 }
 /* The project source glyph sits inside the field and follows its text size. */
 .console-source-control { position:relative; display:inline-flex; flex:none; font-size:12px; }
@@ -341,16 +371,16 @@ select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); 
   color:var(--ink); pointer-events:none; }
 .console-source-icon svg { display:block; width:1em; height:1em; }
 .console-source-control:has(select:disabled) .console-source-icon { color:var(--dim); opacity:.7; }
-select:hover:not(:disabled) { border-color:var(--line3); }
-select:focus-visible {
+:is(select, button.select-face):hover:not(:disabled) { border-color:var(--line3); }
+select.filtered:not(:disabled), button.select-face.is-set:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+select:focus-visible, button.select-face:focus-visible {
   outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--focus-ring);
 }
 select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.7; cursor:not-allowed; }
 @supports not (appearance:base-select) {
   select {
     color-scheme:inherit;
-    background-image:var(--select-chevron);
-    background-position:right 16px center, right 10px center;
+    background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat;
   }
 }
@@ -360,14 +390,13 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   /* Chromium's implicit selected text cannot be targeted for ellipsis. Fade
      its last few pixels into the field before the reserved arrow space. */
   select::after {
-    content:""; position:absolute; inset-block:0; inset-inline-end:30px; width:16px;
+    content:""; position:absolute; inset-block:0; inset-inline-end:var(--select-arrow-room); width:var(--select-fade);
     background:linear-gradient(to right, transparent, var(--select-field-bg)); pointer-events:none;
   }
   select::picker-icon {
     content:""; position:absolute; inset-block:0; inset-inline-end:0;
-    width:30px; color:var(--ink2); background-color:var(--select-field-bg);
-    background-image:var(--select-chevron);
-    background-position:right 16px center, right 10px center;
+    width:var(--select-arrow-room); color:var(--ink2); background-color:var(--select-field-bg);
+    background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat; pointer-events:none;
   }
   select:disabled::picker-icon { color:var(--dim); }
@@ -409,12 +438,12 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
   select optgroup { font:inherit; color:var(--dim); }
 }
 @media (max-width:720px) {
-  select, select.mini { font-size:16px; }
+  select, select.mini, select.snug, button.select-face.snug { font-size:16px; }
   .console-source-control { font-size:16px; }
   select::picker(select) { font-size:16px; }
   select.mini { max-width:min(180px, 100%); }
 }
-@media (prefers-reduced-motion:reduce) { select { transition:none; } }
+@media (prefers-reduced-motion:reduce) { select, button.select-face { transition:none; } }
 /* End shared select controls */
 
 /* Shared text controls */
@@ -466,6 +495,11 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
   background:transparent; box-shadow:none;
 }
 .composer-glass textarea:focus { outline:none; border-color:transparent; box-shadow:none; }
+.composer.composer-row > textarea {
+  padding:0 6px; border:0; border-radius:8px; background:transparent; box-shadow:none;
+  line-height:var(--composer-line);
+}
+.composer.composer-row.is-expanded > textarea { padding:10px 10px 4px; line-height:1.45; }
 .csbox .csinput { line-height:1.45; }
 .comment-pop.cp-armed .cp-input { box-shadow:0 0 0 2px var(--pop-warn); }
 /* The source editor is a document canvas, with its existing monospace type
@@ -501,8 +535,6 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
 .inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
-.bridge-update-sidebar-note { display:block; color:var(--amber); font-size:11px; }
-.settings-sidebar [data-settings-device].has-bridge-update { position:relative; padding-right:24px; }
 .bridge-update-panel .row { max-width:520px; }
 .bridge-update-state { margin:12px 0 4px; font-weight:600; }
 .bridge-update-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
@@ -1267,7 +1299,10 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 /* Hidden on x for the corners; auto on y so a menu given a max-height by the
    lift (core/splitButton.js, a menu taller than the room it has) scrolls
    inside it rather than being cut. */
-.splitmenu { position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
+/* No transitions: a menu is measured the moment it is placed, and the
+   reduced-motion rule's short `transition-duration` would answer with where it
+   was before. The reveal animates on its own. */
+.splitmenu { transition:none; position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
 .splitmenu[hidden] { display:none; }
 .splitmenu .mi { padding:9px 13px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
 .splitmenu .mi:hover { background:var(--accent-soft); }
@@ -1289,11 +1324,6 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    heading says what the setting IS, so its rows can be bare values — and a
    rule stands between one group and the next. */
 .splitmenu .menu-group + .menu-group { border-top:1px solid var(--line2); }
-/* Text under a menu's rows that is not a choice (#205): muted like the
-   note under a model <select>, ruled off from the rows, and not pressable.
-   Pinned to the foot so a menu that scrolls (the composer caps its height)
-   still shows it. */
-.splitmenu .menu-note { position:sticky; bottom:0; margin:0; padding:8px 13px 10px; background:var(--raised); border-top:1px solid var(--line2); cursor:default; line-height:1.35; }
 .splitmenu .menu-group-title { padding:9px 13px 2px; font-size:10.5px; font-weight:600;
   letter-spacing:.06em; text-transform:uppercase; color:var(--dim); }
 /* A discrete setting uses the same words as its radio rows, but only the
@@ -2073,8 +2103,8 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .thread-outcome.blocked .thread-outcome-icon { background:color-mix(in srgb, var(--red) 15%, var(--panel)); color:var(--red); }
 .thread-outcome.blocked strong { color:var(--red); }
 .thread-status, .thread-anchor { color:var(--dim); font-size:11px; }
-.delivery-status.uncertain { color:var(--amber); }
-.delivery-status.failed { color:var(--red); }
+.delivery-status.uncertain, .chat-issue-icon.uncertain { color:var(--amber); }
+.delivery-status.failed, .chat-issue-icon.failed { color:var(--red); }
 .thread-anchor { padding:7px 12px 0; font-family:var(--mono); overflow-wrap:anywhere; }
 .thread-body { padding:12px; min-width:0; color:var(--ink2); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 /* ---- a fenced code block, wherever markdown is rendered (#50) -------------
@@ -2276,27 +2306,11 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-send { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:9px; padding:0; }
 .composer-send svg { width:15px; height:15px; }
 .composer-send-control { display:inline-flex; }
-/* The model menu sits at the row's other end, opposite the send: what the next
-   turn will run on. It states a standing answer rather than asking for a press,
-   so it is the quietest control on the row — the mini vocabulary in dim ink,
-   with its chrome arriving on hover. */
-.composer-choice-controls { flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:4px; }
-.composer-model { flex:1 1 auto; min-width:0; }
-.composer-reasoning { flex:0 0 auto; min-width:0; }
-.composer-model .btn.mini, .composer-reasoning .btn.mini { max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  color:var(--dim); background:none; border-color:transparent; }
-.composer-model .splitbtn, .composer-reasoning .splitbtn { min-width:0; max-width:100%; }
-.composer-model .btn.mini:hover, .composer-reasoning .btn.mini:hover { color:var(--ink2); border-color:var(--line); }
-/* One button, so it keeps its own left edge and its own corners. */
-.composer-model .splitbtn .caret, .composer-reasoning .splitbtn .caret { border-left:0; border-radius:8px; }
-/* Anchored to the left edge it hangs from, unlike the send's menu at the right. */
-.composer-model .splitmenu, .composer-reasoning .splitmenu { left:0; right:auto; max-height:280px; overflow-y:auto; }
 @media (max-width: 720px) {
   .composer-bar { gap:4px 8px; }
   .composer-bar .hint { order:2; }
   .composer-shortcut { display:none; }
   .composer-actions { order:2; }
-  .composer-model .btn.mini, .composer-reasoning .btn.mini { max-width:calc(50vw - 34px); }
 }
 .composer-attach { position:relative; flex:0 0 auto; display:inline-flex; }
 .composer-attach .splitbtn { display:inline-flex; }
@@ -2309,12 +2323,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* Give chat and task comments the same glass, field and action chrome. The
    pseudo-element blurs only the surface, leaving menus free to open above it. */
 .composer.composer-glass {
-  --composer-control-size:30px;
-  --composer-toolbar-inset:5px;
-  border:1px solid var(--line); border-radius:12px; background:transparent;
+  border:1px solid var(--line); background:transparent;
 }
-/* Preserve the compact toolbar height beneath the review actions. */
-.composer.composer-inline { --composer-toolbar-inset:3.5px; }
 .composer-glass::before { content:""; position:absolute; z-index:0; inset:0; border-radius:inherit;
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); pointer-events:none; }
@@ -2322,28 +2332,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .composer-glass > .composer-dropmask { position:absolute; inset:0; z-index:2; }
 .composer.composer-glass:focus-within { border-color:var(--accent);
   box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-.composer-glass .composer-bar { padding:var(--composer-toolbar-inset); }
-.composer-glass .composer-send,
-.composer-glass .composer-attach,
-.composer-glass .composer-attach .caret {
-  width:var(--composer-control-size); height:var(--composer-control-size);
-}
-.composer-glass .composer-send-label { width:auto; padding:0 9px; white-space:nowrap; }
-/* How full the agent's context is, beside the paperclip: dim while there is
-   room, the accent past half, amber past 80% where compaction is near. */
-.composer-gauge { flex:0 0 auto; font-size:11px; line-height:1; font-variant-numeric:tabular-nums;
-  color:var(--dim); cursor:default; user-select:none; }
-.composer-gauge[hidden] { display:none; }
-.composer-gauge[data-step="accent"] { color:var(--accent); }
-.composer-gauge[data-step="warning"] { color:var(--amber); }
-/* At rest it says the token total; hover or focus adds the measure and the
-   percent after it ("52k" → "52k/200k 26%"). The rail's gauge is placed by its
-   right edge, so it grows leftward over its neighbours, on the panel's ground,
-   without moving them. */
-.composer-gauge:is(:hover, :focus-visible) { padding-left:6px; border-radius:6px; background:var(--panel); }
-.composer-gauge:is(:hover, :focus-visible)::after { content:"/" attr(data-measure) " " attr(data-percent); }
-.composer-gauge:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-
 /* The tray sits ABOVE the text: what you are sending should be visible while
    you write the sentence about it, not below the fold of the box. */
 .composer-tray { display:flex; flex-wrap:wrap; gap:5px; padding:0 2px 5px; }
@@ -2366,10 +2354,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .attachment-glyph[data-kind="archive"] { color:var(--amber); }
 .attachment-glyph[data-kind="sheet"] { color:var(--green); }
 .attachment-glyph[data-kind="video"], .attachment-glyph[data-kind="audio"] { color:var(--accent); }
-.composer-chip-meta { display:flex; flex-direction:column; gap:1px; min-width:0; }
-.composer-chip-name { color:var(--ink2); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.composer-chip-note { color:var(--dim); font-size:10.5px; }
-.composer-chip.failed .composer-chip-note { color:var(--red); }
 .composer-chip-remove { flex:0 0 auto; display:grid; place-items:center; width:20px; height:20px;
   border:0; border-radius:5px; background:none; color:var(--dim); cursor:pointer; }
 .composer-chip-remove:hover { background:var(--bg); color:var(--ink); }
@@ -2432,7 +2416,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* Drop state: the box says what will happen, covering its own contents so the
    target is unmistakable and nothing else on the page has to move. */
 .composer-dropmask { position:absolute; inset:0; display:none; place-items:center;
-  border-radius:12px; background:color-mix(in srgb, var(--accent) 12%, var(--bg));
+  border-radius:inherit; background:color-mix(in srgb, var(--accent) 12%, var(--bg));
   border:2px dashed var(--accent); color:var(--accent); font-size:12.5px; font-weight:600; }
 .composer.is-dropping .composer-dropmask { display:grid; }
 @media (max-width: 900px) {
@@ -2526,7 +2510,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 /* The icon shares the heading row. The body and its actions use both columns. */
 .chat-msg { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:6px; }
 .chat-msg > * { grid-column:1 / -1; min-width:0; }
-.chat-msg > .chat-avatar { grid-column:1; grid-row:1; align-self:center; }
+.chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
@@ -2550,6 +2534,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:20px; line-height:20px; }
 .chat-author { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--text, var(--ink)); font-size:14px; font-weight:650; }
+.chat-issue-icon { display:grid; place-items:center; width:16px; height:16px; }
+.chat-issue-icon svg { width:16px; height:16px; }
+.chat-issue { min-width:0; font-size:14px; font-weight:650; }
 .chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
 /* A speaker going on (core/thread.js `continuesRunAt`) is not named again:
    the face and the head are dropped and the words close up under the last. */
@@ -2784,19 +2771,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
     animation-iteration-count:1 !important; transition-duration:.01ms !important; }
 }
 
-/* Settings overlays the shell; nested sheets remain above its surface. */
-.settings-open > #scrim { z-index:140; }
-.settings-scrim { position:fixed; inset:0; z-index:100; background:var(--scrim); display:grid; place-items:center; padding:24px; }
-.settings-modal { width:min(1080px, 100%); height:min(820px, 90vh); background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 70px var(--shadow); display:grid; grid-template-columns:220px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); overflow:hidden; }
-.settings-modal > header { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; min-height:48px; padding:12px 16px 16px; }
-.settings-modal > header h2 { margin:0; font-size:15px; font-weight:600; }
-.settings-modal [data-settings-close] { display:grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--ink2); font-size:18px; font-weight:400; }
-.settings-sidebar { padding:12px 10px; overflow:auto; background:var(--panel2); }
-.settings-sidebar .btn { border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--ink2); padding:8px 10px; font-size:13px; font-weight:500; display:flex; flex-direction:column; align-items:flex-start; width:100%; text-align:left; margin-bottom:6px; white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .btn:hover { background:var(--row-hover); color:var(--ink); }
-.settings-sidebar .btn[aria-current] { background:var(--accent-soft); color:var(--accent); }
-.settings-sidebar h3 { margin:22px 8px 10px; font-size:12px; color:var(--ink2); }
-.settings-sidebar small { font-size:11px; opacity:.75; }
 .settings-content { padding:20px 24px; overflow:auto; min-width:0; }
 .settings-content .board-head { margin-top:0; }
 .settings-content h1 { font-size:20px; line-height:1.35; overflow-wrap:anywhere; }
@@ -2812,14 +2786,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .device-settings #device-label { flex:1 1 180px; min-width:0; width:auto; }
 .device-settings #device-label-form .projfolder { max-width:480px; }
 .settings-content code { white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .settings-archive { margin-top:22px; }
 @media (max-width:600px) {
-  .settings-scrim { padding:8px; }
-  .settings-modal { height:calc(100dvh - 16px); grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); }
   .settings-content { padding:14px; }
-  .settings-sidebar { display:flex; gap:8px; padding:10px 14px; background:var(--panel2); overflow-x:auto; }
-  .settings-sidebar h3 { display:none; }
-  .settings-sidebar .btn { flex:0 0 130px; margin:0; font-size:12px; justify-content:center; }
   .settings-content .panel { margin-bottom:22px; }
   .settings-content .row { flex-wrap:wrap; }
   .settings-content .row .k { flex-basis:100%; width:auto; }

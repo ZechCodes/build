@@ -13,7 +13,7 @@ beforeEach(() => {
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
-  document.body.innerHTML = `<div id="projects"></div><div id="bridge"></div>`;
+  document.body.innerHTML = `<div id="bridge"></div>`;
 });
 
 describe("the workspace lifecycle settings, wire to sheet", () => {
@@ -24,9 +24,9 @@ describe("the workspace lifecycle settings, wire to sheet", () => {
       if (method === "models.list") return { providers: [] };
       return {};
     });
-    const { standUpDevicePanels } = await import("../src/views/devicePanels.js");
+    const { devicePanelHostsHtml, standUpDevicePanels } = await import("../src/views/devicePanels.js");
+    document.querySelector("#bridge").innerHTML = devicePanelHostsHtml();
     standUpDevicePanels({
-      projectsHost: document.querySelector("#projects"),
       bridgeHost: document.querySelector("#bridge"),
       callRpc,
       device: { id: "dev-1", name: "laptop" },

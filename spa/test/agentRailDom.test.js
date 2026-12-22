@@ -10,6 +10,8 @@ import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
 import { called, holds, painted } from "./waits.js";
+import { tileName } from "./composerTiles.js";
+import { applySettings, chosen, offered, pressSettings, settingsButton } from "./composerSettingsControl.js";
 
 /** The one bridge this file's device answers through: a test that hands over
  *  a new `call` is that bridge answering differently, not another machine. */
@@ -80,6 +82,7 @@ const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototy
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
 const sharedCss = readFileSync(resolve("src/styles.css"), "utf8");
+const panelsCss = readFileSync(resolve("src/styles/floatingPanels.css"), "utf8");
 const layoutCss = readFileSync(resolve("src/styles/layout.css"), "utf8");
 
 // The rail refreshes the feed after its send settles, including any wake.
@@ -159,6 +162,7 @@ const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
 const pinnedAddress = uiAddress({ view: "agent-rail", kind: "fold", sub: "pinned" });
 const pinnedValue = async () => (await readUiRecord(pinnedAddress))?.value?.pinned;
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
+const { AWAITED_AGENT_MS } = await import("../src/core/awaitedAgent.js");
 const { visibleSyncThread, threadReaderIsHere, subscribeThreadReaders } = await import("../src/core/syncVisibleScopes.js");
 const { motionSettled } = await import("../src/core/motion.js");
 const { insertRecord, resetOptimistic, runOptimistic } = await import("../src/core/optimistic.js");
@@ -240,11 +244,24 @@ const CATALOG = {
 
 const railHost = () => document.getElementById("agent-rail");
 const waitForRailPaint = (assertion) => painted(holds(assertion), railHost());
-const modelMenuButton = () => railHost().querySelector(".composer-model .caret");
-const menuItem = (action) => railHost().querySelector(`.composer-model .mi[data-action="${action}"]`);
-const waitForModel = (model) => waitForRailPaint(() => expect(menuItem(`model:${model}`)).toBeTruthy());
-const reasoningMenuButton = () => railHost().querySelector(".composer-reasoning .caret");
-const reasoningMenuItem = (action) => railHost().querySelector(`.composer-reasoning .mi[data-action="${action}"]`);
+const modelButton = () => settingsButton(railHost());
+const modelSaid = () => modelButton().getAttribute("aria-label");
+const chooseSettings = (choice) => applySettings(railHost(), choice);
+/** What the open settings stand on, read and closed again. */
+const standingSettings = () => {
+  modelButton().click();
+  const standing = { model: chosen("model"), effort: chosen("effort") };
+  pressSettings("cancel");
+  return standing;
+};
+const offeredModels = () => {
+  modelButton().click();
+  const models = offered("model");
+  pressSettings("cancel");
+  return models;
+};
+/** Polled: looking opens and shuts the settings, which repaints the rail. */
+const waitForModel = (model) => vi.waitFor(() => expect(offeredModels()).toContain(model));
 const bubbles = () => [...railHost().querySelectorAll(".rail-bubble")];
 const bubbleTooltip = (bubble) => JSON.parse(bubble.dataset.railTooltip);
 const livePainters = () => painters.filter((painter) => !painter.destroyed);
@@ -264,19 +281,25 @@ const headWho = (root = railHost()) => root.querySelector(".rail-who").title;
 const tuiToggle = () => panel().querySelector(".rail-tui");
 const callsTo = (method) => calls.filter((call) => call.method === method);
 const waitForCall = (method, count = 1) => called(bridge.call, () => callsTo(method).length >= count);
+/** Write in the box as a reader does: the input event is what offers Send. */
+const typeMessage = (body, input = panel().querySelector("#railinput")) => {
+  input.value = body;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
 const pressSend = (body) => {
-  panel().querySelector("#railinput").value = body;
+  typeMessage(body);
   panel().querySelector("#railsend").click();
 };
 const railStatus = () => railHost().querySelector("#rail-status");
 const railStatusLead = () => railHost().querySelector("#rail-status-lead");
-const railStatusPills = () => railHost().querySelector("#rail-status-pills");
+const railRuntime = () => railHost().querySelector("#rail-runtime");
+const activityPanel = () => railHost().querySelector("#rail-activity");
+const activityPill = (kind) => activityPanel()?.querySelector(`[data-floating-panel="${kind}"]`) ?? null;
 /** Open a kind's viewer from its pill. The pill is painted off the row's
  *  cache record, so it is waited for rather than assumed after mount. */
 const openSurfacePill = async (kind) => {
-  const pill = () => railHost().querySelector(`[data-surface-kind="${kind}"]`);
-  await vi.waitFor(() => expect(pill()).toBeTruthy());
-  pill().click();
+  await vi.waitFor(() => expect(activityPill(kind)).toBeTruthy());
+  activityPill(kind).click();
   await waitForRailPaint(() => expect(railHost().querySelector(`.surface-${kind}`)).toBeTruthy());
 };
 /** Press the subagent row that points at a call. Its viewer paints rows only
@@ -287,7 +310,6 @@ const pressSubagentCall = async () => {
   row().click();
 };
 const railStatusGit = () => railHost().querySelector("#rail-status-git");
-const workingWord = () => railHost().querySelector(".rail-status-working-word");
 
 const pushFeed = async (snapshot) => {
   feedSnapshot = snapshot;
@@ -454,8 +476,8 @@ it("paints cached conversation, pills and models while enabled environment-secre
     rail = mountAgentRail(railHost(), railAddress({ secretMetadataCache: metadata }));
     await vi.waitFor(() => {
       expect(panel()?.textContent).toContain("cached conversation");
-      expect(railHost().querySelector('[data-surface-kind="shells"]')).toBeTruthy();
-      expect(menuItem("model:claude-opus-5")).toBeTruthy();
+      expect(activityPill("shells")).toBeTruthy();
+      expect(modelButton()).toBeTruthy();
     });
     expect(held).toEqual(expect.arrayContaining(["environment-support", "projects"]));
   } finally {
@@ -748,13 +770,16 @@ describe("the conversation panel's pin", () => {
     expect(sharedCss).toMatch(/\.composer-glass > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
   });
 
-  it("shares the clearer glass values across the header, composer, and activity viewer", () => {
+  it("shares the clearer glass values across the header, composer, and activity pill", () => {
     expect(shellCss).toMatch(/--chat-glass-opacity:72%;/);
     expect(shellCss).toMatch(/--chat-glass-blur:6px;/);
     const glassTint = /color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g;
     const glassBlur = /backdrop-filter:blur\(var\(--chat-glass-blur\)\)/g;
-    expect(shellCss.match(glassTint)).toHaveLength(2);
-    expect(shellCss.match(glassBlur)).toHaveLength(4);
+    expect(shellCss.match(glassTint)).toHaveLength(1);
+    expect(shellCss.match(glassBlur)).toHaveLength(2);
+    const pill = panelsCss.match(/\.floating-panels-bar \{[^}]*\}/)?.[0];
+    expect(pill).toMatch(/var\(--chat-glass-opacity, 72%\), transparent\)/);
+    expect(pill?.match(/backdrop-filter:blur\(var\(--chat-glass-blur, 6px\)\)/g)).toHaveLength(2);
     const composerSurface = sharedCss.match(/\.composer-glass::before \{[^}]*\}/)?.[0];
     expect(composerSurface?.match(glassTint)).toHaveLength(1);
     expect(composerSurface?.match(glassBlur)).toHaveLength(2);
@@ -2074,7 +2099,7 @@ describe("the rail over a machine that is asked nothing", () => {
     drop.dataTransfer = { files: [new File(["notes"], "reopen.txt", { type: "text/plain" })], items: [], types: ["Files"] };
     railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').dispatchEvent(drop);
     await waitForRailPaint(() => expect(panel()?.getAttribute("aria-hidden")).toBe("false"));
-    await waitForRailPaint(() => expect(panel()?.querySelector(".composer-chip-name")?.textContent).toBe("reopen.txt"));
+    await waitForRailPaint(() => expect(tileName(panel()?.querySelector(".composer-chip"))).toBe("reopen.txt"));
     await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(2));
     expect(callsTo("thread.page").map(({ params }) => params.agent_id)).toEqual(["ag-1", "ag-1"]);
   });
@@ -2934,7 +2959,7 @@ describe("the bubble strip", () => {
     expect(bubbles()[1].classList.contains("active")).toBe(true);
     expect(panel().getAttribute("aria-hidden")).toBe("false");
     const chips = [...panel().querySelectorAll(".composer-chip")];
-    expect(chips.map((chip) => chip.querySelector(".composer-chip-name").textContent)).toEqual(["shot.png"]);
+    expect(chips.map(tileName)).toEqual(["shot.png"]);
     expect(callsTo("thread.attach")[0].params).toMatchObject({ entity_id: "run-3", filename: "shot.png" });
   });
 
@@ -3076,7 +3101,7 @@ describe("the bubble strip", () => {
     await mount();
     railHost().querySelector('[data-bubble="add"]').click();
     await flush();
-    railHost().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     railHost().querySelector("#railsend").click();
     await called(refreshFeed);
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
@@ -3862,7 +3887,7 @@ describe("taking an agent back off the branch", () => {
   it("removes an agent the create record still names", async () => {
     payload = branchRow({ agents: [] });
     await mount();
-    panel().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     panel().querySelector("#railsend").click();
     await flush();
     expect(bubbles()[0].dataset.agent).toBe("ag-2");
@@ -4149,7 +4174,7 @@ describe("the conversation panel", () => {
       return answering(method, params);
     });
 
-    panel().querySelector("#railinput").value = "wake up";
+    typeMessage("wake up");
     panel().querySelector("#railsend").click();
     await waitForRailPaint(() => expect(bubbles()[0].classList.contains("starting")).toBe(true));
 
@@ -4169,7 +4194,7 @@ describe("the conversation panel", () => {
     payload = branchRow({ agents: [agent({ state: "exited" })] });
     await mount();
 
-    panel().querySelector("#railinput").value = "wake up";
+    typeMessage("wake up");
     panel().querySelector("#railsend").click();
     await flush();
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
@@ -4522,9 +4547,15 @@ describe("the conversation panel", () => {
       await writeRailThread("run-3", "ag-2", said("ag-2"));
     };
 
+    /** The first agent's words are drawn, however many turns the disk took. */
+    const firstWords = async () => {
+      await vi.waitFor(() => expect(panel().textContent).toContain("words from ag-1"));
+      await flush();
+    };
+
     it("shows the conversation of the agent it switched to, off the disk, asking nothing", async () => {
       await twoAgents();
-      await mount();
+      await mount({}, firstWords);
       expect(panel().textContent).toContain("words from ag-1");
       const asked = calls.length;
 
@@ -4539,7 +4570,7 @@ describe("the conversation panel", () => {
 
     it("never shows one agent's words under another's name while the record is being opened", async () => {
       await twoAgents();
-      await mount();
+      await mount({}, firstWords);
       expect(panel().textContent).toContain("words from ag-1");
 
       // The press repaints before the record can be read. Whatever the panel
@@ -4860,9 +4891,12 @@ describe("the pinned status line above the composer", () => {
       projects: [],
     });
     await mount();
-    expect(railStatus().hidden).toBe(false);
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-working");
-    expect(railStatusLead().textContent).toBe("Working 12:30");
+    expect(railRuntime().hidden).toBe(false);
+    expect(railRuntime().className).toBe("rail-runtime rail-status-working");
+    expect(railRuntime().textContent).toBe("12:30");
+    expect(railRuntime().getAttribute("aria-label")).toMatch(/^Working · 12:30$/);
+    // The clock is beside the message box, so the row has nothing left to say.
+    expect(railStatus().hidden).toBe(true);
   });
 
   it("shows the diffstat and ahead/behind alongside, only when nonzero", async () => {
@@ -4919,7 +4953,8 @@ describe("the pinned status line above the composer", () => {
     await mount();
     expect(railStatus().hidden).toBe(false);
     expect(railStatus().textContent).toContain("Run started · 2m ago");
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-starting");
+    expect(railStatusLead().hidden).toBe(false);
+    expect(railRuntime().hidden).toBe(true);
 
     await pushFeed({
       items: [{
@@ -4933,9 +4968,9 @@ describe("the pinned status line above the composer", () => {
       agents: [agent({ ...payload.agents[0], working: true, working_time: { since: new Date(Date.now() - 5000).toISOString(), seconds: 5 } })],
     });
     await pushRow();
-    expect(railStatus().textContent).toContain("Working 0:05");
-    expect(railStatus().textContent).not.toContain("Run started");
-    expect(railStatusLead().className).toBe("rail-status-lead rail-status-working");
+    await motionSettled();
+    expect(railRuntime().textContent).toBe("0:05");
+    expect(railStatusLead().hidden).toBe(true);
   });
 
   it("names the session's start in the harness that raised it", async () => {
@@ -4967,10 +5002,10 @@ describe("the pinned status line above the composer", () => {
       projects: [],
     });
     await mount();
-    expect(railStatus().textContent).toContain("Working 0:05");
+    expect(railRuntime().textContent).toBe("0:05");
     vi.advanceTimersByTime(3000);
     await flush();
-    expect(railStatus().textContent).toContain("Working 0:08");
+    expect(railRuntime().textContent).toBe("0:08");
   });
 });
 
@@ -4978,7 +5013,7 @@ describe("the first message", () => {
   it("posts to the agent that is there, and starts it when no session is live", async () => {
     payload = branchRow({ agents: [agent({ state: "idle" })] });
     await mount();
-    panel().querySelector("#railinput").value = "please look at this";
+    typeMessage("please look at this");
     panel().querySelector("#railsend").click();
     await waitForCall("agent.start");
     expect(callsTo("agent.start")).toHaveLength(1);
@@ -5017,7 +5052,7 @@ describe("the first message", () => {
     await shared.adopt();
     await mount({ kind: "branch", projectId: "p1", branch: "build/login", adopting: () => shared });
 
-    panel().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     panel().querySelector("#railsend").click();
     await waitForCall("thread.post");
 
@@ -5030,7 +5065,7 @@ describe("the first message", () => {
     await mount({ kind: "task", projectId: "p1", taskId: "plan-1" });
     // Send once the task's roster has put its agent on the strip.
     await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1"]));
-    panel().querySelector("#railinput").value = "plan this";
+    typeMessage("plan this");
     panel().querySelector("#railsend").click();
     await called(refreshFeed);
     expect(callsTo("thread.post")).toHaveLength(1);
@@ -5160,7 +5195,7 @@ describe("the chat tab of a branch with no agent", () => {
     card("pi").click();
     await flush();
     expect(chosenCard().dataset.provider).toBe("pi");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(standingSettings().effort).toBe("high");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "pi", effort: "high" });
@@ -5203,8 +5238,8 @@ describe("the chat tab of a branch with no agent", () => {
     card("claude_adk").click();
     await flush();
     expect(chosenCard().dataset.provider).toBe("claude_adk");
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5220,7 +5255,7 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
     expect(chosenCard().dataset.provider).toBe("claude_adk");
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5257,13 +5292,12 @@ describe("the chat tab of a branch with no agent", () => {
     payload = agentless();
     await mount();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
     // Nothing on the wire: there is no agent yet to hold a choice, and this
     // checkout may never be adopted at all.
     expect(callsTo("agent.choose")).toEqual([]);
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
 
     await send("start here");
     expect(callsTo("agent.add")[0].params).toMatchObject({
@@ -5331,24 +5365,18 @@ describe("the composer's model menu", () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "low" })] });
     await mountWithModels();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("low");
-    modelMenuButton().click();
-    expect([...railHost().querySelectorAll(".composer-model .mi")].map((mi) => mi.dataset.action)).toEqual([
-      "model:claude-opus-5", "model:claude-haiku-4-5",
-    ]);
-    reasoningMenuButton().click();
-    expect([...railHost().querySelectorAll(".composer-reasoning .mi")].map((mi) => mi.dataset.action)).toEqual([
-      "effort:low", "effort:high",
-    ]);
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "low" });
+    modelButton().click();
+    expect(offered("model")).toEqual(["claude-opus-5", "claude-haiku-4-5"]);
+    expect(offered("effort")).toEqual(["low", "high"]);
   });
 
   it("persists the choice on the entity, saying nothing about the harness", async () => {
     payload = branchRow({ agents: [agent()] });
     await mountWithModels();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
 
     expect(callsTo("agent.choose")[0].params).toEqual({
@@ -5360,26 +5388,24 @@ describe("the composer's model menu", () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "" })] });
     await mountWithModels();
 
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
-    reasoningMenuButton().click();
-    reasoningMenuItem("effort:high").click();
+    chooseSettings({ effort: "high" });
     await flush();
 
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "high" })] });
     await pushRow();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
   });
 
   it("says the model the open agent is actually running on, with no second round trip", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "claude-opus-5", active_effort: "high" })] });
     await mountWithModels();
 
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
-    expect(reasoningMenuButton().textContent).toContain("high");
+    expect(modelButton().textContent.trim()).toBe("Opus");
+    expect(standingSettings()).toEqual({ model: "claude-opus-5", effort: "high" });
     expect(callsTo("agent.choose")).toEqual([]);
   });
 
@@ -5398,23 +5424,22 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
 
     expect(callsTo("agent.choose")[0].params).toEqual({
       entity_id: "run-3", agent_id: "ag-1", model: "claude-haiku-4-5", effort: "", expected_choice_revision: 0,
     });
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5 → Claude Haiku 4.5");
-    expect(menuItem("model:claude-haiku-4-5").className).toContain("on");
+    expect(modelSaid()).toContain("Running Claude Opus 5. Claude Haiku 4.5 at the next start.");
+    expect(standingSettings().model).toBe("claude-haiku-4-5");
   });
 
   it("says the harness's defaults stand when an agent has never run and chose nothing", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "" })] });
     await mountWithModels();
 
-    expect(modelMenuButton().textContent).toContain("Harness default");
-    expect(reasoningMenuButton().textContent).toContain("Default effort");
+    expect(modelButton().textContent.trim()).toBe("Model");
+    expect(standingSettings()).toEqual({ model: null, effort: null });
   });
 
   it("moves the label the instant a model is picked, before agent.choose answers", async () => {
@@ -5429,13 +5454,12 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
 
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
     expect(callsTo("agent.choose")).toHaveLength(1);
     await flush();
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
   });
 
   it("does not send with the old model while a newly picked model is still applying", async () => {
@@ -5451,8 +5475,7 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     const composer = panel().querySelector("#railinput");
     composer.value = "use the new model";
     composer.dispatchEvent(new Event("input", { bubbles: true }));
@@ -5488,14 +5511,11 @@ describe("the composer's model menu", () => {
     });
     await mountWithModels();
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
-    modelMenuButton().click();
-    menuItem("model:claude-opus-5").click();
+    chooseSettings({ model: "claude-opus-5" });
     await flush();
-    reasoningMenuButton().click();
-    reasoningMenuItem("effort:high").click();
+    chooseSettings({ effort: "high" });
     await flush();
 
     const composer = panel().querySelector("#railinput");
@@ -5532,17 +5552,15 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
     expect(callsTo("agent.choose")).toHaveLength(1);
 
     await pushRow(branchRow({ agents: [agent({ model: "claude-opus-5", topic: "Still on the old model" })] }));
     await waitForRailPaint(() => expect(headWho()).toBe("Still on the old model"));
 
-    expect(modelMenuButton().textContent).toContain("Claude Haiku 4.5");
-    modelMenuButton().click();
-    expect(menuItem("model:claude-haiku-4-5").className).toContain("on");
+    expect(modelButton().textContent.trim()).toBe("Haiku");
+    expect(standingSettings().model).toBe("claude-haiku-4-5");
   });
 
   it("says a refusal the standard way and puts the menu back on what the bridge holds", async () => {
@@ -5555,15 +5573,14 @@ describe("the composer's model menu", () => {
       return answering(method, params);
     });
 
-    modelMenuButton().click();
-    menuItem("model:claude-haiku-4-5").click();
+    chooseSettings({ model: "claude-haiku-4-5" });
     await flush();
 
     expect(notifyError).toHaveBeenCalledWith(
       "Could not set the model",
       "agent.choose: the agent is locked to Claude Code",
     );
-    expect(modelMenuButton().textContent).toContain("Claude Opus 5");
+    expect(modelButton().textContent.trim()).toBe("Opus");
   });
 });
 
@@ -5587,7 +5604,7 @@ describe("interrupting the turn", () => {
   it("shows stop for a working agent that announced the interrupt", async () => {
     payload = branchRow({ agents: [agent({ working: true, can_interrupt: true })] });
     await mount();
-    expect(send().dataset.action).toBe("stop");
+    expect(send().dataset.action).toBe("stop-agent");
     expect(send().getAttribute("aria-label")).toBe("Stop agent");
   });
 
@@ -5621,7 +5638,7 @@ describe("interrupting the turn", () => {
     payload = branchRow({ agents: [agent({ working: true })] });
     await mount();
     const input = panel().querySelector("#railinput");
-    input.value = "half a sent";
+    typeMessage("half a sent");
     expect(send().dataset.action).toBe("send");
 
     payload = branchRow({ agents: [agent({ working: true, can_interrupt: true })] });
@@ -5728,7 +5745,7 @@ describe("the conversation's local cache", () => {
       },
     });
     await mount();
-    panel().querySelector("#railinput").value = "and mine";
+    typeMessage("and mine");
     panel().querySelector("#railsend").click();
     await called(refreshFeed);
 
@@ -5798,23 +5815,23 @@ describe("the agent's surfaces, carried by the status row", () => {
     await mount();
   };
 
-  it("mounts the pills in the scroller between the lead and the git facts", async () => {
+  it("mounts the clock beside the message box and the pill outside the footer", async () => {
     await openPanelWithSurfaces();
 
     const block = railHost().querySelector(".rail-footer");
     expect([...block.children].map((child) => child.id)).toEqual([
-      "rail-surfaces-viewer",
       "rail-observation",
       // No tasks host: what this agent is carrying on the board is a surface
-      // now (#34), drawn behind a pill in the status row like every other
-      // kind rather than as a block of its own above it.
+      // now (#34), drawn behind the pill under the header like every other
+      // kind rather than as a block of its own down here.
       "rail-status",
       "rail-start-error",
       "rail-chat-recovery",
       "rail-composer",
-      "railinputgauge",
+      "rail-runtime",
     ]);
-    expect(block.querySelector('#rail-status-pills [data-surface-kind="shells"]')).not.toBe(null);
+    expect(activityPill("shells")).not.toBe(null);
+    expect(block.contains(activityPanel())).toBe(false);
     expect(block.querySelector(":scope > #rail-composer #railinput")).not.toBe(null);
   });
 
@@ -5881,9 +5898,9 @@ describe("the agent's surfaces, seeded from the local cache", () => {
       .map((item) => item.dataset.action)
       .filter((action) => !/^(detail|compact|conversation):/.test(action));
   const pillKinds = () =>
-    [...railStatusPills().querySelectorAll(".surface-pill")].map((pill) => pill.dataset.surfaceKind);
+    [...activityPanel().querySelectorAll(".floating-pill")].map((pill) => pill.dataset.floatingPanel);
   const pillCount = (kind) =>
-    railStatusPills().querySelector(`[data-surface-kind="${kind}"] .surface-pill-count`).textContent.trim();
+    activityPill(kind).querySelector(".floating-pill-count").textContent.trim();
   const openTasks = () => openSurfacePill("checklist");
   const answerNothing = () => {
     bridge.call = vi.fn(async (method, params) => {
@@ -5950,7 +5967,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     // The remembered kind, the snapshot and the viewer's fold are three cache
     // reads: wait for the rows they paint, not a count of turns.
-    await waitForRailPaint(() => expect(railHost().querySelector("#rail-surfaces-viewer").textContent).toContain("cargo test"));
+    await waitForRailPaint(() => expect(activityPanel().textContent).toContain("cargo test"));
   });
 
   it("repaints an open surface when its local cache record changes externally", async () => {
@@ -5961,7 +5978,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await writeUiRecord(address, { kind: "shells" });
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-shells")?.textContent).toContain("cargo test"));
     await writeUiRecord(address, { kind: null });
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-surface-kind="shells"]')?.getAttribute("aria-pressed")).toBe("false"));
+    await waitForRailPaint(() => expect(activityPill("shells")?.getAttribute("aria-expanded")).toBe("false"));
   });
 
   const shapelessRecords = [{ surfaces: "boom" }, { surfaces: { shells: "boom" } }, {}];
@@ -6048,7 +6065,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     rail.dispose();
     rail = null;
     await flush();
-    expect(railHost().querySelector(".surface-pill")).toBe(null);
+    expect(railHost().querySelector(".floating-pill")).toBe(null);
     expect(notifyError).not.toHaveBeenCalled();
   });
 });
@@ -6111,7 +6128,7 @@ describe("a workspace's conversation", () => {
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "ws-1", sourceId: "root" });
     const input = railHost().querySelector("#railinput");
     expect(input).not.toBeNull();
-    input.value = "fix the deployed workspace";
+    typeMessage("fix the deployed workspace", input);
     railHost().querySelector("#railsend").click();
 
     await waitForCall("thread.post");
@@ -6159,7 +6176,7 @@ describe("a workspace's conversation", () => {
     });
 
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true });
-    railHost().querySelector("#railinput").value = "start in this workspace";
+    typeMessage("start in this workspace");
     railHost().querySelector("#railsend").click();
     await waitForCall("agent.start");
 
@@ -6191,7 +6208,7 @@ describe("a workspace's conversation", () => {
     });
 
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true });
-    railHost().querySelector("#railinput").value = "keep this draft";
+    typeMessage("keep this draft");
     railHost().querySelector("#railsend").click();
     await flush();
     expect(railHost().querySelector("#railinput").value).toBe("keep this draft");
@@ -6230,7 +6247,7 @@ describe("a workspace's conversation", () => {
       return heldRefresh.promise;
     });
     try {
-      railHost().querySelector("#railinput").value = "keep this draft";
+      typeMessage("keep this draft");
       railHost().querySelector("#railsend").click();
       await refreshStarted.promise;
       expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "workspace unavailable");
@@ -6273,7 +6290,7 @@ describe("a workspace's conversation", () => {
       const drop = new Event("drop", { bubbles: true, cancelable: true });
       drop.dataTransfer = { files: [new File(["notes"], name, { type: "text/plain" })] };
       railHost().querySelector("#railinput").dispatchEvent(drop);
-      await waitForRailPaint(() => expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe(name));
+      await waitForRailPaint(() => expect(tileName(railHost().querySelector(".composer-chip.ready"))).toBe(name));
     };
     bridge.call = vi.fn(async (method, params) => {
       if (method === "workspace.ensure_conversation") return { entity_id: "run-workspace" };
@@ -6312,7 +6329,7 @@ describe("a workspace's conversation", () => {
       send();
       await refreshStarted.promise;
       expect(railHost().querySelector("#railinput").value).toBe("draft to retry");
-      expect(railHost().querySelector(".composer-chip.ready .composer-chip-name")?.textContent).toBe("retry.txt");
+      expect(tileName(railHost().querySelector(".composer-chip.ready"))).toBe("retry.txt");
 
       send();
       await retryStarted.promise;
@@ -6888,6 +6905,9 @@ describe("sending to an agent that is already there", () => {
     await vi.waitFor(() => expect(timeline().textContent).toContain("look at the login flow"));
     expect(timeline().querySelector('[data-delivery-status="sending"]').textContent).toBe("Sending");
     expect(composer().value).toBe("");
+    // The box is free though the RPC is not: only its emptiness holds Send.
+    expect(railHost().querySelector("#railsend").disabled).toBe(true);
+    typeMessage("and the logout one");
     expect(railHost().querySelector("#railsend").disabled).toBe(false);
     expect(callsTo("thread.post")).toHaveLength(1);
 
@@ -6911,8 +6931,29 @@ describe("sending to an agent that is already there", () => {
       expect(timeline().textContent).not.toContain("tighten the login flow");
       expect(composer().value).toBe("tighten the login flow");
       expect(railHost().querySelector('#railinputcontext [data-context-kind="task"]')?.textContent).toContain("#12");
+      expect(document.activeElement).toBe(composer());
     });
+    expect(composer().selectionStart).toBe("tighten the login flow".length);
     expect(callsTo("thread.post")).toHaveLength(0);
+  });
+
+  it("sends two new messages once each and in order when the second follows before the first completes", async () => {
+    payload = branchRow({ agents: [agent({ state: "live" })] });
+    await mount();
+    const release = holdThreadPost();
+    // Nothing is awaited between the two: the box must take the second at once.
+    pressSend("first new message");
+    pressSend("second new message");
+    expect(composer().value).toBe("");
+    await waitForCall("thread.post");
+    const bodies = () => callsTo("thread.post").map(({ params }) => params.body);
+    expect(bodies()).toEqual(["first new message"]);
+
+    release();
+    await vi.waitFor(() => expect(bodies()).toEqual(["first new message", "second new message"]));
+    await flush();
+    expect(bodies()).toEqual(["first new message", "second new message"]);
+    expect(new Set(callsTo("thread.post").map(({ params }) => params.operation_id)).size).toBe(2);
   });
 
   it("sends the edited text once and leaves a deleted waiting message off the wire", async () => {
@@ -7164,17 +7205,16 @@ describe("the one status row", () => {
       projects: [],
     }));
 
-  it("lays the row out lead, pills, git — and wears no dot anywhere", async () => {
+  it("lays the row out lead then git — and wears no dot anywhere", async () => {
     payload = branchRow({ agents: [agent({ surfaces: checklistSurfaces() })] });
     await aTurnInFlight();
     await mount();
 
     expect([...railStatus().children].map((child) => child.id)).toEqual([
       "rail-status-lead",
-      "rail-status-pills",
       "rail-status-git",
     ]);
-    expect(railStatusPills().querySelector('[data-surface-kind="checklist"]')).toBeTruthy();
+    expect(activityPill("checklist")).toBeTruthy();
     expect(railHost().querySelector(".sdot")).toBe(null);
   });
 
@@ -7187,8 +7227,8 @@ describe("the one status row", () => {
     expect(shellCss).not.toContain("--console-space");
   });
 
-  it("keeps the clock's digits fixed in width so a tick never nudges the pills", () => {
-    const clockRule = shellCss.match(/\.rail-status-text \{[^}]*\}/);
+  it("keeps the clock's digits fixed in width so a tick never nudges what is beside it", () => {
+    const clockRule = shellCss.match(/^\.rail-status-text \{[^}]*\}/m);
     expect(clockRule).not.toBe(null);
     expect(clockRule[0]).toContain("font-variant-numeric:tabular-nums");
     expect(clockRule[0]).toContain("min-width:5ch");
@@ -7225,35 +7265,16 @@ describe("the one status row", () => {
     expect(rowClockRule[0]).toContain("min-width:4ch");
   });
 
-  it("reads Working and the clock while no pill is asking for the room", async () => {
+  it("shows the time alone and says Working to a screen reader", async () => {
     await aTurnInFlight();
     await mount();
     await motionSettled();
 
-    expect(railStatusLead().textContent).toBe("Working 1:25");
-    expect(workingWord().hidden).toBe(false);
+    expect(railRuntime().textContent).toBe("1:25");
+    expect(railRuntime().getAttribute("aria-label")).toBe("Working · 1:25");
   });
 
-  it("collapses the word Working under a pill and grows it back when the last one goes", async () => {
-    payload = branchRow({ agents: [agent({ surfaces: checklistSurfaces() })] });
-    await aTurnInFlight();
-    await mount();
-    await motionSettled();
-
-    expect(workingWord().hidden).toBe(true);
-    expect(railStatusLead().textContent).toContain("1:25");
-
-    payload = branchRow({ agents: [agent({ surfaces: {} })] });
-    payload.agents[0].working = true;
-    payload.agents[0].working_time = { since: new Date(Date.now() - 85000).toISOString(), seconds: 85 };
-    await pushRow();
-    await motionSettled();
-
-    expect(railStatusPills().querySelector(".surface-pill")).toBe(null);
-    expect(workingWord().hidden).toBe(false);
-  });
-
-  it("grows the row and its lead into place, and shrinks them out when the row falls quiet", async () => {
+  it("grows the row and the clock into place, and shrinks them out when the agent falls quiet", async () => {
     const started = recordAnimations();
     const movesOn = (element) => started.filter((run) => run.element === element);
     try {
@@ -7263,7 +7284,8 @@ describe("the one status row", () => {
 
       expect(railStatus().hidden).toBe(false);
       expect(movesOn(railStatus())[0].keyframes[0]).toEqual({ height: "0px", opacity: 0 });
-      expect(movesOn(railStatusLead())[0].keyframes[0]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railRuntime())[0].keyframes[0]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railStatusLead())).toEqual([]);
       // The git facts are not a box that grows: their characters cascade in one
       // at a time, so nothing animates the group itself.
       expect(movesOn(railStatusGit())).toEqual([]);
@@ -7275,7 +7297,8 @@ describe("the one status row", () => {
       await pushFeed({ items: [], projects: [] });
       await settleMotion();
 
-      expect(movesOn(railStatusLead())[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
+      expect(movesOn(railRuntime())[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
+      expect(railRuntime().hidden).toBe(true);
       expect(railStatusGit().textContent).toBe("");
       expect(movesOn(railStatus())[0].keyframes[1]).toEqual({ height: "0px", opacity: 0 });
       expect(railStatus().hidden).toBe(true);
@@ -7283,43 +7306,26 @@ describe("the one status row", () => {
       stopRecordingAnimations();
     }
   });
-
-  it("scrolls the pills in the room between the lead and the git facts, with no bar to show for it", async () => {
-    await mount();
-    expect(railStatusPills().className).toContain("scrollstrip");
-    const stripRule = shellCss.match(/\.scrollstrip \{[^}]*\}/)[0];
-    expect(stripRule).toMatch(/overflow-x:auto/);
-    expect(stripRule).toMatch(/scrollbar-width:none/);
-    expect(shellCss).toMatch(/\.scrollstrip::-webkit-scrollbar \{[^}]*display:none/);
-    expect(shellCss.match(/\.rail-status-pills \{[^}]*\}/)[0]).toMatch(/mask-image:linear-gradient/);
-  });
 });
 
-describe("the viewer above the conversation footer", () => {
-  it("is anchored inside the footer so opening it cannot reflow the transcript", async () => {
+describe("the activity panel under the conversation's header", () => {
+  it("overlays the transcript from a host of its own, so opening it cannot reflow it", async () => {
     payload = branchRow({
       agents: [agent({ surfaces: { shells: [{ id: "sh-1", description: "cargo test", state: "running", tail: [] }] } })],
     });
     await mount();
 
-    expect([...panel().children].map((child) => child.className)).toEqual([
-      "rail-head",
-      "rail-body",
-      "rail-footer",
-    ]);
-    expect(panel().querySelector(".rail-footer > .rail-surfaces-viewer")).not.toBeNull();
-    expect(railHost().querySelector("#rail-surfaces-viewer").hidden).toBe(true);
+    const [head, activity, body, footer] = panel().children;
+    expect(panel().children).toHaveLength(4);
+    expect(head.classList.contains("rail-head")).toBe(true);
+    expect(activity).toBe(activityPanel());
+    expect(body.classList.contains("rail-body")).toBe(true);
+    expect(footer.classList.contains("rail-footer")).toBe(true);
+    expect(activityPill("shells").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("is an independently scrolling popover anchored above the footer", () => {
-    const viewerRule = shellCss.match(/\.rail-surfaces-viewer \{[^}]*\}/)[0];
-    const footerRule = shellCss.match(/\.rail-footer \{[^}]*\}/)[0];
-    expect(footerRule).toMatch(/position:absolute/);
-    expect(viewerRule).toMatch(/position:absolute/);
-    expect(viewerRule).toMatch(/bottom:100%/);
-    expect(viewerRule).toMatch(/max-height:min\(46vh, 420px\)/);
-    expect(viewerRule).toMatch(/overflow:hidden/);
-    expect(shellCss).toMatch(/\.surface-popover-body \{[^}]*overflow-y:auto/);
+  it("leaves the footer laid over the transcript", () => {
+    expect(shellCss.match(/\.rail-footer \{[^}]*\}/)[0]).toMatch(/position:absolute/);
   });
 });
 
@@ -8030,13 +8036,6 @@ describe("a new agent on a project's rail", () => {
 // with is one of those records: the rail offers it from disk while the machine
 // is being dialled, and takes the machine's own answer once it has greeted.
 describe("the models a machine that has not answered yet offers", () => {
-  const offeredModels = () => {
-    modelMenuButton().click();
-    const models = [...railHost().querySelectorAll(".composer-model .mi")].map((item) => item.dataset.action);
-    modelMenuButton().click();
-    return models;
-  };
-
   /** A cold reload: nothing has answered in this tab, and the page stood a
    *  session-less context up over the machine's records. */
   const mountOverStandIn = async () => {
@@ -8044,7 +8043,7 @@ describe("the models a machine that has not answered yet offers", () => {
     const standIn = knownDeviceContext("dev-1");
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "low" })] });
     await mount({ call: standIn.rpc, chatRepository: standIn.chatRepository },
-      () => waitForRailPaint(() => expect(modelMenuButton()).toBeTruthy()));
+      () => waitForRailPaint(() => expect(modelButton()).toBeTruthy()));
     return standIn;
   };
 
@@ -8063,28 +8062,28 @@ describe("the models a machine that has not answered yet offers", () => {
     const standIn = await mountOverStandIn();
     await waitForModel("claude-opus-5");
 
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
     land(standIn);
     await waitForModel("claude-haiku-4-5");
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
   });
 
   it("offers what the machine answers once it has greeted, when nothing was on disk", async () => {
     const standIn = await mountOverStandIn();
-    expect(offeredModels()).not.toContain("model:claude-opus-5");
+    expect(offeredModels()).not.toContain("claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
     const answer = Promise.withResolvers();
     catalog = answer.promise;
     land(standIn);
     await waitForCall("models.list");
-    expect(offeredModels()).not.toContain("model:claude-opus-5");
+    expect(offeredModels()).not.toContain("claude-opus-5");
     answer.resolve(CATALOG);
     await waitForModel("claude-opus-5");
     expect(callsTo("models.list")).toHaveLength(1);
-    expect(offeredModels()).toContain("model:claude-opus-5");
+    expect(offeredModels()).toContain("claude-opus-5");
   });
 });
 
@@ -8940,7 +8939,7 @@ describe("cached project worker rail", () => {
   it("sends on the exact worker conversation and preserves sibling drafts when it leaves", async () => {
     await mountWorkers();
     await waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
-    panel().querySelector("#railinput").value = "edit original source";
+    typeMessage("edit original source");
     panel().querySelector("#railsend").click();
     await waitForCall("thread.post");
     expect(callsTo("thread.post")).toHaveLength(1);
@@ -9083,7 +9082,7 @@ describe("cached project worker rail", () => {
     await mountWorkers();
     railHost().querySelector('[data-bubble="add"]').click();
     await flush();
-    panel().querySelector("#railinput").value = "work in the original source";
+    typeMessage("work in the original source");
     panel().querySelector("#railsend").click();
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Update this device to use project agents."));
     expect(callsTo("agent.add")).toEqual([]);
@@ -9123,6 +9122,165 @@ describe("cached project worker rail", () => {
     await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "project-worker", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } });
     expect(workerBubble()).toBeNull();
     expect(railHost().querySelector('[data-agent="workspace-agent"]')).toBeTruthy();
+  });
+});
+
+describe("a link to an agent the cached roster does not hold yet", () => {
+  const NEW_AGENT = "ag-new";
+  const newAgent = (over = {}) => agent({ id: NEW_AGENT, conversation_id: "new-chat", name: "New agent", ordinal: 2, watched: true, ...over });
+  const openBubble = () => railHost().querySelector(".rail-strip > .active")?.dataset.agent ?? null;
+
+  const projectPin = () => agent({ id: "project-pin", conversation_id: "pin-chat", project_role: "coordinator", name: "Coordinator" });
+  const projectSide = {
+    fallback: "project-pin",
+    inHand: () => ({ kind: "project", entity_id: "run-project", project_id: "p1", pinned_agent_id: "project-pin", agents: [projectPin()] }),
+    async roster(agents = []) {
+      await writeCached({ deviceId: "dev-1", entityId: "run-project", kind: "project-agents" },
+        { entity_id: "run-project", pinned_agent_id: "project-pin", agents: [projectPin(), ...agents] });
+      await flush();
+    },
+    async mount(context) {
+      payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [projectPin()] };
+      await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+      await this.roster();
+      await mount({ kind: "project", entityId: "run-project", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  const watchedAgent = () => agent({ id: "ag-watched", conversation_id: "watched-chat", name: "Watched agent", watched: true });
+  const workspaceRow = (agents) => ({ kind: "workspace", entity_id: "workspace-owner", project_id: "p1", agents: [watchedAgent(), ...agents] });
+  const workspaceSide = {
+    fallback: "ag-watched",
+    inHand: () => workspaceRow([]),
+    roster: (agents = []) => pushRow(workspaceRow(agents)),
+    async mount(context) {
+      payload = workspaceRow([]);
+      await writeRailBoard({ items: [payload], projects: [{ project_id: "p1", name: "Project" }],
+        workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }] });
+      await mount({ kind: "workspace", workspaceId: "ws", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  describe.each([["pinned project", projectSide], ["watched workspace", workspaceSide]])("%s", (_name, side) => {
+    it("selects the linked agent when a delayed roster names it", async () => {
+      const selection = createAgentSelection();
+      await side.mount({ selection });
+      await side.roster([newAgent({ project_role: "worker" })]);
+      await vi.waitFor(() => expect(railHost().querySelector(`[data-agent="${NEW_AGENT}"]`)).toBeTruthy());
+      expect({ selected: selection.get(), bubble: openBubble() }).toEqual({ selected: NEW_AGENT, bubble: NEW_AGENT });
+    });
+
+    /** Mount on the link, recording the place the rail last wrote to the URL. */
+    const follow = async (context = {}) => {
+      const selection = createAgentSelection();
+      const place = { agent: NEW_AGENT };
+      const route = { name: "project", deviceId: "dev-1", projectId: "p1" };
+      await side.mount({ selection, place: () => ({ ...route, ...place }),
+        replacePlace: (next) => { Object.assign(place, next); }, ...context });
+      return { open: () => ({ selected: selection.get(), bubble: openBubble(), url: place.agent }) };
+    };
+    const at = (id) => ({ selected: id, bubble: id, url: id });
+    const arrive = async () => {
+      await side.roster([newAgent({ project_role: "worker" })]);
+      await vi.waitFor(() => expect(railHost().querySelector(`[data-agent="${NEW_AGENT}"]`)).toBeTruthy());
+    };
+    const sendAttempt = () => {
+      const input = panel()?.querySelector("#railinput");
+      if (input) typeMessage("for the new agent", input);
+      panel()?.querySelector("#railsend")?.click();
+    };
+
+    it("keeps the link when it mounts with a roster in hand that lacks the agent", async () => {
+      const link = await follow({ payload: side.inHand() });
+      expect(link.open().selected).toBe(NEW_AGENT);
+      await arrive();
+      expect(link.open()).toEqual(at(NEW_AGENT));
+    });
+
+    it("sends nothing to the fallback while the agent is missing, and keeps its draft", async () => {
+      const first = await follow();
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await flush();
+      const input = panel().querySelector("#railinput");
+      input.value = "half a thought";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await flush();
+      expect(first.open()).toEqual(at(side.fallback));
+      rail.dispose();
+
+      await follow({ panelOpen: true });
+      sendAttempt();
+      await flush();
+      expect(callsTo("thread.post")).toEqual([]);
+
+      await arrive();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput")).toBeTruthy());
+      expect(panel().querySelector("#railinput").value).toBe("");
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("half a thought"));
+      expect(callsTo("thread.post")).toEqual([]);
+    });
+
+    it("keeps the agent the reader picked before the roster arrived", async () => {
+      const link = await follow();
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await flush();
+      await arrive();
+      expect(link.open()).toEqual(at(side.fallback));
+    });
+
+    it("asks for the roster once, however many reads lack the agent", async () => {
+      await follow();
+      const asked = refreshFeed.mock.calls.length;
+      await side.roster();
+      await side.roster();
+      expect(asked).toBe(1);
+      expect(refreshFeed).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a stale link up for the fallback when the wait runs out", async () => {
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      try {
+        const link = await follow();
+        const waits = timers.mock.calls.filter(([, delay]) => delay === AWAITED_AGENT_MS);
+        expect(waits).toHaveLength(1);
+        expect(link.open().selected).toBe(NEW_AGENT);
+        waits[0][0]();
+        await flush();
+        expect(link.open()).toMatchObject({ selected: side.fallback, bubble: side.fallback });
+      } finally { timers.mockRestore(); }
+    });
+
+    it("leaves a panel the reader closed closed when the agent arrives", async () => {
+      const link = await follow({ panelOpen: true });
+      rail.collapse();
+      await flush();
+      expect(panel().getAttribute("aria-hidden")).toBe("true");
+      await arrive();
+      expect(panel().getAttribute("aria-hidden")).toBe("true");
+      expect(link.open().selected).toBe(NEW_AGENT);
+    });
+  });
+
+  it("keeps the agent + made when the roster takes longer than its pending row", async () => {
+    const selection = createAgentSelection();
+    await mount({ selection });
+    railHost().querySelector('[data-bubble="add"]').click();
+    await flush();
+    pressSend("start here");
+    await waitForCall("thread.post");
+    await flush();
+    expect(selection.get()).toBe("ag-2");
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * AWAITED_AGENT_MS);
+    try {
+      await pushRow(branchRow({ agents: [agent({ unread_count: 1 })] }));
+      expect(railHost().querySelector('[data-agent="ag-2"]')).toBeNull();
+      expect(selection.get()).toBe("ag-2");
+      await pushRow(branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2 })] }));
+      expect({ selected: selection.get(), bubble: openBubble() }).toEqual({ selected: "ag-2", bubble: "ag-2" });
+      expect(callsTo("agent.add")).toHaveLength(1);
+    } finally { clock.mockRestore(); }
   });
 });
 

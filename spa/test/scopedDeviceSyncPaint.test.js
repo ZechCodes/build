@@ -72,7 +72,7 @@ async function mountCachedRows({ workspaces = [], items = [] } = {}) {
   host.id = "device-directory"; host.innerHTML = deviceProjectsPanelHtml(); document.body.appendChild(host);
   // A mounted panel's independent read remains outstanding; its cached rows
   // must paint before this request, or any device-scope request, answers.
-  void mountDeviceProjects(host, { deviceId, deviceName: "Synthetic device", callRpc: () => new Promise(() => {}) });
+  void mountDeviceProjects(host, { deviceId, callRpc: () => new Promise(() => {}) });
   await vi.waitFor(() => {
     expect(document.querySelector(`#inbox-list [data-inbox-group="project:${deviceId}/proj-1"] .conversation-heading b`)?.textContent).toBe("Cached project");
     expect(host.querySelector(".pname")?.textContent).toBe("Cached project");

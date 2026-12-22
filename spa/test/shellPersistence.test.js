@@ -345,92 +345,58 @@ describe("the places that are not a conversation", () => {
   });
 });
 
-describe("a modal over a page", () => {
-  // Settings, the account and a device's settings are configuration, not a
-  // place to stand: they open OVER the page the reader was on and close back
-  // to it. "Over" has to mean it — a modal that tore the page down would lose
-  // the rail's scroll, the console's sessions and every read the page holds,
-  // and closing would pay for all of them again.
-  it("leaves the page under settings mounted, and closing does not build it again", async () => {
+describe("a device's settings", () => {
+  const SETTINGS = { name: "device", id: "dev-1" };
+  const settingsTitle = () => document.querySelector("#device-settings-title");
+
+  // They are a page like App settings: nothing stands under them, and coming
+  // back builds the page that was left again from the cache.
+  it("take the page's place and put its strip away, and going back stands both again", async () => {
     await visit(PLACES.workspace);
     const page = document.querySelector("#root").firstElementChild;
-    const held = strip();
-    expect(page).toBeTruthy();
-    expect(held).toBeTruthy();
+    expect(strip()).toBeTruthy();
 
-    await visit({ name: "account", page: "settings" });
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    expect(document.querySelector("#root").firstElementChild).toBe(page);
-    expect(strip()).toBe(held);
+    await visit(SETTINGS);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(settingsTitle()).toBeTruthy();
+    expect(page.isConnected).toBe(false);
+    expect(strip()).toBeFalsy();
 
     await visit(PLACES.workspace);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.querySelector("#root").firstElementChild).toBe(page);
-    expect(strip()).toBe(held);
-  });
-
-  it("keeps the bubbles beside a task while its device settings are open", async () => {
-    await visit(PLACES["task (tracker)"]);
-    const held = strip();
-    await visit({ name: "device", id: "dev-1" });
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    expect(strip()).toBe(held);
-  });
-
-  // A URL may still name a modal for a deep link. Opening one that way has no
-  // page under it yet, so the shell stands the reader's landing page up first:
-  // closing has somewhere to land, and the frame behind the scrim is never bare.
-  it("stands a page up under a settings deep link so closing lands somewhere", async () => {
-    await visit({ name: "account", page: "settings" });
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(settingsTitle()).toBeNull();
     expect(document.querySelector("#root").children.length).toBeGreaterThan(0);
+    expect(strip()).toBeTruthy();
+  });
+
+  it("stand on their own for a deep link", async () => {
+    await visit(SETTINGS);
+    expect(settingsTitle()).toBeTruthy();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });
 
-describe("what the reader is looking at, while a modal is over the page", () => {
-  // #21 has the task page say which task is on screen, so the project agent's
-  // rail beside it knows. The page sets it from its own read; the router clears
-  // it on every navigation. A modal is not a navigation — the reader is still
-  // looking at the task, with settings laid over it — and the page under does
-  // not read again on the way back, so a clear there is a clear for good.
-  it("keeps the task named while settings open and close over it", async () => {
+describe("what the reader is looking at", () => {
+  const nameTheTask = async () => {
     // The context is off until a bridge says it takes one (core/viewingContext).
     App.viewingContext.setEnabled(true);
     await visit(PLACES["task (tracker)"]);
     App.viewingContext.set({ version: 1, items: [{ kind: "task", task_id: "i-1", title: "Rebuild", number: 3 }] });
     expect(App.viewingContext.snapshot()).toBeTruthy();
+  };
 
-    await visit({ name: "account", page: "settings" });
-    expect(App.viewingContext.snapshot()).toBeTruthy();
+  // The task page says which task is on screen (#21), and the router drops it
+  // when that page goes: the agent must not be told about a page the reader
+  // left. Taken through `go`, which is where the router drops it.
+  it.each([["another page", PLACES.workspace], ["a device's settings", { name: "device", id: "dev-1" }]])(
+    "is forgotten when the reader goes to %s", async (_name, route) => {
+      await nameTheTask();
+      go(route);
+      expect(App.viewingContext.snapshot()).toBeFalsy();
+    });
 
-    await visit(PLACES["task (tracker)"]);
-    expect(App.viewingContext.snapshot()).toBeTruthy();
-  });
-
-  // …and a real navigation still drops it: the reader is looking at something
-  // else now, and the agent must not be told about the page they left. Taken
-  // through `go`, which is where the router drops it — the `visit` above sets
-  // App.route and renders, so it would never reach that code at all.
-  it("forgets it when the reader actually goes somewhere else", async () => {
-    App.viewingContext.setEnabled(true);
-    await visit(PLACES["task (tracker)"]);
-    App.viewingContext.set({ version: 1, items: [{ kind: "task", task_id: "i-1", title: "Rebuild", number: 3 }] });
-    expect(App.viewingContext.snapshot()).toBeTruthy();
-
-    go(PLACES.workspace);
-    expect(App.viewingContext.snapshot()).toBeFalsy();
-  });
-
-  it("keeps it when the route taken up is the modal, or the page already under it", async () => {
-    App.viewingContext.setEnabled(true);
-    await visit(PLACES["task (tracker)"]);
-    const named = { version: 1, items: [{ kind: "task", task_id: "i-1", title: "Rebuild", number: 3 }] };
-
-    App.viewingContext.set(named);
-    go({ name: "account", page: "settings" }); // the modal going up
-    expect(App.viewingContext.snapshot()).toBeTruthy();
-
-    go(PLACES["task (tracker)"]); // …and closing back onto the page under it
+  it("is kept when the route taken up is the page already standing", async () => {
+    await nameTheTask();
+    go(PLACES["task (tracker)"]);
     expect(App.viewingContext.snapshot()).toBeTruthy();
   });
 });

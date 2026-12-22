@@ -328,14 +328,9 @@ describe("the device's settings page", () => {
     const headings = [...document.querySelectorAll("#root .panel h3")].map((h) => h.textContent);
     const at = (word) => headings.findIndex((heading) => heading.includes(word));
     expect(at("Device label")).toBe(0);
-    expect(at("Connection transport")).toBe(1);
-    // The existing projects panel links to account-wide environment settings;
-    // the bridge's projects-folder preference remains the next panel.
-    expect(at("Environments")).toBe(2);
-    expect(at("Projects folder")).toBe(at("Environments") + 1);
-    expect(document.querySelector("[data-device-projects] h3 a")?.getAttribute("href")).toBe("#/account/environments");
-    expect(at("Bridge updates")).toBe(at("Projects folder") + 1);
-    expect(at("Agent modes")).toBe(at("Bridge updates") + 1);
+    expect(at("Projects folder")).toBe(1);
+    expect(at("Connection transport")).toBe(2);
+    expect(at("Agent modes")).toBe(at("Connection transport") + 1);
     expect(at("Fallback agent")).toBe(at("Agent modes") + 1);
     // The project agent is this machine's too, and it is the fallback's
     // neighbour: both say what an agent nobody configured starts on.
@@ -376,7 +371,7 @@ describe("the account page's creation defaults", () => {
     globalThis.fetch = vi.fn(async () => { throw new Error("no network in tests"); });
     const { App } = await import("../src/app.js");
     const { adoptBridgeSelection, adoptDeviceSession } = await import("../src/core/deviceContexts.js");
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
     const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     App.devices = [{ id: "dev-1", name: "Laptop", status: "online", fingerprint: "dev-1-fingerprint" }];
@@ -386,7 +381,7 @@ describe("the account page's creation defaults", () => {
     bridge.call = vi.fn(() => new Promise(() => {}));
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await vi.waitFor(() => expect([...document.querySelector("#defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
     await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("models.list"));
   }, 30000);
@@ -401,7 +396,7 @@ describe("the account page's creation defaults", () => {
     });
     const { App } = await import("../src/app.js");
     const { adoptBridgeSelection, adoptDeviceSession } = await import("../src/core/deviceContexts.js");
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
     bridge.call = vi.fn(async (method) => (method === "models.list" ? CATALOG : {}));
     const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
     App.devices = [{ id: "dev-1", name: "Laptop", status: "online", fingerprint: "dev-1-fingerprint" }];
@@ -409,7 +404,7 @@ describe("the account page's creation defaults", () => {
     App.selectedDeviceId = "dev-1";
     adoptBridgeSelection(adoptDeviceSession(sessionAnswering(bridge)), { version: "2.0.0" }, null); // landed and greeted
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await vi.waitFor(() => expect([...document.getElementById("defprovider").options].map((option) => option.value)).toEqual(["claude_adk", "codex"]));
 
     const defaults = document.getElementById("defprovider");

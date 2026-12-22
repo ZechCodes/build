@@ -35,7 +35,7 @@ try {
       await mountNavigationPicker(page, basePath, { theme });
       if (phase === "before") await page.keyboard.press("Control+k");
       else await (await showPanelSearch(page)).click();
-      await page.locator(".tbmenu-list .mi").first().waitFor();
+      await page.locator(phase === "before" ? ".tbmenu-list .mi" : "[data-search-row]").first().waitFor();
       await page.screenshot({ path: `${directory}/${phase}-${width}-${theme}.png` });
     }, { width, height: width === 1280 ? 800 : 844, hasTouch: width === 390 });
   }

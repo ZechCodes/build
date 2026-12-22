@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { electronBuilderArguments, unsignedEnvironment } from "../scripts/package-app.mjs";
@@ -57,4 +58,22 @@ test("local builds remove Apple and Windows signing credentials without changing
     PATH: "/usr/bin", CSC_IDENTITY_AUTO_DISCOVERY: "false",
   });
   assert.equal(environment.CSC_LINK, "certificate");
+});
+
+test("a signed macOS build can ask for the microphone and says why", () => {
+  const desktop = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const { mac } = JSON.parse(desktop("package.json")).build;
+
+  assert.match(mac.extendInfo.NSMicrophoneUsageDescription, /record/);
+  // Helpers inherit these, and the renderer that records is a helper.
+  assert.equal(mac.entitlementsInherit, mac.entitlements);
+  const entitlements = desktop(mac.entitlements);
+  for (const granted of [
+    "device.audio-input",
+    "cs.allow-jit",
+    "cs.allow-unsigned-executable-memory",
+    "cs.disable-library-validation",
+  ]) {
+    assert.match(entitlements, new RegExp(`<key>com\\.apple\\.security\\.${granted.replaceAll(".", "\\.")}</key>\\s*<true/>`));
+  }
 });

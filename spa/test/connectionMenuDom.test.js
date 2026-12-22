@@ -34,6 +34,10 @@ import {
 } from "../src/core/deviceContexts.js";
 import { resetUsageLimits, setUsageLimitsForTest as setUsageLimits } from "../src/core/usageLimits.js";
 import { clearMemoryCacheRecords } from "./memoryCache.js";
+import { writeDeviceMetrics } from "../src/core/deviceMetrics.js";
+import { rememberDeviceMethodSupport } from "../src/core/deviceMethodSupport.js";
+import reading from "../../fixtures/api/device-metrics/partial.json";
+import unsupported from "../../fixtures/api/device-metrics/unsupported.json";
 
 const icon = () => document.querySelector(".connection-status");
 const menu = () => document.querySelector(".connection-menu");
@@ -53,7 +57,7 @@ beforeEach(async () => {
   localStorage.clear();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
   document.body.innerHTML = '<div id="connection-status" hidden></div>';
-  Object.assign(App, { gated: false, deviceFilter: null, selectedDeviceId: "a", devices: [
+  Object.assign(App, { gated: false, deviceFilter: [], selectedDeviceId: "a", devices: [
     { id: "a", name: "Laptop", status: "online" }, { id: "b", name: "Desktop", status: "offline" },
   ] });
   resetDeviceContexts();
@@ -76,19 +80,21 @@ describe("device settings in the connection menu", () => {
     await initLayout();
     setPanelOpen(true);
     expect(document.body.classList.contains("panel-open")).toBe(true);
-    await rememberDeviceFilter("b");
+    await rememberDeviceFilter(["b"]);
     await press();
     cog("a").click();
     expect(go).toHaveBeenCalledWith({ name: "device", id: "a" });
     expect(document.body.classList.contains("panel-open")).toBe(false);
     await vi.waitFor(() => expect(menu().hidden).toBe(true));
-    expect(App.deviceFilter).toBe("b");
+    expect(App.deviceFilter).toEqual(["b"]);
     expect(App.selectedDeviceId).toBe("a");
   });
 
-  it("shows Offline without a cog for a device the account lists as offline", () => {
+  it("offers settings for a device the account lists as offline", async () => {
     expect(row("b").querySelector(".md").textContent).toBe("Offline");
-    expect(cog("b")).toBeNull();
+    await press();
+    cog("b").click();
+    expect(go).toHaveBeenCalledWith({ name: "device", id: "b" });
   });
 
   it("offers settings to an update-only bridge and to an online device without a session", () => {
@@ -100,41 +106,140 @@ describe("device settings in the connection menu", () => {
     expect(cog("a")).not.toBeNull();
   });
 
-  it("keeps focus on the device row if its settings cog disappears", async () => {
+  it("keeps focus on a cog when its device goes offline", async () => {
     deviceAnswering("a");
     await press();
     cog("a").focus();
     setContextOffline("a", { offline: true, blocked: "timeout" });
-    expect(menu().hidden).toBe(false);
-    expect(cog("a")).toBeNull();
     expect(row("a").querySelector(".md").textContent).toBe("Offline");
-    expect(document.activeElement).toBe(row("a"));
-    setContextOffline("a", { offline: false });
     expect(document.activeElement).toBe(cog("a"));
   });
+});
 
-  it("rechecks availability when a stale cog is activated", async () => {
+describe("machine readings in the connection menu", () => {
+  const overview = (id) => row(id).querySelector("[data-device-overview]");
+  const readings = (id) => row(id).querySelector(".connection-device-readings").textContent;
+  const answering = async (deviceId, call) => {
+    adoptDeviceSession({ deviceId, call, close: () => {}, peer: () => {}, onCarrier: () => {} });
+    await rememberDeviceMethodSupport(deviceId, ["device.metrics"]);
+  };
+
+  it("shows the cached reading of a device that is away, and names its fullest drive", async () => {
+    await writeDeviceMetrics("b", reading);
+    await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
+    expect(readings("b")).toMatch(/Mem 20\/\d+ GB/);
+    expect(readings("b")).toContain("Disk 82% System drive");
+    expect(readings("b")).toMatch(/Updated \d+s ago/);
+    expect(readings("a")).toBe("No reading yet");
+  });
+
+  const unread = (status) => ({ id: "drv_archive", label: "Archive", status, used_bytes: null, available_bytes: null, sampled_at: null });
+  const withDisks = (disks) => ({ ...reading, disks: { ...reading.disks, partial: false, ...disks } });
+
+  it.each([["slow", "Drive is responding slowly"], ["unavailable", "Drive unavailable"]])(
+    "says why its only drive has no number beside a fresh processor reading while %s", async (status, why) => {
+      await writeDeviceMetrics("b", withDisks({ drives: [unread(status)] }));
+      await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
+      expect(readings("b")).toContain(`Disk — Archive ${why}`);
+      expect(readings("b")).toMatch(/Updated \d+s ago/);
+    });
+
+  it.each([
+    ["storage without a drive", reading, "Some storage couldn’t be matched to a drive"],
+    ["a list that couldn’t be read again", withDisks({ unavailable: "read_failed" }), "Couldn’t be read"],
+    ["a drive without a reading", withDisks({ drives: [...reading.disks.drives, unread("slow")] }), "1 other drive has no reading"],
+  ])("keeps the fullest drive and says it is incomplete with %s", async (_name, value, why) => {
+    await writeDeviceMetrics("b", value);
+    await vi.waitFor(() => expect(readings("b")).toContain(`Disk 82% System drive ${why}`));
+  });
+
+  it("asks only while it is open", async () => {
+    const call = vi.fn(async () => reading);
+    await answering("a", call);
+    const asked = () => call.mock.calls.filter(([method]) => method === "device.metrics").length;
+    expect(asked()).toBe(0);
     await press();
-    App.devices[0].status = "offline";
-    cog("a").click();
+    await vi.waitFor(() => expect(readings("a")).toContain("CPU 12%"));
+    expect(asked()).toBe(1);
+  });
+
+  it("says once why a machine has no readings, and what an old bridge needs", async () => {
+    await writeDeviceMetrics("a", unsupported);
+    await rememberDeviceMethodSupport("b", []);
+    await vi.waitFor(() => expect(readings("a")).toBe("Not available on this device"));
+    await vi.waitFor(() => expect(readings("b")).toBe("Update the bridge to see usage"));
+  });
+
+  it("opens the device's overview, and leaves a press for a new tab to the browser", async () => {
+    await press();
+    expect(overview("b").getAttribute("href")).toBe("#/device/b/overview");
+    const elsewhere = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    overview("b").dispatchEvent(elsewhere);
+    expect(elsewhere.defaultPrevented).toBe(false);
     expect(go).not.toHaveBeenCalled();
-    expect(cog("a")).toBeNull();
+    overview("b").click();
+    expect(go).toHaveBeenCalledWith({ name: "deviceDashboard", id: "b", page: "overview" });
+  });
+
+  it("keeps focus on the link while its readings change", async () => {
+    await press();
+    const link = overview("a");
+    link.focus();
+    await writeDeviceMetrics("a", reading);
+    await vi.waitFor(() => expect(readings("a")).toContain("CPU 12%"));
+    expect(document.activeElement).toBe(link);
+  });
+});
+
+describe("App settings in the connection menu", () => {
+  const appSettings = () => menu().querySelector("[data-app-settings]");
+  const arrow = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+  it("is the last row, and opens App settings with the ring as the way back", async () => {
+    await press();
+    expect(menu().lastElementChild).toBe(appSettings());
+    appSettings().click();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings" });
+    expect(document.activeElement).toBe(icon());
+    expect(icon().id).not.toBe("");
+    await vi.waitFor(() => expect(menu().hidden).toBe(true));
+  });
+
+  it("opens with no devices at all", async () => {
+    App.devices = [];
+    mountConnectionStatus();
+    expect(document.querySelector("#connection-status").hidden).toBe(false);
+    await press();
+    expect(menu().textContent).toContain("No paired devices");
+    appSettings().click();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings" });
+  });
+
+  it("is reached with the arrow keys and keeps focus through a repaint", async () => {
+    await press();
+    icon().focus();
+    arrow("End");
+    await vi.waitFor(() => expect(document.activeElement).toBe(appSettings()));
+    deviceAnswering("a");
+    expect(document.activeElement).toBe(appSettings());
+    arrow("ArrowUp");
+    await vi.waitFor(() => expect(document.activeElement).toBe(cog("b")));
   });
 });
 
 it("remembers the filter independently and clears it if ownership is removed", async () => {
-  await rememberDeviceFilter("b");
+  await rememberDeviceFilter(["b"]);
   resetDeviceFilterCache();
-  App.deviceFilter = null;
+  App.deviceFilter = [];
   await mountDeviceFilterCache();
-  expect(App.deviceFilter).toBe("b");
+  expect(App.deviceFilter).toEqual(["b"]);
   expect(App.selectedDeviceId).toBe("a");
 
   const { fetchDevices } = await import("../src/api.js");
   fetchDevices.mockResolvedValue([{ id: "a", name: "Laptop", status: "online" }]);
   const { refreshDevices } = await import("../src/devices.js");
   await refreshDevices();
-  expect(App.deviceFilter).toBeNull();
+  expect(App.deviceFilter).toEqual([]);
 });
 
 it("shows when Build is displaying cached work and clears the notice when a device answers", () => {

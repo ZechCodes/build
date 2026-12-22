@@ -78,7 +78,9 @@ import { srcJsFiles, srcSourceOf } from "./treeFiles.js";
 // 36 since toolbar painting delegates DOM wiring and measurement to its own step.
 // 35 since capture destination defaults select from active candidates in order.
 // 34 since paste uses the browser's file projection and reads text separately.
-const RATCHETED_FUNCTIONS = 34;
+// 33 since a conversation's send is three named steps: what is missing, the
+// typed message or the recording, and one attempt that restores the button.
+const RATCHETED_FUNCTIONS = 33;
 
 const DISABLE = "eslint-disable-next-line complexity";
 // A block or file-level disable would switch the rule off for everything

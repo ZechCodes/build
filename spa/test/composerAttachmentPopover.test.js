@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const openAttachmentLightbox = vi.hoisted(() => vi.fn());
+vi.mock("../src/core/threadAttachmentLightbox.js", () => ({ openAttachmentLightbox }));
+
+import { openAttachmentPopover } from "../src/core/composerAttachmentPopover.js";
+
+const picture = { name: "shot.png", mime: "image/png", size: 10, status: "ready", dataUrl: "data:image/png;base64,AAEC", descriptor: { path: "p" } };
+let tile, hooks;
+const open = (entry) => openAttachmentPopover(tile, entry, hooks).element;
+const actions = (element) => [...element.querySelectorAll("[data-file-action]")].map((button) => button.textContent);
+
+beforeEach(() => {
+  document.body.innerHTML = "<button></button>";
+  tile = document.querySelector("button");
+  hooks = { onRemove: vi.fn(), onRetry: vi.fn(), onClose: vi.fn() };
+  openAttachmentLightbox.mockClear();
+});
+
+describe("what a file's tile opens", () => {
+  it("names the file as text and offers what can be done with it", () => {
+    const element = open({ ...picture, name: "<i>shot</i>.png" });
+    expect(element.querySelector(".composer-file-name").textContent).toBe("<i>shot</i>.png");
+    expect(actions(element)).toEqual(["Preview", "Remove"]);
+  });
+
+  it("previews a picture restored from a saved draft", () => {
+    open(picture).querySelector('[data-file-action="preview"]').click();
+    const [[shown]] = openAttachmentLightbox.mock.calls[0];
+    expect(shown).toMatchObject({ trigger: tile, kind: "image", name: "shot.png" });
+    expect(shown.source().body.size).toBe(3);
+  });
+
+  it("tries a failed upload again only while its file is at hand", () => {
+    const failed = { ...picture, name: "a.md", mime: "text/markdown", dataUrl: "", status: "failed" };
+    expect(actions(open(failed))).toEqual(["Remove"]);
+    const element = open({ ...failed, file: new File(["x"], "a.md") });
+    element.querySelector('[data-file-action="retry"]').click();
+    expect(hooks.onRetry).toHaveBeenCalledOnce();
+    expect(hooks.onRemove).not.toHaveBeenCalled();
+  });
+
+  it("closes before it removes", () => {
+    open(picture).querySelector('[data-file-action="remove"]').click();
+    expect(hooks.onClose).toHaveBeenCalledOnce();
+    expect(hooks.onRemove).toHaveBeenCalledOnce();
+  });
+});

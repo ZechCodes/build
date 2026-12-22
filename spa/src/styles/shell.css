@@ -630,9 +630,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 #inbox-open:focus-visible {
   outline:2px solid var(--accent); outline-offset:-2px; border-radius:4px; }
 @media (min-width:901px) {
-  body:not(.inbox-collapsed) .inbox-head button:hover:not(:disabled, [aria-disabled="true"]) {
+  body:not(.inbox-collapsed) .inbox-head button:not(.inbox-panel *):hover:not(:disabled, [aria-disabled="true"]) {
     color:var(--accent); background:transparent; box-shadow:none; }
-  body:not(.inbox-collapsed) .inbox-head button:focus-visible {
+  body:not(.inbox-collapsed) .inbox-head button:not(.inbox-panel *):focus-visible {
     outline:2px solid var(--accent); outline-offset:-2px; }
 }
 @media (max-width:760px) {
@@ -948,9 +948,16 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    nothing on a tick that says nothing; this is the belt beside it. (Chrome and
    Android honour it; Safari ignores the property and loses nothing.) */
 .rail-body { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-anchor:none;
-  padding:calc(var(--surface-head) + 14px) 20px calc(18px + var(--rail-composer-clearance, 0px) + var(--surface-popover-clearance, 0px));
-  scroll-padding-top:var(--surface-head);
-  scroll-padding-bottom:calc(var(--rail-composer-clearance, 0px) + var(--surface-popover-clearance, 0px)); }
+  --rail-top:calc(var(--surface-head) + var(--rail-activity-room, 0px));
+  padding:calc(var(--rail-top) + 14px) 20px calc(18px + var(--rail-composer-clearance, 0px));
+  scroll-padding-top:var(--rail-top);
+  scroll-padding-bottom:var(--rail-composer-clearance, 0px); }
+/* What the agent is doing (core/agentActivity.js) hangs under the head and
+   takes no room in the column. The conversation starts below its pill whether
+   or not the pill is up, so its arrival never moves what is being read. */
+.rail-panel > .floating-panels { margin:var(--surface-head) 0 calc(-1 * var(--surface-head)); }
+.floating-panels + .rail-body { --rail-activity-room:42px; }
+@media (any-pointer: coarse) { .floating-panels + .rail-body { --rail-activity-room:50px; } }
 /* A harness out of usage on this machine (#58, core/usageLimits.js): one line
    per harness, under the head, amber like the device strip because it is the
    same kind of news — about the machine, not the conversation. It sits in the
@@ -963,8 +970,9 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .usage-limit-banner summary { cursor:pointer; list-style:none; }
 .usage-limit-banner summary::-webkit-details-marker { display:none; }
 .usage-limit-said { margin:6px 0 0; color:var(--ink2); overflow-wrap:anywhere; }
-.usage-limit-banners + .rail-body { padding-top:14px; scroll-padding-top:0; }
-.usage-limit-banners + .rail-body-tui { margin-top:0; }
+.usage-limit-banners ~ .floating-panels { margin:0; }
+.usage-limit-banners ~ .rail-body { --rail-top:var(--rail-activity-room, 0px); }
+.usage-limit-banners ~ .rail-body-tui { margin-top:0; }
 /* The PTY takes the whole panel: no padding, no scrolling of its own — the
    terminal is its own viewport, and the pane sizes it to this box. The
    composer is gone in TUI mode, so this row is the whole column below the
@@ -1029,33 +1037,22 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .rail-footer .chat-recovery { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; }
 .rail-start-error { flex:0 1 auto; min-height:0; max-height:80px; overflow-y:auto; overflow-wrap:anywhere;
   margin:0; padding:4px var(--chat-inline-inset,16px); background:var(--panel); color:var(--amber); }
-.rail-composer .composer { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
-.rail-composer .composer textarea { flex:1 1 auto; min-height:36px; max-height:40vh; overflow-y:auto; }
-.rail-composer .composer-bar { flex:none; }
-/* The context gauge ticks as the agent works, so it lives in the footer, out of
-   the box being typed in, and reads out over the room the bar keeps for it
-   beside the paperclip. The room is as wide as the widest total and the
-   gauge keeps to its right edge, where the figure stood in the bar. The
-   offsets are the rows around it: from the right, the footer's padding (14),
-   the box's border (1), the bar's padding (5), the send (30), a gap (6), the
-   paperclip (30) and a gap (6); from the bottom, the footer's padding (13),
-   the border (1) and the bar's padding (5), then the 30px of the buttons it
-   is centred on. */
-.composer-gauge-room { flex:0 0 auto; font-size:11px; line-height:1; font-variant-numeric:tabular-nums; visibility:hidden; }
-.composer-gauge-room::before { content:"999k"; }
-.rail-footer:has(> .composer-gauge[hidden]) .composer-gauge-room { display:none; }
-.rail-footer > .composer-gauge { position:absolute; z-index:1; right:92px; bottom:19px; height:30px;
-  display:flex; align-items:center; }
-.rail-footer > .composer-gauge[hidden] { display:none; }
-/* Growing upward has to stop somewhere, or a pasted paragraph would swallow
-   the conversation it is a reply to. Past this the box scrolls its own text.
-   The panel is the height of the view column, so 40vh is about 40% of it.
-   Specific enough to beat the shared box's own ceiling whichever order the two
-   stylesheets land in. */
-.rail-composer .composer textarea { max-height:40vh; }
+.rail-composer .composer { flex:0 1 auto; min-height:0; }
+/* The runtime ticks as the agent works, so it lives in the footer, out of the
+   box being typed in, and reads out over the room the box keeps for it on its
+   left. The offsets are the rows around it: the footer's padding (14 and 13),
+   the box's border (1) and its inset (6). The room is kept while the clock
+   runs, however long it has run, so a tick never moves the model beside it. */
+.rail-footer { --composer-runtime-width:50px; }
+.rail-runtime { position:absolute; z-index:1; left:21px; bottom:20px; box-sizing:border-box;
+  width:var(--composer-runtime-width); height:36px; padding-left:6px; display:flex; align-items:center;
+  overflow:hidden; white-space:nowrap; font-size:12px; pointer-events:none; }
+.rail-runtime[hidden] { display:none; }
+.rail-runtime .rail-status-text { min-width:0; }
+.rail-footer .composer-runtime-room { transition:width var(--motion-fast) var(--motion-ease); }
+.rail-footer:has(> .rail-runtime[hidden]) .composer-runtime-room { width:0; }
+@media (prefers-reduced-motion: reduce) { .rail-footer .composer-runtime-room { transition:none; } }
 .composer-context,.message-viewing-context{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
-.composer-context{padding:0 2px 5px}
-.rail-composer .composer-context,.rail-composer .composer-tray{flex:0 1 auto;min-height:0;max-height:min(18vh,110px);overflow-y:auto}
 .composer-context[hidden],.composer-tray[hidden],.chat-recovery[hidden]{display:none}
 .message-viewing-context{margin:0 0 7px}
 .viewing-context-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink2);font-size:11px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1083,16 +1080,14 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .scrollstrip { overflow-x:auto; scrollbar-width:none; }
 .scrollstrip::-webkit-scrollbar { width:0; height:0; display:none; }
 
-/* The one row pinned above the composer: how long the turn has been running
-   while an agent works (or when the session began), the surface pills, and how
-   far the branch stands from upstream with its diffstat. Three items, left to
-   right, and the pills take whatever room the other two leave. Hidden (not just
-   empty) when none of the three has anything to say. The panel background
-   keeps the labels readable while the transcript scrolls beneath the footer. */
+/* The one row pinned above the composer: how the agent's session is starting,
+   and how far the branch stands from upstream with its diffstat. Hidden (not
+   just empty) when neither has anything to say. The panel background keeps the
+   words readable while the transcript scrolls beneath the footer. */
 .rail-status { display:flex; align-items:center; gap:10px; min-height:28px; padding:0 0 7px;
   background:var(--panel); font-size:11.5px; color:var(--dim); }
 .rail-status[hidden] { display:none; }
-.rail-status-lead { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+.rail-status-lead { flex:0 1 auto; color:var(--dim); min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; }
 .rail-status-lead[hidden] { display:none; }
 .rail-status-text { display:inline-block; min-width:5ch; font-variant-numeric:tabular-nums; }
@@ -1110,19 +1105,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   --clock-ink:var(--working-ink); }
 .surface-build-agent [data-outcome="running"] { color:var(--working-ink); }
 .rail-who-starting { --clock-ink:var(--dim); font-weight:500; }
-.rail-status-starting { color:var(--dim); }
-/* The one word the row gives up when the pills want the room. It collapses
-   along its width, so it needs a box of its own to have a width at all. */
-.rail-status-working-word { display:inline-block; }
-.rail-status-working-word[hidden] { display:none; }
-/* The pills scroll in the middle rather than wrapping the row onto a second
-   line. No scrollbar — the mask fading the strip out under the git facts is
-   what says there is more of it, and it leaves their text crisp. */
-.rail-status-pills { flex:1 1 auto; min-width:0; display:flex; align-self:stretch; align-items:stretch; gap:12px;
-  -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 16px), transparent);
-  mask-image:linear-gradient(to right, #000 calc(100% - 16px), transparent); }
-/* Pinned to the row's end, so the ticking timer never shoves the git facts
-   around, and never wrapped onto a second line however narrow the room gets. */
+/* Pinned to the row's end, so the ticking age of a start never shoves the git
+   facts around, and never wrapped onto a second line however narrow the room gets. */
 .rail-status-git { flex:0 0 auto; margin-left:auto; display:flex; align-items:center;
   white-space:nowrap; color:var(--dim); }
 .rail-status-git[hidden] { display:none; }
@@ -1141,56 +1125,12 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    pass each other in the same place instead of sitting side by side. */
 .rail-status-git .gitglyph-arriving { position:absolute; inset:0; }
 
-/* The viewer a footer category opens. It is anchored to the composer's top
-   edge, so even long inspection detail scrolls inside the card without moving
-   the transcript or the controls it belongs to. */
-.rail-surfaces-viewer { position:absolute; z-index:35; left:10px; right:10px; bottom:100%;
-  max-height:min(46vh, 420px); overflow:hidden; margin:0 0 9px;
-  display:flex; flex-direction:column;
-  border:1px solid var(--line3); border-radius:10px; background:transparent;
-  box-shadow:none; }
-.rail-surfaces-viewer[hidden] { display:none; }
-.surface-popover-head { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:8px;
-  min-height:42px; padding:8px 10px 7px 14px; border-bottom:1px solid var(--line);
-  background:var(--panel); }
-.surface-popover-head strong { color:var(--ink); font-size:13.5px; font-weight:600; }
-/* Keep the glass confined to the scrolling body so no blur layer spans the
-   heading or its controls. */
-.surface-popover-body { min-height:0; overflow-y:auto;
-  background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
-  -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
-.surface-popover-actions { margin-left:auto; display:flex; align-items:center; gap:2px; }
-.surface-history-toggle, .surface-popover-close { position:relative; display:grid; place-items:center; width:28px; height:28px;
-  padding:0; border:0; border-radius:7px; background:none; color:var(--ink2); cursor:pointer; }
-.surface-history-toggle:hover, .surface-popover-close:hover,
-.surface-history-toggle[aria-pressed="true"] { background:var(--panel2); color:var(--ink); }
-.surface-history-toggle svg, .surface-popover-close svg { width:15px; height:15px; }
-.surface-history-count { position:absolute; right:1px; bottom:0; min-width:13px; height:13px; padding:0 2px;
-  display:grid; place-items:center; border-radius:7px; background:var(--panel2); color:var(--ink2);
-  font-size:8px; font-weight:650; font-variant-numeric:tabular-nums; line-height:1; }
-.surface-history-toggle[hidden] { display:none; }
 .surface-workflow-choice { display:inline-flex; align-items:center; gap:5px;
   padding:2px 8px; border:1px solid var(--line); border-radius:11px; background:var(--panel2);
   color:var(--dim); font:inherit; font-size:11px; cursor:pointer; }
-/* A pill carries no padding of its own: the label wears it, so the count cap
-   can sit flush against the pill's end and the pill's own radius clips it. */
-.surface-pill { position:relative; flex:0 0 auto; display:inline-flex; align-items:center; padding:0; overflow:hidden;
-  white-space:nowrap; border:0; border-radius:0; background:transparent;
-  color:var(--dim); font:inherit; font-size:11px; cursor:pointer; }
-.surface-pill[hidden] { display:none; }
-.surface-pill:hover, .surface-workflow-choice:hover { color:var(--ink2); }
-.surface-pill[aria-pressed="true"] { color:var(--ink); }
-.surface-pill[aria-pressed="true"]::after { content:""; position:absolute; left:0; right:0; bottom:0;
-  height:1px; background:var(--accent); }
+.surface-workflow-choice:hover { color:var(--ink2); }
 .surface-workflow-choice[aria-pressed="true"] {
   border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
-.surface-pill-label { padding:5px 0 4px; text-decoration:underline; text-underline-offset:3px;
-  text-decoration-color:var(--line3); }
-.surface-pill[aria-pressed="true"] .surface-pill-label { text-decoration-color:var(--accent); }
-.surface-pill-count { align-self:stretch; display:inline-flex; align-items:center;
-  justify-content:center; min-width:12px; padding:0 0 0 4px; background:transparent;
-  font-size:10px; font-weight:650; }
-.surface-pill-count[hidden] { display:none; }
 
 .surface-viewer { display:flex; flex-direction:column; padding:6px; gap:2px; font-size:11.5px; }
 .surface-row { display:flex; flex-direction:column; gap:2px; padding:4px 6px; border-radius:6px; }
@@ -1251,7 +1191,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .surface-agent-summary .surface-row-label,
 .surface-build-agent .surface-row-label { flex:1 1 auto; min-width:6em; }
 .surface-completed[open] { margin-top:10px; padding-top:0; }
-.rail-surfaces-viewer .surface-completed-head { display:none; }
 .surface-completed-head { padding:2px 6px; cursor:pointer; color:var(--dim); font-size:10.5px;
   list-style:none; }
 .surface-completed-head::-webkit-details-marker { display:none; }
@@ -1280,10 +1219,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .surface-agent-summary::before { transition:none; }
-}
-
-@media (max-width: 760px) {
-  .rail-surfaces-viewer { left:6px; right:6px; max-height:min(52vh, 420px); }
 }
 
 /* ---- console (bottom of the view column) ----
@@ -1353,12 +1288,15 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 body.gated #global-controls,
 body.gated #side-panel,
 body.gated #toolbar,
-body.gated #status-tools,
+body.gated:not(.gate-settings) #status-tools,
 body.gated #console-region { display:none !important; }
 /* One track, not the panel's track at zero: a change in the number of tracks
    cannot be animated, so the page does not slide over as the gate lifts. */
 body.gated #shell { grid-template-columns:minmax(0, 1fr); }
 body.gated #view { grid-column:1; }
+/* With no toolbar above it the page would fall into the toolbar's row and end
+   where its content does; App settings fills the frame. */
+body.gate-settings #view-body { grid-row:2; }
 
 /* ---- shell view stubs (filled in by the views that land on top of them) ---- */
 .shell-stub { display:grid; place-content:center; gap:6px; text-align:center;

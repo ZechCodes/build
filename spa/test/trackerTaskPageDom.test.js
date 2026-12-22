@@ -24,6 +24,7 @@ import { columns, comment, event, task } from "./trackerWireFixture.js";
 import { called, holds, painted } from "./waits.js";
 import { chooseTaskAction, openTaskInfo, taskAction } from "./taskHeaderControls.js";
 import tasksGetFixture from "../../fixtures/api/v1/tasks.get.json";
+import { removeTile, tileName, tileNote } from "./composerTiles.js";
 
 let watchers = [];
 // The real module refuses a registration that names a cadence — nothing in
@@ -1282,7 +1283,7 @@ describe("the composer", () => {
     host.querySelector("[data-task-composer]").dispatchEvent(drop);
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalled());
     expect(field.value).toBe("Keep this draft");
-    expect(host.querySelector(".composer-chip.failed .composer-chip-note")?.textContent)
+    expect(tileNote(host.querySelector(".composer-chip.failed")))
       .toBe("This bridge does not support task attachments.");
     expect(notifyError).toHaveBeenCalledWith(
       "Could not attach that file", "shot.png: This bridge does not support task attachments.",
@@ -1293,7 +1294,7 @@ describe("the composer", () => {
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Remove the failed attachment before sending this comment."));
     expect(listed("tasks.comment")).toHaveLength(0);
     expect(field.value).toBe("Keep this draft");
-    host.querySelector(".composer-chip.failed .composer-chip-remove").click();
+    removeTile(host.querySelector(".composer-chip.failed"));
     host.querySelector('[data-task-composer] button[type="submit"]').click();
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     expect(listed("tasks.comment")[0][1]).toEqual({ task_id: "task-1", body: "Keep this draft" });
@@ -1319,7 +1320,7 @@ describe("the composer", () => {
     host.querySelector('[data-task-composer] button[type="submit"]').click();
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Remove the failed attachment before sending this comment."));
     expect(listed("tasks.comment")).toHaveLength(0);
-    host.querySelector(".composer-chip.failed .composer-chip-remove").click();
+    removeTile(host.querySelector(".composer-chip.failed"));
     host.querySelector('[data-task-composer] button[type="submit"]').click();
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     expect(listed("tasks.comment")[0][1].attachments).toEqual([
@@ -1346,7 +1347,7 @@ describe("the composer", () => {
     });
     host.querySelector("[data-task-composer]").dispatchEvent(event);
     await vi.waitFor(() => {
-      expect(host.querySelector(".task-composer .composer-chip.ready .composer-chip-name")?.textContent).toBe("shot.png");
+      expect(tileName(host.querySelector(".task-composer .composer-chip.ready"))).toBe("shot.png");
       expect(host.querySelector('.task-composer button[type="submit"]')?.disabled).toBe(false);
     });
     expect(listed("tasks.attach")[0][1]).toMatchObject({ project_id: "proj-1", filename: "shot.png" });
@@ -2040,7 +2041,7 @@ describe("the comment box across what arrives while typing", () => {
     expect(field.isConnected).toBe(true);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("typed before the greeting");
-    expect(field.closest(".composer.attachable.composer-glass.composer-inline")).not.toBeNull();
+    expect(field.closest(".composer.composer-row.attachable.composer-glass")).not.toBeNull();
     expect(host.querySelector(".task-composer .composer-attach")).not.toBeNull();
     expect(host.querySelector(".task-composer .composer-attach")).toBe(clip);
     expect(host.querySelector(".task-composer .composer-tray")).toBe(tray);

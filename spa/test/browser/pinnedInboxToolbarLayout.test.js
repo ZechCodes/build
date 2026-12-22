@@ -269,7 +269,8 @@ for (const motion of ["no-preference", "reduce"]) {
   }, 30_000);
 }
 
-for (const width of [390, 900]) {
+// Below this a phone's open Inbox covers the toolbar and its opener (#236).
+for (const width of [560, 900]) {
   it(`keeps the narrow floating inbox's opener and its toolbar spacing ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       // One column is the saved choice; this width has no room to dock it.

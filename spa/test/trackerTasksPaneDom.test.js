@@ -27,6 +27,7 @@ import { columns, task as wireTask } from "./trackerWireFixture.js";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
 const taskPublicFields = ({ __task_content_cache: _content, ...fields }) => fields;
 import { called, holds, painted } from "./waits.js";
+import { removeTile, tileNote } from "./composerTiles.js";
 
 let watchers = [];
 // The real module refuses a registration that names a cadence — nothing in
@@ -1654,7 +1655,7 @@ describe("the two presses", () => {
     await vi.waitFor(() => expect(host.querySelector(".composer-chip.failed")).not.toBeNull());
     expect(host.querySelector(".task-compose-title").value).toBe("Keep this task");
     expect(host.querySelector("#task-new-body").value).toBe("Keep this description");
-    expect(host.querySelector(".composer-chip.failed .composer-chip-note").textContent)
+    expect(tileNote(host.querySelector(".composer-chip.failed")))
       .toBe("This bridge does not support task attachments.");
     expect(host.querySelector(".task-compose-error").textContent)
       .toBe("shot.png: This bridge does not support task attachments.");
@@ -1665,7 +1666,7 @@ describe("the two presses", () => {
       .toBe("Remove the failed attachment before filing this task.");
     expect(host.querySelector(".task-compose-title").value).toBe("Keep this task");
     expect(host.querySelector("#task-new-body").value).toBe("Keep this description");
-    host.querySelector(".composer-chip.failed .composer-chip-remove").click();
+    removeTile(host.querySelector(".composer-chip.failed"));
     expect(host.querySelector(".task-compose-error").hidden).toBe(true);
     await fileIt();
     expect(listed("tasks.create")).toHaveLength(1);
@@ -1696,7 +1697,7 @@ describe("the two presses", () => {
     expect(listed("tasks.create")).toHaveLength(0);
     expect(host.querySelector(".task-compose-error").textContent)
       .toBe("Remove the failed attachment before filing this task.");
-    host.querySelector(".composer-chip.failed .composer-chip-remove").click();
+    removeTile(host.querySelector(".composer-chip.failed"));
     await fileIt();
     expect(listed("tasks.create")).toHaveLength(1);
     expect(listed("tasks.create")[0][1].attachments).toEqual([

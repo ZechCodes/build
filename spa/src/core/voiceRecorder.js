@@ -1,0 +1,150 @@
+// One voice recording: asking for the microphone, recording, and holding the
+// result until it is sent or discarded. It draws nothing and sends nothing.
+//
+// The microphone is only ever requested by `start()`, and it is released the
+// moment a recording ends, for any reason. Each start takes a new attempt
+// number, so a permission prompt answered late, or a stop event from a
+// discarded recording, cannot bring the old attempt back.
+
+import { ATTACHMENT_MAX_BYTES } from "./composer.js";
+
+const FORMATS = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" };
+const CHUNK_MS = 250;
+const IDLE = Object.freeze({ phase: "idle", recording: null, error: "", interrupted: false, startedAt: null });
+
+const START_ERRORS = {
+  NotAllowedError: "Build does not have microphone access. Allow it in your browser or system settings.",
+  SecurityError: "Build does not have microphone access. Allow it in your browser or system settings.",
+  NotFoundError: "No microphone was found.",
+  NotReadableError: "The microphone is in use by another app.",
+};
+
+export const recordingMimeType = (Recorder) => FORMATS.find((type) => Recorder.isTypeSupported?.(type)) || "";
+
+const release = (stream) => stream?.getTracks().forEach((track) => track.stop());
+
+function recordingFile(chunks, mimeType, at) {
+  const type = (mimeType || "audio/webm").split(";")[0];
+  const stamp = new Date(at).toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  return new File(chunks, `voice-message-${stamp}.${EXTENSIONS[type] || "webm"}`, { type });
+}
+
+export function createVoiceRecorder({
+  mediaDevices = globalThis.navigator?.mediaDevices,
+  Recorder = globalThis.MediaRecorder,
+  now = Date.now,
+  maxBytes = ATTACHMENT_MAX_BYTES,
+  onChange = () => {},
+} = {}) {
+  const supported = Boolean(mediaDevices?.getUserMedia && Recorder);
+  const listeners = new Set([onChange]);
+  let current = IDLE;
+  let attempt = 0;
+  let live = null;
+
+  const move = (next) => {
+    const changedPhase = next.phase !== current.phase || next.error !== current.error;
+    current = Object.freeze({ ...IDLE, ...next });
+    if (changedPhase) listeners.forEach((listener) => listener(current));
+  };
+
+  const letGo = () => {
+    const held = live;
+    live = null;
+    release(held?.stream);
+    return held;
+  };
+
+  function finish(session, interrupted) {
+    if (live !== session || session.finishing) return session.finished;
+    session.finishing = true;
+    const durationMs = now() - session.startedAt;
+    session.finished = new Promise((resolve) => {
+      session.recorder.addEventListener("stop", () => {
+        if (live === session) {
+          letGo();
+          const file = recordingFile(session.chunks, session.recorder.mimeType, session.startedAt);
+          move(file.size
+            ? { phase: "ready", recording: { file, durationMs }, interrupted }
+            : { phase: "idle", error: "Nothing was recorded." });
+        }
+        resolve();
+      }, { once: true });
+    });
+    if (session.recorder.state !== "inactive") session.recorder.stop();
+    release(session.stream);
+    return session.finished;
+  }
+
+  function record(stream) {
+    const mimeType = recordingMimeType(Recorder);
+    const recorder = new Recorder(stream, mimeType ? { mimeType } : undefined);
+    const session = { stream, recorder, chunks: [], bytes: 0, startedAt: now() };
+    live = session;
+    recorder.addEventListener("dataavailable", ({ data }) => {
+      if (live !== session || !data?.size) return;
+      // A chunk that would pass the cap is dropped: the file must still send.
+      if (session.bytes + data.size <= maxBytes) {
+        session.chunks.push(data);
+        session.bytes += data.size;
+      }
+      if (session.bytes + data.size > maxBytes) void finish(session, true);
+    });
+    recorder.addEventListener("error", () => void finish(session, true));
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener("ended", () => void finish(session, true), { once: true });
+    }
+    recorder.start(CHUNK_MS);
+    move({ phase: "recording", startedAt: session.startedAt });
+  }
+
+  async function start() {
+    if (current.phase !== "idle") return;
+    if (!supported) {
+      move({ phase: "idle", error: "This browser cannot record audio." });
+      return;
+    }
+    const mine = ++attempt;
+    move({ phase: "requesting" });
+    let stream = null;
+    try {
+      stream = await mediaDevices.getUserMedia({ audio: true });
+      if (mine !== attempt) {
+        release(stream);
+        return;
+      }
+      record(stream);
+    } catch (error) {
+      release(stream);
+      if (mine !== attempt) return;
+      live = null;
+      move({ phase: "idle", error: START_ERRORS[error?.name] || "Recording could not start." });
+    }
+  }
+
+  const abandon = () => {
+    attempt += 1;
+    const held = letGo();
+    if (held && held.recorder.state !== "inactive") held.recorder.stop();
+  };
+
+  return {
+    supported,
+    state: () => current,
+    stream: () => live?.stream || null,
+    /** A recording outlives the composer that shows it, so each mount listens
+     *  for itself and lets go when it leaves. */
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    start,
+    stop: () => (live ? finish(live, false) : Promise.resolve()),
+    discard() {
+      abandon();
+      move({ phase: "idle" });
+    },
+    dispose: abandon,
+  };
+}

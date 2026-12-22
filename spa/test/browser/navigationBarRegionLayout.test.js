@@ -51,7 +51,7 @@ const barControls = (page) => page.evaluate(() => {
   const toolbar = document.querySelector("#toolbar").getBoundingClientRect();
   const name = (element) => {
     if (element.matches("[data-layout-menu]")) return "[data-layout-menu]";
-    if (element.matches("[data-inbox-jump]")) return "[data-inbox-jump]";
+    if (element.matches("[data-inbox-search]")) return "[data-inbox-search]";
     if (element.closest("#inbox-add")) return "#inbox-add button";
     return element.id ? `#${element.id}` : `.${element.classList[0]}`;
   };
@@ -95,7 +95,9 @@ async function expectInkOnlyHover(page, { selector, name, selected }, width) {
 
 const names = (controls) => controls.map(({ name }) => name);
 
-for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (const standing of Object.keys(STANDINGS)) {
+for (const width of [390, 560, 1280]) for (const theme of ["light", "dark"]) for (const standing of Object.keys(STANDINGS)) {
+  // A phone's open Inbox covers the bar (#236, phoneInboxPanelLayout.test.js).
+  if (width === 390 && STANDINGS[standing].open) continue;
   it(`every control in the visible navigation bar uses ink-only hover, inbox ${standing} ${width}px ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       const docked = await standPanel(page, basePath, { theme, standing, width }) === "one";
@@ -120,7 +122,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"]) for (con
   }, 30_000);
 }
 
-for (const width of [390, 1280]) for (const theme of ["light", "dark"]) {
+for (const width of [560, 1280]) for (const theme of ["light", "dark"]) {
   it(`the floating inbox keeps its outside-bar hover treatment ${width}px ${theme}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await standPanel(page, basePath, { theme, standing: "floating open", width });

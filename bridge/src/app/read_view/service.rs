@@ -449,6 +449,7 @@ mod tests {
                     label: id.into(),
                     hidden: false,
                     efforts: vec![],
+                    audio_input: false,
                 }]),
             }
         }

@@ -18,8 +18,11 @@ import {
   composerHtml,
   composerPartIds,
   mountComposerAttachments,
-  sendControlHtml,
+  paintPrimaryButton,
 } from "./composer.js";
+import { primaryAction } from "./composerAction.js";
+import { mountComposerExpansion } from "./composerExpansion.js";
+import { mountVoiceMessage } from "./voiceMessage.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { mountSplitMenu } from "./splitButton.js";
 import { outcomeMarkHtml } from "./outcomeMark.js";
@@ -28,6 +31,7 @@ import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
 import { watchArrivals } from "./chatArrival.js";
 import { ICON_CHECK } from "./icons.js";
+import { deliveryIssueHeadHtml, hasDeliveryIssue, undeliveredPostActionsHtml } from "./undeliveredPost.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
 import { setMotionRowHtml } from "./motion.js";
@@ -170,8 +174,12 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
  *  one provisional is that nothing has confirmed it yet. */
 export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
 
-export const isFailedUserPost = (message) => message?.delivery_status === "failed"
-  && isReaderMessage(message) && !message.from_task;
+/** A send the reader can still take back: one the bridge never confirmed, or
+ *  one it recorded as failed. An uncertain message the bridge has numbered is
+ *  history, however its delivery ended. */
+export const isUndeliveredPost = (message) => hasDeliveryIssue(message)
+  && isReaderMessage(message) && !message.from_task
+  && (message.sequence == null || message.delivery_status === "failed");
 
 export const isDismissedPost = (item) => item.type === "message" && item.data?.delivery_status === "dismissed";
 
@@ -757,8 +765,6 @@ const DELIVERY_STATUS_META = {
   submitted: { label: "Queued", description: "Queued for the agent" },
   sent: { label: "Sent", description: "Sent to the agent" },
   seen: { label: "Seen", description: "Seen by the agent" },
-  uncertain: { label: "Delivery uncertain", description: "Message delivery is uncertain" },
-  failed: { label: "Failed", description: "Message delivery failed" },
 };
 
 function deliveryStatusHtml(message) {
@@ -778,8 +784,8 @@ function messageFooterHtml(message) {
   // The delivery report is about a send the reader made: a message that arrived
   // from another agent is on the user's role and was nobody's send but the
   // sender's, so it has no foot at all. The time is said once, beside the
-  // speaker (#1664).
-  const said = message.role === "user" && !message.from_agent;
+  // speaker (#1664), and so is an issue with the delivery (#211).
+  const said = message.role === "user" && !message.from_agent && !hasDeliveryIssue(message);
   const status = said ? deliveryStatusHtml(message) : "";
   return status ? `<div class="thread-message-footer">${status}</div>` : "";
 }
@@ -800,7 +806,10 @@ function postEditorHtml(message) {
 }
 
 function localPostActionsHtml(message, { threadState, canDismissFailed }) {
-  if (isFailedUserPost(message)) return failedPostActionsHtml(message, canDismissFailed);
+  if (isUndeliveredPost(message)) {
+    const resolvable = message.sequence == null ? message.provisional && message.operation_id : canDismissFailed;
+    return resolvable ? undeliveredPostActionsHtml(message, { canRetry: retryableLocalPost(message) }) : "";
+  }
   if (!message.operation_id) return "";
   const lostEdit = threadState.lostPostEdit(message.operation_id);
   const actions = message.provisional ? postButtonsHtml(message) : "";
@@ -820,25 +829,12 @@ const editablePost = (message) => message.delivery_status === "sending" && messa
 export const retryableLocalPost = (message) => message.local_post && message.local_post.retryable !== false
   && message.legacy_post !== "restore" && ["uncertain", "failed"].includes(message.delivery_status);
 
-const RETRY_POST_BUTTON = '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>';
-const FAILED_POST_BUTTONS = '<button type="button" class="thread-post-action" data-thread-post-action="edit-failed">Edit</button>'
-  + '<button type="button" class="thread-post-action" data-thread-post-action="cancel-failed">Cancel</button>';
-
-function failedPostActionsHtml(message, canDismissFailed) {
-  if (message.sequence != null && !canDismissFailed) return "";
-  if (message.sequence == null && !(message.provisional && message.operation_id)) return "";
-  const sequence = message.sequence == null ? "" : ` data-thread-failed-sequence="${esc(message.sequence)}"`;
-  const retry = message.sequence == null && retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
-  return `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${retry}${FAILED_POST_BUTTONS}</div>`;
-}
-
 function postButtonsHtml(message) {
-  if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
   if (!message.local_post) return "";
   if (editablePost(message)) {
     return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
   }
-  return retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
+  return "";
 }
 
 const resolvedRevisionHtml = (message) => message.resolved_by_revision
@@ -1231,22 +1227,31 @@ function messageHtml(message, agentLabel, context) {
   if (kind === INCOMING_KINDS.agent) return arrivedMessageHtml(message, agentLabel, context);
   // An agent's own words are not incoming at all; only the reader's are.
   const user = isReaderMessage(message);
-  const speaker = user ? context.speakers.user : context.speakers.agent;
-  const head = chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, context.now) });
   return `<article class="thread-message thread-comment ${user ? "user" : "agent"} chat-msg${context.continues ? " thread-continues" : ""}"${sequenceAttribute(message)}>
-    ${speaker.avatarHtml}
-    ${head}
+    ${user && hasDeliveryIssue(message) ? deliveryIssueHeadHtml(message) : speakerHeadHtml(message, user, context)}
     <div class="thread-comment-card">${messageCardHtml(message, agentLabel, context)}</div>
   </article>`;
 }
 
+function speakerHeadHtml(message, user, { speakers, now }) {
+  const speaker = user ? speakers.user : speakers.agent;
+  return `${speaker.avatarHtml}
+    ${chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, now) })}`;
+}
+
+/// Whether a message row says who it is itself, so no speaker's head covers it:
+/// an action line, a message sent elsewhere, a notice and an arrival, or what
+/// went wrong with an undelivered one.
+const headsItself = (message) => Boolean(message.task_action || message.sent_to)
+  || incomingKindOf(message) !== INCOMING_KINDS.user
+  || (isReaderMessage(message) && hasDeliveryIssue(message));
+
 /// Which side a plain message is on and when it was said — what a speaker's
-/// run is read from. Nothing for every other row: an action line, a message
-/// sent elsewhere, a notice and an arrival each say who they are themselves.
+/// run is read from. Nothing for every other row.
 function runSideOf(item) {
   if (item?.type !== "message") return null;
   const message = item.data || {};
-  if (message.task_action || message.sent_to || incomingKindOf(message) !== INCOMING_KINDS.user) return null;
+  if (headsItself(message)) return null;
   return {
     speaker: isReaderMessage(message) ? "user" : "agent",
     createdAt: message.created_at,
@@ -2796,7 +2801,12 @@ export function wireThreadPostActions(root, perform, onError) {
     const editor = group.querySelector(".thread-post-editor");
     if (editor) wireLocalPostEditor(editor, operationId, perform, onError);
     group.querySelectorAll("button[data-thread-post-action]").forEach((button) => {
-      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      button.onclick = (event) => {
+        // The first press can move another message under the pointer, and the
+        // second press of a double click is not meant for that one.
+        if (event.detail > 1) return;
+        actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      };
     });
   });
 }
@@ -3077,52 +3087,69 @@ const mountThreadAttachments = (root, upload, options) => {
   return mountComposerAttachments(root, { ...options, upload });
 };
 
+/** The composer region's own opening and closing, or null for a surface that
+ *  mounts a plain field. */
+function mountThreadExpansion(root, input, onOpen) {
+  const region = input.closest(".thread-composer");
+  const box = input.closest(".composer");
+  if (!region || !box) return null;
+  return mountComposerExpansion(region, { box, input, onChange: (open) => { if (open) onOpen(); } });
+}
+
+/// Wire a conversation's composer. `onSubmit(body, attachments, options)` sends;
+/// `submissionOwnsDraft` says it takes the draft itself. A recording goes
+/// through the same call with no words and `{ standalone: true }`: what is
+/// typed is not part of it and must stay. `voice` is `{ key, deviceId,
+/// availability }` as `core/voiceMessage.js` takes them, or null for none.
 export function wireThreadComposer(root, {
   ids,
   onSubmit,
   onInterrupt,
   readDraft,
   writeDraft,
-  onError,
-  afterSubmit,
+  onError = () => {},
   upload,
   readAttachments,
   writeAttachments,
   submissionOwnsDraft = false,
-  viewingContext = null,
-  secretComposer = null,
+  viewingContext,
+  secretComposer,
   secretAttachable = false,
+  voice: voiceOptions,
 }) {
   if (!root) return null;
   const input = root.querySelector(`#${ids.input}`);
-  let send = root.querySelector(`#${ids.send}`);
+  const send = root.querySelector(`#${ids.send}`);
+  if (!input || !send) return null;
   const control = root.querySelector(`#${composerPartIds(ids.input).sendControl}`);
   const hint = ids.hint ? root.querySelector(`#${ids.hint}`) : null;
-  if (!input || !send) return null;
   const unsubscribeContext = mountViewingContext(root, ids.input, viewingContext);
   const secrets = activeSecretComposer(secretComposer);
 
   const say = (message) => {
     if (hint && hint.textContent !== message) hint.textContent = message;
   };
-  let canInterrupt = !!send?.classList.contains("is-stop");
+  let canInterrupt = send.dataset.action === "stop-agent";
   let submitting = false;
   let blocked = false;
   let tray = null;
-  const hasDraft = () => input.value.trim() !== "" || !!(tray && !tray.isEmpty());
-  // The control is rebuilt only when it changes shape. Every keystroke asks, and
-  // replacing the button beside the box on every key is churn a phone's
-  // keyboard is sensitive to (#138).
-  let paintedAction = null;
+  let voice = null;
+  const hasText = () => input.value.trim() !== "";
+  const hasAttachments = () => Boolean(tray && !tray.isEmpty());
+  const paintWithoutVoice = (button, { busy, ...holds }) => {
+    const next = primaryAction({ voice: "idle", ...holds });
+    paintPrimaryButton(button, { ...next, disabled: next.disabled || (next.action === "send" && busy) });
+  };
+  // Every keystroke asks, and only what changed is written.
   const paintAction = () => {
-    if (!control || submitting) return;
-    const wanted = sendControlHtml({ sendId: ids.send, canInterrupt, hasDraft: hasDraft() });
-    if (wanted !== paintedAction) {
-      control.innerHTML = wanted;
-      paintedAction = wanted;
-      wireSendControl();
+    if (submitting || !control) {
+      send.disabled = submitting || blocked;
+      return;
     }
-    setPressable(true);
+    (voice?.paintSend || paintWithoutVoice)(send, {
+      label: "Send message", busy: blocked, agentRunning: canInterrupt,
+      hasText: hasText(), hasAttachments: hasAttachments(),
+    });
   };
   tray = mountThreadAttachments(root, upload, {
     ids,
@@ -3144,98 +3171,87 @@ export function wireThreadComposer(root, {
     paintAction();
   };
   const fitToText = autoGrow(input);
+  const expansion = mountThreadExpansion(root, input, fitToText);
+  voice = voiceOptions && mountVoiceMessage(root, {
+    ...voiceOptions, inputId: ids.input, noun: "message", upload,
+    tray: () => tray,
+    deliver: (files) => onSubmit("", files, { standalone: true }),
+    onChange: () => paintAction(),
+  });
 
-  const setPressable = (pressable) => {
-    const disabled = !pressable || blocked;
-    if (send.disabled !== disabled) send.disabled = disabled;
-  };
-
-  // eslint-disable-next-line complexity -- ratchet: this callback is at 14, cap 10 — reduce it, then drop this line
-  const submit = async () => {
-    // A send is already in flight: the keyboard path has no disabled gate.
-    if (send.disabled) return;
-    if (tray && tray.busy()) {
-      // The message names its files by path, so posting before they land would
-      // hand the agent a reference to bytes that do not exist yet.
-      say("A file is still attaching…");
-      return;
-    }
-    const body = input.value.trim();
-    // A file on its own is a message; words are only required when there is
-    // nothing else being sent.
-    if (!body && (!tray || tray.isEmpty())) {
-      say("Type a message first.");
-      input.focus();
-      return;
-    }
-    setPressable(false);
+  /** Run one press of the button to its end. A second press waits for it: the
+   *  keyboard path has no disabled gate of its own. Work handed over at once
+   *  ends within the press, so the next message is never turned away. */
+  const attempt = async (work) => {
     submitting = true;
+    paintAction();
+    let failed = () => {};
     try {
-      const result = await onSubmit(body, tray ? tray.attachments() : []);
-      if (!submissionOwnsDraft) writeDraft("");
-      input.value = "";
-      fitToText();
-      if (tray) tray.clear();
-      submitting = false;
-      setPressable(true);
-      paintAction();
-      if (afterSubmit) afterSubmit(result);
+      const pending = work();
+      if (pending) await pending;
     } catch (error) {
       // The text and the files stay put: a failed send must never cost the user
       // their words, and re-picking the files would be worse.
-      submitting = false;
-      setPressable(true);
-      paintAction();
-      if (onError) onError(error);
+      failed = () => onError(error);
     }
+    submitting = false;
+    paintAction();
+    failed();
   };
 
-  /// Take hold of whichever shape the send control is wearing. Called again
-  /// after a swap, because the buttons it wires are new elements.
-  const wireSendControl = () => {
-    send = root.querySelector(`#${ids.send}`);
-    if (!send) return;
-    send.onclick = async () => {
-      if (send.dataset.action !== "stop") return submit();
-      if (send.disabled || !onInterrupt) return;
-      setPressable(false);
-      submitting = true;
-      try {
-        await onInterrupt();
-      } catch (error) {
-        if (onError) onError(error);
-      } finally {
-        submitting = false;
-        paintAction();
-      }
-    };
+  const clearDraft = () => {
+    if (!submissionOwnsDraft) writeDraft("");
+    input.value = "";
+    fitToText();
+    tray?.clear();
   };
+
+  const sendDraft = () => {
+    const sent = onSubmit(input.value.trim(), tray ? tray.attachments() : []);
+    return sent?.then ? sent.then(clearDraft) : clearDraft();
+  };
+
+  const submit = () => {
+    // The keyboard sends; only the button stops a recording.
+    if (voice?.recording()) return undefined;
+    // The message names its files by path, so posting before they land would
+    // hand the agent a reference to bytes that do not exist yet.
+    if (tray?.busy()) return say("A file is still attaching…");
+    if (voice?.ready()) return attempt(() => voice.send());
+    // A file on its own is a message; words are only required when there is
+    // nothing else being sent.
+    if (hasText() || hasAttachments()) return attempt(sendDraft);
+    say("Type a message first.");
+    return input.focus();
+  };
+
+  const presses = {
+    "stop-recording": () => voice.stop(),
+    "stop-agent": () => onInterrupt && attempt(onInterrupt),
+  };
+  send.onclick = () => (send.disabled ? undefined : (presses[send.dataset.action] || submit)());
 
   /// Record whether the active turn can be stopped. A request already in
   /// flight keeps its disabled control until it settles, then paints the latest
   /// turn and draft state.
   const setCanInterrupt = (wanted) => {
-    const next = !!wanted;
-    if (!control || next === canInterrupt) return;
-    canInterrupt = next;
+    if (!control || Boolean(wanted) === canInterrupt) return;
+    canInterrupt = Boolean(wanted);
     paintAction();
   };
 
-  wireSendControl();
   paintAction();
   input.onkeydown = (event) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      submit();
+      if (!send.disabled) submit();
     }
   };
 
   const setBlocked = (wanted, message = "") => {
     blocked = !!wanted;
-    setPressable(!submitting);
-    if (!submitting) {
-      say(blocked ? message : "");
-    }
+    paintAction();
+    if (!submitting) say(blocked ? message : "");
   };
 
   return {
@@ -3248,6 +3264,7 @@ export function wireThreadComposer(root, {
       tray?.refresh();
       paintAction();
     },
+    /// The recipient may have changed: whether it can listen is asked again.
     syncDraft() {
       if (!input.value && readDraft()) {
         input.value = readDraft();
@@ -3256,11 +3273,19 @@ export function wireThreadComposer(root, {
       tray?.restoreDraft();
       paintAction();
     },
+    /// Open the box with the caret after the draft.
+    focus: () => (expansion || input).focus(),
+    /// Whether a recording is being made or waits unsent.
+    holdsRecording: () => Boolean(voice?.active()),
     /// Put files in the tray as a drop on the box would — for a drop that
     /// landed somewhere else and was carried here.
     addFiles: (files) => {
       if (tray) tray.addFiles(files);
     },
-    dispose: () => unsubscribeContext?.(),
+    dispose: () => {
+      unsubscribeContext?.();
+      voice?.dispose();
+      expansion?.dispose();
+    },
   };
 }

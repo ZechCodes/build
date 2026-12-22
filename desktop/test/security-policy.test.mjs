@@ -145,9 +145,37 @@ test("only notifications from the application origin receive permission", () => 
 
   assert.equal(permissionAllowed("notifications", "https://getbuild.ing/app/"), true);
   assert.equal(permissionAllowed("notifications", "https://example.com/"), false);
-  assert.equal(permissionAllowed("media", "https://getbuild.ing/app/"), false);
   assert.equal(permissionAllowed("clipboard-read", "https://getbuild.ing/app/"), false);
   assert.equal(permissionAllowed("notifications", "not a url"), false);
+});
+
+test("the application's own page may use the microphone, and nothing else may", () => {
+  const permissionAllowed = createPermissionPolicy();
+  const app = "https://getbuild.ing/app/desktop";
+  const requested = { isMainFrame: true, mediaTypes: ["audio"] };
+
+  assert.equal(permissionAllowed("media", app, requested), true);
+  assert.equal(permissionAllowed("media", app, { isMainFrame: true, mediaType: "audio" }), true);
+  assert.equal(permissionAllowed("media", "https://example.com/", requested), false);
+  assert.equal(permissionAllowed("media", "https://getbuild.ing.example.com/", requested), false);
+  assert.equal(permissionAllowed("media", app, { ...requested, isMainFrame: false }), false);
+});
+
+test("the camera and unnamed media are refused", () => {
+  const permissionAllowed = createPermissionPolicy();
+  const app = "https://getbuild.ing/app/desktop";
+  const refused = [
+    { mediaTypes: ["video"] },
+    { mediaTypes: ["audio", "video"] },
+    { mediaTypes: [] },
+    { mediaType: "video" },
+    { mediaType: "unknown" },
+    {},
+  ];
+  for (const media of refused) {
+    assert.equal(permissionAllowed("media", app, { isMainFrame: true, ...media }), false, JSON.stringify(media));
+  }
+  assert.equal(permissionAllowed("media", app), false);
 });
 
 test("the OAuth token authenticates the desktop document and API fetches", () => {

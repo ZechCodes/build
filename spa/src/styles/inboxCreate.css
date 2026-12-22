@@ -66,6 +66,23 @@
   gap: 2px;
 }
 
+.inbox-create-recovery[hidden] { display: none; }
+
+.inbox-create-recovery {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.inbox-create-recovery p { margin: 0; }
+
+.inbox-create-recovery .btn { flex: none; }
+
 .inbox-create-row {
   display: flex;
   gap: 8px;

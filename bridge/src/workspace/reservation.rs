@@ -20,7 +20,9 @@ impl WorkspaceRegistry {
         let id = uuid::Uuid::new_v4().to_string();
         let slug = crate::worktree::slugify(name);
         let root = self
-            .root
+            .storage
+            .for_new_workspace(project_id)?
+            .path()
             .join(project_id)
             .join(format!("{}-{id}", &slug[..slug.len().min(12)]));
         let directories = sources
@@ -64,7 +66,8 @@ impl WorkspaceRegistry {
         self.validate_delivery_reservation(reserved)?;
         let journal = self.root.join(".delivery-reservations").join(&reserved.id);
         remember_reservation(&journal, reserved)?;
-        create_owned_container(&self.storage_anchor, reserved)?;
+        let storage = self.storage.owner(&reserved.root);
+        create_owned_container(storage, reserved)?;
         let manifest = reserved.root.join(MANIFEST_FILE);
         let mut workspace = if manifest.exists() {
             let bytes = fs::read(&manifest).map_err(|error| error.to_string())?;
@@ -78,8 +81,8 @@ impl WorkspaceRegistry {
         validate_loaded_workspace(
             &workspace,
             &workspace.root,
-            &self.root.join(&workspace.project_id),
-            &fs::canonicalize(&self.root).map_err(|error| error.to_string())?,
+            &storage.path().join(&workspace.project_id),
+            &storage.resolve()?,
         )?;
         if workspace.status == WorkspaceStatus::Finished {
             return Err("reserved workspace has been finished".into());
@@ -87,8 +90,8 @@ impl WorkspaceRegistry {
         if workspace.status != WorkspaceStatus::Ready {
             workspace.status = WorkspaceStatus::Provisioning;
         }
-        self.storage_anchor.capture();
-        self.storage_anchor
+        storage
+            .anchor()
             .capture_workspace(&workspace.root)
             .map_err(|error| error.to_string())?;
         persist(&workspace)?;
@@ -99,7 +102,8 @@ impl WorkspaceRegistry {
     fn validate_delivery_reservation(&self, workspace: &Workspace) -> Result<(), String> {
         validate_segment("project id", &workspace.project_id)?;
         validate_segment("workspace id", &workspace.id)?;
-        let project_root = self.root.join(&workspace.project_id);
+        let storage = self.storage.owner(&workspace.root);
+        let project_root = storage.path().join(&workspace.project_id);
         if !workspace.managed || workspace.root.parent() != Some(project_root.as_path()) {
             return Err("reserved workspace is outside its managed project root".into());
         }
@@ -124,6 +128,7 @@ impl WorkspaceRegistry {
             validate_segment("source mount", mount)?;
         }
         refuse_symlink(&self.root)?;
+        refuse_symlink(storage.path())?;
         refuse_symlink(&project_root)?;
         refuse_symlink(&self.root.join(".delivery-reservations"))?;
         refuse_symlink(&workspace.root)
@@ -170,20 +175,23 @@ fn remember_reservation(journal: &Path, reserved: &Workspace) -> Result<(), Stri
 }
 
 fn create_owned_container(
-    storage: &crate::reclaim::containment::StorageAnchor,
+    storage: &storage::StorageRoot,
     reserved: &Workspace,
 ) -> Result<(), String> {
-    if check_workspace_cleanup(storage, &reserved.root)? {
+    let project_directory = storage.create_project_directory(&reserved.project_id)?;
+    if reserved.root.parent() != Some(project_directory.as_path()) {
+        return Err("reserved workspace is outside its managed project root".into());
+    }
+    let anchor = storage.anchor();
+    if check_workspace_cleanup(&anchor, &reserved.root)? {
         return Err(crate::reclaim::BUSY.into());
     }
-    fs::create_dir_all(reserved.root.parent().ok_or("workspace has no parent")?)
-        .map_err(|error| error.to_string())?;
     let created = match fs::create_dir(&reserved.root) {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(error) => return Err(error.to_string()),
     };
-    if check_workspace_cleanup_after_mkdir(storage, &reserved.root, created)? {
+    if check_workspace_cleanup_after_mkdir(&anchor, &reserved.root, created)? {
         return Err(crate::reclaim::BUSY.into());
     }
     Ok(())
@@ -241,7 +249,7 @@ impl WorkspaceRegistry {
             )
             .map_err(|e| e.to_string())?;
         }
-        create_owned_container(&self.storage_anchor, reserved)?;
+        create_owned_container(self.storage.owner(&reserved.root), reserved)?;
         // Private creation has no manifest until publication. The same marker
         // legacy creation uses makes Git qualify each source registration by
         // its workspace rather than reusing the source mount's name.

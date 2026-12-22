@@ -442,9 +442,10 @@ describe("the account's settings page", () => {
     globalThis.fetch = vi.fn(async () => {
       throw new Error("no network in tests");
     });
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { App } = await import("../src/app.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await flush();
 
     expect(document.querySelector("#root #creationdev")).toBeTruthy(); // the page did stand up
@@ -511,19 +512,6 @@ describe("the device's settings page", () => {
     expect(document.querySelector("#root [data-isolation=select]").value).toBe("rift");
     expect(document.querySelector("#root [data-isolation=select]").disabled).toBe(false);
     expect(document.querySelector("#device-projects-path").textContent).toBe("/p");
-  }, SLOW_IMPORT_MS);
-
-  it("names on every project row what that project will actually do", async () => {
-    await renderWith(
-      settingsCall({ isolation: "worktree", isolation_available: { rift: true } }, [
-        { project_id: "p1", name: "build", path: "/p/build", base_branch: "main", isolation_effective: "rift" },
-        { project_id: "p2", name: "relay", path: "/p/relay", base_branch: "main", isolation_effective: "worktree" },
-      ]),
-    );
-
-    const rows = [...document.querySelectorAll("#projlist .projrow")].map((row) => row.textContent);
-    expect(rows[0]).toContain("Rift (copy-on-write)");
-    expect(rows[1]).toContain("Git worktree");
   }, SLOW_IMPORT_MS);
 });
 

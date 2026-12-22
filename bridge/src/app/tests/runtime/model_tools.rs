@@ -367,6 +367,7 @@ impl CliProbe for CodexOffer {
                 label: "GPT-6-Sol".into(),
                 hidden: false,
                 efforts: vec!["low".into()],
+                audio_input: false,
             }]),
         }
     }

@@ -15,10 +15,12 @@ import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
+import { statusChipHtml } from "./trackerChips.js";
+import { taskStatus } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
-import { composerControlHtml, composerPartIds } from "./composer.js";
+import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
   ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
@@ -45,20 +47,22 @@ const headerHtml = (hosted) => `<header class="task-chat-header">${hosted
 const composerHtml = (inputId) => `<form class="task-chat-composer task-composer" data-task-composer>
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
-  <div class="composer-tray" id="${esc(composerPartIds(inputId).tray)}" hidden></div>
+  ${composerPreviewsHtml(inputId)}
   ${composerControlHtml({
-    inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true,
+    inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true, voice: true,
     beforeAttach: `<div class="task-chat-mention">
         <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
         <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>
       </div>`,
-    right: `<button type="submit" class="task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
+    right: `<button type="submit" class="composer-send task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
   })}
 </form>`;
 
-/** The frame, mounted once: the header, the scrolling transcript, and the
- *  reply box as the last child so the host's own column anchors it. */
+/** The frame, mounted once: the header, the related tasks that float under it
+ *  (core/taskChatRelations.js), the scrolling transcript, and the reply box as
+ *  the last child so the host's own column anchors it. */
 export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
+<div data-task-chat-panels hidden></div>
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-loading role="status" hidden>Loading task discussion…</p>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
@@ -77,15 +81,22 @@ export const taskChatCrumbHtml = (task, context) => {
   return `${project}<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
 };
 
+const statusHtml = (task, context) => {
+  const status = taskStatus(task);
+  return status ? statusChipHtml(context.columns, status) : "";
+};
 const assigneeHtml = (assignee, context) => (assignee
-  ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
-const branchHtml = (branch, separated) => (branch
-  ? `<span class="task-chat-identity-branch">${separated ? '<span class="task-chat-identity-dot" aria-hidden="true">·</span>' : ""}${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+  ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>`
+  : '<span class="task-chat-identity-nobody">Unassigned</span>');
+const branchHtml = (branch) => (branch
+  ? `<span class="task-chat-identity-branch"><span class="task-chat-identity-dot" aria-hidden="true">·</span>${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
-/** Who the task is with and the branch its work is on, as far as the task
- *  itself says. Empty when it says neither. */
-export const taskChatIdentityHtml = (task, context) =>
-  assigneeHtml(task.assignee, context) + branchHtml(task.links?.branches?.[0], Boolean(task.assignee));
+/** Where the task stands, who it is with and the branch its work is on. The
+ *  preview a chat can open on does not say who holds it, which is not the
+ *  same as nobody. */
+export const taskChatIdentityHtml = (task, context) => statusHtml(task, context)
+  + (task.assignee === undefined ? "" : assigneeHtml(task.assignee, context))
+  + branchHtml(task.links?.branches?.[0]);
 
 const clock = (at) => {
   const date = new Date(at || "");

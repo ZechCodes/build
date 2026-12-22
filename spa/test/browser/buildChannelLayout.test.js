@@ -8,9 +8,9 @@ const connectionFixture = {
   name: "channel-connection-fixture", enforce: "pre",
   config: () => ({ define: { "import.meta.env.VITE_BUILD_CHANNEL": JSON.stringify("dev") } }),
   resolveId(source, importer) {
-    if (!importer?.endsWith("/src/connectionStatus.js")) return null;
-    if (source === "./connection.js") return "\0channel-recovery";
-    if (source === "./core/deviceContexts.js") return "\0channel-contexts";
+    if (!/\/src\/(?:connectionStatus|core\/(?:deviceConnections|connectionMenuRows))\.js$/.test(importer || "")) return null;
+    if (/\/connection\.js$/.test(source)) return "\0channel-recovery";
+    if (/\/deviceContexts\.js$/.test(source)) return "\0channel-contexts";
     return null;
   },
   load(id) {
@@ -77,8 +77,9 @@ for (const width of [375, 1280]) {
           await changeWindowControls(page, { visible: overlay });
           // Docked where the width allows it, then floating; a floating panel
           // is put away again, so the page is measured as it stands under it.
-          for (const layout of ["One column", "Workspace"]) {
-            await chooseLayout(page, layout);
+          // A phone has the one layout and no menu to choose it from (#236).
+          for (const layout of width > 520 ? ["One column", "Workspace"] : ["Workspace"]) {
+            if (width > 520) await chooseLayout(page, layout);
             if (await page.evaluate(() => document.body.classList.contains("panel-open"))) await page.locator("#inbox-open").click();
             expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")]))
               .toEqual([layout === "One column" && width > 900 ? "one" : "workspace", false]);

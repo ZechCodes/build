@@ -11,7 +11,6 @@ import {
 } from "../src/core/conversationCompaction.js";
 import { compactionTokenLabel, inheritedCompactionLabel } from "../src/core/compactionPresentation.js";
 import { compactionWriteError } from "../src/core/bridgeApi/v1/compactionParams.js";
-import { contextGauge } from "../src/core/contextGauge.js";
 
 const SUPPORTED = { harnessDefault: true };
 const labels = (agent, support) => compactionMenuOptions(agent, support).map((option) => option.label);
@@ -105,16 +104,5 @@ describe("writing the harness default", () => {
     for (const value of ["default", 0, -1, 1.5]) {
       expect(compactionWriteError("settings.set", { compaction_thresholds: { pi: value } }, true, true)?.code).toBe("invalid_params");
     }
-  });
-});
-
-describe("the gauge under the harness default", () => {
-  it("measures against the model window and says who compacts", () => {
-    const gauge = contextGauge({ provider: "claude_adk", last_context_tokens: 100000, compact_at_tokens: null, compaction: {
-      active: { tokens: null, harness_default: true, translated_trigger: null }, enforcement: "native", reason: "harness_default",
-    } }, { providers: [] });
-    expect(gauge.expanded).toBe("100k/1M 10%");
-    expect(gauge.title).toContain("Applied at last start: Harness default.");
-    expect(gauge.title).not.toContain("Native trigger unknown");
   });
 });

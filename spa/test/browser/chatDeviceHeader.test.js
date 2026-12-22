@@ -33,7 +33,7 @@ it("updates the open project chat from the full cached device inventory", async 
     await replaceDevices("Workshop Mac");
     await device.getByText("Workshop Mac", { exact: true }).waitFor();
     await page.evaluate(async (id) => {
-      await window.__layoutModules.deviceFilter.rememberDeviceFilter(id);
+      await window.__layoutModules.deviceFilter.rememberDeviceFilter([id]);
     }, other.id);
     await replaceDevices("Workshop <Mac>");
     await device.getByText("Workshop <Mac>", { exact: true }).waitFor();

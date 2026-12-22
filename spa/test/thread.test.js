@@ -39,7 +39,7 @@ describe("conversation thread rendering", () => {
     const markers = [...document.querySelectorAll(".delivery-status")];
     expect(markers.map((marker) => marker.dataset.deliveryStatus)).toEqual(statuses);
     expect(markers.map((marker) => marker.textContent)).toEqual([
-      "Sending", "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Failed",
+      "Sending", "Queued", "Queued", "Sent", "Seen", "Delivery uncertain", "Delivery failed",
     ]);
     expect(markers.map((marker) => marker.getAttribute("aria-label"))).toEqual([
       "Sending to Build",
@@ -332,12 +332,12 @@ describe("local thread post actions", () => {
     expect(actOn("waiting", "retry")).toBeNull();
     expect(document.querySelector('[data-thread-local-post="in-flight"]')).toBeNull();
     expect([...document.querySelectorAll('[data-thread-local-post="failed"] button')].map((button) => button.textContent))
-      .toEqual(["Edit", "Cancel"]);
+      .toEqual(["Edit", "Dismiss"]);
     expect(actOn("retryable", "retry")).not.toBeNull();
     expect([...document.querySelectorAll('[data-thread-local-post="retryable"] button')].map((button) => button.textContent))
-      .toEqual(["Retry", "Edit", "Cancel"]);
-    expect(actOn("uncertain", "retry")).not.toBeNull();
-    expect(actOn("uncertain", "delete")).toBeNull();
+      .toEqual(["Retry", "Edit", "Dismiss"]);
+    expect([...document.querySelectorAll('[data-thread-local-post="uncertain"] button')].map((button) => button.textContent))
+      .toEqual(["Retry", "Edit", "Dismiss"]);
     expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();
     expect(actOn("option", "edit")).toBeNull();
     expect(actOn("option", "delete")).not.toBeNull();
@@ -376,12 +376,12 @@ describe("local thread post actions", () => {
     wireThreadPostActions(document.body, perform);
     actOn("waiting", "delete").click();
     actOn("failed", "edit-failed").click();
-    actOn("failed", "cancel-failed").click();
+    actOn("failed", "dismiss-failed").click();
     actOn("uncertain", "retry").click();
     await vi.waitFor(() => expect(perform.mock.calls).toEqual([
       [{ action: "delete", operationId: "waiting" }],
       [{ action: "edit-failed", operationId: "failed" }],
-      [{ action: "cancel-failed", operationId: "failed" }],
+      [{ action: "dismiss-failed", operationId: "failed" }],
       [{ action: "retry", operationId: "uncertain" }],
     ]));
   });
@@ -391,13 +391,45 @@ describe("local thread post actions", () => {
     const dismissed = { type: "message", data: { sequence: 8, role: "user", body: "Dismissed body", delivery_status: "dismissed" } };
     document.body.innerHTML = threadHtml({ items: [dismissed, failed] }, { canDismissFailed: true });
     const actions = [...document.querySelectorAll(".thread-post-actions button")];
-    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Cancel"]);
+    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Dismiss"]);
     expect(document.body.textContent).not.toContain("Dismissed body");
     expect(document.querySelectorAll(".thread-user-tick")).toHaveLength(1);
     const perform = vi.fn();
     wireThreadPostActions(document.body, perform);
     actions[1].click();
-    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "cancel-failed", operationId: "", sequence: 9 });
+    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "dismiss-failed", operationId: "", sequence: 9 });
+  });
+
+  it.each([["uncertain", "Delivery uncertain"], ["failed", "Delivery failed"]])(
+    "heads an %s post with its issue in place of the speaker", (status, issue) => {
+      const item = post("lost", status, { attempted: true });
+      item.data.attachments = [{ path: "notes.txt", name: "notes.txt", size: 12, mime: "text/plain" }];
+      document.body.innerHTML = threadHtml({ items: [item] });
+      const row = document.querySelector(".thread-message");
+      expect(row.querySelector(".chat-msg-head").textContent.trim()).toBe(issue);
+      expect(row.querySelector(".chat-issue-icon svg")).not.toBeNull();
+      expect(row.querySelector(".chat-avatar, .chat-author, time")).toBeNull();
+      expect(row.querySelectorAll(".delivery-status")).toHaveLength(1);
+      expect(row.querySelector(".thread-message-footer")).toBeNull();
+      expect(row.querySelector(".thread-body").textContent).toContain("Original <text>");
+      expect(row.querySelector(".thread-attachment")).not.toBeNull();
+      expect(row.querySelector('[role="group"]').getAttribute("aria-label")).toBe("Undelivered message actions");
+    });
+
+  it("names the speaker again after an undelivered post", () => {
+    const sent = (sequence) => ({ type: "message", data: {
+      sequence, role: "user", body: `sent ${sequence}`, delivery_status: "sent", created_at: new Date().toISOString(),
+    } });
+    document.body.innerHTML = threadHtml({ items: [sent(1), post("lost", "uncertain", { attempted: true }), post("next", "sending", { attempted: true })] });
+    const rows = [...document.querySelectorAll(".thread-message")];
+    expect(rows.map((row) => row.classList.contains("thread-continues"))).toEqual([false, false, false]);
+    expect(rows[2].querySelector(".chat-author").textContent).toBe("You");
+  });
+
+  it("offers no dismissal for an uncertain post the bridge has recorded", () => {
+    const data = { sequence: 9, role: "user", body: "Accepted", operation_id: "op-9", delivery_status: "uncertain" };
+    document.body.innerHTML = threadHtml({ items: [{ type: "message", data }] }, { canDismissFailed: true });
+    expect(document.querySelector(".thread-post-actions")).toBeNull();
   });
 
   it("does not offer failed post actions on a task-authored message", () => {
@@ -779,7 +811,7 @@ describe("thread composer wiring", () => {
       onSubmit: () => Promise.resolve(),
       onInterrupt: () => new Promise((resolve) => { finishInterrupt = resolve; }),
     });
-    expect(host.querySelector("#cs").dataset.action).toBe("stop");
+    expect(host.querySelector("#cs").dataset.action).toBe("stop-agent");
 
     const input = host.querySelector("#ci");
     input.value = "new direction";
@@ -795,7 +827,7 @@ describe("thread composer wiring", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(host.querySelector("#cs").dataset.action).toBe("send");
-    expect(host.querySelector("#cs").disabled).toBe(false);
+    expect(host.querySelector("#cs").disabled).toBe(true);
   });
 
   it("posts once when Cmd+Enter is pressed repeatedly during an in-flight send", async () => {
@@ -826,6 +858,43 @@ describe("thread composer wiring", () => {
     expect(input.value).toBe("");
     expect(host.querySelector("#planthreadsend").disabled).toBe(false);
     expect(host.querySelector("#planthreadsend").textContent).toBe("Send");
+  });
+
+  it("takes the next message in the same moment when a send is handed over at once", () => {
+    const host = mount();
+    const sent = [];
+    wireThreadComposer(host, {
+      ids: { input: "planthreadinput", send: "planthreadsend", hint: "planthreadhint" },
+      readDraft: () => "",
+      writeDraft: () => {},
+      onSubmit: (body) => { sent.push(body); },
+    });
+    const input = host.querySelector("#planthreadinput");
+    for (const body of ["first", "second"]) {
+      input.value = body;
+      input.dispatchEvent(new Event("input"));
+      host.querySelector("#planthreadsend").click();
+      expect(input.value).toBe("");
+    }
+    expect(sent).toEqual(["first", "second"]);
+  });
+
+  it("keeps the text and reports it when handing the message over throws", () => {
+    const host = mount();
+    const errors = [];
+    wireThreadComposer(host, {
+      ids: { input: "planthreadinput", send: "planthreadsend", hint: "planthreadhint" },
+      readDraft: () => "",
+      writeDraft: () => {},
+      onSubmit: () => { throw new Error("no recipient"); },
+      onError: (error) => errors.push(error.message),
+    });
+    const input = host.querySelector("#planthreadinput");
+    input.value = "keep me";
+    cmdEnter(input);
+    expect(errors).toEqual(["no recipient"]);
+    expect(input.value).toBe("keep me");
+    expect(host.querySelector("#planthreadsend").disabled).toBe(false);
   });
 
   it("restores the composer and keeps the text when the send fails", async () => {
@@ -900,7 +969,7 @@ describe("sending a message that carries files", () => {
 
   it("changes Stop to Send when a file is attached without any text", async () => {
     const { host } = mountWithTray({}, { canInterrupt: true });
-    expect(host.querySelector("#ts").dataset.action).toBe("stop");
+    expect(host.querySelector("#ts").dataset.action).toBe("stop-agent");
     drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);
     await settle();
     expect(host.querySelector("#ts").dataset.action).toBe("send");

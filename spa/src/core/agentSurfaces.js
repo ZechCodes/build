@@ -1,11 +1,9 @@
 import { el } from "../dom.js";
-import { readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
 import { EXPANDED_ATTRIBUTE, patchElement } from "./domPatch.js";
-import { hide, motionHooks, motionSettled, reveal, settleHidden } from "./motion.js";
+import { hide, motionHooks, reveal } from "./motion.js";
 import { EXITING_ATTRIBUTE, patchList } from "./patchList.js";
 import { elapsedClock } from "./agentRailModel.js";
 import { checklistObservationModel } from "./agentObservationModel.js";
-import { ICON_HISTORY, ICON_X } from "./icons.js";
 import { openModal } from "./modal.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import {
@@ -14,16 +12,10 @@ import {
   TASKS_ENTRY_KIND,
   SHELL_ENTRY_KIND,
   WORKFLOW_ENTRY_KIND,
-  advanceSurfaceVisibility,
   buildAgentRows,
-  emptySurfaceVisibility,
-  nextSurfacePillExpiry,
-  openSurfaceKind,
   openWorkflow,
-  openedSurfaceVisibility,
   runningAndCompletedRows,
   surfaceKindLabel,
-  surfacePills,
   surfaceRows,
   workflowPhases,
 } from "./agentSurfacesModel.js";
@@ -32,7 +24,6 @@ import {
   CHECKLIST_CONTEXT_SELECTOR,
   COMPLETED_FOLD_HEAD_SELECTOR,
   COMPLETED_FOLD_SELECTOR,
-  PILL_COUNT_SELECTOR,
   SURFACE_OVERLAY_BODY_SELECTOR,
   SURFACE_SELECTOR,
   TICKING_CLOCK_SELECTOR,
@@ -52,41 +43,16 @@ import {
   runningAndCompletedViewerHtml,
   shellRowHtml,
   surfaceOverlayHtml,
-  surfacePillHtml,
   workflowChoiceHtml,
   workflowHeadHtml,
   workflowViewerHtml,
 } from "./agentSurfacesRender.js";
 
 const ROW_CLOCK_TICK_MS = 1000;
-const SURFACE_CLEARANCE_PROPERTY = "--surface-popover-clearance";
 
 const nothingToRender = () => "";
 
-const PILL_MOTION = motionHooks({ axis: "width" });
 const VIEWER_ROW_MOTION = motionHooks({ axis: "height" });
-
-export function mountSurfaceClearance(viewerHost) {
-  const scroller = viewerHost.closest(".rail-panel")?.querySelector("#rail-body");
-  if (!scroller || typeof ResizeObserver === "undefined") return () => {};
-
-  const sync = () => {
-    const distanceFromBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    const wasAtBottom = distanceFromBottom <= 2;
-    const margin = Number.parseFloat(getComputedStyle(viewerHost).marginBottom) || 0;
-    const height = viewerHost.hidden ? 0 : viewerHost.getBoundingClientRect().height + margin;
-    scroller.style.setProperty(SURFACE_CLEARANCE_PROPERTY, `${height}px`);
-    if (wasAtBottom && !readerIsMoving(scroller)) writeScrollTop(scroller, scroller.scrollHeight);
-  };
-
-  const observer = new ResizeObserver(sync);
-  observer.observe(viewerHost);
-  sync();
-  return () => {
-    observer.disconnect();
-    scroller.style.removeProperty(SURFACE_CLEARANCE_PROPERTY);
-  };
-}
 
 const runningAboveWhatFinished = (kind, renderRow) => ({
   frameHtmlWithEmptyLists: () => runningAndCompletedViewerHtml(kind, { running: [], completed: [] }, nothingToRender),
@@ -102,8 +68,8 @@ const runningAboveWhatFinished = (kind, renderRow) => ({
 
 /** The Agents viewer (#216): the sub-agents as every running-above-finished
  *  kind draws them, their history folded inside their own group, then the
- *  Build agents this agent made. A closed external history leaves no visible
- *  sub-agent content, so it hides that group's heading. */
+ *  Build agents this agent made. A group with nothing in it hides its
+ *  heading. */
 const subagentLists = runningAboveWhatFinished(AGENT_ENTRY_KIND, agentRowHtml).lists;
 
 const AGENTS_VIEWER_PLAN = {
@@ -113,11 +79,11 @@ const AGENTS_VIEWER_PLAN = {
     ...subagentLists(paintContext),
     { selector: SURFACE_SELECTOR.buildAgents, rows: buildAgentRows(paintContext.surfaces, paintContext.reading), render: buildAgentRowHtml },
   ],
-  groups: ({ surfaces, reading, historyOpen, historyControl }) => {
+  groups: ({ surfaces, reading }) => {
     const { running, completed } = runningAndCompletedRows(surfaceRows(AGENT_ENTRY_KIND, surfaces, reading));
     return [
       { selector: SURFACE_SELECTOR.subagentsGroup,
-        shown: running.length > 0 || (completed.length > 0 && (!historyControl || historyOpen)) },
+        shown: running.length > 0 || completed.length > 0 },
       { selector: SURFACE_SELECTOR.buildAgentsGroup, shown: buildAgentRows(surfaces, reading).length > 0 },
     ];
   },
@@ -224,7 +190,7 @@ function paintGroups(host, plan, paintContext) {
 }
 
 export function mountSurfaceViewer(host, kind, {
-  onOpenThreadItem, onOpenBuildAgent = null, hereEntityId, compact = false, modelLabel, historyControl = null, cacheKey = null,
+  onOpenThreadItem, onOpenBuildAgent = null, hereEntityId, compact = false, modelLabel, cacheKey = null,
 }) {
   const plan = VIEWER_PLANS[kind];
   if (!plan) throw new Error(`agentSurfaces: no viewer for kind "${kind}"`);
@@ -236,7 +202,6 @@ export function mountSurfaceViewer(host, kind, {
   let selectedWorkflowKey = null;
   let selectedWorkflowWasRunning = false;
   let ticker = null;
-  let completedCount = 0;
   let historyOpen = false;
   let foldState = {};
   let foldKnown = !cacheKey;
@@ -245,7 +210,7 @@ export function mountSurfaceViewer(host, kind, {
   let foldPainted = false;
   let autoHistoryPending = false;
 
-  const syncGroupVisibility = () => paintGroups(host, plan, { surfaces, historyOpen, historyControl });
+  const syncGroupVisibility = () => paintGroups(host, plan, { surfaces });
 
   const foldKey = (element) => {
     if (element.matches(COMPLETED_FOLD_SELECTOR)) return "history";
@@ -256,12 +221,29 @@ export function mountSurfaceViewer(host, kind, {
   };
   const writeFold = (key, open, extra = {}) => {
     if (!foldRecord || !key || foldState[key] === open) return;
-    void foldRecord.write({ ...foldState, [key]: open, ...extra });
+    foldState = { ...foldState, [key]: open, ...extra };
+    void foldRecord.write(foldState);
+  };
+  /** Closing the history closes the rows open inside it, in the same write: a
+   *  row left open there opens the history again. */
+  const rowsClosedWithHistory = (completed) => {
+    const keys = [...completed.querySelectorAll("details.surface-agent[open]")].map((row) => row.dataset.key);
+    for (const key of keys) openedAgentKeys.delete(key);
+    return Object.fromEntries(keys.map((key) => [`agent:${key}`, false]));
+  };
+  /** Saved on the press: the browser says a fold moved a moment after it has,
+   *  and a snapshot painted in between would put the old state back. */
+  const recordPressedFold = (event) => {
+    const fold = event.target.closest("summary")?.parentElement;
+    const key = fold && foldKey(fold);
+    if (!key) return;
+    const closesHistory = key === "history" && fold.open;
+    writeFold(key, !fold.open, closesHistory ? rowsClosedWithHistory(fold) : {});
   };
   const setHistoryOpen = (next, animate = false) => {
     const completed = host.querySelector(COMPLETED_FOLD_SELECTOR);
     historyOpen = next;
-    if (!completed) return syncHistoryControl();
+    if (!completed) return;
     if (next) {
       completed.open = true;
       if (animate) {
@@ -281,7 +263,6 @@ export function mountSurfaceViewer(host, kind, {
     } else {
       completed.open = false;
     }
-    syncHistoryControl();
     syncGroupVisibility();
   };
   const applyCachedFolds = () => {
@@ -292,19 +273,6 @@ export function mountSurfaceViewer(host, kind, {
     }
     setHistoryOpen(Boolean(foldState.history), foldPainted && historyOpen !== Boolean(foldState.history));
     foldPainted = true;
-  };
-
-  const syncHistoryControl = (count = completedCount) => {
-    if (!historyControl) return;
-    const action = historyOpen ? "Hide" : "Show";
-    const label = `${action} completed history (${count})`;
-    historyControl.hidden = count === 0;
-    historyControl.disabled = count === 0;
-    historyControl.setAttribute("aria-pressed", String(historyOpen));
-    historyControl.setAttribute("aria-label", label);
-    historyControl.title = label;
-    const countElement = historyControl.querySelector(".surface-history-count");
-    if (countElement) countElement.textContent = String(count);
   };
 
   const paintRowClocks = () => {
@@ -330,12 +298,10 @@ export function mountSurfaceViewer(host, kind, {
   };
 
   const completedFoldContainer = (count) => {
-    completedCount = count;
     const standing = host.querySelector(COMPLETED_FOLD_SELECTOR);
     if (!count) {
       if (standing) standing.remove();
       historyOpen = false;
-      syncHistoryControl();
       return null;
     }
     if (!standing) {
@@ -344,8 +310,6 @@ export function mountSurfaceViewer(host, kind, {
       patchElement(standing.querySelector(COMPLETED_FOLD_HEAD_SELECTOR), el(completedFoldHeadHtml(count)));
     }
     const completed = host.querySelector(COMPLETED_FOLD_SELECTOR);
-    completed.querySelector(COMPLETED_FOLD_HEAD_SELECTOR).hidden = !!historyControl;
-    syncHistoryControl();
     return completed.querySelector(SURFACE_SELECTOR.completed);
   };
 
@@ -436,26 +400,9 @@ export function mountSurfaceViewer(host, kind, {
         paintList(container, list);
       }
     }
-    syncHistoryControl();
     applyCachedFolds();
     syncGroupVisibility();
     tickWhileAnyRowIsRunning();
-  };
-
-  const onHistoryPress = () => {
-    const completed = host.querySelector(COMPLETED_FOLD_SELECTOR);
-    if (!completed) return;
-    if (foldRecord) {
-      if (historyOpen) {
-        const closed = { ...foldState, history: false };
-        for (const row of completed.querySelectorAll("details.surface-agent[open]")) closed[`agent:${row.dataset.key}`] = false;
-        void foldRecord.write(closed);
-      } else {
-        writeFold("history", true);
-      }
-      return;
-    }
-    setHistoryOpen(!historyOpen, true);
   };
 
   const onViewerPress = (event) => {
@@ -476,7 +423,9 @@ export function mountSurfaceViewer(host, kind, {
     if (spawned && onOpenThreadItem) {
       event.preventDefault();
       onOpenThreadItem(Number(spawned.dataset.callSequence));
+      return;
     }
+    if (foldRecord) recordPressedFold(event);
   };
 
   const onViewerKey = (event) => {
@@ -494,8 +443,7 @@ export function mountSurfaceViewer(host, kind, {
     }
     const completed = event.target.closest(COMPLETED_FOLD_SELECTOR);
     if (completed) {
-      if (!historyControl) historyOpen = completed.open;
-      syncHistoryControl();
+      historyOpen = completed.open;
       if (!completed.open) {
         for (const row of completed.querySelectorAll("details.surface-agent[open]")) {
           openedAgentKeys.delete(row.dataset.key);
@@ -509,8 +457,6 @@ export function mountSurfaceViewer(host, kind, {
   host.addEventListener("click", onViewerPress);
   host.addEventListener("keydown", onViewerKey);
   host.addEventListener("toggle", onViewerToggle, true);
-  historyControl?.addEventListener("click", onHistoryPress);
-  syncHistoryControl(0);
   if (cacheKey) {
     foldRecord = watchUiState(uiAddress({ entityId: cacheKey, view: "surface-viewer", kind: "fold", sub: kind }), (saved) => {
       foldState = saved && typeof saved === "object" ? saved : {};
@@ -546,7 +492,6 @@ export function mountSurfaceViewer(host, kind, {
       host.removeEventListener("click", onViewerPress);
       host.removeEventListener("keydown", onViewerKey);
       host.removeEventListener("toggle", onViewerToggle, true);
-      historyControl?.removeEventListener("click", onHistoryPress);
       host.innerHTML = "";
     },
   };
@@ -573,199 +518,5 @@ export function openSurfaceOverlay(kind, {
       viewer.set(surfaces);
     },
     close,
-  };
-}
-
-export function mountAgentSurfaces({
-  pillHost, viewerHost, key, onOpenThreadItem, onOpenBuildAgent = null, hereEntityId, modelLabel, onPillsChanged,
-}) {
-  let surfaces = null;
-  let paintedSurfaces = null;
-  let chosenKind = null;
-  let viewer = null;
-  let closingFrame = null;
-  let visibility = emptySurfaceVisibility();
-  let hidingTimer = null;
-  const disposeClearance = mountSurfaceClearance(viewerHost);
-
-  const openKind = () => visibility.openKind;
-
-  const closeOpenSurface = ({ restoreFocus = false } = {}) => {
-    const openButton = pillHost.querySelector('[aria-pressed="true"]');
-    void writeChoice(null).then(() => {
-      if (restoreFocus && openButton?.isConnected) openButton.focus();
-    });
-  };
-
-  const viewerCanvas = (kind) => {
-    let canvas = viewerHost.querySelector(".surface-popover-body");
-    if (!canvas) {
-      viewerHost.innerHTML = `<div class="surface-popover-head">
-        <strong class="surface-popover-kind"></strong>
-        <span class="surface-popover-actions">
-          <button type="button" class="surface-history-toggle" aria-pressed="false" hidden>
-            ${ICON_HISTORY}<span class="surface-history-count"></span>
-          </button>
-          <button type="button" class="surface-popover-close">${ICON_X}</button>
-        </span>
-      </div><div class="surface-popover-body"></div>`;
-      viewerHost.querySelector(".surface-popover-close").onclick = () => closeOpenSurface({ restoreFocus: true });
-      canvas = viewerHost.querySelector(".surface-popover-body");
-    }
-    const label = surfaceKindLabel(kind);
-    viewerHost.querySelector(".surface-popover-kind").textContent = label;
-    const closeButton = viewerHost.querySelector(".surface-popover-close");
-    closeButton.setAttribute("aria-label", `Close ${label}`);
-    closeButton.title = `Close ${label}`;
-    return canvas;
-  };
-
-  const closeViewerFrame = () => {
-    if (!viewer) return;
-    const frame = { viewer };
-    closingFrame = frame;
-    hide(viewerHost, { axis: "height" }).then(() => {
-      if (closingFrame !== frame) return;
-      closingFrame = null;
-      viewer = null;
-      frame.viewer.dispose();
-      viewerHost.innerHTML = "";
-    });
-  };
-
-  const keepTheClosingFrame = () => {
-    if (!closingFrame) return;
-    closingFrame = null;
-    reveal(viewerHost, { axis: "height" });
-  };
-
-  const paintViewer = () => {
-    const kind = openKind();
-    if (viewer && viewer.kind === kind) {
-      keepTheClosingFrame();
-      viewer.set(surfaces);
-      return;
-    }
-    if (!kind) {
-      closeViewerFrame();
-      return;
-    }
-    closingFrame = null;
-    if (viewer) viewer.dispose();
-    const canvas = viewerCanvas(kind);
-    viewer = mountSurfaceViewer(canvas, kind, {
-      onOpenThreadItem,
-      onOpenBuildAgent,
-      hereEntityId,
-      modelLabel,
-      compact: true,
-      cacheKey: key,
-      historyControl: viewerHost.querySelector(".surface-history-toggle"),
-    });
-    reveal(viewerHost, { axis: "height" });
-    viewer.set(surfaces);
-  };
-
-  const paintPillCount = (pillElement, count) => {
-    const cap = pillElement.querySelector(PILL_COUNT_SELECTOR);
-    if (count) reveal(cap, { axis: "width" });
-    else hide(cap, { axis: "width" });
-  };
-
-  const notifyPillsChanged = () => {
-    if (onPillsChanged) onPillsChanged();
-  };
-
-  const paintPills = (nowMs) => {
-    const pills = surfacePills(surfaces, visibility, nowMs);
-    const painted = patchList(pillHost, pills, {
-      keyOf: (pill) => pill.kind,
-      render: (pill) => surfacePillHtml(pill, openKind()),
-      ...PILL_MOTION,
-    });
-    painted.forEach((element, index) => paintPillCount(element, pills[index].progress ?? pills[index].count));
-    notifyPillsChanged();
-    motionSettled().then(notifyPillsChanged);
-  };
-
-  const armPillHidingTimer = (nowMs) => {
-    if (hidingTimer !== null) clearTimeout(hidingTimer);
-    hidingTimer = null;
-    const expiry = nextSurfacePillExpiry(surfaces, visibility, nowMs);
-    if (expiry === null) return;
-    hidingTimer = setTimeout(() => {
-      hidingTimer = null;
-      paint();
-    }, expiry - nowMs);
-  };
-
-  const paint = () => {
-    const nowMs = Date.now();
-    visibility = openedSurfaceVisibility(visibility, openSurfaceKind(surfaces, chosenKind, visibility, nowMs), nowMs);
-    paintViewer();
-    paintPills(nowMs);
-    armPillHidingTimer(nowMs);
-  };
-
-  const choiceRecord = watchUiState(
-    uiAddress({ entityId: key, view: "agent-surfaces", kind: "menu" }),
-    (saved) => {
-      chosenKind = typeof saved?.kind === "string" ? saved.kind : null;
-      paint();
-    },
-  );
-  let paintCommit = Promise.resolve();
-  const writeChoice = (kind) => {
-    paintCommit = choiceRecord.write({ kind });
-    return paintCommit;
-  };
-
-  const onPillPress = (event) => {
-    const button = event.target.closest("[data-surface-kind]");
-    if (!button) return;
-    const kind = button.dataset.surfaceKind;
-    if (kind === openKind()) return closeOpenSurface();
-    void writeChoice(kind);
-  };
-
-  const onEscape = (event) => {
-    const nestedPopoverIsOpen = [...viewerHost.closest(".rail-panel")?.querySelectorAll(".splitmenu") || []]
-      .some((menu) => !menu.hidden);
-    if (event.defaultPrevented || event.key !== "Escape" || nestedPopoverIsOpen || !openKind()) return;
-    event.preventDefault();
-    closeOpenSurface({ restoreFocus: true });
-  };
-
-  pillHost.addEventListener("click", onPillPress);
-  document.addEventListener("keydown", onEscape);
-
-  return {
-    ready: choiceRecord.ready,
-    settled: () => paintCommit,
-    set(nextSurfaces, seenAtMs = Date.now()) {
-      const arriving = JSON.stringify(nextSurfaces || null);
-      const unchangedSinceLastPaint = arriving === paintedSurfaces;
-      paintedSurfaces = arriving;
-      surfaces = nextSurfaces || null;
-      visibility = advanceSurfaceVisibility(visibility, surfaces, seenAtMs);
-      if (unchangedSinceLastPaint) return;
-      paint();
-    },
-    dispose() {
-      choiceRecord.dispose({ flushPending: false });
-      if (hidingTimer !== null) clearTimeout(hidingTimer);
-      hidingTimer = null;
-      closingFrame = null;
-      if (viewer) viewer.dispose();
-      viewer = null;
-      settleHidden(viewerHost);
-      viewerHost.innerHTML = "";
-      pillHost.removeEventListener("click", onPillPress);
-      document.removeEventListener("keydown", onEscape);
-      paintedSurfaces = null;
-      disposeClearance();
-      pillHost.innerHTML = "";
-      notifyPillsChanged();
-    },
   };
 }

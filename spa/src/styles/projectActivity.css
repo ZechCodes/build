@@ -8,6 +8,7 @@
   --pa-shade-3: color-mix(in srgb, var(--accent) 80%, var(--panel));
   --pa-shade-4: var(--accent);
   min-width: 0;
+  position: relative; /* holds the hidden text, or the shell scrolls with it */
 }
 
 .project-activity :is(p, ul, ol) { margin: .5rem 0; }

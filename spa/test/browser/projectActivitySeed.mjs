@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const TODAY = "2026-10-14";
@@ -15,7 +16,7 @@ async function seedWork(page) {
     const deviceId = "device";
     const projectKey = `${deviceId}/project`;
     const now = Date.now();
-    app.App.devices = [{ id: deviceId, name: "This computer" }];
+    app.App.devices = [{ id: deviceId, name: "This computer", fingerprint: "AABBCCDD", status: "offline" }];
     const projects = [{ id: "project", project_id: "project", name: "Bookshop", entity_id: "project-run", projectKey, deviceId }];
     const workspaces = ["Shelf search", "Checkout redesign"].map((name, index) => ({
       id: `w${index}`, name, project_id: "project", deviceId, projectKey, workspaceKey: `${deviceId}/w${index}`, entity_id: `w${index}-run`,
@@ -36,19 +37,21 @@ async function seedWork(page) {
   });
 }
 
+const APP = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
+  .match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
 /** The width and gutters the device dashboard gives a feature. */
 const PAGE = '<div style="max-width:60rem;padding:16px"><section id="page"></section></div>';
 
-/** The project page painted from the cache alone, with a year of commits, one
- *  open day and a partial disk measurement. No device is involved. */
-export async function mountProjectActivityPage(page, basePath, { theme = "light", day = null } = {}) {
+/** `markup` with the project's records in the cache: a year of commits, one
+ *  day's list and a partial disk measurement. No device is involved. */
+async function openSeeded(page, basePath, { theme, markup, styles, added }) {
   await page.clock.setFixedTime(new Date(`${TODAY}T15:00:00`));
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await mountLayout(page, PAGE, { basePath, styles: "body{display:block;overflow:auto}" });
-  await loadBrowserModules(page, modules, basePath);
+  await mountLayout(page, markup, { basePath, styles });
+  await loadBrowserModules(page, { ...modules, ...added }, basePath);
   await seedWork(page);
-  await page.evaluate(async ({ TODAY, theme, day }) => {
-    const { view, cache, records, days, support, theme: themes } = window.__layoutModules;
+  await page.evaluate(async ({ TODAY, theme }) => {
+    const { cache, records, days, support, theme: themes } = window.__layoutModules;
     themes.applyTheme(theme);
     const place = { deviceId: "device", projectId: "project" };
     await support.rememberDeviceMethodSupport("device", ["project.activity", "project.activity_commits", "project.disk", "project.measure_disk"]);
@@ -93,12 +96,41 @@ export async function mountProjectActivityPage(page, basePath, { theme = "light"
         shared: [{ ...item("git", "git_data", "bookshop history", 1.3), projects: [{ id: "project", name: "Bookshop" }, { id: "p2", name: "Bookshop admin" }] }],
       },
     });
+  }, { TODAY, theme });
+}
+
+/** The project's part of the page on its own, telling `window.changes` its days. */
+export async function mountProjectActivityPage(page, basePath, { theme = "light", day = null } = {}) {
+  await openSeeded(page, basePath, { theme, markup: PAGE, styles: "body{display:block;overflow:auto}" });
+  await page.evaluate((day) => {
     window.changes = [];
-    window.projectView = view.mountProjectActivity(document.querySelector("#page"), {
-      ...place, day, onDayChange: (next) => window.changes.push(next ?? null),
+    window.projectView = window.__layoutModules.view.mountProjectActivity(document.querySelector("#page"), {
+      deviceId: "device", projectId: "project", day, onDayChange: (next) => window.changes.push(next ?? null),
     });
-  }, { TODAY, theme, day });
+  }, day);
   await page.locator(".pa-total").waitFor();
   await page.locator('.pa-cell button[data-shade="4"]').first().waitFor();
   if (day) await page.locator(".pa-commit").first().waitFor();
+}
+
+/** The app itself at `hash`, its device away. */
+export async function openProjectDashboard(page, basePath, { theme = "light", hash }) {
+  page.setDefaultTimeout(15_000);
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [] } }));
+  await openSeeded(page, basePath, {
+    theme, markup: APP, styles: "",
+    added: { router: "src/app.js", rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", settings: "src/core/settingsRecords.js" },
+  });
+  await page.evaluate(async (hash) => {
+    const { app, cache, rail, router, settings, toolbar } = window.__layoutModules;
+    await cache.writeCached(settings.deviceProjectsAddress("device"), [
+      { project_id: "project", name: "Bookshop", path: "/home/dev/bookshop", base_branch: "main", isolation_effective: "worktree", is_git: true },
+    ]);
+    history.replaceState(null, "", hash);
+    router.initRouter();
+    app.App.gated = false;
+    rail.initInboxRail();
+    toolbar.initToolbar();
+    router.render();
+  }, hash);
 }

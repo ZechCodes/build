@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { normalizeError } from "../src/core/bridgeApi/v1/index.js";
+import { createChatReadReporter } from "../src/core/chatReadReporter.js";
 
 const call = vi.fn();
 const route = vi.fn();
@@ -34,6 +36,24 @@ it("returns false when a read report fails so it stays eligible for retry", asyn
   call.mockRejectedValue(new Error("temporarily unavailable"));
   await expect(markSeen("run-1", "agent-1", 11, 12)).resolves.toBe(false);
   expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("retries the same chat cursor after the bridge refuses to save it", async () => {
+  let now = 0;
+  const reporter = createChatReadReporter(() => now);
+  const report = () => reporter.report(12, 11, () => markSeen("run-1", "agent-1", 11, 12, "thread-1"), () => 10);
+  call.mockRejectedValueOnce(normalizeError({ ok: false, error_code: "busy", retryable: true }))
+    .mockResolvedValue({ ok: true });
+
+  await expect(report()).resolves.toBe(false);
+  now = 999;
+  await expect(report()).resolves.toBe(false);
+  expect(call).toHaveBeenCalledTimes(1);
+  now = 1000;
+  await expect(report()).resolves.toBe(true);
+  expect(call.mock.calls.filter(([method]) => method === "entity.seen")).toEqual([
+    call.mock.calls[0], call.mock.calls[0],
+  ]);
 });
 
 it("refreshes the read owner's cached roster even when an older bridge pushes no row", async () => {

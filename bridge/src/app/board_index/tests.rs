@@ -343,11 +343,12 @@ fn state_clock_moves_only_on_wire_state_transition() {
 fn stale_read_cursor_never_rewinds_and_legacy_applies_only_to_primary() {
     let mut index = AttentionIndex::new(HashMap::new());
     index.seed_legacy_read_cursor("task-1", 7);
-    index.mark_seen(
+    let next = index.seen_candidate(
         "task-1",
         None,
         &[("agent-1".to_string(), 10), ("agent-1".to_string(), 8)],
     );
+    index.replace_entry("task-1", next);
 
     assert_eq!(index.read_cursor("task-1", "agent-1", true), 10);
     assert_eq!(index.read_cursor("task-1", "agent-2", true), 7);

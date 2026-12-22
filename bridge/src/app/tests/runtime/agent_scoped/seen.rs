@@ -241,9 +241,25 @@ fn named_seen_holds_the_app_mutex_between_commit_and_publication() {
 }
 
 #[test]
-fn named_seen_failed_save_keeps_the_cursor_and_badge_unchanged() {
+fn named_seen_retries_a_failed_save_without_advancing_the_cursor() {
+    check_failed_seen_save(false);
+}
+
+#[test]
+fn whole_entry_seen_retries_a_failed_save_without_advancing_the_cursor() {
+    check_failed_seen_save(true);
+}
+
+fn check_failed_seen_save(whole_entry: bool) {
     let fixture = Fixture::new();
-    let params = seed_unread(&fixture, A);
+    let named = seed_unread(&fixture, A);
+    let sequence = named["read_through_sequence"].as_u64().unwrap();
+    let params = if whole_entry {
+        json!({"entity_id": A})
+    } else {
+        named
+    };
+    let handler = AppState::handler(Arc::clone(&fixture.state));
     let store = fixture.state.store().unwrap();
     store
         .writer_for_test()
@@ -253,7 +269,10 @@ fn named_seen_failed_save_keeps_the_cursor_and_badge_unchanged() {
         )
         .unwrap();
     let before = store.load_attention()[A].clone();
-    seen(&fixture, params)();
+    let reply = call_seen(&handler, params.clone());
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error_code"], "busy", "{reply}");
+    assert_eq!(reply["retryable"], true, "{reply}");
     let row = agent_row(&fixture, A);
     assert_eq!(row["unread_count"], 1, "{row}");
     assert_eq!(row["read_through_sequence"], 0, "{row}");
@@ -266,8 +285,81 @@ fn named_seen_failed_save_keeps_the_cursor_and_badge_unchanged() {
         .unwrap();
     app.persist_attention_for_owner(B);
     drop(app);
+    assert_eq!(store.load_attention()[A], before);
+    let reply = call_seen(&handler, params);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(agent_row(&fixture, A)["unread_count"], 0);
+    drop(handler);
     drop(store);
-    assert_eq!(reopened_cursor(fixture, A), 0);
+    assert_eq!(reopened_cursor(fixture, A), sequence);
+}
+
+#[test]
+fn dirty_registry_seen_saves_the_unchanged_target() {
+    check_dirty_registry_seen(false);
+}
+
+#[test]
+fn dirty_registry_seen_refuses_a_target_rebound_before_the_device_grant() {
+    check_dirty_registry_seen(true);
+}
+
+fn check_dirty_registry_seen(rebind: bool) {
+    let fixture = Fixture::new();
+    seed_unread(&fixture, A);
+    let mut params = seed_unread(&fixture, B);
+    params.as_object_mut().unwrap().remove("thread_id");
+    let sequence = params["read_through_sequence"].as_u64().unwrap();
+    let handler = AppState::handler(Arc::clone(&fixture.state));
+    let timer = FrameClock::new().frame("thread.post");
+    let held = fixture
+        .state
+        .dispatch_lock(&timer, "thread.post", &json!({"entity_id": A}), None)
+        .unwrap();
+    held.mark_device_lifecycle_dirty().unwrap();
+
+    // The read takes B's grant but waits for A's app guard. An older Device
+    // waiter gets to change the target after the read gives back B's grant.
+    let (lock_wait, waiting_for_app) = mpsc::channel();
+    let (seen_queued, waiting_for_device) = mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        install_test_lock_witness(lock_wait);
+        observe_queued_scope(seen_queued);
+        call_seen(&handler, params)
+    });
+    waiting_for_app.recv_timeout(WATCHDOG).unwrap();
+    assert!(fixture.state.scopes().is_held(&ScopeKey::Run(B.into())));
+
+    let (queued, waiting) = mpsc::channel();
+    let state = Arc::clone(&fixture.state);
+    let older = std::thread::spawn(move || {
+        observe_queued_scope(queued);
+        let mut app = state.lock().unwrap();
+        if rebind {
+            bind_alias(&mut app);
+        }
+    });
+    assert_eq!(
+        *waiting.recv_timeout(WATCHDOG).unwrap(),
+        ScopeSet::legacy_exclusive()
+    );
+    let reservation = Reservation::from(held);
+    assert_eq!(
+        *waiting_for_device.recv_timeout(WATCHDOG).unwrap(),
+        ScopeSet::legacy_exclusive()
+    );
+    drop(reservation);
+    older.join().unwrap();
+
+    let reply = caller.join().unwrap();
+    let expected = if rebind { 0 } else { sequence };
+    assert_eq!(reply["ok"], !rebind, "{reply}");
+    if rebind {
+        assert_eq!(reply["error"], "read target changed during admission");
+    }
+    assert_eq!(agent_row(&fixture, B)["unread_count"], u8::from(rebind));
+    assert_eq!(agent_row(&fixture, B)["read_through_sequence"], expected);
+    assert_eq!(reopened_cursor(fixture, B), expected);
 }
 
 #[test]

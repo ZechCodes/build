@@ -938,9 +938,9 @@ The bridge still uses exclusive Device in these sections.
 
 Scoped seen merges the seen clock and reported cursor into the addressed
 owner's SQLite row, with device-sync publication in the same transaction.
-It holds the app mutex through commit and badge publication, so a full-map
-writer captures the new cursor. A failed save leaves the cursor and badge at
-their previous values and retains the seen acknowledgement.
+Both seen paths hold the app mutex through commit and badge publication, so
+a full-map writer captures the new cursor. A failed save returns retryable
+`busy` and leaves the live cursor and badge at their previous values.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
@@ -8038,7 +8038,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   and backs off refusals
   from one second to a thirty-second cap; later paint, scroll and return events
   drive retries. `entity.seen` emits the owner's updated `state` row after
-  storing the cursor. For older bridges, `inboxSeen.js` follows a successful
+  storing the cursor. A save refusal leaves the same position eligible for
+  retry and counts as a failed row in Mark all read. For older bridges,
+  `inboxSeen.js` follows a successful
   mark with `board.list` when that owner has a cached row, including owners in
   `runs` outside inbox `items`. It serializes refreshes per owner and merges only attention/unread fields
   into an unchanged row with the same roster generation, preserving Detail

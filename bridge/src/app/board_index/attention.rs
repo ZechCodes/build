@@ -219,17 +219,16 @@ impl AttentionIndex {
         self.ensure_attention(entity_id).interact(now);
     }
 
-    /// Applies one already-validated seen operation. State visibility and every
-    /// selected agent cursor move together; the adapter persists exactly once
-    /// after this returns.
-    pub(in crate::app) fn mark_seen(
-        &mut self,
+    /// Prepare a seen operation for persistence before it can reach live rows.
+    pub(in crate::app) fn seen_candidate(
+        &self,
         entity_id: &str,
         state_changed_at: Option<&str>,
         cursors: &[(String, u64)],
-    ) {
-        self.ensure_attention(entity_id)
-            .mark_seen(state_changed_at, cursors);
+    ) -> Attention {
+        let mut next = self.attention(entity_id).cloned().unwrap_or_default();
+        next.mark_seen(state_changed_at, cursors);
+        next
     }
 
     /// The adapter supplies whether this is the primary agent, preserving the

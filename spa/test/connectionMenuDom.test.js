@@ -34,6 +34,10 @@ import {
 } from "../src/core/deviceContexts.js";
 import { resetUsageLimits, setUsageLimitsForTest as setUsageLimits } from "../src/core/usageLimits.js";
 import { clearMemoryCacheRecords } from "./memoryCache.js";
+import { writeDeviceMetrics } from "../src/core/deviceMetrics.js";
+import { rememberDeviceMethodSupport } from "../src/core/deviceMethodSupport.js";
+import reading from "../../fixtures/api/device-metrics/partial.json";
+import unsupported from "../../fixtures/api/device-metrics/unsupported.json";
 
 const icon = () => document.querySelector(".connection-status");
 const menu = () => document.querySelector(".connection-menu");
@@ -109,6 +113,61 @@ describe("device settings in the connection menu", () => {
     setContextOffline("a", { offline: true, blocked: "timeout" });
     expect(row("a").querySelector(".md").textContent).toBe("Offline");
     expect(document.activeElement).toBe(cog("a"));
+  });
+});
+
+describe("machine readings in the connection menu", () => {
+  const overview = (id) => row(id).querySelector("[data-device-overview]");
+  const readings = (id) => row(id).querySelector(".connection-device-readings").textContent;
+  const answering = async (deviceId, call) => {
+    adoptDeviceSession({ deviceId, call, close: () => {}, peer: () => {}, onCarrier: () => {} });
+    await rememberDeviceMethodSupport(deviceId, ["device.metrics"]);
+  };
+
+  it("shows the cached reading of a device that is away, and names its fullest drive", async () => {
+    await writeDeviceMetrics("b", reading);
+    await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
+    expect(readings("b")).toMatch(/Mem 20\/\d+ GB/);
+    expect(readings("b")).toContain("Disk 82% System drive");
+    expect(readings("b")).toMatch(/Updated \d+s ago/);
+    expect(readings("a")).toBe("No reading yet");
+  });
+
+  it("asks only while it is open", async () => {
+    const call = vi.fn(async () => reading);
+    await answering("a", call);
+    const asked = () => call.mock.calls.filter(([method]) => method === "device.metrics").length;
+    expect(asked()).toBe(0);
+    await press();
+    await vi.waitFor(() => expect(readings("a")).toContain("CPU 12%"));
+    expect(asked()).toBe(1);
+  });
+
+  it("says once why a machine has no readings, and what an old bridge needs", async () => {
+    await writeDeviceMetrics("a", unsupported);
+    await rememberDeviceMethodSupport("b", []);
+    await vi.waitFor(() => expect(readings("a")).toBe("Not available on this device"));
+    await vi.waitFor(() => expect(readings("b")).toBe("Update the bridge to see usage"));
+  });
+
+  it("opens the device's overview, and leaves a press for a new tab to the browser", async () => {
+    await press();
+    expect(overview("b").getAttribute("href")).toBe("#/device/b/overview");
+    const elsewhere = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    overview("b").dispatchEvent(elsewhere);
+    expect(elsewhere.defaultPrevented).toBe(false);
+    expect(go).not.toHaveBeenCalled();
+    overview("b").click();
+    expect(go).toHaveBeenCalledWith({ name: "deviceDashboard", id: "b", page: "overview" });
+  });
+
+  it("keeps focus on the link while its readings change", async () => {
+    await press();
+    const link = overview("a");
+    link.focus();
+    await writeDeviceMetrics("a", reading);
+    await vi.waitFor(() => expect(readings("a")).toContain("CPU 12%"));
+    expect(document.activeElement).toBe(link);
   });
 });
 

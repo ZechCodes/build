@@ -16,6 +16,9 @@ const connectionFixture = {
       export const onDeviceRecoveryChanged = () => () => {};`;
     if (id === "\0ring-contexts") return `
       export const liveContexts = () => window.ringContexts;
+      export const knownDeviceContext = () => null;
+      export const canAnswer = () => false;
+      export const deviceContextIdentity = () => "";
       export const openedContext = (id) => window.ringContexts.find((context) => context.deviceId === id);
       export const onDeviceStateChanged = (paint) => {
         window.repaintConnectionMenu = paint;

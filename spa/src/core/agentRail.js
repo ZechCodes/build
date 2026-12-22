@@ -2727,7 +2727,11 @@ function mountRailOnContext(host, context, swap) {
 
   const releaseAwaitedComposer = () => {
     if (!awaitedComposer) return;
-    awaitedCaret = { agentKey: awaitedComposer.agentKey, caret: awaitedComposer.caret() };
+    // Only for the agent's own composer taking this one's place. A reader who
+    // left keeps the focus they have when they come back.
+    const { agentKey } = awaitedComposer;
+    const stillHere = selectedKind === "agent" && agentKey === awaitedKey(selectedId);
+    awaitedCaret = stillHere ? { agentKey, caret: awaitedComposer.caret() } : null;
     awaitedComposer.dispose();
     awaitedComposer = null;
   };

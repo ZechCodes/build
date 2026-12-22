@@ -181,6 +181,10 @@ it.each(CASES)("sends to the new $placement agent on $form before any roster nam
     await sendButton(page).click();
     await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
     expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
+    // The roster landing on the sent message neither repeats it nor makes another agent.
+    await page.evaluate((name) => window.__roster(name), owner);
+    await settled(page);
+    expect(await asked(page, "thread.post")).toHaveLength(1);
     expect(await asked(page, "agent.add")).toHaveLength(1);
   }, { width, height });
 }, 60_000);
@@ -208,6 +212,42 @@ it.each(CASES)("holds the message for a linked $placement agent on $form until t
     await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
     expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
     expect(await asked(page, "agent.add")).toEqual([]);
+  }, { width, height });
+}, 60_000);
+
+const OTHER_AGENT = { project: "pin", workspace: "watched" };
+
+it.each(CASES)("leaves the reader with the agent they switched to from a linked $placement agent on $form", async ({ placement, width, height }) => {
+  const { owner, hash } = PLACEMENTS[placement];
+  const elsewhere = hash.replace("ag-new", OTHER_AGENT[placement]);
+  await session.withPage(async ({ page, basePath }) => {
+    const go = (link) => page.evaluate((to) => { location.hash = to; }, link);
+    await openInbox(page, basePath);
+    await go(hash);
+    await composer(page).fill("for the linked agent");
+    await composer(page).press("Enter");
+    await composer(page).press("Control+Enter");
+    const held = await composer(page).inputValue();
+    expect(held.trim()).toBe("for the linked agent");
+
+    await go(elsewhere);
+    await expect.poll(() => composer(page).inputValue()).toBe("");
+    await expect.poll(() => sendButton(page).getAttribute("title")).toBe("Send message");
+    await composer(page).fill("for the other agent");
+
+    await page.evaluate((name) => window.__roster(name), owner);
+    await settled(page);
+    expect(await place(page)).toBe(elsewhere);
+    expect(await composer(page).inputValue()).toBe("for the other agent");
+    expect(await composer(page).evaluate((input) => document.activeElement === input)).toBe(true);
+
+    await go(hash);
+    await expect.poll(() => composer(page).inputValue()).toBe(held);
+    expect(await asked(page, "thread.post")).toEqual([]);
+    expect(await asked(page, "agent.add")).toEqual([]);
+    await sendButton(page).click();
+    await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
+    expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
   }, { width, height });
 }, 60_000);
 

@@ -2,14 +2,28 @@ use super::*;
 use crate::reviews::sync::reconcile::tests::Fixture;
 use crate::watch::metadata::operations;
 use rusqlite::{params, Connection};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 thread_local! {
     static LOADS: Cell<usize> = const { Cell::new(0) };
+    static ITEM_FAULT: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+    static DISCOVERY_FAULT: Cell<(bool, usize)> = const { Cell::new((false, 0)) };
 }
 
-pub(super) fn record_load() {
+pub(super) fn record_load(task: &str) {
     LOADS.set(LOADS.get() + 1);
+    ITEM_FAULT.with_borrow_mut(|fault| {
+        if let Some((bad, attempts)) = fault.as_mut().filter(|(bad, _)| bad == task) {
+            *attempts += 1;
+            panic!("injected metadata load panic for {bad}");
+        }
+    });
+}
+
+pub(super) fn before_discovery() {
+    let (fails, attempts) = DISCOVERY_FAULT.get();
+    DISCOVERY_FAULT.set((fails, attempts + 1));
+    assert!(!fails, "injected review discovery panic");
 }
 
 fn counts() -> (usize, usize, usize) {
@@ -17,11 +31,10 @@ fn counts() -> (usize, usize, usize) {
     (LOADS.get(), resolutions, registrations)
 }
 
-fn seed_review(connection: &Connection, fixture: &Fixture, number: usize) -> PathBuf {
-    let repository = fixture._home.path().join(format!("receiver-{number}.git"));
+fn seed_review(connection: &Connection, fixture: &Fixture, task: &str) -> PathBuf {
+    let repository = fixture._home.path().join(format!("receiver-{task}.git"));
     git2::Repository::init_bare(&repository).unwrap();
-    let task = format!("z-paged-{number:03}");
-    let snapshot = format!("snapshot-{number}");
+    let snapshot = format!("snapshot-{task}");
     connection
         .execute(
             "INSERT INTO reviews SELECT ?1, workspace_id, version,
@@ -38,7 +51,7 @@ fn seed_review(connection: &Connection, fixture: &Fixture, number: usize) -> Pat
             params![snapshot, task, fixture.task_id()],
         )
         .unwrap();
-    seed_binding(connection, fixture, &task, &repository);
+    seed_binding(connection, fixture, task, &repository);
     repository.canonicalize().unwrap()
 }
 
@@ -88,7 +101,7 @@ fn multipage_registration_and_refresh_are_bounded_per_worker_turn() {
     let fixture = Fixture::new();
     let connection = Connection::open(fixture._home.path().join("db/build.db")).unwrap();
     let roots: Vec<_> = (0..PAGE + 3)
-        .map(|number| seed_review(&connection, &fixture, number))
+        .map(|number| seed_review(&connection, &fixture, &format!("z-paged-{number:03}")))
         .collect();
     let mut worker = Worker::new(fixture.store.clone(), Arc::new(|_| {}));
     let started = Instant::now();
@@ -126,7 +139,7 @@ fn discovered_metadata_routes_events_before_the_last_page_finishes() {
     let fixture = Fixture::new();
     let connection = Connection::open(fixture._home.path().join("db/build.db")).unwrap();
     for number in 0..PAGE {
-        seed_review(&connection, &fixture, number);
+        seed_review(&connection, &fixture, &format!("z-paged-{number:03}"));
     }
     let mut worker = Worker::new(fixture.store.clone(), Arc::new(|_| {}));
     let started = Instant::now();
@@ -153,4 +166,129 @@ fn discovered_metadata_routes_events_before_the_last_page_finishes() {
             .ready(started + Duration::from_millis(500), usize::MAX),
         [fixture.task_id()]
     );
+}
+
+fn run_turn(worker: &mut Worker, now: Instant) {
+    let stopped = AtomicBool::new(false);
+    if super::super::catch_turn_panic(|| {
+        worker.turn_at(&stopped, now);
+    }) {
+        worker.recover_after_panic(now);
+    }
+}
+
+fn assert_saved_head(fixture: &Fixture, expected: &str) {
+    let review = fixture.review();
+    assert_eq!(review.snapshots.len(), 2);
+    assert_eq!(
+        review.snapshots.last().unwrap().directories[0]
+            .head
+            .as_deref(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn panicking_metadata_item_does_not_starve_pushes_on_either_page() {
+    let fixture = Fixture::new();
+    let sibling = fixture.sibling();
+    let (early, late) = if fixture.task_id() < sibling.task_id() {
+        (&fixture, &sibling)
+    } else {
+        (&sibling, &fixture)
+    };
+    let connection = Connection::open(fixture._home.path().join("db/build.db")).unwrap();
+    let bad_task = "a-paged-fault";
+    seed_review(&connection, &fixture, bad_task);
+    let between = |number| format!("{}-paged-{number:03}", early.task_id());
+    for number in 1..PAGE {
+        seed_review(&connection, &fixture, &between(number));
+    }
+    let first_page = fixture
+        .store
+        .list_active_review_sync_tasks(None, PAGE)
+        .unwrap();
+    assert_eq!(&first_page[..2], [bad_task, early.task_id()]);
+    assert!(!first_page.iter().any(|task| task == late.task_id()));
+
+    let early_head = early.commit("early.txt");
+    early.push();
+    let late_head = late.commit("late.txt");
+    late.push();
+    let mut worker = Worker::new_admitted(
+        fixture.store.clone(),
+        Arc::new(|_| PublicationOutcome::Complete),
+        Arc::new(|task| (!task.contains("-paged-")).then(|| Box::new(()) as Box<dyn Send>)),
+    );
+    ITEM_FAULT.replace(Some((bad_task.into(), 0)));
+    let started = Instant::now();
+    for turn in 0..128 {
+        run_turn(&mut worker, started + Duration::from_millis(turn * 100));
+    }
+    assert!(worker.scanning.is_none());
+    let receiver = early.review().bindings[0]
+        .receiving_repository
+        .canonicalize()
+        .unwrap();
+    assert!(
+        worker.watchers.identities().contains(&receiver),
+        "the first scan registers the receiver watcher queued behind the panicking review"
+    );
+    assert_saved_head(early, &early_head);
+    assert_saved_head(late, &late_head);
+    assert_eq!(ITEM_FAULT.with_borrow(|fault| fault.as_ref().unwrap().1), 1);
+
+    let due = worker.poll_after;
+    for turn in 0..128 {
+        run_turn(&mut worker, due + Duration::from_millis(turn * 100));
+    }
+    assert_eq!(
+        ITEM_FAULT.replace(None).unwrap().1,
+        2,
+        "the next scan retries the bad item"
+    );
+}
+
+#[test]
+fn panicking_discovery_backs_off_while_known_review_events_are_served() {
+    let fixture = Fixture::new();
+    let (sender, publications) = mpsc::channel();
+    let mut worker = Worker::new(
+        fixture.store.clone(),
+        Arc::new(move |result| {
+            sender.send(result.task_id).unwrap();
+        }),
+    );
+    let started = Instant::now();
+    run_turn(&mut worker, started);
+    assert!(worker.scanning.is_none());
+    assert_eq!(publications.try_recv().unwrap(), fixture.task_id());
+
+    let root = fixture.review().bindings[0]
+        .receiving_repository
+        .canonicalize()
+        .unwrap();
+    let (sender, events) = mpsc::channel();
+    worker.events = events;
+    let expected = fixture.commit("during-discovery-delay.txt");
+    fixture.push();
+    sender.send(root).unwrap();
+
+    let due = worker.poll_after;
+    DISCOVERY_FAULT.set((true, 0));
+    run_turn(&mut worker, due);
+    assert_eq!(DISCOVERY_FAULT.get().1, 1);
+    run_turn(&mut worker, due + Duration::from_millis(500));
+    assert_saved_head(&fixture, &expected);
+    assert_eq!(publications.try_recv().unwrap(), fixture.task_id());
+    run_turn(&mut worker, due + Duration::from_millis(1999));
+    assert_eq!(DISCOVERY_FAULT.get().1, 1);
+    run_turn(&mut worker, due + Duration::from_secs(2));
+    assert_eq!(DISCOVERY_FAULT.get().1, 2);
+    run_turn(&mut worker, due + Duration::from_millis(5999));
+    assert_eq!(DISCOVERY_FAULT.get().1, 2);
+    DISCOVERY_FAULT.set((false, 2));
+    run_turn(&mut worker, due + Duration::from_secs(6));
+    assert_eq!(DISCOVERY_FAULT.get().1, 3);
+    assert!(worker.scanning.is_none());
 }

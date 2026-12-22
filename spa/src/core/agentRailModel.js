@@ -566,16 +566,6 @@ export function railWorkStatus(row, nowMs = Date.now(), conversationItems = [], 
   };
 }
 
-export const WORKING_SHAPE = "working";
-export const STARTING_SHAPE = "starting";
-export const QUIET_SHAPE = "quiet";
-
-export function railStatusShape(status) {
-  if (status.working) return WORKING_SHAPE;
-  if (status.starting) return STARTING_SHAPE;
-  return QUIET_SHAPE;
-}
-
 /** A task: its own id, its one agent, its own conversation. */
 const taskEntity = (row) => ({
   entityId: row.task_id || row.plan_id || null,

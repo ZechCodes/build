@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange, forceCloseDatabase } from "fake-indexeddb";
 import { painted } from "./waits.js";
+import { applySettings } from "./composerSettingsControl.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -684,8 +685,7 @@ describe("agent rail chat ownership", () => {
     expect(unreadLine).toBeTruthy();
     expect(unreadLine.nextElementSibling.textContent).toContain("new implementation reply");
 
-    host().querySelector(".composer-model .caret").click();
-    host().querySelector('[data-action="model:claude-opus-5"]').click();
+    applySettings(host(), { model: "claude-opus-5" });
     await flush();
     writeDraft("continue the implementation");
     host().querySelector("#railsend").click();

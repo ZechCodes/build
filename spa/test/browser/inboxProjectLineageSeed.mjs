@@ -31,7 +31,7 @@ export async function mountProjectLineageInbox(page, basePath, { fixture = proje
   await expandInboxGroup(projectGroup(page, `${deviceId}/${projectId}`));
   await page.locator(".conversation-row[data-kind=chat]").waitFor();
   await page.locator(".rail-head").waitFor();
-  await page.waitForFunction(() => document.querySelector("#agent-rail .surface-pill-count")?.textContent);
+  await page.waitForFunction(() => document.querySelector("#agent-rail .floating-pill-count")?.textContent);
   await page.evaluate(() => document.fonts.ready);
 }
 

@@ -330,6 +330,7 @@ mod transactions;
 mod updates;
 mod usage_limits;
 mod user_session;
+mod voice_messages;
 mod web_push;
 mod webhook_admission;
 mod webhook_agent_tools;

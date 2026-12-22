@@ -1,10 +1,14 @@
 import { autoGrow } from "./composer.js";
+import { mountComposerExpansion } from "./composerExpansion.js";
 import { writeScrollTop } from "./paintKeepingPlace.js";
 
 export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
   const view = scroller.ownerDocument.defaultView;
   const visual = view.visualViewport;
   const fit = autoGrow(field);
+  const expansion = mountComposerExpansion(field.form, {
+    box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
+  });
   const dock = bar.parentElement;
   let column;
   let width;
@@ -67,8 +71,6 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
     placeBar();
   }
 
-  field.addEventListener("focus", fit);
-  field.addEventListener("blur", fit);
   view.addEventListener("resize", schedulePlacement);
   visual?.addEventListener("resize", schedulePlacement);
   visual?.addEventListener("scroll", schedulePlacement);
@@ -77,6 +79,7 @@ export function mountTaskCommentBar(scroller, bar, field, scrollEnd) {
     sync, fit,
     syncViewport: () => placeBar(true),
     dispose() {
+      expansion.dispose();
       observer?.disconnect();
       view.cancelAnimationFrame(frame);
       view.removeEventListener("resize", schedulePlacement);

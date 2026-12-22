@@ -221,6 +221,10 @@ impl Attachment {
 pub struct TurnAttachments {
     pub replies: Vec<ReplyChannel>,
     pub tools: Vec<BuildTool>,
+    /// Audio files the delivered messages carry, in the order they were sent.
+    /// Never worded: the carrier hands them over beside the text when the
+    /// model listens.
+    pub recordings: Vec<std::path::PathBuf>,
 }
 
 impl TurnAttachments {
@@ -234,6 +238,11 @@ impl TurnAttachments {
         for tool in other.tools {
             if !self.tools.contains(&tool) {
                 self.tools.push(tool);
+            }
+        }
+        for recording in other.recordings {
+            if !self.recordings.contains(&recording) {
+                self.recordings.push(recording);
             }
         }
     }

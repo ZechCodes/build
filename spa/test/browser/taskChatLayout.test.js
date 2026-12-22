@@ -132,9 +132,9 @@ it("stands the single-panel header, transcript and reply box in one column on a 
     expect(seen.avatar.left).toBeCloseTo(seen.card.left + 13, 0);
     expect(seen.name.left).toBeCloseTo(seen.avatar.right + 6, 0);
     expect(seen.body.left).toBeCloseTo(seen.avatar.left, 0);
-    expect([seen.send.width, seen.send.height]).toEqual([30, 30]);
-    // An empty reply box is one line and its row of controls.
-    expect(seen.composer.height).toBeLessThan(110);
+    expect([seen.send.width, seen.send.height]).toEqual([36, 36]);
+    // An empty reply box is one line, its controls beside it.
+    expect(seen.composer.height).toBeLessThan(80);
     expect(await page.getByPlaceholder(/reply to task/i).count()).toBe(1);
   }, { width: 390, height: 844 });
 }, 60_000);

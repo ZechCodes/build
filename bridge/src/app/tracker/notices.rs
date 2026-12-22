@@ -30,13 +30,22 @@ use crate::templates::{
     fill, MESSAGE_TASK_CHANGED, MESSAGE_TASK_COMMENT, MESSAGE_TASK_COMMENT_NOT_FOR_YOU,
     MESSAGE_TASK_COMMENT_ON_YOURS,
 };
-use crate::thread::{TaskEnvelope, TaskNotice};
+use crate::thread::{MessageAttachment, TaskEnvelope, TaskNotice};
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, FINISHED_UNTRACK};
 
 pub(super) struct TrackerNotices {
     pub(super) envelope: TaskEnvelope,
     pub(super) notice: TaskNotice,
-    pub(super) recipients: Vec<(String, String)>,
+    pub(super) recipients: Vec<(String, NoticeWords)>,
+}
+
+/// What one recipient is told: a line, and the recordings of a comment that is
+/// theirs to answer. A recording is the comment's words, and the line only
+/// names the comment, so an agent that can listen is handed the sound itself.
+#[derive(Clone)]
+pub(super) struct NoticeWords {
+    line: String,
+    recordings: Vec<MessageAttachment>,
 }
 
 #[cfg(test)]
@@ -106,7 +115,7 @@ impl AppState {
             return;
         };
         super::scoped::defer_inline_notices(self, project, write, &mut notices);
-        for (agent_id, body) in notices.recipients {
+        for (agent_id, words) in notices.recipients {
             let delivered = self
                 .entity_of_agent(&agent_id)
                 .ok_or_else(|| format!("unknown agent_id: {agent_id}"))
@@ -116,7 +125,7 @@ impl AppState {
                         &agent_id,
                         notices.envelope.clone(),
                         notices.notice.clone(),
-                        body,
+                        words,
                     )
                 });
             if let Err(why) = delivered {
@@ -163,20 +172,20 @@ impl AppState {
             .and_then(crate::tracker::Assignee::agent_id)
             .map(str::to_string);
         let addressee = self.comment_addressee(write, &notice);
+        let addressing = Addressing {
+            holder: holder.as_deref(),
+            addressee: addressee.as_ref(),
+        };
         let recipients = told
             .into_iter()
             .map(|agent_id| {
-                let body = recipient_line(
-                    &notice,
-                    &write.task,
-                    &who,
-                    &agent_id,
-                    Addressing {
-                        holder: holder.as_deref(),
-                        addressee: addressee.as_ref(),
-                    },
-                );
-                (agent_id, body)
+                let line = recipient_line(&notice, &write.task, &who, &agent_id, addressing);
+                let recordings = if addressing.is_for(&agent_id) {
+                    comment_recordings(write)
+                } else {
+                    Vec::new()
+                };
+                (agent_id, NoticeWords { line, recordings })
             })
             .collect();
         Some(TrackerNotices {
@@ -300,12 +309,13 @@ impl AgentWrite<'_> {
         agent_id: &str,
         envelope: TaskEnvelope,
         notice: TaskNotice,
-        body: String,
+        NoticeWords { line, recordings }: NoticeWords,
     ) -> Result<(), String> {
         self.write_build_notice(entity_id, agent_id, ("task_notice", None), |thread, now| {
             #[cfg(test)]
             probe_tracker_notice_save(agent_id);
-            thread.post_user_from_build(body, now);
+            thread.post_user_from_build(line, now);
+            thread.wear_attachments(recordings);
             // Both: the envelope says WHICH task, the notice says what
             // happened to it, and one line that links the right thing needs
             // the two together.
@@ -639,6 +649,27 @@ struct Addressing<'a> {
     addressee: Option<&'a CommentAddressee>,
 }
 
+impl Addressing<'_> {
+    /// Whether `agent_id` is the one to answer.
+    fn is_for(&self, agent_id: &str) -> bool {
+        self.addressee
+            .map(|addressee| addressee.agent_id.as_str())
+            .or(self.holder)
+            == Some(agent_id)
+    }
+}
+
+/// The recordings the comments of `write` carry.
+fn comment_recordings(write: &TaskWrite) -> Vec<MessageAttachment> {
+    write
+        .comments
+        .iter()
+        .flat_map(|comment| &comment.attachments)
+        .filter(|attachment| crate::operation::is_recording(attachment))
+        .cloned()
+        .collect()
+}
+
 /// One recipient's words. The line differs for the agent a comment is FOR:
 /// a comment on your own task is a question, and a comment on one you are
 /// watching is news. A user comment some other agent is to answer tells
@@ -838,6 +869,33 @@ mod tests {
             to_agent: who.to_string(),
             to_reader: who.to_string(),
         }
+    }
+
+    #[test]
+    fn a_comment_is_for_its_addressee_and_else_for_the_holder() {
+        let addressee = CommentAddressee {
+            agent_id: "mentioned".to_string(),
+            said_as: "Mentioned".to_string(),
+        };
+        let mentioned = Addressing {
+            holder: Some("holder"),
+            addressee: Some(&addressee),
+        };
+        assert!(mentioned.is_for("mentioned"));
+        assert!(!mentioned.is_for("holder"));
+
+        let held = Addressing {
+            holder: Some("holder"),
+            addressee: None,
+        };
+        assert!(held.is_for("holder"));
+        assert!(!held.is_for("watcher"));
+
+        let unheld = Addressing {
+            holder: None,
+            addressee: None,
+        };
+        assert!(!unheld.is_for("watcher"));
     }
 
     /// The line a watching AGENT gets.

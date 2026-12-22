@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -25,6 +26,7 @@ pub enum PendingOperation {
     StartTurn {
         thread_id: String,
         input: String,
+        audio: Vec<PathBuf>,
         model: Option<String>,
         effort: Option<String>,
     },
@@ -32,6 +34,7 @@ pub enum PendingOperation {
         thread_id: String,
         turn_id: String,
         input: String,
+        audio: Vec<PathBuf>,
     },
     InterruptTurn {
         thread_id: String,
@@ -130,6 +133,7 @@ impl PendingOperation {
             PendingOperation::StartTurn {
                 thread_id,
                 input,
+                audio,
                 model,
                 effort,
             } => serialize_request(
@@ -138,10 +142,7 @@ impl PendingOperation {
                 self.method(),
                 &TurnStartParams {
                     thread_id,
-                    input: [TextInput {
-                        kind: "text",
-                        text: input,
-                    }],
+                    input: user_input(input, audio),
                     model: model.as_deref(),
                     effort: effort.as_deref(),
                 },
@@ -150,6 +151,7 @@ impl PendingOperation {
                 thread_id,
                 turn_id,
                 input,
+                audio,
             } => serialize_request(
                 writer,
                 id,
@@ -157,10 +159,7 @@ impl PendingOperation {
                 &TurnSteerParams {
                     thread_id,
                     expected_turn_id: turn_id,
-                    input: [TextInput {
-                        kind: "text",
-                        text: input,
-                    }],
+                    input: user_input(input, audio),
                 },
             ),
             PendingOperation::InterruptTurn { thread_id, turn_id } => serialize_request(
@@ -428,7 +427,7 @@ impl RpcError {
 pub enum ConnectionEvent {
     Response {
         operation: PendingOperation,
-        result: Result<OperationResult, RpcError>,
+        result: Box<Result<OperationResult, RpcError>>,
     },
     Notification(InboundNotification),
     Request(InboundServerRequest),
@@ -1161,7 +1160,7 @@ struct ThreadResumeParams<'a> {
 #[serde(rename_all = "camelCase")]
 struct TurnStartParams<'a> {
     thread_id: &'a str,
-    input: [TextInput<'a>; 1],
+    input: Vec<UserInput<'a>>,
     model: Option<&'a str>,
     effort: Option<&'a str>,
 }
@@ -1171,7 +1170,7 @@ struct TurnStartParams<'a> {
 struct TurnSteerParams<'a> {
     thread_id: &'a str,
     expected_turn_id: &'a str,
-    input: [TextInput<'a>; 1],
+    input: Vec<UserInput<'a>>,
 }
 
 #[derive(Serialize)]
@@ -1189,10 +1188,17 @@ struct ThreadReadParams<'a> {
 }
 
 #[derive(Serialize)]
-struct TextInput<'a> {
-    #[serde(rename = "type")]
-    kind: &'a str,
-    text: &'a str,
+#[serde(tag = "type", rename_all = "camelCase")]
+enum UserInput<'a> {
+    Text { text: &'a str },
+    LocalAudio { path: &'a Path },
+}
+
+/// The text stays first and whole: Codex's echo of it is the turn's receipt.
+fn user_input<'a>(text: &'a str, audio: &'a [PathBuf]) -> Vec<UserInput<'a>> {
+    std::iter::once(UserInput::Text { text })
+        .chain(audio.iter().map(|path| UserInput::LocalAudio { path }))
+        .collect()
 }
 
 fn serialize_request<Params: Serialize>(

@@ -750,11 +750,11 @@ impl SessionCore {
                             revision,
                         },
                         attempt,
-                        result,
+                        *result,
                     );
                 }
                 if let PendingOperation::ReadThread { thread_id } = operation {
-                    if let Ok(OperationResult::ThreadRead(result)) = result {
+                    if let Ok(OperationResult::ThreadRead(result)) = *result {
                         if result.thread.id == thread_id {
                             if let Some(parent) = self.expected_parent_thread() {
                                 if self
@@ -784,7 +784,7 @@ impl SessionCore {
                         ("success", json!(result.is_ok())),
                         (
                             "error_code",
-                            json!(result.as_ref().err().map(|error| error.code)),
+                            json!((*result).as_ref().err().map(|error| error.code)),
                         ),
                     ],
                 );
@@ -1401,11 +1401,12 @@ impl AgentSession for CodexAppServerSession {
             }
         }
         let receipt_token = self.core.pending_receipts.lock().unwrap().register(turn);
-        let event = if turn.choice.is_some() || turn.operation_id.is_some() {
-            SessionEvent::SendChosenTurn(turn.clone())
-        } else {
-            SessionEvent::SendTurn(turn.text.clone())
-        };
+        let event =
+            if turn.choice.is_some() || turn.operation_id.is_some() || !turn.audio.is_empty() {
+                SessionEvent::SendChosenTurn(turn.clone())
+            } else {
+                SessionEvent::SendTurn(turn.text.clone())
+            };
         let result = self.core.apply_state(event);
         if result.is_err() {
             self.core
@@ -1941,6 +1942,7 @@ mod tests {
             ComposedMessage::new(MessageKind::Delivery, "fix the parser").with(TurnAttachments {
                 replies: vec![ReplyChannel::Thread],
                 tools: Vec::new(),
+                ..Default::default()
             });
         let framed = message.framed_for(&super::super::CodexAppServerHarness);
         assert_ne!(framed, message.body, "the attachment is in the text");
@@ -1988,6 +1990,7 @@ mod tests {
             ComposedMessage::new(MessageKind::Delivery, "also the lexer").with(TurnAttachments {
                 replies: vec![ReplyChannel::Thread],
                 tools: Vec::new(),
+                ..Default::default()
             });
         let steered = steer.framed_for(&super::super::CodexAppServerHarness);
         session
@@ -2000,12 +2003,13 @@ mod tests {
                     thread_id: THREAD_ID.to_string(),
                     turn_id: TURN_ID.to_string(),
                     input: steered.clone(),
+                    audio: Vec::new(),
                 },
-                result: Ok(OperationResult::TurnSteered(
+                result: Box::new(Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {
                         turn_id: TURN_ID.to_string(),
                     },
-                )),
+                ))),
             })
             .unwrap();
         session
@@ -2105,12 +2109,13 @@ mod tests {
                     thread_id: THREAD_ID.to_string(),
                     turn_id: TURN_ID.to_string(),
                     input: "steer".to_string(),
+                    audio: Vec::new(),
                 },
-                result: Ok(OperationResult::TurnSteered(
+                result: Box::new(Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {
                         turn_id: TURN_ID.to_string(),
                     },
-                )),
+                ))),
             })
             .unwrap();
         assert_eq!(
@@ -2310,7 +2315,7 @@ mod tests {
                 operation: PendingOperation::ReadThread {
                     thread_id: CHILD_THREAD_ID.to_string(),
                 },
-                result: Ok(OperationResult::ThreadRead(result.clone())),
+                result: Box::new(Ok(OperationResult::ThreadRead(result.clone()))),
             })
             .unwrap();
         let agent = &session.surfaces().unwrap().subagents[0];
@@ -2332,7 +2337,7 @@ mod tests {
                     operation: PendingOperation::ReadThread {
                         thread_id: CHILD_THREAD_ID.to_string(),
                     },
-                    result: response,
+                    result: Box::new(response),
                 })
                 .unwrap();
         }

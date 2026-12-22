@@ -1037,6 +1037,7 @@ fn a_delivered_turn_carries_its_reply_attachment_and_a_provider_command_stays_ba
     let thread = crate::agent_message::TurnAttachments {
         replies: vec![crate::agent_message::ReplyChannel::Thread],
         tools: Vec::new(),
+        ..Default::default()
     };
     for text in ["warm", "/compact"] {
         let mut turn = agent.turn(false);
@@ -1073,6 +1074,7 @@ fn the_kind_frozen_with_a_turn_decides_whether_it_travels_bare() {
             attachments: crate::agent_message::TurnAttachments {
                 replies: vec![crate::agent_message::ReplyChannel::Thread],
                 tools: Vec::new(),
+                ..Default::default()
             },
             kind,
             cold: text.into(),

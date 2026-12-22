@@ -21,6 +21,8 @@ import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
+import { mountComposerExpansion } from "./composerExpansion.js";
+import { mountTaskVoice } from "./taskVoice.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
@@ -109,6 +111,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
   const fit = autoGrow(field);
+  const expansion = mountComposerExpansion(form, {
+    box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
+  });
   const selection = createTaskChatSelection(field, session);
   let consuming = null;
   // The tray and the recovery notice report a change while they mount, before
@@ -123,14 +128,15 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     changed();
   }, { debounceMs: DRAFT_SAVE_DELAY_MS });
 
+  const upload = (file, base64) => {
+    if (terminal()) throw new Error(taskCommentRestriction(state.task));
+    return state.callRpc("tasks.attach", {
+      project_id: state.projectId, filename: file.name, content_b64: base64,
+    }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
+  };
   const attachments = mountComposerAttachments(form, {
     ids: { input: inputId },
-    upload: (file, base64) => {
-      if (terminal()) throw new Error(taskCommentRestriction(state.task));
-      return state.callRpc("tasks.attach", {
-        project_id: state.projectId, filename: file.name, content_b64: base64,
-      }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
-    },
+    upload,
     onError: (message) => notifyError("Could not attach that file", message),
     accepting: () => canReply() && !reply.sending,
     readAttachments: () => reply.files,
@@ -138,8 +144,10 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     onChange: changed,
   });
 
+  let voice = null;
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const canSend = () => canReply() && hasContent() && !reply.sending && !submitted.held() && !attachments?.busy();
+  const busy = () => !canReply() || reply.sending || submitted.held() || Boolean(attachments?.busy());
+  const canSend = () => hasContent() && !busy();
 
   function sync() {
     if (state.disposed) return;
@@ -150,7 +158,10 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     }
     submitted.resolve();
     syncTerminalControls();
-    send.disabled = !canSend();
+    voice?.paintSend(send, {
+      label: "Send reply", busy: busy(), takesComments: canReply(),
+      hasText: Boolean(reply.draft.trim()), hasAttachments: reply.files.length > 0,
+    });
     consumeSubmitted();
     recovery.sync();
   }
@@ -240,15 +251,33 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     }
   }
 
+  /** The recording goes with the files; words in the box stay a draft. */
+  async function sendRecording() {
+    const result = await voice.send();
+    if (!reply.draft.trim()) await clearDraft();
+    return result;
+  }
+
+  async function sendWords(params) {
+    const result = await post(params);
+    await clearDraft();
+    return result;
+  }
+
+  function delivery() {
+    if (voice.active()) return voice.ready() && !busy() ? sendRecording : null;
+    const params = toSend();
+    return params && (() => sendWords(params));
+  }
+
   async function sendReply() {
     if (!await prepare()) return;
-    const params = toSend();
-    if (!params) return;
+    const deliver = delivery();
+    if (!deliver) return;
     reply.sending = true;
     sync();
     try {
-      const result = await post(params);
-      await clearDraft();
+      const result = await deliver();
       if (result?.phase === "ack") void refresh();
       else await refresh();
     } catch (error) {
@@ -265,7 +294,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   async function restoreDraft(draft) {
     await saved.ready;
     if (reply.sending) return false;
-    if (state.disposed || !draft || hasContent()) return true;
+    if (state.disposed || !draft || hasContent() || voice.holds(draft.attachments)) return true;
     reply.files = draft.files || [];
     attachments?.restoreDraft();
     await saved.write({ body: draft.body || "" });
@@ -279,6 +308,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const draft = row.draft || {};
     const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
     await post(params, draft);
+    voice.landed(params.attachments);
     if (reply.draft === draft.body) await clearDraft();
     void refresh();
   }
@@ -312,9 +342,17 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   form.onsubmit = (event) => {
     event.preventDefault();
     if (terminal()) return;
-    field.focus({ preventScroll: true });
+    if (voice.recording()) {
+      void voice.stop();
+      return;
+    }
+    if (!voice.active()) field.focus({ preventScroll: true });
     void sendReply();
   };
+  voice = mountTaskVoice(form, {
+    inputId, state, upload, post, tray: () => attachments, onChange: changed,
+    queued: (error) => Boolean(failures.get(error)) && !unapplied(failures.get(error)),
+  });
   wired = true;
   sync();
 
@@ -323,6 +361,8 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     focus: () => field.focus({ preventScroll: true }),
     /** The last keystroke is saved on the way out; see `watchUiState`. */
     dispose() {
+      voice.dispose();
+      expansion.dispose();
       selection.dispose();
       mentionMenu.dispose();
       recovery.dispose();

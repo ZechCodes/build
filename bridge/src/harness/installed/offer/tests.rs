@@ -129,6 +129,7 @@ fn listed(id: &str, label: &str, hidden: bool, efforts: &[&str]) -> ListedModel 
         label: label.into(),
         hidden,
         efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+        audio_input: false,
     }
 }
 
@@ -175,6 +176,7 @@ fn a_listed_model_keeps_the_catalog_s_words_where_it_has_them() {
             supports_effort: true,
             efforts: vec!["low", "high"],
             context_window: Some(272_000),
+            audio_input: false,
         }
     );
     assert_eq!(
@@ -185,6 +187,7 @@ fn a_listed_model_keeps_the_catalog_s_words_where_it_has_them() {
             supports_effort: true,
             efforts: vec!["low", "max"],
             context_window: None,
+            audio_input: false,
         },
         "a new model arrives with the CLI's label, and only efforts Build can pass"
     );
@@ -252,6 +255,7 @@ fn claude_discovers_an_unknown_pinned_model_and_labels_its_moving_alias() {
                 label: "Claude Opus 99.7".into(),
                 hidden: false,
                 efforts: vec!["high".into(), "max".into(), "unknown".into()],
+                audio_input: false,
             },
             ListedModel {
                 resolved_id: Some("claude-opus-99-7".into()),
@@ -259,6 +263,7 @@ fn claude_discovers_an_unknown_pinned_model_and_labels_its_moving_alias() {
                 label: "Latest Opus (Claude Opus 99.7)".into(),
                 hidden: false,
                 efforts: vec!["high".into(), "max".into()],
+                audio_input: false,
             },
         ]),
     };
@@ -287,6 +292,7 @@ fn claude_does_not_offer_a_resolved_alias_below_its_known_cli_minimum() {
             label: "Latest Opus".into(),
             hidden: false,
             efforts: vec![],
+            audio_input: false,
         }]),
     };
     let known = [option(

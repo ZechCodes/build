@@ -236,9 +236,8 @@ it("repaints inherited, pending and applied observations without replacing a foc
     const group = page.locator('[data-group="compact"]');
     expect(await group.locator(".menu-slider").getAttribute("data-options")).toContain("Use inherited setting — 150k tokens from workspace");
     expect(await group.textContent()).toContain("This harness version checks the threshold between turns. A long turn can exceed it.");
-    expect(await page.locator("#railinputgauge").getAttribute("data-measure")).toBe("200k");
     await page.evaluate(() => window.__repaintMenuAgent({ compaction: { active: null, configured: { tokens: 150000 }, pending_change: null } }));
-    await page.waitForFunction(() => document.querySelector("#railinputgauge").dataset.measure === "1M");
+    await page.waitForFunction(() => !document.querySelector('[data-group="compact"]').textContent.includes("Applied at last start: 200k tokens"));
     expect(await compactionContinuity(page, { stop: true })).toEqual(uninterruptedMenu);
     expect(await page.evaluate(() => window.__menuSettingsAsked)).toEqual([]);
   });
@@ -256,7 +255,6 @@ it.each([1180, 320])("keeps older-bridge menu copy and saves honest at %spx", as
     await page.waitForFunction(() => window.__menuSettingsAnswered.length === 1);
     await page.locator(".notice.success").waitFor();
     expect(await page.locator(".notice.success").textContent()).not.toMatch(/next start|resume/i);
-    expect(await page.locator("#railinputgauge").getAttribute("data-measure")).toBe("1M");
     expect(await compactionContinuity(page, { stop: true })).toEqual(uninterruptedMenu);
     const box = await page.locator(".rail-surface-menu .splitmenu").boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);

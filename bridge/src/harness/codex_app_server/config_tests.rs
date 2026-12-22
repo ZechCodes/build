@@ -74,6 +74,7 @@ fn compaction_config_is_scoped_to_thread_open_requests_only() {
         PendingOperation::StartTurn {
             thread_id: "resume".into(),
             input: "continue".into(),
+            audio: Vec::new(),
             model: None,
             effort: None,
         },

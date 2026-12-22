@@ -19,7 +19,6 @@ import {
   projectPin,
   railBubbles,
   railEntity,
-  railStatusShape,
   railWorkStatus,
   rememberedAgentId,
   removeAgentConfirm,
@@ -761,12 +760,6 @@ describe("the pinned status line above the composer", () => {
     const row = { working_time: { since: ago(750), seconds: 750 } };
     expect(railWorkStatus(row, NOW, [], "Agent", agent({ working: true, working_time: null })).working).toBe("");
     expect(railWorkStatus(row, NOW, [], "Agent", agent({ working: true, working_time: { seconds: 5 } })).working).toBe("0:05");
-  });
-
-  it("names the lead's shape, the working clock winning over the startup line", () => {
-    expect(railStatusShape({ working: "5s", starting: "Run started · 2m ago" })).toBe("working");
-    expect(railStatusShape({ working: "", starting: "Run started · 2m ago" })).toBe("starting");
-    expect(railStatusShape({ working: "", starting: "" })).toBe("quiet");
   });
 });
 

@@ -141,13 +141,24 @@ pub(crate) fn mime_hint(path: &std::path::Path, head: &[u8]) -> &'static str {
         Some("aac") => "audio/aac",
         Some("flac") => "audio/flac",
         Some("mp4") | Some("m4v") => "video/mp4",
+        Some("webm") if is_audio_only_webm(head) => "audio/webm",
         Some("webm") => "video/webm",
+        Some("ogg") | Some("opus") => "audio/ogg",
         Some("mov") => "video/quicktime",
         Some("json") => "application/json",
         Some("pdf") => "application/pdf",
         _ if head.contains(&0u8) => "application/octet-stream",
         _ => "text/plain",
     }
+}
+
+/// Whether a WebM's track list, near the start of the file, names an audio
+/// codec and no video one. A recorded voice message and a screen recording
+/// share the extension.
+fn is_audio_only_webm(head: &[u8]) -> bool {
+    let names = |codec: &[u8]| head.windows(codec.len()).any(|window| window == codec);
+    const VIDEO: [&[u8]; 3] = [b"V_VP", b"V_AV1", b"V_MPEG4"];
+    (names(b"A_OPUS") || names(b"A_VORBIS")) && !VIDEO.into_iter().any(names)
 }
 
 pub(in crate::app) fn media_mime_hint(path: &std::path::Path) -> Option<&'static str> {
@@ -598,4 +609,20 @@ fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::P
         }
     }
     Err(format!("not an attachment on this conversation: {path}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mime_hint;
+    use std::path::Path;
+
+    #[test]
+    fn a_webm_is_audio_only_when_its_tracks_are() {
+        let webm = |head: &[u8]| mime_hint(Path::new("voice.webm"), head);
+        assert_eq!(webm(b"\x1aE\xdf\xa3..A_OPUS.."), "audio/webm");
+        assert_eq!(webm(b"\x1aE\xdf\xa3..V_VP9..A_OPUS.."), "video/webm");
+        assert_eq!(webm(b"\x1aE\xdf\xa3..A_OPUS..V_AV1.."), "video/webm");
+        assert_eq!(webm(b"unreadable"), "video/webm");
+        assert_eq!(mime_hint(Path::new("voice.ogg"), b"OggS"), "audio/ogg");
+    }
 }

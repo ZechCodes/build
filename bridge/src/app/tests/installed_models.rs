@@ -40,6 +40,7 @@ impl CliProbe for InstalledClis {
                         label: "GPT-6-Sol".into(),
                         hidden: false,
                         efforts: vec!["low".into(), "ultra".into()],
+                        audio_input: false,
                     },
                     ListedModel {
                         resolved_id: None,
@@ -47,6 +48,7 @@ impl CliProbe for InstalledClis {
                         label: "GPT-Reserve".into(),
                         hidden: true,
                         efforts: vec![],
+                        audio_input: false,
                     },
                 ]),
             },

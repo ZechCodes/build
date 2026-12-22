@@ -514,7 +514,9 @@ The three files are named `agentSurfaces*` rather than `surfaces*` because the
 SPA already uses "surface" for something else: `spa/src/core/surfaceTabs.js` is
 the agent PTY body, and tabshell and inbox call every worktree-backed view a
 surface. These mirror the `agentRail.js` / `agentRailModel.js` pair they sit
-beside, and match the export `mountAgentSurfaces`.
+beside. Since #261 `agentActivity.js` mounts them (`mountAgentActivity`), in the
+floating panel under the conversation's header; the pill row and viewer region
+described below were replaced by it.
 
 ### `agentSurfacesModel.js`
 
@@ -672,7 +674,7 @@ beside, and match the export `mountAgentSurfaces`.
   it is handed `onSendMessage(text)` by the rail and posts through the rail's
   one send path (`agentRail.js`'s `post`), so an action is an ordinary message
   with ordinary adoption and waking; never derives a key itself.
-- **Shape** `mountAgentSurfaces(host, { key, onSendMessage, onOpenThreadItem })`
+- **Shape** (now `mountAgentActivity`, #261) `mountAgentSurfaces(host, { key, onSendMessage, onOpenThreadItem })`
   → `{ set(surfaces), dispose() }`. `set` is called from the rail's paint with
   the open agent's digest; a `set` that would change nothing paints nothing.
 

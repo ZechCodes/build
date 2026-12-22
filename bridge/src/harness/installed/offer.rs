@@ -18,6 +18,10 @@ pub struct OfferedModel {
     pub efforts: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    /// Whether a recording sent to an agent on this model reaches it as sound
+    /// (`installed::listens`). Written only when it does.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub audio_input: bool,
 }
 
 impl From<&ModelOption> for OfferedModel {
@@ -28,6 +32,7 @@ impl From<&ModelOption> for OfferedModel {
             supports_effort: option.supports_effort,
             efforts: option.efforts.to_vec(),
             context_window: option.context_window,
+            audio_input: false,
         }
     }
 }
@@ -217,6 +222,7 @@ fn offered_from_list(
         supports_effort: !efforts.is_empty(),
         efforts,
         context_window: known.and_then(|option| option.context_window),
+        audio_input: false,
     }
 }
 

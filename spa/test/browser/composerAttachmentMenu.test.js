@@ -146,3 +146,22 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
     }, { width: surface === "task comment" ? 390 : 1440, height: 900, plugins: [deviceShim] });
   }, 25_000);
 }
+
+it("shuts a file's popover on a second press of its tile", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountComposer(page, basePath, "agent thread");
+    // Where a chat keeps its composer, so the popover opens above the tile.
+    await page.addStyleTag({ content: "#composer-host { position:fixed; inset:auto 0 0; height:auto; }" });
+    const picking = page.waitForEvent("filechooser");
+    await page.locator(".composer-attach .caret").click();
+    await page.locator('.composer-attach [data-action="files"]').click();
+    await (await picking).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+    const tile = page.locator(".composer-chip");
+    const popover = page.locator(".composer-file-popover:not([inert])");
+    await tile.click();
+    await popover.waitFor();
+    await tile.click();
+    expect(await popover.count()).toBe(0);
+    expect(await tile.getAttribute("aria-expanded")).toBe("false");
+  }, { width: 390, height: 720, plugins: [deviceShim] });
+}, 25_000);

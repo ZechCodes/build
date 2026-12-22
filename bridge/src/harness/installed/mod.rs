@@ -71,6 +71,9 @@ pub struct ListedModel {
     /// Kept out of the CLI's own picker, and so out of Build's.
     pub hidden: bool,
     pub efforts: Vec<String>,
+    /// The CLI says this model takes audio as input. False when it does not
+    /// say, so nothing is offered on a guess.
+    pub audio_input: bool,
 }
 
 /// Where a background ask runs.
@@ -213,6 +216,14 @@ impl Drop for PendingAsk {
     }
 }
 
+/// A model, and the harness that hands it recordings.
+type AudioRoute = (AgentProvider, &'static str);
+
+/// The routes a real recording has been heard on: the model repeated a phrase
+/// that was only in the sound. A CLI listing audio input is not enough, so a
+/// route missing here stays off.
+const VERIFIED_AUDIO_ROUTES: &[AudioRoute] = &[];
+
 /// Every CLI's last usable answer, or its latest answer until one succeeds.
 pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
@@ -222,6 +233,7 @@ pub struct Readings {
     now: Clock,
     claude_account: Option<ClaudeAccount>,
     changed: watch::Sender<u64>,
+    audio_routes: &'static [AudioRoute],
     /// Asked in place of every CLI's own probe, in a test.
     #[cfg(test)]
     stand_in: Option<&'static dyn CliProbe>,
@@ -274,6 +286,13 @@ impl Readings {
         readings
     }
 
+    /// The same readings, counting `routes` as the verified ones.
+    #[cfg(test)]
+    pub(crate) fn hearing_on(mut self: Arc<Self>, routes: &'static [AudioRoute]) -> Arc<Self> {
+        Arc::get_mut(&mut self).expect("just made").audio_routes = routes;
+        self
+    }
+
     fn with(schedule: Option<Scheduler>, now: Clock, ttl: Duration) -> Arc<Self> {
         Arc::new(Self {
             entries: Mutex::new(HashMap::new()),
@@ -283,6 +302,7 @@ impl Readings {
             now,
             claude_account: None,
             changed: watch::channel(0).0,
+            audio_routes: VERIFIED_AUDIO_ROUTES,
             #[cfg(test)]
             stand_in: None,
         })
@@ -644,7 +664,12 @@ pub fn model_offer(provider: AgentProvider) -> ModelOffer {
 pub fn model_offer_from(readings: &Arc<Readings>, provider: AgentProvider) -> ModelOffer {
     let harness = harness_for(provider);
     let reading = readings.reading(harness.binary(), harness.cli_probe());
-    harness.offer(reading.as_deref())
+    let mut offer = harness.offer(reading.as_deref());
+    for model in &mut offer.models {
+        model.audio_input =
+            hears_on_verified_route(readings, provider, &model.id, || reading.clone());
+    }
+    offer
 }
 
 /// Refuse a session on a model the installed CLI cannot run correctly, before
@@ -684,6 +709,36 @@ fn refusal(
 ) -> Option<String> {
     let model = choice.model.as_deref()?;
     harness.offer(reading).refusal(model, harness.cli_name())
+}
+
+/// Whether `choice`'s model can be handed a recording: its route is verified
+/// and the installed CLI lists it with audio input. False for a choice that
+/// names no model, and before the CLI has answered.
+pub fn listens(readings: &Arc<Readings>, choice: &ModelChoice) -> bool {
+    choice.model.as_deref().is_some_and(|model| {
+        hears_on_verified_route(readings, choice.provider, model, || {
+            let harness = harness_for(choice.provider);
+            readings.reading(harness.binary(), harness.cli_probe())
+        })
+    })
+}
+
+/// The CLI's answer is asked for only on a verified route.
+fn hears_on_verified_route(
+    readings: &Readings,
+    provider: AgentProvider,
+    model: &str,
+    reading: impl FnOnce() -> Option<Arc<CliReading>>,
+) -> bool {
+    let verified = readings.audio_routes.contains(&(provider, model));
+    verified && hears(reading().as_deref(), model)
+}
+
+fn hears(reading: Option<&CliReading>, chosen: &str) -> bool {
+    let listed = reading.and_then(|reading| reading.listed.as_ref());
+    listed.into_iter().flatten().any(|model| {
+        model.audio_input && (model.id == chosen || model.resolved_id.as_deref() == Some(chosen))
+    })
 }
 
 /// A running session of `provider` reported the version it is.

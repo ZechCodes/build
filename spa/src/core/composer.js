@@ -22,23 +22,17 @@ import {
   ICON_FILE_SPREADSHEET,
   ICON_FILE_TEXT,
   ICON_FILE_VIDEO,
+  ICON_MIC,
   ICON_PAPERCLIP,
   ICON_SEND,
   ICON_SQUARE,
-  ICON_X,
 } from "./icons.js";
-import { menuButtonMarkup, mountMenuIfChanged, mountSplitMenu } from "./splitButton.js";
+import { menuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { setMotionRowHtml } from "./motion.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
-import {
-  modelMenuLabel,
-  modelMenuSelection,
-  modelMenuTitle,
-  modelMenuNote,
-  modelSelectorOptions,
-  reasoningSelectorLabel,
-  reasoningSelectorOptions,
-} from "./agentChoice.js";
+import { openAttachmentPopover } from "./composerAttachmentPopover.js";
+import { composerExpansionOf } from "./composerExpansion.js";
+import { mountComposerSettings } from "./composerSettings.js";
+import { wireComposerTips } from "./composerTip.js";
 import { applyFieldTraits, fieldTraits } from "./fieldTraits.js";
 
 /// Mirrors the bridge's own cap (`ATTACHMENT_MAX_BYTES`). Checked here too, so
@@ -117,25 +111,28 @@ export function base64OfDataUrl(dataUrl) {
   return comma === -1 ? "" : dataUrl.slice(comma + 1);
 }
 
+export const readAsBase64 = (file) => readAsDataUrl(file).then(base64OfDataUrl);
+
 // ---- markup ---------------------------------------------------------------
 
+const CHIP_NOTES = {
+  uploading: () => "Attaching…",
+  failed: (entry) => entry.error || "Could not attach",
+  ready: (entry) => formatAttachmentSize(entry.size),
+};
+
+/// What a file's tile has to say beyond its picture: its size, or where its
+/// upload stands.
+export const attachmentNote = (entry) => (CHIP_NOTES[entry.status] || CHIP_NOTES.ready)(entry);
+
+/// A file as one small tile. Its name, preview and removal are a press away
+/// (core/composerAttachmentPopover.js), so ten files still fit in one row.
 const chipHtml = (entry, index) => {
-  const thumb = isImageAttachment(entry.mime) && entry.dataUrl
+  const picture = isImageAttachment(entry.mime) && entry.dataUrl
     ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
     : attachmentGlyphHtml(entry.name, entry.mime, "composer-chip-glyph");
-  const note = entry.status === "uploading"
-    ? "Attaching…"
-    : entry.status === "failed"
-      ? entry.error || "Could not attach"
-      : formatAttachmentSize(entry.size);
-  return `<div class="composer-chip ${esc(entry.status)}" data-index="${index}">
-    ${thumb}
-    <span class="composer-chip-meta">
-      <span class="composer-chip-name" title="${esc(entry.name)}">${esc(entry.name)}</span>
-      <span class="composer-chip-note">${esc(note)}</span>
-    </span>
-    <button type="button" class="composer-chip-remove" data-index="${index}" aria-label="Remove ${esc(entry.name)}">${ICON_X}</button>
-  </div>`;
+  return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
+    aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(`${entry.name}, ${attachmentNote(entry)}`)}">${picture}</button>`;
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
@@ -214,9 +211,10 @@ export const composerPartIds = (inputId) => ({
   file: `${inputId}file`,
   sendControl: `${inputId}sendcontrol`,
   modelMenu: `${inputId}model`,
-  reasoningMenu: `${inputId}reasoning`,
   context: `${inputId}context`,
-  gauge: `${inputId}gauge`,
+  mic: `${inputId}mic`,
+  voice: `${inputId}voice`,
+  voiceStatus: `${inputId}voicestatus`,
 });
 
 const attachmentMenuOptions = (secretAttachable, projectOnly) => [
@@ -243,23 +241,51 @@ const composerAttachmentControls = (parts, attachable, secretAttachable) => {
 export function sendControlHtml({ sendId, canInterrupt = false, hasDraft = false }) {
   const stopping = canInterrupt && !hasDraft;
   const label = stopping ? "Stop agent" : "Send message";
-  return `<button type="button" class="btn primary composer-send${stopping ? " is-stop" : ""}" id="${esc(sendId)}" data-action="${stopping ? "stop" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_SEND}</button>`;
+  return `<button type="button" class="btn primary composer-send" id="${esc(sendId)}" data-action="${stopping ? "stop-agent" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_SEND}</button>`;
 }
 
-/// The field and its action row are also used by the task comment form.
+/// Paint the one primary button as `core/composerAction.js` decided. The button
+/// itself is never replaced: swapping it beside the box being typed in is churn
+/// a phone's keyboard is sensitive to (#138). The stylesheet eases in the icon
+/// of a `data-swapped` button only, so nothing moves on the first paint.
+export function paintPrimaryButton(send, { action, label, disabled }) {
+  if (send.dataset.action !== action) {
+    if (send.dataset.action || action !== "send") {
+      send.dataset.swapped = "";
+      send.innerHTML = action === "send" ? ICON_SEND : ICON_SQUARE;
+    }
+    send.dataset.action = action;
+  }
+  if (send.disabled !== disabled) send.disabled = disabled;
+  if (send.title === label) return;
+  send.title = label;
+  send.setAttribute("aria-label", label);
+}
+
+const voiceControlHtml = (parts) =>
+  `<button type="button" class="composer-mic" id="${esc(parts.mic)}">${ICON_MIC}</button>`;
+
+const voicePanelHtml = (parts) => `<div class="composer-voice" id="${esc(parts.voice)}" role="group" aria-label="Voice message" hidden></div>
+    <span class="sr-only" id="${esc(parts.voiceStatus)}" role="status"></span>`;
+
+/// The field and its controls, also used by the task comment forms. One line
+/// at rest; `core/composerExpansion.js` opens it, and the stylesheet
+/// (styles/composer.css) lays the same nodes out either way.
 export function composerControlHtml({
   inputId, placeholder, value, readOnly, attachable, secretAttachable,
-  glassy, inline, left, beforeAttach, right,
+  glassy, left, beforeAttach, right, voice,
 }) {
   const parts = composerPartIds(inputId);
-  const classes = ["composer", attachable && "attachable", glassy && "composer-glass", inline && "composer-inline"];
+  const classes = ["composer", "composer-row", attachable && "attachable", glassy && "composer-glass"];
   return `<div class="${classes.filter(Boolean).join(" ")}">
     <textarea id="${esc(inputId)}" rows="1" ${fieldTraits("prose")} placeholder="${esc(placeholder)}"${readOnly ? " readonly" : ""}>${esc(value)}</textarea>
+    ${voice ? voicePanelHtml(parts) : ""}
     <div class="composer-bar">
-      ${left ?? ""}
+      ${left ? `<div class="composer-lead">${left}</div>` : ""}
       <div class="composer-actions">
         ${beforeAttach ?? ""}
         ${composerAttachmentControls(parts, attachable, secretAttachable)}
+        ${voice ? voiceControlHtml(parts) : ""}
         ${right ?? ""}
       </div>
     </div>
@@ -267,13 +293,21 @@ export function composerControlHtml({
   </div>`;
 }
 
+/// What goes with the message, in one row that scrolls sideways above the box:
+/// the files first, then what the writer is looking at.
+export function composerPreviewsHtml(inputId, { attachable = true, context = false } = {}) {
+  const parts = composerPartIds(inputId);
+  return `<div class="composer-previews">
+      ${attachable ? `<div class="composer-tray" id="${esc(parts.tray)}" hidden></div>` : ""}
+      ${context ? `<div class="composer-context" id="${esc(parts.context)}" hidden></div>` : ""}
+    </div>`;
+}
+
 /// The composer's markup. `attachable` adds the paperclip and the tray; a
 /// surface with no upload path renders the plain box. `modelMenu` opens the
-/// slot on the row's left for the model menu (`mountComposerModelMenu` fills
-/// it); a surface that passes neither renders the row it always did.
-/// A conversation's composer (`modelMenu`) also keeps the room beside the
-/// paperclip that its context gauge reads out over; the gauge itself is
-/// `composerGaugeHtml`, placed by the caller outside the box (#138).
+/// slot on the row's left for the model settings (`mountComposerModelMenu`
+/// fills it) and keeps the room beside it that the agent's runtime reads out
+/// over; the runtime itself is placed by the caller outside the box (#138).
 /// `canInterrupt` is what the send control is showing right now — a poll moves
 /// it in place rather than rebuilding the box around it.
 export function composerHtml({
@@ -285,136 +319,33 @@ export function composerHtml({
   secretAttachable = false,
   canInterrupt = false,
   modelMenu = false,
+  voice = false,
   glassy,
 }) {
   const parts = composerPartIds(inputId);
-  const choices = modelMenu ? `<div class="composer-choice-controls">
-    <div class="composer-model" id="${esc(parts.modelMenu)}"></div>
-    <div class="composer-reasoning" id="${esc(parts.reasoningMenu)}"></div>
-  </div>` : "";
-  const hint = `<span class="hint" id="${esc(hintId)}"></span>`;
+  const lead = modelMenu
+    ? `<span class="composer-runtime-room" aria-hidden="true"></span><div class="composer-model" id="${esc(parts.modelMenu)}"></div>`
+    : "";
   const send = `<div class="composer-send-control" id="${esc(parts.sendControl)}">${sendControlHtml({ sendId, canInterrupt })}</div>`;
   return `<div class="thread-composer">
-    <div class="composer-context" id="${esc(parts.context)}" hidden></div>
-    ${attachable ? `<div class="composer-tray" id="${esc(parts.tray)}" hidden></div>` : ""}
-    ${composerControlHtml({
-      inputId, placeholder, attachable, secretAttachable, glassy, left: choices + hint, right: send,
-      beforeAttach: modelMenu ? '<span class="composer-gauge-room" aria-hidden="true"></span>' : "",
-    })}
+    ${composerPreviewsHtml(inputId, { attachable, context: true })}
+    <span class="hint" id="${esc(hintId)}" role="status"></span>
+    ${composerControlHtml({ inputId, placeholder, attachable, secretAttachable, glassy, voice, left: lead, right: send })}
   </div>`;
 }
 
-/// The context gauge, empty and hidden until `mountContextGauge` writes it.
-/// It ticks as the agent works, so it stands outside the box being typed in
-/// rather than in the bar: a phone's keyboard lost swipes and taps while the
-/// rail rewrote things around the text, and the room the bar keeps for it
-/// (`.composer-gauge-room`) is never written. The stylesheet lays it over that
-/// room. It takes focus so the keyboard reaches its expanded figure too.
-export const composerGaugeHtml = (inputId) =>
-  `<span class="composer-gauge" id="${esc(composerPartIds(inputId).gauge)}" role="note" tabindex="0" hidden></span>`;
+// ---- the model settings ---------------------------------------------------
 
-// ---- the model menu -------------------------------------------------------
-
-/// What one painting of the menu says, as one string to compare the next
-/// against.
-const choiceKey = (provider, choice, activeModel, activeEffort) =>
-  [provider, choice.model || "", choice.effort || "", activeModel || "", activeEffort || ""].join("/");
-
-/// Wire the menu on the composer's left: what the NEXT turn will run on.
-///
-/// `onChoose(next)` gets the whole reconciled choice — the caller decides where
-/// it goes, which is the bridge for an agent that exists and a draft for one
-/// the first send will create. Returns a controller whose `set(catalog,
-/// provider, choice)` paints it; a call that would change nothing repaints
-/// nothing, because a poll must not shut a menu the human just opened.
-export function mountComposerModelMenu(root, { ids, onChoose, cacheKey = null }) {
-  const parts = composerPartIds(ids.input);
-  const modelSlot = root.querySelector(`#${parts.modelMenu}`);
-  const reasoningSlot = root.querySelector(`#${parts.reasoningMenu}`);
-  if (!modelSlot || !reasoningSlot) return null;
-
-  // What the menu on screen was painted from: the choice, in words, and the
-  // catalog it was read out of — which lands after the first paint and brings
-  // the models with it.
-  let painted = null;
-  let paintedCatalog = null;
-  let closeModelMenu = null;
-  let closeReasoningMenu = null;
-  let openModelMenu = null;
-  let openReasoningMenu = null;
-  let savedOpen = null;
-  let menuRecord = null;
-  const applySavedMenu = () => {
-    if (savedOpen === "model") {
-      closeReasoningMenu?.(false);
-      openModelMenu?.(false);
-    } else if (savedOpen === "reasoning") {
-      closeModelMenu?.(false);
-      openReasoningMenu?.(false);
-    } else {
-      closeModelMenu?.(false);
-      closeReasoningMenu?.(false);
-    }
-  };
-  const writeOpen = (kind) => (open) => {
-    if (menuRecord) void menuRecord.write({ open: open ? kind : null });
-  };
-
-  const render = (catalog, provider, choice, activeModel, activeEffort) => {
-    closeModelMenu?.(false);
-    closeReasoningMenu?.(false);
-    painted = choiceKey(provider, choice, activeModel, activeEffort);
-    paintedCatalog = catalog;
-    const choose = (action) => {
-      const next = modelMenuSelection(action, choice);
-      if (menuRecord) {
-        savedOpen = null;
-        onChoose(next);
-        void menuRecord.write({ open: null });
-        return;
-      }
-      render(catalog, provider, next, activeModel, activeEffort);
-      onChoose(next);
-    };
-    modelSlot.innerHTML = menuButtonMarkup(
-      modelMenuLabel(catalog, provider, { ...choice, effort: "" }, activeModel),
-      modelSelectorOptions(catalog, provider, choice),
-      { title: modelMenuTitle(catalog, provider, choice, activeModel), arrow: false, note: modelMenuNote(catalog, provider) },
-    );
-    ({ closeMenu: closeModelMenu, openMenu: openModelMenu } = mountSplitMenu(modelSlot, {
-      onChoose: choose,
-      onOpenChange: writeOpen("model"),
-    }));
-    const reasoningOptions = reasoningSelectorOptions(catalog, provider, choice, activeModel, activeEffort);
-    reasoningSlot.hidden = reasoningOptions.length === 0;
-    reasoningSlot.innerHTML = reasoningOptions.length
-      ? menuButtonMarkup(reasoningSelectorLabel(catalog, provider, choice, activeModel, activeEffort), reasoningOptions, { title: "Reasoning level for the next turn", arrow: false })
-      : "";
-    const reasoning = reasoningOptions.length
-      ? mountSplitMenu(reasoningSlot, { onChoose: choose, onOpenChange: writeOpen("reasoning") })
-      : null;
-    closeReasoningMenu = reasoning?.closeMenu || null;
-    openReasoningMenu = reasoning?.openMenu || null;
-    applySavedMenu();
-  };
-
-  if (cacheKey) menuRecord = watchUiState(uiAddress({ entityId: cacheKey, view: "composer", kind: "menu", sub: "model" }), (saved) => {
-    savedOpen = saved?.open || null;
-    applySavedMenu();
-  });
-
-  return {
-    ready: menuRecord?.ready || Promise.resolve(),
-    dispose() {
-      menuRecord?.dispose({ flushPending: false });
-      closeModelMenu?.(false);
-      closeReasoningMenu?.(false);
-    },
-    set(catalog, provider, choice, activeModel = "", activeEffort = "") {
-      if (choiceKey(provider, choice, activeModel, activeEffort) === painted && catalog === paintedCatalog) return;
-      render(catalog, provider, choice, activeModel, activeEffort);
-    },
-  };
+/// Wire the model button on the composer's left: what the NEXT turn will run
+/// on. `onChoose(next)` gets the whole reconciled choice — the caller decides
+/// where it goes, which is the bridge for an agent that exists and a draft for
+/// one the first send will create. `set(catalog, provider, choice)` paints it.
+export function mountComposerModelMenu(root, { ids, onChoose }) {
+  const slot = root.querySelector(`#${composerPartIds(ids.input).modelMenu}`);
+  if (!slot) return null;
+  const input = root.querySelector(`#${ids.input}`);
+  const hold = () => composerExpansionOf(input)?.hold() || (() => {});
+  return { ready: Promise.resolve(), ...mountComposerSettings(slot, { onChoose, hold }) };
 }
 
 // ---- the tray -------------------------------------------------------------
@@ -464,19 +395,32 @@ export function mountComposerAttachments(root, {
     if (writeAttachments) writeAttachments(entries);
   };
 
+  let popover = null;
+  const remove = (entry) => {
+    entries = entries.filter((other) => other !== entry);
+    persist();
+    render();
+  };
+  const showEntry = (tile, entry) => {
+    const release = composerExpansionOf(input)?.hold() || (() => {});
+    popover = openAttachmentPopover(tile, entry, {
+      onRemove: () => { remove(entry); input.focus({ preventScroll: true }); },
+      onRetry: () => send(entry),
+      onClose: () => { popover = null; release(); },
+    });
+  };
+
   const render = () => {
+    popover?.close();
     setMotionRowHtml(tray, `${entries.map(chipHtml).join("")}${extraChipsHtml()}`);
-    tray.querySelectorAll(":scope > .composer-chip [data-index]").forEach((button) => {
-      button.onclick = () => {
-        entries = entries.filter((_, index) => index !== Number(button.dataset.index));
-        persist();
-        render();
-        onChange();
-      };
+    tray.querySelectorAll(":scope > .composer-chip[data-index]").forEach((tile) => {
+      const entry = entries[Number(tile.dataset.index)];
+      tile.onclick = () => (popover ? popover.close(true) : showEntry(tile, entry));
     });
     wireExtraChips(tray);
     onChange();
   };
+  wireComposerTips(tray);
 
   const settle = (entry, promise) =>
     promise.then(
@@ -503,6 +447,20 @@ export function mountComposerAttachments(root, {
     if (entry.status === "uploading" && entry.pending) settle(entry, entry.pending);
   }
 
+  const send = (entry) => {
+    entry.status = "uploading";
+    entry.error = "";
+    entry.pending = readAsDataUrl(entry.file).then((dataUrl) => {
+      // Kept for the thumbnail: the read already cost the bytes, so an image
+      // preview is free and no object URL needs revoking.
+      if (isImageAttachment(entry.mime)) entry.dataUrl = dataUrl;
+      return upload(entry.file, base64OfDataUrl(dataUrl));
+    });
+    settle(entry, entry.pending);
+    persist();
+    render();
+  };
+
   const addFiles = (files) => {
     const room = ATTACHMENTS_PER_MESSAGE_MAX - entries.length;
     const accepted = [...files].filter(Boolean).slice(0, Math.max(0, room));
@@ -522,18 +480,11 @@ export function mountComposerAttachments(root, {
         dataUrl: "",
         descriptor: null,
         error: "",
+        file,
       };
       entries = [...entries, entry];
-      entry.pending = readAsDataUrl(file).then((dataUrl) => {
-        // Kept for the thumbnail: the read already cost the bytes, so an image
-        // preview is free and no object URL needs revoking.
-        if (isImageAttachment(entry.mime)) entry.dataUrl = dataUrl;
-        return upload(file, base64OfDataUrl(dataUrl));
-      });
-      settle(entry, entry.pending);
+      send(entry);
     }
-    persist();
-    render();
   };
 
   let secretEnabled = secretAttachable === true;

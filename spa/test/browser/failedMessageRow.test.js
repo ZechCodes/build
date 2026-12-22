@@ -123,7 +123,7 @@ it.each([
     const input = page.locator("#railinput");
     await expect.poll(() => input.evaluate((node) => document.activeElement === node)).toBe(true);
     expect(await input.inputValue()).toBe("Here are my notes on the header spacing.");
-    expect(await page.locator(".rail-panel").getByText("notes.txt").isVisible()).toBe(true);
+    expect(await page.locator(".rail-panel .composer-tray").getByRole("button", { name: /^notes\.txt, / }).isVisible()).toBe(true);
     expect(await page.evaluate(() => window.__posts.length)).toBe(1);
     await capture("edited");
   }, viewport);

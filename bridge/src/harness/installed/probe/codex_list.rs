@@ -180,6 +180,8 @@ struct ListedEntry {
     hidden: bool,
     #[serde(default)]
     supported_reasoning_efforts: Vec<ListedEffort>,
+    #[serde(default)]
+    input_modalities: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +205,7 @@ impl ListedModel {
             resolved_id: None,
             id,
             hidden: entry.hidden,
+            audio_input: entry.input_modalities.iter().any(|kind| kind == "audio"),
             efforts: entry
                 .supported_reasoning_efforts
                 .into_iter()

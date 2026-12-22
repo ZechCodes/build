@@ -2,15 +2,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { motionBeat, recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
-import { mountAgentSurfaces } from "../src/core/agentSurfaces.js";
+import { mountAgentActivity } from "../src/core/agentActivity.js";
 import { resetMemoryCache } from "./memoryCache.js";
 import {
-  AGENT_ENTRY_KIND,
-  CHECKLIST_ENTRY_KIND,
   SHELL_ENTRY_KIND,
   WORKFLOW_ENTRY_KIND,
 } from "../src/core/agentSurfacesModel.js";
-import { surfacesSnapshot } from "./surfacesFixture.js";
 
 vi.mock("../src/core/notify.js", () => ({ notifyError: () => {}, notifySuccess: () => {} }));
 vi.mock("../src/core/localCache.js", () => import("./memoryCache.js"));
@@ -21,34 +18,17 @@ const SURFACES_KEY = "branch-1:agent-1";
 let started = [];
 let block = null;
 
-const pillHost = () => document.getElementById("rail-status-pills");
-const viewerHost = () => document.getElementById("rail-surfaces-viewer");
-const pills = () => [...pillHost().querySelectorAll(".surface-pill")];
-const pillOf = (kind) => pillHost().querySelector(`[data-surface-kind="${kind}"]`);
-const capOf = (kind) => pillOf(kind).querySelector(".surface-pill-count");
+const activityHost = () => document.getElementById("rail-activity");
+const viewerHost = () => activityHost().querySelector("[data-floating-panels-body]");
+const pillOf = (kind) => activityHost().querySelector(`[data-floating-panel="${kind}"]`);
 const animationsOn = (element) => started.filter((run) => run.element === element);
-
-const checklistOnly = (state) => ({ checklist: [{ id: "c1", subject: "Land the fold", state }] });
-const workflowOnly = (state) => ({ workflows: [{ id: "w1", name: "Review", state }] });
 
 const mount = () => {
   document.body.innerHTML = `<div class="rail-panel">
+    <div id="rail-activity"></div>
     <div class="rail-body" id="rail-body"></div>
-    <div class="rail-surfaces-viewer" id="rail-surfaces-viewer" hidden></div>
-    <div class="rail-composer" id="rail-composer">
-      <div class="rail-status" id="rail-status">
-        <span class="rail-status-lead" id="rail-status-lead"></span>
-        <div class="rail-status-pills" id="rail-status-pills"></div>
-        <span class="rail-status-git" id="rail-status-git"></span>
-      </div>
-    </div>
   </div>`;
-  block = mountAgentSurfaces({
-    pillHost: pillHost(),
-    viewerHost: viewerHost(),
-    key: SURFACES_KEY,
-    onOpenThreadItem: () => {},
-  });
+  block = mountAgentActivity(activityHost(), { key: SURFACES_KEY, onOpenThreadItem: () => {} });
   return block;
 };
 
@@ -65,93 +45,6 @@ afterEach(async () => {
   stopRecordingAnimations();
   started = [];
   document.body.innerHTML = "";
-});
-
-describe("a pill arriving and leaving the strip", () => {
-  it("grows one that arrives and shrinks one that leaves before it is taken out", async () => {
-    const surfaces = mount();
-    surfaces.set(checklistOnly("in_progress"));
-    await motionBeat();
-
-    const [pill] = pills();
-    expect(pill).toBeTruthy();
-    expect(animationsOn(pill)[0].keyframes[0]).toHaveProperty("width");
-    await settleMotion();
-    expect(pill.hidden).toBe(false);
-
-    started.length = 0;
-    surfaces.set({});
-    await motionBeat();
-
-    expect(animationsOn(pill)[0]).toBeTruthy();
-    expect(animationsOn(pill)[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
-    expect(pillHost().contains(pill)).toBe(true);
-
-    await settleMotion();
-    expect(pillHost().contains(pill)).toBe(false);
-  });
-});
-
-describe("the cap a pill's count rides in", () => {
-  it("sits at the pill's end, behind its label", async () => {
-    const surfaces = mount();
-    surfaces.set(checklistOnly("in_progress"));
-    await settleMotion();
-
-    const pill = pillOf(CHECKLIST_ENTRY_KIND);
-    expect([...pill.children].map((child) => child.className)).toEqual([
-      "surface-pill-label",
-      "surface-pill-count",
-    ]);
-    expect(capOf(CHECKLIST_ENTRY_KIND).textContent).toBe("0/1");
-  });
-
-  it("keeps task progress visible as work completes", async () => {
-    const surfaces = mount();
-    surfaces.set(checklistOnly("pending"));
-    await settleMotion();
-
-    const pill = pillOf(CHECKLIST_ENTRY_KIND);
-    const cap = capOf(CHECKLIST_ENTRY_KIND);
-    expect(cap.hidden).toBe(false);
-    expect(cap.textContent).toBe("0/1");
-
-    surfaces.set(checklistOnly("completed"));
-    await settleMotion();
-
-    expect(cap.hidden).toBe(false);
-    expect(cap.textContent).toBe("1/1");
-    expect(pillOf(CHECKLIST_ENTRY_KIND)).toBe(pill);
-    expect(pill.contains(cap)).toBe(true);
-  });
-
-  it("grows a running count into place and shrinks it away when work finishes", async () => {
-    const surfaces = mount();
-    surfaces.set(workflowOnly("done"));
-    await settleMotion();
-
-    const pill = pillOf(WORKFLOW_ENTRY_KIND);
-    const cap = capOf(WORKFLOW_ENTRY_KIND);
-    expect(cap.hidden).toBe(true);
-
-    started.length = 0;
-    surfaces.set(workflowOnly("running"));
-    await motionBeat();
-    expect(animationsOn(cap)[0].keyframes[0]).toEqual({ width: "0px", opacity: 0 });
-    await settleMotion();
-    expect(cap.hidden).toBe(false);
-    expect(cap.textContent).toBe("1");
-
-    started.length = 0;
-    surfaces.set(workflowOnly("done"));
-    await motionBeat();
-    expect(animationsOn(cap)[0].keyframes[1]).toEqual({ width: "0px", opacity: 0 });
-    await settleMotion();
-
-    expect(cap.hidden).toBe(true);
-    expect(pillOf(WORKFLOW_ENTRY_KIND)).toBe(pill);
-    expect(pill.contains(cap)).toBe(true);
-  });
 });
 
 describe("the rows of an open viewer", () => {
@@ -192,69 +85,6 @@ describe("the rows of an open viewer", () => {
 
     await settleMotion();
     expect(viewerHost().contains(arriving)).toBe(false);
-  });
-});
-
-describe("completed history", () => {
-  it("grows and shrinks from the header control with the card's height motion", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    pillOf(AGENT_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    const completed = viewerHost().querySelector(".surface-completed");
-    const history = viewerHost().querySelector(".surface-history-toggle");
-    started.length = 0;
-    history.click();
-    await vi.waitFor(() => expect(animationsOn(completed)).toHaveLength(1));
-
-    expect(history.getAttribute("aria-pressed")).toBe("true");
-    expect(animationsOn(completed)[0].keyframes[0]).toEqual({ height: "0px", opacity: 0 });
-    await settleMotion();
-    expect(completed.open).toBe(true);
-
-    started.length = 0;
-    history.click();
-    await vi.waitFor(() => expect(animationsOn(completed)).toHaveLength(1));
-    expect(history.getAttribute("aria-pressed")).toBe("false");
-    expect(animationsOn(completed)[0].keyframes[1]).toEqual({ height: "0px", opacity: 0 });
-    await settleMotion();
-    expect(completed.open).toBe(false);
-  });
-
-  it("keeps an explicit close through a poll during its exit, then opens normally again", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    pillOf(AGENT_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    const completed = viewerHost().querySelector(".surface-completed");
-    const history = viewerHost().querySelector(".surface-history-toggle");
-    history.click();
-    await vi.waitFor(() => expect(history.getAttribute("aria-pressed")).toBe("true"));
-    await settleMotion();
-    completed.querySelector(".surface-agent-summary").click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    history.click();
-    const updated = surfacesSnapshot();
-    updated.subagents[0] = { ...updated.subagents[0], tokens: 1400 };
-    surfaces.set(updated);
-    await vi.waitFor(() => expect(history.getAttribute("aria-pressed")).toBe("false"));
-    await settleMotion();
-
-    expect(history.getAttribute("aria-pressed")).toBe("false");
-    expect(completed.open).toBe(false);
-    expect(completed.hidden).toBe(false);
-
-    history.click();
-    await vi.waitFor(() => expect(history.getAttribute("aria-pressed")).toBe("true"));
-    await settleMotion();
-    expect(history.getAttribute("aria-pressed")).toBe("true");
-    expect(completed.open).toBe(true);
-    expect(completed.hidden).toBe(false);
   });
 });
 
@@ -311,98 +141,5 @@ describe("the phases an open workflow stacks", () => {
 
     await settleMotion();
     expect(viewerHost().contains(leaving)).toBe(false);
-  });
-});
-
-describe("the viewer at the bottom of the conversation", () => {
-  it("grows by its height when a kind opens", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    await settleMotion();
-
-    started.length = 0;
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await motionBeat();
-
-    expect(animationsOn(viewerHost())[0].keyframes[0]).toEqual({ height: "0px", opacity: 0 });
-    await settleMotion();
-    expect(viewerHost().hidden).toBe(false);
-    expect(viewerHost().querySelector(".surface-shells")).not.toBe(null);
-  });
-
-  it("shrinks away before its content is let go", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    started.length = 0;
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await motionBeat();
-
-    expect(animationsOn(viewerHost())[0].keyframes[1]).toEqual({ height: "0px", opacity: 0 });
-    expect(viewerHost().querySelector(".surface-shells")).not.toBe(null);
-
-    await settleMotion();
-    expect(viewerHost().hidden).toBe(true);
-    expect(viewerHost().innerHTML).toBe("");
-  });
-
-  it("takes the frame back when the same kind is pressed again mid-shrink", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    started.length = 0;
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await motionBeat();
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    expect(viewerHost().hidden).toBe(false);
-    expect(viewerHost().querySelector(".surface-shells")).not.toBe(null);
-    expect(pillOf(SHELL_ENTRY_KIND).getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("is hidden and empty when the panel is disposed mid-reveal", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    await settleMotion();
-
-    pillOf(SHELL_ENTRY_KIND).click();
-
-    await block.settled();
-    await motionBeat();
-    surfaces.dispose();
-    block = null;
-    await settleMotion();
-
-    expect(viewerHost().hidden).toBe(true);
-    expect(viewerHost().innerHTML).toBe("");
-  });
-
-  it("swaps one kind for another without moving at all", async () => {
-    const surfaces = mount();
-    surfaces.set(surfacesSnapshot());
-    pillOf(SHELL_ENTRY_KIND).click();
-    await block.settled();
-    await settleMotion();
-
-    started.length = 0;
-    pillOf(CHECKLIST_ENTRY_KIND).click();
-    await block.settled();
-    await motionBeat();
-
-    expect(animationsOn(viewerHost())).toEqual([]);
-    expect(viewerHost().hidden).toBe(false);
-    expect(viewerHost().querySelector(".surface-checklist")).not.toBe(null);
-    expect(viewerHost().querySelector(".surface-shells")).toBe(null);
   });
 });

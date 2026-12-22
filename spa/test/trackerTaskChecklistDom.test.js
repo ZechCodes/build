@@ -22,7 +22,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
   deviceWatch: () => ({ away: () => true, reconnecting: () => true, moved: () => () => {} }),
 }));
 vi.mock("../src/core/deviceContexts.js", async (original) => {
-  const context = { active: () => true };
+  const context = { active: () => true, modelCatalog: async () => null };
   return { ...await original(), contextFor: () => context,
     whenGreeted: async (_context, dispatch) => ({ sent: dispatch(() => true), stands: () => true }) };
 });

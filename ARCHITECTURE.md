@@ -7731,6 +7731,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   keeps `ui-*` records until they are carried. Both databases share the
   connection handling in `spa/src/core/idbDatabase.js` and the key, stamp and
   announcement helpers in `spa/src/core/idbRecords.js`.
+- **Create agent drafts in two tabs** (#283). Every tab's create modal opens on
+  one saved draft, the slot. A form that is behind it never writes over it:
+  `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
+  that writes, for an autosave, a page-exit replay, a draft put back after a
+  failed create, and a clear. A refused edit goes on a shelf record under its
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
+  (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
+  changes the form on its own. Both edits keep the draft's creation id, so they
+  still make one agent. A changed project alone is not a conflict. The slot
+  passes its own `store` to `watchUiState`; other records keep newest-wins.
 - **Draft ownership cleanup** (#209). `spa/src/core/uiDraftLifetime.js`
   runs after an ordinary sync pass or push delivery finishes writing,
   detached from the path that paints the cache. Each list's write transaction

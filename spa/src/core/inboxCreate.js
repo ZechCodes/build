@@ -29,8 +29,10 @@ import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } 
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
 import { closeAgentCreate } from "./inboxAgentLedger.js";
-import { holdsAgentDraft, openDraftSlot } from "./inboxDraftSlot.js";
-import { openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
+import { openDraftSlot } from "./inboxDraftSlot.js";
+import { holdsAgentDraft } from "./inboxDraftStore.js";
+import { mountOtherDrafts } from "./inboxOtherDrafts.js";
+import { continuedDraft, openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
 
@@ -61,6 +63,7 @@ const dialogHtml = (title) => modalDialogHtml(`
     </label>
     <div class="error" role="alert" data-project-error hidden></div>
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
+    <div data-other-drafts aria-live="polite" hidden></div>
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
 /** What an agent draft from an earlier create says about it. */
@@ -180,7 +183,13 @@ export function openInboxCreate(kind, options = {}) {
   const panelHost = dialog.querySelector("[data-create-panel]");
 
   const slot = openDraftSlot(draftAddress(kind), record);
-  const holdPicker = (held) => { picker.disabled = held; };
+  const otherDrafts = kind === "agent" ? mountOtherDrafts(dialog.querySelector("[data-other-drafts]"), {
+    slot, address: draftAddress(kind), onShow: showOther, focusHome: () => picker,
+  }) : null;
+  const holdPicker = (held) => {
+    picker.disabled = held;
+    otherDrafts?.hold(held);
+  };
 
   /** Close, then go to `route`. A reader who already dismissed the modal, or
    *  who left `page` since, stays where they are. */
@@ -231,26 +240,42 @@ export function openInboxCreate(kind, options = {}) {
       throw new Error(START_OVER_UNSAVED);
     }
     const clearing = slot.clear();
-    for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
+    emptyRecord();
     const other = await clearing;
-    if (other) take(await openingAgentRecord(other, lists));
-    if (!state.done) showFresh();
+    take(other && await openingAgentRecord(other, lists));
+    if (!state.done) showFresh(holdsAgentDraft(record) ? OTHER_DRAFT_KEPT : "");
   }
 
-  /** Make `draft` the one the form edits. */
-  function take(draft) {
+  function emptyRecord() {
+    for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
+  }
+
+  /** Make `draft` the one the form edits. `shelved` names its shelf entry. */
+  function take(draft, shelved) {
     Object.assign(record, draft || {});
-    slot.adopt();
+    slot.adopt(shelved);
+    void otherDrafts?.refresh();
+  }
+
+  /** Put another saved draft in the form. The one it held is saved first, and
+   *  stays listed. */
+  async function showOther({ draft, shelved }) {
+    const next = await continuedDraft(draft);
+    if (state.done || picker.disabled) return;
+    void slot.flush().catch(() => {});
+    emptyRecord();
+    take(next, shelved);
+    showFresh();
   }
 
   /** Mount the panel again on the record as it now is. */
-  function showFresh() {
+  function showFresh(note = "") {
     state.projectKey = initialProjectKey(state.choices, record.projectKey);
     paintPicker();
     mountPanel();
     void slot.resume();
     holdPicker(false);
-    if (holdsAgentDraft(record)) state.panel?.say(OTHER_DRAFT_KEPT);
+    if (note) state.panel?.say(note);
     picker.focus({ preventScroll: true });
   }
 
@@ -299,6 +324,7 @@ export function openInboxCreate(kind, options = {}) {
     state.done = true;
     state.away?.();
     state.panel?.dispose();
+    otherDrafts?.dispose();
     slot.dispose();
   }
 

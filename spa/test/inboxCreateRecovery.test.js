@@ -956,3 +956,337 @@ describe.each([["with", true], ["without", false]])("a newer draft saved in anot
       expect(paramsOf("agent.add").at(-1).creation_id).not.toBe(first.creation_id);
     });
 });
+
+// Typing autosaves. A tab whose form is behind the saved draft must not put its
+// own text over it, and must not lose that text either (#283).
+describe("typing in two tabs on one draft", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  const saved = () => new Promise((done) => setTimeout(done, 250));
+  const rename = (dialog, name) => {
+    dialog.querySelector("[name=agent-label]").value = name;
+    dialog.querySelector("[name=agent-label]").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const nameIn = (dialog) => dialog.querySelector("[name=agent-label]").value;
+  const othersIn = (dialog) => [...dialog.querySelectorAll("[data-other-draft]")];
+  const otherNames = (dialog = field("form").closest(".inbox-create")) =>
+    othersIn(dialog).map((row) => row.querySelector("[data-other-name]").textContent);
+  const press = async (dialog, action) => {
+    othersIn(dialog)[0].querySelector(`[data-other-${action}]`).click();
+    await saved();
+  };
+  const here = () => field("form").closest(".inbox-create");
+
+  /** "Rail" is open in both tabs. This one then saves "Newer". */
+  const behindNewer = async () => {
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await saved();
+    const { form, opened: modal } = await openTab();
+    await open();
+    type("[name=agent-label]", "Newer");
+    await saved();
+    return { modal, dialog: form.closest(".inbox-create") };
+  };
+
+  it("keeps the newer draft and the stale tab's edit, across a reload", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    expect(nameIn(stale.dialog)).toBe("Stale edit");
+    expect(otherNames(stale.dialog)).toEqual(["Newer"]);
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual(["Stale edit"]);
+  });
+
+  it("goes on keeping both as each tab types", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale one");
+    await saved();
+    type("[name=agent-label]", "Newer two");
+    await saved();
+    rename(stale.dialog, "Stale two");
+    await saved();
+    expect(otherNames(stale.dialog)).toEqual(["Newer two"]);
+    expect(otherNames()).toEqual(["Stale two"]);
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer two");
+    expect(otherNames()).toEqual(["Stale two"]);
+  });
+
+  it("moves the form between the drafts without losing either", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    await press(stale.dialog, "show");
+    expect(nameIn(stale.dialog)).toBe("Newer");
+    expect(otherNames(stale.dialog)).toEqual(["Stale edit"]);
+    await press(stale.dialog, "show");
+    expect(nameIn(stale.dialog)).toBe("Stale edit");
+    rename(stale.dialog, "Stale edit, longer");
+    await saved();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual(["Stale edit, longer"]);
+  });
+
+  it("keeps an edit made just before another draft is shown", async () => {
+    const stale = await behindNewer();
+    await flush();
+    expect(otherNames(stale.dialog)).toEqual(["Newer"]);
+    rename(stale.dialog, "Last words");
+    await press(stale.dialog, "show");
+    expect(nameIn(stale.dialog)).toBe("Newer");
+    expect(otherNames(stale.dialog)).toEqual(["Last words"]);
+  });
+
+  it("discards only the draft it is asked to", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    await press(here(), "discard");
+    expect(otherNames()).toEqual([]);
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual([]);
+  });
+
+  /** The stale page ends with its write still waiting: only its journal has
+   *  the edit. Answers how to put that journal in front of the next page. */
+  const loseWrite = async (stale) => {
+    rename(stale.dialog, "Unsaved edit");
+    const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => { throw new DOMException("Gone", "AbortError"); });
+    window.dispatchEvent(new Event("pagehide"));
+    const journal = { ...sessionStorage };
+    await flush();
+    put.mockRestore();
+    expect(Object.keys(journal)).toHaveLength(1);
+    return () => Object.entries(journal).forEach(([key, value]) => sessionStorage.setItem(key, value));
+  };
+
+  it.each(["before", "after"])("keeps both when a reload replays an edit made %s the newest save", async (when) => {
+    const stale = await behindNewer();
+    const saveNewest = async () => {
+      type("[name=agent-label]", "Newest");
+      await saved();
+    };
+    if (when === "after") await saveNewest();
+    const replay = await loseWrite(stale);
+    if (when === "before") await saveNewest();
+    await reload();
+    replay();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newest");
+    expect(otherNames()).toEqual(["Unsaved edit"]);
+  });
+
+  it("leaves nothing behind when the stale tab typed nothing", async () => {
+    const stale = await behindNewer();
+    await stale.modal.close();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual([]);
+  });
+
+  it("does not take an edit in one tab after another for a conflict", async () => {
+    await behindNewer();
+    await opened.close();
+    await open();
+    type("[name=agent-label]", "Newer still");
+    await saved();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer still");
+    expect(otherNames()).toEqual([]);
+  });
+
+  it("makes the stale tab's agent and keeps the newer draft", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await saved();
+    expect(paramsOf("agent.add").map((params) => params.name)).toEqual(["Stale edit"]);
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual([]);
+  });
+
+  it("keeps an unfinished create recoverable from a draft that was set aside", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+    await pressCreate();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(recovery().hidden).toBe(false);
+    await press(here(), "show");
+    expect(field("[name=agent-label]").value).toBe("Stale edit");
+    expect(recovery().hidden).toBe(false);
+    expect(otherNames()).toEqual(["Newer"]);
+  });
+
+  it("sets a failed create aside when a newer draft took the slot meanwhile", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    answers["agent.add"] = () => Promise.reject(new Error("No room"));
+    stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await saved();
+    expect(stale.dialog.querySelector(".inbox-create-error").textContent).toContain("No room");
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual(["Stale edit"]);
+  });
+
+  it("keeps an edit that was waiting when its create was refused", async () => {
+    const stale = await behindNewer();
+    await pressCreate();
+    await open();
+    fill("project", "Second");
+    await saved();
+    rename(stale.dialog, "Late edit");
+    stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await saved();
+    expect(paramsOf("agent.add").map((params) => params.name)).toEqual(["Newer"]);
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Second");
+    expect(otherNames()).toEqual(["Late edit"]);
+  });
+
+  it("keeps both edits when two tabs show the same draft set aside", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Aside");
+    await saved();
+    await stale.modal.close();
+    await press(here(), "show");
+    const { form } = await openTab();
+    const first = form.closest(".inbox-create");
+    await open();
+    await press(here(), "show");
+    expect([nameIn(first), nameIn(here())]).toEqual(["Aside", "Aside"]);
+    rename(first, "Aside one");
+    await saved();
+    type("[name=agent-label]", "Aside two");
+    await saved();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames().sort()).toEqual(["Aside one", "Aside two"]);
+  });
+
+  /** "Newer" is in the slot, "Aside" is on the shelf, and this form shows it. */
+  const showingAside = async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Aside");
+    await saved();
+    await stale.modal.close();
+    await reload();
+    await open();
+    await press(here(), "show");
+    expect(nameIn(here())).toBe("Aside");
+  };
+  const renameAndSave = async (dialog, name) => {
+    rename(dialog, name);
+    await saved();
+  };
+  const expectAfterReload = async (names) => {
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames().sort()).toEqual(names);
+  };
+
+  it("keeps a draft set aside when an edit to it is saved, then undone", async () => {
+    await showingAside();
+    await renameAndSave(here(), "Aside, edited");
+    await renameAndSave(here(), "Aside");
+    await expectAfterReload(["Aside"]);
+  });
+
+  it("keeps an undone draft when another tab has taken up the edit", async () => {
+    await showingAside();
+    await renameAndSave(here(), "Aside, edited");
+    const { form } = await openTab();
+    const first = form.closest(".inbox-create");
+    await open();
+    await press(here(), "show");
+    await renameAndSave(here(), "Aside, edited twice");
+    await renameAndSave(first, "Aside");
+    await expectAfterReload(["Aside", "Aside, edited twice"]);
+  });
+
+  it("leaves a draft set aside to the tab that edited it when this one changed nothing", async () => {
+    await showingAside();
+    const { form } = await openTab();
+    const first = form.closest(".inbox-create");
+    await open();
+    await press(here(), "show");
+    await renameAndSave(here(), "Aside, edited");
+    await renameAndSave(first, "Aside");
+    await expectAfterReload(["Aside, edited"]);
+  });
+
+  it("keeps an undone draft when a reload replays the undo", async () => {
+    await showingAside();
+    const { readShelf, revisionOf, saveDraft } = await import("../src/core/inboxDraftStore.js");
+    const address = page.uiAddress({ view: "inbox-create", kind: "draft", sub: "agent" });
+    const [[id, aside]] = Object.entries(await readShelf());
+    const base = revisionOf(aside);
+    const edit = (count, name) => ({ ...aside, agent: { ...aside.agent, name },
+      stamp: { form: "gone", edit: count, base, from: { form: id, revision: base } } });
+    expect(await saveDraft(address, edit(1, "Aside, edited"))).toBe("shelf");
+    // Stamped before the first write had answered, as a journal entry can be.
+    expect(await saveDraft(address, edit(2, "Aside"))).toBe("shelf");
+    await expectAfterReload(["Aside"]);
+  });
+
+  it("discards the newer draft from the stale tab, which then saves its own", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    await press(stale.dialog, "discard");
+    rename(stale.dialog, "Stale edit two");
+    await saved();
+    await opened.close();
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Stale edit two");
+    expect(otherNames()).toEqual([]);
+  });
+
+  it("sets aside a journaled edit from before drafts were stamped", async () => {
+    await behindNewer();
+    const address = page.uiAddress({ view: "inbox-create", kind: "draft", sub: "agent" });
+    const { value } = await page.readUiRecord(address);
+    const { stamp: _stamp, ...old } = { ...value, agent: { ...value.agent, name: "Old edit" } };
+    await reload();
+    sessionStorage.setItem(`build.ui.pending:${JSON.stringify(["", "", address.kind, address.sub])}`,
+      JSON.stringify({ at: Date.now() + 1000, source: "old-page", sequence: 1, value: old }));
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames()).toEqual(["Old edit"]);
+  });
+
+  it("does not swap drafts while a create is running", async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Stale edit");
+    await saved();
+    answers["agent.add"] = never;
+    await pressCreate();
+    const buttons = [...here().querySelectorAll("[data-other-draft] button")];
+    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons.every((button) => button.disabled)).toBe(true);
+  });
+});

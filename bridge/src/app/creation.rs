@@ -423,7 +423,8 @@ impl AppState {
             evidence["workspace"]["id"].as_str(),
             evidence["workspace"]["root"].as_str(),
         ) {
-            self.creation_roots.insert(id.into(), root.into());
+            self.workspace_claims
+                .track_creation(id, std::path::Path::new(root));
         }
     }
     pub(in crate::app) fn release_creation_workspace(&mut self, evidence: &Value) {
@@ -431,7 +432,7 @@ impl AppState {
             self.creation_source_claims.remove(owner);
         }
         if let Some(id) = evidence["workspace"]["id"].as_str() {
-            self.creation_roots.remove(id);
+            self.workspace_claims.release_creation(id);
         }
     }
     pub(in crate::app) fn mutation_service(&mut self) -> super::mutations::MutationService {

@@ -36,6 +36,7 @@ mod legacy_deletion_tests;
 mod notice;
 mod scopes;
 
+use super::lifecycle_claims::{paths_overlap, ReclaimLease};
 pub(super) use explicit::Reclaiming;
 
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
@@ -60,47 +61,12 @@ use std::time::{Duration, Instant};
 /// sweep.
 const NUDGE_SETTLE: Duration = Duration::from_secs(5);
 
-/// A reservation older than this is treated as released. Everything done
-/// under one is bounded well inside it (the measurement's budget, two
-/// minutes, with its Git readings killed at the deadline, plus the last
-/// look's five seconds), so this only frees a workspace whose reserving
-/// thread died.
-const RESERVATION_LIMIT: Duration = Duration::from_secs(15 * 60);
-
 /// Where the service's own deliveries are charged on the frame clock.
 const SWEEP_METHOD: &str = "workspace.reclaim_sweep";
 
 /// Every task that links a workspace, by workspace id, or why the tasks
 /// could not be read.
 type LinkedTasks = Result<HashMap<String, Vec<LinkedTask>>, String>;
-
-/// One workspace, reserved between measuring and removing.
-pub(in crate::app) struct ReclaimReservation {
-    /// Canonical, like every turn's and terminal's root.
-    root: PathBuf,
-    /// The workspace root and checkout paths used by overlapping aliases.
-    paths: Vec<PathBuf>,
-    /// Source refs shared with the workspace's Git checkouts.
-    sources: Vec<PathBuf>,
-    since: Instant,
-}
-
-impl ReclaimReservation {
-    fn live(&self) -> bool {
-        self.since.elapsed() < RESERVATION_LIMIT
-    }
-}
-
-/// Whether `root` is inside one of these reserved workspaces. A free function
-/// so the delivery queue can ask it while the queue itself is borrowed.
-pub(in crate::app) fn reserved_holds(
-    reserved: &HashMap<String, ReclaimReservation>,
-    root: &Path,
-) -> bool {
-    reserved.values().any(|reservation| {
-        reservation.live() && reservation.paths.iter().any(|path| root.starts_with(path))
-    })
-}
 
 fn workspace_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
     std::iter::once(workspace.root.as_path()).chain(
@@ -117,14 +83,6 @@ fn git_source_paths(workspace: &Workspace) -> impl Iterator<Item = &Path> {
         .iter()
         .filter(|directory| directory.is_git)
         .map(|directory| directory.source_path.as_path())
-}
-
-fn paths_overlap(paths: &[PathBuf], other: &[PathBuf]) -> bool {
-    paths.iter().any(|path| {
-        other
-            .iter()
-            .any(|candidate| path.starts_with(candidate) || candidate.starts_with(path))
-    })
 }
 
 fn revalidate_prune_snapshot(
@@ -216,26 +174,11 @@ impl AppState {
     pub(in crate::app) fn read_reclaim_reservation_rows(
         &self,
     ) -> Vec<(String, (PathBuf, Instant))> {
-        self.reclaim_reserved
-            .iter()
-            .map(|(id, reservation)| {
-                (
-                    id.clone(),
-                    (
-                        reservation.root.clone(),
-                        reservation.since + RESERVATION_LIMIT,
-                    ),
-                )
-            })
-            .collect()
+        self.workspace_claims.reclaim_observations()
     }
+
     pub(in crate::app) fn read_reclaim_reservation(&self, id: &str) -> Option<(PathBuf, Instant)> {
-        self.reclaim_reserved.get(id).map(|reservation| {
-            (
-                reservation.root.clone(),
-                reservation.since + RESERVATION_LIMIT,
-            )
-        })
+        self.workspace_claims.reclaim_observation(id)
     }
     /// Run the service for the life of the daemon: the first sweep a little
     /// after startup, then one every `sweep_every`, one at the daily digest's
@@ -388,18 +331,18 @@ impl AppState {
             record.unmeasured();
             return record;
         };
-        let (stop, tasks, aliases) = {
+        let (stop, tasks, aliases, lease) = {
             let mut app =
                 Self::lock_prune(state, "workspace.reclaim.reserve", &subject.workspace_id);
             match app.prune_holds(&subject.workspace_id, false) {
                 Some((holds, tasks)) if holds.is_empty() => {
-                    app.reserve_workspace(&subject.workspace_id);
+                    let lease = app.reserve_workspace(&subject.workspace_id);
                     let aliases = super::removal_aliases::RemovalAliases::capture(
                         &app,
                         &subject.workspace_id,
                         &root,
                     );
-                    (Arc::clone(&app.reclaim_stop), tasks, aliases)
+                    (Arc::clone(&app.reclaim_stop), tasks, aliases, lease)
                 }
                 _ => return record,
             }
@@ -445,8 +388,9 @@ impl AppState {
             revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.physically_current());
         let moved = {
             let mut app = Self::lock_prune(state, "workspace.reclaim.move", &subject.workspace_id);
-            let snapshots =
-                revalidate_prune_snapshot(snapshots, &mut fresh, || aliases.registry_current(&app));
+            let snapshots = revalidate_prune_snapshot(snapshots, &mut fresh, || {
+                lease.live() && aliases.registry_current(&app)
+            });
             let moved = if app.spoken_to_since(&subject, &mut fresh) {
                 Vec::new()
             } else if let Some(snapshots) = &snapshots {
@@ -455,7 +399,7 @@ impl AppState {
                 Vec::new()
             };
             if moved.is_empty() {
-                app.release_reservation(&subject.workspace_id);
+                app.release_reservation(&subject.workspace_id, &lease);
             }
             moved
         };
@@ -463,7 +407,7 @@ impl AppState {
             moved
         } else {
             racer(PrunePhase::Moved);
-            Self::keep_if_unchanged(state, &subject, moved, &mut fresh, policy, &stop)
+            Self::keep_if_unchanged(state, &subject, moved, &mut fresh, policy, &stop, &lease)
         };
         Self::deliver_after_sweep(state);
         if moved.is_empty() {
@@ -489,10 +433,11 @@ impl AppState {
         record: &mut LifecycleRecord,
         policy: &ReclaimPolicy,
         stop: &Arc<AtomicBool>,
+        lease: &ReclaimLease,
     ) -> Vec<Trashed> {
         let budget = policy.final_check_budget(Arc::clone(stop));
         if subject.unchanged_since_measured(record, policy, &budget)
-            && Self::release_if_unheld(state, subject, record)
+            && Self::release_if_unheld(state, subject, record, lease)
         {
             return moved;
         }
@@ -500,7 +445,7 @@ impl AppState {
             record.unmeasured();
         }
         Self::lock_prune(state, "workspace.reclaim.restored", &subject.workspace_id)
-            .release_reservation(&subject.workspace_id);
+            .release_reservation(&subject.workspace_id, lease);
         Vec::new()
     }
 
@@ -511,11 +456,14 @@ impl AppState {
         state: &Arc<AppMutex>,
         subject: &Subject,
         record: &mut LifecycleRecord,
+        lease: &ReclaimLease,
     ) -> bool {
         let mut app = Self::lock_prune(state, "workspace.reclaim.verified", &subject.workspace_id);
-        let unheld = app.nothing_holds(subject, record) && !app.spoken_to_since(subject, record);
+        let unheld = lease.live()
+            && app.nothing_holds(subject, record)
+            && !app.spoken_to_since(subject, record);
         if unheld {
-            app.release_reservation(&subject.workspace_id);
+            app.release_reservation(&subject.workspace_id, lease);
         }
         unheld
     }
@@ -660,35 +608,28 @@ impl AppState {
     /// Whether `root` is inside a reserved workspace: a turn for an agent
     /// there waits, and a terminal does not open there.
     pub(in crate::app) fn reclaim_reserved_at(&self, root: &Path) -> bool {
-        reserved_holds(&self.reclaim_reserved, root)
+        self.workspace_claims.reclaim_contains(root)
             || self.checkout_removal_blocks_writers(root)
-            || self
-                .creation_roots
-                .values()
-                .any(|candidate| root.starts_with(Self::canonical_root(candidate)))
+            || self.workspace_claims.creation_contains(root)
     }
 
     /// Whether this workspace is reserved.
     pub(in crate::app) fn workspace_reserved(&self, workspace_id: &str) -> bool {
-        self.creation_roots.contains_key(workspace_id)
+        self.workspace_claims.is_creating(workspace_id)
             || self.workspace_reclaim_reserved(workspace_id)
     }
-    pub(in crate::app) fn workspace_reclaim_reserved(&self, workspace_id: &str) -> bool {
-        self.reclaim_reserved
-            .get(workspace_id)
-            .is_some_and(ReclaimReservation::live)
-            || self
-                .workspaces
-                .get(workspace_id)
-                .is_some_and(|workspace| self.reclaim_overlaps_workspace(workspace))
-    }
 
-    fn reclaim_overlaps_workspace(&self, workspace: &Workspace) -> bool {
-        if self.reclaim_reserved.is_empty() {
-            return false;
-        }
-        let paths = self.filesystem_paths(workspace_paths(workspace));
-        self.workspace_reclaim_overlaps(&paths)
+    pub(in crate::app) fn workspace_reclaim_reserved(&self, workspace_id: &str) -> bool {
+        self.workspace_claims.has_live_reclaim()
+            && (self
+                .workspace_claims
+                .reclaim_lease(workspace_id)
+                .is_some_and(|lease| lease.live())
+                || self.workspaces.get(workspace_id).is_some_and(|workspace| {
+                    self.workspace_reclaim_overlaps(
+                        &self.filesystem_paths(workspace_paths(workspace)),
+                    )
+                }))
     }
 
     /// Keep the refs checked by an in-flight reclaim or prune stable while a
@@ -697,15 +638,11 @@ impl AppState {
         &self,
         sync: &super::filesystem_claims::GitSourceFootprint,
     ) -> bool {
-        if self.reclaim_reserved.is_empty() {
+        if !self.workspace_claims.has_live_reclaim() {
             return false;
         }
         let paths = self.filesystem_paths([sync.path()]);
-        self.reclaim_reserved.values().any(|reservation| {
-            reservation.live()
-                && (sync.overlaps_registrations(reservation.sources.iter().map(PathBuf::as_path))
-                    || paths_overlap(&paths, &reservation.paths))
-        })
+        self.workspace_claims.reclaim_blocks_source(&paths, sync)
     }
 
     pub(super) fn workspace_removal_busy(&self, workspace_id: &str) -> bool {
@@ -729,9 +666,7 @@ impl AppState {
     }
 
     pub(in crate::app) fn workspace_reclaim_overlaps(&self, paths: &[PathBuf]) -> bool {
-        self.reclaim_reserved
-            .values()
-            .any(|reservation| reservation.live() && paths_overlap(paths, &reservation.paths))
+        self.workspace_claims.reclaim_overlaps(paths)
     }
 
     /// Refuse to start something that writes inside a reserved workspace: a
@@ -747,10 +682,11 @@ impl AppState {
 
     /// Reserve a workspace that is still here. Callers have read its holds
     /// under the same guard.
-    fn reserve_workspace(&mut self, workspace_id: &str) {
-        let Some(workspace) = self.workspaces.get(workspace_id) else {
-            return;
-        };
+    fn reserve_workspace(&mut self, workspace_id: &str) -> ReclaimLease {
+        let workspace = self
+            .workspaces
+            .get(workspace_id)
+            .expect("reclaim validated the workspace");
         let root = Self::canonical_root(&workspace.root);
         let mut paths = self.filesystem_paths(workspace_paths(workspace));
         if !paths.contains(&root) {
@@ -758,17 +694,12 @@ impl AppState {
         }
         let sources = self.filesystem_paths(git_source_paths(workspace));
         self.writer_revisions.reserve_paths(&paths);
-        self.reclaim_reserved.insert(
-            workspace_id.to_string(),
-            ReclaimReservation {
-                root,
-                paths,
-                sources,
-                since: Instant::now(),
-            },
-        );
+        let lease = self
+            .workspace_claims
+            .reserve_reclaim(workspace_id, root, paths, sources);
         self.mark_observation_reservation_changed(workspace_id);
         self.publish_snapshot_projection();
+        lease
     }
 
     #[cfg(test)]
@@ -778,11 +709,13 @@ impl AppState {
 
     #[cfg(test)]
     pub(in crate::app) fn release_workspace_reservation_for_test(&mut self, workspace_id: &str) {
-        self.release_reservation(workspace_id);
+        if let Some(lease) = self.workspace_claims.reclaim_lease(workspace_id) {
+            self.release_reservation(workspace_id, &lease);
+        }
     }
 
-    fn release_reservation(&mut self, workspace_id: &str) {
-        if self.reclaim_reserved.remove(workspace_id).is_some() {
+    fn release_reservation(&mut self, workspace_id: &str, lease: &ReclaimLease) {
+        if self.workspace_claims.release_reclaim(workspace_id, lease) {
             self.mark_observation_reservation_changed(workspace_id);
             self.publish_snapshot_projection();
         }

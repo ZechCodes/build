@@ -10,7 +10,7 @@
 //! The writer revisions cover only reclaim reservations and pending
 //! directory rows. Two other writer blocks never drop a revision:
 //! a checkout removal's `writer_root` (`checkout_removal_blocks_writers`) and
-//! a workspace being created (`creation_roots`). That is safe only because
+//! a workspace creation claim. That is safe only because
 //! every review job is a `DeferredGit` with no footprint of its own, so
 //! `claim_deferred` gives it the device-wide `Footprint::Device` lease. That
 //! lease conflicts with every path, so `workspace_removal_busy` (through

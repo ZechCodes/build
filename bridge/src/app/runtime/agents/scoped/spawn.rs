@@ -28,11 +28,7 @@ impl AppState {
         let Selector::Workspace(id) = selector else {
             return None;
         };
-        if !self.snapshot_projection_initialized()
-            || !self.creation_roots.is_empty()
-            || !self.pending_rows.is_empty()
-            || !self.reclaim_reserved.is_empty()
-        {
+        if !self.snapshot_projection_initialized() || !self.pending_rows.is_empty() {
             return None;
         }
         let workspace = self.workspaces.get(id)?;

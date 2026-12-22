@@ -499,7 +499,7 @@ pub struct AppState {
     /// Parks the next creation once its activity is claimed, off the lock.
     #[cfg(test)]
     pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
-    creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
+    workspace_claims: workspaces::lifecycle_claims::WorkspaceLifecycleClaims,
     /// Rows a lifecycle verb has claimed and not yet settled: the board's
     /// carrier for a checkout being cut or discarded right now, and the claim
     /// that keeps a second verb off the same name, branch or checkout while its
@@ -610,10 +610,6 @@ pub struct AppState {
     /// The device's own idle threshold and prune switch (#167), over
     /// `reclaim_policy` wherever the environment did not set them.
     reclaim_settings: crate::reclaim::ReclaimSettings,
-    /// Workspaces the reclaim service or `workspace.reclaim` is between
-    /// measuring and removing. While one is here, no agent turn is delivered
-    /// in it, and nothing Build does writes in it or removes it.
-    reclaim_reserved: HashMap<String, workspaces::ReclaimReservation>,
     /// Set when the daemon is going down: a sweep still walking stops at its
     /// next entry.
     reclaim_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -996,7 +992,7 @@ impl AppState {
             creation_sweep_witness: None,
             #[cfg(test)]
             creation_activity_pause: None,
-            creation_roots: Default::default(),
+            workspace_claims: Default::default(),
             pending_rows: Vec::new(),
             live_roster: None,
             #[cfg(test)]
@@ -1026,7 +1022,6 @@ impl AppState {
             source_sync_git_inputs: Default::default(),
             source_sync_nudge: Default::default(),
             source_sync_stop: Default::default(),
-            reclaim_reserved: HashMap::new(),
             reclaim_policy: Default::default(),
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),

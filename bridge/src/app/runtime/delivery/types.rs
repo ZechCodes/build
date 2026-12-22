@@ -2,7 +2,6 @@ use super::super::stall_activity::is_stall_maintenance_message;
 use super::compaction::has_qualified_compaction_command;
 use crate::app::runtime::agents::scoped::drain::covers_turn;
 use crate::app::scopes::{ScopeKey, ScopeMode};
-use crate::app::workspaces::reserved_holds;
 use crate::app::{AppState, SettlingHandle, Spawned, TabKey};
 use crate::models::ModelChoice;
 use crate::operation::{OperationPayload, OperationReceipt};
@@ -501,7 +500,7 @@ impl AppState {
         self.pending_rows
             .iter()
             .any(|row| row.entity_id == turn.owner)
-            || reserved_holds(&self.reclaim_reserved, &turn.root)
+            || self.workspace_claims.reclaim_contains(&turn.root)
             || self.checkout_removal_blocks_writers(&turn.root)
             || self.session_registry.reset_fenced(&turn.conversation_id)
             || ((self.plans.contains_key(&turn.owner) || self.runs.contains_key(&turn.owner))

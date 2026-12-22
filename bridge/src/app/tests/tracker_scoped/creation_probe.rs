@@ -36,6 +36,33 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(5);
 
 #[test]
+fn global_fences_workspace_shell_admission_stays_scoped_during_creation_and_reclaim() {
+    use crate::app::runtime::terminals::Selector;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let workspace = super::super::project_agent::workspace(&mut app, &project, "Shell");
+    let other = crate::git_fixture::init_repo_named(home.path(), "reclaim-repository");
+    let other_project = added_project(&mut app, &other);
+    let reclaim = super::super::project_agent::workspace(&mut app, &other_project, "Reclaim");
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let selector = Selector::Workspace(workspace);
+    assert!(
+        app.shell_claim_scope(&selector).is_some(),
+        "warm shell scope"
+    );
+    app.track_creation_workspace(&json!({
+        "workspace": {"id": "new-workspace", "root": home.path().join("pending")}
+    }));
+    app.reserve_workspace_for_test(&reclaim);
+    assert!(
+        app.shell_claim_scope(&selector).is_some(),
+        "unrelated creation and reclaim must leave the shell on its workspace scope"
+    );
+}
+
+#[test]
 fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
     let probe = Probe::new(Placement::OtherProject);
     probe.wake_worker();

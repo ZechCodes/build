@@ -4050,7 +4050,9 @@ workspace lands (`noticed_at_ms` at or after its last activity), and
 Dropping build output (tier 1) is off unless the device's `workspace_prune`
 setting turns it on, or `BRIDGE_WORKSPACE_PRUNE` is set, which overrides it.
 When it is on and nothing holds an idle workspace, the sweep reserves the
-workspace under the lock (`reclaim_reserved`). While a workspace is reserved,
+workspace and its physical checkout paths. Its claim carries a generation
+that the Git probes and final checks can read without the app mutex. A late
+settlement can only release the generation it acquired. While a workspace is reserved,
 the delivery queue holds every turn for an agent inside it, and every bridge
 write inside it answers `busy`: `term.create`, the `git.*` verbs that change a
 tree or its refs, `fs.write`, `fs.mkdir`, attachments, `run.git_action`, Done,

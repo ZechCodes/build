@@ -1,13 +1,13 @@
 import { panelCloseHtml } from "./hostedChatHead.js";
-import { cacheHealth, readCachedMany, subscribeCache } from "./localCache.js";
+import { readCachedMany, subscribeCache } from "./localCache.js";
 import { isProvisionalKey } from "./optimistic.js";
 import { retainMarkup } from "./retainedMarkup.js";
-import { mountSecretInventory } from "./secretInventoryPanel.js";
+import { inventoryCacheUnavailable, mountSecretInventory } from "./secretInventoryPanel.js";
 
 const title = "Secrets this agent can use";
 const menuOpenerSelector = ".rail-head .rail-surface-menu .caret";
 const unavailable = '<p class="dim">Secrets are unavailable for this chat.</p>';
-const FIRST_PAINT_WAIT_MS = 750;
+const FIRST_PAINT_WAIT_MS = 400;
 
 export function effectiveGrantRecipient(agent, { projectId, ownerId, workspaceId }) {
   if (!projectId || !ownerId || !agent?.id || !agent.thread_id || agent.state === "ended" || isProvisionalKey(agent.id)) return null;
@@ -64,7 +64,9 @@ function watchRecipient(deviceId, recipient, current, publish) {
   const read = async () => {
     const request = ++sequence;
     const records = await readCachedMany(addresses);
-    if (request === sequence && current()) publish(inventoryScope(recipient, records));
+    if (request !== sequence || !current()) return;
+    const storageFailed = records.every(record => !record) && inventoryCacheUnavailable();
+    publish(inventoryScope(recipient, records), storageFailed);
   };
   const refresh = () => void read().catch(() => {});
   const stops = addresses.map(address => subscribeCache(address, refresh));
@@ -108,6 +110,7 @@ function createPanel(panel, onClose) {
   }
   return {
     root, heading, show,
+    get shown() { return shown; },
     standsIn: host => host === panel && (!shown || root.parentElement === panel),
     waitForPaint(current) {
       if (shown) return;
@@ -124,6 +127,7 @@ function createPanel(panel, onClose) {
 
 export function createChatSecretGrants({ context, onClose, active, onEdit, agentName }) {
   let view, stopWatching, inventory, recipientKey, scopeKey;
+  let showImmediately = context.showGrantsImmediately;
   const inventoryContext = { deviceId: context.deviceId, rpc: context.call,
     secretManagementCache: context.secretManagementCache, accountActive: active };
 
@@ -142,7 +146,9 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     recipientKey = scopeKey = undefined;
   }
 
-  function showScope(scope, current) {
+  function showScope(scope, current, storageFailed) {
+    // A failed membership read has no new scope to replace this inventory.
+    if (storageFailed && inventory) return;
     const next = JSON.stringify(scope);
     if (next === scopeKey) return;
     scopeKey = next;
@@ -163,13 +169,25 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
       context: inventoryContext, scope, current: () => current() && scopeKey === next,
       overlay: view.root.querySelector("[data-chat-secret-grants-overlay]"),
       retain(markup) {
-        const { state } = cacheHealth();
-        retain(state === "absent" || state === "stood-down" ? unavailable : markup);
+        retain(markup);
         // The first local inventory paint and the overlay become visible together.
+        show();
+      },
+      onCacheUnavailable() {
+        retain(unavailable);
         show();
       },
       focusFallback: () => view.heading, onEdit, agentName,
     });
+  }
+
+  function standView(panel) {
+    if (view?.standsIn(panel)) return;
+    const keepShown = showImmediately || view?.shown;
+    close();
+    view = createPanel(panel, onClose);
+    showImmediately = false;
+    if (keepShown) view.show();
   }
 
   function sync(panel, { recipient, open, current }) {
@@ -179,10 +197,7 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
       if (restoreFocus) restoreHeaderFocus(panel);
       return;
     }
-    if (!view?.standsIn(panel)) {
-      close();
-      view = createPanel(panel, onClose);
-    }
+    standView(panel);
     const key = JSON.stringify(recipient);
     if (key === recipientKey) return;
     recipientKey = key;
@@ -193,7 +208,8 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     const stands = () => active() && view === opening && opening.standsIn(panel)
       && panel.isConnected && current() && recipientKey === key;
     opening.waitForPaint(stands);
-    stopWatching = watchRecipient(context.deviceId, recipient, stands, scope => showScope(scope, stands));
+    stopWatching = watchRecipient(context.deviceId, recipient, stands,
+      (scope, storageFailed) => showScope(scope, stands, storageFailed));
   }
 
   return { sync, close };

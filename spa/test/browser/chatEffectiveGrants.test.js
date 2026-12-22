@@ -120,11 +120,11 @@ it.each([
   { name: "the no-saved-list notice", cached: false },
 ])("paints $name in the first Secrets frame", async ({ cached }) => {
   await session.withPage(async ({ page, basePath }) => {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     await openFixture(page, basePath, { snapshots: cached ? [[scope(pin), [pinGrant]]] : [] });
     await menuCaret(page).click();
     await secretsItem(page).waitFor();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.SECRETS_FIRST_FRAME_CPU || 4) });
 
     // Open inside a frame so the observer is already running when the panel
     // first becomes visible, even if mounting it takes more than one frame.
@@ -143,7 +143,19 @@ it.each([
         });
       }
       requestAnimationFrame(() => {
-        document.querySelector('.rail-head .rail-surface-menu [data-action="conversation:secrets"]').click();
+        // Exercise the completed cache path at any CPU rate. The held-read
+        // test below checks exactly when the fallback fires.
+        const schedule = window.setTimeout;
+        window.setTimeout = (callback, delay, ...args) => {
+          const timer = schedule.call(window, callback, delay, ...args);
+          if (delay === 400) window.clearTimeout(timer);
+          return timer;
+        };
+        try {
+          document.querySelector('.rail-head .rail-surface-menu [data-action="conversation:secrets"]').click();
+        } finally {
+          window.setTimeout = schedule;
+        }
         sample();
       });
     }));
@@ -152,8 +164,8 @@ it.each([
   });
 }, 30_000);
 
-async function holdInventorySupportRead(page, fail = false) {
-  await page.evaluate(fail => {
+async function holdInventorySupportRead(page, fail = false, kind = "secret-management-support") {
+  await page.evaluate(({ fail, kind }) => {
     const get = IDBObjectStore.prototype.get;
     const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete");
     const held = new WeakSet();
@@ -169,7 +181,7 @@ async function holdInventorySupportRead(page, fail = false) {
       },
     });
     IDBObjectStore.prototype.get = function (key) {
-      if (this.transaction.mode === "readonly" && String(key).includes("|secret-management-support|")) {
+      if (this.transaction.mode === "readonly" && String(key).includes(`|${kind}|`)) {
         reached();
         if (fail) throw new DOMException("Fixture cache read refused", "SecurityError");
         held.add(this.transaction);
@@ -181,7 +193,7 @@ async function holdInventorySupportRead(page, fail = false) {
       Object.defineProperty(IDBTransaction.prototype, "oncomplete", completion);
       release();
     };
-  }, fail);
+  }, { fail, kind });
 }
 
 async function openWhileReadingInventory(page, fail = false) {
@@ -207,13 +219,19 @@ it.each(["slow", "failed", "never-finishing"])("opens usable Secrets controls wi
       expect(await page.evaluate(() => history.length)).toBe(entries + 1);
       expect(await panel(page).count()).toBe(0);
     }
-    await page.clock.runFor(1000);
+    if (outcome === "never-finishing") {
+      await page.clock.runFor(399);
+      expect(await panel(page).count()).toBe(0);
+      await page.clock.runFor(1);
+      expect(await panel(page).isVisible()).toBe(true);
+    } else await page.clock.runFor(400);
     await page.clock.resume();
 
     const heading = panel(page).getByRole("heading", { name: grantsLabel });
     await heading.waitFor();
     expect(await heading.evaluate(node => document.activeElement === node)).toBe(true);
     expect(await panel(page).getByText("No saved list yet.").count()).toBe(0);
+    if (outcome === "failed") await panel(page).getByText("Secrets are unavailable for this chat.").waitFor();
     if (outcome === "slow") {
       await page.evaluate(() => window.releaseInventoryReads());
       await byId(page, pinGrant.secret_id).waitFor();
@@ -241,6 +259,64 @@ it.each(["Back", "switching chats"])("retires a waiting Secrets open after %s", 
     await page.clock.fastForward(1000);
     expect(await panel(page).count()).toBe(0);
   });
+}, 30_000);
+
+it("keeps painted grants and Copy ID focus when IndexedDB stands down", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant, taskGrant]]] });
+    await trigger(page).click();
+    const copy = byId(page, pinGrant.secret_id).getByRole("button", { name: "Copy ID" });
+    await copy.waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true, value: { writeText: () => Promise.resolve() },
+      });
+    });
+
+    const kind = "fixture-cache-failure";
+    await holdInventorySupportRead(page, true, kind);
+    expect(await page.evaluate(async ({ deviceId, kind }) => {
+      const { cache } = window.__layoutModules;
+      await cache.readCached({ deviceId, entityId: "", kind });
+      return cache.cacheHealth().state;
+    }, { deviceId, kind })).toBe("stood-down");
+    await copy.click();
+    await panel(page).getByText("Secret ID copied.").waitFor();
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(2);
+    expect(await copy.evaluate(node => node === document.activeElement)).toBe(true);
+
+    await page.evaluate(async ({ deviceId, accountId, coverage }) => {
+      const { cache, inventory } = window.__layoutModules;
+      cache.announceCacheEvidence(inventory.managementInventoryAddress(deviceId, accountId, coverage), {});
+      cache.announceCacheEvidence({ deviceId, entityId: "", kind: "projects" }, {});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, { deviceId, accountId, coverage: scope(pin) });
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(2);
+    expect(await copy.evaluate(node => node === document.activeElement)).toBe(true);
+  });
+}, 30_000);
+
+it("keeps the Secrets panel visible when a phone opens another agent's grants", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]], [scope(worker), [workerGrant]]] });
+    await trigger(page).click();
+    await byId(page, pinGrant.secret_id).waitFor();
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 2000);
+    await holdInventorySupportRead(page);
+    await page.evaluate(agent => window.__layoutModules.app.setChatAgentView(agent, "secrets"), worker.agent_id);
+    await page.evaluate(() => window.inventoryReadReached);
+
+    expect(await panel(page).isVisible()).toBe(true);
+    expect(await panel(page).locator("[data-secret-row]").count()).toBe(0);
+    const composer = page.locator("#rail-footer textarea");
+    expect(await composer.count()).toBe(1);
+    expect(await composer.isVisible()).toBe(false);
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.clock.resume();
+    await byId(page, workerGrant.secret_id).waitFor();
+    expect(await byId(page, pinGrant.secret_id).count()).toBe(0);
+  }, { width: 390, height: 844 });
 }, 30_000);
 
 /** The strip of bubbles went with the rails (#1667): an agent is picked from

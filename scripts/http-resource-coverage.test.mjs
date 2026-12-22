@@ -522,7 +522,7 @@ const sourceFingerprintParts = {
   // #1334 calls existing scoped audit and safety-revoke resources; inventory reads stay in the management cache.
   "core/secretInventoryAudit.js": ["f2604faa", "dd9a7ffe", "f359ee25", "258cd866", "3ce5fe81", "7f1ca91d", "00299c69", "560cc704"],
   "core/secretEditOperations.js": ["083fb733", "4e8df36a", "58e54f4a", "2c440703", "219e8534", "16a1fff0", "3148300e", "d46d019e"],
-  "core/secretInventoryPanel.js": ["1c960964", "e2b45061", "41cb9f59", "d7f8397a", "39d698df", "ef055112", "4c13c27b", "955ea4b1"],
+  "core/secretInventoryPanel.js": ["754988dc", "92e411f4", "631e1d9f", "98fcc606", "b61ad61d", "4caf8f3e", "61960eb3", "fb5400f0"],
   "core/secretManagementCache.js": ["d59b92b1", "24ecdf86", "14a58cd6", "e3d6b8e3", "335a5554", "3a292f05", "39d64ac1", "592c3f51"],
   "core/taskSecretSupport.js": ["dca1bccb", "c9393414", "4ced27a9", "d2be39ff", "7b08b298", "f55390af", "f36a0b29", "caaa4d59"],
   // #1289: the task page uses existing audit and revoke resources with the task selector.
@@ -537,7 +537,7 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["3b284a09", "8421cd85", "0f5c701d", "a5ac46d1", "3ff35182", "097eea21", "c8c94c29", "d379639f"],
+  "core/shell.js": ["7c99ea7b", "2bb33126", "2e37ed74", "f2aa5ff7", "1628de7b", "797af77c", "4a9501bb", "a0d5395b"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],

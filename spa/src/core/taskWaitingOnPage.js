@@ -4,7 +4,7 @@ import { subscribeCache } from "./localCache.js";
 import { readTasksRecord, tasksAddress } from "./trackerCache.js";
 import { createTaskWaitingOnActions } from "./taskWaitingOnActions.js";
 import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
-import { readTaskWaitingOnBlocks, taskWaitingOnBlocksAddress, taskWaitingOnGenerationAddress } from "./taskWaitingOnCache.js";
+import { createTaskBlocksFeed } from "./taskBlocksFeed.js";
 import { blockerChoices, removalConsequence, waitingOnEdges, waitingOnNotice } from "./taskWaitingOnModel.js";
 import { blockerOptionsHtml, dependencyRowHtml, waitingOnFrameHtml } from "./taskWaitingOnRender.js";
 import { messageOf } from "./text.js";
@@ -13,7 +13,7 @@ import { patchList } from "./patchList.js";
 export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, onEdgesChanged = () => {} }) {
   const actions = createTaskWaitingOnActions({ deviceId, projectId, taskId, call });
   const place = { deviceId, projectId };
-  let task = null, tasks = [], pages = null, context = {};
+  let task = null, tasks = [], context = {};
   let supported = false, busy = false, disposed = false, removing = null;
   host.innerHTML = waitingOnFrameHtml();
   host.hidden = true;
@@ -21,7 +21,7 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
   const input = find("[data-waiting-search]");
   const select = find("[data-waiting-choice]");
   let optionsPainted = "";
-  let detailSignature = "", pagesRead = 0;
+  const dependents = createTaskBlocksFeed({ deviceId, projectId, taskId, onChange: () => paint() });
 
   function paintChoices() {
     const html = blockerOptionsHtml(blockerChoices(task, tasks, projectId, input.value));
@@ -50,15 +50,11 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
 
   function paintReverseRows() {
     const dependencies = task?.dependencies || {};
-    const edges = pages?.blocks || dependencies.blocks || [];
+    const edges = dependents.edges();
     patchEdges("[data-blocks-list]", edges);
     find("[data-blocks-empty]").hidden = Boolean(edges.length);
     find("[data-blocks-count]").textContent = dependencies.blocks_count ? `(${dependencies.blocks_count})` : "";
-    find("[data-blocks-more]").hidden = !supported || !nextCursor();
-  }
-
-  function nextCursor() {
-    return pages ? pages.next_cursor : task?.dependencies?.blocks_next_cursor;
+    find("[data-blocks-more]").hidden = !supported || !dependents.nextCursor();
   }
 
   function paintDelivery() {
@@ -128,7 +124,7 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
     if (id) void perform(() => actions.remove([id]), () => { removing = null; onEdgesChanged(); });
   };
   find("[data-blocks-more]").onclick = () => {
-    const cursor = nextCursor();
+    const cursor = dependents.nextCursor();
     if (cursor) void perform(() => actions.blocks({ cursor }));
   };
   find("[data-waiting-retry]").onclick = () => {
@@ -148,32 +144,18 @@ export function mountTaskWaitingOn(host, { deviceId, projectId, taskId, call, on
     tasks = value?.tasks || [];
     paintChoices();
   }
-  async function readPages() {
-    const serial = ++pagesRead;
-    const value = await readTaskWaitingOnBlocks(deviceId, projectId, taskId);
-    if (disposed || serial !== pagesRead) return;
-    pages = value;
-    paint();
-  }
   const stops = [
     subscribeCache(taskWaitingOnSupportAddress(deviceId), readSupport),
     subscribeCache(tasksAddress(deviceId, projectId), readChoices),
-    subscribeCache(taskWaitingOnBlocksAddress(deviceId, projectId, taskId), readPages),
-    subscribeCache(taskWaitingOnGenerationAddress(deviceId, projectId), readPages),
   ];
-  void Promise.all([readSupport(), readChoices(), readPages()]);
+  void Promise.all([readSupport(), readChoices()]);
   return {
     update(value, reading = {}) {
-      const signature = JSON.stringify(value?.dependencies || null);
       task = value;
       context = reading;
-      if (signature !== detailSignature) {
-        detailSignature = signature;
-        pages = null;
-        void readPages();
-      }
+      dependents.take(value);
       paint();
     },
-    dispose() { disposed = true; stops.forEach((stop) => stop()); },
+    dispose() { disposed = true; dependents.dispose(); stops.forEach((stop) => stop()); },
   };
 }

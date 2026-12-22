@@ -1,0 +1,98 @@
+/* The pill of categories under a conversation's header and the panel it opens
+   (core/floatingPanels.js, #231). The host takes no height in the column: its
+   layer lies over the transcript, and only the pill and the open panel in it
+   take presses.
+
+   The panel has no card of its own. A feathered veil blurs and tints what lies
+   behind it and fades out below the pill, which rides on the panel's lower
+   edge. The veil masks itself and nothing around it: a mask, an opacity or a
+   filter on an ancestor would leave it no backdrop to blur.
+
+   Opening is a grid row going 0fr to 1fr, so it can be turned round part way.
+   The panel is held to the row's lower edge and comes out from under the
+   header. */
+
+.floating-panels { position:relative; z-index:4; flex:none; height:0; }
+.floating-panels[hidden] { display:none; }
+.floating-panels-layer {
+  --floating-panels-feather:28px;
+  position:absolute; inset:0 0 auto; display:flex; flex-direction:column; align-items:center;
+  pointer-events:none;
+}
+.floating-panels-veil {
+  position:absolute; inset:0 0 calc(0px - var(--floating-panels-feather)); z-index:-1; opacity:0;
+  background:color-mix(in srgb, var(--chat, var(--panel)) 86%, transparent);
+  -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px);
+  -webkit-mask-image:linear-gradient(#000 calc(100% - 64px), transparent);
+  mask-image:linear-gradient(#000 calc(100% - 64px), transparent);
+  transition:opacity var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
+}
+.floating-panels[data-open] .floating-panels-veil { opacity:1; }
+
+/* ---- the pill ---------------------------------------------------------- */
+.floating-panels-bar {
+  order:2; display:flex; flex:none; box-sizing:border-box; max-width:calc(100% - 16px); margin:6px 0 0; padding:2px;
+  overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain; border-radius:999px; pointer-events:auto;
+  background:color-mix(in srgb, var(--raised, var(--panel2)) var(--chat-glass-opacity, 72%), transparent);
+  -webkit-backdrop-filter:blur(var(--chat-glass-blur, 6px)); backdrop-filter:blur(var(--chat-glass-blur, 6px));
+}
+.floating-pill {
+  flex:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-width:52px; height:32px;
+  padding:0 12px; border:0; border-radius:999px; background:none; color:var(--secondary, var(--dim));
+  font:inherit; font-size:13px; font-variant-numeric:tabular-nums; cursor:pointer;
+  transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
+    color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
+}
+.floating-pill-icon { display:inline-flex; }
+.floating-pill svg { width:16px; height:16px; }
+.floating-pill:hover { background:var(--hover, var(--row-hover)); color:var(--text, var(--ink)); }
+.floating-pill[aria-expanded="true"] {
+  background:color-mix(in srgb, var(--mint, var(--accent)) 18%, transparent); color:var(--text, var(--ink));
+}
+.floating-panels :is(button, a):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+
+/* ---- the panel --------------------------------------------------------- */
+.floating-panels-clip {
+  order:1; display:grid; grid-template-rows:0fr; align-items:end; box-sizing:border-box; width:100%; max-width:680px;
+  overflow:hidden; visibility:hidden; pointer-events:auto;
+  transition:grid-template-rows var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
+    visibility var(--motion-panel, 190ms);
+}
+.floating-panels[data-open] .floating-panels-clip { grid-template-rows:1fr; visibility:visible; }
+.floating-panels-panel {
+  display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; box-sizing:border-box;
+  max-height:min(340px, calc(var(--floating-panels-room, 600px) * .55));
+  color:var(--text, var(--ink));
+}
+.floating-panels-head {
+  flex:none; display:flex; align-items:center; gap:8px; min-width:0; padding:8px 12px 2px 20px;
+}
+.floating-panels-title { min-width:0; margin:0; font-size:14px; font-weight:650; line-height:1.3; }
+.floating-panels-title [hidden] { display:none; }
+.floating-panels-switch, .floating-panels-close {
+  display:inline-flex; align-items:center; border:0; border-radius:8px; background:none; color:inherit; cursor:pointer;
+  transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1));
+}
+.floating-panels-switch { gap:4px; min-height:32px; margin-left:-8px; padding:0 8px; font:inherit; text-align:left; }
+.floating-panels-switch svg { flex:none; width:14px; height:14px; color:var(--secondary, var(--dim)); }
+.floating-panels-switch:hover, .floating-panels-close:hover { background:var(--hover, var(--row-hover)); }
+.floating-panels-total { color:var(--secondary, var(--dim)); font-size:13px; font-variant-numeric:tabular-nums; }
+.floating-panels-close { flex:none; justify-content:center; width:32px; height:32px; margin-left:auto; color:var(--secondary, var(--dim)); }
+.floating-panels-close svg { width:16px; height:16px; }
+.floating-panels-body {
+  flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:2px 20px 8px; font-size:14px;
+}
+
+.floating-panels-menu .mi { position:relative; padding-left:34px; }
+.floating-panels-menu .mi .md:empty { display:none; }
+
+@media (any-pointer:coarse) {
+  .floating-pill { height:40px; }
+  .floating-panels-switch { min-height:44px; }
+  .floating-panels-close { width:44px; height:44px; }
+}
+/* The page's fallback leaves a transition one frame long, and a grid row takes
+   that frame at the wrong height. */
+@media (prefers-reduced-motion:reduce) {
+  .floating-panels-veil, .floating-panels-clip { transition:none !important; }
+}

@@ -1,6 +1,6 @@
 // The full name of what a composer tile only pictures, shown over it on hover
-// and on keyboard focus. Touch has no hover: a tap opens the tile's own popover,
-// which says the name itself.
+// and on keyboard focus. Touch has no hover: a tap opens a picture's preview, or
+// the popover of any other file, which says the name itself.
 
 import { placeAbove } from "./composerPopover.js";
 

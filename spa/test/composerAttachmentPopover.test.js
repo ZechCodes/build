@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const openAttachmentLightbox = vi.hoisted(() => vi.fn());
 vi.mock("../src/core/threadAttachmentLightbox.js", () => ({ openAttachmentLightbox }));
 
-import { openAttachmentPopover } from "../src/core/composerAttachmentPopover.js";
+import { openAttachmentPopover, opensPreview } from "../src/core/composerAttachmentPopover.js";
 
 const picture = { name: "shot.png", mime: "image/png", size: 10, status: "ready", dataUrl: "data:image/png;base64,AAEC", descriptor: { path: "p" } };
 let tile, hooks;
@@ -29,7 +29,7 @@ describe("what a file's tile opens", () => {
     open(picture).querySelector('[data-file-action="preview"]').click();
     const [[shown]] = openAttachmentLightbox.mock.calls[0];
     expect(shown).toMatchObject({ trigger: tile, kind: "image", name: "shot.png" });
-    expect(shown.source().body.size).toBe(3);
+    expect(shown.source().body.blob.size).toBe(3);
   });
 
   it("tries a failed upload again only while its file is at hand", () => {
@@ -39,6 +39,15 @@ describe("what a file's tile opens", () => {
     element.querySelector('[data-file-action="retry"]').click();
     expect(hooks.onRetry).toHaveBeenCalledOnce();
     expect(hooks.onRemove).not.toHaveBeenCalled();
+  });
+
+  it("sends only a picture with bytes and no failure straight to its preview", () => {
+    const file = new File(["x"], "x");
+    expect(opensPreview(picture)).toBe(true);
+    expect(opensPreview({ ...picture, status: "uploading", dataUrl: "", file })).toBe(true);
+    expect(opensPreview({ ...picture, status: "failed" })).toBe(false);
+    expect(opensPreview({ ...picture, dataUrl: "" })).toBe(false);
+    expect(opensPreview({ ...picture, name: "clip.mp4", mime: "video/mp4", file })).toBe(false);
   });
 
   it("closes before it removes", () => {

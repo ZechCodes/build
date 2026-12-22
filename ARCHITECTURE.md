@@ -9218,8 +9218,10 @@ in use: focus, a press on one of its controls, or a hold taken by a popover or
 a recording. Opening changes one class. The same nodes are laid out
 differently, so focus, caret, undo and an IME composition carry on. Files and
 viewing context stand in a scrolling strip above the box. A file's tile shows
-its picture or type; `composerTip.js` shows its name and
-`composerAttachmentPopover.js` its actions.
+its picture or type, and `composerTip.js` its name. One press on a picture
+opens its preview, and its Remove stands beside the tile, never over it. Any
+other file, and a picture whose upload failed, opens
+`composerAttachmentPopover.js` with its name, state and actions.
 
 `composerSettings.js` holds the model and its reasoning in one popover. Both are
 a draft until Apply. Popovers stand on `document.body`, take Escape with

@@ -110,10 +110,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   it("asks for the microphone only when pressed, and only for a model that listens", async () => {
     model = "sol";
     await mount();
-    await vi.waitFor(() => expect(mic().title).toBe("Sol can’t listen to recordings."));
+    await vi.waitFor(() => expect(mic().title).toBe("Recordings can’t reach Sol through Codex."));
     mic().click();
     expect(recorder.start).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("Sol can’t listen to recordings.");
+    expect(notifyError).toHaveBeenCalledWith("Recordings can’t reach Sol through Codex.");
     view.dispose();
     model = "astra";
     await standInRecorder();

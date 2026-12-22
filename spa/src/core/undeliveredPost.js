@@ -6,6 +6,7 @@
 
 import { esc } from "./text.js";
 import { ICON_TRIANGLE_ALERT } from "./icons.js";
+import { isVoiceMessage } from "./voiceRecorder.js";
 
 const DELIVERY_ISSUES = {
   uncertain: { label: "Delivery uncertain", description: "Message delivery is uncertain" },
@@ -29,6 +30,21 @@ const retryLabel = (message, canRetry) => {
   return canRetry ? "Retry" : "";
 };
 
+/** Whether the bridge took a recording and cannot say if the agent got it. The
+ *  row is history and stays, and the recording can still be copied to the
+ *  draft (#295). */
+export const isUnconfirmedRecording = (message) => message?.delivery_status === "uncertain"
+  && Boolean(message.attachments?.some(isVoiceMessage));
+
+const MAY_HAVE_ARRIVED = '<span class="thread-post-note">The agent may already have received this recording.</span>';
+
+/** Copy to draft, for a recording the bridge numbered but cannot confirm.
+ *  Nothing is sent until the reader presses Send. */
+export const unconfirmedRecordingActionsHtml = (message) =>
+  `<div class="thread-post-actions" role="group" aria-label="Unconfirmed recording actions" data-thread-local-post="${
+    esc(message.operation_id || "")}" data-thread-failed-sequence="${esc(message.sequence)}">${
+    MAY_HAVE_ARRIVED}${actionButton("edit-failed", "Copy to draft")}</div>`;
+
 /** Retry, Edit and Dismiss. A row with a sequence is on the bridge, so it is
  *  named by that and never sent again from here. */
 export function undeliveredPostActionsHtml(message, { canRetry }) {
@@ -36,5 +52,6 @@ export function undeliveredPostActionsHtml(message, { canRetry }) {
   const sequence = accepted ? ` data-thread-failed-sequence="${esc(message.sequence)}"` : "";
   const retry = accepted ? "" : retryLabel(message, canRetry);
   return `<div class="thread-post-actions" role="group" aria-label="Undelivered message actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${
+    isUnconfirmedRecording(message) ? MAY_HAVE_ARRIVED : ""}${
     retry ? actionButton("retry", retry) : ""}${actionButton("edit-failed", "Edit")}${actionButton("dismiss-failed", "Dismiss")}</div>`;
 }

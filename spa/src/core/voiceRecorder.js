@@ -24,10 +24,17 @@ export const recordingMimeType = (Recorder) => FORMATS.find((type) => Recorder.i
 
 const release = (stream) => stream?.getTracks().forEach((track) => track.stop());
 
+const NAME_PREFIX = "voice-message";
+
+/** Whether an attachment was spoken into this recorder. The bridge goes by the
+ *  same name (`bridge/src/voice_message.rs`). */
+export const isVoiceMessage = ({ name, mime }) =>
+  Boolean(name?.startsWith(NAME_PREFIX) && mime?.startsWith("audio/"));
+
 function recordingFile(chunks, mimeType, at) {
   const type = (mimeType || "audio/webm").split(";")[0];
   const stamp = new Date(at).toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  return new File(chunks, `voice-message-${stamp}.${EXTENSIONS[type] || "webm"}`, { type });
+  return new File(chunks, `${NAME_PREFIX}-${stamp}.${EXTENSIONS[type] || "webm"}`, { type });
 }
 
 export function createVoiceRecorder({

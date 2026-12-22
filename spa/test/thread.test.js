@@ -400,6 +400,26 @@ describe("local thread post actions", () => {
     expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "dismiss-failed", operationId: "", sequence: 9 });
   });
 
+  it("warns before a possibly delivered recording is copied, and offers nothing else on it", () => {
+    const voice = { path: "v", name: "voice-message-1.webm", mime: "audio/webm", size: 5 };
+    const row = (over) => threadHtml({ items: [{ type: "message", data: {
+      sequence: 9, role: "user", body: "", attachments: [voice], delivery_status: "uncertain", ...over,
+    } }] }, {});
+    document.body.innerHTML = row();
+    const group = document.querySelector(".thread-post-actions");
+    expect(group.textContent).toContain("The agent may already have received this recording.");
+    expect([...group.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Copy to draft"]);
+    const perform = vi.fn();
+    wireThreadPostActions(document.body, perform);
+    group.querySelector("button").click();
+    expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "edit-failed", operationId: "", sequence: 9 });
+
+    for (const over of [{ delivery_status: "seen" }, { attachments: [] }, { attachments: [{ ...voice, name: "interview.webm" }] }]) {
+      document.body.innerHTML = row(over);
+      expect(document.querySelector(".thread-post-actions")).toBeNull();
+    }
+  });
+
   it.each([["uncertain", "Delivery uncertain"], ["failed", "Delivery failed"]])(
     "heads an %s post with its issue in place of the speaker", (status, issue) => {
       const item = post("lost", status, { attempted: true });

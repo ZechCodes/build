@@ -70,7 +70,7 @@ const mount = async () => {
 const mic = () => document.querySelector("#rail-composer .composer-mic");
 /** The composer standing is the agent's own, and so is the last recorder made:
  *  the one mounted ahead of the roster has no model to name. */
-const agentsComposer = () => vi.waitFor(() => expect(mic().title).toMatch(/^(Record a voice message|Sol )/));
+const agentsComposer = () => vi.waitFor(() => expect(mic().title).toMatch(/^(Record a voice message|Recordings can’t reach Sol)/));
 const open = async (row = branchRow()) => { await writeRailWorkItem(row); await mount(); await agentsComposer(); };
 
 beforeEach(async () => {
@@ -110,7 +110,7 @@ describe("a voice message in the conversation", () => {
   it("keeps a recording its agent cannot listen to, and does not offer to send it", async () => {
     await open(branchRow({ model: "sol" }));
     recorder().move(READY);
-    await vi.waitFor(() => expect(send().getAttribute("aria-label")).toBe("Sol can’t listen to recordings."));
+    await vi.waitFor(() => expect(send().getAttribute("aria-label")).toBe("Recordings can’t reach Sol through Codex."));
     expect(send().disabled).toBe(true);
     send().click();
     expect(posts()).toEqual([]);
@@ -119,24 +119,24 @@ describe("a voice message in the conversation", () => {
 
   it("says why the microphone is off, and records nothing when it is pressed", async () => {
     await open(branchRow({ model: "sol" }));
-    expect(mic().title).toBe("Sol can’t listen to recordings.");
+    expect(mic().title).toBe("Recordings can’t reach Sol through Codex.");
     expect(mic().hidden).toBe(false);
-    expect(mic().getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
+    expect(mic().getAttribute("aria-label")).toBe("Recordings can’t reach Sol through Codex.");
     expect(mic().getAttribute("aria-disabled")).toBe("true");
     mic().click();
     expect(recorder().start).not.toHaveBeenCalled();
-    expect(notifyError).toHaveBeenCalledWith("Sol can’t listen to recordings.");
+    expect(notifyError).toHaveBeenCalledWith("Recordings can’t reach Sol through Codex.");
     expect(posts()).toEqual([]);
   });
 
   it("names the model on the live microphone when the roster lands after the composer", async () => {
     await mount();
-    await vi.waitFor(() => expect(mic().title).toBe("This agent’s model can’t listen to recordings."));
+    await vi.waitFor(() => expect(mic().title).toBe("Recordings can’t reach this agent’s model."));
     const early = mic();
     await writeRailWorkItem(branchRow({ model: "sol" }));
 
-    await vi.waitFor(() => expect(mic().title).toBe("Sol can’t listen to recordings."));
-    expect(mic().getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
+    await vi.waitFor(() => expect(mic().title).toBe("Recordings can’t reach Sol through Codex."));
+    expect(mic().getAttribute("aria-label")).toBe("Recordings can’t reach Sol through Codex.");
     expect(early.isConnected).toBe(false);
   });
 

@@ -92,12 +92,18 @@ const settle = async () => {
 /** The route that stands on the one branch the board lists. */
 const BRANCH_ROUTE = { name: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login" };
 
+const recoverySettled = async (deviceId = "dev-1") => {
+  await passesSettled(sync, deviceId);
+  await changeEvents.subscriptionsSettledFor(deviceId);
+  await passesSettled(sync, deviceId);
+};
+
 /** The sync layer up, its subscriptions registered, and a bridge that pushes. */
 const boot = async (items = [branchItem()], route = { name: "inbox" }) => {
   board = items;
   App.route = route;
   sync.startCacheSync();
-  await settle();
+  await recoverySettled();
   changeEvents.armChangeEvents({ push_events: true }, "dev-1");
 };
 
@@ -105,12 +111,6 @@ const boot = async (items = [branchItem()], route = { name: "inbox" }) => {
 const flush = async (items, subscriptionId = "s-inbox") => {
   changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: subscriptionId, items }, "dev-1");
   await settle();
-};
-
-const recoverySettled = async (deviceId = "dev-1") => {
-  await passesSettled(sync, deviceId);
-  await changeEvents.subscriptionsSettledFor(deviceId);
-  await passesSettled(sync, deviceId);
 };
 
 const calls = (method) => bridge.call.mock.calls.filter(([name]) => name === method);
@@ -171,7 +171,6 @@ describe("a flush arriving at the real subscriptions", () => {
     });
     await changeEvents.greetBridge(bridge.call, { deviceId: "dev-1", beforeRefresh: http ? () => {} : undefined });
     await boot([branchItem({ agents: [agent] })]);
-    await passesSettled(sync, "dev-1");
 
     const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
     const { directoryCacheId } = await import("../src/core/directoryScope.js");

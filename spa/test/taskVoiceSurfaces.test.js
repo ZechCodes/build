@@ -34,10 +34,10 @@ const FILE = { name: "shot.png", path: "/store/shot", mime: "image/png", size: 3
 const OWNER = { kind: "task-comment", taskId: "task-1", projectId: "proj-1" };
 
 const SURFACES = [
-  ["the task page", "trackerTaskPage.js", "mountTaskPage", {
+  ["the task page", "trackerTaskPage", "mountTaskPage", {
     navigate: vi.fn(), catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
   }],
-  ["the task conversation", "taskChat.js", "mountTaskChat", {
+  ["the task conversation", "taskChat", "mountTaskChat", {
     header: "single", backLabel: "Inbox", onBack: vi.fn(), onOpenInProject: vi.fn(), shown: () => true,
   }],
 ];
@@ -61,7 +61,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   };
 
   async function mount(over = {}) {
-    const mounter = (await import(`../src/core/${module}`))[mountName];
+    const mounter = (await import(`../src/core/${module}.js`))[mountName];
     view = mounter(host, {
       deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1", callRpc: call,
       feed: () => ({
@@ -71,6 +71,11 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       ...own, ...over,
     });
     await vi.waitFor(() => expect(mic()?.hidden).toBe(false));
+  }
+  /** A view that leaves forgets an idle recorder, so each mount needs one. */
+  async function standInRecorder() {
+    const { voiceRecorderFor } = await import("../src/core/voiceRecordings.js");
+    recorder = voiceRecorderFor(JSON.stringify(["dev-1", "proj-1", "task-1"]), fakeRecorder);
   }
   const canListen = () => vi.waitFor(() => expect(mic().getAttribute("aria-disabled")).toBe("false"));
 
@@ -98,8 +103,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const { writeCached } = await import("../src/core/localCache.js");
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     await writeCached(deviceModelsAddress("dev-1"), MODELS);
-    const { voiceRecorderFor } = await import("../src/core/voiceRecordings.js");
-    recorder = voiceRecorderFor(JSON.stringify(["dev-1", "proj-1", "task-1"]), fakeRecorder);
+    await standInRecorder();
   });
   afterEach(() => { view?.dispose(); view = null; });
 
@@ -112,6 +116,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     expect(notifyError).toHaveBeenCalledWith("Voice message", "Sol can’t listen to recordings.");
     view.dispose();
     model = "astra";
+    await standInRecorder();
     await mount();
     await canListen();
     expect(recorder.start).not.toHaveBeenCalled();

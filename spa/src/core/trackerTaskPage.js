@@ -763,7 +763,7 @@ export function mountTaskPage(host, options) {
     field.readOnly = terminal || busy || pending;
     const hasAttachments = state.files.length > 0 || commentSecretsForm.hasContent();
     voice?.paintSend(send, {
-      label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment(),
+      label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || Boolean(comments?.busy()),
       hasText: Boolean(state.draft.trim()), hasAttachments, takesComments: !terminal,
     });
   }
@@ -1507,8 +1507,8 @@ export function mountTaskPage(host, options) {
       writeAttachments: (entries) => {
         state.files = entries;
       },
-      // The send press turns on the moment a file is in the tray, and off
-      // again when the last one is taken out.
+      // The send press turns on once the files in the tray have landed, and
+      // off again when the last one is taken out.
       onChange: syncCommentBox,
     });
   }

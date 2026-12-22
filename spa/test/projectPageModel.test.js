@@ -81,6 +81,15 @@ describe("projectPageModel", () => {
     expect(failed.statusText).toContain("clone refused");
   });
 
+  it("never calls a recovery-blocked workspace reclaimable, whatever its last verdict said", () => {
+    const row = (status) => projectPageModel({
+      ...feed, workspaces: [workspace("ws-1", { status, lifecycle: { reclaimable: true, idle: true, holds: [] } })],
+    }, route).rows[0];
+    expect(row("ready").lifecycle.reclaimable).toBe(true);
+    expect(row("recovery_blocked").lifecycle).toBeNull();
+    expect(row("recovery_blocked").statusText).toBe("Needs manual recovery");
+  });
+
   it("carries the unread each workspace is owed", () => {
     const unread = {
       ...feed,

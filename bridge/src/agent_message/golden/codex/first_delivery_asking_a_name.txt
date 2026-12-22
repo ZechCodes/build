@@ -1,5 +1,5 @@
 [200~
-You have no name yet. Before you answer, call mcp__build__set_name with one or two meaningful words for what you are working on — "Tracker", "Rail scroll", "Transport". It is what the user sees instead of "Agent 1" everywhere you are named, so pick something they would recognise from across a list. Then answer normally.
+You have no name yet. Before you answer, call mcp__build__set_name with a short, meaningful name for what you are working on, 2 to 24 characters — "Tracker", "Rail scroll", "Prompt & tool polish". It is what the user sees instead of "Agent 1" everywhere you are named, so pick something they would recognise from across a list. Then answer normally.
 inspect the screenshot
 
 Process only reviewer operation `op-1` (conversation sequences 7 through 7).

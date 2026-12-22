@@ -94,7 +94,8 @@ use std::collections::BTreeSet;
 /// 3.54.0 adds the withheld webhook settings verbs (#1519).
 /// 3.55.0 advertises `webhooks.v1` and the webhook settings verbs (#1520).
 /// 3.56.0 adds inbox message and completion facts (#1611).
-pub const API_VERSION: &str = "3.56.0";
+/// 3.57.0 adds the confirmed Rift install for Work isolation.
+pub const API_VERSION: &str = "3.57.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -123,6 +124,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.57.0: install the pinned Rift CLI from device settings.
+    v1::rift_install::RIFT_INSTALL_CAPABILITY,
     // Since 3.56.0: last_message_at/ended_at on agent digests and
     // last_comment_at on task summaries (#1611).
     INBOX_MESSAGE_FACTS_CAPABILITY,

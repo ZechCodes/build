@@ -1127,7 +1127,7 @@ second call.
 
 Every agent was labelled by ordinal — "Agent 1", "Agent 2" — which says where it
 sits in a rail and nothing about what it is. An agent now carries a **`name`**:
-one or two meaningful words ("Tracker", "Rail scroll", "Transport"), on the
+a short, meaningful name ("Tracker", "Rail scroll", "Transport"), on the
 agent digest (`agent.add`, `agent.list`, `workspace.agents`,
 `list_workspace_agents`), on `from_agent`, and on `task_notice.actor`. It is
 absent until somebody sets one, and a client falls back to the ordinal for
@@ -1145,8 +1145,9 @@ how a caller names the wrong one. And the agent names itself with the
 its project.
 
 **Validation**, in the same words wherever it is refused, because an agent reads
-the refusal and repeats it to the user: 2 to 24 characters, at most three words,
-trimmed with inner whitespace collapsed, and not a name another agent on that
+the refusal and repeats it to the user: 2 to 24 characters (Unicode scalar
+values) in any number of words, counted after the ends are trimmed and inner
+whitespace is collapsed to single spaces, and not a name another agent on that
 conversation already has — compared case- and spacing-insensitively, so "Rail
 scroll" and "rail  scroll" are one name. An agent re-stating its own name is not
 a clash.

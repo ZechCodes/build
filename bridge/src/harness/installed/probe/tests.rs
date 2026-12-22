@@ -134,18 +134,21 @@ fn codex_lists_every_model_on_every_page_and_its_version() {
         reading.listed,
         Some(vec![
             ListedModel {
+                resolved_id: None,
                 id: "gpt-6-astra".into(),
                 label: "GPT-6-Astra".into(),
                 hidden: false,
                 efforts: vec!["low".into(), "ultra".into()],
             },
             ListedModel {
+                resolved_id: None,
                 id: "gpt-reserve".into(),
                 label: "GPT-Reserve".into(),
                 hidden: true,
                 efforts: vec![],
             },
             ListedModel {
+                resolved_id: None,
                 id: "gpt-5.5".into(),
                 label: "GPT-5.5".into(),
                 hidden: false,

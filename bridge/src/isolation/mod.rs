@@ -10,6 +10,7 @@
 //! a backend does. `WorktreeManager` is the only caller.
 
 mod directory;
+pub mod executable;
 pub mod probe;
 pub mod rift;
 #[cfg(all(test, unix))]
@@ -381,6 +382,14 @@ impl IsolationAvailability {
     pub fn of(project: &Path, worktrees_root: &Path) -> Self {
         IsolationAvailability {
             rift: probe::rift_availability(project, worktrees_root),
+        }
+    }
+
+    /// Which prerequisites this device has before any project is registered,
+    /// for checkouts under `worktrees_root`.
+    pub fn of_device(worktrees_root: &Path) -> Self {
+        IsolationAvailability {
+            rift: probe::rift_device_availability(worktrees_root),
         }
     }
 

@@ -170,7 +170,7 @@ describe("the settings panel", () => {
 
     expect(host.textContent).toContain("Work isolation");
     expect(host.textContent).toContain(
-      "Rift uses copy-on-write checkouts that preserve the project's build caches. Install the Rift CLI on this device to use it. A git worktree shares the project's repository and starts empty.",
+      "Rift uses copy-on-write checkouts that preserve the project's build caches. It needs the Rift CLI on this device. A git worktree shares the project's repository and starts empty.",
     );
   });
 

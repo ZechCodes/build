@@ -237,12 +237,12 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 
 | Area | Modules |
 | --- | --- |
-| RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
+| RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
 | Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
-| Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs`, `gitgui/`, `git_process.rs` |
+| Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
 | Agents | `harness/` (providers), `pty.rs`, `screen.rs`, `agent.rs`, `thread/`, `delivery.rs`, `reaper.rs`, `resume.rs`, `priority.rs`, `mcp.rs` + `mcp/` |
 | Work model | `orchestrator/`, `plan.rs`, `run.rs`, `branch.rs`, `capture.rs`, `router.rs`, `tracker.rs`, `attention.rs`, `operation.rs` |
 | Services | `update/` (self-update), `service/` (install), `notify.rs` + `notify/` (web push for what adds to the unread counter, #191, its content sealed to each browser's notification key, #200; see [Sealed push content](#sealed-push-content)), `reclaim.rs` + `reclaim/` (workspace reclaim, run by `app/workspaces/reclaim.rs`) |
@@ -1400,7 +1400,9 @@ checks, legacy alias discovery, parked-folder checks, path canonicalization
 and review and task reads run after releasing the app guard. The installer
 checks the captured workspace row identity, including edits that restored
 the same value. Physical path and branch results carry revisions so a delayed
-probe cannot replace a newer observation. The per-pass HEAD cache shares a
+probe cannot replace a newer observation. Counts that merely aged out can be
+served again without a walk (see [When counts are taken](#when-counts-are-taken)).
+The per-pass HEAD cache shares a
 checkout probe while preserving each run's recorded fallback branch.
 Discovery also checks project registration and current reservations. Board
 refresh schedules existing single-flight jobs from observed checkout paths.
@@ -1759,7 +1761,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.56.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.57.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.57.0 adds `bridge.rift_install_status`, `bridge.install_rift` and the
+  `rift.install` capability (#179); the opening lists all 184 operations.
+  Clients gate on `rift.install` and keep both operations optional, because
+  older bridges have neither.
   3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
   chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
@@ -3532,6 +3538,45 @@ mise or asdf shim, or a script that runs a per-project binary): a remembered
 pass for the wrapper would stand for whichever binary it runs. Dynamic
 libraries the CLI loads are not part of the key.
 
+The account setting reports the first project's availability. With no project
+registered it probes the device instead: the same CLI check, run against the
+nearest existing ancestor of the worktrees root, creating nothing.
+`settings.set` and an uncached `settings.get` probe at that moment; snapshots
+read only the stored answer in `app/snapshot_projection/device_isolation.rs`,
+observed at startup and off the app lock in each maintenance pass.
+
+`isolation/executable.rs` decides which Rift runs, for capability checks and
+checkout operations alike, and is asked each time. A `rift` on the bridge's
+PATH always wins, even an unusable one; the copy Build installed is used only
+when there is none. The bridge, agent and terminal PATH are never changed.
+
+**Installing Rift.** `bridge/src/rift_install/` installs one pinned upstream
+release for the current user, when a person confirms it in the device's Work
+isolation settings. No client value selects the version, source, digest or
+destination, and no MCP tool reaches it.
+
+- `platform.rs` compiles in the version and each platform's archive digest.
+  `service.rs` decides what the device can be offered: an install, a check of
+  the copy already in place, or the reason there is neither. An existing
+  `rift`, a platform without a release, and a checkout volume known not to
+  support copy-on-write (`storage.rs`) each block it. An unrecognized volume is
+  offered, described as unverified, and decided by the first checkout.
+- `install.rs` bounds the download, verifies its SHA-256 before unpacking, and
+  stages the binary beside `~/.local/share/build-bridge/rift/bin/rift` before
+  moving it into place. It never replaces a file that is already there.
+- `bridge.install_rift` carries the `device_id`, `version` and `action` the
+  person confirmed. The bridge refuses any that no longer match, so a confirmed
+  check can never become a download. It is a write, outside
+  `ack_confirm_methods`, so it is never queued or replayed.
+- `bridge.rift_install_status` reports progress. A copy in place that Build
+  could not run is `check_failed`; one that ran while the settings refresh
+  failed is `refresh_failed`. Both retry without downloading. `project_reason`
+  says why the first project, which answers for the device once there is one,
+  keeps Rift locked even when its CLI works, so the client never blames the CLI
+  or a settings refresh for a project's layout. There is no push
+  event: `spa/src/core/riftInstall.js` polls while an attempt runs, then pulls
+  `settings.get` into the cache. The isolation preference is never written.
+
 Sources with no git repository bypass the manager. The workspace code in
 `bridge/src/app/workspaces/mod.rs` calls `copy_directory_with_rift_root` in
 `bridge/src/isolation/directory.rs` directly. That function makes a plain copy
@@ -3683,6 +3728,30 @@ the app guard. A newer snapshot can invalidate the assembled update. Two
 rejected attempts lead to one synchronous publication from current state so
 Git subscribers still receive the committed refresh. That fallback logs
 `fallback=sync` with its attempt count under the diff refresh label.
+
+Run stats, checkout scans and workspace summaries all count a dirty checkout
+against a base tree, and `bridge/src/diff/counts.rs` keeps the last count of each
+(checkout, base tree) pair process-wide. A refresh always walks the checkout to
+find what changed, derives a key from that one diff (`diff/key.rs`), and counts
+lines from it only when the key differs from the stored one. The key covers the
+base tree, each changed path's status, object ids and modes, its size, inode,
+mtime and ctime, the `core`, `diff` and `filter` Git settings, and
+`info/attributes` and `core.attributesFile`. Branch, ahead/behind, commit times
+and workspace push counts are read on every refresh. Workspace summaries count
+the rendered patch and the others use libgit2's line stats. The two can differ
+over untracked files, so their counts are stored separately.
+
+Because a stored count is checked against the checkout on every read, nothing
+invalidates it. Reads are numbered as they begin, and a count never replaces
+one that a later read stored or reused. A count is not stored when a changed
+file's metadata moved while it ran or is under two seconds old, since a second
+edit in the same filesystem clock tick could leave the metadata alike. A delta
+naming a submodule, or a file not deleted whose metadata cannot be read, is
+always counted. The store holds at most 4,096 counts, evicting the one unread
+for longest, and each external checkout scan drops the counts of checkouts no
+longer on disk. No lock is held during Git work. A write through an already
+dirty shared memory map, a Git-ignored `.gitattributes` and Git's default
+machine-wide attributes files are outside the key.
 
 The M3.2 `project.rename` and `environment.rename` change display names
 only: a nonempty trimmed line of at most 200 UTF-8 bytes, with control characters
@@ -3971,8 +4040,41 @@ A workspace brings together one checkout per project source. Its manifest is
 (`bridge/src/workspace.rs`). Creation and deletion live in
 `bridge/src/app/workspaces/` and `bridge/src/lifecycle/`. Work branches are named
 `build/<slug>`. `bridge/src/watch.rs` runs one filesystem watcher per checkout,
-and those feed git and files changes into the `ChangeBus`.
+shared by every entity on it. Those feed git and files changes into the
+`ChangeBus` and tell `app/checkout_counts.rs` when a checkout's counts may have
+moved.
 Workspace Done and branch rows share an outcome computed from all runs on the workspace root, including runs hidden from the inbox.
+
+#### When counts are taken
+
+Board refreshes ask for every checkout's counts every ten seconds (#164).
+`CheckoutCounts` (`bridge/src/app/checkout_counts.rs`) serves the last answer
+instead of walking the tree while all of these hold:
+- The branch, HEAD, base, upstream and the project's own base tip are the ones
+  it was counted between. They are read on every ask, so a moved base recounts
+  every checkout compared with it, with or without an event.
+- The checkout's watcher has seen nothing move since before the count began,
+  has missed nothing, and still sits on the same directory.
+- The answer is under five minutes old. The full count after that bounds
+  anything the watcher was never told.
+
+Failed and partial counts are never kept. An explicit refresh, or one whose
+cached value was thrown away, always counts.
+
+`app/watchers.rs` watches a checkout when a client subscribes to it, or when the
+board asks for its counts and it was active in the last five days: a commit,
+branch change, staged or edited file, or an agent running there. A subscription
+(an open workspace) is honoured whatever the activity. An inactive checkout
+gives its watches back and is counted every five minutes, or at once when one of
+its tips moves. A change found by that check makes it active again.
+
+A watcher stops vouching for its counts when the event queue overflows, `notify`
+reports an error, a new directory cannot be watched, an ignore file changes, or
+its root or Git metadata is replaced. It is started again, at most once every ten
+seconds per checkout, and the counts are taken in full meanwhile. They are also
+taken in full where a watcher cannot start. Ignored directories are left
+unwatched unless they hold a tracked file. Force-adding a file inside one, or
+editing the global excludes, is caught only by the five-minute count.
 
 **Workspace locks** (#398). `workspace.set_locked` takes `workspace_id` and
 the Boolean `locked`, persists the change, returns a `WorkspaceRow`, and notes
@@ -4359,7 +4461,9 @@ commit rail as a sheet. PR lifecycle, merge and reclaim controls remain
 under More; legacy reviews offer only Close legacy review there. More stays
 hidden until a review is cached. When the first read of an uncached review
 fails, `coldReviewRead.js` asks again a bounded number of times, since the page
-cannot offer a verdict without a saved revision. In PR reviews,
+cannot offer a verdict without a saved revision. Device review support cached
+after the page opens starts that read again, replacing any retry already
+running. In PR reviews,
 clicking a Changes or Files line opens an inline comment composer;
 inline threads offer Reply. The Comments column starts with the pending tray,
 whose drafts can be edited, removed or opened at their original line. The
@@ -4763,6 +4867,10 @@ work settles, even when local integration already marked the PR Merged.
 Active receivers use Git's normal pruning grace period: `--prune=now` could race
 native pushes before ref publication. Maintenance reports reclaimed bytes and
 preserves receivers whose ownership or in-flight operation cannot be established.
+Terminal ref cleanup follows Git's precedence: under both native locks the loose
+ref decides the tip, and an outdated `packed-refs` entry it hides is removed
+with it. A tip that moved since cleanup read it is refused. Setup cancellation
+stays stricter and refuses any differing packed entry.
 Its Git-lock recovery uses a maintenance-only try-lock policy and retries contention;
 foreground opening and recovery retain their existing wait semantics. Recovery,
 opening and PR fence lock guards explicitly unlock on scope exit, including
@@ -5120,14 +5228,15 @@ harness's `models()` is Build's curated catalog; `Harness::offer` is that
 catalog seen through what its installed CLI said, and that is what
 `models.list`, `list_harnesses` and the spawn gate use:
 
-- Claude Code (`claude`, `claude_adk`) is asked `claude --version`, and every
-  catalog row carries `min_cli`, the version whose changelog says "Added
-  Claude <model>", or, when the changelog is silent, the earliest version
-  observed offering the model. The source or dated observation is cited
-  beside it. Older CLIs risk API refusal or a fallback to a 200k window, so
-  the model is hidden below `min_cli` and listed under `unavailable`. For
-  observed versions this gate is conservative: earlier versions' behavior
-  is unverified.
+- Claude Code (`claude`, `claude_adk`) shares one model reading for the
+  device's selected first-party account. Its stream-JSON initialization is
+  the Agent SDK's model source. The probe sends only an initialize control
+  frame and closes stdin. The reply supplies `ModelInfo`.
+  It offers advertised concrete IDs and, when Claude
+  resolves `opus`, a separate Latest Opus entry labelled with that version.
+  Advertised efforts are intersected with the harness's accepted efforts.
+  Known CLI minimums still gate offerings and launch. Context limits are
+  filled from the curated rows where known. [Agent SDK ModelInfo](https://code.claude.com/docs/en/agent-sdk/typescript#modelinfo)
 - Codex (`codex`, `codex_app_server`) is asked its own list over a short-lived
   `codex app-server` (`initialize`, then `model/list` with hidden models),
   because only the CLI knows the account's list. The picker gets the unhidden
@@ -5163,8 +5272,36 @@ drained concurrently, keeping a 4 KiB tail of the last nonempty line and
 logging at most 512 sanitized characters with a failure. Up to 50 ms of the
 same deadline is reserved for the final stderr drain. Probes run with
 `MISE_OFFLINE=1` (and `PI_OFFLINE=1`), so a mise wrapper never starts an install that the deadline
-would cut off halfway (`probe/child.rs`; `planning/v2/Installed CLI Probe Security Checklist.md`). A
-changed answer is pushed as `models.changed` (`bridge/src/app/model_catalog.rs`).
+would cut off halfway (`probe/child.rs`; `planning/v2/Installed CLI Probe Security Checklist.md`).
+Claude discovery requires Linux Bubblewrap with an operational read-only mount
+namespace. It runs the normal launcher with the real profile inaccessible for
+writes and a disposable, size-limited `/tmp`. It copies no credentials, disables
+session persistence, and excludes hooks, tools, configured MCP servers, and
+user/project settings from initialization. The CLI can make its normal
+account metadata requests. An unknown account, a managed or custom backend,
+or unusable initialization falls back to the version catalog. Without
+Bubblewrap, Claude is never started by discovery, and the fallback uses a
+session version hint when available. An unchanged known account keeps its
+last successful reading across transient failures. An explicit signed-out or
+non-first-party response revokes the resolved catalog. The periodic sweep watches
+selected profile and credential metadata and the Omarchy account selector.
+A changed or unknown account drops its old discovery and invalidates in-flight
+results when the next account observation runs. An idle device usually
+observes local account changes at the next 15-second sweep. Custom selectors
+and OS-keychain-only accounts without an observable profile are outside
+discovery coverage. A changed answer is pushed as
+`models.changed` (`bridge/src/app/model_catalog.rs`).
+
+An explicit Claude model ID remains a pin, including when it leaves the
+picker. The launch still receives that ID, subject to the existing CLI
+minimum gate, and lets Claude report account-level availability. Latest Opus
+passes the alias so Claude can resolve it on launch. Discovery never writes
+agent settings or migrates explicit pins. Any future automatic migration of
+pins needs its own policy for opting in, session continuity, and effort.
+The model menu does not verify account quota, access on a paid turn, or
+worktree-specific overrides. Codex already uses `model/list` for both
+carriers. Pi still exposes the installed version without discovering its
+configured providers' models.
 A spawn is refused on a model the CLI cannot run, before anything is written
 or started: `AgentSpawnPlan::probe_and_scaffold` (`bridge/src/delivery.rs`)
 asks `refuse_unrunnable` with the `AppState`'s readings, which asks the CLI
@@ -6597,6 +6734,15 @@ targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.
 
+A workspace the bridge reports as `recovery_blocked` reads "Needs manual
+recovery" in every list, in place of its work summary (`workspaceTroubleText` in
+`workspaceModel.js`). No RPC puts it back and the bridge refuses changes to it,
+so the SPA withholds lock, rename, directories, Reclaim, delete, Git
+initialization and new reviews, and does not offer it to new agents. A review
+it already has stays readable. `workspaceRecoveryNotice.js` stands above every
+face of the workspace, naming where its files were kept and opening Files. All
+of it follows the cached status and goes when that status does.
+
 `spa/src/views/projectChanges.js` mounts the shared kept directory panes from
 `workspaceChanges.js`, one per configured source. Each Git pane works on that
 source's actual checkout HEAD, with ordinary history and commit-all actions,
@@ -7273,6 +7419,18 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   timelines supply the latest unread ask preview. Mentions with missing or
   older details use the existing bounded task-detail feed, including
   when project sync carries summary rows. Paints keep using the cache.
+- **Inbox task rows** (#201). A watched task row says its numbers, then its
+  board column, then its facts ("#900 › #901 · In review · Assigned"). The
+  column name comes from the project's cached columns
+  (`projectColumnsCache.js`), and `watchedTaskFollower.js` follows that
+  address too, so a renamed column repaints. Without a cached name the slug is
+  shown. A word the facts repeat is said once. Grouped by project
+  (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
+  active task rows only: a Done or Closed task leaves its project group and
+  its count, selected or not, and stays in the status grouping's Done and
+  Closed groups. No Inbox row shows a last-activity time. Rows keep their
+  recency order, and a row without a badge or working mark gives the title
+  that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from
@@ -7454,6 +7612,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   Device snapshots start with the bridge's default page and request up to 500
   rows per continuation under the same byte ceiling and five-minute lease.
   An expired lease can retry even before any cursor has been committed.
+  `scopedSnapshotStage.js` holds those unpublished pages. A timeout, lost
+  carrier or transient refusal keeps them, and the next attempt asks for the
+  page that failed instead of page one. They resume only within the same
+  request opening, against the same stored cursor and within five minutes of
+  asking for the first page, so never past the lease. Expiry, any other resync,
+  a mismatched page or a nontransient refusal drops them and starts from page
+  one. A resumed snapshot still publishes once, whole, against the capture taken
+  before its first page, so a push or local write since then refuses it.
+  Each page that lands restarts that page's backoff; refused whole snapshots
+  back off on the scope's own count.
   Every changes continuation keeps that run's original request cursor; the latest
   committed cursor supplies only the transaction's comparison baseline.
   Historical upserts carry the current entity projection, so a null current
@@ -7546,6 +7714,12 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   pending mutations and shared task generations, and rejects captures whose
   cache records changed. Historical events use current membership when
   applying tombstones, so an old delete cannot remove a recreated record.
+  On an empty cache, runtime board fields that land during the first snapshot
+  do not refuse it; a write of `items`, `projects` or `workspaces` does.
+  Until a chosen device's `feed` record holds an `items` list, empty or not,
+  empty Inbox groups say "No conversations synced yet". With several devices
+  chosen, one list is enough for the ordinary empty wording. This reads the
+  cache alone, never the connection.
   A completed device snapshot, including an empty one, replaces owned
   membership and removes rows known only to the legacy writer. Change pages
   remain incremental. Snapshot cleanup preserves independent archive history

@@ -101,6 +101,11 @@ function mount(over = {}, target = host) {
   });
   return chat;
 }
+const deviceModules = async () => ({
+  cache: await import("../src/core/localCache.js"),
+  devices: await import("../src/devices.js"),
+  App: (await import("../src/app.js")).App,
+});
 const mounted = async (over) => {
   mount(over);
   await vi.waitFor(() => expect(host.querySelector(".task-chat-item")).not.toBeNull());
@@ -163,6 +168,26 @@ describe("painting", () => {
     expect(messages()).toEqual(["Can the inbox open a task in place?", "On it."]);
     expect(field().placeholder).toBe("Reply to task…");
     expect(host.lastElementChild.matches("[data-task-composer]")).toBe(true);
+  });
+
+  it("names the task's device in the bar, and follows the account's list as it changes", async () => {
+    const { cache, devices, App } = await deviceModules();
+    const chip = () => host.querySelector("[data-task-chat-crumb] .chat-head-device");
+    const list = (...rows) => cache.writeCached(cache.DEVICES_ADDRESS, rows);
+    App.devices = [];
+    await mounted({ feed: () => ({ ...feed, projects: [{ projectKey: PROJECT_KEY, name: "Build" }] }) });
+    expect(chip()).toBeNull();
+    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await vi.waitFor(() => expect(chip()?.textContent).toBe("Goblin"));
+    await list({ id: "dev-1", name: "Workshop", status: "offline" }, { id: "dev-2", name: "Studio", status: "online" });
+    await vi.waitFor(() => expect(chip().textContent).toBe("Workshop"));
+    await list({ id: "dev-2", name: "Studio", status: "online" });
+    await vi.waitFor(() => expect(chip()).toBeNull());
+
+    chat.dispose();
+    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await devices.readCachedDevices();
+    expect(chip()).toBeNull();
   });
 
   it("advances speaker and day labels in place when a hidden conversation returns", async () => {

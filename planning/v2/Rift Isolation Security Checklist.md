@@ -21,7 +21,8 @@ These checks cover Build's integration, not an audit of Rift's implementation.
 
 Real CLI testing uses upstream Rift commit
 `757a22cb247f9b24a849c9d6bd56f49c0ec494f8` on Linux/XFS with native reflinks.
-The executable is built for testing only; Build neither bundles nor installs it.
+The executable is built for testing only. Build does not bundle it; the separate
+install that a person confirms is covered under #179 below.
 Rift tests use a temporary directory on that filesystem and report no skips.
 An empty `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL=/dev/null`, and
 `GIT_CONFIG_NOSYSTEM=1` isolate tests from this machine's Git diff-prefix setting.
@@ -45,6 +46,29 @@ compatibility dependency. An interrupted provider operation can require manual
 recovery; Build reports cleanup errors and never falls back to deleting an
 unowned directory.
 
+
+## #179 installing the Rift CLI
+
+The named tests pass with #177's device probe merged. Results, scans and the
+independent review are recorded on #179.
+
+| Control | Evidence |
+| --- | --- |
+| Only a pinned release whose SHA-256 is compiled in is installed; nothing is unpacked before the digest matches. | `installs_a_verified_program_and_reports_each_phase`, `an_archive_that_misses_its_pin_is_discarded`. |
+| The archive may hold only one regular `rift` file. | `only_an_archive_of_one_regular_rift_is_accepted`. |
+| Other installs are never replaced, including a file that appears mid-install. | `an_existing_file_or_dangling_link_is_never_replaced`, `a_file_that_appears_during_the_install_is_kept`, `the_users_own_rift_wins_even_when_it_cannot_run`. |
+| A failed or interrupted attempt places nothing and can be retried. | `a_failed_download_changes_nothing_and_can_be_retried`, `a_program_without_the_needed_commands_is_not_placed`, `a_concurrent_install_is_refused_and_abandoned_staging_is_cleared`. |
+| The request is bound to the confirmed device, version and step; duplicates share one attempt. | `a_confirmation_for_another_version_or_device_starts_nothing`, `duplicate_requests_share_one_attempt_and_refresh_precedes_success`. |
+| A confirmed check never downloads. | `a_failed_recheck_keeps_the_install_and_retries_without_downloading`, `a_check_whose_file_has_gone_is_refused_instead_of_downloading`. |
+| Cancelling sends nothing, the isolation choice is unchanged, and a late answer cannot alter another device's page. | `spa/test/riftInstall.test.js`, `spa/test/browser/riftInstall.test.js`. |
+| Only callers with `bridge:write` can install, and no MCP tool reaches it. | `read_only_grant_can_read_but_cannot_dispatch_a_mutation` covers the install route. |
+
+**Score: 100/100 for the eight installer controls above**, on Linux with stand-in
+archives and programs. The real Rift binary was not run or installed here.
+
+Native macOS volume detection is not exercised on this Linux host; only its
+classification is tested. The upstream release is not immutable, so a replaced
+asset fails the digest check instead of installing.
 
 ## #522 planned extension — not yet verified
 

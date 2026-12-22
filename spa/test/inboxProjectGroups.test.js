@@ -42,3 +42,37 @@ describe("Inbox grouped by project", () => {
       .toEqual([["project:a/proj-50", ["task"]]]);
   });
 });
+
+describe("Inbox grouped by project lists only active watched tasks (#201)", () => {
+  const task = (key, fields = {}) => ({ ...row(key, first, 10, "task"), ...fields });
+  const doneAt = 90;
+
+  it("drops Done and Closed task rows but keeps finished agent rows", () => {
+    const rows = [
+      task("open"), task("done", { done: true, doneAtMs: doneAt }), task("closed", { closed: true, closedAtMs: doneAt }),
+      { ...row("ended-agent", first, 5), done: true, doneAtMs: doneAt }, row("agent", first, 1),
+    ];
+    const result = groupByProject(rows, catalog, {});
+    expect(result.groups["project:a/proj-2"].map(item => item.key)).toEqual(["open", "ended-agent", "agent"]);
+    expect(result.matchCount).toBe(3);
+    expect(result.matchedRows.map(item => item.key)).toEqual(["open", "ended-agent", "agent"]);
+  });
+
+  it("drops a finished task even while it is the selected or a nested row", () => {
+    const nested = task("nested", { parent: { number: 106 }, number: 145, done: true, doneAtMs: doneAt, unreadCount: 2 });
+    const selected = task("selected", { closed: true, closedAtMs: doneAt });
+    const status = createInboxGroups().project([nested, selected], { expanded: new Set(["done", "closed"]), now: 100, activeKey: "selected" });
+    const result = projectInboxGroups(status, catalog, {});
+    expect(result.groups["project:a/proj-2"]).toEqual([]);
+    expect(result.totalUnread).toBe(0);
+  });
+
+  it("follows a status change in the cache: a task that finishes leaves, one reopened returns", () => {
+    const groups = createInboxGroups();
+    const options = { expanded: new Set(), now: 100 };
+    const keys = (rows) => projectInboxGroups(groups.project(rows, options), catalog, {}).groups["project:a/proj-2"].map(item => item.key);
+    expect(keys([task("t", { unreadCount: 1 })])).toEqual(["t"]);
+    expect(keys([task("t", { done: true, doneAtMs: doneAt })])).toEqual([]);
+    expect(keys([task("t")])).toEqual(["t"]);
+  });
+});

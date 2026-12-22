@@ -311,10 +311,10 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.equal(withheld.api_version, "3.54.0");
   assert.ok(!withheld.capabilities.includes("webhooks.v1"));
   assert.ok(!withheld.verbs.includes("webhooks.list"));
-  const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.55.json", import.meta.url)));
+  const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.55.json", import.meta.url)));
   assert.equal(prior.api_version, "3.55.0");
   assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
-  assert.equal(greeting.api_version, "3.56.0");
+  assert.equal(greeting.api_version, "3.57.0");
   assert.ok(greeting.capabilities.includes("inbox.messageFacts"));
   assert.ok(greeting.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(greeting.capabilities.includes("webhooks.v1"));

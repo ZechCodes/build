@@ -213,7 +213,7 @@ pub struct Agent {
     /// says "Starting" until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
-    /// What to CALL this agent: one or two meaningful words, set when it was
+    /// What to CALL this agent: a short, meaningful name, set when it was
     /// created or chosen by the agent itself over MCP (`set_name`).
     ///
     /// Not the topic. A topic is a subject line and moves with the work — an
@@ -297,11 +297,10 @@ fn watched_by_default() -> bool {
 /// session's system prompt that a short conversation never pays for one.
 pub const DEFAULT_COMPACT_ABOVE_TOKENS: u64 = 200_000;
 
-/// The longest a name may be, and the most words it may have. Both are about
-/// the rail: a name is drawn in a bubble and read in a line beside other
-/// names, and one that does not fit is one the reader never sees whole.
+/// The longest a name may be, in as many words as fit. The limit is about the
+/// rail: a name is drawn in a bubble and read in a line beside other names,
+/// and one that does not fit is one the reader never sees whole.
 pub const MAX_AGENT_NAME_CHARS: usize = 24;
-pub const MAX_AGENT_NAME_WORDS: usize = 3;
 pub const MIN_AGENT_NAME_CHARS: usize = 2;
 
 /// A name as it will be stored, or a plain sentence saying why not.
@@ -321,12 +320,6 @@ pub fn agent_name_from(word: &str) -> Result<String, String> {
         return Err(format!(
             "An agent's name can be at most {MAX_AGENT_NAME_CHARS} characters, and that one is {}.",
             name.chars().count()
-        ));
-    }
-    let words = name.split(' ').count();
-    if words > MAX_AGENT_NAME_WORDS {
-        return Err(format!(
-            "An agent's name is one or two words — at most {MAX_AGENT_NAME_WORDS} — and that one is {words}."
         ));
     }
     Ok(name)
@@ -1391,7 +1384,7 @@ mod name_tests {
                 "Rail scroll and the composer clearance",
                 "at most 24 characters",
             ),
-            ("one two three four", "one or two words"),
+            ("abcdefghijklmnopqrstuvwxy", "at most 24 characters"),
         ] {
             let refusal = agent_name_from(word).expect_err(word);
             assert!(refusal.contains(expected), "{word}: {refusal}");
@@ -1403,16 +1396,39 @@ mod name_tests {
         }
     }
 
-    /// Three words is the cap rather than two: "Rail scroll fix" is a name
-    /// somebody would reasonably choose, and refusing it would be refusing
-    /// the shape of the thing being asked for.
+    /// Length is the only limit on a name's shape. How many words it takes to
+    /// say is up to whoever picks it.
     #[test]
-    fn three_words_fit_and_four_do_not() {
+    fn a_name_may_have_any_number_of_words_that_fit() {
+        for name in ["Prompt & tool polish", "a b c d e f g h i j k lm"] {
+            assert_eq!(agent_name_from(name).unwrap(), name);
+        }
+    }
+
+    /// Both ends of the range, counted in Unicode scalar values after the
+    /// whitespace is collapsed: not in bytes, and not in what was typed.
+    #[test]
+    fn a_name_is_two_to_twenty_four_characters_once_collapsed() {
+        for letter in ["x", "é", "名", "🦀"] {
+            assert!(agent_name_from(letter).is_err(), "1 of {letter}");
+            for fits in [2, 24] {
+                let name = letter.repeat(fits);
+                assert_eq!(agent_name_from(&name).unwrap(), name);
+            }
+            assert!(
+                agent_name_from(&letter.repeat(25)).is_err(),
+                "25 of {letter}"
+            );
+        }
+        // One letter and its combining accent are two scalar values.
+        assert_eq!(agent_name_from("e\u{301}").unwrap(), "e\u{301}");
+        // Unicode whitespace separates words like any other, and padding does
+        // not count towards either end.
         assert_eq!(
-            agent_name_from("Rail scroll fix").unwrap(),
-            "Rail scroll fix"
+            agent_name_from("\u{3000}Prompt\u{a0}&\t\n tool \u{2003} polish  ").unwrap(),
+            "Prompt & tool polish"
         );
-        assert!(agent_name_from("Rail scroll fix now").is_err());
+        assert!(agent_name_from("\u{3000} x \u{a0}").is_err());
     }
 
     /// Case and spacing do not make a second agent.

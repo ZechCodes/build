@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["bdd4a1d8", "4cfc52ec", "7ff6ed59", "4d050655", "828f1d07", "efa2c7af", "a2ceecd8", "6a4f5676"].join("");
+const baseCapabilitiesFingerprint = ["585bfb19", "23f171c8", "2055efd1", "5c3a6b27", "fad4b739", "f914feae", "ea0a9cc8", "05731dbd"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -130,7 +130,9 @@ const metadataUses = {
     // #1224: sub-task capabilities are feature flags only; no adapter route.
     ["tasks.subtasks",". has ( [\"tasks.subtasks\"] ) , listSubtasks",baseCapabilitiesFingerprint],
     ["tasks.listSubtasks",". has ( [\"tasks.listSubtasks\"] ) , }",baseCapabilitiesFingerprint],
-    ["compaction.harnessThresholds",". has ( [\"compaction.harnessThresholds\"] ) } ,",baseCapabilitiesFingerprint],
+    ["compaction.harnessThresholds",". has ( [\"compaction.harnessThresholds\"] ) , harnessDefault",baseCapabilitiesFingerprint],
+    // #205: harness-default compaction support is a greeting capability, never an RPC method.
+    ["compaction.harnessDefault",". has ( [\"compaction.harnessDefault\"] ) } ,",baseCapabilitiesFingerprint],
     ["conversations.settings",". has ( [\"conversations.settings\"] ) , reset",baseCapabilitiesFingerprint],
     ["conversation.reset",". has ( [\"conversation.reset\"] ) } ,",baseCapabilitiesFingerprint],
     ["github.repos",". has ( [\"github.repos\"] ) } ,",baseCapabilitiesFingerprint],
@@ -380,15 +382,18 @@ const sourceFingerprintParts = {
   // #1199: Keep the cache-painted chat landing through layout changes; transport consumers are unchanged.
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
-  "core/agentRail.js": ["901fd330", "9e28bd35", "bae1cca4", "0ac37efd", "4ba7d6a6", "e9561f72", "6c7051b9", "7c548332"],
+  // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
+  "core/agentRail.js": ["29f857ae", "2230de83", "268ef57a", "d994ee03", "4860674f", "54fa7c29", "01d38228", "8663f58b"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
-  "core/bridgeApi/v1/compactionParams.js": ["506db6e2", "f8148bc4", "925e889b", "61c6fe15", "d8cf74e2", "ef7e468f", "b610115f", "7132ce5b"],
+  // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
+  "core/bridgeApi/v1/compactionParams.js": ["9c2576a7", "a018eb27", "39bb320a", "61974f89", "350af093", "a3cc7df1", "3f630e38", "121f666d"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
-  "core/bridgeApi/v1/index.js": ["2c1c8ea7", "d223e6a6", "99909880", "94d87825", "47b7e005", "bfa2b974", "ea9f1caf", "ff12f9bb"],
+  // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["873664f2", "a1cc0c38", "7c5b1f4e", "7811b7c9", "715389b1", "b779cd50", "386e05be", "ba1c0073"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -413,7 +418,8 @@ const sourceFingerprintParts = {
   // #1372: HTTPS timeouts reschedule the existing subscription diff for the
   // current opening. Subscribe/unsubscribe dispatch and push producers stay fixed.
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
-  "core/changeEvents.js": ["abcd0de6", "8b39e3fc", "afc5bc61", "a7f1db06", "e2e697a9", "17103297", "76443be8", "fe6cf1b2"],
+  // #205: The harness-default capability starts false; event dispatch is unchanged.
+  "core/changeEvents.js": ["b6ab158e", "4954962d", "db0e70dd", "bbf33632", "8fe96463", "3efb84f7", "2c3dce8b", "f283d96d"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -427,7 +433,8 @@ const sourceFingerprintParts = {
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
   "core/composeView.js": ["fb7163d8", "3fe42e99", "fde99794", "a40974c3", "29737a90", "dae2e9ec", "c18b53c2", "f10f3885"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
-  "core/conversationCompaction.js": ["4e076445", "2fd7fb1d", "1ca9681e", "b39ea814", "01d5b9f9", "26f91118", "a52788ca", "54220e9e"],
+  // #205: The harness-default row writes through the existing conversation.settings call.
+  "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
   "core/conversationDetail.js": ["ceab9d96", "a77711c7", "34d0b9a2", "d0d7cc61", "b605d732", "45aa2e29", "5160335f", "c15b03d1"],
   "core/defaultHarness.js": ["b7ed5ad6", "9fdfdc35", "84dd803d", "3c0e95fd", "72904016", "4cb29938", "97723e94", "2ace812d"],
   // #1006 held secret posts use the current session safely because thread.post
@@ -493,7 +500,8 @@ const sourceFingerprintParts = {
   "core/revisionBodies.js": ["60606411", "ec3a6f2c", "7c923581", "f22c39cd", "43dd8a04", "69ff5c40", "e4e490cb", "e3119193"],
   "core/rtcTerminalLink.js": ["9e8a6c70", "266666d9", "45b2f045", "4f29f5fc", "6293c562", "d2f0ed25", "15a05fd6", "a43dd438"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
-  "core/scopedCompactionEditor.js": ["07b1812f", "39c80792", "2628f407", "98d564f8", "9bb566d1", "be1418e8", "1dd97857", "c2f8ba99"],
+  // #205: The harness-default button writes through settings.set, project.set_compaction or workspace.set_compaction, as before.
+  "core/scopedCompactionEditor.js": ["bf7d15d4", "57dfdeff", "11d0d1bd", "c1a7a674", "3dd6e05b", "fb3f64f1", "01b53fb2", "ee18629a"],
   "core/scopedProjectColumns.js": ["050be4f1", "7bc93888", "92cfb0a6", "eec46373", "f5b4c3f8", "22bbd079", "a8a0081b", "cf9db94a"],
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
@@ -522,7 +530,8 @@ const sourceFingerprintParts = {
   "core/taskSecretSubmission.js": ["2e787bb5", "823c2674", "32850b60", "6b2d3a39", "21ece0ff", "98b6b9e6", "c1b2c5a9", "72bf34c2"],
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
-  "core/session.js": ["3d180500", "f13f38ec", "64d5d01d", "ec44e3c7", "ef80b3cc", "85470f82", "ad7080e1", "69c47137"],
+  // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
+  "core/session.js": ["99adaf5f", "1037837b", "6377470b", "a567ee9e", "5cc0a875", "997b78ac", "93eb90e3", "2704d6a7"],
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
@@ -870,7 +879,7 @@ const dynamicSites = {
     "adapter . call ( method )",
     "call ( start )",
     "createSessionRpc ( { transport , ... minted , bridgeEpoch , noCarrier : ( ) => new Error ( \"your device went offline\" ) , } )",
-    "greetingGate . call ( ( ) => { const refusal = compactionWriteError ( method , params , adapter ?. capabilities . compaction ?. harnessThresholds ) ; if ( refusal ) throw new ApiError ( refusal . code , refusal . message ) ; return adapter . call ( method , params , options ) ; } )",
+    "greetingGate . call ( ( ) => { const refusal = compactionWriteError ( method , params , adapter ?. capabilities . compaction ?. harnessThresholds , adapter ?. capabilities . compaction ?. harnessDefault ) ; if ( refusal ) throw new ApiError ( refusal . code , refusal . message ) ; return adapter . call ( method , params , options ) ; } )",
     "rpc . call ( method )"
   ],
   "core/sessionRpc.js": [

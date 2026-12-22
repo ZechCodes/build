@@ -35,6 +35,13 @@ real Claude session; the third needs paths that only the pinned-Pi driver sets.
   unchanged.
 - 34 SPA test files that do not load the Inbox modules `dev` changed.
 
+**Added after merging `dev` at `6a70f37d6`.** That merge changed only three test
+files. `node --test scripts/http-resource-coverage.test.mjs` passed 27 of 27 on
+the merged tree, with no filter, once its expectations for seven changed SPA
+sources were reviewed and updated. The changes add no RPC method or dispatch
+target. The gates above were not repeated, because the code they cover is the
+same.
+
 | # | Control | Evidence |
 | --- | --- | --- |
 | 1 | Only a positive safe integer, the exact word `"harness_default"` or a provider `null` is accepted; every other word, zero and unsafe number is refused before persistence | `a_threshold_parses_tokens_or_the_harness_default_and_nothing_else`, `a_patch_sets_removes_and_selects_the_harness_default_per_provider`, `harnessDefaultCompaction.test.js` local refusals |

@@ -384,7 +384,8 @@ const sourceFingerprintParts = {
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
   // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
-  "core/agentRail.js": ["c9c19520", "3e5ce826", "0b6f4296", "db9a38db", "5c731363", "2684d0e8", "f16c05d5", "8da0ba91"],
+  // #245: A named agent is awaited through the existing roster and feed refreshes; no new RPC method.
+  "core/agentRail.js": ["39745a48", "960cdb80", "f0bfc185", "192cd23e", "d3f1110a", "55fea0e8", "06b873e8", "4ec66ed2"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
@@ -466,9 +467,13 @@ const sourceFingerprintParts = {
   "core/httpSession.js": ["e11a4763", "fadbf7e0", "57b0dec9", "1f46d70a", "210b6df8", "8d454bc5", "3e62370d", "bf986bd5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
-  "core/inboxCreate.js": ["155fd997", "4909b53d", "5294e47c", "d2ed0626", "5f525a76", "94597226", "a5a31c66", "78fceaaf"],
-  "core/inboxCreateAgent.js": ["5ebd33ad", "e674c5da", "255d5356", "20180deb", "9c9a4908", "594edc85", "dfc56ecc", "f97e713a"],
+  // #272: The modal claims each create and its destination in local storage before sending it. creationCall still binds the selected device.
+  "core/inboxCreate.js": ["ed7a63a8", "577ba651", "969f1328", "8fc88a0e", "5cc7be25", "35d5b791", "9c4544d3", "7c0519d7"],
+  // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
+  "core/inboxCreateAgent.js": ["8dfd4ece", "01ecd78f", "0146ca9d", "c86add7f", "77ec53e1", "de323cc4", "5ba9a957", "56c3d66a"],
   "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],
+  // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
+  "core/inboxCreateWorkspace.js": ["485295b1", "f83cb24a", "3083c57d", "68ce95c2", "72cbaf60", "debeac06", "d9223f3d", "d853d385"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
   "core/inboxDevices.js": ["d21b03bd", "55289a1c", "e8d5f57f", "88bb8028", "465074ce", "0abcc6d4", "bc07cd8f", "f7955d3c"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
@@ -837,7 +842,7 @@ const dynamicSites = {
     "call ( method )"
   ],
   // #1622: creationCall binds the selected device. The agent form uses
-  // workspace.create and agent.add directly. The two local verb constants
+  // agent.add directly, and workspace.create in inboxCreateWorkspace.js. The two local verb constants
   // are workspace.ensure_conversation and project.ensure_conversation.
   "core/inboxCreate.js": ["creationCall ( project . deviceId )"],
   "core/inboxCreateAgent.js": ["call ( verb )", "call ( verb )"],

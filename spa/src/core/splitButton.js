@@ -3,6 +3,7 @@
 // once inlined in views/task.js. Pure markup + thin wiring; every user-supplied
 // string is escaped.
 
+import { watchAnchor } from "./anchorWatch.js";
 import { hide, motionSettled, reveal } from "./motion.js";
 import { esc } from "./text.js";
 import { adjustsMenuSlider, commitMenuSlider, commitMenuSliders, menuSliderMarkup, MENU_SLIDER_SELECTOR, mountMenuSliders, resetMenuSliders } from "./menuSlider.js";
@@ -267,15 +268,14 @@ function liftMenuOutOfScroll(container, menu, onAnchorMoved, region) {
   placeLiftedMenu(container, menu, region);
   // A scroll inside the menu itself is the reader reading it, not the page
   // moving out from under the menu.
-  const onViewportMoved = (event) => {
-    if (event.type === "scroll" && menu.contains(event.target)) return;
-    onAnchorMoved();
-  };
-  document.addEventListener("scroll", onViewportMoved, { capture: true });
-  window.addEventListener("resize", onViewportMoved);
+  const anchor = watchAnchor(container.querySelector(SPLIT_BUTTON_SELECTOR));
+  const onScroll = (event) => { if (!menu.contains(event.target) && anchor.moved()) onAnchorMoved(); };
+  document.addEventListener("scroll", onScroll, { capture: true });
+  const onResize = () => onAnchorMoved();
+  window.addEventListener("resize", onResize);
   return () => {
-    document.removeEventListener("scroll", onViewportMoved, { capture: true });
-    window.removeEventListener("resize", onViewportMoved);
+    document.removeEventListener("scroll", onScroll, { capture: true });
+    window.removeEventListener("resize", onResize);
     menu.style.position = "";
     menu.style.left = "";
     menu.style.top = "";

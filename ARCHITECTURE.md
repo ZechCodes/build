@@ -8925,6 +8925,8 @@ watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
+Split button menus follow the same rule (`anchorWatch.js`): pressing a chat's ⋮
+folds the composer, which scrolls the messages under a header that stays put.
 Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
 workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is

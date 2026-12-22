@@ -956,8 +956,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    takes no room in the column. The conversation starts below its pill whether
    or not the pill is up, so its arrival never moves what is being read. */
 .rail-panel > .floating-panels { margin:var(--surface-head) 0 calc(-1 * var(--surface-head)); }
-.floating-panels + .rail-body { --rail-activity-room:34px; }
-@media (any-pointer: coarse) { .floating-panels + .rail-body { --rail-activity-room:42px; } }
+.floating-panels + .rail-body { --rail-activity-room:42px; }
+@media (any-pointer: coarse) { .floating-panels + .rail-body { --rail-activity-room:50px; } }
 /* A harness out of usage on this machine (#58, core/usageLimits.js): one line
    per harness, under the head, amber like the device strip because it is the
    same kind of news — about the machine, not the conversation. It sits in the

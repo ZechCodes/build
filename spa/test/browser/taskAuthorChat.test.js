@@ -50,7 +50,14 @@ async function startTask({ fixture, surface, authorKind }) {
         ], deliveredSequence: 1 });
       }
     }
-    contexts.knownDeviceContext(id);
+    const context = contexts.knownDeviceContext(id);
+    const { rpc } = context;
+    // The bridge's side of a comment; every other call goes unanswered as before.
+    context.rpc = (method, params, options) => {
+      if (method !== "tasks.comment") return rpc(method, params, options);
+      window.__commentCalls = [...(window.__commentCalls || []), { deviceId: id, ...params }];
+      return Promise.resolve({ comment: { type: "comment", id: "tc-sent", author: { kind: "user" }, created_at: now, ...params } });
+    };
   }
   const taskId = "task-author-chat";
   const task = {
@@ -83,6 +90,20 @@ async function startTask({ fixture, surface, authorKind }) {
   await app.render();
   window.__authorChatState = () => ({ route: app.App.route, chat: shell.chosenChat() });
 }
+
+/** This fixture paints no toolbar. The page and the console keep the rows they have under one. */
+const STANDING_ROWS = "#view-body { grid-row:2; } #console-region { grid-row:3; }";
+
+/** Whether every control of the focused composer is the thing a tap on it reaches. */
+const composerUncovered = (page) => page.evaluate(() =>
+  [...document.querySelectorAll("[data-task-comment-bar] .composer :is(textarea, button)")].filter((control) => control.checkVisibility())
+    .every((control) => {
+      const { left, right, top, bottom } = control.getBoundingClientRect();
+      return control.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    }));
+
+/** On a phone, Back lands on the Inbox, which covers the page and makes it inert. */
+const closeInbox = (page) => page.locator("#side-panel").getByRole("button", { name: "Close Inbox" }).click();
 
 const AUTHOR = "#comment-tc-author-14 .task-comment-author a";
 const DRAFT = "Unsent task comment";
@@ -142,8 +163,7 @@ it.each([
     page.setDefaultTimeout(5_000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountLayout(page, hostedShellHtml({ conversation: "none" }), {
-      // This fixture paints no toolbar. The page still stands in the column's tall row.
-      basePath, styles: "#view-body { grid-row:2; }",
+      basePath, styles: STANDING_ROWS,
     });
     await loadChatOverviewModules(page, basePath, modules);
     await page.evaluate(startTask, { fixture: answer.result.task, surface, authorKind });
@@ -151,6 +171,7 @@ it.each([
     const back = page.locator("#rail-panel [data-chat-back]");
     await back.waitFor();
     await back.click();
+    if (width === 390) await closeInbox(page);
     const author = page.locator(AUTHOR);
     await author.waitFor();
     await page.locator("#task-pane [data-task-comment-bar] textarea").fill(DRAFT);
@@ -210,4 +231,30 @@ it.each([
       await page.waitForFunction((hash) => location.hash === hash, destination);
     }
   }, { width, height: 844 });
+}, 45_000);
+
+it("sends a comment from the focused composer at 390px once the Inbox is closed", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5_000);
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath, styles: STANDING_ROWS });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(startTask, { fixture: answer.result.task, surface: "task", authorKind: "project" });
+    await page.locator("#rail-panel [data-chat-back]").click();
+    await closeInbox(page);
+    const field = page.locator("#task-pane [data-task-comment-bar] textarea");
+    await field.tap();
+    await page.keyboard.type("First line");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second line");
+    expect(await field.evaluate((input) => input === document.activeElement)).toBe(true);
+    expect(await field.inputValue()).toBe("First line\nsecond line");
+    expect(await page.evaluate(() => window.__commentCalls)).toBeUndefined();
+    await expect.poll(() => composerUncovered(page)).toBe(true);
+    await captureLayout(page, "task-composer-focused-390.png");
+    await page.keyboard.press("Control+Enter");
+    await expect.poll(() => field.inputValue()).toBe("");
+    expect(await page.evaluate(() => window.__commentCalls)).toMatchObject([
+      { deviceId: "task-device", task_id: "task-author-chat", body: "First line\nsecond line" },
+    ]);
+  }, { width: 390, height: 844, hasTouch: true });
 }, 45_000);

@@ -68,7 +68,19 @@ it.each([
     page.setDefaultTimeout(10_000);
     const row = (text) => page.locator(".thread-message", { hasText: text });
     const press = (text, name) => row(text).getByRole("button", { name, exact: true }).click();
-    const capture = (name) => captureLayout(page, `failed-message-${name}-${viewport.width}.png`);
+    const settled = () => page.evaluate(() => Promise.allSettled(document.getAnimations()
+      .filter((animation) => animation.effect.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    // The second press of a double click, on whichever row moved under it.
+    const pressAgain = async (text, name) => {
+      const { x, y, width, height } = await row(text).getByRole("button", { name, exact: true }).boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down({ clickCount: 2 });
+      await page.mouse.up({ clickCount: 2 });
+    };
+    const capture = async (name) => {
+      await settled();
+      await captureLayout(page, `failed-message-${name}-${viewport.width}.png`);
+    };
 
     const lost = row("Here are my notes");
     await lost.getByText("Delivery uncertain").waitFor();
@@ -94,10 +106,17 @@ it.each([
     expect(await retried.locator(".delivery-status").textContent()).toBe("Sending");
     expect(await row("check the narrow layout").count()).toBe(1);
     await expect.poll(() => page.evaluate(() => window.__posts.map((post) => post.operation_id))).toEqual(["retry-me"]);
+    await settled();
+    await pressAgain("Never mind", "Retry");
+    expect(await row("Never mind").getByText("Delivery uncertain").count()).toBe(1);
+    expect(await page.evaluate(() => window.__posts.length)).toBe(1);
     await capture("retried");
 
     await press("Never mind", "Dismiss");
     await expect.poll(() => row("Never mind").count()).toBe(0);
+    await pressAgain("Here are my notes", "Dismiss");
+    await settled();
+    expect(await row("Here are my notes").count()).toBe(1);
 
     await press("Here are my notes", "Edit");
     await expect.poll(() => row("Here are my notes").count()).toBe(0);

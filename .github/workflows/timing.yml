@@ -187,7 +187,7 @@ jobs:
           --nocapture
           --test-threads=1
           busy_writers_keep_app_lock_holds_below_budget
-          busy_fs_writes_keep_app_lock_holds_below_200ms
+          busy_fs_writes_keep_median_app_lock_hold_below_250ms
           busy_term_create_keeps_app_lock_hold_below_50ms
           legacy_terminal_list_with_stalled_writer_finishes_within_100ms
           busy_activity_publication_finishes_within_budget

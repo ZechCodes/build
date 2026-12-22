@@ -103,11 +103,15 @@ fn directory_add_validates_beside_unrelated_project() {
         .dispatch_deferring("workspace.add_directory", &params);
     assert!(accepted.is_ok(), "{accepted:?}");
     let (begin, phase) = crate::app::OffLockGate::new();
-    let done =
-        assert_worker_passes_unrelated_project(&state, "workspace.add_directory", phase, || {
+    let done = assert_worker_passes_unrelated_project(
+        &state,
+        "workspace.directory.validate_source",
+        phase,
+        || {
             begin.arrive();
             deferred.expect("directory add must defer").run()
-        });
+        },
+    );
     let result = state
         .lock()
         .unwrap()

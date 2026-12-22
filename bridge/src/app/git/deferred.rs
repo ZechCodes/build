@@ -362,7 +362,7 @@ pub(in crate::app) fn assert_git_free_at_app_wait<T: Send>(
 #[cfg(test)]
 pub(in crate::app) fn assert_worker_passes_unrelated_project<T: Send>(
     state: &AppMutex,
-    worker_name: &str,
+    lock_label: &str,
     phase_entry: crate::app::OffLockGateHandle,
     run: impl FnOnce() -> T + Send,
 ) -> T {
@@ -377,10 +377,11 @@ pub(in crate::app) fn assert_worker_passes_unrelated_project<T: Send>(
         let entry = phase_entry;
         let worker = threads.spawn(move || {
             crate::timing::install_test_lock_witness(signal.clone());
-            let result = run();
+            let mut result = None;
+            let holds = crate::timing::capture_raw_holds_for_test(|| result = Some(run()));
             complete.send(()).unwrap();
             signal.send(()).unwrap();
-            result
+            (result.unwrap(), holds)
         });
         entry.wait_for_arrival();
         let unrelated = state
@@ -400,8 +401,13 @@ pub(in crate::app) fn assert_worker_passes_unrelated_project<T: Send>(
         event.recv_timeout(patience).unwrap();
         let finished = completed.try_recv().is_ok();
         drop(unrelated);
-        let result = worker.join().unwrap();
-        assert!(finished, "{worker_name} waited for an unrelated Project");
+        let (result, holds) = worker.join().unwrap();
+        assert!(finished, "{lock_label} waited for an unrelated Project");
+        let expected_hold = format!("app_lock_hold={lock_label}/");
+        assert!(
+            holds.iter().any(|hold| hold.starts_with(&expected_hold)),
+            "{lock_label} did not run: {holds:?}"
+        );
         result
     })
 }
@@ -483,7 +489,7 @@ fn git_validation_passes_unrelated_project_without_recapture() {
         }
     };
     let (begin, phase) = OffLockGate::new();
-    assert_worker_passes_unrelated_project(&f.state, "Git source validation", phase, || {
+    assert_worker_passes_unrelated_project(&f.state, "git.deferred.validate", phase, || {
         begin.arrive();
         validating.run(&f.params)
     })
@@ -524,7 +530,7 @@ fn git_recapture_passes_unrelated_project_after_validation() {
             topology: Vec::new(),
         }
     };
-    assert_worker_passes_unrelated_project(&f.state, "Git observation recapture", phase, || {
+    assert_worker_passes_unrelated_project(&f.state, "git.deferred.recapture", phase, || {
         recapturing.run(&f.params)
     })
     .unwrap();
@@ -557,6 +563,40 @@ fn older_git_recapture_cannot_replace_newer_project_origin() {
 
         apply_gate.release();
         older.join().unwrap();
+        assert_eq!(f.published_remote(), newer_origin);
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn delayed_git_repository_read_cannot_replace_newer_project_origin() {
+    let f = StageFixture::new();
+    let repository = git2::Repository::open(&f.repo).unwrap();
+    repository
+        .remote("origin", "https://example.invalid/old.git")
+        .unwrap();
+    let (pause, probe) = OffLockGate::new();
+    f.state.lock().unwrap().off_lock_environment_probe_gate = Some(pause);
+    let older = f.stage();
+    f.state.lock().unwrap().off_lock_environment_probe_gate = None;
+    let newer_origin = "https://example.invalid/new.git";
+
+    std::thread::scope(|threads| {
+        let read_gate = probe;
+        let older = threads.spawn(move || older.run());
+        // The older job has its observation version but has yet to read Git.
+        read_gate.wait_for_arrival();
+        repository.remote_set_url("origin", newer_origin).unwrap();
+        f.apply_stage(f.stage().run());
+        assert_eq!(f.published_remote(), newer_origin);
+
+        // Give the delayed reader a different disk value so a stale
+        // publication would be visible.
+        repository
+            .remote_set_url("origin", "https://example.invalid/late-disk.git")
+            .unwrap();
+        read_gate.release();
+        f.apply_stage(older.join().unwrap());
         assert_eq!(f.published_remote(), newer_origin);
     });
 }

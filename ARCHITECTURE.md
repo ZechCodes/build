@@ -906,7 +906,9 @@ claims for the project or for the environment and its affected member
 projects. Cut admission checks those owners' move revisions and common Git
 directories. A serialized source edit uses shared Device to validate before
 its Git work. Project remote edits also recapture observations under shared
-Device after Git. Workspace creation and reclaim claims carry the workspace
+Device after Git. Deferred Git verbs use shared Device for source validation
+and observation recapture. `workspace.add_directory` uses it for local
+source validation. Workspace creation and reclaim claims carry the workspace
 identity and physical roots. Reclaim also keeps the observed common Git
 registrations and a generation for the reservation it will settle.
 

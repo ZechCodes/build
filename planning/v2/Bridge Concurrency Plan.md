@@ -219,7 +219,8 @@ lists the scoped owners and the sections that still take Device.
 
 The lock order is reservation → review fences → Git common directory
 (`SyncLock`) → state guards → SQLite. Apply that order when a section needs
-several of them. Debug and test builds assert the order at entry points.
+several of them. Debug and test builds reject scope admission under a Git lock
+or state guard, and reject waiting for Git under a state guard.
 
 1. Reserve the whole owner set together. The scope table sorts by Device,
    Project, project conversation slot, Workspace, Plan/Run/Task, Conversation,

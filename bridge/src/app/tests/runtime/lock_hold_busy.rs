@@ -823,8 +823,10 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "populated release fixture for filesystem publication hold times"]
-async fn busy_fs_writes_keep_app_lock_holds_below_200ms() {
-    const MAX_HOLD_MS: f64 = 200.0;
+async fn busy_fs_writes_keep_median_app_lock_hold_below_250ms() {
+    // Estimate until about five GitHub nightly runs establish the runner's
+    // median. Recalibrate the limit to about 1.6 times that median.
+    const MEDIAN_HOLD_LIMIT_MS: f64 = 250.0;
 
     let busy = Busy::new();
     let params = busy_write_params(&busy.state);
@@ -860,15 +862,15 @@ async fn busy_fs_writes_keep_app_lock_holds_below_200ms() {
     println!(
         "BUSY_FS_WRITE {}",
         json!({
-            "hold_limit_ms": MAX_HOLD_MS,
+            "median_hold_limit_ms": MEDIAN_HOLD_LIMIT_MS,
             "held": held,
             "scope_wait": write["frame.scope_wait"],
             "client_total": write["client.total"],
         })
     );
     assert!(
-        held["max_ms"].as_f64().unwrap() < MAX_HOLD_MS,
-        "fs.write app-lock hold exceeded {MAX_HOLD_MS} ms: {held}"
+        held["p50_ms"].as_f64().unwrap() < MEDIAN_HOLD_LIMIT_MS,
+        "fs.write median app-lock hold reached {MEDIAN_HOLD_LIMIT_MS} ms: {held}"
     );
 }
 

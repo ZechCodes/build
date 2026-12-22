@@ -198,15 +198,17 @@ fn panicking_metadata_item_does_not_starve_pushes_on_either_page() {
         (&sibling, &fixture)
     };
     let connection = Connection::open(fixture._home.path().join("db/build.db")).unwrap();
+    let bad_task = "a-paged-fault";
+    seed_review(&connection, &fixture, bad_task);
     let between = |number| format!("{}-paged-{number:03}", early.task_id());
-    for number in 0..PAGE {
+    for number in 1..PAGE {
         seed_review(&connection, &fixture, &between(number));
     }
     let first_page = fixture
         .store
         .list_active_review_sync_tasks(None, PAGE)
         .unwrap();
-    assert!(first_page.iter().any(|task| task == early.task_id()));
+    assert_eq!(&first_page[..2], [bad_task, early.task_id()]);
     assert!(!first_page.iter().any(|task| task == late.task_id()));
 
     let early_head = early.commit("early.txt");
@@ -218,14 +220,22 @@ fn panicking_metadata_item_does_not_starve_pushes_on_either_page() {
         Arc::new(|_| PublicationOutcome::Complete),
         Arc::new(|task| (!task.contains("-paged-")).then(|| Box::new(()) as Box<dyn Send>)),
     );
-    ITEM_FAULT.replace(Some((between(0), 0)));
+    ITEM_FAULT.replace(Some((bad_task.into(), 0)));
     let started = Instant::now();
     for turn in 0..128 {
         run_turn(&mut worker, started + Duration::from_millis(turn * 100));
     }
+    assert!(worker.scanning.is_none());
+    let receiver = early.review().bindings[0]
+        .receiving_repository
+        .canonicalize()
+        .unwrap();
+    assert!(
+        worker.watchers.identities().contains(&receiver),
+        "the first scan registers the receiver watcher queued behind the panicking review"
+    );
     assert_saved_head(early, &early_head);
     assert_saved_head(late, &late_head);
-    assert!(worker.scanning.is_none());
     assert_eq!(ITEM_FAULT.with_borrow(|fault| fault.as_ref().unwrap().1), 1);
 
     let due = worker.poll_after;

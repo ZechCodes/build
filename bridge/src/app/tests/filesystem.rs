@@ -2445,3 +2445,5 @@ mod lock_tests;
 
 #[path = "../fs/race_tests.rs"]
 mod race_tests;
+
+mod publication_guards;

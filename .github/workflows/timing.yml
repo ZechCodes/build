@@ -214,6 +214,7 @@ jobs:
         run: |
           for test in \
             app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held \
+            app::tests::runtime::terminals::observations::terminal_observation_lists_created_shell_within_100ms \
             app::tests::runtime::terminals::observations::terminal_observation_lists_before_and_after_close_within_100ms \
             app::tests::mcp_task_reads::guardfree::mcp_guardfree_sql_reads_meet_latency_budget
           do

@@ -461,7 +461,7 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["4bb9621e", "02c2486f", "11845c0d", "b232ee1b", "9f9b68b2", "bb315daa", "7919bd10", "5fc6006b"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
-  // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
+  // #184: git.diff keeps its params; a path several files display as is not asked for, and an ambiguous answer is not asked again until the status moves.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   "core/fileDownload.js": ["e53778d8", "5f5c1cd3", "b3911bd3", "f6077ecf", "e0ca80d7", "a7c15c52", "6a9e47fb", "0a3df067"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
@@ -472,7 +472,7 @@ const sourceFingerprintParts = {
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
   "core/githubRepos.js": ["4526fb16", "bfe42e0f", "57b963ea", "fe623873", "0fe9ccce", "521ecc83", "b9117e59", "af64462f"],
-  // #304: file rows come from one list builder; no RPC change.
+  // #184: status rows go through fileViewsFromStatus; no RPC edge changed.
   "core/gitPane.js": ["fce28f31", "deb53fdd", "3631772f", "d17d682c", "8bd69922", "f5fbe941", "e2aad4f5", "f6464cbd"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
@@ -582,7 +582,8 @@ const sourceFingerprintParts = {
   // Inbox marking uses existing thread seen and tasks.read_through operations.
   // Task chat shares its page's read cursors, ask, comment, body and attachment routes.
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
-  "core/conversationHost.js": ["6dc0de07", "33228c01", "1e8baec8", "76be2a71", "bc81b379", "ea5fa704", "9ee4e7ad", "9e718e6d"],
+  // #303: the unread Back badge follows a local count; no RPC or method producer.
+  "core/conversationHost.js": ["51821759", "988a3c41", "d6a9db57", "bbd0b024", "64b1fe25", "f0ac4f0b", "6e70264c", "83f52755"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

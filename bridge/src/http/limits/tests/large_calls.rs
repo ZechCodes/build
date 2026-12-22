@@ -12,11 +12,23 @@ use futures_util::FutureExt;
 use super::*;
 
 const MIB: usize = 1024 * 1024;
-/// `thread.attach`: one fills most of the bulk pool, so two never run together.
+/// The previous attachment allowance creates bulk contention for queue tests.
 const ATTACH: (usize, usize) = (7_056_044, 8_388_608);
 /// Small enough that two run together.
 const WRITE: (usize, usize) = (8 * MIB, MIB);
 const SMALL: (usize, usize) = (DEFAULT_BODY_BYTES, DEFAULT_RESPONSE_BYTES);
+
+#[test]
+fn any_two_large_resource_reservations_fit_the_bulk_pool() {
+    let largest = crate::http::routes::manifest()
+        .operations
+        .iter()
+        .filter(|route| route.request_max_bytes > DEFAULT_BODY_BYTES)
+        .map(|route| route.request_max_bytes + route.response_max_bytes)
+        .max()
+        .expect("manifest has large routes");
+    assert!(2 * largest <= BULK_BUFFER_BYTES);
+}
 
 type Admission<'a> = Pin<Box<dyn Future<Output = Result<BufferReservation, NotAdmitted>> + 'a>>;
 
@@ -503,27 +515,25 @@ async fn a_call_that_need_not_wait_does_not_ask_whether_its_caller_is_gone() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_byte_pools_refuse_at_once() {
+async fn the_byte_pools_refuse_a_large_call_at_once() {
     let budget = BufferBudget::default();
     let [one, two] = openings();
     let full_family = FAMILY_BUFFER_BYTES / (SMALL.0 + SMALL.1);
     let _held: Vec<_> = (0..full_family)
         .map(|_| admitted_now(&mut admit(&budget, SMALL, &one)))
         .collect();
-    for call in [SMALL, ATTACH] {
-        let refused = refusal(
-            admit(&budget, call, &two)
-                .now_or_never()
-                .expect("refused at once"),
-        );
-        assert_eq!(
-            refused,
-            Refused {
-                limit: Limit::FamilyBytes,
-                waited: Duration::ZERO
-            }
-        );
-    }
+    let refused = refusal(
+        admit(&budget, ATTACH, &two)
+            .now_or_never()
+            .expect("refused at once"),
+    );
+    assert_eq!(
+        refused,
+        Refused {
+            limit: Limit::FamilyBytes,
+            waited: Duration::ZERO
+        }
+    );
     // The refused large call gave its turn back.
     let other_family = budget.admit(ATTACH.0, ATTACH.1, &two, "other", pending());
     assert!(other_family.now_or_never().expect("no wait").is_ok());

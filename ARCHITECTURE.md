@@ -435,11 +435,18 @@ each. There is no per-account stream limit.
 A large call is a resource call whose request body may pass 1 MiB
 (`DEFAULT_BODY_BYTES`): `thread.attach`, `tasks.attach`, `fs.write` and
 `fs.uploadChunk`. One runs per opening and two per bridge, and their
-reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
-attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
-either leaves no room for another large call anywhere on the bridge. Only two
-file writes, at 9,852,248 bytes each, run together. The total, family and
-opening byte pools refuse at once, as they do for every call.
+reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. Attachment
+uploads return file metadata and upload chunks return a byte count. Those three
+routes reserve a 64 KiB reply, bringing the full reservation to 7,121,580 bytes
+for an attachment and 5,723,480 for a chunk. With file writes at 9,852,248 bytes
+each, any two large resource reservations fit in the pool.
+
+The total byte pool refuses at once. Large calls also get an immediate refusal
+from the family and opening byte pools. An ordinary call that reaches either
+of those caps may wait up to 250 ms before reading its body. Up to eight
+ordinary calls can wait per bridge. Each holds a socket and takes its full
+reservation when room returns. If it times out or the waiting slots are full,
+it receives retryable 429 `overloaded`.
 
 A large call that finds its turn taken waits for it at admission, before its
 handler reads the body. The waiting calls of every opening stand in one line,
@@ -464,8 +471,8 @@ seconds are up a call is refused without another look, however often the line
 changes after that. At most four calls wait on one opening and sixteen on the
 bridge, and a call past either cap is refused at once.
 
-A call that is waiting when its client is seen to disconnect leaves the line
-without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
+A waiting call is cancelled when the listener detects that its client
+disconnected. Hyper reads one chunk of a body (at most 16 KiB here)
 ahead of the handler and then leaves the socket alone, so the listener watches
 each accepted socket for the peer's close itself
 (`http/listener/peer_close.rs`). A close arrives behind everything the client

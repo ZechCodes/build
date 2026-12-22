@@ -143,16 +143,16 @@ fn every_operation_roundtrips_its_declared_path_and_remaining_json() {
 #[test]
 fn metadata_lookup_precedes_body_read_and_has_exact_scoped_limits() {
     use build_http_resource_contract::operation;
-    for (verb, path, expected) in [
-        ("POST", "/v1/projects/p/task-attachments", 7_056_044),
-        ("POST", "/v1/entities/e/attachments", 7_056_044),
-        ("PUT", "/v1/file-uploads/u/chunks", 5_657_944),
-        ("PUT", "/v1/files/content", 1_463_640),
-        ("POST", "/v1/projects/p/tasks", 1_048_576),
+    for (verb, path, request_max, response_max) in [
+        ("POST", "/v1/projects/p/task-attachments", 7_056_044, 65_536),
+        ("POST", "/v1/entities/e/attachments", 7_056_044, 65_536),
+        ("PUT", "/v1/file-uploads/u/chunks", 5_657_944, 65_536),
+        ("PUT", "/v1/files/content", 1_463_640, 8_388_608),
+        ("POST", "/v1/projects/p/tasks", 1_048_576, 8_388_608),
     ] {
         let metadata = operation(verb, path, None).unwrap();
-        assert_eq!(metadata.request_max_bytes, expected);
-        assert_eq!(metadata.response_max_bytes, crate::http::limits::DEFAULT_RESPONSE_BYTES);
+        assert_eq!(metadata.request_max_bytes, request_max);
+        assert_eq!(metadata.response_max_bytes, response_max);
         let decoded = resolve(verb, path, None, json!({})).unwrap();
         assert!(std::ptr::eq(metadata, decoded.operation));
     }

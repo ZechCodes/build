@@ -9221,8 +9221,8 @@ describe("a link to an agent the cached roster does not hold yet", () => {
       expect(callsTo("thread.post")).toEqual([]);
 
       await arrive();
-      await vi.waitFor(() => expect(panel().querySelector("#railinput")).toBeTruthy());
-      expect(panel().querySelector("#railinput").value).toBe("");
+      // What the attempt wrote is the new agent's, and the fallback's draft is its own.
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("for the new agent"));
       railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
       await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("half a thought"));
       expect(callsTo("thread.post")).toEqual([]);

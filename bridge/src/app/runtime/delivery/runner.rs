@@ -298,6 +298,7 @@ impl DeliveryRunner {
                 drain::lock_settlement(state, &timer, &turn, &delivered)
             };
             let mut s = AgentWrite::reserved(state, &timer, guard);
+            // Check again at settlement in case shutdown began after the pump recorded the exit.
             if let Some(end) = session_end.filter(|_| !state.signals().is_shutting_down()) {
                 startup_retries.note(end);
             }
@@ -328,7 +329,7 @@ impl DeliveryRunner {
                 }
                 Ok(DeliveryOutcome::RetryBeforeHandoff { .. }) => {
                     if startup_retries.is_paused() {
-                        s.record_agent_start_refused(
+                        s.record_agent_start_paused(
                             &turn.owner,
                             &turn.agent_id,
                             STARTUP_RETRY_PAUSED,
@@ -409,7 +410,7 @@ fn settle_operation(
 const STARTUP_EXIT_LIMIT_REACHED: &str =
     "the agent provider exited three times before accepting the message";
 const STARTUP_RETRY_PAUSED: &str =
-    "Automatic restarts paused after three unconfirmed session ends. Use Start agent to retry the queued message.";
+    "Automatic restarts paused after three unconfirmed session ends. Send another message to retry.";
 
 /// The pump can observe the boundary before this turn is back on the queue.
 fn turn_end_observed(app: &AppState, turn: &PendingAgentTurn) -> bool {

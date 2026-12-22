@@ -419,7 +419,7 @@ impl DeliveryQueue {
         self.queued.splice(first_same_tab..first_same_tab, entries);
     }
 
-    /// The Start agent action gives a paused message a new unknown-exit
+    /// A user post or explicit start gives a paused message a new unknown-exit
     /// budget. Verified provider exits still belong to that same message.
     /// A paused turn at an old checkout also gets an admission, which can
     /// settle it as stale without delivering it to the new checkout.

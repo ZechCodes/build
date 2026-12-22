@@ -781,6 +781,7 @@ impl AgentSession for PtySession {
     }
 
     fn confirmed_provider_exit(&self) -> bool {
+        // Check the carrier too, since a direct stop can race the registry's retirement.
         !self.stop_requested.load(Ordering::Acquire)
             && self.exited_within(crate::orchestrator::PROMPT_WRITE_EXIT_GRACE)
             && !self.stop_requested.load(Ordering::Acquire)

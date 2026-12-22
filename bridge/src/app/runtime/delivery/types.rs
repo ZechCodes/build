@@ -317,7 +317,7 @@ pub(in crate::app) enum DeliveryOutcome {
 #[derive(Clone, Copy, Default)]
 pub(in crate::app) struct StartupRetries {
     provider_exits: u8,
-    unknown_exits: u8,
+    unknown_exits: Option<u8>,
 }
 
 const STARTUP_EXIT_LIMIT: u8 = 3;
@@ -326,7 +326,7 @@ impl StartupRetries {
     pub(super) fn note(&mut self, end: SessionEndReason) {
         match end {
             SessionEndReason::ProviderExit => self.provider_exits += 1,
-            SessionEndReason::Unknown => self.unknown_exits += 1,
+            SessionEndReason::Unknown => *self.unknown_exits.get_or_insert(0) += 1,
             SessionEndReason::RequestedStop | SessionEndReason::BridgeShutdown => {}
         }
     }
@@ -340,15 +340,17 @@ impl StartupRetries {
     }
 
     pub(super) fn is_paused(self) -> bool {
-        self.unknown_exits >= STARTUP_EXIT_LIMIT
+        self.unknown_exits
+            .is_some_and(|exits| exits >= STARTUP_EXIT_LIMIT)
     }
 
     pub(super) fn preserves_order(self) -> bool {
-        self.provider_exits != 0 || self.unknown_exits != 0
+        self.provider_exits != 0 || self.unknown_exits.is_some()
     }
 
     pub(super) fn resume(&mut self) {
-        self.unknown_exits = 0;
+        // Keep the ordering claim through the newly granted attempts.
+        self.unknown_exits = Some(0);
     }
 }
 

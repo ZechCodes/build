@@ -1048,7 +1048,7 @@ impl Alias {
         insert_agent_tab(
             &mut self.state.lock().unwrap(),
             &self.turn.root,
-            A,
+            &self.turn.owner,
             &self.turn.agent_id,
             DictatedSession::reporting(AgentStatus::Waiting).recording_into(&self.log),
         );
@@ -1086,12 +1086,13 @@ impl Alias {
                 // Even positive exit evidence cannot override a daemon stop.
                 peer.begin_shutdown();
             }
+            let confirmed = confirm();
             if matches!(end, StartupEnd::ProviderExit | StartupEnd::BridgeShutdown) {
                 observed_session
                     .upgrade()
                     .unwrap()
                     .provider_exited
-                    .store(confirm(), Ordering::SeqCst);
+                    .store(confirmed, Ordering::SeqCst);
             }
             if matches!(end, StartupEnd::RequestedStop) {
                 peer.lock()
@@ -1395,16 +1396,27 @@ fn startup_retry_unknown_eof_pauses_with_visible_error_until_explicit_start() {
     let state = &fixture.state;
     let operation = "unattributed-eof";
     scoped_post(state, operation).unwrap();
-    for attempt in 1..=3 {
+    let failure = "The selected model is unavailable.";
+    for _ in 0..2 {
         fixture.startup_ends(StartupEnd::Unknown);
         assert_eq!(
             fixture.retry_receipt(operation).status,
             OperationStatus::Queued
         );
-        if attempt < 3 {
-            fixture.open_retry_tab();
-        }
+        fixture.open_retry_tab();
     }
+    let peer = Arc::clone(state);
+    let agent_id = fixture.turn.agent_id.clone();
+    fixture.startup_ends_with(StartupEnd::Unknown, move || {
+        let mut app = peer.lock().unwrap();
+        crate::app::transactions::AgentWrite::inline(&mut app)
+            .record_agent_start_refused(A, &agent_id, failure);
+        false
+    });
+    assert_eq!(
+        fixture.retry_receipt(operation).status,
+        OperationStatus::Queued
+    );
 
     {
         let app = state.lock().unwrap();
@@ -1413,10 +1425,9 @@ fn startup_retry_unknown_eof_pauses_with_visible_error_until_explicit_start() {
             .unwrap()
             .by_id(&fixture.turn.agent_id)
             .unwrap();
-        assert!(agent
-            .start_error
-            .as_ref()
-            .is_some_and(|error| error.contains("Start agent")));
+        assert!(agent.start_error.as_ref().is_some_and(
+            |error| error.contains(failure) && error.contains("Send another message to retry.")
+        ));
         let thread = app
             .agent_conversation(A, Some(&fixture.turn.agent_id))
             .unwrap();
@@ -1454,4 +1465,178 @@ fn startup_retry_unknown_eof_pauses_with_visible_error_until_explicit_start() {
         1
     );
     assert!(state.lock().unwrap().delivery_queue.fixture_is_drained());
+}
+
+impl Alias {
+    fn paused_project_agent() -> Self {
+        use crate::app::tests::project_agent::{added_project, project_agent, rooted};
+
+        let (dir, repo) = init_repo();
+        let mut app = rooted(dir.path())
+            .with_config(dir.path().join("config.json"))
+            .unwrap()
+            .with_task_store(dir.path().join("store"))
+            .unwrap();
+        let project = added_project(&mut app, &repo);
+        let (owner, agent_id) = project_agent(&mut app, &project);
+        app.set_agent_model_choice(
+            &owner,
+            &agent_id,
+            ModelChoice {
+                provider: AgentProvider::CodexAppServer,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut turn = PendingAgentTurn::for_run(
+            &owner,
+            app.runs.get_mut(&owner).unwrap(),
+            AgentTurn {
+                cold: "cold".into(),
+                warm: "warm".into(),
+                phase: "test",
+            },
+        );
+        turn.wants_catch_up = false;
+        assert_eq!(turn.agent_id, agent_id);
+        let alias = turn.root.clone();
+        app.delivery_queue.clear_queued();
+        app.initialize_snapshot_projection();
+        app.initialize_read_context();
+        let fixture = Self {
+            dir,
+            state: Arc::new(AppMutex::new(app)),
+            turn,
+            alias,
+            other: AppState::canonical_root(&repo),
+            log: SessionLog::default(),
+        };
+        fixture.post_project_message("original-project-post", "original words");
+        for _ in 0..3 {
+            fixture.open_retry_tab();
+            fixture.startup_ends(StartupEnd::Unknown);
+        }
+        assert_eq!(
+            fixture.retry_receipt("original-project-post").status,
+            crate::operation::OperationStatus::Queued
+        );
+        fixture.open_retry_tab();
+        assert!(fixture
+            .state
+            .lock()
+            .unwrap()
+            .session_registry
+            .test_tab(&fixture.turn.tab_key())
+            .unwrap()
+            .session
+            .terminal()
+            .is_none());
+        fixture
+    }
+
+    fn post_project_message(&self, operation: &str, body: &str) {
+        let reply = self.state.lock().unwrap().handle(req(
+            "thread.post",
+            json!({
+                "entity_id": self.turn.owner, "agent_id": self.turn.agent_id,
+                "operation_id": operation, "body": body,
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+}
+
+#[test]
+fn project_user_post_resumes_paused_startup() {
+    check_project_user_post_resume(false);
+}
+
+#[test]
+fn project_user_post_and_agent_start_share_the_paused_retry() {
+    check_project_user_post_resume(true);
+}
+
+fn check_project_user_post_resume(explicit_start: bool) {
+    let fixture = Alias::paused_project_agent();
+    fixture.post_project_message("next-project-post", "new words");
+    if explicit_start {
+        // The post's drain has reserved the turns but has yet to hand them off.
+        let turns = fixture.state.lock().unwrap().take_pending_turns();
+        assert!(
+            !turns.is_empty(),
+            "the post must be able to resume by itself"
+        );
+        crate::app::agent_start(
+            &fixture.state,
+            &SessionSender::detached("start"),
+            &json!({"id": fixture.turn.owner, "agent_id": fixture.turn.agent_id}),
+            &a_frame(&fixture.state),
+        )
+        .unwrap();
+        assert!(
+            fixture.log.turns().is_empty(),
+            "the start must wait for the post's batch"
+        );
+        DeliveryRunner::run(&fixture.state, turns);
+    } else {
+        fixture.deliver_retry();
+    }
+    fixture.deliver_retry();
+
+    for operation in ["original-project-post", "next-project-post"] {
+        let receipt = fixture.retry_receipt(operation);
+        assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
+        assert_eq!(receipt.execution_error, None);
+    }
+    let turns = fixture.log.turns();
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert!(turns[0].contains("original words"), "{turns:?}");
+    assert!(turns[1].contains("new words"), "{turns:?}");
+}
+
+#[test]
+fn project_agent_post_does_not_resume_paused_startup() {
+    let fixture = Alias::paused_project_agent();
+    // An idempotent repeat of the original user's post also grants no retry.
+    fixture.post_project_message("original-project-post", "original words");
+    fixture.deliver_retry();
+    assert!(fixture.log.turns().is_empty());
+
+    let operation = "agent-project-post";
+    let requester = {
+        let mut app = fixture.state.lock().unwrap();
+        let root = fixture.other.clone();
+        insert_run(&mut app, &root, fixture.dir.path(), B, RunState::Building);
+        let sender = crate::agent::derived_agent_id(B);
+        let conversation_id = app
+            .resolve_conversation_address(B, Some(&sender))
+            .unwrap()
+            .conversation_id;
+        crate::operation::OperationRequester {
+            agent_id: sender,
+            entity_id: B.to_owned(),
+            conversation_id,
+        }
+    };
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .thread_post_from_agent(
+            &json!({
+                "entity_id": fixture.turn.owner, "agent_id": fixture.turn.agent_id,
+                "operation_id": operation, "body": "agent words",
+            }),
+            requester,
+        )
+        .unwrap();
+    fixture.deliver_retry();
+
+    for operation in ["original-project-post", operation] {
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            crate::operation::OperationStatus::Queued
+        );
+    }
+    assert!(fixture.log.turns().is_empty());
 }

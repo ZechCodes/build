@@ -248,6 +248,40 @@ for (const { state, worker, pin } of [
   });
 }
 
+it("shows and clears a cached project-agent startup pause at phone width", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWorkers(page, basePath);
+    const error = "The selected model is unavailable. Automatic restarts paused after three unconfirmed session ends. Send another message to retry.";
+    const calls = await page.evaluate(() => window.__workerCalls.length);
+    await writeRoster(page, { provider: "claude_adk", has_terminal: false, state: "exited", start_error: error });
+    await page.locator(WORKER).press("Enter");
+    await headNamed(page, NAMES["project-worker"]).waitFor();
+    await settled(page);
+
+    const status = page.locator("#rail-start-error[role=status]");
+    await status.waitFor();
+    expect(await status.innerText()).toBe(error);
+    expect(await status.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()];
+      return lines.length > 1 && lines.every((line) =>
+        line.left >= 0 && line.right <= innerWidth && line.top >= 0 && line.bottom <= innerHeight);
+    })).toBe(true);
+    expect(await page.locator(INPUT).isVisible()).toBe(true);
+    const dismiss = page.locator("#notices .notice-x").first();
+    if (await dismiss.isVisible()) {
+      await dismiss.click();
+      await dismiss.waitFor({ state: "hidden" });
+    }
+    await captureLayout(page, "1788-project-start-paused-phone.png");
+
+    await writeRoster(page, { state: "live", start_error: null });
+    await status.waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => window.__workerCalls.length)).toBe(calls);
+  }, { width: 390, height: 844, hasTouch: true });
+});
+
 it("updates visible parent and child clocks while both child conversations stay closed", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountWorkers(page, basePath, { scoped: true, activity: true });

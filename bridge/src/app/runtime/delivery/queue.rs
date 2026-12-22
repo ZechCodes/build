@@ -29,8 +29,8 @@ pub(in crate::app) struct DeliveryQueue {
     notice_settle_window_for_test: Option<Duration>,
     owners_in_flight: HashMap<String, usize>,
     agents_in_flight: HashMap<TabKey, usize>,
-    /// Includes silent starts: reset must not pass a drained start that has
-    /// not yet acquired its process-spawn claim.
+    /// Includes textless starts, which may send a naming turn. Keep both
+    /// later sends and reset behind the ticket while the start is in flight.
     executions_in_flight: HashMap<TabKey, Executions>,
     regular_wakes_in_flight: HashMap<TabKey, usize>,
     resumes_in_flight: HashMap<TabKey, usize>,
@@ -227,10 +227,7 @@ impl DeliveryQueue {
     pub(in crate::app) fn drain_candidates(&self) -> impl Iterator<Item = &PendingAgentTurn> {
         self.queued()
             .chain(self.settling.candidates(&self.queued))
-            .filter(|turn| {
-                self.agents_in_flight.is_empty()
-                    || !self.agents_in_flight.contains_key(&turn.tab_key())
-            })
+            .filter(|turn| !self.executions_in_flight.contains_key(&turn.tab_key()))
     }
 
     /// Partition under the caller's existing AppState guard.
@@ -244,11 +241,11 @@ impl DeliveryQueue {
         &mut self,
         mut hold: impl FnMut(&PendingAgentTurn) -> bool,
     ) -> Vec<PendingAgentTurn> {
-        let agents_in_flight = &self.agents_in_flight;
+        let executions_in_flight = &self.executions_in_flight;
         let mut ready = Vec::new();
         let mut held = Vec::new();
         for entry in std::mem::take(&mut self.queued) {
-            if hold(&entry.turn) || agents_in_flight.contains_key(&entry.turn.tab_key()) {
+            if hold(&entry.turn) || executions_in_flight.contains_key(&entry.turn.tab_key()) {
                 held.push(entry);
             } else {
                 ready.push(entry.turn);
@@ -257,7 +254,7 @@ impl DeliveryQueue {
         self.queued = held;
         self.settling.release(
             &mut ready,
-            |turn| !hold(turn) && !agents_in_flight.contains_key(&turn.tab_key()),
+            |turn| !hold(turn) && !executions_in_flight.contains_key(&turn.tab_key()),
             Instant::now(),
         );
         ready

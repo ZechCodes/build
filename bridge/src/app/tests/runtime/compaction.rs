@@ -1313,3 +1313,36 @@ fn check_context_during_compaction(row_arrives_early: bool) {
     assert_eq!(detail.context_before, Some(200_000));
     assert_eq!(detail.context_after, Some(31_000));
 }
+
+#[test]
+fn delivery_regression_textless_naming_send_excludes_a_spoken_turn() {
+    let fixture = CompactingAgent::new();
+    fixture.edit(|agent| {
+        agent.name = None;
+        agent.name_asked = false;
+    });
+    let (_, provider, paused) = pause_provider(&fixture);
+    let mut start = fixture.turn(false);
+    start.say = None;
+    fixture.state.lock().unwrap().delivery_queue.enqueue(start);
+    let (provider_calls, queued) = std::thread::scope(|threads| {
+        let paused = paused;
+        threads.spawn(|| deliver_pending_agent_turns(&fixture.state));
+        paused.wait_for_arrival();
+        let posted = fixture.handle(
+            "thread.post",
+            json!({"entity_id":RUN,"body":"follow-up while naming"}),
+        );
+        assert_eq!(posted["ok"], true, "{posted}");
+        deliver_pending_agent_turns(&fixture.state);
+        let calls = provider.log.lock().unwrap().len();
+        let queued = fixture.still_queued();
+        paused.release();
+        (calls, queued)
+    });
+    assert_eq!((provider_calls, queued), (1, 1));
+    let calls = provider.log.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].contains("set_name"), "{calls:?}");
+    assert!(calls[1].contains("follow-up while naming"), "{calls:?}");
+}

@@ -20,6 +20,7 @@ mod creation;
 mod device_lifecycle;
 #[cfg(test)]
 mod device_lifecycle_tests;
+mod device_metrics;
 mod device_signals;
 mod environments;
 mod facts;
@@ -664,6 +665,8 @@ pub struct AppState {
     /// to the unread counter (#191). The api sees only ids and ciphertext;
     /// what the push says is sealed to each registered key (#200).
     notifier: Option<Notifier>,
+    /// Machine readings, outside the app mutex like `updates`.
+    device_metrics: Arc<crate::device_metrics::DeviceMetricsService>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
@@ -1050,6 +1053,7 @@ impl AppState {
             session_locator_factory,
             resume_id_probe: default_resume_id_probe(),
             notifier: None,
+            device_metrics: Arc::new(crate::device_metrics::DeviceMetricsService::this_machine()),
             #[cfg(not(test))]
             github: crate::github::GithubCli::default(),
             #[cfg(test)]

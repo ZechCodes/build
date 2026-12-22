@@ -99,6 +99,7 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
     "fs.tree",
     "fs.read",
     "github.repos",
+    "device.metrics",
     "webhooks.list",
     "bridge.rift_install_status",
     "webhooks.calls",

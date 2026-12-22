@@ -11,7 +11,7 @@ const session = await useLayoutSession([], sidePanelModuleGroups());
 /** A panel fades in even with motion reduced; the picture is of it at rest. */
 async function captureAtRest(page, name) {
   await page.evaluate(() => Promise.all(document.getAnimations()
-    .filter((animation) => animation.effect.getTiming().iterations !== Infinity).map((animation) => animation.finished)));
+    .filter((animation) => animation.effect.getTiming().iterations !== Infinity).map((animation) => animation.finished.catch(() => {}))));
   await captureLayout(page, name);
 }
 

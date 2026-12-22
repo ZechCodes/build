@@ -42,6 +42,7 @@
       "conversation_settings",
       "conversation_unwatch",
       "conversation_watch",
+      "device_metrics",
       "entity_dismiss",
       "entity_mute",
       "entity_seen",
@@ -720,6 +721,24 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "AgentRemoveParams",
         "result": "ConversationWatch"
+      }
+    },
+    {
+      "method": "device.metrics",
+      "operationId": "device_metrics",
+      "verb": "GET",
+      "path": "/v1/device/metrics",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/device_metrics.rs",
+        "params": "NoParams",
+        "result": "DeviceMetrics"
       }
     },
     {

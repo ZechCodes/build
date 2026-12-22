@@ -521,11 +521,13 @@ fn discard_empty_environment_retains_source_files_and_requires_terminal_origin()
         .route("environment.discard_unused", &value, None)
         .is_err());
     writer.finish_creation(PRINCIPAL,&id,json!({"state":"failed","effect":"partial","error":{"code":"creation_failed","message":"project not started","retryable":false}})).unwrap();
-    f.state
+    let reply = f
+        .state
         .lock()
         .unwrap()
         .route("environment.discard_unused", &value, None)
         .unwrap();
+    assert!(!reply.is_deferred());
     assert_eq!(
         std::fs::read(f._root.path().join("home/source")).unwrap(),
         b"kept"

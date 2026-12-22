@@ -527,7 +527,7 @@ fn native_receipt_pump_logs_its_store_hold() {
         Some(MessageDeliveryStatus::Seen)
     );
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].starts_with("app_lock_hold=agent.delivery.receipts/125.0 cpu_ms="));
+    assert!(lines[0].starts_with("app_lock_hold=agent.delivery.receipts/250.0 cpu_ms="));
 }
 
 #[tokio::test]

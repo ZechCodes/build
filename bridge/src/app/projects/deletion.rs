@@ -1,7 +1,7 @@
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
-use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
+use crate::app::{require_str, AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::workspace::ManifestPublication;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -73,9 +73,9 @@ impl DeferredGitWork for DeleteProjectFiles {
         app.publish_read_metadata();
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
         app.complete_project_delete(&self.project_id)?;
-        Ok(result)
+        Ok(result.into())
     }
 }
 
@@ -99,13 +99,12 @@ impl AppState {
         Ok(())
     }
 
-    pub(crate) fn project_delete(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn project_delete(&mut self, params: &Value) -> Result<VerbReply, String> {
         let project_id = require_str(params, "project_id")?;
         if params.get("confirm").and_then(Value::as_bool) != Some(true) {
             return Err("project.delete requires confirm: true".into());
         }
         if self.project_deletion_in_progress
-            || self.deferred_work.is_some()
             || self.project_filesystem_busy(&project_id)
             || self.session_registry.pending_shell_for_project(&project_id)
         {
@@ -214,24 +213,25 @@ impl AppState {
             .map(|(id, _)| self.workspaces.hold_manifest_publication(id))
             .collect();
         self.publish_read_metadata();
-        self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
-            call: Box::new(DeleteProjectFiles {
-                project_id: project_id.clone(),
-                roots,
-                rift_root: self.project_worktrees_root(&project_id),
-                retirements,
-                checkouts,
-                _project_lease: project_lease,
-                workspace_manifests,
-                _manifest_publications: manifest_publications,
-            }),
-            params: params.clone(),
-            invalidates: true,
-            registry_change: true,
-            #[cfg(test)]
-            gate: None,
-        })));
-        Ok(json!({"project_id": project_id, "deleted": true}))
+        Ok(VerbReply::deferred(DeferredWork::Git(Box::new(
+            DeferredGit {
+                call: Box::new(DeleteProjectFiles {
+                    project_id: project_id.clone(),
+                    roots,
+                    rift_root: self.project_worktrees_root(&project_id),
+                    retirements,
+                    checkouts,
+                    _project_lease: project_lease,
+                    workspace_manifests,
+                    _manifest_publications: manifest_publications,
+                }),
+                params: params.clone(),
+                invalidates: true,
+                registry_change: true,
+                #[cfg(test)]
+                gate: None,
+            },
+        ))))
     }
 
     /// Every directory deleting the project removes: its managed

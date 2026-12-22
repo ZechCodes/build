@@ -34,4 +34,5 @@ mod terminal_primary_scope;
 mod terminal_reaper;
 pub(in crate::app::tests) mod terminals;
 
+mod legacy_off_mutex;
 mod lock_hold_busy;

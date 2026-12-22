@@ -3,11 +3,11 @@ use super::deferred::{FileTarget, PreparedFile};
 use super::{AppState, FileScope};
 use crate::api::v1::git::{FsUploadBeginParams, FsUploadChunkParams, FsUploadIdParams};
 use crate::api::ApiError;
-use crate::app::AppMutex;
+use crate::app::{AppMutex, VerbReply};
 use crate::carrier::{Opening, SessionSender};
 use crate::scoped_upload::{Destination, StagedFile};
 use crate::staging_ledger::StagingLedger;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
@@ -226,7 +226,7 @@ impl AppState {
         &mut self,
         params: FsUploadIdParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         // The CAS decides cancellation while the map entry is still present.
         // A finish may have claimed publication after owned_upload's first read.
         self.owned_upload(&params.upload_id, caller)?.try_cancel()?;
@@ -252,7 +252,7 @@ impl AppState {
         &mut self,
         params: FsUploadBeginParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let target = FileTarget::capture(
             self,
             FileScope::parse(&crate::api::v1::WireParams::wire(&params.scope))
@@ -269,7 +269,7 @@ impl AppState {
                         upload.dispose();
                     }
                 },
-                |_app, ()| Err(ApiError::not_found("client session has ended")),
+                |_app, ()| Err::<VerbReply, _>(ApiError::not_found("client session has ended")),
             ));
         }
         let owned = self
@@ -286,7 +286,7 @@ impl AppState {
                     }
                 },
                 |_app, ()| {
-                    Err(ApiError::busy(
+                    Err::<VerbReply, _>(ApiError::busy(
                         "too many open uploads; finish or abort an upload first",
                     ))
                 },
@@ -301,7 +301,7 @@ impl AppState {
                     }
                 },
                 |_app, ()| {
-                    Err(ApiError::invalid_params(
+                    Err::<VerbReply, _>(ApiError::invalid_params(
                         "upload size exceeds the 268435456-byte limit",
                     ))
                 },
@@ -348,7 +348,7 @@ impl AppState {
         ))
     }
 
-    fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> Value {
+    fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> VerbReply {
         if self
             .uploads
             .get(&id)
@@ -360,7 +360,7 @@ impl AppState {
         self.defer_file(
             vec![upload.root.clone()],
             move || upload.dispose(),
-            |_app, ()| Err(error),
+            |_app, ()| Err::<VerbReply, _>(error),
         )
     }
 
@@ -370,7 +370,7 @@ impl AppState {
         mut upload: Upload,
         params: FsUploadBeginParams,
         prepared: Result<PreparedFile, ApiError>,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let prepared = prepared?;
         self.upload_is_current(&id, &upload)?;
         upload.target.validate(self, &prepared.root)?;
@@ -404,7 +404,7 @@ impl AppState {
                     if let Err(error) = checked {
                         return Ok(app.discard_upload(id, work, error));
                     }
-                    Ok(json!({"upload_id":id,"path":path,"chunk_bytes":UPLOAD_CHUNK_BYTES}))
+                    Ok(json!({"upload_id":id,"path":path,"chunk_bytes":UPLOAD_CHUNK_BYTES}).into())
                 }
                 Err(error) => {
                     app.uploads.retain(|_, current| !current.same(&upload));
@@ -418,7 +418,7 @@ impl AppState {
         &mut self,
         params: FsUploadChunkParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let upload = self.owned_upload(&params.upload_id, caller)?.clone();
         let target = upload.target.clone();
         Ok(self.prepare_file(target, move |app, _target, prepared| {
@@ -445,7 +445,7 @@ impl AppState {
                                 .get_mut(&id)
                                 .expect("owned upload")
                                 .last_chunk_at = Instant::now();
-                            Ok(json!({"received":received}))
+                            Ok(json!({"received":received}).into())
                         }
                         Err((error, fatal)) => {
                             if fatal {
@@ -463,7 +463,7 @@ impl AppState {
         &mut self,
         params: FsUploadIdParams,
         caller: &SessionSender,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         let upload = self.owned_upload(&params.upload_id, caller)?.clone();
         let mut target = upload.target.clone();
         target.destination = Some(upload.path.clone());
@@ -503,14 +503,14 @@ impl AppState {
         upload: Upload,
         target: &FileTarget,
         root: &Path,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<VerbReply, ApiError> {
         match result {
             Ok((path, reopened)) => {
                 // The publication claim already ordered finish before cancellation.
                 // Removing an absent entry cannot resurrect an ended opening.
                 self.uploads.remove(&id);
                 self.publish_file_mutation(target, root, reopened)?;
-                Ok(json!({"path":path,"size":upload.size}))
+                Ok(json!({"path":path,"size":upload.size}).into())
             }
             Err((error, true)) => {
                 self.uploads.remove(&id);

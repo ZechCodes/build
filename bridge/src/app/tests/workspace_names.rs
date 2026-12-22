@@ -491,24 +491,22 @@ fn a_failure_before_the_send_keeps_the_workspace_name_ask() {
 #[test]
 fn an_unnamed_workspace_turn_is_not_deferred_while_another_workspace_is_busy() {
     let f = NamingWorkspace::new("");
-    {
+    // Another workspace has a real pending filesystem job.
+    let mut work = {
         let mut app = f.state.lock().unwrap();
-        app.with_inline_deferred(|app| {
-            app.workspace_create(
-                &json!({"project_id":f.project,"name":"Other work","isolation":"worktree"}),
-            )
-        })
-        .unwrap();
-        assert!(
-            app.deferred_work.is_some(),
-            "another workspace has a real pending filesystem job"
-        );
-    }
+        let reply = app
+            .with_inline_deferred(|app| {
+                app.workspace_create(
+                    &json!({"project_id":f.project,"name":"Other work","isolation":"worktree"}),
+                )
+            })
+            .unwrap();
+        app.claim_returned(reply)
+    };
     f.say().unwrap();
     assert!(f.log.turns()[0].contains("set_workspace_name"));
     // Completing the other job reloads manifests. It must retain this process's
     // memory claim so a follow-up still does not ask again.
-    let mut work = f.state.lock().unwrap().take_deferred().unwrap();
     loop {
         let done = work.run();
         match f

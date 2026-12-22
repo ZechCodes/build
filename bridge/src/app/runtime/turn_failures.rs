@@ -283,7 +283,7 @@ impl AppState {
                 eprintln!("record delayed provider failure: {error}");
             }
         } else {
-            self.done_deferring_for_agent(owner, agent_id, report);
+            self.done_for_agent(owner, agent_id, report);
         }
     }
 

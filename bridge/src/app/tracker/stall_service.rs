@@ -6,10 +6,11 @@ mod policy;
 mod report;
 pub(super) use report::idle_duration;
 
-use crate::app::scopes::{ActiveReservation, Reservation};
+use crate::app::runtime::agents::scoped::drain::discover;
+use crate::app::scopes::{ActiveReservation, OwnerChain, Reservation, ScopeLevel, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{Store, TaskStallFact};
-use crate::timing::FrameTimer;
+use crate::timing::{FrameTimer, LoggedAppLock};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,9 +30,11 @@ impl AppState {
         startup_resume: tokio::task::JoinHandle<()>,
     ) -> Option<TaskStallService> {
         let weak = Arc::downgrade(&state);
-        let (store, wake) = off_the_workers(move || {
-            let app = state.lock().unwrap();
-            (app.store.clone(), Arc::clone(&app.stall_sweep_wakeup))
+        let wake = state.signals().stall_sweep_wakeup();
+        let store = off_the_workers(move || {
+            LoggedAppLock::lock_device_read(&state, "tasks.stall_sweep.start")
+                .store
+                .clone()
         })
         .await;
         let store = store?;
@@ -54,18 +57,21 @@ impl AppState {
     }
 
     pub(in crate::app) fn nudge_stall_sweep(&self) {
-        self.stall_sweep_wakeup.notify_one();
+        self.device_signals.nudge_stall_sweep();
     }
 
     #[cfg(test)]
     pub(in crate::app) fn sweep_task_stalls_at(state: &Arc<AppMutex>, now_ms: i64) {
-        let store = state
-            .lock()
-            .unwrap()
+        let store = LoggedAppLock::lock_device_read(state, "tasks.stall_sweep.test")
             .store
             .clone()
             .expect("stall test store");
         sweep(state, &store, now_ms);
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn stall_report_claims_for_test(&self, project_id: &str) -> ScopeSet {
+        report_claims(self, project_id)
     }
 
     fn publish_stall_changes(&self, project_id: &str, changes: &[crate::store::TaskStallChange]) {
@@ -88,7 +94,7 @@ impl AppState {
 
 fn sweep(state: &Arc<AppMutex>, store: &Store, now_ms: i64) {
     let (projects, clock) = {
-        let app = state.lock().unwrap();
+        let app = LoggedAppLock::lock_device_read(state, "tasks.stall_sweep.projects");
         let projects: Vec<_> = app
             .projects
             .iter()
@@ -109,7 +115,10 @@ fn sweep(state: &Arc<AppMutex>, store: &Store, now_ms: i64) {
             eprintln!("stalled task sweep for project {id}: {error}");
         }
     }
-    DeliveryRunner::drain(state, &clock.frame("tasks.stall_sweep"));
+    let timer = clock.frame("tasks.stall_sweep");
+    DeliveryRunner::drain(state, &timer);
+    // A report under a narrow grant can leave the lifecycle dirty.
+    state.settle_deferred_device_lifecycle(&timer);
 }
 
 fn sweep_project(
@@ -129,6 +138,10 @@ fn sweep_project(
     settle_task_stall_project(state, timer, store, project_id, project_key, &facts, now_ms)
 }
 
+/// The policy reads every roster, so it holds shared Device: archive and
+/// deletion wait, grants below Device do not. The facts commit by their
+/// saved versions. A due report then trades that grant for the project
+/// conversation and its coordinator.
 fn settle_task_stall_project(
     state: &AppMutex,
     timer: &FrameTimer,
@@ -138,7 +151,7 @@ fn settle_task_stall_project(
     facts: &[TaskStallFact],
     now_ms: i64,
 ) -> Result<(), String> {
-    let app = timer.lock(state);
+    let app = discover(state, timer);
     let Some(project) = app
         .projects
         .get(project_id)
@@ -188,16 +201,81 @@ fn settle_task_stall_project(
     let applied = store
         .apply_task_stall_sweep(project_key, facts, &decision.changes, &at)
         .map_err(|error| error.to_string())?;
-    let mut app = timer.lock_reserved(state, active.leave());
+    let grant = active.leave();
     if !applied {
-        app.nudge_stall_sweep();
+        timer.lock_reserved(state, grant).nudge_stall_sweep();
+        return Ok(());
+    }
+    let Some(report) = report else {
+        timer
+            .lock_reserved(state, grant)
+            .publish_stall_changes(project_id, &decision.changes);
+        return Ok(());
+    };
+    drop(grant);
+    let mut app = report_lock(state, timer, project_id);
+    if !app
+        .projects
+        .get(project_id)
+        .is_some_and(|project| project.archived_at.is_none() && project.project_key == project_key)
+    {
+        // The marks are stored; archive and rekey publish their own snapshot.
         return Ok(());
     }
     app.publish_stall_changes(project_id, &decision.changes);
-    if let Some(report) = report {
-        app.deliver_stall_report(project_id, project_key, report, &at)?;
+    app.deliver_stall_report(project_id, project_key, report, &at)
+}
+
+/// The report writes the coordinator's thread. With no live coordinator, the
+/// conversation may be created here, which still takes the whole device.
+fn report_lock<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    project_id: &str,
+) -> crate::timing::LockedFor<'a, AppState> {
+    let planned = report_claims(&discover(state, timer), project_id);
+    let grant = state
+        .scopes()
+        .reserve(timer.family(), planned.clone(), None)
+        .expect("unbounded reservation");
+    let app = timer.lock_reserved(state, grant);
+    if report_claims(&app, project_id) == planned {
+        return app;
     }
-    Ok(())
+    drop(app);
+    timer.lock(state)
+}
+
+/// Narrow only when the owner planned here is the one delivery will write:
+/// `project_ensure_conversation` binds an unbound owner and creates a missing
+/// one, both device writes, so either takes the whole device.
+fn report_claims(app: &AppState, project_id: &str) -> ScopeSet {
+    let chains = app
+        .project_snapshot_conversation_run(project_id)
+        .filter(|owner| {
+            app.project_conversation_run(project_id).as_ref() == Some(owner)
+                && app.projects.project_id_of(owner) == Some(project_id)
+        })
+        .and_then(|owner| {
+            let agent = app.project_pin(&owner)?;
+            app.task_notice_owners(&owner, agent)
+        });
+    let Some(chains) = chains else {
+        return ScopeSet::legacy_exclusive();
+    };
+    let mut set = ScopeSet::builder()
+        .shared(&OwnerChain::default(), ScopeLevel::Device)
+        .exclusive(
+            &OwnerChain::project(project_id),
+            ScopeLevel::ProjectConversation,
+        );
+    for chain in &chains {
+        set = set
+            .exclusive(chain, ScopeLevel::Record)
+            .exclusive(chain, ScopeLevel::Conversation)
+            .exclusive(chain, ScopeLevel::Agent);
+    }
+    set.build()
 }
 
 fn clock_ms() -> i64 {

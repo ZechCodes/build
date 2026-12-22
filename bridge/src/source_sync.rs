@@ -480,8 +480,12 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 
 /// One sync at a time per repository: linked checkouts share refs, so the
 /// service, cuts and review merges hold the same canonical Git directory.
+///
+/// Taken only after any reservation (#11 S9): while one is held, this thread
+/// may not reserve, and the hold is pinned to the thread that counted it.
 pub struct SyncLock {
     path: PathBuf,
+    _hold: crate::app::scopes::GitHold,
 }
 
 #[cfg(test)]
@@ -557,7 +561,54 @@ impl SyncLock {
                 .0;
         }
         guard.insert(path.clone());
-        Some((Self { path }, waited))
+        let hold = crate::app::scopes::GitHold::enter();
+        Some((Self { path, _hold: hold }, waited))
+    }
+}
+
+/// A SyncLock held by another thread until dropped: tests stand in for a
+/// concurrent Git holder this way, because the thread that holds Git may not
+/// then reserve (#11 S9).
+#[cfg(test)]
+pub(crate) struct ElsewhereSyncLock {
+    release: Option<std::sync::mpsc::Sender<()>>,
+    holder: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(test)]
+impl SyncLock {
+    pub(crate) fn acquire_elsewhere(
+        path: &Path,
+        within: Duration,
+    ) -> Option<(ElsewhereSyncLock, bool)> {
+        let path = path.to_owned();
+        let (acquired, outcome) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let held = Self::acquire(&path, within);
+            let _ = acquired.send(held.as_ref().map(|(_, waited)| *waited));
+            if held.is_some() {
+                let _ = released.recv();
+            }
+        });
+        let waited = outcome.recv().expect("the Git holder thread must answer")?;
+        Some((
+            ElsewhereSyncLock {
+                release: Some(release),
+                holder: Some(holder),
+            },
+            waited,
+        ))
+    }
+}
+
+#[cfg(test)]
+impl Drop for ElsewhereSyncLock {
+    fn drop(&mut self) {
+        drop(self.release.take());
+        if let Some(holder) = self.holder.take() {
+            let _ = holder.join();
+        }
     }
 }
 

@@ -252,7 +252,7 @@ fn waiting_notices_and_reminders() {
         .as_str()
         .unwrap()
         .contains("informational"));
-    app.done_deferring_for_agent(
+    app.done_for_agent(
         &owner,
         &agent,
         DoneReport {
@@ -452,7 +452,7 @@ fn waiting_on_reconciliation_keeps_both_sql_batches_outside_the_app_hold() {
     let samples = state.lock().unwrap().frame_clock.capture_phases();
     AppState::pump_waiting_on_changes_for_test(&state).unwrap();
     let snapshot = samples.snapshot();
-    let reconciliation = &snapshot["other"];
+    let reconciliation = &snapshot["tasks.waiting_on.reconcile"];
     assert_eq!(reconciliation["entered.lock"]["count"], 1, "{snapshot}");
     assert!(reconciliation.get("entered.sql.write").is_none());
 }

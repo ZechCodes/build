@@ -156,16 +156,18 @@ impl StorageAnchor {
     }
 
     fn workspace_identity_on_disk(&self, root: &Path) -> io::Result<(PathBuf, FileId)> {
-        let relative = root.strip_prefix(&self.raw).map_err(|_| refused())?;
-        if relative.components().count() != 2 || !normal_components(relative) {
-            return Err(refused());
-        }
-        let expected = self.canonical.join(relative);
+        let expected = self.expected_workspace_root(root).ok_or_else(refused)?;
         let metadata = std::fs::symlink_metadata(&expected)?;
         if !metadata.is_dir() {
             return Err(refused());
         }
         Ok((expected, FileId::of(&metadata)))
+    }
+
+    pub(crate) fn expected_workspace_root(&self, root: &Path) -> Option<PathBuf> {
+        let relative = root.strip_prefix(&self.raw).ok()?;
+        (relative.components().count() == 2 && normal_components(relative))
+            .then(|| self.canonical.join(relative))
     }
 
     fn registered_workspace_identity(&self, root: &Path) -> Option<FileId> {
@@ -190,11 +192,7 @@ impl WorkspaceBoundary {
     /// `root` and `checkouts` come from a registered manifest. The expected
     /// location is rebuilt from the registry path, not from their resolution.
     pub fn new(anchor: StorageAnchor, root: &Path, checkouts: Vec<PathBuf>) -> Option<Self> {
-        let relative = root.strip_prefix(&anchor.raw).ok()?;
-        if relative.components().count() != 2 || !normal_components(relative) {
-            return None;
-        }
-        let expected_root = anchor.canonical.join(relative);
+        let expected_root = anchor.expected_workspace_root(root)?;
         if checkouts.iter().any(|path| {
             path.strip_prefix(root).map_or(true, |relative| {
                 relative.as_os_str().is_empty() || !normal_components(relative)

@@ -18,6 +18,15 @@ pub(in crate::app) struct TaskReadContext {
     pub(super) identities: super::read_identities::TaskIdentityContext,
     user_session: Presence,
     deleting: std::collections::HashSet<String>,
+    edits: EditAdmission,
+}
+
+/// What an off-lock board move checks before its first save. A workspace
+/// never changes project, so the map only needs the rows it already has.
+#[derive(Clone, Default)]
+pub(in crate::app) struct EditAdmission {
+    archived: Arc<std::collections::HashSet<String>>,
+    workspace_projects: Arc<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Clone)]
@@ -52,6 +61,31 @@ impl AppState {
         (paths, Arc::new(ids))
     }
 
+    fn edit_admission(&self) -> EditAdmission {
+        let parked = self.projects.parked().iter().filter_map(|project| {
+            project["archived_at"]
+                .is_number()
+                .then(|| project["id"].as_str().map(str::to_owned))
+                .flatten()
+        });
+        EditAdmission {
+            archived: Arc::new(
+                self.projects
+                    .iter()
+                    .filter(|project| project.archived_at.is_some())
+                    .map(|project| project.id.clone())
+                    .chain(parked)
+                    .collect(),
+            ),
+            workspace_projects: Arc::new(
+                self.workspaces
+                    .iter()
+                    .map(|row| (row.id.clone(), row.project_id.clone()))
+                    .collect(),
+            ),
+        }
+    }
+
     /// Mixed observations need project admission only, without identity path probes.
     pub(in crate::app) fn task_scope_read_context(&self) -> TaskReadContext {
         let (project_paths, project_ids) = self.task_project_maps();
@@ -59,28 +93,69 @@ impl AppState {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
-            admission_keys: self.task_admission_keys.borrow().clone(),
+            admission_keys: self.task_admission_keys(),
             identities: Default::default(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
+            edits: self.edit_admission(),
         }
     }
     /// Producer-only capture. Path aliases are resolved here, never by a read.
     pub(in crate::app) fn task_read_context(&self) -> TaskReadContext {
+        self.capture_task_read_context(self.task_admission_keys())
+    }
+
+    /// A producer rebuild keeps the task ownership of the revision it replaces,
+    /// so a retried overlay update never mixes in a sibling's keys.
+    pub(in crate::app) fn task_read_context_after(
+        &self,
+        previous: &TaskReadContext,
+    ) -> TaskReadContext {
+        self.capture_task_read_context(previous.admission_keys.clone())
+    }
+
+    fn capture_task_read_context(
+        &self,
+        admission_keys: imbl::HashMap<String, String>,
+    ) -> TaskReadContext {
         let (project_paths, project_ids) = self.task_project_maps();
         TaskReadContext {
             sync_project_paths: project_paths.clone(),
             project_paths,
             project_ids,
-            admission_keys: self.task_admission_keys.borrow().clone(),
+            admission_keys,
             identities: self.task_identity_context(),
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
+            edits: self.edit_admission(),
         }
     }
 }
 
 impl TaskReadContext {
+    /// The task's project, when nothing published asks for the locked path:
+    /// an archived or deletion-pending project, or an unknown task.
+    pub(in crate::app) fn editable_task_project(&self, task: &str) -> Option<(String, String)> {
+        let key = self.admission_keys.get(task)?;
+        let project = self.project_ids.get(key)?;
+        let refused = self.edits.archived.contains(project)
+            || self.deleting.contains(project)
+            || self.deleting.contains(key);
+        (!refused).then(|| (project.clone(), key.clone()))
+    }
+
+    /// True when a named workspace belongs to another project.
+    pub(in crate::app) fn workspace_in_other_project(
+        &self,
+        workspace: &str,
+        project: &str,
+    ) -> bool {
+        self.edits
+            .workspace_projects
+            .get(workspace)
+            .is_some_and(|owner| owner != project)
+    }
+
     pub(in crate::app) fn task_scope_owner(
         &self,
         task: &str,

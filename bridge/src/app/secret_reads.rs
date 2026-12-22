@@ -1,5 +1,5 @@
 //! Authenticated metadata reads use the shared bounded SQL executor.
-use super::{AppState, DeferredWork};
+use super::{AppState, DeferredWork, VerbReply};
 use crate::api::v1::secrets::{
     AuditPage, AuditParams, AuditRequest, ListParams, ManagementAuditParams, ManagementRollout,
     MetadataPage, ScopedRequest,
@@ -93,13 +93,13 @@ impl AppState {
         let reader = self.secret_inventory_reader();
         reader.reads.authorize_management(context)?;
         let context = context.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             reader
                 .read_with_context(&context, &query, None)
                 .and_then(to_value)
                 .map_err(|error| error.message().to_owned())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
     pub(crate) fn secret_list(
         &mut self,
@@ -113,7 +113,7 @@ impl AppState {
         let context = context.clone();
         self.authorize_secret_scope(&params.scope)?;
         let writer = self.secret_metadata_writer()?;
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             if !context.execution_is_live() {
                 return Err("unauthorized".into());
             }
@@ -122,8 +122,8 @@ impl AppState {
                 .map_err(read_error)
                 .and_then(to_value)
                 .map_err(|error| error.message().to_owned())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
     pub(crate) fn secret_audit(
         &mut self,
@@ -137,7 +137,7 @@ impl AppState {
         let context = context.clone();
         self.authorize_secret_scope(&params.scope)?;
         let writer = self.secret_metadata_writer()?;
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             if !context.execution_is_live() {
                 return Err("unauthorized".into());
             }
@@ -146,8 +146,8 @@ impl AppState {
                 .map_err(read_error)
                 .and_then(to_value)
                 .map_err(|error| error.message().to_owned())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
     pub(crate) fn secret_management_audit(
         &mut self,
@@ -158,7 +158,7 @@ impl AppState {
         let device = reads.authorize_management(context)?.to_owned();
         let context = context.clone();
         let writer = self.secret_metadata_writer()?;
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             let result = (|| {
                 reads.authorize_management(&context)?;
                 let _lease = reads.admit()?;
@@ -167,8 +167,8 @@ impl AppState {
                 to_value(result.map_err(read_error)?)
             })();
             result.map_err(|error: ApiError| error.message().to_owned())
-        })));
-        answer(Ok(Value::Null))
+        }));
+        answer(Ok(VerbReply::deferred(work)))
     }
     fn secret_metadata_writer(&self) -> Result<StoreWriter, ApiError> {
         self.store

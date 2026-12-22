@@ -551,7 +551,7 @@ fn deferred_dispatch_publishes_message_attention_before_returning_the_job() {
     let capture_reply = Arc::clone(&reply);
     let capture_ran = Arc::clone(&ran);
     let callback_state = Arc::downgrade(&fixture.state);
-    fixture.state.lock().unwrap().deferred_work =
+    fixture.state.lock().unwrap().returned_work_probe =
         Some(DeferredWork::External(Box::new(move || {
             assert!(
                 callback_state.upgrade().unwrap().try_lock().is_ok(),

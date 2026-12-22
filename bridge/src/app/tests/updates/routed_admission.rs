@@ -54,8 +54,8 @@ fn presence_uses_one_admission(updates: bool) {
         "{captured}"
     );
     assert_eq!(
-        captured["user.present"]["entered.lock"]["count"], 3,
-        "one request admission, one dispatch, one queue/maintenance claim: {captured}"
+        captured["user.present"]["entered.lock"]["count"], 2,
+        "one dispatch and one queue/maintenance claim; request admission reads the cached gate without the lock: {captured}"
     );
 }
 
@@ -81,7 +81,7 @@ fn deletion_refuses_routed_writes_before_taking_deferred_or_queued_work() {
             app.user_session
                 .restore(crate::session_summary::UserSession::default());
             app.delivery_queue.enqueue(pending_turn(&repo));
-            app.deferred_work = Some(DeferredWork::External(Box::new(move || {
+            app.returned_work_probe = Some(DeferredWork::External(Box::new(move || {
                 witness.store(true, Ordering::SeqCst);
                 Ok(json!({"sentinel":method}))
             })));
@@ -91,7 +91,10 @@ fn deletion_refuses_routed_writes_before_taking_deferred_or_queued_work() {
         };
         let reply = handler.call(SessionSender::detached("refused"), req(method, json!({})));
         let mut app = state.lock().unwrap();
-        let job = app.take_deferred();
+        let job = app
+            .returned_work_probe
+            .take()
+            .map(|work| app.claim_deferred(work, None));
         let session = app.user_session();
         let queued = app.delivery_queue.queued_len();
         let unchanged = Arc::ptr_eq(&before, &app.read_view.load());

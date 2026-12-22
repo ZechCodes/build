@@ -1,7 +1,10 @@
 //! Client-independent dependency reconciliation. Slow SQLite work stays off
 //! tokio workers; each app-lock section processes at most one fan-out page.
 use super::StoredAnswer;
-use crate::app::scopes::{ActiveReservation, Reservation};
+use crate::app::runtime::agents::scoped::drain::discover;
+use crate::app::scopes::{
+    ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet,
+};
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::store::{ReadTransaction, StoreError};
 use crate::timing::{FrameClock, LoggedAppLock};
@@ -23,7 +26,9 @@ impl AppState {
         state: &Arc<AppMutex>,
         between_batches: impl FnOnce(),
     ) -> Result<bool, String> {
-        let clock = Arc::clone(&state.lock().unwrap().frame_clock);
+        let clock = Arc::clone(
+            &LoggedAppLock::lock_device_read(state, "tasks.waiting_on.test").frame_clock,
+        );
         reconcile_page(&Arc::downgrade(state), &clock, between_batches)
             .ok_or("state disappeared".to_string())?
     }
@@ -127,7 +132,7 @@ impl AppState {
             return;
         };
         let (wakeup, clock) = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(state, "tasks.waiting_on.start");
             let Some(store) = &app.store else {
                 return;
             };
@@ -185,7 +190,8 @@ fn reconcile_page(
     let state = weak.upgrade()?;
     let timer = clock.frame("tasks.waiting_on.reconcile");
     Some((|| {
-        let app = timer.lock(&state);
+        // Shared Device keeps archive and deletion out; project grants pass.
+        let app = discover(&state, &timer);
         let store = app.tracker_store()?.clone();
         let excluded = app.archived_project_keys();
         // Keep archive and deletion stable through the page transaction.
@@ -200,7 +206,10 @@ fn reconcile_page(
         if changes.is_empty() {
             return Ok(page.pending);
         }
-        let app = LoggedAppLock::lock(&state, "tasks.waiting_on.publish");
+        // Each notice claims its task, as a tracker write does.
+        let app = LoggedAppLock::lock_planned(&state, "tasks.waiting_on.publish", |app| {
+            publish_claims(app, &changes)
+        });
         for (path, task_id) in &changes {
             if let Some(project) = app.project_by_key(path) {
                 app.note_tasks_changed(&project.id, task_id);
@@ -208,4 +217,17 @@ fn reconcile_page(
         }
         Ok(page.pending || changes.len() == 100)
     })())
+}
+
+/// Shared Device and every changed task. A task with no resolvable owner
+/// falls back to the whole device.
+fn publish_claims(app: &AppState, changes: &[(String, String)]) -> Option<ScopeSet> {
+    let mut set = ScopeSet::builder().shared(&OwnerChain::default(), ScopeLevel::Device);
+    for (_, task) in changes {
+        let owner = app
+            .resolve_scope_owner(Some(&ScopeKey::Task(task.clone())), None)
+            .ok()?;
+        set = set.exclusive(&owner, ScopeLevel::Task);
+    }
+    Some(set.build())
 }

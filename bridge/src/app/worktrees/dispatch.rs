@@ -1,6 +1,6 @@
 use crate::app::{
     has_agent_choice, model_choice_from, require_str, AppState, PendingAgentTurn, RouteRecorded,
-    RoutedCapture, TurnText,
+    RoutedCapture, TurnText, VerbReply,
 };
 use crate::lifecycle::holders::ProjectCheckouts;
 #[cfg(test)]
@@ -67,7 +67,7 @@ impl AppState {
     /// `branch` names where the work goes; with none, the instruction names the
     /// branch it cuts. The agent is always brand new: an instruction is never
     /// dropped into a conversation someone else is having.
-    pub(crate) fn branch_dispatch(&mut self, params: &Value) -> Result<Value, String> {
+    pub(crate) fn branch_dispatch(&mut self, params: &Value) -> Result<VerbReply, String> {
         self.dispatch_branch(params, None)
     }
 
@@ -78,7 +78,7 @@ impl AppState {
         &mut self,
         params: &Value,
         routed: Option<RoutedCapture>,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         let mut routed = routed;
         if let Some(route) = routed.as_mut().filter(|route| route.from_agent.is_some()) {
             let name = route

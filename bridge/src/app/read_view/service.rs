@@ -424,7 +424,8 @@ mod tests {
             ));
         let actual = crate::api::v1::dispatch(&mut app, "board.list", &json!({}))
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .expect_answered("board.list");
         assert_eq!(actual["snapshot_marker"], true);
     }
 

@@ -9,6 +9,8 @@ fn per_verb_intervals_report_counts_sums_and_distributions() {
             lock_wait: Duration::from_millis(millis * 2),
             scope_wait: Some(Duration::from_millis(millis)),
             held: Duration::from_millis(millis * 3),
+            handler: Duration::from_millis(millis * 5),
+            handler_cpu: None,
             total: Duration::from_millis(millis * 6),
             permit_wait: None,
             pool_wait: None,
@@ -57,7 +59,7 @@ fn frames_without_locks_use_recorded_zero_wait_and_hold() {
 fn every_registered_method_keeps_its_record_after_unknown_name_flood() {
     let (clock, _) = recording_clock();
     for n in 0..1_000 {
-        drop(clock.frame(&format!("unknown.{n}")));
+        drop(clock.queued().start(&format!("unknown.{n}")));
     }
     let registered = crate::api::v1::methods()
         .iter()
@@ -86,13 +88,15 @@ fn slow_frame_format_remains_unchanged() {
         lock_wait: Duration::from_millis(200),
         scope_wait: None,
         held: Duration::from_millis(300),
+        handler: Duration::from_millis(550),
+        handler_cpu: Some(Duration::from_micros(12_500)),
         total: Duration::from_millis(650),
         permit_wait: Some(Duration::from_millis(20)),
         pool_wait: Some(Duration::from_millis(30)),
         spawn_wait: None,
     };
     assert_eq!(slow_frame_line("tasks.list", &spent, 2),
-        "slow frame tasks.list total=650.0ms queued=100.0ms lock_wait=200.0ms held=300.0ms permit_wait=20.0ms pool_wait=30.0ms waiting=2");
+        "slow frame tasks.list total=650.0ms queued=100.0ms lock_wait=200.0ms held=300.0ms handler=550.0ms handler_cpu_ms=12.500 permit_wait=20.0ms pool_wait=30.0ms waiting=2");
 }
 
 #[test]

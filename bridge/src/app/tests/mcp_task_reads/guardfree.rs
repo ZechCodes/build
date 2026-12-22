@@ -343,7 +343,7 @@ async fn mcp_guardfree_update_refusal_precedes_auth_and_app_wait() {
         fixture._root.path(),
         Arc::new(cancellation::Backend::default()),
     );
-    fixture.state.lock().unwrap().updates = Some(updates.clone());
+    fixture.state.install_update_service(updates.clone());
     held::recapture_plane(&mut fixture);
     updates.check().await.unwrap();
     updates

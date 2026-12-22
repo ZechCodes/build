@@ -249,7 +249,7 @@ impl AppState {
         if self.is_muted(entity_id) || reason.is_none() {
             return false;
         }
-        self.notify_throttle
+        self.device_signals
             .should_notify(entity_id, crate::notify::unix_seconds())
     }
 

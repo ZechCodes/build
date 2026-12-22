@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::displaced::{Displaced, RefreshOutcome, StoredRefresh};
 use crate::store::now_rfc3339;
 use crate::worktree::ExternalWorktree;
 
@@ -125,7 +126,7 @@ pub(in crate::app) enum CachePublication {
 }
 
 impl CachePublication {
-    fn settled(effects: Vec<CacheEffect>) -> Self {
+    pub(super) fn settled(effects: Vec<CacheEffect>) -> Self {
         Self::Settled {
             effects,
             scan_result: None,
@@ -330,29 +331,56 @@ impl DiffCache {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn publish_refresh(
         &mut self,
         claim: RefreshClaim,
         entry: Option<DiffCacheEntry>,
         now: Instant,
     ) -> CachePublication {
+        match self.settle_claim(claim) {
+            Ok(()) => self.store_refreshed(entry, now).publication,
+            Err(_) => CachePublication::settled(Vec::new()),
+        }
+    }
+
+    /// Give a finished refresh's key back. Only a claim that was still in
+    /// flight and not superseded may store what it computed.
+    pub(in crate::app) fn settle_claim(
+        &mut self,
+        claim: RefreshClaim,
+    ) -> Result<(), RefreshOutcome> {
         let key = claim.key;
         let claimed = self.diff_refreshes_in_flight.remove(&key);
         let superseded = self.diff_refreshes_superseded.remove(&key);
-        if !claimed || superseded {
-            return CachePublication::settled(Vec::new());
+        if !claimed {
+            Err(RefreshOutcome::MissingClaim)
+        } else if superseded {
+            Err(RefreshOutcome::Superseded)
+        } else {
+            Ok(())
         }
+    }
+
+    /// Store what a settled claim computed. The value it replaces, or an
+    /// entry it does not keep, comes back for the caller to free later.
+    pub(in crate::app) fn store_refreshed(
+        &mut self,
+        entry: Option<DiffCacheEntry>,
+        now: Instant,
+    ) -> StoredRefresh {
         match entry {
-            Some(entry) => self.store_entry_for_adapter(entry, now),
-            None => CachePublication::settled(Vec::new()),
+            Some(entry) => self.store_entry(entry, now),
+            None => StoredRefresh::discarded(RefreshOutcome::NoEntry, None),
         }
     }
 
     /// Install before the adapter publishes snapshots and emits EntitySettled.
-    pub(in crate::app) fn commit_changed_run_stat(&mut self, pending: PendingRunStat) {
+    /// The replaced stat comes back for the caller to free later.
+    pub(in crate::app) fn commit_run_stat(&mut self, pending: PendingRunStat) -> Displaced {
         self.run_files_changed_at
             .insert(pending.run_id.clone(), pending.files_changed_at);
-        self.run_stat_cache.insert(
+        let previous = self.run_stat_cache.insert(
             pending.run_id,
             RunStat {
                 computed_at: pending.now,
@@ -360,6 +388,7 @@ impl DiffCache {
                 value: pending.stat,
             },
         );
+        Displaced::stat(previous.map(|previous| previous.value))
     }
 
     pub(in crate::app) fn prepare_run_stat(
@@ -368,20 +397,37 @@ impl DiffCache {
         stat: Value,
         now: Instant,
     ) -> CachePublication {
-        if let Some(previous) = self.run_stat_cache.get_mut(&run_id) {
-            if previous.value == stat {
-                previous.computed_at = now;
-                return CachePublication::settled(Vec::new());
-            }
-            CachePublication::RunStatChanged(PendingRunStat {
-                run_id,
-                stat,
-                now,
-                files_changed_at: now_rfc3339(),
-            })
-        } else {
-            CachePublication::settled(self.store_run_stat_for_adapter(run_id, stat, now))
+        self.stage_run_stat(run_id, stat, now).publication
+    }
+
+    fn stage_run_stat(&mut self, run_id: String, stat: Value, now: Instant) -> StoredRefresh {
+        let Some(previous) = self.run_stat_cache.get_mut(&run_id) else {
+            let effects = self.store_run_stat_for_adapter(run_id, stat, now);
+            return StoredRefresh::new(
+                CachePublication::settled(effects),
+                Some(RefreshOutcome::Inserted),
+                Displaced::default(),
+            );
+        };
+        if previous.value == stat {
+            previous.computed_at = now;
+            return StoredRefresh::new(
+                CachePublication::settled(Vec::new()),
+                Some(RefreshOutcome::Unchanged),
+                Displaced::stat(Some(stat)),
+            );
         }
+        let pending = PendingRunStat {
+            run_id,
+            stat,
+            now,
+            files_changed_at: now_rfc3339(),
+        };
+        StoredRefresh::new(
+            CachePublication::RunStatChanged(pending),
+            Some(RefreshOutcome::Replaced),
+            Displaced::default(),
+        )
     }
 
     pub(in crate::app) fn release_refresh(&mut self, claim: RefreshClaim) {
@@ -434,37 +480,66 @@ impl DiffCache {
         entry: DiffCacheEntry,
         now: Instant,
     ) -> CachePublication {
+        self.store_entry(entry, now).publication
+    }
+
+    fn store_entry(&mut self, entry: DiffCacheEntry, now: Instant) -> StoredRefresh {
         match entry {
-            DiffCacheEntry::RunStat { run_id, stat } => self.prepare_run_stat(run_id, stat, now),
+            DiffCacheEntry::RunStat { run_id, stat } => self.stage_run_stat(run_id, stat, now),
             DiffCacheEntry::ExternalScan {
                 project_id,
                 worktrees,
             } => self.store_external_scan(&project_id, worktrees, now),
-            DiffCacheEntry::ExternalScanUnreadable { project_id } => {
-                self.store_scan_failure(&project_id, now)
-            }
+            DiffCacheEntry::ExternalScanUnreadable { project_id } => StoredRefresh::new(
+                self.store_scan_failure(&project_id, now),
+                None,
+                Displaced::default(),
+            ),
             DiffCacheEntry::WorkspaceSummary {
                 workspace_id,
                 repositories,
                 summary,
-            } => {
-                if self.workspace_summary_membership.get(&workspace_id) != Some(&repositories) {
-                    return CachePublication::settled(Vec::new());
-                }
-                let changed = self.workspace_summary_cache.get(&workspace_id).is_none_or(
-                    |(_, previous_repositories, previous)| {
-                        previous_repositories != &repositories || previous != &summary
-                    },
-                );
-                self.workspace_summary_cache
-                    .insert(workspace_id, (now, repositories, summary));
-                CachePublication::settled(if changed {
-                    vec![CacheEffect::BoardChanged]
-                } else {
-                    Vec::new()
-                })
-            }
+            } => self.store_workspace_summary(workspace_id, repositories, summary, now),
         }
+    }
+
+    fn store_workspace_summary(
+        &mut self,
+        workspace_id: String,
+        repositories: Vec<std::path::PathBuf>,
+        summary: Value,
+        now: Instant,
+    ) -> StoredRefresh {
+        if self.workspace_summary_membership.get(&workspace_id) != Some(&repositories) {
+            let entry = DiffCacheEntry::WorkspaceSummary {
+                workspace_id,
+                repositories,
+                summary,
+            };
+            return StoredRefresh::discarded(RefreshOutcome::MembershipMismatch, Some(entry));
+        }
+        let outcome = match self.workspace_summary_cache.get(&workspace_id) {
+            None => RefreshOutcome::Inserted,
+            Some((_, previous_repositories, previous))
+                if previous_repositories == &repositories && previous == &summary =>
+            {
+                RefreshOutcome::Unchanged
+            }
+            Some(_) => RefreshOutcome::Replaced,
+        };
+        let previous = self
+            .workspace_summary_cache
+            .insert(workspace_id, (now, repositories, summary));
+        let effects = if outcome == RefreshOutcome::Unchanged {
+            Vec::new()
+        } else {
+            vec![CacheEffect::BoardChanged]
+        };
+        StoredRefresh::new(
+            CachePublication::settled(effects),
+            Some(outcome),
+            Displaced::summary(previous.map(|(_, repositories, value)| (repositories, value))),
+        )
     }
 
     pub(in crate::app) fn store_run_stat_for_adapter(
@@ -506,10 +581,14 @@ impl DiffCache {
         project_id: &str,
         worktrees: Vec<ExternalWorktree>,
         now: Instant,
-    ) -> CachePublication {
+    ) -> StoredRefresh {
         self.observation_projects.mark(project_id);
         let Some(project) = self.project_cache.get_mut(project_id) else {
-            return CachePublication::settled(Vec::new());
+            return StoredRefresh::new(
+                CachePublication::settled(Vec::new()),
+                None,
+                Displaced::worktrees(Some(worktrees)),
+            );
         };
         // A failed scan retains the last readable rows. Recovery clears the
         // retry time, but only a change to those rows needs a board notice.
@@ -526,12 +605,16 @@ impl DiffCache {
             }
             None => (ScanResult::Material, now),
         };
-        project.external_scan = Some(ExternalScanCache {
+        let previous = project.external_scan.replace(ExternalScanCache {
             scanned_at: now,
             changed_at,
             worktrees,
         });
-        self.finish_scan(result)
+        StoredRefresh::new(
+            self.finish_scan(result),
+            None,
+            Displaced::worktrees(previous.map(|previous| previous.worktrees)),
+        )
     }
 
     fn store_scan_failure(&mut self, project_id: &str, now: Instant) -> CachePublication {

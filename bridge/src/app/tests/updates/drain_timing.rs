@@ -1,14 +1,13 @@
-//! Delivery admission charges the existing lock before testing update policy.
+//! Delivery admission reads the cached update gate, never the app mutex.
 use super::*;
 use crate::app::AppMutex;
 use crate::timing::FrameClock;
 use std::sync::mpsc;
 
 const WATCHDOG: Duration = Duration::from_secs(5);
-const WAIT: Duration = Duration::from_millis(250);
 
 #[tokio::test]
-async fn drain_admission_lock_wait_is_reported_before_closed_gate_refusal() {
+async fn closed_drain_admission_refuses_while_another_holder_keeps_the_app_mutex() {
     let dir = tempfile::tempdir().unwrap();
     let updates = update_fixture(dir.path(), false);
     updates.check().await.unwrap();
@@ -22,12 +21,6 @@ async fn drain_admission_lock_wait_is_reported_before_closed_gate_refusal() {
     );
     assert!(updates.admission().try_enter().is_none());
     let clock = FrameClock::reporting_to(Arc::new(|_| {}));
-    let (entered, arrived) = mpsc::channel();
-    clock.observe_requests(Arc::new(move |_, phase, _| {
-        if phase == "delivery_admission_start" {
-            let _ = entered.send(());
-        }
-    }));
     let samples = clock.capture_phases();
     let mut app = AppState::new_unrooted(dir.path().join("worktrees"), "main", true, "unused.sock")
         .with_update_service(Arc::clone(&updates));
@@ -46,32 +39,22 @@ async fn drain_admission_lock_wait_is_reported_before_closed_gate_refusal() {
         drop(timer);
         let _ = complete.send(());
     });
-    // Store all observations, release the real blocker and join, THEN assert.
-    // The marker is directly before the admission lock in the actual drain.
-    let arrival = arrived.recv_timeout(WATCHDOG);
-    let stayed_blocked = arrival.is_ok()
-        && matches!(
-            completed.recv_timeout(WAIT),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        );
+    // Store the observation, release the real blocker and join, THEN assert.
+    let finished_while_held = completed.recv_timeout(WATCHDOG).is_ok();
     drop(blocker);
     let joined = worker.join();
     assert!(
-        arrival.is_ok(),
-        "drain never reached its exact admission acquisition"
-    );
-    assert!(
-        stayed_blocked,
-        "drain must wait on the held AppState acquisition"
+        finished_while_held,
+        "closed drain admission must not wait for the app mutex"
     );
     joined.unwrap();
     let captured = samples.snapshot();
-    let frame = &captured["user.present"];
-    assert_eq!(frame["entered.lock"]["count"], 1,
-        "closed admission returns before the queue lock; this is only the formerly raw acquisition: {captured}");
     assert!(
-        frame["frame.scope_wait"]["sum_ms"].as_f64().unwrap() >= 200.0,
-        "the coordinated admission wait is charged to scope_wait: {captured}"
+        captured
+            .get("user.present")
+            .and_then(|frame| frame.get("entered.lock"))
+            .is_none(),
+        "closed admission returns before any lock: {captured}"
     );
     let app = state.lock().unwrap();
     assert_eq!(

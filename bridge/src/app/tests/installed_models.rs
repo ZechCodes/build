@@ -92,6 +92,8 @@ fn models_list_offers_what_the_installed_clis_run() {
             claude["unavailable"],
             json!([
                 { "id": "claude-fable-5-2", "label": "Claude Fable 5.2", "requires_cli": "2.1.319" },
+                { "id": "claude-opus-5-6", "label": "Claude Opus 5.6", "requires_cli": "2.1.354" },
+                { "id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "requires_cli": "2.1.354" },
                 { "id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "requires_cli": "2.1.284" }
             ])
         );
@@ -133,6 +135,8 @@ fn list_harnesses_answers_the_same_offer() {
         claude["unavailable"],
         json!([
             { "id": "claude-fable-5-2", "label": "Claude Fable 5.2", "requires_cli": "2.1.319" },
+            { "id": "claude-opus-5-6", "label": "Claude Opus 5.6", "requires_cli": "2.1.354" },
+            { "id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "requires_cli": "2.1.354" },
             { "id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "requires_cli": "2.1.284" }
         ])
     );
@@ -241,7 +245,11 @@ async fn a_greeted_session_hears_when_an_installed_cli_changes() {
     assert!(model_ids(provider(&after, "claude_adk")).contains(&"claude-sonnet-5-5"));
     assert_eq!(
         provider(&after, "claude_adk")["unavailable"],
-        json!([{ "id": "claude-fable-5-2", "label": "Claude Fable 5.2", "requires_cli": "2.1.319" }])
+        json!([
+            { "id": "claude-fable-5-2", "label": "Claude Fable 5.2", "requires_cli": "2.1.319" },
+            { "id": "claude-opus-5-6", "label": "Claude Opus 5.6", "requires_cli": "2.1.354" },
+            { "id": "claude-sonnet-5-6", "label": "Claude Sonnet 5.6", "requires_cli": "2.1.354" }
+        ])
     );
 }
 

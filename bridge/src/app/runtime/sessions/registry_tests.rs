@@ -110,18 +110,20 @@ fn terminal_cleanup_rechecks_session_lineage_and_owner_before_effect() {
     let candidate = registry.terminal_cleanup_candidates().pop().unwrap();
     assert!(registry.cleanup_candidate_is_current(&candidate));
 
-    let tab = registry.test_tab_mut(&key).unwrap();
+    let mut tab = registry.test_tab_mut(&key).unwrap();
     tab.session_instance.as_mut().unwrap().id = "replacement-generation".into();
+    drop(tab);
     assert!(
         !registry.cleanup_candidate_is_current(&candidate),
         "a reused session handle cannot authorize retiring another lineage"
     );
 
-    let tab = registry.test_tab_mut(&key).unwrap();
+    let mut tab = registry.test_tab_mut(&key).unwrap();
     tab.session_instance = Some(instance);
     if let TabRole::Agent { owner, .. } = &mut tab.role {
         *owner = "owner-b".into();
     }
+    drop(tab);
     assert!(
         !registry.cleanup_candidate_is_current(&candidate),
         "a changed binding is another owner's cleanup command"

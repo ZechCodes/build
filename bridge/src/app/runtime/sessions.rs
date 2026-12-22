@@ -3,7 +3,7 @@ mod registry;
 mod secret_authority;
 mod secret_release_authority;
 pub(in crate::app) use capabilities::{
-    McpAuthoritySnapshot, McpIssuer, McpReadAuthority, RouterAuthority,
+    McpAuthoritySnapshot, McpIssuer, McpReadAuthority, ResetFence, RouterAuthority,
 };
 pub(in crate::app) use secret_authority::SecretSessionAuthority;
 pub(crate) use secret_release_authority::SecretReleaseAuthority;
@@ -13,8 +13,9 @@ mod registry_tests;
 #[cfg(test)]
 pub(in crate::app) use registry::constant_time_token_eq;
 pub(in crate::app) use registry::{
-    CapturedAgentSurfaces, IdleObservation, McpTokenLease, ProjectionRegistration, SessionRegistry,
-    ShellTabFact, SpawnAvailability, SpawnClaimToken, TerminalCleanupCandidate,
+    CapturedAgentSurfaces, IdleObservation, McpTokenLease, ProjectionRegistration, PublishedTab,
+    SessionRegistry, ShellTabFact, SpawnAvailability, SpawnClaimToken, TabIndex,
+    TerminalCleanupCandidate, WireLookup,
 };
 
 use crate::app::{no_terminal_here, AppState, NO_TERMINAL_LEFT};

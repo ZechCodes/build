@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::runtime::lifecycle::LifecycleOutcome;
 use crate::app::DeferredWork;
+use crate::app::VerbReply;
 use std::path::Path;
 
 struct Fixture {
@@ -56,28 +57,33 @@ impl Fixture {
         }
     }
 
-    fn run_pending(&mut self) -> LifecycleOutcome {
-        let Some(DeferredWork::Lifecycle(job)) = self.app.deferred_work.take() else {
+    fn run_pending(reply: VerbReply) -> LifecycleOutcome {
+        let Ok(DeferredWork::Lifecycle(job)) = reply.into_work() else {
             panic!("source edit must defer its filesystem work");
         };
         job.run()
     }
 
     fn prepared_repoint(&mut self) -> LifecycleOutcome {
-        self.app
+        let reply = self
+            .app
             .project_update_source(
                 &json!({"project_id":"proj-1","source_id":"source-2","path":self.target}),
             )
             .unwrap();
-        self.run_pending()
+        Self::run_pending(reply)
     }
 
     fn add(&mut self, project: &str, path: &Path) {
-        self.app
+        let reply = self
+            .app
             .project_add_source(&json!({"project_id":project,"path":path}))
             .unwrap();
-        let result = self.run_pending();
-        self.app.apply_lifecycle(result).unwrap();
+        let result = Self::run_pending(reply);
+        self.app
+            .apply_lifecycle(result)
+            .unwrap()
+            .expect_answered("project.add_source");
     }
 
     fn assert_repoint_refused(&mut self, result: LifecycleOutcome, message: &str) {

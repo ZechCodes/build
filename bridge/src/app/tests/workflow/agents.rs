@@ -52,7 +52,7 @@ fn plain_folder_run_reports_are_recorded_and_advance_the_run() {
         ),
     ] {
         state.runs.get_mut(&run_id).unwrap().run.state = RunState::Building;
-        state.done_deferring_for_agent(&run_id, &agent_id, DoneReport::new(report, "Agent report"));
+        state.done_for_agent(&run_id, &agent_id, DoneReport::new(report, "Agent report"));
 
         let active = &state.runs[&run_id];
         assert_run_report(active, outcome, "Agent report");
@@ -65,7 +65,7 @@ fn plain_folder_run_reports_are_recorded_and_advance_the_run() {
 #[test]
 fn plain_folder_workspace_records_a_report_at_the_review_gate() {
     let (_dir, mut state, run_id, agent_id) = plain_folder_agent();
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &run_id,
         &agent_id,
         DoneReport::new(DoneStatus::Failed, "Provider rejected the turn"),
@@ -100,7 +100,7 @@ fn git_run_report_still_records_a_diff_revision() {
     )
     .unwrap();
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &run_id,
         &agent_id,
         DoneReport::new(DoneStatus::Completed, "Agent report"),
@@ -404,7 +404,7 @@ fn done_records_on_the_authenticated_agents_canonical_conversation() {
     let secondary_agent = added["result"]["agent"]["id"].as_str().unwrap().to_string();
 
     let report = |summary: &str| DoneReport::new(DoneStatus::Completed, summary.to_string());
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &run_id,
         &secondary_agent,
         report("secondary finished its instruction"),
@@ -432,7 +432,7 @@ fn done_records_on_the_authenticated_agents_canonical_conversation() {
         "the reporter's own conversation carries its completion: {secondary_thread}"
     );
 
-    state.done_deferring_for_agent(
+    state.done_for_agent(
         &run_id,
         &primary_agent,
         report("primary finished its instruction"),

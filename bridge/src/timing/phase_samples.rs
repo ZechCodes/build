@@ -131,7 +131,7 @@ impl FrameTimer {
                 format!("mcp.control:{tool}")
             }
             Some(tool) => format!("{}:{tool}", self.method.method),
-            None => self.method.method.clone(),
+            None => self.method.method.to_owned(),
         }
     }
 }

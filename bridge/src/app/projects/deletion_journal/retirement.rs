@@ -10,13 +10,15 @@ struct RetireDeletionSessions {
     retirements: Vec<crate::reaper::Retirement>,
     store: Store,
     sources: Vec<PathBuf>,
+    handed_on: HandedOn,
 }
 impl AppState {
-    pub(super) fn queue_deletion_retirement(
+    /// Retire the project's sessions now; the returned stage waits for them.
+    pub(super) fn deletion_retirement(
         &mut self,
         deletion: ProjectDeletion,
         operation: DeletionOperation,
-    ) -> Result<(), String> {
+    ) -> Result<DeferredWork, String> {
         operation.check(self)?;
         let plan = &deletion.plan;
         let mut retirements = self
@@ -33,29 +35,28 @@ impl AppState {
         self.revoke_project_agents(&plan.run_ids);
         self.project_deletion_retirements
             .insert(plan.project_id.clone(), retirements.clone());
-        self.defer_project_deletion(RetireDeletionSessions {
+        Ok(Self::project_deletion_work(RetireDeletionSessions {
             operation,
             deletion,
             retirements,
             store: self.store.clone().ok_or("missing deletion store")?,
             sources: self.deletion_sources(),
-        });
-        Ok(())
+            handed_on: HandedOn::default(),
+        }))
     }
-    fn queue_recorded_cleanup(
+    fn recorded_cleanup(
         &mut self,
         deletion: ProjectDeletion,
         operation: DeletionOperation,
-    ) -> Result<(), String> {
+    ) -> Result<DeferredWork, String> {
         operation.check(self)?;
         if deletion.phase == "prepared" {
-            super::registration::queue_config_removal(self, deletion, operation)?;
+            super::registration::config_removal(self, deletion, operation)
         } else {
-            self.defer_project_deletion(super::execution::DeleteRecordedProject::capture(
-                self, deletion, operation,
-            )?);
+            Ok(Self::project_deletion_work(
+                super::execution::DeleteRecordedProject::capture(self, deletion, operation)?,
+            ))
         }
-        Ok(())
     }
 }
 impl DeferredGitWork for RetireDeletionSessions {
@@ -89,17 +90,17 @@ impl DeferredGitWork for RetireDeletionSessions {
         }
         Ok(Value::Null)
     }
-    fn settle(&self, app: &mut AppState, _: Value) -> Result<Value, String> {
+    fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
         self.operation.check(app)?;
         app.project_deletion_retirements.remove(&self.operation.id);
-        app.queue_recorded_cleanup(self.deletion.clone(), self.operation.clone())?;
-        Ok(Value::Null)
+        let cleanup = app.recorded_cleanup(self.deletion.clone(), self.operation.clone())?;
+        Ok(self.handed_on.hand_on(cleanup))
     }
     fn invalidates_on_error(&self) -> bool {
         true
     }
     fn invalidate(&self, app: &mut AppState) {
-        if app.deferred_work.is_none() {
+        if !self.handed_on.get() {
             self.operation.finish(app);
         }
     }

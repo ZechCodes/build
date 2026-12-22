@@ -30,6 +30,8 @@ pub(super) fn run_delivery_work(
 pub(in crate::app) struct DeliverySettlement {
     intent: DeliveryIntent,
     step: Step,
+    // Held while parked too, so no other sweeper claims the intent meanwhile.
+    _reservation: super::TaskDeliveryReservation,
 }
 
 enum Step {
@@ -54,6 +56,7 @@ impl DeliverySettlement {
         Self {
             intent: work.intent,
             step,
+            _reservation: work.reservation,
         }
     }
 

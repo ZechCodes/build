@@ -1,20 +1,27 @@
+use crate::app::conversations::ResetScope;
 use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::AppState;
+use crate::app::VerbReply;
 use crate::lifecycle::{PendingRow, Performed, WorktreeMutation};
-use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Write one lifecycle job's result down. The reply is the verb's answer, or
+/// the next stage's work when settling starts another lifecycle job: that
+/// stage goes back up to the drain by return value, like a verb's first one.
 pub trait LifecycleSettlement<O>: Send + 'static {
-    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<Value, String>;
+    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<VerbReply, String>;
 }
 
-impl<O, F> LifecycleSettlement<O> for F
+/// A closure settles with an answer (`Value`) or with whatever reply the
+/// verb it calls gives back (`VerbReply`).
+impl<O, F, R> LifecycleSettlement<O> for F
 where
-    F: FnOnce(&mut AppState, Result<O, String>) -> Result<Value, String> + Send + 'static,
+    F: FnOnce(&mut AppState, Result<O, String>) -> Result<R, String> + Send + 'static,
+    R: Into<VerbReply>,
 {
-    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<Value, String> {
-        self(state, result)
+    fn settle(self, state: &mut AppState, result: Result<O, String>) -> Result<VerbReply, String> {
+        self(state, result).map(Into::into)
     }
 }
 
@@ -47,33 +54,39 @@ struct CompletedLifecycle<O, S> {
 }
 
 trait DeferredLifecycle: Send {
-    fn run(self: Box<Self>) -> LifecycleOutcome;
+    fn run(self: Box<Self>) -> Box<dyn ApplyLifecycle>;
 }
 trait ApplyLifecycle: Send {
-    fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String>;
+    fn apply(self: Box<Self>, state: &mut AppState) -> Result<VerbReply, String>;
 }
 
 pub struct WorktreeLifecycleJob {
     work: Box<dyn DeferredLifecycle>,
     filesystem_paths: Option<Vec<PathBuf>>,
+    settlement_scope: Option<ResetScope>,
 }
-pub struct LifecycleOutcome(Box<dyn ApplyLifecycle>);
+/// The settlement and the reservation it needs. Without a scope it takes
+/// the device.
+pub struct LifecycleOutcome {
+    settlement: Box<dyn ApplyLifecycle>,
+    scope: Option<ResetScope>,
+}
 
 impl<T, S> DeferredLifecycle for PendingLifecycle<T, S>
 where
     T: WorktreeMutation,
     S: LifecycleSettlement<T::Output>,
 {
-    fn run(self: Box<Self>) -> LifecycleOutcome {
+    fn run(self: Box<Self>) -> Box<dyn ApplyLifecycle> {
         #[cfg(test)]
         if let Some(gate) = &self.gate {
             gate.arrive();
         }
-        LifecycleOutcome(Box::new(CompletedLifecycle {
+        Box::new(CompletedLifecycle {
             reservation: self.reservation,
             result: self.task.perform(),
             settlement: self.settlement,
-        }))
+        })
     }
 }
 
@@ -82,7 +95,7 @@ where
     O: Send + 'static,
     S: LifecycleSettlement<O>,
 {
-    fn apply(self: Box<Self>, state: &mut AppState) -> Result<Value, String> {
+    fn apply(self: Box<Self>, state: &mut AppState) -> Result<VerbReply, String> {
         let CompletedLifecycle {
             reservation,
             result,
@@ -116,7 +129,14 @@ where
 
 impl WorktreeLifecycleJob {
     pub fn run(self) -> LifecycleOutcome {
-        self.work.run()
+        LifecycleOutcome {
+            settlement: self.work.run(),
+            scope: self.settlement_scope,
+        }
+    }
+
+    pub(in crate::app) fn set_settlement_scope(&mut self, scope: ResetScope) {
+        self.settlement_scope = Some(scope);
     }
 
     pub(in crate::app) fn set_filesystem_paths(&mut self, paths: Vec<PathBuf>) {
@@ -128,8 +148,12 @@ impl WorktreeLifecycleJob {
     }
 }
 impl LifecycleOutcome {
-    pub fn apply(self, state: &mut AppState) -> Result<Value, String> {
-        self.0.apply(state)
+    pub fn apply(self, state: &mut AppState) -> Result<VerbReply, String> {
+        self.settlement.apply(state)
+    }
+
+    pub(in crate::app) fn settlement_scope(&self) -> Option<&ResetScope> {
+        self.scope.as_ref()
     }
 }
 
@@ -150,6 +174,7 @@ where
             settlement,
         }),
         filesystem_paths: None,
+        settlement_scope: None,
     }
 }
 
@@ -172,5 +197,6 @@ where
             gate,
         }),
         filesystem_paths: None,
+        settlement_scope: None,
     }
 }

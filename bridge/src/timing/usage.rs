@@ -1,4 +1,5 @@
 //! Per-acquisition resource counts. Plain phase clocks never touch the baseline.
+use super::app_lock::LONG_APP_HOLD;
 use super::{ClockSample, Elapsed};
 #[cfg(test)]
 use std::cell::Cell;
@@ -7,12 +8,16 @@ use std::cell::Cell;
 type Counters = [u64; 4];
 
 #[derive(Default)]
-pub(super) struct Baseline(Option<Counters>);
+pub(super) struct Baseline {
+    usage: Option<Counters>,
+    run_delay_ns: Option<u64>,
+}
 
 impl Baseline {
     pub(super) fn begin(&mut self) -> ClockSample {
         let start = ClockSample::now();
-        self.0 = sample();
+        self.usage = sample();
+        self.run_delay_ns = run_delay_sample();
         start
     }
 
@@ -20,14 +25,31 @@ impl Baseline {
     // implicitly, so keep both endpoints until the post-unlock log flush.
     pub(super) fn finish<R>(self, start: ClockSample, release: impl FnOnce() -> R) -> (Hold, R) {
         let after = sample();
-        let end = ClockSample::at_release();
+        let (end, run_delay_ns) = self.release_endpoint(start);
+        let elapsed = end.since(start);
         let result = release();
         let held = Hold {
-            elapsed: end.since(start),
-            before: self.0,
+            elapsed,
+            before: self.usage,
             after,
+            run_delay_ns,
         };
         (held, result)
+    }
+
+    // Only a hold long enough to log pays for the second schedstat read. That
+    // read happens under the guard, so the final endpoint is taken after it:
+    // a slow read counts as held, and the run-queue interval stays inside the
+    // wall interval it is read against.
+    fn release_endpoint(&self, start: ClockSample) -> (ClockSample, Option<u64>) {
+        let end = ClockSample::at_release();
+        if end.since(start).wall <= LONG_APP_HOLD {
+            return (end, None);
+        }
+        let run_delay_ns = run_delay_sample()
+            .zip(self.run_delay_ns)
+            .and_then(|(after, before)| after.checked_sub(before));
+        (ClockSample::at_release(), run_delay_ns)
     }
 }
 
@@ -36,6 +58,8 @@ pub(crate) struct Hold {
     pub(super) elapsed: Elapsed,
     before: Option<Counters>,
     after: Option<Counters>,
+    /// Time the thread spent runnable but waiting for a CPU during the hold.
+    run_delay_ns: Option<u64>,
 }
 
 impl Hold {
@@ -53,6 +77,10 @@ impl Hold {
 
     pub(super) fn append_usage(&self, line: &mut String) {
         use std::fmt::Write;
+        match self.run_delay_ns {
+            Some(ns) => write!(line, " runq_ms={:.1}", ns as f64 / 1e6).unwrap(),
+            None => line.push_str(" runq_ms=unavailable"),
+        }
         match self.deltas() {
             Some([nvcsw, nivcsw, minflt, majflt]) => {
                 write!(
@@ -100,11 +128,53 @@ fn thread_usage() -> Option<Counters> {
     None
 }
 
+fn run_delay_sample() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(clock) = DELAY_RUNQ_READ.take() {
+        clock.advance_ms(125);
+    }
+    #[cfg(test)]
+    if let Some((next, rest)) = RUNQ_SAMPLES.get().split_first() {
+        RUNQ_SAMPLES.set(rest);
+        return *next;
+    }
+    thread_run_delay_ns()
+}
+
+/// The second field of this thread's schedstat: nanoseconds spent runnable
+/// but waiting for a CPU. Each thread opens its own file once and re-reads it
+/// from offset 0, so a sample is one pread.
+#[cfg(target_os = "linux")]
+fn thread_run_delay_ns() -> Option<u64> {
+    use std::fs::File;
+    use std::os::unix::fs::FileExt;
+
+    thread_local! {
+        static SCHEDSTAT: Option<File> = File::open("/proc/thread-self/schedstat").ok();
+    }
+    SCHEDSTAT.with(|file| {
+        let mut buf = [0u8; 96];
+        let len = file.as_ref()?.read_at(&mut buf, 0).ok()?;
+        let text = std::str::from_utf8(&buf[..len]).ok()?;
+        text.split_ascii_whitespace().nth(1)?.parse().ok()
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_run_delay_ns() -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 thread_local! {
     static SUBTRACTIONS: Cell<usize> = const { Cell::new(0) };
     static SAMPLES: Cell<&'static [Option<Counters>]> =
         const { Cell::new(&[]) };
+    static RUNQ_SAMPLES: Cell<&'static [Option<u64>]> =
+        const { Cell::new(&[]) };
+    // Stall one schedstat read on the test clock, as a slow procfs read would.
+    static DELAY_RUNQ_READ: Cell<Option<std::sync::Arc<super::TestLockClock>>> =
+        const { Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -203,5 +273,55 @@ mod tests {
             );
         }
         assert!(lines[3].ends_with(" nvcsw=0 nivcsw=0 minflt=0 majflt=0"));
+    }
+
+    #[test]
+    fn a_long_hold_logs_how_long_its_thread_waited_for_a_cpu() {
+        let state = ScopedMutex::new(());
+        RUNQ_SAMPLES.set(&[Some(1_000_000), Some(4_500_000), Some(9_000_000), None]);
+        let lines = crate::timing::capture_raw_holds_for_test(|| {
+            drop(state.lock().unwrap());
+            drop(state.lock().unwrap());
+        });
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains(" runq_ms=3.5 nvcsw="), "{lines:?}");
+        assert!(
+            lines[1].contains(" runq_ms=unavailable nvcsw="),
+            "{lines:?}"
+        );
+        assert!(RUNQ_SAMPLES.get().is_empty());
+    }
+
+    #[test]
+    fn a_short_hold_reads_the_run_queue_delay_only_once() {
+        let _time = TestLockClock::start();
+        let state = ScopedMutex::new(());
+        RUNQ_SAMPLES.set(&[Some(1), Some(2)]);
+        drop(state.lock().unwrap());
+        assert_eq!(RUNQ_SAMPLES.get(), &[Some(2)]);
+    }
+
+    #[test]
+    fn a_slow_second_run_queue_read_counts_as_held() {
+        use crate::timing::app_lock::LoggedAppLock;
+        use std::sync::Arc;
+
+        let state = ScopedMutex::new(());
+        let time = TestLockClock::start();
+        RUNQ_SAMPLES.set(&[Some(1_000_000), Some(2_000_000)]);
+        let guard = LoggedAppLock::with_sink(&state, "probe", |_| {});
+        time.advance_ms(110);
+        DELAY_RUNQ_READ.set(Some(Arc::clone(&time)));
+        assert_eq!(guard.release().wall, Duration::from_millis(235));
+        assert!(RUNQ_SAMPLES.get().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_thread_reports_its_run_queue_delay() {
+        let first = thread_run_delay_ns().expect("schedstat is readable");
+        std::thread::sleep(Duration::from_millis(1));
+        let second = thread_run_delay_ns().expect("the cached file reads again");
+        assert!(second >= first);
     }
 }

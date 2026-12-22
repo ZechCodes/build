@@ -180,7 +180,7 @@ fn journal_failure_is_recoverable(phase: &'static str) {
     call(&mut app, "project.delete", params);
 }
 
-fn pending(
+pub(super) fn pending(
     root: &Path,
     phase: &'static str,
 ) -> (
@@ -214,6 +214,28 @@ fn restart(root: &Path) -> AppState {
         .unwrap()
         .with_task_store(root.join("store"))
         .unwrap()
+}
+
+#[test]
+fn finished_task_deletion_retires_task_ownership_from_the_overlay() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project, task, _workspace) = pending(root.path(), "checkout");
+    app.project_deletion_failure = None;
+    app.initialize_read_context();
+    let task = task["id"].as_str().unwrap();
+    let owner = |app: &AppState| {
+        app.read_context
+            .load()
+            .as_deref()
+            .and_then(|context| context.tasks().admission_keys.get(task).cloned())
+    };
+    assert!(owner(&app).is_some());
+    call(
+        &mut app,
+        "project.delete",
+        json!({"project_id":project,"confirm":true,"tasks":"delete"}),
+    );
+    assert_eq!(owner(&app), None, "a deleted task keeps no admission key");
 }
 
 #[test]

@@ -58,7 +58,7 @@ fn public_planning_refusal_forwards_exactly_once() {
     })
     .apply(&mut state)
     .unwrap();
-    assert_eq!(result, json!({"refused": "no workspace"}));
+    assert_eq!(result.answered(), Some(&json!({"refused": "no workspace"})));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
@@ -173,23 +173,23 @@ fn public_success_carriers_typecheck(
         remote: None,
     });
 
-    let _: fn(Box<WorktreeCreated>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<WorktreeCreated>, &mut AppState) -> Result<VerbReply, String> =
         WorktreeCreated::apply;
-    let _: fn(Box<ImplementationOpened>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<ImplementationOpened>, &mut AppState) -> Result<VerbReply, String> =
         ImplementationOpened::apply;
-    let _: fn(Box<ImplementationAdopted>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<ImplementationAdopted>, &mut AppState) -> Result<VerbReply, String> =
         ImplementationAdopted::apply;
-    let _: fn(Box<RunAdoptionSettled>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<RunAdoptionSettled>, &mut AppState) -> Result<VerbReply, String> =
         RunAdoptionSettled::apply;
-    let _: fn(Box<RestoredCheckout>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<RestoredCheckout>, &mut AppState) -> Result<VerbReply, String> =
         RestoredCheckout::apply;
-    let _: fn(Box<BranchDispatched>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<BranchDispatched>, &mut AppState) -> Result<VerbReply, String> =
         BranchDispatched::apply;
-    let _: fn(Box<BranchJoined>, &mut AppState) -> Result<Value, String> = BranchJoined::apply;
-    let _: fn(Box<PlanWorkspaceOpened>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<BranchJoined>, &mut AppState) -> Result<VerbReply, String> = BranchJoined::apply;
+    let _: fn(Box<PlanWorkspaceOpened>, &mut AppState) -> Result<VerbReply, String> =
         PlanWorkspaceOpened::apply;
-    let _: fn(Box<ProjectAdded>, &mut AppState) -> Result<Value, String> = ProjectAdded::apply;
-    let _: fn(Box<ProjectRemoteSet>, &mut AppState) -> Result<Value, String> =
+    let _: fn(Box<ProjectAdded>, &mut AppState) -> Result<VerbReply, String> = ProjectAdded::apply;
+    let _: fn(Box<ProjectRemoteSet>, &mut AppState) -> Result<VerbReply, String> =
         ProjectRemoteSet::apply;
     let _: fn(&RunAdopted, &mut AppState) -> Result<crate::orchestrator::ActiveRun, String> =
         RunAdopted::open_run;

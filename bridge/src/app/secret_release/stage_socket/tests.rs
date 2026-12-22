@@ -241,7 +241,8 @@ async fn private_agent_stage_rejects_release_token_claimed_actor_and_foreign_tar
     let target = f
         .app
         .tasks_create(&json!({"project_id":foreign,"title":"Foreign target"}))
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.create");
     let mut foreign_task = f.stage(1);
     foreign_task["destination"] =
         json!({"target":"comment","draft_id":new_uuid(),"task_id":target["task"]["id"]});
@@ -503,7 +504,8 @@ async fn private_agent_stage_rechecks_target_after_ready() {
     let target = f
         .app
         .tasks_create(&json!({"project_id":f.project,"title":"Existing target"}))
-        .unwrap();
+        .unwrap()
+        .expect_answered("tasks.create");
     let target = target["task"]["id"].as_str().unwrap();
     let mut frame = f.stage(1);
     frame["destination"] = json!({"target":"body","draft_id":new_uuid(),"task_id":target});

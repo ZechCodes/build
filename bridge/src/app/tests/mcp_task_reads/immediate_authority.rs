@@ -245,7 +245,7 @@ fn refused_reset_attempt_cannot_clear_the_existing_operations_runtime_reservatio
         .resolve_conversation_address(&fixture.owner, Some(&fixture.agent))
         .unwrap();
     let agents = app.entity_agents(&fixture.owner).unwrap().agents().to_vec();
-    let _held = app.reserve_reset_turns(&address, &agents).unwrap();
+    let held = app.reserve_reset_turns(&address, &agents).unwrap();
     assert!(authority.load().is_resetting(&address.conversation_id));
     let refused = app
         .reserve_reset_turns(&address, &agents)
@@ -256,8 +256,7 @@ fn refused_reset_attempt_cannot_clear_the_existing_operations_runtime_reservatio
         "conversation.reset: conversation is being cleared; try again shortly"
     );
     assert!(authority.load().is_resetting(&address.conversation_id));
-    // This isolated producer control deliberately owns the first reservation.
-    app.resetting_conversations.remove(&address.conversation_id);
-    app.session_registry
-        .set_mcp_resetting(&address.conversation_id, false);
+    // The first reservation owns the fence; dropping it lifts the fence.
+    drop(held);
+    assert!(!authority.load().is_resetting(&address.conversation_id));
 }

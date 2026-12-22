@@ -5,6 +5,7 @@ mod lifecycle;
 mod merge;
 mod observation;
 mod opening;
+mod placement;
 mod projection;
 mod publication;
 mod revision_dispatch;
@@ -13,6 +14,7 @@ mod verdict_delivery;
 
 use super::{StoredAnswer, TaskWrite};
 use crate::api::v1::reviews::{ReviewCompleteParams, ReviewDiffParams, ReviewSnapshotParams};
+use crate::app::VerbReply;
 use crate::app::{AppState, DeferredWork};
 use crate::reviews::actions::{ActionSource, ReviewActParams};
 use crate::reviews::records::Review;
@@ -24,7 +26,7 @@ impl AppState {
         &mut self,
         params: ReviewSnapshotParams,
         author: Actor,
-    ) -> Result<Value, String> {
+    ) -> Result<VerbReply, String> {
         self.tracker_task(&params.task_id)?;
         if self
             .tracker_store()?
@@ -56,21 +58,21 @@ impl AppState {
         ))
     }
 
-    pub(crate) fn review_get(&mut self, task_id: &str) -> Result<Value, String> {
+    pub(crate) fn review_get(&mut self, task_id: &str) -> Result<VerbReply, String> {
         let (project_id, _) = self.tracker_task(task_id)?;
         let review = self.tracker_store()?.load_review(task_id).stored()?;
         let Some(review) = review else {
-            return Ok(json!({ "review": null }));
+            return Ok(json!({ "review": null }).into());
         };
         let sources = self.review_action_sources(&project_id, &review);
         let store = self.tracker_store()?.clone();
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             projection::result(
                 &store,
                 crate::reviews::actions::with_destinations(review, &sources),
             )
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 
     pub(crate) fn review_act(
@@ -146,7 +148,7 @@ impl AppState {
         Ok(())
     }
 
-    pub(crate) fn review_diff(&mut self, params: ReviewDiffParams) -> Result<Value, String> {
+    pub(crate) fn review_diff(&mut self, params: ReviewDiffParams) -> Result<VerbReply, String> {
         self.tracker_task(&params.task_id)?;
         let review = self
             .tracker_store()?
@@ -165,7 +167,7 @@ impl AppState {
             .ok_or_else(|| format!("unknown directory_id: {}", params.directory_id))?
             .clone();
         let earlier = crate::api::v1::reviews::earlier_directory(&review, &params)?;
-        self.deferred_work = Some(DeferredWork::External(Box::new(move || {
+        let work = DeferredWork::External(Box::new(move || {
             let read = match earlier.as_ref() {
                 Some(earlier) => {
                     crate::reviews::read::read_since(&directory, earlier, &params.read)?
@@ -173,8 +175,8 @@ impl AppState {
                 None => crate::reviews::read::read(&directory, &params.read)?,
             };
             serde_json::to_value(read).map_err(|error| error.to_string())
-        })));
-        Ok(Value::Null)
+        }));
+        Ok(VerbReply::deferred(work))
     }
 
     pub(crate) fn review_complete(

@@ -169,8 +169,8 @@ fn shared_repository_mutation_invalidates_every_referencing_project() {
         }
         let git = {
             let mut app = state.lock().unwrap();
-            app.git_fetch(&scope).unwrap();
-            let Some(crate::app::DeferredWork::Git(git)) = app.deferred_work.take() else {
+            let reply = app.git_fetch(&scope).unwrap();
+            let Ok(crate::app::DeferredWork::Git(git)) = reply.into_work() else {
                 panic!("fetch must run off lock");
             };
             git

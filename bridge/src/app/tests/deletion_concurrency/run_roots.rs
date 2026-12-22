@@ -32,13 +32,13 @@ fn conversation_scratch(app: &mut AppState, project: &str) -> PathBuf {
 }
 
 fn defer_checkout_read(app: &mut AppState, root: &Path) -> DeferredJob {
-    app.defer_read(
+    let reply = app.defer_read(
         ReadSubject::Unpublished {
             repo_path: root.to_owned(),
         },
         None,
     );
-    app.take_deferred().unwrap()
+    app.claim_returned(reply)
 }
 
 fn assert_read_refused(app: &mut AppState, path: &Path) {
@@ -76,7 +76,6 @@ fn project_deletion_run_roots_conflict_with_an_earlier_read() {
             let read = defer_checkout_read(&mut app, &path);
             let denied = app.project_delete(&params);
             assert_eq!(denied.unwrap_err(), crate::reclaim::BUSY, "{path:?}");
-            assert!(app.deferred_work.is_none());
             drop(read);
         }
         call(&mut app, "project.delete", params);
@@ -183,7 +182,6 @@ fn project_deletion_run_roots_on_retry_come_from_the_recorded_plan() {
     let earlier_lease = app.claim_filesystem_paths([checkout.as_path()]);
     let denied = app.project_delete(&params);
     assert_eq!(denied.unwrap_err(), crate::reclaim::BUSY);
-    assert!(app.deferred_work.is_none());
     drop(earlier_lease);
     call(&mut app, "project.delete", params);
     assert!(!checkout.exists());

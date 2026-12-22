@@ -285,10 +285,12 @@ fn assert_watched_review_close_publication(pool_busy: bool) {
         .install_maintenance_results(results)
         .unwrap();
     let candidate = captured.assemble();
+    let previous = shared.read_view().load();
     shared
         .lock()
         .unwrap()
         .publish_prepared_snapshot_projection(candidate);
+    assert!(!Arc::ptr_eq(&previous, &shared.read_view().load()), "maintenance publishes before close settles");
     let before_settle = statuses();
 
     shared

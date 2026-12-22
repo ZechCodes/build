@@ -299,16 +299,15 @@ const activityPill = (kind) => activityPanel()?.querySelector(`[data-floating-pa
 /** Open a kind's viewer from its pill. The pill is painted off the row's
  *  cache record, so it is waited for rather than assumed after mount. */
 const openSurfacePill = async (kind) => {
-  await vi.waitFor(() => expect(activityPill(kind)).toBeTruthy());
-  activityPill(kind).click();
-  await waitForRailPaint(() => expect(railHost().querySelector(`.surface-${kind}`)).toBeTruthy());
+  const pill = await painted(() => activityPill(kind), railHost());
+  pill.click();
 };
 /** Press the subagent row that points at a call. Its viewer paints rows only
  *  once its fold record is read, so the row is waited for, not assumed. */
 const pressSubagentCall = async () => {
-  const row = () => railHost().querySelector(".surface-subagents [data-call-sequence]");
-  await vi.waitFor(() => expect(row()).toBeTruthy());
-  row().click();
+  await openSurfacePill("subagents");
+  const row = await painted((root) => root.querySelector(".surface-subagents [data-call-sequence]"), railHost());
+  row.click();
 };
 const railStatusGit = () => railHost().querySelector("#rail-status-git");
 
@@ -5818,7 +5817,7 @@ describe("the agent's surfaces, carried by the status row", () => {
 
   const openPanelWithSurfaces = async () => {
     payload = branchRow({ agents: [agent({ surfaces: shellSurfaces })] });
-    await mount();
+    await mount({}, () => painted(() => activityPill("shells"), railHost()));
   };
 
   it("mounts the clock beside the message box and the pill outside the footer", async () => {
@@ -5844,13 +5843,12 @@ describe("the agent's surfaces, carried by the status row", () => {
   it("opens a viewer with no row menu, leaving the draft and the focus alone", async () => {
     await openPanelWithSurfaces();
     const input = railHost().querySelector("#railinput");
-    input.value = "half a sentence";
+    typeMessage("half a sentence", input);
     input.focus();
 
     await openSurfacePill("shells");
-    await flush();
-
-    const row = railHost().querySelector(".surface-shells .surface-row");
+    // The frame exists while the viewer is still reading its saved folds.
+    const row = await painted((root) => root.querySelector(".surface-shells .surface-row"), railHost());
     expect(row.querySelector(".splitbtn")).toBe(null);
     expect(callsTo("thread.post")).toEqual([]);
     expect(railHost().querySelector("#railinput").value).toBe("half a sentence");
@@ -5869,10 +5867,10 @@ describe("the agent's surfaces, carried by the status row", () => {
     });
     await mount();
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
 
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
+    await called(notifyError);
+    expect(notifyError).toHaveBeenCalledTimes(1);
     expect(notifyError.mock.calls[0][0]).toContain("not in the loaded conversation");
   });
 });
@@ -5925,7 +5923,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await saveSurfaces("ag-1", shellsRunning("cargo test"));
     answerNothing();
     await mount();
-    expect(pillKinds()).toEqual(["shells"]);
+    await waitForRailPaint(() => expect(pillKinds()).toEqual(["shells"]));
   });
 
   it("paints no pill for an agent the cache never saw", async () => {
@@ -5944,7 +5942,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await mount();
     // The seed is a cache read, and the viewer paints its rows once its own
     // fold record is read: wait on each, not on a count of turns.
-    await vi.waitFor(() => expect(pillKinds()).toEqual(["checklist"]));
+    await waitForRailPaint(() => expect(pillKinds()).toEqual(["checklist"]));
     await openTasks();
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("wire the seed"));
     expect(pillKinds()).toEqual(["checklist"]);
@@ -5954,7 +5952,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await saveSurfaces("ag-1", { ...shellsRunning("cargo test"), ...aChecklist });
     answerNothing();
     await mount();
-    await vi.waitFor(() => expect(pillKinds()).toEqual(["shells", "checklist"]));
+    await waitForRailPaint(() => expect(pillKinds()).toEqual(["shells", "checklist"]));
     await openTasks();
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist-context").textContent).toContain("Last known"));
   });
@@ -5963,7 +5961,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await saveSurfaces("ag-1", { ...shellsRunning("cargo test"), ...aChecklist });
     answerNothing();
     await mount();
-    expect(menuKinds()).toEqual(["shells", "checklist"]);
+    await waitForRailPaint(() => expect(menuKinds()).toEqual(["shells", "checklist"]));
   });
 
   it("opens the remembered kind's viewer on the saved snapshot", async () => {
@@ -6002,9 +6000,10 @@ describe("the agent's surfaces, seeded from the local cache", () => {
       );
       answerNothing();
       await mount();
+      // The saved conversation paints after both cache records have been read.
+      await waitForRailPaint(() => expect(railHost().querySelector("#rail-body").textContent).toContain("the history"));
       expect(pillKinds()).toEqual([]);
       expect(menuKinds()).toEqual([]);
-      expect(railHost().querySelector("#rail-body").textContent).toContain("the history");
       expect(notifyError).not.toHaveBeenCalled();
     });
   }
@@ -6014,9 +6013,9 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await saveSurfaces("ag-2", aChecklist);
     answerNothing();
     await mount();
-    bubbles()[1].click();
-    await flush();
-    expect(pillKinds()).toEqual(["checklist"]);
+    const secondAgent = await painted((root) => root.querySelector('[data-bubble="agent"][data-agent="ag-2"]'), railHost());
+    secondAgent.click();
+    await waitForRailPaint(() => expect(pillKinds()).toEqual(["checklist"]));
     await openTasks();
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist")?.textContent).toContain("wire the seed"));
   });
@@ -6040,7 +6039,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     });
     answerNothing();
     await mount();
-    await vi.waitFor(() => expect(pillKinds()).toEqual(["checklist"]));
+    await waitForRailPaint(() => expect(pillKinds()).toEqual(["checklist"]));
     await openTasks();
     await waitForRailPaint(() => expect(railHost().querySelector(".surface-checklist").textContent).toContain("old process step"));
 
@@ -6048,7 +6047,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
       agents: [agent({ surface_session_generation: "surface-session-2", surfaces: null })],
     }));
 
-    expect(railHost().querySelector(".agent-observation-host").hidden).toBe(true);
+    await waitForRailPaint(() => expect(railHost().querySelector(".agent-observation-host").hidden).toBe(true));
     expect(pillKinds()).toEqual([]);
     expect(railHost().textContent).not.toContain("old process step");
   });
@@ -6057,11 +6056,11 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     await saveSurfaces("ag-1", shellsRunning("cargo test", "cargo clippy"));
     answerNothing();
     await mount();
-    expect(pillCount("shells")).toBe("2");
+    await waitForRailPaint(() => expect(pillCount("shells")).toBe("2"));
 
     await pushRow(branchRow({ agents: [agent({ surfaces: shellsRunning("cargo test") })] }));
 
-    expect(pillCount("shells")).toBe("1");
+    await waitForRailPaint(() => expect(pillCount("shells")).toBe("1"));
   });
 
   it("leaves no seed landing after the rail is gone", async () => {
@@ -7671,7 +7670,6 @@ describe("a run of activity in the rail", () => {
     payload.agents = [agent({ surfaces: { subagents: [{ id: "s1", label: "parser reviewer", state: "running", call_sequence: 2 }] } })];
     await mount();
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
 
@@ -7718,7 +7716,6 @@ describe("a run of activity in the rail", () => {
     });
     await mount();
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await waitForRailPaint(() => expect(railHost().querySelector('[data-sequence="12"]')).not.toBe(null));
 
@@ -8290,7 +8287,6 @@ describe("a long conversation held in the cache", () => {
     const scrollTo = railBody().scrollTo;
     scrollTo.mockClear();
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
 
@@ -8353,7 +8349,6 @@ describe("a deep link to a call another run reaches across", () => {
     });
   };
   const pressSurface = async () => {
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
   };
@@ -8414,7 +8409,6 @@ describe("a deep link past everything the cache holds", () => {
     await mount();
     const drawn = railHost().querySelectorAll(".thread-items > [data-sequence]").length;
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
 
@@ -8438,7 +8432,6 @@ describe("a deep link past everything the cache holds", () => {
     await mount();
     expect(railHost().querySelector('.thread-items [data-sequence="1"]')).toBeNull();
 
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
 
@@ -8485,7 +8478,6 @@ describe("review158 independent ownership cases", () => {
     });
   };
   const press = async () => {
-    await openSurfacePill("subagents");
     await pressSubagentCall();
     await flush();
   };

@@ -13,7 +13,7 @@ import {
 import { createChatRepository } from "../src/core/chatRepository.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readUiRecord } from "../src/core/localUiStore.js";
-import { removeTile, tileName, tileNames } from "./composerTiles.js";
+import { removeButton, removeTile, tileName, tileNames, tileNote } from "./composerTiles.js";
 
 const IDS = { input: "ti", send: "ts", hint: "th" };
 const MARKUP_IDS = { inputId: "ti", sendId: "ts", hintId: "th", placeholder: "Say something…" };
@@ -216,6 +216,85 @@ describe("attaching", () => {
     removeTile(host.querySelector(".composer-chip.failed"));
     expect(controller.hasFailed()).toBe(false);
     expect(controller.attachments().map((a) => a.name)).toEqual(["good.txt"]);
+  });
+
+  describe("a staged picture", () => {
+    const png = (name = "shot.png") => new File(["png"], name, { type: "image/png" });
+    const lightbox = () => document.querySelector(".thread-lightbox");
+    const popover = () => document.querySelector(".composer-file-popover");
+    const closeLightbox = async () => {
+      document.querySelector(".thread-lightbox-close").click();
+      await vi.waitFor(() => expect(lightbox()).toBeNull());
+    };
+
+    it("opens its preview on one press and gives the focus back", async () => {
+      const { host, controller } = mount();
+      host.dispatchEvent(dropOf([png()]));
+      await settle();
+      const tile = host.querySelector(".composer-chip");
+
+      tile.click();
+      expect(lightbox().getAttribute("aria-label")).toBe("Image preview: shot.png");
+      expect(popover()).toBeNull();
+      await closeLightbox();
+      expect(document.activeElement).toBe(tile);
+      expect(controller.attachments()).toHaveLength(1);
+    });
+
+    it("has a separate Remove that takes off only that picture", async () => {
+      const { host, controller } = mount();
+      host.dispatchEvent(dropOf([png("one.png"), png("two.png")]));
+      await settle();
+      const tile = host.querySelectorAll(".composer-chip")[1];
+      const remove = removeButton(tile);
+
+      expect(remove.getAttribute("aria-label")).toBe("Remove two.png");
+      expect(tile.contains(remove)).toBe(false);
+      remove.click();
+      expect(controller.attachments().map((a) => a.name)).toEqual(["one.png"]);
+      expect(lightbox()).toBeNull();
+      expect(document.activeElement).toBe(host.querySelector("#ti"));
+    });
+
+    it("stays open while its upload settles, then focuses the tile drawn since", async () => {
+      let land;
+      const { host } = mount({ upload: () => new Promise((resolve) => { land = resolve; }) });
+      host.dispatchEvent(dropOf([png()]));
+      await settle();
+      const uploading = host.querySelector(".composer-chip.uploading");
+      uploading.click();
+      land({ name: "shot.png", path: "p", mime: "image/png", size: 3 });
+      await settle();
+
+      expect(lightbox()).not.toBeNull();
+      expect(uploading.isConnected).toBe(false);
+      await closeLightbox();
+      expect(document.activeElement).toBe(host.querySelector(".composer-chip.ready"));
+    });
+
+    it("keeps the error, retry and removal together when its upload failed", async () => {
+      const { host } = mount({ upload: () => Promise.reject(new Error("relay down")) });
+      host.dispatchEvent(dropOf([png()]));
+      await settle();
+      const tile = host.querySelector(".composer-chip.failed");
+
+      expect(removeButton(tile)).toBeNull();
+      expect(tileNote(tile)).toBe("relay down");
+      tile.click();
+      const actions = [...document.querySelectorAll(".composer-file-popover:not([inert]) [data-file-action]")];
+      expect(actions.map((button) => button.textContent)).toEqual(["Preview", "Try again", "Remove"]);
+    });
+  });
+
+  it.each(["notes.txt", "clip.mp4"])("still opens the popover for %s", async (name) => {
+    const { host } = mount();
+    host.dispatchEvent(dropOf([new File(["x"], name, { type: name.endsWith("mp4") ? "video/mp4" : "text/plain" })]));
+    await settle();
+    const tile = host.querySelector(".composer-chip");
+    expect(removeButton(tile)).toBeNull();
+    tile.click();
+    expect(document.querySelector(".composer-file-popover")).not.toBeNull();
+    expect(document.querySelector(".thread-lightbox")).toBeNull();
   });
 
   it("is busy until every upload has landed", async () => {

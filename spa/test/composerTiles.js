@@ -1,5 +1,6 @@
-// A file's tile shows only its picture or icon. Its name is on the tile's
-// label, and what can be done with it is in the popover it opens.
+// A file's tile shows only its picture or icon, with its name on the label. A
+// picture has its own Remove beside it. For anything else, what can be done with
+// it is in the popover its tile opens.
 
 export const tileName = (tile) => tile?.dataset.composerTip;
 
@@ -18,5 +19,9 @@ export function tileNote(tile) {
   return note;
 }
 
+/** The Remove standing beside a picture's tile, or null. */
+export const removeButton = (tile) =>
+  tile.parentElement.querySelector(`:scope > [data-remove-index="${tile.dataset.index}"]`);
+
 export const removeTile = (tile) =>
-  openedPopover(tile).querySelector('[data-file-action="remove"]').click();
+  (removeButton(tile) || openedPopover(tile).querySelector('[data-file-action="remove"]')).click();

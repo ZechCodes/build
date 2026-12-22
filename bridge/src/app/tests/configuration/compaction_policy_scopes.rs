@@ -1,7 +1,9 @@
 use super::*;
-use crate::compaction::{CompactionCleanup, CompactionScope, CompactionSource};
+use crate::compaction::{
+    CompactionCleanup, CompactionScope, CompactionSource, CompactionThreshold,
+};
 
-fn scope_app(root: &Path) -> AppState {
+pub(super) fn scope_app(root: &Path) -> AppState {
     let state_root = root.join("state");
     std::fs::create_dir_all(&state_root).unwrap();
     AppState::new_unrooted_configured(
@@ -21,13 +23,13 @@ fn scope_app(root: &Path) -> AppState {
     .unwrap()
 }
 
-fn call(state: &mut AppState, method: &str, params: Value) -> Value {
+pub(super) fn call(state: &mut AppState, method: &str, params: Value) -> Value {
     let response = state.handle(req(method, params));
     assert_eq!(response["ok"], true, "{method}: {response}");
     response["result"].clone()
 }
 
-fn plain_project(state: &mut AppState, root: &Path, name: &str) -> (String, PathBuf) {
+pub(super) fn plain_project(state: &mut AppState, root: &Path, name: &str) -> (String, PathBuf) {
     let source = root.join(name);
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("notes.txt"), "source stays unchanged\n").unwrap();
@@ -35,7 +37,7 @@ fn plain_project(state: &mut AppState, root: &Path, name: &str) -> (String, Path
     (id, source)
 }
 
-fn named_workspace(state: &mut AppState, project: &str, name: &str) -> String {
+pub(super) fn named_workspace(state: &mut AppState, project: &str, name: &str) -> String {
     call(
         state,
         "workspace.create",
@@ -46,7 +48,7 @@ fn named_workspace(state: &mut AppState, project: &str, name: &str) -> String {
         .to_string()
 }
 
-fn workspace_owner(state: &mut AppState, workspace: &str) -> String {
+pub(super) fn workspace_owner(state: &mut AppState, workspace: &str) -> String {
     call(
         state,
         "workspace.ensure_conversation",
@@ -68,7 +70,7 @@ fn project_owner(state: &mut AppState, project: &str) -> String {
         .to_string()
 }
 
-fn policy_agent(state: &mut AppState, owner: &str, provider: AgentProvider) -> String {
+pub(super) fn policy_agent(state: &mut AppState, owner: &str, provider: AgentProvider) -> String {
     state
         .agent_add(&json!({"entity_id": owner, "provider": provider.wire_id()}))
         .unwrap()["agent"]["id"]
@@ -77,11 +79,11 @@ fn policy_agent(state: &mut AppState, owner: &str, provider: AgentProvider) -> S
         .to_string()
 }
 
-fn cell(provider: AgentProvider, tokens: Option<u64>) -> Value {
+pub(super) fn cell(provider: AgentProvider, tokens: Option<u64>) -> Value {
     json!({(provider.wire_id()): tokens})
 }
 
-fn all_cells(tokens: Option<u64>) -> Value {
+pub(super) fn all_cells(tokens: Option<u64>) -> Value {
     let mut patch = json!({});
     for provider in AgentProvider::ALL {
         patch[provider.wire_id()] = json!(tokens);
@@ -89,7 +91,7 @@ fn all_cells(tokens: Option<u64>) -> Value {
     patch
 }
 
-fn assert_policy(
+pub(super) fn assert_policy(
     state: &AppState,
     owner: &str,
     agent: &str,
@@ -97,11 +99,23 @@ fn assert_policy(
     source: CompactionSource,
 ) {
     let resolved = state.resolve_compaction_policy(owner, agent).unwrap();
-    assert_eq!(resolved.tokens, tokens);
+    assert_eq!(resolved.tokens(), Some(tokens));
     assert_eq!(resolved.source, source);
 }
 
-fn config_on_disk(root: &Path) -> Value {
+pub(super) fn assert_harness_default(
+    state: &AppState,
+    owner: &str,
+    agent: &str,
+    source: CompactionSource,
+) {
+    let resolved = state.resolve_compaction_policy(owner, agent).unwrap();
+    assert!(resolved.is_harness_default(), "{resolved:?}");
+    assert_eq!(resolved.tokens(), None);
+    assert_eq!(resolved.source, source);
+}
+
+pub(super) fn config_on_disk(root: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(root.join("state/config.json")).unwrap()).unwrap()
 }
 
@@ -141,14 +155,17 @@ fn compaction_policy_all_harnesses_resolve_and_clear_every_inheritance_scope() {
 
     for provider in AgentProvider::ALL {
         let agent = policy_agent(&mut state, &owner, provider);
-        assert_policy(&state, &owner, &agent, 200_000, CompactionSource::Default);
+        assert_harness_default(&state, &owner, &agent, CompactionSource::Default);
         for (scope, source, tokens) in &scopes {
             state
                 .patch_compaction_thresholds(scope.clone(), &cell(provider, Some(*tokens)))
                 .unwrap();
             let saved = state.compaction_thresholds(scope).unwrap();
-            assert_eq!(saved.get(provider), Some(*tokens));
-            assert_eq!(saved.stored_value()[provider.wire_id()], *tokens);
+            assert_eq!(
+                saved.get(provider),
+                Some(CompactionThreshold::Tokens(*tokens))
+            );
+            assert_eq!(saved.stored_values().0[provider.wire_id()], *tokens);
             assert_eq!(saved.read_value()[provider.wire_id()], *tokens);
             assert_policy(&state, &owner, &agent, *tokens, source.clone());
         }
@@ -182,13 +199,16 @@ fn compaction_policy_all_harnesses_resolve_and_clear_every_inheritance_scope() {
                 .unwrap();
             let cleared = state.compaction_thresholds(&scopes[index].0).unwrap();
             assert_eq!(cleared.get(provider), None);
-            assert!(cleared.stored_value().get(provider.wire_id()).is_none());
+            assert!(cleared.stored_values().0.get(provider.wire_id()).is_none());
             assert_eq!(cleared.read_value()[provider.wire_id()], Value::Null);
-            let (tokens, source) = index
-                .checked_sub(1)
-                .map(|before| (scopes[before].2, scopes[before].1.clone()))
-                .unwrap_or((200_000, CompactionSource::Default));
-            assert_policy(&state, &owner, &agent, tokens, source);
+            match index.checked_sub(1).map(|parent| &scopes[parent]) {
+                Some((_, source, tokens)) => {
+                    assert_policy(&state, &owner, &agent, *tokens, source.clone());
+                }
+                None => {
+                    assert_harness_default(&state, &owner, &agent, CompactionSource::Default);
+                }
+            }
         }
     }
 }
@@ -295,7 +315,7 @@ fn compaction_policy_scope_patches_are_atomic_on_invalid_input_and_persistence_f
         state
             .patch_compaction_thresholds(scope.clone(), &all_cells(Some(123_456)))
             .unwrap();
-        let before = state.compaction_thresholds(&scope).unwrap().stored_value();
+        let before = state.compaction_thresholds(&scope).unwrap().stored_values();
         let disk = config_on_disk(dir.path());
         for patch in &invalid {
             assert!(
@@ -305,7 +325,7 @@ fn compaction_policy_scope_patches_are_atomic_on_invalid_input_and_persistence_f
                 "accepted {patch}"
             );
             assert_eq!(
-                state.compaction_thresholds(&scope).unwrap().stored_value(),
+                state.compaction_thresholds(&scope).unwrap().stored_values(),
                 before
             );
             assert_eq!(config_on_disk(dir.path()), disk);
@@ -319,7 +339,7 @@ fn compaction_policy_scope_patches_are_atomic_on_invalid_input_and_persistence_f
                 .patch_compaction_thresholds(scope.clone(), &all_cells(Some(456_789)))
                 .is_err());
             assert_eq!(
-                state.compaction_thresholds(&scope).unwrap().stored_value(),
+                state.compaction_thresholds(&scope).unwrap().stored_values(),
                 before
             );
             assert_eq!(config_on_disk(dir.path()), disk);
@@ -356,7 +376,7 @@ fn compaction_policy_safe_boundaries_accept_maps_and_scalar_without_overwriting_
                 .patch_compaction_thresholds(scope.clone(), &all_cells(Some(tokens)))
                 .unwrap();
             let saved = state.compaction_thresholds(scope).unwrap();
-            assert_eq!(saved.stored_value(), all_cells(Some(tokens)));
+            assert_eq!(saved.stored_values().0, all_cells(Some(tokens)));
             assert_eq!(saved.read_value(), all_cells(Some(tokens)));
         }
     }
@@ -378,7 +398,11 @@ fn compaction_policy_safe_boundaries_accept_maps_and_scalar_without_overwriting_
         );
         for scope in &scopes[1..] {
             assert_eq!(
-                state.compaction_thresholds(scope).unwrap().stored_value(),
+                state
+                    .compaction_thresholds(scope)
+                    .unwrap()
+                    .stored_values()
+                    .0,
                 all_cells(Some(crate::compaction::MAX_SAFE_TOKENS))
             );
         }
@@ -418,16 +442,19 @@ fn compaction_policy_unsafe_legacy_values_read_exactly_without_rounding_or_clamp
             let thresholds = restarted
                 .compaction_thresholds(&CompactionScope::Device)
                 .unwrap();
-            assert_eq!(thresholds.stored_value(), all_cells(Some(tokens)));
+            assert_eq!(thresholds.stored_values().0, all_cells(Some(tokens)));
             for provider in AgentProvider::ALL {
-                assert_eq!(thresholds.get(provider), Some(tokens));
+                assert_eq!(
+                    thresholds.get(provider),
+                    Some(CompactionThreshold::Tokens(tokens))
+                );
                 assert_eq!(
                     thresholds.read_value()[provider.wire_id()],
                     json!({"tokens_decimal": tokens.to_string()})
                 );
             }
             let resolved = restarted.resolve_compaction_policy(&owner, &agent).unwrap();
-            assert_eq!(resolved.tokens, tokens);
+            assert_eq!(resolved.tokens(), Some(tokens));
             let wire = call(&mut restarted, "settings.get", json!({}));
             for provider in AgentProvider::ALL {
                 assert_eq!(
@@ -502,7 +529,8 @@ fn compaction_policy_restart_and_workspace_rename_keep_policy_and_source_files()
         restarted
             .compaction_thresholds(&CompactionScope::Project(project))
             .unwrap()
-            .stored_value(),
+            .stored_values()
+            .0,
         all_cells(Some(123_456))
     );
     assert_policy(
@@ -636,7 +664,8 @@ fn assert_locked_workspace_policy_retained(state: &mut AppState, root: &Path, wo
         state
             .compaction_thresholds(&CompactionScope::Workspace(workspace.into()))
             .unwrap()
-            .stored_value(),
+            .stored_values()
+            .0,
         all_cells(Some(123_456))
     );
     call(
@@ -666,7 +695,11 @@ fn assert_project_policy_retained_on_failed_delete(
             CompactionScope::Workspace(workspace.into()),
         ] {
             assert_eq!(
-                state.compaction_thresholds(&scope).unwrap().stored_value(),
+                state
+                    .compaction_thresholds(&scope)
+                    .unwrap()
+                    .stored_values()
+                    .0,
                 all_cells(Some(123_456))
             );
         }
@@ -743,7 +776,7 @@ fn compaction_policy_workspace_and_project_deletion_prune_only_owned_settings() 
             .compaction_thresholds(&CompactionScope::Workspace(kept_workspace))
             .unwrap()
             .get(AgentProvider::Pi),
-        Some(123_456)
+        Some(CompactionThreshold::Tokens(123_456))
     );
     for path in [source, kept_source] {
         assert_eq!(
@@ -804,7 +837,7 @@ fn compaction_policy_adopted_checkout_uses_workspace_scope_and_keeps_it_when_gon
             .compaction_thresholds(&CompactionScope::Workspace(workspace.clone()))
             .unwrap()
             .get(AgentProvider::Pi),
-        Some(234_567)
+        Some(CompactionThreshold::Tokens(234_567))
     );
     // Restart with the stable external-workspace ID. Re-identification after
     // persisting its conversation is tracked separately by #654.
@@ -865,7 +898,11 @@ fn compaction_policy_workspace_delete_preflight_preserves_files_when_config_is_u
             "source stays unchanged\n"
         );
         assert_eq!(
-            state.compaction_thresholds(&scope).unwrap().stored_value(),
+            state
+                .compaction_thresholds(&scope)
+                .unwrap()
+                .stored_values()
+                .0,
             all_cells(Some(123_456))
         );
         assert_eq!(config_on_disk(dir.path()), disk_before);
@@ -1005,7 +1042,7 @@ fn compaction_policy_missing_adopted_checkout_retains_policy_across_save_restart
             .compaction_thresholds(&CompactionScope::Workspace(workspace.clone()))
             .unwrap()
             .get(AgentProvider::Pi),
-        Some(234_567)
+        Some(CompactionThreshold::Tokens(234_567))
     );
     assert!(state
         .workspace_conversation_owner(state.workspaces.get(&workspace).unwrap())
@@ -1091,7 +1128,7 @@ fn compaction_policy_inaccessible_adopted_checkout_keeps_policy_until_access_ret
             .compaction_thresholds(&CompactionScope::Workspace(workspace))
             .unwrap()
             .get(AgentProvider::Pi),
-        Some(234_567)
+        Some(CompactionThreshold::Tokens(234_567))
     );
     assert_eq!(std::fs::read(checkout.join("README.md")).unwrap(), contents);
 }

@@ -6,6 +6,24 @@ Notable changes to the bridge (`build-bridge`). The format follows
 protocol versions; see
 [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities).
 
+## Unreleased
+
+### Added
+
+- Choose **Harness default** for Compact at on a device, project, workspace or
+  conversation, so the harness decides when to compact. New installations use
+  it; existing numbers are kept (#205, wire 3.58.0).
+
+### Rolling back
+
+- A bridge older than wire 3.58.0 ignores Harness default and can compact at a
+  number again: the nearest one set, or 200,000. If it saves its config or a
+  conversation, it can drop the Harness default choices on projects, workspaces
+  and conversations. Back up the bridge config file and conversation store
+  first. After upgrading again, set any missing choices individually, using the
+  backup as a reference; restoring it whole would undo later changes. This
+  comes from inspecting the older code, not from running a rollback (#205).
+
 ## Desktop [0.1.5] - 2026-12-11
 
 ### Added

@@ -16442,7 +16442,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.57.0",
+                        "api_version": "3.58.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -16487,6 +16487,7 @@
                           "changes.subscribe",
                           "changes.subscriptions",
                           "changes.unsubscribe",
+                          "compaction.harnessDefault",
                           "compaction.harnessThresholds",
                           "conversation.reset",
                           "conversation.settings",
@@ -16970,31 +16971,36 @@
                         "compaction": {
                           "inherited": {
                             "claude": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "claude_adk": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex_app_server": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "pi": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
@@ -17244,31 +17250,36 @@
                         "compaction": {
                           "inherited": {
                             "claude": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "claude_adk": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "codex_app_server": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }
                             },
                             "pi": {
-                              "tokens": 200000,
+                              "tokens": null,
+                              "harness_default": true,
                               "source": {
                                 "kind": "default"
                               }

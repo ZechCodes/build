@@ -73,6 +73,8 @@ pub(in crate::app) struct SettingsPatch {
     pub(in crate::app) role_models: Option<crate::models::RoleModels>,
     pub(in crate::app) watch_agent_filed_tasks: Option<bool>,
     pub(in crate::app) compact_above_tokens: Option<u64>,
+    /// The client named exactly one setting, so nothing in it is an echo.
+    names_one_setting: bool,
     pub(in crate::app) compaction_thresholds: Option<Value>,
     pub(in crate::app) workspace_idle_secs: Option<u64>,
     pub(in crate::app) workspace_prune: Option<bool>,
@@ -237,17 +239,27 @@ impl SettingsPatch {
             return Err("compact_above_tokens and compaction_thresholds cannot be mixed".into());
         }
         let mut patch = Self::default();
-        let mut named_a_setting = false;
+        let mut named = 0;
         for (key, parse_field) in Self::FIELDS {
             if let Some(value) = params.get(key) {
                 parse_field(&mut patch, value, available)?;
-                named_a_setting = true;
+                named += 1;
             }
         }
-        if !named_a_setting {
+        if named == 0 {
             return Err("settings.set: nothing to set".to_string());
         }
+        patch.names_one_setting = named == 1;
         Ok(patch)
+    }
+
+    /// The scalar as a request to set every harness to one number, given the
+    /// scalar this device reports. Clients older than per-harness thresholds
+    /// save every setting at once, so an unchanged scalar beside other settings
+    /// is an echo and must not overwrite harness defaults or mixed thresholds.
+    pub(in crate::app) fn threshold_for_every_harness(&self, reported: u64) -> Option<u64> {
+        self.compact_above_tokens
+            .filter(|tokens| self.names_one_setting || *tokens != reported)
     }
 }
 

@@ -1,6 +1,6 @@
 // Context usage is measured against observed enforcement, never configured intent.
 import { setAttr, setData, setHidden } from "../dom.js";
-import { COMPACTION_FALLBACK, compactionPendingLabel, compactionTokenLabel, positiveCompactionTokens } from "./compactionPresentation.js";
+import { COMPACTION_FALLBACK, compactionPendingLabel, compactionTokenLabel, isHarnessDefault, positiveCompactionTokens } from "./compactionPresentation.js";
 import { composerPartIds } from "./composer.js";
 
 /** The windows the harnesses run at, by provider id. The Claude models all
@@ -52,13 +52,17 @@ function measureOf(agent, catalog) {
   return window ? { tokens: window, words: `${tokenWord(window)} window` } : null;
 }
 
+/** A native threshold Build asked for but cannot locate. Under the harness
+ *  default Build asked for none, so there is no trigger to miss. */
+const nativeTriggerUnknown = (compaction) => compaction?.enforcement === "native"
+  && !isHarnessDefault(compaction.active) && !positiveCompactionTokens(compaction.active?.translated_trigger);
+
 function policyCopy(compaction) {
   const active = compaction?.active;
   const applied = active ? `Applied at last start: ${compactionTokenLabel(active)}` : "";
   const pending = compactionPendingLabel(compaction);
   const fallback = compaction?.enforcement === "between_turn" ? COMPACTION_FALLBACK : "";
-  const unknownTrigger = compaction?.enforcement === "native" && !positiveCompactionTokens(active?.translated_trigger)
-    ? "Native trigger unknown." : "";
+  const unknownTrigger = nativeTriggerUnknown(compaction) ? "Native trigger unknown." : "";
   return [pending || applied, fallback, unknownTrigger].filter(Boolean).map((text) => text.endsWith(".") ? text : `${text}.`).join(" ");
 }
 

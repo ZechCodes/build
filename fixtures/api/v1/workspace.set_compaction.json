@@ -118,5 +118,120 @@
       "compaction_thresholds",
       "compaction"
     ]
-  }
+  },
+  "harness_default_compaction": {
+    "since": "3.58.0",
+    "capability": "compaction.harnessDefault",
+    "value": "harness_default",
+    "patch": "\"harness_default\" overrides a numeric parent; null inherits it."
+  },
+  "examples": [
+    {
+      "params": {
+        "workspace_id": "ws-3f2a91c4",
+        "compaction_thresholds": {
+          "claude": "harness_default"
+        }
+      },
+      "result": {
+        "id": "ws-3f2a91c4",
+        "workspace_id": "ws-3f2a91c4",
+        "project_id": "proj-1",
+        "name": "wire-facade",
+        "root": "/home/ada/.build/workspaces/proj-1/wire-facade",
+        "status": "ready",
+        "created_by_agent": false,
+        "locked": false,
+        "directories": [
+          {
+            "id": "ws-3f2a91c4:source-1",
+            "source_id": "source-1",
+            "name": "bridge",
+            "path": "/home/ada/.build/workspaces/proj-1/wire-facade/bridge",
+            "is_git": true,
+            "branch": "build/wire-facade",
+            "isolation": "worktree",
+            "status": "ready",
+            "error": null
+          }
+        ],
+        "entity_id": null,
+        "run_id": null,
+        "agents": [],
+        "thread": null,
+        "run": null,
+        "compaction_thresholds": {
+          "claude": "harness_default"
+        },
+        "compaction": {
+          "inherited": {
+            "claude": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "claude_adk": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex_app_server": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "pi": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            }
+          },
+          "effective": {
+            "claude": {
+              "tokens": null,
+              "harness_default": true,
+              "source": {
+                "kind": "workspace",
+                "id": "ws-3f2a91c4"
+              }
+            },
+            "claude_adk": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "codex_app_server": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "pi": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

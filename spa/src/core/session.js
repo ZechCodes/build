@@ -271,7 +271,8 @@ export async function openSession({
   const call = (method, params = {}, options = {}) => {
     if (beforeGreeting(method)) return rawCall(method, params, options);
     return greetingGate.call(() => {
-      const refusal = compactionWriteError(method, params, adapter?.capabilities.compaction?.harnessThresholds);
+      const refusal = compactionWriteError(method, params, adapter?.capabilities.compaction?.harnessThresholds,
+        adapter?.capabilities.compaction?.harnessDefault);
       if (refusal) throw new ApiError(refusal.code, refusal.message);
       return adapter.call(method, params, options);
     }, callOptions(options).signal, method);

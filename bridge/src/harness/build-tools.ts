@@ -18,7 +18,7 @@ const OBSERVER_STARTUP_MS = 90000;
 /** @typedef {{reason?: string}} PiCompactionEvent */
 /** @typedef {(event: PiCompactionEvent, ctx: PiCompactionContext) => void|{cancel: boolean}} PiCompactionHandler */
 /** @typedef {{on: (name: PiCompactionHook, handler: PiCompactionHandler) => void}} PiCompactionApi */
-/** @typedef {{tokens: number|null, tokens_decimal?: string, enabled: boolean, owner: string, thread_id: string, launch_id: string, log?: string}} PiCompactionPolicy */
+/** @typedef {{tokens: number|null, tokens_decimal?: string, harness_default?: boolean, enabled: boolean, owner: string, thread_id: string, launch_id: string, log?: string}} PiCompactionPolicy */
 /** @typedef {{type: "starting"|"heartbeat"|"shutdown"|"ready"|"working"|"settled"}|{type: "context", tokens: number|null, window: number|null}|{type: "compaction", completed: boolean, reason: string, failed?: boolean}|{type: "unsupported", reason: string}} PiTelemetryEvent */
 /** @typedef {PiTelemetryEvent & {owner: string, thread_id: string, launch_id: string, generation: number, sequence: number}} PiTelemetryRecord */
 
@@ -42,8 +42,9 @@ function validateCompactionPolicy(policy) {
 
 function validCompactionTokens(policy) {
   if (Number.isSafeInteger(policy.tokens) && policy.tokens > 0) return true;
-  return policy.enabled === false && policy.tokens === null
-    && typeof policy.tokens_decimal === "string" && /^[1-9][0-9]{0,19}$/.test(policy.tokens_decimal);
+  if (policy.enabled !== false || policy.tokens !== null) return false;
+  return policy.harness_default === true
+    || (typeof policy.tokens_decimal === "string" && /^[1-9][0-9]{0,19}$/.test(policy.tokens_decimal));
 }
 
 function telemetryFileSink(path) {

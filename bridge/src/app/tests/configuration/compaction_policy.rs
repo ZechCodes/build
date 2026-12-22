@@ -1,4 +1,5 @@
 use super::*;
+use crate::compaction::CompactionThreshold;
 
 fn policy_app(root: &Path) -> AppState {
     AppState::new_unrooted_configured(
@@ -18,7 +19,10 @@ fn saved_config(state: &AppState) -> Value {
     state.config_value(&state.projects_dir, state.default_harness, state.isolation)
 }
 
-fn assert_legacy_scalar(state: &AppState, expected: u64) {
+/// The scalar older clients read is always a positive number. `effective` is
+/// what the device policy resolves to, which only the harness default leaves
+/// without a token count.
+fn assert_legacy_scalar(state: &AppState, expected: u64, effective: Option<u64>) {
     assert_eq!(state.compact_above_tokens, expected);
     assert_eq!(state.settings_get()["compact_above_tokens"], expected);
     assert_eq!(saved_config(state)["compact_above_tokens"], expected);
@@ -32,27 +36,20 @@ fn assert_legacy_scalar(state: &AppState, expected: u64) {
     agent.last_context_tokens = Some(expected);
     agent.last_context_at = Some("now".into());
     let digest = state.agent_digest("policy-owner", &agent, None, crate::app::DigestScope::List);
-    assert_eq!(digest["compact_at_tokens"], expected);
+    assert_eq!(digest["compact_at_tokens"], json!(effective));
     assert_eq!(
-        agent.compact_at_tokens(state.compact_above_tokens),
-        expected
-    );
-    assert_eq!(
-        agent
-            .context_reading(state.compact_above_tokens)
-            .unwrap()
-            .compact_at,
-        Some(expected)
+        agent.context_reading(effective).unwrap().compact_at,
+        effective
     );
 }
 
-fn assert_legacy_scalar_reload(root: &Path, path: &Path, expected: u64) {
+fn assert_legacy_scalar_reload(root: &Path, path: &Path, expected: u64, effective: Option<u64>) {
     let persisted = std::fs::read(path).unwrap();
     let disk: Value = serde_json::from_slice(&persisted).unwrap();
     assert_eq!(disk["compact_above_tokens"], expected);
     for _ in 0..2 {
         let mut restarted = policy_app(root).with_config(path).unwrap();
-        assert_legacy_scalar(&restarted, expected);
+        assert_legacy_scalar(&restarted, expected, effective);
         restarted
             .settings_set(&json!({"watch_agent_filed_tasks": true}))
             .unwrap();
@@ -62,10 +59,10 @@ fn assert_legacy_scalar_reload(root: &Path, path: &Path, expected: u64) {
 
 #[test]
 fn compaction_policy_migrates_legacy_once_and_preserves_an_empty_map() {
-    for (legacy, expected) in [
-        (None, 200_000),
-        (Some(0), 200_000),
-        (Some(123_456), 123_456),
+    for (legacy, expected, effective) in [
+        (None, 200_000, None),
+        (Some(0), 200_000, Some(200_000)),
+        (Some(123_456), 123_456, Some(123_456)),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
@@ -75,23 +72,23 @@ fn compaction_policy_migrates_legacy_once_and_preserves_an_empty_map() {
         }
         std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let mut state = policy_app(dir.path()).with_config(&path).unwrap();
-        assert_legacy_scalar(&state, expected);
+        assert_legacy_scalar(&state, expected, effective);
         let migrated = saved_config(&state);
         for provider in AgentProvider::ALL {
             assert_eq!(
                 migrated["compaction_thresholds"][provider.wire_id()],
-                expected
+                json!(effective)
             );
         }
         state
             .settings_set(&json!({"watch_agent_filed_tasks": true}))
             .unwrap();
-        assert_legacy_scalar_reload(dir.path(), &path, expected);
+        assert_legacy_scalar_reload(dir.path(), &path, expected, effective);
         config["compaction_thresholds"] = json!({});
         std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
         let empty = policy_app(dir.path()).with_config(&path).unwrap();
         assert_eq!(saved_config(&empty)["compaction_thresholds"], json!({}));
-        assert_legacy_scalar(&empty, expected);
+        assert_legacy_scalar(&empty, expected, None);
     }
 }
 
@@ -180,7 +177,7 @@ fn assert_conversation_policy_read(
     tokens: u64,
 ) {
     let resolved = state.resolve_compaction_policy(owner, agent).unwrap();
-    assert_eq!(resolved.tokens, tokens);
+    assert_eq!(resolved.tokens(), Some(tokens));
     assert_eq!(
         resolved.source,
         crate::compaction::CompactionSource::Conversation(canonical.to_string())
@@ -220,7 +217,7 @@ fn compaction_policy_aliases_share_override_and_canonical_scopes_but_use_launch_
         )
         .unwrap();
     let expected = state.resolve_compaction_policy(&owner, &canonical).unwrap();
-    assert_eq!(expected.tokens, 123_456);
+    assert_eq!(expected.tokens(), Some(123_456));
     assert_eq!(expected.source, CompactionSource::Project(project.clone()));
     assert_eq!(
         state
@@ -234,7 +231,7 @@ fn compaction_policy_aliases_share_override_and_canonical_scopes_but_use_launch_
     let distinct = state
         .resolve_compaction_policy(&alias_owner, &alias)
         .unwrap();
-    assert_eq!(distinct.tokens, 234_567);
+    assert_eq!(distinct.tokens(), Some(234_567));
     assert_eq!(distinct.source, CompactionSource::Project(project));
     let subscriber = crate::carrier::SessionSender::detached("alias-policy-subscriber");
     state.changes.subscribe(
@@ -249,7 +246,11 @@ fn compaction_policy_aliases_share_override_and_canonical_scopes_but_use_launch_
     );
     assert!(!state.changes.has_pending());
     state
-        .set_conversation_context_limit(&alias_owner, &alias, Some(345_678))
+        .set_conversation_context_limit(
+            &alias_owner,
+            &alias,
+            Some(CompactionThreshold::Tokens(345_678)),
+        )
         .unwrap();
     assert!(
         state.changes.has_pending(),
@@ -269,7 +270,11 @@ fn compaction_policy_aliases_share_override_and_canonical_scopes_but_use_launch_
     }
     for invalid in [0, 9_007_199_254_740_992] {
         assert!(state
-            .set_conversation_context_limit(&alias_owner, &alias, Some(invalid))
+            .set_conversation_context_limit(
+                &alias_owner,
+                &alias,
+                Some(CompactionThreshold::Tokens(invalid))
+            )
             .is_err());
     }
     state
@@ -279,14 +284,14 @@ fn compaction_policy_aliases_share_override_and_canonical_scopes_but_use_launch_
         state
             .resolve_compaction_policy(&owner, &canonical)
             .unwrap()
-            .tokens,
-        123_456
+            .tokens(),
+        Some(123_456)
     );
     assert_eq!(
         state
             .resolve_compaction_policy(&alias_owner, &alias)
             .unwrap()
-            .tokens,
-        234_567
+            .tokens(),
+        Some(234_567)
     );
 }

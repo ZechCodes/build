@@ -1,14 +1,21 @@
 // Conversation settings paint configured intent separately from applied policy.
-import { compactionObservationCopy, compactionTokenLabel, inheritedCompactionLabel, positiveCompactionTokens } from "./compactionPresentation.js";
+import {
+  HARNESS_DEFAULT, HARNESS_DEFAULT_LABEL, compactionObservationCopy, compactionTokenLabel, inheritedCompactionLabel, positiveCompactionTokens,
+} from "./compactionPresentation.js";
 
 export const COMPACT_OPTION_PREFIX = "compact:";
 const LIMITS = [null, 150000, 200000, 300000];
 const isCustomLimit = (limit) => positiveCompactionTokens(limit) && !LIMITS.includes(limit);
+const HARNESS_OPTION_ID = `${COMPACT_OPTION_PREFIX}harness`;
 const optionIdOf = (limit) => `${COMPACT_OPTION_PREFIX}${limit === null ? "default" : limit}`;
+const writableLimit = (limit) => limit === null || limit === HARNESS_DEFAULT || positiveCompactionTokens(limit);
 const ownLimitOf = (agent) => agent?.max_context_tokens ?? null;
 const thresholdWord = (tokens) => tokens % 1000 === 0 ? `${tokens / 1000}k` : compactionTokenLabel({ tokens });
 
-export function compactionMenuOptions(agent) {
+/** The rows, in order: inherit, the harness default (on a bridge that
+ *  announces `compaction.harnessDefault`), the presets, then any custom or
+ *  read-only standing value. */
+export function compactionMenuOptions(agent, { harnessDefault = false } = {}) {
   const standing = ownLimitOf(agent);
   const limits = isCustomLimit(standing) ? [...LIMITS, standing] : LIMITS;
   const options = limits.map((limit) => ({
@@ -17,17 +24,22 @@ export function compactionMenuOptions(agent) {
       : isCustomLimit(limit) ? `Custom (${thresholdWord(limit)})` : thresholdWord(limit),
     selected: limit === standing,
   }));
-  if (standing !== null && !positiveCompactionTokens(standing)) options.push({
-    id: `${COMPACT_OPTION_PREFIX}observed`,
-    label: standing === 0 ? "Setting from an older client"
-      : `Saved (${compactionTokenLabel(agent?.compaction?.configured)}; unsupported value)`,
-    selected: true, disabled: true,
-  });
+  if (harnessDefault) options.splice(1, 0, { id: HARNESS_OPTION_ID, label: HARNESS_DEFAULT_LABEL, selected: standing === HARNESS_DEFAULT });
+  const offered = options.some((option) => option.selected);
+  if (!offered && standing !== null) options.push(observedOption(agent, standing));
   return options;
 }
 
-export function compactionMenuGroup(agent) {
-  return { id: "compact", label: "Compact at", control: "slider", options: compactionMenuOptions(agent),
+const observedOption = (agent, standing) => ({
+  id: `${COMPACT_OPTION_PREFIX}observed`,
+  label: standing === 0 ? "Setting from an older client"
+    : standing === HARNESS_DEFAULT ? HARNESS_DEFAULT_LABEL
+      : `Saved (${compactionTokenLabel(agent?.compaction?.configured)}; unsupported value)`,
+  selected: true, disabled: true,
+});
+
+export function compactionMenuGroup(agent, support) {
+  return { id: "compact", label: "Compact at", control: "slider", options: compactionMenuOptions(agent, support),
     description: compactionObservationCopy(agent?.compaction) };
 }
 
@@ -44,6 +56,7 @@ function customLimitOfOptionId(id) {
  *  that is not one of these rows. Wrapped because null is itself a limit. */
 export function compactionLimitOfOptionId(optionId) {
   const id = String(optionId || "");
+  if (id === HARNESS_OPTION_ID) return { maxContextTokens: HARNESS_DEFAULT };
   const offered = LIMITS.find((each) => optionIdOf(each) === id);
   if (offered !== undefined) return { maxContextTokens: offered };
   const custom = customLimitOfOptionId(id);
@@ -97,7 +110,7 @@ export function createCompactionChoice({ call, capture, write, onFailure = () =>
 
   return {
     async choose({ entityId, agent, maxContextTokens }) {
-      if (pending || (maxContextTokens !== null && !positiveCompactionTokens(maxContextTokens))) return false;
+      if (pending || !writableLimit(maxContextTokens)) return false;
       if (ownLimitOf(agent) === maxContextTokens) return true;
       pending = true;
       try {

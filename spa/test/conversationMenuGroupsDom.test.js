@@ -176,11 +176,11 @@ afterEach(() => {
 });
 
 describe("the sections of the conversation's menu", () => {
-  it("offers what the agent opened, then the two settings, each under its own name", async () => {
+  it("offers what the agent opened, then the two settings, then Watch, each under its own name", async () => {
     await mountWorkspaceRail();
 
     expect(menu().getAttribute("role")).toBe("menu");
-    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at"]);
+    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at", "Conversation"]);
     expect(rowsOf(groupNamed("Show")).map((each) => [each.dataset.action, rowLabel(each), each.querySelector(".md").textContent])).toEqual([
       ["shells", "Shells", "1 running"],
       ["checklist", "Checklist", "1/2 completed"],
@@ -188,6 +188,9 @@ describe("the sections of the conversation's menu", () => {
     expect(rowsOf(groupNamed("Detail")).map(rowLabel)).toEqual(["All", "All messages", "Agent only"]);
     expect(rowsOf(groupNamed("Compact at"))).toEqual([]);
     expect([...groupNamed("Compact at").querySelectorAll(".mt")].map((each) => each.textContent)).toEqual(["Use inherited setting"]);
+    expect(rowsOf(groupNamed("Conversation")).map((each) => [each.dataset.action, rowLabel(each), each.getAttribute("role")])).toEqual([
+      ["conversation:watch", "Watch", "menuitemcheckbox"],
+    ]);
   });
 
   it("reads a surface as a thing to open and a setting as one answer of a set", async () => {
@@ -206,7 +209,8 @@ describe("the sections of the conversation's menu", () => {
 
     expect(menuCaret()).not.toBe(null);
     expect(groupNamed("Show")).toBe(null);
-    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at"]);
+    expect(groups().map((group) => group.getAttribute("aria-label"))).toEqual(["Detail", "Compact at", "Conversation"]);
+    expect(rowsOf(groupNamed("Conversation")).map((each) => each.dataset.action)).toEqual(["conversation:watch"]);
   });
 });
 

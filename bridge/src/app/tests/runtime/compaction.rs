@@ -277,6 +277,8 @@ impl CompactingAgent {
     ) -> CompactingAgent {
         let (dir, repo) = init_repo();
         let mut app = qa_state(&repo, dir.path());
+        app.settings_set(&json!({"compact_above_tokens": 200_000}))
+            .unwrap();
         let root = insert_run(&mut app, &repo, dir.path(), RUN, RunState::Building);
         let agent_id = crate::agent::derived_agent_id(RUN);
         app.edit_agent_record("test", RUN, &agent_id, |agent| {

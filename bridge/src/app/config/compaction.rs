@@ -1,7 +1,7 @@
 use crate::app::AppState;
 use crate::compaction::{
-    CompactionCleanup, CompactionScope, CompactionSource, CompactionThresholds,
-    ResolvedCompactionPolicy,
+    CompactionCleanup, CompactionScope, CompactionSource, CompactionThreshold,
+    CompactionThresholds, ResolvedCompactionPolicy,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ pub(in crate::app) struct CompactionPolicies {
 impl Default for CompactionPolicies {
     fn default() -> Self {
         Self {
-            device: CompactionThresholds::broadcast(crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS),
+            device: CompactionThresholds::broadcast(CompactionThreshold::HarnessDefault),
             projects: BTreeMap::new(),
             workspaces: BTreeMap::new(),
         }
@@ -26,14 +26,10 @@ impl Default for CompactionPolicies {
 impl CompactionPolicies {
     pub(in crate::app) fn from_config(config: &Value) -> Result<Self, String> {
         let device = match config.get("compaction_thresholds") {
-            Some(value) => CompactionThresholds::from_config(value)?,
-            None => CompactionThresholds::broadcast(
-                config
-                    .get("compact_above_tokens")
-                    .and_then(Value::as_u64)
-                    .filter(|tokens| *tokens > 0)
-                    .unwrap_or(crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS),
-            ),
+            Some(value) => {
+                CompactionThresholds::from_config(value, config.get("compaction_harness_defaults"))?
+            }
+            None => CompactionThresholds::broadcast(legacy_device_threshold(config)),
         };
         let mut policies = Self {
             device,
@@ -46,38 +42,39 @@ impl CompactionPolicies {
             .into_iter()
             .flatten()
         {
-            if let (Some(id), Some(map)) =
-                (project["id"].as_str(), project.get("compaction_thresholds"))
-            {
-                policies
-                    .projects
-                    .insert(id.into(), CompactionThresholds::from_config(map)?);
+            if let Some(map) = stored_scope(
+                project,
+                "compaction_thresholds",
+                "compaction_harness_defaults",
+            )? {
+                if let Some(id) = project["id"].as_str() {
+                    policies.projects.insert(id.into(), map);
+                }
             }
         }
-        if let Some(value) = config.get("workspace_compaction_thresholds") {
-            let workspaces = value
-                .as_object()
-                .ok_or("workspace_compaction_thresholds must be an object")?;
-            for (id, map) in workspaces {
-                policies
-                    .workspaces
-                    .insert(id.clone(), CompactionThresholds::from_config(map)?);
-            }
-        }
+        policies.workspaces = stored_workspaces(config)?;
         Ok(policies)
     }
 
     pub(in crate::app) fn write_config(&self, config: &mut Value) {
-        config["compaction_thresholds"] = self.device.stored_value();
-        config["workspace_compaction_thresholds"] = Value::Object(
-            self.workspaces
-                .iter()
-                .map(|(id, map)| (id.clone(), map.stored_value()))
-                .collect(),
-        );
+        let (numeric, harness) = self.device.stored_values();
+        config["compaction_thresholds"] = numeric;
+        config["compaction_harness_defaults"] = harness;
+        let (numeric, harness): (serde_json::Map<_, _>, serde_json::Map<_, _>) = self
+            .workspaces
+            .iter()
+            .map(|(id, map)| {
+                let (numeric, harness) = map.stored_values();
+                ((id.clone(), numeric), (id.clone(), harness))
+            })
+            .unzip();
+        config["workspace_compaction_thresholds"] = Value::Object(numeric);
+        config["workspace_compaction_harness_defaults"] = Value::Object(harness);
         for entry in config["projects"].as_array_mut().into_iter().flatten() {
             if let Some(map) = entry["id"].as_str().and_then(|id| self.projects.get(id)) {
-                entry["compaction_thresholds"] = map.stored_value();
+                let (numeric, harness) = map.stored_values();
+                entry["compaction_thresholds"] = numeric;
+                entry["compaction_harness_defaults"] = harness;
             }
         }
     }
@@ -111,6 +108,54 @@ impl CompactionPolicies {
             self.workspaces.remove(id);
         }
     }
+}
+
+/// A config that never recorded a device policy is a fresh installation and
+/// defers to each harness. A recorded legacy scalar keeps its numeric choice;
+/// its old zero still normalizes to the former built-in 200000.
+fn legacy_device_threshold(config: &Value) -> CompactionThreshold {
+    match config.get("compact_above_tokens").and_then(Value::as_u64) {
+        None => CompactionThreshold::HarnessDefault,
+        Some(0) => CompactionThreshold::Tokens(crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS),
+        Some(tokens) => CompactionThreshold::Tokens(tokens),
+    }
+}
+
+fn stored_scope(
+    entry: &Value,
+    numeric: &str,
+    harness: &str,
+) -> Result<Option<CompactionThresholds>, String> {
+    let (numeric, harness) = (entry.get(numeric), entry.get(harness));
+    if numeric.is_none() && harness.is_none() {
+        return Ok(None);
+    }
+    CompactionThresholds::from_config(numeric.unwrap_or(&Value::Null), harness).map(Some)
+}
+
+fn stored_workspaces(config: &Value) -> Result<BTreeMap<String, CompactionThresholds>, String> {
+    let object = |key: &str| -> Result<serde_json::Map<String, Value>, String> {
+        match config.get(key) {
+            None => Ok(serde_json::Map::new()),
+            Some(value) => value
+                .as_object()
+                .cloned()
+                .ok_or_else(|| format!("{key} must be an object")),
+        }
+    };
+    let (numeric, harness) = (
+        object("workspace_compaction_thresholds")?,
+        object("workspace_compaction_harness_defaults")?,
+    );
+    let mut workspaces = BTreeMap::new();
+    for id in numeric.keys().chain(harness.keys()) {
+        let map = CompactionThresholds::from_config(
+            numeric.get(id).unwrap_or(&Value::Null),
+            harness.get(id),
+        )?;
+        workspaces.insert(id.clone(), map);
+    }
+    Ok(workspaces)
 }
 
 impl AppState {
@@ -209,13 +254,12 @@ impl AppState {
         &self,
         owner: &str,
         agent_id: &str,
-    ) -> Result<Option<u64>, String> {
+    ) -> Result<Option<CompactionThreshold>, String> {
         let address = self.resolve_conversation_address(owner, Some(agent_id))?;
         Ok(self
             .entity_agents(&address.conversation_entity_id)?
             .resolve(Some(&address.conversation_id))?
-            .max_context_tokens
-            .filter(|tokens| *tokens > 0))
+            .compaction_override())
     }
 
     /// Addressed launch provider, canonical history override and owner scopes.
@@ -231,6 +275,23 @@ impl AppState {
             .choice
             .provider;
         self.resolve_compaction_policy_for_provider(owner, agent_id, provider)
+    }
+
+    /// The Build threshold an agent's digest reports; `None` under the harness
+    /// default. A record whose conversation address does not resolve still
+    /// answers from its own override, then the device policy.
+    pub(in crate::app) fn configured_compact_at_tokens(
+        &self,
+        owner: &str,
+        agent: &crate::agent::Agent,
+    ) -> Option<u64> {
+        match self.resolve_compaction_policy(owner, &agent.id) {
+            Ok(policy) => policy.tokens(),
+            Err(_) => agent
+                .compaction_override()
+                .or_else(|| self.compaction_policies.device.get(agent.choice.provider))
+                .and_then(|threshold| threshold.tokens()),
+        }
     }
 
     /// An admitted queued launch keeps its captured provider, even if the
@@ -317,14 +378,14 @@ impl AppState {
             CompactionSource::Device,
         ));
         candidates.push((
-            Some(crate::agent::DEFAULT_COMPACT_ABOVE_TOKENS),
+            Some(CompactionThreshold::HarnessDefault),
             CompactionSource::Default,
         ));
-        let (tokens, source) = candidates
+        let (threshold, source) = candidates
             .into_iter()
-            .find_map(|(tokens, source)| tokens.map(|tokens| (tokens, source)))
+            .find_map(|(threshold, source)| threshold.map(|threshold| (threshold, source)))
             .expect("the built-in default is always present");
-        Ok(ResolvedCompactionPolicy { tokens, source })
+        Ok(ResolvedCompactionPolicy { threshold, source })
     }
 
     pub(in crate::app) fn compaction_project_of(&self, owner: &str) -> Option<String> {

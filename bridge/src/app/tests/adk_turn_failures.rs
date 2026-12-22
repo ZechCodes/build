@@ -343,6 +343,11 @@ impl ManagedBlockFixture {
             ManagedBlockScenario::BeforeInit | ManagedBlockScenario::BeforeInitCommandAvailable
         );
         let session = open_managed_child(&input, &choice, cold).await;
+        app.patch_compaction_thresholds(
+            crate::compaction::CompactionScope::Device,
+            &json!({(choice.provider.wire_id()): 200_000}),
+        )
+        .unwrap();
         let mut policy = crate::harness::harness_for(choice.provider)
             .prepare_compaction_policy(
                 app.resolve_compaction_policy(&owner, &agent).unwrap(),
@@ -370,7 +375,7 @@ impl ManagedBlockFixture {
         let observation = app.agent_compaction_observation(&owner, &agent, Some(&policy), None);
         assert_eq!(observation["enforcement"], "between_turn");
         assert_eq!(observation["reason"], policy.reason.as_deref().unwrap());
-        let threshold = policy.requested.tokens;
+        let threshold = policy.requested.tokens().unwrap();
         app.record_agent_turn_context(
             &owner,
             &agent,

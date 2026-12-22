@@ -16,10 +16,7 @@ fn choice() -> ModelChoice {
 fn policy() -> AppliedCompactionPolicy {
     let mut policy = prepare(
         &CodexHarness,
-        ResolvedCompactionPolicy {
-            tokens: 150_000,
-            source: CompactionSource::Device,
-        },
+        ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
         choice(),
         Some("0.160.0".into()),
         CompactionLaunchIdentity::new("test-thread"),
@@ -93,10 +90,7 @@ fn codex_compaction_normalizes_only_child_compaction_overrides() {
 fn codex_compaction_fallback_does_not_claim_to_disable_native_defaults() {
     let p = prepare(
         &CodexHarness,
-        ResolvedCompactionPolicy {
-            tokens: 150_000,
-            source: CompactionSource::Device,
-        },
+        ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
         choice(),
         Some("0.160.0".into()),
         CompactionLaunchIdentity::new("test-thread"),
@@ -168,10 +162,10 @@ fn codex_compaction_unqualified_models_and_versions_delegate_native_defaults() {
                 selection.provider = harness.provider();
                 let p = harness
                     .prepare_compaction_policy(
-                        ResolvedCompactionPolicy {
-                            tokens: 200_000,
-                            source: CompactionSource::Conversation("agent".into()),
-                        },
+                        ResolvedCompactionPolicy::at(
+                            200_000,
+                            CompactionSource::Conversation("agent".into()),
+                        ),
                         selection.clone(),
                         version.map(str::to_owned),
                         CompactionLaunchIdentity::new("thread"),
@@ -188,5 +182,35 @@ fn codex_compaction_unqualified_models_and_versions_delegate_native_defaults() {
                 assert_eq!(thread_config(&selection, Some(&p)).unwrap(), None);
             }
         }
+    }
+}
+
+/// The two provider requests that carry a policy: the child's argv and the
+/// thread's start or resume configuration.
+#[test]
+fn codex_harness_default_injects_no_limit_on_start_or_resume() {
+    for provider in [AgentProvider::Codex, AgentProvider::CodexAppServer] {
+        let choice = ModelChoice {
+            provider,
+            ..choice()
+        };
+        let policy = prepare(
+            &CodexHarness,
+            ResolvedCompactionPolicy::harness_default(CompactionSource::Default),
+            choice.clone(),
+            Some("0.160.0".into()),
+            CompactionLaunchIdentity::new("test-thread"),
+        )
+        .unwrap();
+        assert_eq!(thread_config(&choice, Some(&policy)).unwrap(), None);
+        let spec = apply(
+            HarnessSpec::new("codex")
+                .arg("--config")
+                .arg("unrelated=42"),
+            &choice,
+            Some(&policy),
+        )
+        .unwrap();
+        assert_eq!(spec.args, ["--config", "unrelated=42"]);
     }
 }

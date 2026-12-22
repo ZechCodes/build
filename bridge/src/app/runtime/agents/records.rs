@@ -770,27 +770,27 @@ impl AppState {
         &mut self,
         owner: &str,
         agent_id: &str,
-        max_context_tokens: Option<u64>,
+        max_context_tokens: Option<crate::compaction::CompactionThreshold>,
     ) -> Result<serde_json::Value, String> {
-        if let Some(tokens) = max_context_tokens {
+        if let Some(tokens) = max_context_tokens.and_then(|threshold| threshold.tokens()) {
             crate::compaction::validate_tokens(tokens)
                 .map_err(|why| format!("invalid max_context_tokens: {why}"))?;
         }
         let address = self.resolve_conversation_address(owner, Some(agent_id))?;
         self.guard_conversation_reservation(&address)?;
-        let device_threshold = self.compact_above_tokens;
-        let mut compact_at_tokens = None;
+        let mut found = false;
         self.edit_agent_record_checked(
             &address.conversation_entity_id,
             &address.conversation_id,
             |agent| {
-                agent.max_context_tokens = max_context_tokens;
-                compact_at_tokens = Some(agent.compact_at_tokens(device_threshold));
+                agent.set_compaction_override(max_context_tokens);
+                found = true;
             },
         )?;
-        let Some(compact_at_tokens) = compact_at_tokens else {
+        if !found {
             return Err(format!("agent {agent_id} is not on {owner}"));
-        };
+        }
+        let compact_at_tokens = self.resolve_compaction_policy(owner, agent_id)?.tokens();
         self.note_compaction_override_changed(&address.conversation_id);
         self.note_compaction_changed("conversation", Some(&address.conversation_id));
         Ok(serde_json::json!({

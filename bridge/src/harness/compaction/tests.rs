@@ -4,12 +4,21 @@ use crate::harness::harness_for;
 use crate::models::AgentProvider;
 
 fn applied(provider: AgentProvider, tokens: u64, version: Option<&str>) -> AppliedCompactionPolicy {
+    prepared(
+        provider,
+        ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
+        version,
+    )
+}
+
+fn prepared(
+    provider: AgentProvider,
+    requested: ResolvedCompactionPolicy,
+    version: Option<&str>,
+) -> AppliedCompactionPolicy {
     harness_for(provider)
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens,
-                source: CompactionSource::Device,
-            },
+            requested,
             ModelChoice {
                 provider,
                 ..ModelChoice::default()
@@ -51,6 +60,35 @@ fn all_wrappers_delegate_automatic_compaction_to_native_or_report_unsupported() 
     }
 }
 
+/// Who starts automatic compaction and whether Build may send `/compact` are
+/// separate questions: the harness default answers only the first.
+#[test]
+fn harness_default_never_schedules_and_keeps_the_manual_command() {
+    for provider in AgentProvider::ALL {
+        for version in [None, Some("0.0.1"), Some("999.0.0")] {
+            let policy = prepared(
+                provider,
+                ResolvedCompactionPolicy::harness_default(CompactionSource::Default),
+                version,
+            );
+            assert!(policy.defers_to_harness());
+            assert_eq!(policy.enforcement, CompactionEnforcement::Native);
+            assert_eq!(policy.reason.as_deref(), Some(HARNESS_DEFAULT_REASON));
+            assert_eq!(policy.native_settings, None);
+            assert_eq!(policy.translated_trigger, None);
+            assert!(!policy.capabilities.native_threshold);
+            assert!(!policy.automatic_due(Some(u64::MAX)));
+            assert_eq!(
+                policy.capabilities.between_turn_compact,
+                applied(provider, 150_000, version)
+                    .capabilities
+                    .between_turn_compact,
+                "{provider:?} {version:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn captured_fallback_is_inclusive_and_unknown_or_native_never_schedules_it() {
     let mut policy = applied(AgentProvider::CodexAppServer, 150_000, None);
@@ -70,17 +108,14 @@ fn captured_fallback_is_inclusive_and_unknown_or_native_never_schedules_it() {
 fn zero_is_refused_and_unsafe_claude_window_keeps_exact_intent_using_native_auto() {
     assert!(harness_for(AgentProvider::Claude)
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 0,
-                source: CompactionSource::Device
-            },
+            ResolvedCompactionPolicy::at(0, CompactionSource::Device),
             ModelChoice::default(),
             None,
             CompactionLaunchIdentity::new("generation"),
         )
         .is_err());
     let policy = applied(AgentProvider::Claude, u64::MAX, None);
-    assert_eq!(policy.requested.tokens, u64::MAX);
+    assert_eq!(policy.requested.tokens(), Some(u64::MAX));
     assert_eq!(policy.enforcement, CompactionEnforcement::Native);
     assert_eq!(
         policy.reason.as_deref(),

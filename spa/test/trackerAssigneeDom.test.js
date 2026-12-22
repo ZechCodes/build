@@ -130,6 +130,18 @@ describe("the picker", () => {
     expect(document.querySelector("#task-assign-isolation")).not.toBeNull();
   });
 
+  it("puts no agent-name limit on a workspace label", async () => {
+    open();
+    await choose("new_workspace");
+    const label = document.querySelector("#task-assign-workspace");
+    expect(label.hasAttribute("aria-describedby")).toBe(false);
+    label.value = "a".repeat(40);
+    label.dispatchEvent(new Event("input"));
+    press("[data-assign-go]");
+    await flush();
+    expect(call.mock.calls[0][1].assignee.name).toBe("a".repeat(40));
+  });
+
   it("assigns through tasks.assign with the tagged shape", async () => {
     open();
     await choose("agent:agent-1");

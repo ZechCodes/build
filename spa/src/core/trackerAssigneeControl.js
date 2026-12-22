@@ -15,6 +15,8 @@ import { esc } from "./text.js";
 import { NO_AGENT_CHOICE, agentChoicePanelHtml, agentChoiceParams, readAgentChoice, reconcileAgentChoice } from "./agentChoice.js";
 import { isolationOptionsHtml } from "./isolation.js";
 import { WORKSPACE_FORM, assignParams, optionWaitsOnAWorkspace } from "./trackerAssignee.js";
+import { agentNameRefusal } from "./agentName.js";
+import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import { fieldTraits } from "./fieldTraits.js";
 
 /** Nothing chosen: the control opens on whatever the caller says is current. */
@@ -55,8 +57,11 @@ const workspaceFieldsHtml = (draft, prefix) => `<label class="create-label" for=
   <label class="create-label" for="${esc(prefix)}-isolation">Isolation</label>
   <select id="${esc(prefix)}-isolation">${isolationOptionsHtml(draft.isolation, null, { inheritLabel: "Inherit project setting" })}</select>`;
 
+const namesAWorker = (option) => option?.kind === "new_project_agent";
+
 const workerFieldsHtml = (draft, prefix) => `<label class="create-label" for="${esc(prefix)}-worker">Worker name</label>
-  <input id="${esc(prefix)}-worker" type="text" ${fieldTraits("identifier")} placeholder="Name this worker" value="${esc(draft.name)}" />
+  <input type="text" ${fieldTraits("identifier")} placeholder="Name this worker" ${agentNameInputAttributes(`${prefix}-worker`, draft.name)} />
+  ${agentNameNoteHtml(`${prefix}-worker`, draft.name)}
   <p class="sub">Project workers share source files and checked-out branches.</p>`;
 
 const assigneeHint = (hint, option) => hint ?? option?.hint ?? "";
@@ -75,7 +80,7 @@ export function assigneeControlHtml(options, draft, { prefix, catalog, label = "
     <select id="${esc(prefix)}-assignee" data-assignee-select>${optionsHtml(options, draft.optionId)}</select>
     <p class="sub task-assignee-hint">${esc(assigneeHint(hint, option))}</p>
     ${option?.form === WORKSPACE_FORM ? workspaceFieldsHtml(draft, prefix) : ""}
-    ${option?.kind === "new_project_agent" ? workerFieldsHtml(draft, prefix) : ""}
+    ${namesAWorker(option) ? workerFieldsHtml(draft, prefix) : ""}
     ${option?.form ? agentChoicePanelHtml(catalog, draft.choice, { prefix: `${prefix}-choice`, open: draft.choiceOpen }) : ""}
   </div>`;
 }
@@ -94,20 +99,37 @@ export function readAssigneeDraft(root, draft, prefix) {
   };
 }
 
+/** Whether the next draft shows different fields, so the control has to be
+ *  drawn again. Anything else is already on screen, and drawing over it would
+ *  take the caret out of the name being typed. */
+export const assigneeDraftReshapes = (previous, next) =>
+  next.optionId !== previous.optionId || next.choiceOpen !== previous.choiceOpen
+  || next.choice.provider !== previous.choice.provider || next.choice.model !== previous.choice.model;
+
+/** Whether the draft's worker name cannot be sent. The field's own note says
+ *  why, so a refused press only has to put the reader back in it. */
+export function refusesWorkerName(root, options, draft, prefix) {
+  if (!namesAWorker(optionOf(options, draft.optionId)) || !agentNameRefusal(draft.name)) return false;
+  root.querySelector(`#${prefix}-worker`)?.focus();
+  return true;
+}
+
 /**
  * Wire the control into a host that knows how to repaint itself.
  *
- * Every change here changes what the control IS — a different option shows
- * different fields, a different provider offers different models — so each one
- * hands the host a new draft and asks for a repaint. The host repaints, and
- * calls this again.
+ * Every change hands the host a new draft. One that changes what the control IS
+ * — a different option shows different fields, a different provider offers
+ * different models — needs a repaint (`assigneeDraftReshapes`). Either way the
+ * host calls this again, so the handlers read the new draft.
  */
 export function wireAssigneeControl(root, draft, { prefix, onDraft }) {
   const control = root.querySelector(`[data-assignee-control="${prefix}"]`);
   if (!control) return;
   control.querySelector("[data-assignee-select]").onchange = () =>
     onDraft({ ...readAssigneeDraft(root, draft, prefix), choiceOpen: draft.choiceOpen });
-  const name = root.querySelector(`#${prefix}-workspace`) || root.querySelector(`#${prefix}-worker`);
+  const worker = root.querySelector(`#${prefix}-worker`);
+  if (worker) wireAgentNameField(worker);
+  const name = root.querySelector(`#${prefix}-workspace`) || worker;
   if (name) name.oninput = () => onDraft(readAssigneeDraft(root, draft, prefix));
   const isolation = root.querySelector(`#${prefix}-isolation`);
   if (isolation) isolation.onchange = () => onDraft(readAssigneeDraft(root, draft, prefix));

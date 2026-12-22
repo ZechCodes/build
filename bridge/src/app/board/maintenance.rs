@@ -3,6 +3,7 @@
 use super::cache::{
     DiffCacheRefresh, EXTERNAL_SCAN_INTERVAL, TASK_STAT_TTL, WORKSPACE_SUMMARY_TTL,
 };
+use crate::app::checkout_counts::Reuse;
 use crate::app::runtime::deferred::ClaimedJobs;
 use crate::app::runtime::recovery::VanishedRunQuery;
 use crate::app::workspaces::ProjectionOwnership;
@@ -10,6 +11,8 @@ use crate::app::AppState;
 use crate::run::RunState;
 use crate::worktree::Worktree;
 use std::collections::HashMap;
+use std::path::Path;
+use std::time::Instant;
 
 pub(in crate::app) struct BoardRefresh(Vec<(String, Worktree)>);
 pub(in crate::app) struct BoardChanges(Vec<(String, Worktree, Checkout)>);
@@ -68,6 +71,7 @@ impl AppState {
         changes: BoardChanges,
         jobs: &mut ClaimedJobs,
     ) {
+        self.note_agent_checkouts();
         let ownership = self.capture_snapshot_ownership();
         let mut vanished = Vec::new();
         for (id, tree, checkout) in changes.0 {
@@ -89,6 +93,18 @@ impl AppState {
         self.queue_workspace_summaries(jobs);
         self.queue_checkout_scans(jobs);
         self.reconcile_crossed_dismissal_lines();
+    }
+
+    /// A checkout with an agent in it is watched however long ago its files
+    /// last moved.
+    fn note_agent_checkouts(&self) {
+        let roots = self
+            .session_registry
+            .live_agent_roots()
+            .chain(self.delivery_queue.in_flight_agent_roots())
+            .map(Path::to_path_buf)
+            .collect();
+        self.watchers.counts().set_agent_roots(roots);
     }
 
     fn missing_checkout(
@@ -148,12 +164,17 @@ impl AppState {
             worktree: root,
         };
         if computed.is_none_or(|at| self.diff_cache_is_stale(at, TASK_STAT_TTL)) {
-            self.queue_diff_refresh(refresh, jobs);
+            self.queue_diff_refresh(refresh, computed, jobs);
         }
     }
 
-    fn queue_diff_refresh(&mut self, refresh: DiffCacheRefresh, jobs: &mut ClaimedJobs) {
-        if let Some(job) = self.claim_diff_refresh(refresh) {
+    fn queue_diff_refresh(
+        &mut self,
+        refresh: DiffCacheRefresh,
+        computed: Option<Instant>,
+        jobs: &mut ClaimedJobs,
+    ) {
+        if let Some(job) = self.claim_diff_refresh(refresh, Reuse::replacing(computed)) {
             jobs.push(self, job);
         }
     }
@@ -167,7 +188,7 @@ impl AppState {
                 .map(|(at, _)| at);
             if computed.is_none_or(|at| self.diff_cache_is_stale(at, WORKSPACE_SUMMARY_TTL)) {
                 let refresh = self.workspace_summary_refresh(&id, repositories);
-                self.queue_diff_refresh(refresh, jobs);
+                self.queue_diff_refresh(refresh, computed, jobs);
             }
         }
     }
@@ -184,7 +205,7 @@ impl AppState {
             let computed = self.board.diff().external_scan(&id).settled_at;
             if computed.is_none_or(|at| self.diff_cache_is_stale(at, EXTERNAL_SCAN_INTERVAL)) {
                 if let Some(refresh) = self.external_scan_refresh(&id) {
-                    self.queue_diff_refresh(refresh, jobs);
+                    self.queue_diff_refresh(refresh, computed, jobs);
                 }
             }
             // The maintenance pass needs only the attention keys, never the

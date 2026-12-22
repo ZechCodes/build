@@ -117,7 +117,10 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
         "the cut must refuse the in-flight removal of C's repository: {execution}"
     );
     assert!(execution.contains(crate::reclaim::BUSY), "{execution}");
-    assert!(ask_still_parked, "the cut reached its activity while A was parked");
+    assert!(
+        ask_still_parked,
+        "the cut reached its activity while A was parked"
+    );
     assert!(
         released,
         "the refused creation must release C's reservation"

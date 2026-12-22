@@ -40,8 +40,10 @@
 }
 .task-chat-back svg, .task-chat-open svg { width: 16px; height: 16px; flex: none; }
 .task-chat-rule { flex: none; width: 1px; height: 16px; background: var(--line); }
+/* It fills the bar, so the names in it share the bar's own free width
+   (styles/chat.css, "share it fairly"). */
 .task-chat-crumb {
-  display: flex; align-items: center; gap: 6px; min-width: 0;
+  flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0;
   color: var(--secondary, var(--dim)); font-size: 13px; white-space: nowrap;
 }
 .task-chat-crumb-project { overflow: hidden; text-overflow: ellipsis; }

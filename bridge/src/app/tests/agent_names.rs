@@ -2,7 +2,7 @@
 //!
 //! An agent was "Agent 1" in the rail, in every line it appeared in and in
 //! every list of agents — an ordinal that says where it sits and nothing about
-//! what it is. A name is one or two meaningful words, set when the agent is
+//! what it is. A name is short and meaningful, set when the agent is
 //! made or chosen by the agent itself, and it is what all of those places say
 //! instead.
 
@@ -175,12 +175,51 @@ fn an_agent_can_be_made_with_a_name() {
     // And a name that cannot fit is refused by the same words the tool uses.
     let long = state.handle(req(
         "agent.add",
-        json!({ "entity_id": entity_id, "name": "one two three four" }),
+        json!({ "entity_id": entity_id, "name": "abcdefghijklmnopqrstuvwxy" }),
     ));
     assert_eq!(long["ok"], false, "{long:?}");
     assert!(
-        long["error"].as_str().unwrap().contains("one or two words"),
+        long["error"]
+            .as_str()
+            .unwrap()
+            .contains("at most 24 characters"),
         "{long:?}"
+    );
+}
+
+/// Four words that fit are a name, whether the agent is made with it or takes
+/// it later, and both store it with its whitespace collapsed.
+#[test]
+fn a_name_of_four_words_is_kept_on_creation_and_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, mut state, project_id) = tracked(&state_root);
+    let (entity_id, renamed) = agent_on(&mut state, &project_id, "here");
+
+    let added = state.handle(req(
+        "agent.add",
+        json!({ "entity_id": entity_id, "name": " Prompt  &\u{a0}tool polish " }),
+    ));
+    assert_eq!(added["ok"], true, "{added:?}");
+    assert_eq!(added["result"]["agent"]["name"], "Prompt & tool polish");
+
+    let mut rename = |name: &str| {
+        let frame = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "set_name", "arguments": { "name": name } }
+        });
+        let action = DoneServer::new(&entity_id)
+            .handle_message(&frame.to_string())
+            .action
+            .expect("the MCP call produces an action");
+        state.on_agent_mcp_action(&entity_id, &renamed, action)
+    };
+    let taken = rename("prompt & TOOL  polish").expect_err("another agent has it");
+    assert!(taken.contains("already called"), "{taken}");
+    rename(" Fix  a\tflaky test ").expect("four words fit");
+    assert_eq!(
+        listed(&mut state, &entity_id, &renamed)["name"],
+        "Fix a flaky test"
     );
 }
 

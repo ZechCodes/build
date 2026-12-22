@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConversationInbox } from "../src/core/conversationInbox.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
 
@@ -216,10 +216,58 @@ it("keeps saying what stayed unread until the reader acts", async () => {
   expect(notice.hidden).toBe(true);
 });
 
-it("asks to be redrawn when a visible clock next changes", () => {
+it("shows no last-activity time on any row and schedules no clock redraw (#201)", () => {
   mount();
-  expect(update()).toBe(Date.parse("2026-12-14T11:52:00Z") + 9 * 60_000);
+  expect(update()).toBeNull();
+  expect(list.querySelectorAll(".conversation-row")).not.toHaveLength(0);
+  expect(list.querySelector(".conversation-row time")).toBeNull();
+  update({ face: "projects", folds: new Map() });
+  expect(list.querySelector(".conversation-row time")).toBeNull();
   expect(update({ visible: false })).toBeNull();
+});
+
+describe("tasks grouped by project (#201)", () => {
+  const taskRow = (taskId, fields = {}) => ({ taskId, title: taskId, number: 7, deviceId: "laptop", projectId: "project-1",
+    projectKey: "laptop/project-1", unreadCount: 0, statusLabel: "In progress", facts: "Assigned", lastMessageMs: NOW - 1000, ...fields });
+  const feedWith = (tasks) => ({ ...twoDevices(), tasks });
+  const projectRows = () => names('[data-inbox-group="project:laptop/project-1"]');
+  const key = (taskId) => `task:${JSON.stringify(["laptop/project-1", taskId])}`;
+  const tasks = () => [taskRow("Open task"), taskRow("Done task", { done: true, doneAtMs: NOW - 1000, statusLabel: "Done" }),
+    taskRow("Closed task", { closed: true, closedAtMs: NOW - 1000, statusLabel: "Closed" })];
+
+  it("lists only active watched tasks beside every agent row, and keeps Done in the status grouping", () => {
+    mount();
+    update({ feed: feedWith(tasks()), face: "projects", folds: new Map(), activeKey: key("Done task") });
+    expect(projectRows()).toEqual(["Rail fix", "Open task", "Quiet"].sort((a, b) => projectRows().indexOf(a) - projectRows().indexOf(b)));
+    expect(projectRows()).toHaveLength(3);
+    expect(list.querySelector('[data-inbox-group="project:laptop/project-1"] .conversation-group-count').textContent).toBe("3");
+    extra = { feed: feedWith(tasks()), face: "inbox", activeKey: key("Done task") };
+    update();
+    for (const group of ["idle", "done", "closed"]) list.querySelector(`[data-inbox-group="${group}"] .conversation-heading`).click();
+    const shownTasks = [...list.querySelectorAll('[data-kind="task"] .conversation-name')].map(e => e.textContent).sort();
+    expect(shownTasks).toEqual(["Closed task", "Done task", "Open task"]);
+  });
+
+  it("says the task's column and follows a move from In progress to In review", () => {
+    mount();
+    const context = () => list.querySelector('[data-kind="task"] .conversation-context').textContent;
+    update({ feed: feedWith([taskRow("Open task")]), face: "projects", folds: new Map() });
+    expect(context()).toBe("#7 · In progress · Assigned");
+    update({ feed: feedWith([taskRow("Open task", { statusLabel: "In review" })]), face: "projects", folds: new Map() });
+    expect(context()).toBe("#7 · In review · Assigned");
+  });
+
+  it("drops a selected task the moment it is unwatched or finishes", () => {
+    mount();
+    const selected = { face: "projects", folds: new Map(), activeKey: key("Open task") };
+    update({ feed: feedWith([taskRow("Open task")]), ...selected });
+    expect(projectRows()).toContain("Open task");
+    update({ feed: feedWith([]), ...selected });
+    expect(projectRows()).not.toContain("Open task");
+    update({ feed: feedWith([taskRow("Open task")]), ...selected });
+    update({ feed: feedWith([taskRow("Open task", { done: true, doneAtMs: NOW, unreadCount: 2 })]), ...selected });
+    expect(projectRows()).not.toContain("Open task");
+  });
 });
 
 it("passes the project filter to the creation editor", () => {
@@ -229,4 +277,17 @@ it("passes the project filter to the creation editor", () => {
   document.querySelector("#inbox-add button").click();
   document.querySelector('[data-inbox-create="agent"]').click();
   expect(calls.create).toHaveBeenCalledWith("agent", "laptop/project-1", document.querySelector("#inbox-add button"));
+});
+
+it("only says caught up when a chosen device's list is in the cache", () => {
+  mount({ onDeviceFilter: vi.fn() });
+  const hint = () => document.querySelector("#group-unread .conversation-empty").textContent;
+  const empty = (boards) => ({ ...liveFeedSnapshot({}, {}, {}, "laptop"),
+    devices: Object.fromEntries(Object.entries(boards).map(([id, boardListed]) => [id, { boardListed }])) });
+  update({ feed: empty({}) });
+  expect(hint()).toBe("No conversations synced yet");
+  update({ feed: empty({ laptop: true, server: false }) });
+  expect(hint()).toBe("You’re all caught up");
+  update({ feed: empty({ laptop: true, server: false }), deviceFilter: "server" });
+  expect(hint()).toBe("No conversations synced yet");
 });

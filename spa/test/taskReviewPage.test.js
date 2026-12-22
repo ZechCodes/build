@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { wipeCache } from "../src/core/localCache.js";
 import { wipeUiRecords } from "../src/core/localUiStore.js";
 import { rememberReviewSupport } from "../src/core/taskReviewSupport.js";
 import { writeReviewRecord } from "../src/core/taskReviewCache.js";
 import { mountTaskReviewPage } from "../src/core/taskReviewPage.js";
+import { COLD_REVIEW_RETRY_DELAYS_MS } from "../src/core/coldReviewRead.js";
 import fixture from "../../fixtures/api/v1/tasks.review.get.json";
 import prFixture from "../../fixtures/api/v1/tasks.review.open.json";
 import { painted } from "./waits.js";
@@ -226,4 +227,81 @@ it("hides More and recovers the verdict controls after a cold review read times 
     expect(document.querySelector("[data-review-more]").hidden).toBe(false);
     expect(document.querySelector("[data-review-error]").hidden).toBe(true);
   } finally { vi.useRealTimers(); }
+});
+
+describe("when device support arrives after the page opens", () => {
+  const prSupport = { ...support, pullRequests: true, comments: true };
+  let reviewReads;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    reviewReads = vi.fn().mockRejectedValue(new Error("Request timed out"));
+  });
+  afterEach(() => { page.dispose(); vi.useRealTimers(); });
+
+  // The cache settles on real turns, so only the retry schedule is on the fake clock.
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  async function settled(until) {
+    for (let count = 0; count < 2000 && !until(); count++) await turn();
+    expect(until()).toBe(true);
+  }
+  const retryScheduled = (reads) => settled(() => reviewReads.mock.calls.length === reads && vi.getTimerCount() === 1);
+  async function idleTurns() { for (let count = 0; count < 50; count++) await turn(); }
+
+  const supportArrives = (over = {}) => rememberReviewSupport(scope.deviceId, { reviews: { ...prSupport, ...over } });
+  async function openWithoutSupport() {
+    const callRpc = vi.fn((method) => method === "tasks.review.get" ? reviewReads() : new Promise(() => {}));
+    page = mountTaskReviewPage(document.querySelector("#review"), { ...scope, callRpc, workspaces: () => [], task: () => ({ id: scope.taskId }) });
+    await page.ready;
+    await idleTurns();
+    expect(reviewReads).not.toHaveBeenCalled();
+  }
+  async function followsSchedule(readsBefore) {
+    let reads = readsBefore;
+    for (const delay of COLD_REVIEW_RETRY_DELAYS_MS) {
+      await retryScheduled(reads);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(reviewReads).toHaveBeenCalledTimes(reads);
+      await vi.advanceTimersByTimeAsync(1);
+      await settled(() => reviewReads.mock.calls.length > reads);
+      reads += 1;
+    }
+    await idleTurns();
+    expect(reviewReads).toHaveBeenCalledTimes(reads);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+
+  it("keeps retrying a timed-out read on the existing schedule", async () => {
+    await openWithoutSupport();
+    await supportArrives();
+    await followsSchedule(1);
+  });
+
+  it("offers the verdict controls once a retry succeeds", async () => {
+    reviewReads.mockReset().mockRejectedValueOnce(new Error("Request timed out")).mockResolvedValue(prFixture.result);
+    await openWithoutSupport();
+    await supportArrives();
+    await retryScheduled(1);
+    await vi.advanceTimersByTimeAsync(COLD_REVIEW_RETRY_DELAYS_MS[0]);
+    await painted(() => document.querySelector('[data-review-verdict="approve"]'));
+    expect(reviewReads).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops retrying once the page closes", async () => {
+    await openWithoutSupport();
+    await supportArrives();
+    await retryScheduled(1);
+    page.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.runAllTimersAsync();
+    await idleTurns();
+    expect(reviewReads).toHaveBeenCalledTimes(1);
+  });
+
+  it("replaces the running retry when support changes again", async () => {
+    await openWithoutSupport();
+    await supportArrives();
+    await retryScheduled(1);
+    await supportArrives({ commits: true });
+    await followsSchedule(2);
+  });
 });

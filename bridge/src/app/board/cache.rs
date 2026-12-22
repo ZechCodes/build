@@ -16,6 +16,7 @@ use super::super::board_index::{
 pub(in crate::app) use super::super::board_index::{
     DiffCacheEntry, DiffCacheKey, ExternalScanCache,
 };
+use super::super::checkout_counts::{Answers, Reuse};
 use super::super::snapshot_projection::incremental::PeriodicProjection;
 use super::super::{AppMutex, AppState, CacheEffect, OffLockJob, RefreshClaim};
 use super::refresh_install_timing::{dispose, Disposal, RefreshInstallTiming};
@@ -40,6 +41,7 @@ pub(in crate::app) struct DiffRefreshJob {
     pub(in crate::app) refresh: DiffCacheRefresh,
     pub(in crate::app) claim: Option<RefreshClaim>,
     pub(in crate::app) observer: Option<DiffComputeObserver>,
+    pub(in crate::app) answers: Answers,
 }
 
 /// Only a changed run stat still needs a projection after installation.
@@ -116,7 +118,8 @@ impl OffLockJob for DiffRefreshJob {
     }
 
     fn decide(self) -> Option<DiffCacheEntry> {
-        self.refresh.compute(self.observer.as_ref())
+        self.refresh
+            .compute_with(self.observer.as_ref(), &self.answers)
     }
 
     fn apply(state: &mut AppState, claim: RefreshClaim, entry: Option<DiffCacheEntry>) {
@@ -304,11 +307,20 @@ impl DiffCacheRefresh {
         }
     }
 
-    /// The git work, on a thread that holds no lock. `None` means the compute
-    /// failed and the cache keeps whatever it was already serving.
+    /// [`compute_with`](Self::compute_with), counting everything again.
     pub(in crate::app) fn compute(
         &self,
         observer: Option<&DiffComputeObserver>,
+    ) -> Option<DiffCacheEntry> {
+        self.compute_with(observer, &Answers::counted())
+    }
+
+    /// The git work, on a thread that holds no lock. `None` means the compute
+    /// failed and the cache keeps whatever it was already serving.
+    fn compute_with(
+        &self,
+        observer: Option<&DiffComputeObserver>,
+        answers: &Answers,
     ) -> Option<DiffCacheEntry> {
         if let Some(observer) = observer {
             observer(&self.key());
@@ -320,14 +332,14 @@ impl DiffCacheRefresh {
                 base_branch,
             } => Some(DiffCacheEntry::RunStat {
                 run_id: run_id.clone(),
-                stat: run_diffstat(worktree, base_branch),
+                stat: answers.run_stat(worktree, base_branch),
             }),
             Self::ExternalScan {
                 project_id,
                 worktrees,
                 base_branch,
                 excluded,
-            } => match worktrees.discover(base_branch, excluded) {
+            } => match answers.discover(worktrees, base_branch, excluded) {
                 Ok(scanned) => Some(DiffCacheEntry::ExternalScan {
                     project_id: project_id.clone(),
                     worktrees: scanned,
@@ -343,7 +355,7 @@ impl DiffCacheRefresh {
                 workspace_id,
                 repositories,
             } => {
-                let summary = workspace_work_summary(repositories);
+                let summary = workspace_work_summary(repositories, answers);
                 Some(DiffCacheEntry::WorkspaceSummary {
                     workspace_id: workspace_id.clone(),
                     repositories: repositories.clone(),
@@ -414,11 +426,14 @@ pub(in crate::app) enum DiffCacheRefresh {
     },
 }
 
-pub(in crate::app) fn workspace_work_summary(repositories: &[std::path::PathBuf]) -> Value {
+pub(in crate::app) fn workspace_work_summary(
+    repositories: &[std::path::PathBuf],
+    answers: &Answers,
+) -> Value {
     if repositories.is_empty() {
         return Value::Null;
     }
-    let Ok(summary) = crate::gitgui::aggregate_work_summary(repositories) else {
+    let Ok(summary) = answers.work_summary(repositories) else {
         return Value::Null;
     };
     json!({
@@ -714,9 +729,14 @@ impl AppState {
     ///
     /// Single-flight and non-blocking: a refresh already running absorbs this
     /// call, and one that starts here runs on a thread that holds nothing. No
-    /// age test — the caller has already decided it wants the git work done.
+    /// age test — the caller has already decided it wants the git work done,
+    /// so it is done whatever the checkout's watcher has seen.
     pub(in crate::app) fn refresh_now(&mut self, refresh: DiffCacheRefresh) {
-        if let Some(job) = self.claim_diff_refresh(refresh) {
+        self.start_diff_refresh(refresh, Reuse::Never);
+    }
+
+    fn start_diff_refresh(&mut self, refresh: DiffCacheRefresh, reuse: Reuse) {
+        if let Some(job) = self.claim_diff_refresh(refresh, reuse) {
             self.run_off_lock(job);
         }
     }
@@ -724,17 +744,19 @@ impl AppState {
     pub(super) fn claim_diff_refresh(
         &mut self,
         refresh: DiffCacheRefresh,
+        reuse: Reuse,
     ) -> Option<DiffRefreshJob> {
         let claim = self.board.diff_mut().claim_refresh(refresh.key())?;
         Some(DiffRefreshJob {
             refresh,
             claim: Some(claim),
             observer: self.diff_compute_observer.clone(),
+            answers: Answers::kept(Arc::clone(self.watchers.counts()), reuse),
         })
     }
 
-    /// [`AppState::refresh_now`] unless what it would replace is younger than
-    /// `ttl`. The stamp comes from the caller because the caller has just read
+    /// Refresh unless what it would replace is younger than `ttl`. A value that
+    /// only aged can be answered from counts that still stand. The stamp comes from the caller because the caller has just read
     /// it: nothing here looks a timestamp up by which cache it belongs to.
     pub(in crate::app) fn refresh_if_stale(
         &mut self,
@@ -744,7 +766,7 @@ impl AppState {
     ) {
         let stale = computed_at.is_none_or(|at| self.diff_cache_is_stale(at, ttl));
         if stale {
-            self.refresh_now(refresh);
+            self.start_diff_refresh(refresh, Reuse::replacing(computed_at));
         }
     }
 

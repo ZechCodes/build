@@ -124,6 +124,7 @@ fn an_id_the_catalog_does_not_know_is_the_cli_s_to_judge() {
 
 fn listed(id: &str, label: &str, hidden: bool, efforts: &[&str]) -> ListedModel {
     ListedModel {
+        resolved_id: None,
         id: id.into(),
         label: label.into(),
         hidden,
@@ -238,4 +239,62 @@ fn the_whole_catalog_says_the_version_it_read() {
 
     assert_eq!(offer.cli_version, Some(Version::parse("0.86.1").unwrap()));
     assert_eq!(offer.models.len(), 4);
+}
+
+#[test]
+fn claude_discovers_an_unknown_pinned_model_and_labels_its_moving_alias() {
+    let reading = CliReading {
+        version: Some(Version::parse("2.1.354").unwrap()),
+        listed: Some(vec![
+            ListedModel {
+                resolved_id: None,
+                id: "claude-opus-99-7".into(),
+                label: "Claude Opus 99.7".into(),
+                hidden: false,
+                efforts: vec!["high".into(), "max".into(), "unknown".into()],
+            },
+            ListedModel {
+                resolved_id: Some("claude-opus-99-7".into()),
+                id: "opus".into(),
+                label: "Latest Opus (Claude Opus 99.7)".into(),
+                hidden: false,
+                efforts: vec!["high".into(), "max".into()],
+            },
+        ]),
+    };
+    for provider in [
+        crate::models::AgentProvider::Claude,
+        crate::models::AgentProvider::ClaudeAdk,
+    ] {
+        let harness = crate::harness::harness_for(provider);
+        let offer = harness.offer(Some(&reading));
+        let model = &offer.models[0];
+        assert_eq!(model.id, "claude-opus-99-7");
+        assert_eq!(model.efforts, ["high", "max"]);
+        assert_eq!(model.context_window, None);
+        assert_eq!(offer.models[1].label, "Latest Opus (Claude Opus 99.7)");
+        assert!(offer.refusal("claude-opus-5-5", "Claude").is_none());
+    }
+}
+
+#[test]
+fn claude_does_not_offer_a_resolved_alias_below_its_known_cli_minimum() {
+    let reading = CliReading {
+        version: Some(Version::parse("2.1.280").unwrap()),
+        listed: Some(vec![ListedModel {
+            id: "opus".into(),
+            resolved_id: Some("claude-opus-99-7".into()),
+            label: "Latest Opus".into(),
+            hidden: false,
+            efforts: vec![],
+        }]),
+    };
+    let known = [option(
+        "claude-opus-99-7",
+        "Claude Opus 99.7",
+        Some("2.1.354"),
+    )];
+    let offer = ModelOffer::claude(&known, Some(&reading), &EFFORTS);
+    assert!(offer.models.is_empty());
+    assert_eq!(offer.unavailable[0].id, "claude-opus-99-7");
 }

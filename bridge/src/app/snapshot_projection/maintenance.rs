@@ -18,6 +18,7 @@ pub(in crate::app) struct MaintenanceInputs {
     projects: super::source_publication::PeriodicSources,
     tasks: super::task_observations::ProjectTaskRefresh,
     observations: super::observations::SnapshotObservationRefresh,
+    device_isolation: super::device_isolation::DeviceIsolationRefresh,
 }
 
 pub(in crate::app) struct MaintenanceResults {
@@ -26,6 +27,7 @@ pub(in crate::app) struct MaintenanceResults {
     projects: super::source_publication::LoadedSources,
     tasks: super::task_observations::LoadedProjectTaskRefresh,
     observations: super::observations::RenderedSnapshotObservations,
+    device_isolation: super::device_isolation::DeviceIsolationObservation,
 }
 
 impl MaintenanceInputs {
@@ -38,12 +40,14 @@ impl MaintenanceInputs {
         // reads are independent, so keep rendering out of the interval.
         let tasks = tasks.read();
         let observations = self.observations.load();
+        let device_isolation = self.device_isolation.observe();
         MaintenanceResults {
             workspaces,
             board,
             projects,
             tasks: tasks.prepare(),
             observations,
+            device_isolation,
         }
     }
 }
@@ -69,6 +73,7 @@ impl MaintenanceInstall<'_> {
         self.0.claim_board_refresh(results.board, jobs);
         self.0.install_project_task_refresh(results.tasks);
         results.projects.install(self.0);
+        self.0.install_device_isolation(results.device_isolation);
     }
 }
 
@@ -104,6 +109,7 @@ impl AppState {
             projects: super::source_publication::PeriodicSources::capture(self),
             tasks: self.capture_project_task_refresh(),
             observations: self.capture_snapshot_observations(),
+            device_isolation: self.capture_device_isolation_refresh(),
         }
     }
 
@@ -163,7 +169,8 @@ impl AppState {
         self
     }
 
-    fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) {
+    /// Answers whether clients now read what this pass observed.
+    fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) -> bool {
         // Capture can retire plan documents. Install updates device-wide
         // registries before the prepared projection replaces the read view.
         let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.capture");
@@ -182,7 +189,19 @@ impl AppState {
             ),
             None => ("none", PublishTimings::skipped()),
         };
+        let accepted = publish.outcome == "accepted";
         sink(&timings.line(mode, capture, install, publish));
+        accepted
+    }
+
+    /// Observe isolation again now rather than on the next periodic pass, and
+    /// publish it. A pass that loses to another publication is repeated.
+    pub(in crate::app) fn republish_isolation(state: &AppMutex) -> Result<(), String> {
+        const ATTEMPTS: usize = 3;
+        (0..ATTEMPTS)
+            .any(|_| Self::maintenance_tick(state, |line| crate::logline::say(line)))
+            .then_some(())
+            .ok_or_else(|| "this device's settings could not be updated".to_string())
     }
 
     pub(in crate::app) fn spawn_snapshot_maintenance(state: &Arc<AppMutex>) {
@@ -207,7 +226,7 @@ impl AppState {
                     return;
                 };
                 off_the_workers(move || {
-                    Self::maintenance_tick(&state, |line| crate::logline::say(line))
+                    Self::maintenance_tick(&state, |line| crate::logline::say(line));
                 })
                 .await;
             }

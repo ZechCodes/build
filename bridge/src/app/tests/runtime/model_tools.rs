@@ -8,6 +8,8 @@ use crate::harness::installed::{CliProbe, CliReading, ListedModel, Readings};
 use crate::harness::SessionStatusSnapshot;
 use crate::mcp::BridgeAction;
 
+mod claude_discovery;
+
 struct ModelTool {
     state_root: tempfile::TempDir,
     _repo: tempfile::TempDir,
@@ -360,6 +362,7 @@ impl CliProbe for CodexOffer {
         CliReading {
             version: None,
             listed: Some(vec![ListedModel {
+                resolved_id: None,
                 id: "gpt-6-sol".into(),
                 label: "GPT-6-Sol".into(),
                 hidden: false,

@@ -294,3 +294,35 @@ describe("mountSplitButton in-flight guard (DOM)", () => {
     expect(second.calls).toEqual(["merge_prune"]);
   });
 });
+
+describe("an option that cannot be taken right now", () => {
+  const blocked = [{ ...OPTIONS[0], disabled: true }, OPTIONS[1]];
+  const mountBlocked = (run) => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    mountSplitButton(container, { options: blocked, run });
+    return container;
+  };
+
+  it("is disabled on the button and in the menu, and runs from neither", () => {
+    const runSpec = pendingRun();
+    const container = mountBlocked(runSpec.run);
+    const primary = container.querySelector(".btn:not(.caret)");
+    const row = container.querySelector('.mi[data-action="merge_prune"]');
+    expect(primary.disabled).toBe(true);
+    expect(container.querySelector(".caret").disabled).toBe(false);
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    row.click();
+    expect(runSpec.calls).toEqual([]);
+    container.querySelector('.mi[data-action="commit"]').click();
+    expect(runSpec.calls).toEqual(["commit"]);
+  });
+
+  it("stays disabled after another option fails", async () => {
+    const container = mountBlocked(async () => { throw new Error("refused"); });
+    container.querySelector('.mi[data-action="commit"]').click();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(container.querySelector(".btn:not(.caret)").disabled).toBe(true);
+    expect(container.querySelector(".caret").disabled).toBe(false);
+  });
+});

@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.56.0",
+    "api_version": "3.57.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -31,7 +31,9 @@
       "branches.finishDelete",
       "bridge.check_update",
       "bridge.epoch",
+      "bridge.install_rift",
       "bridge.install_update",
+      "bridge.rift_install_status",
       "bridge.stats",
       "bridge.update_status",
       "capture.answer",
@@ -142,6 +144,7 @@
       "push.revokeKey",
       "requests.priority",
       "requests.receipts",
+      "rift.install",
       "rtc.candidateDiagnostics",
       "rtc.clientLanCache",
       "rtc.close",

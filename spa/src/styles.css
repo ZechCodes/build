@@ -455,6 +455,8 @@ input.mini {
     [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=image]), textarea):read-only:not(:disabled) {
   color:var(--ink2); cursor:default;
 }
+/* A refused agent name (core/agentNameField.js) marks the field its note is under. */
+input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .task-compose-title { font-weight:550; }
 .task-compose-title::placeholder { font-weight:400; }
 /* The glass composer wears the field frame on its panel. */
@@ -512,6 +514,9 @@ input.mini {
 .bridge-update-command { margin:6px 0 0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all; }
 .bridge-update-confirm { margin-top:14px; padding:12px 14px; border:1px solid var(--amber); border-radius:9px; max-width:520px; }
 .bridge-update-confirm p { margin:0; }
+.rift-install { margin-top:4px; max-width:520px; }
+.rift-install p { margin:0 0 8px; overflow-wrap:anywhere; }
+.rift-install p:empty { display:none; }
 #device-projects-path { overflow-wrap:anywhere; }
 body.inbox-collapsed #root.device-settings { padding-top:calc(48px + env(safe-area-inset-top, 0px)); }
 
@@ -1056,8 +1061,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
   background:var(--accent-soft); filter:none; }
 .csbox-actions .splitbtn .btn.primary.caret { padding:0 6px; border-left-color:currentColor; border-radius:0 7px 7px 0; }
 .csbox-actions .splitbtn .btn:only-child { border-radius:7px; }
-.csbox .githint:empty { display:none; }
-.csbox .githint { display:block; padding-bottom:6px; }
+.csbox .hint:empty { display:none; }
+.csbox .hint { display:block; padding-bottom:6px; }
 @media (max-width: 720px) { .csbox .csinput { max-height:30vh; } }
 /* The Changes surface fills the flush tab body: .changes2 is a .pane-split, so
    the row's width, centring and gutters are the shell's, and only what is
@@ -1266,6 +1271,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu[hidden] { display:none; }
 .splitmenu .mi { padding:9px 13px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
 .splitmenu .mi:hover { background:var(--accent-soft); }
+.splitmenu .mi[aria-disabled="true"] { opacity:.5; cursor:default; }
 .splitmenu .mi .mt { color:var(--ink); font-weight:550; }
 .splitmenu .mi .md { color:var(--dim); font-size:11px; }
 /* A destructive option (force push) is named in red where it is READ — in the

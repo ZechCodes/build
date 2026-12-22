@@ -39,6 +39,7 @@ pub(in crate::app) struct SnapshotObservations {
     project_tasks: Mutex<BTreeMap<String, task_observations::ProjectTaskRows>>,
     projects: Mutex<BTreeMap<String, ProjectObservation>>,
     environments: Mutex<BTreeMap<String, ProjectObservation>>,
+    device_isolation: device_isolation::DeviceIsolation,
     workspace_reviews: BTreeMap<String, WorkspaceReviewObservation>,
     pending_review_publications: BTreeMap<(String, String), std::sync::Weak<()>>,
 }
@@ -153,6 +154,7 @@ impl AppState {
         record_phase("snapshot.cli_readings", None);
         self.revive_parked_projects();
         self.warm_environment_snapshot_observations();
+        self.observe_device_isolation();
         record_phase("snapshot.project_and_environment_warmup", None);
         let warmup = self.warm_snapshot_board_observations(batch_warmup);
         record_phase("snapshot.board_warmup_before_workspace_refresh", warmup);
@@ -521,6 +523,7 @@ fn put_changed(
 }
 
 mod attention_notices;
+mod device_isolation;
 mod environments;
 mod history;
 pub(in crate::app) mod incremental;

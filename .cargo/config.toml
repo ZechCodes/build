@@ -1,0 +1,4 @@
+# Project-scoped guard for heavy builds; a no-op on machines without a
+# heavy-build policy. See docs/heavy-builds.md.
+[build]
+rustc-wrapper = "scripts/rustc-guard.sh"

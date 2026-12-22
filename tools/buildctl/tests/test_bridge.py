@@ -41,6 +41,8 @@ class FakeRunner:
         self.restart_invocation = ""
         self.restart_intent = None
         self.transport_log = None
+        self.gate_status = 0
+        self.gate_calls = []
 
     def capture(self, args, *, env, text):
         assert text is False
@@ -56,9 +58,9 @@ class FakeRunner:
             code = 0 if self.ancestor else 1
         elif "worktree" in args:
             self.worktree(args)
-        elif "cargo" in args:
+        elif "cargo" in args or args[1].endswith("/heavy-build.sh"):
             assert diagnostics is True
-            code = self.cargo(args, cwd, env)
+            code, stderr = self.build(args, cwd, env, stderr)
         elif args[0] == "systemctl":
             output, code = self.systemctl(args)
         elif args[-1] == "install-runtime-launcher" and Path(args[0]) in self.legacy_binaries:
@@ -100,6 +102,38 @@ class FakeRunner:
         binary.write_text("fake binary " + self.sha)
         binary.chmod(0o700)
         return 0
+
+    def build(self, args, cwd, env, stderr):
+        if "cargo" in args:
+            return self.cargo(args, cwd, env), stderr
+        return self.heavy_gate(args, cwd, env)
+
+    def heavy_gate(self, args, cwd, env):
+        """Stand in for the trusted gate: refuse, or run its command with the gated target."""
+        self.gate_calls.append((args, cwd, env))
+        assert args[0] == "sh" and cwd.name == "bridge"
+        if self.gate_status:
+            return self.gate_status, "heavy-build: refused: policy drive missing"
+        target = self.home / "heavy/cargo-target" / env["BUILD_HEAVY_CHECKOUT_KEY"]
+        tools = self.home / "gate-tools"
+        tools.mkdir(exist_ok=True)
+        cargo = tools / "cargo"
+        cargo.write_text(
+            '#!/bin/sh\n'
+            '[ "$*" = "build --release --locked --bin build-bridge" ] || exit 9\n'
+            'mkdir -p "$CARGO_TARGET_DIR/release"\n'
+            'printf "gated binary %s" "$FAKE_SHA" > "$CARGO_TARGET_DIR/release/build-bridge"\n'
+        )
+        cargo.chmod(0o700)
+        gated = dict(
+            env,
+            PATH=f"{tools}:{os.environ['PATH']}",
+            CARGO_TARGET_DIR=str(target),
+            BUILD_HEAVY_CARGO_TARGET_DIR=str(target),
+            FAKE_SHA=self.sha,
+        )
+        result = subprocess.run(args[2:], cwd=cwd, env=gated, capture_output=True, text=True)
+        return result.returncode, result.stderr
 
     def systemctl(self, args):
         assert args[1] == "--user"
@@ -728,3 +762,89 @@ def test_deploy_ignores_ready_evidence_superseded_by_a_pending_signal(setup):
     )
     with pytest.raises(BuildctlError, match="verification"):
         bridge.deploy()
+
+
+def install_policy(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("HEAVY_ROOT=/unused\n")
+    return path
+
+
+def install_trusted_gate(bridge):
+    gate = bridge.repo / "scripts/heavy-build.sh"
+    gate.parent.mkdir(parents=True)
+    gate.write_text("# the operator checkout's gate\n")
+    return gate
+
+
+@pytest.mark.parametrize("location", ["default", "xdg", "explicit"])
+def test_policy_machine_builds_through_the_trusted_gate(setup, monkeypatch, tmp_path, location):
+    bridge, runner, env = setup
+    policy = {
+        "default": env.home / ".config/build/heavy-build.conf",
+        "xdg": tmp_path / "xdg/build/heavy-build.conf",
+        "explicit": tmp_path / "elsewhere/policy.conf",
+    }[location]
+    if location == "xdg":
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    if location == "explicit":
+        monkeypatch.setenv("BUILD_HEAVY_POLICY", str(policy))
+    install_policy(policy)
+    gate = install_trusted_gate(bridge)
+    monkeypatch.setenv("CARGO_TARGET_DIR", "/var/tmp/off-drive")
+
+    assert bridge.deploy()["current"] == A
+
+    (args, cwd, build_env), = runner.gate_calls
+    assert args[:2] == ["sh", str(gate)]
+    assert cwd == runner.worktree_path / "bridge"
+    assert build_env["BUILD_HEAVY_POLICY"] == str(policy)
+    assert build_env["BUILD_HEAVY_CHECKOUT_KEY"] == "buildctl/dev"
+    assert "CARGO_TARGET_DIR" not in build_env
+    assert not any("cargo" in call for call, _, _ in runner.calls)
+    staged = env.binary_dir / A / "build-bridge"
+    assert staged.read_text() == "gated binary " + A
+    assert runner.installed == staged
+
+
+def test_older_refs_use_the_operator_gate_not_their_own(setup):
+    bridge, runner, env = setup
+    install_policy(env.home / ".config/build/heavy-build.conf")
+    gate = install_trusted_gate(bridge)
+    bridge.deploy()
+    (args, _, _), = runner.gate_calls
+    assert Path(args[1]) == gate
+    assert not Path(args[1]).is_relative_to(runner.worktree_path)
+
+
+def test_gate_refusal_stops_before_installation(setup):
+    bridge, runner, env = setup
+    install_policy(env.home / ".config/build/heavy-build.conf")
+    install_trusted_gate(bridge)
+    runner.gate_status = 78
+    with pytest.raises(BuildctlError):
+        bridge.deploy()
+    assert runner.installed is None
+    assert bridge.records()["current"] is None
+    assert not (env.binary_dir / A).exists()
+    assert not runner.worktree_path.exists()
+
+
+def test_policy_without_trusted_gate_refuses_before_any_build(setup):
+    bridge, runner, env = setup
+    install_policy(env.home / ".config/build/heavy-build.conf")
+    with pytest.raises(BuildctlError, match="heavy-build policy"):
+        bridge.deploy()
+    assert not any("worktree" in args for args, _, _ in runner.calls)
+    assert runner.gate_calls == []
+    assert runner.installed is None
+
+
+def test_without_policy_the_build_is_unchanged(setup):
+    bridge, runner, _ = setup
+    install_trusted_gate(bridge)
+    bridge.deploy()
+    assert runner.gate_calls == []
+    (args, _, build_env), = [c for c in runner.calls if "cargo" in c[0]]
+    assert args[:4] == ["nice", "-n", "10", "cargo"]
+    assert build_env["CARGO_TARGET_DIR"].endswith("/target")

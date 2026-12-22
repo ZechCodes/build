@@ -336,6 +336,58 @@ mod tests {
     use crate::reviews::sync::reconcile::tests::Fixture;
 
     #[test]
+    fn receiver_watch_hint_publishes_the_head_without_waiting_for_poll() {
+        let fixture = Fixture::new();
+        let receiver = fixture.review().bindings[0]
+            .receiving_repository
+            .canonicalize()
+            .unwrap();
+        let (sender, invalidations) = mpsc::channel();
+        let mut worker = Worker::new(
+            fixture.store.clone(),
+            Arc::new(move |result| sender.send(result).unwrap()),
+        );
+        let (observed, hints) = mpsc::channel();
+        let enqueue = worker.enqueue.clone();
+        worker.enqueue = Arc::new(move |path| {
+            enqueue(path.clone());
+            let _ = observed.send(path);
+        });
+        let stopped = AtomicBool::new(false);
+        worker.turn_at(&stopped, Instant::now());
+        assert!(invalidations.try_recv().unwrap().persisted);
+        assert!(worker.scanning.is_none());
+
+        let head = fixture.commit("watch-hint.txt");
+        fixture.push();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .expect("the receiver watch reports the push");
+            if hints
+                .recv_timeout(remaining)
+                .expect("the receiver watch reports the push")
+                == receiver
+            {
+                break;
+            }
+        }
+
+        let now = Instant::now();
+        worker.poll_after = now + POLL;
+        worker.turn_at(&stopped, now);
+        worker.turn_at(&stopped, now + Duration::from_secs(2));
+        assert!(invalidations.try_recv().unwrap().persisted);
+        let saved = fixture.review();
+        assert_eq!(saved.snapshots.len(), 2);
+        assert_eq!(
+            saved.snapshots[1].directories[0].head.as_deref(),
+            Some(head.as_str())
+        );
+    }
+
+    #[test]
     fn periodic_poll_recovers_latest_receiver_when_all_metadata_events_are_dropped() {
         let fixture = Fixture::new();
         let workspace = fixture.review().workspace_id;

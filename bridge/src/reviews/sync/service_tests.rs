@@ -4,6 +4,9 @@ use super::*;
 use crate::reviews::records::Review;
 use tokio::sync::mpsc;
 
+// Allow the 30-second recovery poll as well as scheduling and Git work.
+const WATCHDOG: Duration = Duration::from_secs(45);
+
 struct Running {
     alive: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
@@ -37,7 +40,7 @@ impl Running {
         }
     }
     async fn invalidated(&mut self, task: &str) {
-        let result = tokio::time::timeout(Duration::from_secs(8), self.invalidations.recv())
+        let result = tokio::time::timeout(WATCHDOG, self.invalidations.recv())
             .await
             .expect("service reconciles without connected clients")
             .expect("service keeps its invalidation sender alive");
@@ -45,7 +48,7 @@ impl Running {
         assert!(result.persisted);
     }
     async fn published(&mut self, fixture: &Fixture, expected_head: &str) -> Review {
-        tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::time::timeout(WATCHDOG, async {
             loop {
                 let result = self
                     .invalidations
@@ -70,9 +73,17 @@ impl Running {
     }
     async fn stop(&mut self) {
         self.alive.store(false, Ordering::Release);
-        self.handle.take();
-        // Let the short idle tick release metadata watchers before fixture cleanup.
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        self.drop_handle().await;
+    }
+    async fn drop_handle(&mut self) {
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+        let mut turns = handle.completed_turn.clone();
+        drop(handle);
+        tokio::time::timeout(WATCHDOG, async { while turns.changed().await.is_ok() {} })
+            .await
+            .expect("review sync worker stops after its handle is dropped");
     }
 }
 impl Drop for Running {
@@ -136,7 +147,7 @@ async fn terminal_pushes_publish_while_alive_and_a_burst_collapses_to_the_latest
     // in flight finish before the first push changes the receiver.
     running.paused.store(true, Ordering::Release);
     tokio::time::timeout(
-        Duration::from_secs(8),
+        WATCHDOG,
         running.handle.as_mut().unwrap().wait_for_completed_turn(),
     )
     .await
@@ -164,8 +175,7 @@ async fn dropping_service_handle_stops_future_push_admission() {
     let mut running = Running::start(&fixture);
     running.invalidated(fixture.task_id()).await;
     // Keep the liveness condition true: this tests handle cancellation itself.
-    running.handle.take();
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    running.drop_handle().await;
     let (fixture, _) = push(fixture, &["after-stop.txt"]).await;
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(review(&fixture).await.snapshots.len(), 1);

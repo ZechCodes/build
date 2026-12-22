@@ -253,6 +253,11 @@ pub(in crate::app) trait DeferredGitWork: Send {
     }
     fn invalidate(&self, app: &mut AppState);
 
+    /// The job publishes its own affected views and notices during invalidation.
+    fn publishes_changes(&self) -> bool {
+        false
+    }
+
     /// Write the result back. A stage that hands a next stage on returns it
     /// as the reply's work, for the drain to claim under this same guard.
     fn settle(&self, _app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {

@@ -19,6 +19,13 @@ const TASK_METHOD: &str = "tracker.task.get";
 const PARAGRAPH: &str =
     "Synthetic implementation note with a plain text description and a checklist.\n";
 
+#[derive(serde::Serialize)]
+struct Reply {
+    history: Value,
+    tasks: Vec<Value>,
+    board: Option<Value>,
+}
+
 fn prose(bytes: usize) -> String {
     let mut text = PARAGRAPH.repeat(bytes.div_ceil(PARAGRAPH.len()));
     text.truncate(bytes);
@@ -43,7 +50,7 @@ fn conversation(index: usize) -> Thread {
             None,
             NOW,
         );
-        let reply_bytes = if (index + turn) % 13 == 0 {
+        let reply_bytes = if (index + turn).is_multiple_of(13) {
             12_288
         } else {
             640 + 256 * (turn % 14)
@@ -110,8 +117,20 @@ fn publish_reply(slot: &ReadViewSlot, seed: &Thread, round: usize) {
     });
 }
 
+fn rebuild_candidate(threads: &[Thread], start: usize, count: usize) -> ReadViewSlot {
+    let candidate = ReadViewSlot::default();
+    let mut delta = SnapshotDelta::new(candidate.next_version());
+    for offset in 0..count {
+        let thread = &threads[(start + offset) % threads.len()];
+        delta = delta.put_history(&thread.agent.id, SharedHistory::warm(thread, None).unwrap());
+    }
+    assert!(candidate.publish_delta(delta));
+    candidate
+}
+
 fn exercise(slot: &ReadViewSlot, threads: &[Thread], worker: usize, round: usize, scale: usize) {
-    let source = &threads[(worker * 7 + round * 17) % threads.len()];
+    let source_index = (worker * 7 + round * 17) % threads.len();
+    let source = &threads[source_index];
     let view = slot.load();
     // A small fraction of requests take the large history path or need a warm
     // history. Most render a bounded conversation page from the immutable view.
@@ -121,11 +140,9 @@ fn exercise(slot: &ReadViewSlot, threads: &[Thread], worker: usize, round: usize
     } else {
         json!({"thread_limit": 40 + shape * 4})
     };
-    let transient_history = (shape == 0).then(|| SharedHistory::warm(source, None).unwrap());
-    let history = transient_history
-        .as_ref()
-        .unwrap_or_else(|| view.history(&source.agent.id).unwrap());
-    let page = history.render(&params);
+    let candidate =
+        (shape < 4).then(|| rebuild_candidate(threads, source_index, (shape + 2) * scale));
+    let page = view.history(&source.agent.id).unwrap().render(&params);
     let task_start = (worker * 31 + round * 13) % (TASKS * scale);
     let task_page = (0..16 + shape)
         .map(|offset| {
@@ -137,11 +154,16 @@ fn exercise(slot: &ReadViewSlot, threads: &[Thread], worker: usize, round: usize
         })
         .collect::<Vec<_>>();
     let (cache, worktrees) = diff_cache(8 + shape, worker * 64 + round);
-    let reply = json!({"history":page,"tasks":task_page,
-        "board":(shape < 3).then(|| view.get_owned("board.list", "")).flatten()});
+    let reply = Reply {
+        history: page,
+        tasks: task_page,
+        board: (shape < 3)
+            .then(|| view.get_owned("board.list", ""))
+            .flatten(),
+    };
     black_box(serde_json::to_vec(&reply).unwrap());
-    black_box((cache, worktrees));
-    if worker % 20 == 0 {
+    black_box((candidate, cache, worktrees));
+    if worker.is_multiple_of(20) {
         publish_reply(slot, &threads[worker / 20 * 13], round);
     }
 }
@@ -201,12 +223,17 @@ pub fn run(rounds: usize, scale: usize, mut sample: impl FnMut(&str, usize), tri
                     worker.send(round).unwrap();
                 }
                 for _ in batch {
-                    completed.recv().unwrap();
+                    completed
+                        .recv_timeout(Duration::from_secs(30))
+                        .expect("probe batch settled");
                 }
             }
             sample("round", round);
         }
+        sample("before_idle", rounds);
         std::thread::sleep(Duration::from_secs(3));
+        sample("idle_3s", rounds);
+        std::thread::sleep(Duration::from_secs(9));
         sample("plateau", rounds);
         trim();
         sample("trimmed", rounds);

@@ -60,7 +60,7 @@ def summarize(samples):
     by_phase = {row["phase"]: row for row in samples}
     rounds = [row for row in samples if row["phase"] == "round"]
     start, end = by_phase["parked"], rounds[-1]
-    plateau, trimmed = by_phase["plateau"], by_phase["trimmed"]
+    before, plateau, trimmed = (by_phase[phase] for phase in ("before_idle", "plateau", "trimmed"))
     if plateau["threads"] != 240:
         raise ValueError(f"expected 240 threads: {plateau}")
     if plateau["mode"] in {"arenas8", "both"} and plateau["malloc"]["arenas"] > 8:
@@ -76,6 +76,11 @@ def summarize(samples):
         "live_mib": plateau["live_bytes"] / (1024 * 1024),
         "rss_mib": plateau["rss_kib"] / 1024,
         "thp_mib": plateau["anon_huge_kib"] / 1024,
+        "unnamed_rw_mib": plateau["unnamed_rw_kib"] / 1024,
+        "before_idle_live_mib": before["live_bytes"] / (1024 * 1024),
+        "before_idle_rss_mib": before["rss_kib"] / 1024,
+        "before_idle_thp_mib": before["anon_huge_kib"] / 1024,
+        "before_idle_unnamed_rw_mib": before["unnamed_rw_kib"] / 1024,
         "faults_per_sec": faults / seconds,
         "faults_per_work": faults / (239 * len(rounds)),
         "work_seconds": seconds,

@@ -24,9 +24,10 @@ conversations, 190 worktrees and 700 tasks. Synthetic conversations contain
 50–100 messages with generated 256-byte to 12-KiB bodies and tool activity.
 The example keeps `Thread`, published `ReadViewSlot`/`SharedHistory`, task
 chunks, and `DiffCache` state live. Each of 239 workers renders pages, assembles
-reply envelopes, and allocates temporary diff summaries. Some warm a
-conversation or materialize the board, and 12 refresh an owner history each
-round. Work is issued in batches of 12. The main thread samples after each
+reply envelopes, and allocates temporary diff summaries. A quarter of the
+turns build and drop a candidate containing two to five owner histories per
+unit of scale. Some turns materialize the board and 12 refresh an owner
+history each round. Work is issued in batches of 12. The main thread samples after each
 round, when all workers have released their temporary replies. `--scale`
 increases the fixture counts together, up to four times, with the same worker
 count. No object count or payload-size distribution was available from the
@@ -42,8 +43,10 @@ throughput changes are visible. `tail_rss_change_mib` compares the median RSS
 of the last five rounds with the preceding five, using smaller windows for a
 short smoke run.
 
-The main RSS sample is taken after a three-second idle period with workers and
-fixture still alive. A subsequent `malloc_trim(0)` samples what glibc can
+The main RSS sample is taken after a twelve-second idle period with workers and
+fixture still alive, with samples before idle and at three seconds. Those
+samples also sum the RSS of unnamed `rw-p` mappings from the probe's own
+`smaps`, excluding named mappings such as `[heap]`. A subsequent `malloc_trim(0)` samples what glibc can
 return immediately without dropping the fixture. `malloc_info` provides arena
 count and allocator totals before and after trim. Rust layout sizes exclude
 native allocations and allocator overhead, and some allocated bytes may be

@@ -14,7 +14,7 @@ mod linux {
     use serde_json::{json, Value};
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
-    use std::io;
+    use std::io::{self, BufRead};
     use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
     use std::time::Instant;
 
@@ -124,6 +124,31 @@ mod linux {
             .unwrap_or_else(|| panic!("missing /proc field {name}"))
     }
 
+    fn unnamed_writable_kib() -> u64 {
+        let mut smaps = io::BufReader::new(std::fs::File::open("/proc/self/smaps").unwrap());
+        let mut line = String::new();
+        let mut unnamed = false;
+        let mut total = 0;
+        while smaps.read_line(&mut line).unwrap() != 0 {
+            if let Some(rss) = line.strip_prefix("Rss:").filter(|_| unnamed) {
+                total += rss
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+            }
+            let mut fields = line.split_whitespace();
+            if fields.next().is_some_and(|field| field.contains('-')) {
+                let permissions = fields.next().unwrap_or("");
+                // After permissions come offset, device, inode, and an optional name.
+                unnamed = permissions == "rw-p" && fields.nth(3).is_none();
+            }
+            line.clear();
+        }
+        total
+    }
+
     fn allocator_snapshot() -> Value {
         let mut ptr = std::ptr::null_mut();
         let mut len = 0;
@@ -149,25 +174,20 @@ mod linux {
                     .unwrap()
             };
             // The last counters in malloc_info are the process-wide totals.
-            let global_free = |name: &str| -> u64 {
-                let after = xml
-                    .rsplit_once(&format!("<total type=\"{name}\""))
-                    .unwrap()
-                    .1;
+            let total = |name: &str| -> Option<u64> {
+                let after = xml.rsplit_once(&format!("<total type=\"{name}\""))?.1;
                 after
-                    .split_once("size=\"")
-                    .unwrap()
+                    .split_once("size=\"")?
                     .1
                     .split('"')
-                    .next()
-                    .unwrap()
+                    .next()?
                     .parse()
-                    .unwrap()
+                    .ok()
             };
             let sample = json!({"arenas":xml.matches("<heap nr=").count(),
                 "arena_system_bytes":size("<system type=\"current\" size=\""),
-                "arena_free_bytes":global_free("fast") + global_free("rest"),
-                "malloc_mmap_bytes":global_free("mmap")});
+                "arena_free_bytes":total("fast").unwrap_or(0) + total("rest").unwrap(),
+                "malloc_mmap_bytes":total("mmap").unwrap()});
             libc::free(ptr.cast());
             sample
         }
@@ -188,12 +208,14 @@ mod linux {
         assert_eq!(thp, u64::from(!matches!(mode, "no-thp" | "both")));
         assert!(usage.ru_maxrss as u64 * 1024 < 8 * GIB);
         let malloc = matches!(phase, "plateau" | "trimmed").then(allocator_snapshot);
+        let unnamed = matches!(phase, "before_idle" | "idle_3s" | "plateau" | "trimmed")
+            .then(unnamed_writable_kib);
         println!(
             "{}",
             json!({"mode":mode,"phase":phase,"round":round,"seconds":seconds,
             "live_bytes":live,"rss_kib":field(&rollup,"Rss:"),
             "anonymous_kib":field(&rollup,"Anonymous:"),
-            "anon_huge_kib":field(&rollup,"AnonHugePages:"),
+            "anon_huge_kib":field(&rollup,"AnonHugePages:"),"unnamed_rw_kib":unnamed,
             "threads":field(&status,"Threads:"),"thp_enabled":thp,
             "minor_faults":usage.ru_minflt,"major_faults":usage.ru_majflt,
             "peak_rss_kib":usage.ru_maxrss,"malloc":malloc})

@@ -11,6 +11,7 @@ use crate::store::Store;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::sync::Arc;
 
 struct CloseJob {
     store: Store,
@@ -19,6 +20,7 @@ struct CloseJob {
     actor: Actor,
     completion: RefCell<Option<TaskWrite>>,
     observation: ReviewInvalidation,
+    _pending_publication: Arc<()>,
 }
 
 impl CloseJob {
@@ -94,13 +96,17 @@ impl AppState {
                 json!({"task_id":params.task_id,"recovery":"Reopen a Closed PR, or open a new PR after merge."}),
             ));
         }
+        let store = self.tracker_store()?.clone();
+        let pending_publication =
+            self.hold_review_close_publication(&project_id, &review.workspace_id);
         let job = CloseJob {
-            store: self.tracker_store()?.clone(),
+            store,
             project: project_id,
             params,
             actor,
             completion: RefCell::default(),
             observation: ReviewInvalidation::new(self, &review, &task),
+            _pending_publication: pending_publication,
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),

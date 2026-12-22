@@ -40,6 +40,7 @@ pub(in crate::app) struct SnapshotObservations {
     projects: Mutex<BTreeMap<String, ProjectObservation>>,
     environments: Mutex<BTreeMap<String, ProjectObservation>>,
     workspace_reviews: BTreeMap<String, WorkspaceReviewObservation>,
+    pending_review_closes: BTreeMap<(String, String), std::sync::Weak<()>>,
 }
 
 #[derive(Clone, Default)]

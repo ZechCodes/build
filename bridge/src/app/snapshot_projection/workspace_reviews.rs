@@ -82,6 +82,38 @@ impl WorkspaceReviewObservation {
 }
 
 impl AppState {
+    /// The close job retains this until it publishes both sides of the
+    /// committed change. Maintenance can keep publishing other observations.
+    pub(in crate::app) fn hold_review_close_publication(
+        &mut self,
+        project: &str,
+        workspace: &str,
+    ) -> Arc<()> {
+        let pending = &mut self.snapshot_observations.pending_review_closes;
+        pending.retain(|_, close| close.strong_count() != 0);
+        let key = (project.to_owned(), workspace.to_owned());
+        if let Some(close) = pending.get(&key).and_then(std::sync::Weak::upgrade) {
+            return close;
+        }
+        let close = Arc::new(());
+        pending.insert(key, Arc::downgrade(&close));
+        close
+    }
+
+    pub(in crate::app) fn workspace_review_close_pending(&self, workspace: &str) -> bool {
+        self.snapshot_observations
+            .pending_review_closes
+            .iter()
+            .any(|((_, id), close)| id == workspace && close.strong_count() != 0)
+    }
+
+    pub(super) fn project_review_close_pending(&self, project: &str) -> bool {
+        self.snapshot_observations
+            .pending_review_closes
+            .iter()
+            .any(|((id, _), close)| id == project && close.strong_count() != 0)
+    }
+
     pub(in crate::app) fn install_workspace_review_observation(
         &mut self,
         id: &str,
@@ -205,7 +237,9 @@ impl AppState {
         refresh: RenderedWorkspaceReviewRefresh,
     ) {
         for (id, observed) in refresh.observations {
-            self.install_workspace_review_observation(&id, observed);
+            if !self.workspace_review_close_pending(&id) {
+                self.install_workspace_review_observation(&id, observed);
+            }
         }
         for (owner, observed) in refresh.plan_docs {
             self.install_plan_doc_observation(owner, observed);

@@ -102,7 +102,7 @@ it.each(LOOKS)("shows the last readings in the menu and all of them on the overv
     await openMenu(page);
     const row = menuRow(page, "workstation");
     await row.getByText("Projects drive").waitFor();
-    expect(await row.textContent()).toMatch(/CPU\s*12%[\s\S]*Mem\s*20\/63 GB[\s\S]*Disk\s*95%\s*Projects drive[\s\S]*Updated \d+s ago/);
+    expect(await row.textContent()).toMatch(/CPU\s*12%[\s\S]*Mem\s*20\/63 GB[\s\S]*Disk\s*95%\s*Projects drive\s*1 other drive has no reading[\s\S]*Updated \d+s ago/);
     expect(await menuRow(page, "laptop").textContent()).toContain("No reading yet");
     await expectFits(page, ".connection-menu");
     await captureLayout(page, `device-menu-readings-${width}-${theme}.png`);

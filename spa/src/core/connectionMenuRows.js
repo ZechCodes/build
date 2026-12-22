@@ -30,8 +30,7 @@ function sharedNote({ cpu, memory, drives, drivesNote }) {
 }
 
 function readingsLineHtml(readings) {
-  const { cpu, memory, fullest, drivesNote, updated, stale, outdated } = readings;
-  const disk = fullest || { text: null, note: drivesNote };
+  const { cpu, memory, disk, updated, stale, outdated } = readings;
   return `<span class="connection-reading-values">${readingHtml("CPU", cpu)}${readingHtml("Mem", memory)}${readingHtml("Disk", disk)}</span>
     <span class="connection-reading-age" data-stale="${stale}">${esc([updated, outdated].filter(Boolean).join(" · "))}</span>`;
 }

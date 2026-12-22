@@ -41,10 +41,11 @@ const MEMORY_GB = 1024 ** 3;
 const memoryText = (bytes) => inUnit(bytes, MEMORY_GB);
 export const driveSizeText = (bytes) => (bytes >= 1e12 ? `${inUnit(bytes, 1e12)} TB` : `${inUnit(bytes, 1e9)} GB`);
 
-/** The share of a drive that is taken, out of what can be used at all. */
-function drivePercent({ used_bytes: used, available_bytes: available }) {
+/** The share of a drive that is taken, out of what can be used at all. Not
+ *  rounded, so that two nearly equal drives still compare. */
+function shareTaken({ used_bytes: used, available_bytes: available }) {
   if (!isNumber(used) || !isNumber(available) || used + available <= 0) return null;
-  return Math.round((used / (used + available)) * 100);
+  return used / (used + available);
 }
 
 const olderNote = (age) => (age > STALE_AFTER_MS ? `Last measured ${agoText(age)}` : "");
@@ -70,12 +71,14 @@ function memoryOf(held, now) {
 }
 
 function driveOf(drive, held, now) {
-  const percent = drivePercent(drive);
+  const share = shareTaken(drive);
   const age = sampleAgeMs(held, drive.sampled_at, now);
-  const known = percent !== null;
+  const known = share !== null;
+  const percent = known ? Math.round(share * 100) : null;
   return {
     id: drive.id,
     label: drive.label,
+    share,
     percent,
     age,
     text: known ? `${percent}%` : null,
@@ -85,7 +88,21 @@ function driveOf(drive, held, now) {
 }
 
 const fullestOf = (drives) =>
-  drives.filter(({ percent }) => percent !== null).reduce((fullest, drive) => (!fullest || drive.percent > fullest.percent ? drive : fullest), null);
+  drives.filter(({ share }) => share !== null).reduce((fullest, drive) => (!fullest || drive.share > fullest.share ? drive : fullest), null);
+
+const uncomparedNote = (count) => {
+  if (!count) return "";
+  return count === 1 ? "1 other drive has no reading" : `${count} other drives have no reading`;
+};
+
+/** The one line that stands for every drive: the fullest, with what it could
+ *  not be compared with, or why there is no number at all. */
+function diskSummary(drives, fullest, drivesNote) {
+  const unread = drives.filter(({ share }) => share === null);
+  if (fullest) return { label: fullest.label, text: fullest.text, note: joined(fullest.note, uncomparedNote(unread.length), drivesNote) };
+  const reasons = new Set([...unread.map(({ note }) => note), drivesNote]);
+  return { label: unread.length === 1 ? unread[0].label : "", text: null, note: joined(...reasons) };
+}
 
 const newestAge = (ages) => {
   const known = ages.filter((age) => age !== null);
@@ -98,7 +115,9 @@ function drivesOf(held, now) {
   const { drives: listed = [], partial, unavailable } = held.reading.disks || {};
   const drives = listed.map((drive) => driveOf(drive, held, now));
   const reason = NOTES[unavailable] || (drives.length ? "" : NOTES.warming_up);
-  return { drives, fullest: fullestOf(drives), drivesNote: joined(reason, partial && "Some storage couldn’t be matched to a drive") };
+  const drivesNote = joined(reason, partial && "Some storage couldn’t be matched to a drive");
+  const fullest = fullestOf(drives);
+  return { drives, fullest, drivesNote, disk: diskSummary(drives, fullest, drivesNote) };
 }
 
 /**

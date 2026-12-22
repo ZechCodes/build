@@ -133,6 +133,26 @@ describe("machine readings in the connection menu", () => {
     expect(readings("a")).toBe("No reading yet");
   });
 
+  const unread = (status) => ({ id: "drv_archive", label: "Archive", status, used_bytes: null, available_bytes: null, sampled_at: null });
+  const withDisks = (disks) => ({ ...reading, disks: { ...reading.disks, partial: false, ...disks } });
+
+  it.each([["slow", "Drive is responding slowly"], ["unavailable", "Drive unavailable"]])(
+    "says why its only drive has no number beside a fresh processor reading while %s", async (status, why) => {
+      await writeDeviceMetrics("b", withDisks({ drives: [unread(status)] }));
+      await vi.waitFor(() => expect(readings("b")).toContain("CPU 12%"));
+      expect(readings("b")).toContain(`Disk — Archive ${why}`);
+      expect(readings("b")).toMatch(/Updated \d+s ago/);
+    });
+
+  it.each([
+    ["storage without a drive", reading, "Some storage couldn’t be matched to a drive"],
+    ["a list that couldn’t be read again", withDisks({ unavailable: "read_failed" }), "Couldn’t be read"],
+    ["a drive without a reading", withDisks({ drives: [...reading.disks.drives, unread("slow")] }), "1 other drive has no reading"],
+  ])("keeps the fullest drive and says it is incomplete with %s", async (_name, value, why) => {
+    await writeDeviceMetrics("b", value);
+    await vi.waitFor(() => expect(readings("b")).toContain(`Disk 82% System drive ${why}`));
+  });
+
   it("asks only while it is open", async () => {
     const call = vi.fn(async () => reading);
     await answering("a", call);

@@ -164,6 +164,7 @@ struct CheckoutSession {
     during_status: bool,
     due: bool,
     checked: AtomicBool,
+    provider_exited: AtomicBool,
     next_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -180,6 +181,7 @@ impl Alias {
             during_status: self.turn.interrupt,
             due,
             checked: AtomicBool::new(false),
+            provider_exited: AtomicBool::new(false),
             next_admission: Mutex::new(None),
         });
         tab.session = probe.clone();
@@ -225,6 +227,9 @@ impl AgentSession for CheckoutSession {
     }
     fn exited_within(&self, _: Duration) -> bool {
         false
+    }
+    fn confirmed_provider_exit(&self) -> bool {
+        self.provider_exited.load(Ordering::SeqCst)
     }
     fn end(&self) {}
     fn backdate_last_output(&self, _: Duration) {}
@@ -1020,4 +1025,433 @@ fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
         );
         assert!(app.delivery_queue.fixture_is_drained());
     }
+}
+
+enum StartupEnd {
+    ProviderExit,
+    RequestedStop,
+    BridgeShutdown,
+    Unknown,
+}
+
+impl Alias {
+    fn retry_receipt(&self, operation: &str) -> crate::operation::OperationReceipt {
+        self.state
+            .lock()
+            .unwrap()
+            .operation_receipt(operation)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn open_retry_tab(&self) {
+        insert_agent_tab(
+            &mut self.state.lock().unwrap(),
+            &self.turn.root,
+            A,
+            &self.turn.agent_id,
+            DictatedSession::reporting(AgentStatus::Waiting).recording_into(&self.log),
+        );
+    }
+
+    fn deliver_retry(&self) {
+        DeliveryRunner::drain(&self.state, &a_frame(&self.state));
+    }
+
+    fn startup_ends(&self, end: StartupEnd) {
+        self.startup_ends_with(end, || true);
+    }
+
+    fn startup_ends_with(&self, end: StartupEnd, confirm: impl FnOnce() -> bool + Send + 'static) {
+        use crate::app::runtime::sessions::SessionEndReason;
+
+        let session = self.observe(false, false);
+        let observed_session = Arc::downgrade(&session);
+        let peer = Arc::clone(&self.state);
+        let key = self.turn.tab_key();
+        *session.next_admission.lock().unwrap() = Some(Box::new(move || {
+            let tab = peer
+                .lock()
+                .unwrap()
+                .session_registry
+                .agent_snapshot(&key)
+                .unwrap();
+            let expected = match end {
+                StartupEnd::ProviderExit => SessionEndReason::ProviderExit,
+                StartupEnd::RequestedStop => SessionEndReason::RequestedStop,
+                StartupEnd::BridgeShutdown => SessionEndReason::BridgeShutdown,
+                StartupEnd::Unknown => SessionEndReason::Unknown,
+            };
+            if matches!(end, StartupEnd::BridgeShutdown) {
+                // Even positive exit evidence cannot override a daemon stop.
+                peer.begin_shutdown();
+            }
+            if matches!(end, StartupEnd::ProviderExit | StartupEnd::BridgeShutdown) {
+                observed_session
+                    .upgrade()
+                    .unwrap()
+                    .provider_exited
+                    .store(confirm(), Ordering::SeqCst);
+            }
+            if matches!(end, StartupEnd::RequestedStop) {
+                peer.lock()
+                    .unwrap()
+                    .retire_tab(&key, "requested stop")
+                    .unwrap();
+            } else {
+                ActivityProbe::new(&peer, key, &tab.session, tab.instance.unwrap()).close();
+            }
+            assert_eq!(tab.end.reason(), Some(expected));
+        }));
+        self.deliver_retry();
+    }
+
+    fn startup_exits_twice(&self, operation: &str) {
+        for _ in 0..2 {
+            self.startup_ends(StartupEnd::ProviderExit);
+            assert_eq!(
+                self.retry_receipt(operation).status,
+                crate::operation::OperationStatus::Queued
+            );
+            self.open_retry_tab();
+        }
+    }
+}
+
+#[test]
+fn startup_retry_three_provider_exits_fail_the_visible_message() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "exits-until-capped";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.startup_ends(StartupEnd::ProviderExit);
+
+    let settled = fixture.retry_receipt(operation);
+    assert_eq!(
+        settled.status,
+        OperationStatus::Delivered,
+        "the third exit settles the operation"
+    );
+    let reason = settled
+        .execution_error
+        .expect("the operation carries the start refusal");
+    let app = fixture.state.lock().unwrap();
+    assert!(app.delivery_queue.fixture_is_drained());
+    assert!(fixture.log.turns().is_empty());
+    assert_eq!(
+        app.entity_agents(A)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap()
+            .start_error
+            .as_deref(),
+        Some(reason.as_str())
+    );
+    let thread = app
+        .agent_conversation(A, Some(&fixture.turn.agent_id))
+        .unwrap();
+    assert!(thread.items.iter().any(|item| matches!(
+        item,
+        ThreadItem::Message(message) if message.operation_id.as_deref() == Some(operation)
+            && message.delivery_status == Some(MessageDeliveryStatus::Failed)
+            && message.body == "parked reply"
+    )));
+}
+
+#[test]
+fn startup_retry_shutdown_after_two_provider_exits_preserves_the_message() {
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "stop-after-two-exits";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.startup_ends(StartupEnd::BridgeShutdown);
+
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, crate::operation::OperationStatus::Queued);
+    assert_eq!(receipt.execution_error, None);
+    assert!(fixture.log.turns().is_empty());
+}
+
+#[test]
+fn startup_retry_stop_and_unknown_end_do_not_spend_the_last_attempt() {
+    use crate::operation::OperationStatus;
+
+    for end in [StartupEnd::RequestedStop, StartupEnd::Unknown] {
+        let fixture = Alias::new(AgentStatus::Waiting);
+        let operation = "stop-before-handoff";
+        scoped_post(&fixture.state, operation).unwrap();
+        fixture.startup_exits_twice(operation);
+        fixture.startup_ends(end);
+
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        fixture.open_retry_tab();
+        fixture.startup_ends(StartupEnd::ProviderExit);
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Delivered
+        );
+        assert!(fixture.retry_receipt(operation).execution_error.is_some());
+        assert!(fixture.log.turns().is_empty());
+    }
+}
+
+#[test]
+fn startup_retry_accepted_delivery_clears_the_count() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "accepted-after-two-exits";
+    scoped_post(&fixture.state, operation).unwrap();
+    fixture.startup_exits_twice(operation);
+    fixture.deliver_retry();
+    let accepted = fixture.retry_receipt(operation);
+    assert_eq!(accepted.status, OperationStatus::Delivered);
+    assert_eq!(accepted.execution_error, None);
+    assert_eq!(fixture.log.turns().len(), 1);
+
+    // The next message can come after an execution replacement too.
+    fixture.open_retry_tab();
+    let next = "next-input-gets-its-own-attempts";
+    scoped_post(&fixture.state, next).unwrap();
+    fixture.startup_exits_twice(next);
+    fixture.startup_ends(StartupEnd::ProviderExit);
+    let failed = fixture.retry_receipt(next);
+    assert_eq!(failed.status, OperationStatus::Delivered);
+    assert!(failed.execution_error.is_some());
+    assert_eq!(fixture.log.turns().len(), 1);
+}
+
+#[test]
+fn startup_retry_keeps_a_notice_behind_the_message() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let state = &fixture.state;
+    let agent_id = &fixture.turn.agent_id;
+    let operation = "queued-before-notice";
+    scoped_post(state, operation).unwrap();
+    let launches = {
+        let mut app = state.lock().unwrap();
+        app.set_agent_name(A, agent_id, "Tracker").unwrap();
+        let project = app.project_at(0).id.clone();
+        let row = crate::app::tests::tracker::filed(&mut app, &project, "Tracked work");
+        let task = row["id"].as_str().unwrap();
+        app.on_agent_mcp_action(
+            A,
+            agent_id,
+            crate::mcp::BridgeAction::TrackerTrackTask {
+                task_id: task.to_owned(),
+            },
+        )
+        .unwrap();
+        app.delivery_queue
+            .set_notice_settle_window_for_test(Duration::ZERO);
+        let moved = app.handle(req(
+            "tasks.update",
+            json!({"task_id":task,"status":"in_progress"}),
+        ));
+        assert_eq!(moved["ok"], true, "{moved}");
+        assert!(app
+            .delivery_queue
+            .drain_candidates()
+            .any(|turn| turn.phase == "task_notice"));
+        super::reset::capture_spawns(&mut app, fixture.other.clone())
+    };
+
+    for _ in 0..2 {
+        fixture.startup_ends(StartupEnd::ProviderExit);
+        assert!(
+            launches.lock().unwrap().is_empty(),
+            "the notice did not overtake the retry"
+        );
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        assert!(fixture.log.turns().is_empty());
+        fixture.open_retry_tab();
+    }
+
+    // Supply a healthy replacement after the third exit, at the settlement
+    // boundary. Only the notice can reach the replacement.
+    use crate::app::runtime::delivery::runner::settlement_probe;
+    std::thread::scope(|threads| {
+        let mut gate = settlement_probe::Gate::install(state, operation);
+        let fixture = &fixture;
+        let delivery = threads.spawn(move || {
+            let _background = settlement_probe::background();
+            fixture.startup_ends(StartupEnd::ProviderExit);
+        });
+        gate.entered();
+        fixture.open_retry_tab();
+        gate.release();
+        delivery.join().unwrap();
+    });
+
+    let turns = fixture.log.turns();
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert!(turns[0].contains("Tracked work"), "{turns:?}");
+    assert!(!turns[0].contains("parked reply"), "{turns:?}");
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert!(receipt.execution_error.is_some());
+    assert!(launches.lock().unwrap().is_empty());
+    assert!(state.lock().unwrap().delivery_queue.fixture_is_drained());
+}
+
+#[test]
+fn startup_retry_eof_before_reap_counts_toward_the_cap() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "eof-then-exit";
+    scoped_post(&fixture.state, operation).unwrap();
+
+    for attempt in 1..=3 {
+        let trigger = fixture.dir.path().join(format!("close-stdout-{attempt}"));
+        let spec = HarnessSpec::new("sh")
+            .arg("-c")
+            .arg(r#"while [ ! -f "$1" ]; do sleep 0.005; done; exec 1>&-; sleep 0.1; exit 7"#)
+            .arg("sh")
+            .arg(trigger.to_string_lossy().into_owned());
+        let provider = AgentProvider::CodexAppServer;
+        let opened = crate::harness::open_session(
+            provider,
+            test_agent_session_request(
+                provider,
+                spec,
+                fixture.turn.root.clone(),
+                PtySize::default(),
+            ),
+        )
+        .unwrap();
+        fixture.startup_ends_with(StartupEnd::ProviderExit, move || {
+            fs::write(trigger, b"exit").unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !matches!(opened.session.status(), AgentStatus::Ended { .. })
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                opened.session.status(),
+                AgentStatus::Ended { code: Some(7) }
+            );
+            opened.session.confirmed_provider_exit()
+        });
+        let receipt = fixture.retry_receipt(operation);
+        if attempt < 3 {
+            assert_eq!(receipt.status, OperationStatus::Queued);
+            fixture.open_retry_tab();
+        } else {
+            assert_eq!(receipt.status, OperationStatus::Delivered);
+            assert!(receipt.execution_error.is_some());
+        }
+    }
+}
+
+#[test]
+fn startup_retry_outside_signal_counts_toward_the_cap() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let operation = "external-signal";
+    scoped_post(&fixture.state, operation).unwrap();
+
+    for attempt in 1..=3 {
+        let spec = HarnessSpec::new("sh").arg("-c").arg("exec sleep 30");
+        let process = crate::pty::PtySession::spawn(&spec, None, PtySize::default()).unwrap();
+        let pid = process.pid().unwrap();
+        fixture.startup_ends_with(StartupEnd::ProviderExit, move || {
+            assert!(std::process::Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status()
+                .unwrap()
+                .success());
+            assert!(process.exited_within(Duration::from_secs(5)));
+            process.confirmed_provider_exit()
+        });
+        let receipt = fixture.retry_receipt(operation);
+        if attempt < 3 {
+            assert_eq!(receipt.status, OperationStatus::Queued);
+            fixture.open_retry_tab();
+        } else {
+            assert_eq!(receipt.status, OperationStatus::Delivered);
+            assert!(receipt.execution_error.is_some());
+        }
+    }
+}
+
+#[test]
+fn startup_retry_unknown_eof_pauses_with_visible_error_until_explicit_start() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Waiting);
+    let state = &fixture.state;
+    let operation = "unattributed-eof";
+    scoped_post(state, operation).unwrap();
+    for attempt in 1..=3 {
+        fixture.startup_ends(StartupEnd::Unknown);
+        assert_eq!(
+            fixture.retry_receipt(operation).status,
+            OperationStatus::Queued
+        );
+        if attempt < 3 {
+            fixture.open_retry_tab();
+        }
+    }
+
+    {
+        let app = state.lock().unwrap();
+        let agent = app
+            .entity_agents(A)
+            .unwrap()
+            .by_id(&fixture.turn.agent_id)
+            .unwrap();
+        assert!(agent
+            .start_error
+            .as_ref()
+            .is_some_and(|error| error.contains("Start agent")));
+        let thread = app
+            .agent_conversation(A, Some(&fixture.turn.agent_id))
+            .unwrap();
+        assert!(thread.items.iter().any(|item| matches!(item,
+            ThreadItem::Message(message) if message.operation_id.as_deref() == Some(operation)
+                && message.delivery_status != Some(MessageDeliveryStatus::Failed)
+        )));
+    }
+
+    fixture.open_retry_tab();
+    fixture.deliver_retry();
+    assert_eq!(
+        fixture.retry_receipt(operation).status,
+        OperationStatus::Queued
+    );
+    assert!(fixture.log.turns().is_empty());
+
+    crate::app::agent_start(
+        state,
+        &SessionSender::detached("start"),
+        &json!({"id": A}),
+        &a_frame(state),
+    )
+    .unwrap();
+    let receipt = fixture.retry_receipt(operation);
+    assert_eq!(receipt.status, OperationStatus::Delivered);
+    assert_eq!(receipt.execution_error, None);
+    assert_eq!(
+        fixture
+            .log
+            .turns()
+            .iter()
+            .filter(|turn| turn.contains("parked reply"))
+            .count(),
+        1
+    );
+    assert!(state.lock().unwrap().delivery_queue.fixture_is_drained());
 }

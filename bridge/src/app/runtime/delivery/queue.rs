@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 use std::time::Instant;
 
-use super::types::PendingAgentTurn;
+use super::types::{PendingAgentTurn, StartupRetries};
 use crate::app::runtime::resume::RESUME_PHASE;
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::TabKey;
@@ -91,8 +91,11 @@ pub(in crate::app) struct DeliveryCheckpoint {
     _local: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-struct QueuedTurn {
-    turn: PendingAgentTurn,
+pub(super) struct QueuedTurn {
+    pub(super) turn: PendingAgentTurn,
+    /// In-memory pre-handoff history for this durable operation. On acceptance
+    /// the entry is consumed, so the next message begins with a fresh count.
+    pub(super) startup_retries: StartupRetries,
     operation: Weak<()>,
 }
 
@@ -165,6 +168,7 @@ impl DeliveryQueue {
         assert_conversation_scope(&turn.conversation_id);
         self.queued.push(QueuedTurn {
             turn,
+            startup_retries: StartupRetries::default(),
             operation: self.operation(),
         });
     }
@@ -188,6 +192,7 @@ impl DeliveryQueue {
         assert_conversation_scope(&turn.conversation_id);
         let entry = QueuedTurn {
             turn,
+            startup_retries: StartupRetries::default(),
             operation: self.operation(),
         };
         if self.queued.iter().any(|queued| queued.carries(&entry)) {
@@ -239,17 +244,28 @@ impl DeliveryQueue {
     ///
     /// A settling turn comes too once its window has ended, or at once when
     /// another turn to its agent is going.
-    pub(in crate::app) fn take_ready(
+    pub(super) fn take_ready_for_delivery(
         &mut self,
         mut hold: impl FnMut(&PendingAgentTurn) -> bool,
-    ) -> Vec<PendingAgentTurn> {
+    ) -> Vec<QueuedTurn> {
+        let paused: std::collections::HashSet<_> = self
+            .queued
+            .iter()
+            .filter(|entry| entry.startup_retries.is_paused())
+            .map(|entry| (entry.turn.tab_key(), entry.turn.conversation_id.clone()))
+            .collect();
+        let mut hold = |turn: &PendingAgentTurn| {
+            hold(turn)
+                || (!paused.is_empty()
+                    && paused.contains(&(turn.tab_key(), turn.conversation_id.clone())))
+        };
         let mut ready = Vec::new();
         let mut held = Vec::new();
         for entry in std::mem::take(&mut self.queued) {
             if hold(&entry.turn) || self.provider_send_blocked(&entry.turn.tab_key()) {
                 held.push(entry);
             } else {
-                ready.push(entry.turn);
+                ready.push(entry);
             }
         }
         self.queued = held;
@@ -261,6 +277,17 @@ impl DeliveryQueue {
         );
         self.settling = settling;
         ready
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn take_ready(
+        &mut self,
+        hold: impl FnMut(&PendingAgentTurn) -> bool,
+    ) -> Vec<PendingAgentTurn> {
+        self.take_ready_for_delivery(hold)
+            .into_iter()
+            .map(|entry| entry.turn)
+            .collect()
     }
 
     fn provider_send_blocked(&self, key: &TabKey) -> bool {
@@ -352,13 +379,66 @@ impl DeliveryQueue {
     }
 
     /// Re-entry happens before settling the old ticket under the same app lock.
-    pub(in crate::app) fn requeue(&mut self, turn: PendingAgentTurn) {
+    pub(in crate::app) fn requeue(
+        &mut self,
+        turn: PendingAgentTurn,
+        startup_retries: StartupRetries,
+    ) {
+        self.queued.push(Self::retry_entry(turn, startup_retries));
+    }
+
+    fn retry_entry(turn: PendingAgentTurn, startup_retries: StartupRetries) -> QueuedTurn {
         assert_conversation_scope(&turn.conversation_id);
         // Once ticketed, the retry is independent of any open mutation.
-        self.queued.push(QueuedTurn {
+        QueuedTurn {
             turn,
+            startup_retries,
             operation: Weak::new(),
-        });
+        }
+    }
+
+    /// Preserve the order of a startup retry and its same-session followers.
+    /// They were selected before any entries still queued for this tab.
+    pub(super) fn requeue_startup(
+        &mut self,
+        turn: PendingAgentTurn,
+        startup_retries: StartupRetries,
+        followers: Vec<(PendingAgentTurn, StartupRetries)>,
+    ) {
+        let key = turn.tab_key();
+        let first_same_tab = self
+            .queued
+            .iter()
+            .position(|entry| entry.turn.tab_key() == key)
+            .unwrap_or(self.queued.len());
+        let entries = std::iter::once(Self::retry_entry(turn, startup_retries)).chain(
+            followers
+                .into_iter()
+                .map(|(turn, retries)| Self::retry_entry(turn, retries)),
+        );
+        self.queued.splice(first_same_tab..first_same_tab, entries);
+    }
+
+    /// The Start agent action gives a paused message a new unknown-exit
+    /// budget. Verified provider exits still belong to that same message.
+    /// A paused turn at an old checkout also gets an admission, which can
+    /// settle it as stale without delivering it to the new checkout.
+    pub(in crate::app) fn resume_paused_startup(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        conversation_id: &str,
+    ) {
+        assert_conversation_scope(conversation_id);
+        for entry in &mut self.queued {
+            if entry.startup_retries.is_paused()
+                && entry.turn.owner == owner
+                && entry.turn.agent_id == agent_id
+                && entry.turn.conversation_id == conversation_id
+            {
+                entry.startup_retries.resume();
+            }
+        }
     }
 
     pub(in crate::app) fn holds_owner(&self, owner: &str) -> bool {

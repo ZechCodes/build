@@ -14,7 +14,10 @@ use crate::reaper::Retirement;
 use crate::screen::{ScreenHandle, ScreenIdentity, TerminalHandle};
 use crate::thread::SessionInstance;
 
-use super::{LifecycleDiagnostic, MintedCallRow, SessionEndReason, Tab, TabKey, TabPumps, TabRole};
+use super::{
+    LifecycleDiagnostic, MintedCallRow, SessionEnd, SessionEndReason, Tab, TabKey, TabPumps,
+    TabRole,
+};
 use crate::app::runtime::terminals::{TabAttachment, TabFacts};
 
 mod spawn_claims;
@@ -241,6 +244,7 @@ pub(in crate::app) struct AgentSessionSnapshot {
     pub session: Arc<dyn AgentSession>,
     pub instance: Option<SessionInstance>,
     pub live: bool,
+    pub end: SessionEnd,
 }
 
 impl AgentSessionSnapshot {
@@ -1159,6 +1163,7 @@ impl SessionRegistry {
             session: Arc::clone(&tab.session),
             instance: tab.session_instance.clone(),
             live: tab.live,
+            end: tab.end.clone(),
         })
     }
 
@@ -1277,6 +1282,7 @@ impl SessionRegistry {
                 session: Arc::clone(&tab.session),
                 instance: tab.session_instance.clone(),
                 live: tab.live,
+                end: tab.end.clone(),
             })
             .collect()
     }

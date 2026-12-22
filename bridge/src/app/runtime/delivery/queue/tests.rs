@@ -510,7 +510,7 @@ fn refusal_leaves_ticketed_work_and_its_retry_alone() {
     let delivered = queue.take_ready(|_| false).pop().unwrap();
     let ticket = queue.start(&delivered);
     let key = delivered.tab_key();
-    queue.requeue(delivered);
+    queue.requeue(delivered, Default::default());
     queue.refuse_since(failed);
 
     assert!(queue.agent_in_flight(&key));

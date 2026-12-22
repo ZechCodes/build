@@ -114,7 +114,6 @@ impl SessionEnd {
         let _ = self.0.set(reason);
     }
 
-    #[cfg(test)]
     pub(in crate::app) fn reason(&self) -> Option<SessionEndReason> {
         self.0.get().copied()
     }

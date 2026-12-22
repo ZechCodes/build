@@ -82,7 +82,7 @@ fn assert_retiring_delivery_cannot_spawn(fixture: &CompactingAgent) {
     assert!(!state.queued_agent_target_exists(&turn));
     // A captured delivery can defer while retirement runs. Its requeued turn
     // waits behind the reservation, and successful reset discards it.
-    state.delivery_queue.requeue(turn);
+    state.delivery_queue.requeue(turn, Default::default());
     assert!(state.take_pending_turns().is_empty());
 }
 

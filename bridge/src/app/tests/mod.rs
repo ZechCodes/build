@@ -126,7 +126,10 @@ mod untimed {
             },
             &a_frame(state),
         )
-        .map(|opened| opened.expect("the owner still has a session"))
+        .map(|opened| {
+            let (tab, spawned) = opened.expect("the owner still has a session");
+            (tab.wire_id, spawned)
+        })
         .map_err(|failure| failure.to_string())
     }
 
@@ -178,7 +181,7 @@ mod untimed {
             DeliveryOutcome::Delivered(None) => panic!("the owner still has a session"),
             DeliveryOutcome::Deferred
             | DeliveryOutcome::WaitingForTurnEnd
-            | DeliveryOutcome::RetryBeforeHandoff => {
+            | DeliveryOutcome::RetryBeforeHandoff { .. } => {
                 panic!("the test turn is immediately eligible")
             }
             DeliveryOutcome::Refused(why) => Err(why),

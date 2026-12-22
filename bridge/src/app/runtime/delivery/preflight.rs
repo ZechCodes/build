@@ -498,7 +498,7 @@ pub(in crate::app) fn deliver(
         },
         timer,
     );
-    let Some((wire_id, spawned)) = (match opened {
+    let Some((ensured, spawned)) = (match opened {
         Ok(opened) => opened,
         Err(StartFailure::Deferred(_)) => return Ok(DeliveryOutcome::Deferred),
         Err(StartFailure::Refused(why)) => return Ok(DeliveryOutcome::Refused(why)),
@@ -506,6 +506,7 @@ pub(in crate::app) fn deliver(
     }) else {
         return Ok(DeliveryOutcome::Delivered(None));
     };
+    let wire_id = ensured.wire_id;
     let prompt = say.as_ref().map(|say| match spawned {
         Spawned::Fresh => say.cold.as_str(),
         Spawned::Warm => say.warm.as_str(),
@@ -529,7 +530,14 @@ pub(in crate::app) fn deliver(
         if turn.operation_id.is_some() && tab.as_ref().is_none_or(|tab| !tab.live) {
             // The frozen target still exists, and no provider input was
             // attempted. Let the next admission reopen the session.
-            return Ok(DeliveryOutcome::RetryBeforeHandoff);
+            return Ok(DeliveryOutcome::RetryBeforeHandoff {
+                session_end: Some(
+                    ensured
+                        .end
+                        .reason()
+                        .unwrap_or(crate::app::runtime::sessions::SessionEndReason::Unknown),
+                ),
+            });
         }
         let tab = tab.ok_or(TAB_CLOSED_UNDER_A_TURN)?;
         if !tab.live
@@ -782,7 +790,7 @@ fn submit_legacy_input(
                 "submit legacy delivery {}/{}: {error}",
                 turn.owner, turn.agent_id
             );
-            Err(DeliveryOutcome::RetryBeforeHandoff)
+            Err(DeliveryOutcome::RetryBeforeHandoff { session_end: None })
         }
     }
 }

@@ -122,6 +122,7 @@ impl PolicyLaunch {
             &a_frame(&self.state),
         )
         .unwrap()
+        .map(|tab| tab.wire_id)
     }
 
     fn session(&self) -> Arc<dyn AgentSession> {

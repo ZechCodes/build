@@ -69,7 +69,7 @@ fn merged_branch_dispatch_revalidates_the_holder_snapshot_before_apply() {
     );
     let app = state.lock().unwrap();
     assert!(app.runs.is_empty());
-    assert!(app.pending_rows.is_empty());
+    assert!(app.lifecycle_claims.pending_rows().is_empty());
 }
 
 #[test]

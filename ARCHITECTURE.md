@@ -5184,8 +5184,10 @@ launch unwinds outside the app mutex.
 
 Lifecycle work reserves its entity, branch, checkout or task within its
 owning project. Delivery and shell admission look up the affected entity
-or updating checkout. The board keeps ordered display rows. Settlement
-releases the exact claim and removes its display row.
+or updating checkout. The board keeps ordered display rows. The job owns
+its exact claim through settlement, and an environment source edit can hand
+that claim to its configuration stage. Dropping an abandoned job or result
+releases its claim, retires its pending row, and releases its registry lease.
 
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:

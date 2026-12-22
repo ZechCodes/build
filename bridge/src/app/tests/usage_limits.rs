@@ -269,7 +269,7 @@ fn usage_reports_do_not_bypass_pending_rows_or_in_flight_delivery() {
         .unwrap();
     assert!(state.take_pending_turns().is_empty());
     assert_eq!(state.delivery_queue.queued_len(), 1);
-    state.release_row(&pending);
+    drop(pending);
     let mut taken = state.take_pending_turns();
     let (_, mark) = taken.next_turn().expect("ordinary blocker is gone");
     post_operation(state, &run_id, &agent_id, "second", 0);

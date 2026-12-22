@@ -779,7 +779,6 @@ impl<'a, T> LockedFor<'a, T> {
         report_app_lock_hold(
             self.timer.method.method,
             held,
-            None,
             self.timer.clock.sink.as_ref(),
         );
         Some(result)

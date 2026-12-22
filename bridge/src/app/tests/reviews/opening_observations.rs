@@ -385,7 +385,7 @@ fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
         SessionSender::detached("review-source-moving"),
         req("tasks.review.open", open_params(&workspace)),
     );
-    shared.lock().unwrap().release_row(&row);
+    drop(row);
 
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(

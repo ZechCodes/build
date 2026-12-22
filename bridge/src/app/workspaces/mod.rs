@@ -5,12 +5,14 @@ use crate::app::projects::base_sync::{
 use crate::app::{model_choice_from, require_str, AppMutex, AppState, DeferredGit, DeferredWork};
 use crate::isolation::{remove_directory_with_rift_root, Isolation};
 use crate::workspace::{
-    ManifestPublication, Workspace, WorkspaceDirectory, WorkspaceRegistry, WorkspaceSource,
+    ManifestPublication, StorageRoots, Workspace, WorkspaceDirectory, WorkspaceRegistry,
+    WorkspaceSource,
 };
 use crate::worktree::{copy_directory_with_rift_root, Worktree, WorktreeManager};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod adoption;
 mod branch_delete;
@@ -51,6 +53,7 @@ pub(in crate::app) use reclaim::{reserved_holds, ReclaimReservation};
 
 struct WorkspaceCreateWork {
     registry_root: PathBuf,
+    storage_roots: Arc<StorageRoots>,
     rift_root: PathBuf,
     workspace_id: String,
     workspace_name: String,
@@ -408,13 +411,14 @@ impl WorkspaceCreateWork {
         if self.observer.is_some() {
             WorkspaceRegistry::load(&self.registry_root)?.validate_creation_cleanup(workspace)?;
             return journal_creation::cleanup_directories(
+                &self.storage_roots,
                 workspace,
                 &self.rift_root,
                 self.no_prior_workspace_effects
                     && self.checkout_unwind.lock().unwrap().proves_absent(),
             );
         }
-        journal_creation::verify_locks(workspace)?;
+        journal_creation::verify_locks(&self.storage_roots, workspace)?;
         let mut failures = Vec::new();
         for directory in workspace.directories.iter().rev() {
             if directory.status != crate::workspace::DirectoryStatus::Ready {
@@ -987,6 +991,7 @@ impl AppState {
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(WorkspaceCreateWork {
                 registry_root: self.workspaces.root().to_path_buf(),
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&project_id),
                 workspace_id: workspace.id.clone(),
                 workspace_name: workspace
@@ -1235,6 +1240,7 @@ impl AppState {
         self.deferred_work = Some(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(WorkspaceCreateWork {
                 registry_root: self.workspaces.root().to_path_buf(),
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
                 workspace_name: workspace

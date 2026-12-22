@@ -26,7 +26,7 @@ impl Placed {
     ) {
         let marker = std::fs::read_to_string(self.marker()).unwrap();
         let before = self.contents();
-        for contents in [OTHER_DRIVE, NO_MARKER] {
+        for contents in [NO_MARKER, OTHER_DRIVE] {
             self.set_marker(contents);
             let result = remove(&mut self.fixture.app);
             self.assert_untouched(&before);
@@ -72,6 +72,36 @@ impl Placed {
         let error = result.unwrap_err();
         assert!(error.contains("is unavailable"), "{error}");
     }
+}
+
+/// Settings nobody can read do not turn a placed checkout into an ordinary one.
+#[test]
+fn a_placed_checkout_is_kept_when_neither_marker_nor_settings_can_be_read() {
+    let mut placed = Placed::new();
+    let requested = placed
+        .fixture
+        .base()
+        .join("worktrees/workspaces/.workspace-locations.json");
+    std::fs::write(requested, "damaged").unwrap();
+    placed.fixture.restart();
+    placed.set_marker(NO_MARKER);
+    let refusal = |placed: &Placed| {
+        let roots = placed.fixture.app.workspaces.storage_roots();
+        let checkouts = placed.checkouts.iter();
+        crate::isolation::location_lock::verify_all_removable(
+            &roots,
+            checkouts.map(|(source, path)| (source.as_path(), path.as_path())),
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    let error = refusal(&placed);
+    assert!(error.contains("is unavailable"), "{error}");
+
+    placed.git(0, &["unlock"]);
+    placed.relock(1, &["--reason", "mine"]);
+    let error = refusal(&placed);
+    assert!(error.contains("git worktree unlock"), "{error}");
 }
 
 fn answer(app: &mut AppState, method: &str, params: &Value) -> Result<Value, String> {

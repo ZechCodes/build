@@ -22,12 +22,15 @@ use crate::app::runtime::sessions::TerminalCleanupCandidate;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
 use crate::reclaim::containment::{CheckoutCleanupMarker, ValidatedBoundary, WorkspaceBoundary};
 use crate::tracker::{Actor, TaskEventKind};
-use crate::workspace::{ManifestPublication, TopologyRevision, Workspace, WorkspaceStatus};
+use crate::workspace::{
+    ManifestPublication, StorageRoots, TopologyRevision, Workspace, WorkspaceStatus,
+};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const CHECKOUT_PATHS_CHANGED: &str = "busy: workspace checkout paths changed before removal";
 
@@ -56,6 +59,7 @@ pub(super) struct DeleteWorkspaceFiles {
     workspace_id: String,
     root: PathBuf,
     boundary: WorkspaceBoundary,
+    storage_roots: Arc<StorageRoots>,
     rift_root: PathBuf,
     retirements: Vec<crate::reaper::Retirement>,
     terminal_cleanup: Vec<TerminalCleanupCandidate>,
@@ -255,7 +259,7 @@ impl DeleteWorkspaceFiles {
             .checkouts
             .iter()
             .map(|(source, path)| (source.as_path(), path.as_path()));
-        crate::isolation::location_lock::verify_all_removable(checkouts)
+        crate::isolation::location_lock::verify_all_removable(&self.storage_roots, checkouts)
             .map_err(|error| self.cleanup_refusal(error))
     }
 
@@ -657,6 +661,7 @@ impl AppState {
                 workspace_id: workspace.id.clone(),
                 root: workspace.root.clone(),
                 boundary,
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 retirements,
                 terminal_cleanup,

@@ -4,9 +4,10 @@ use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::store::{ProjectDeletion, ProjectDeletionPlan, Store};
-use crate::workspace::ManifestPublication;
+use crate::workspace::{ManifestPublication, StorageRoots};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 mod admission;
 mod execution;

@@ -109,7 +109,7 @@ impl WorktreeBackend {
         // cannot reach the registry would leave a record naming a directory it
         // can no longer prune, so it refuses while there is still nothing lost.
         let repo = git2::Repository::open(project)?;
-        location_lock::verify_removable(project, path, name)?;
+        location_lock::verify_still_removable(project, path, name)?;
         if path.exists() {
             std::fs::remove_dir_all(path)?;
         }

@@ -212,7 +212,18 @@ fn create_plain_directory(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `path` is inside a location `buildctl` set up.
+/// What the settings this bridge started with say about a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Placement {
+    /// In a workspace location whose drive is present.
+    Location,
+    /// Unusable settings leave open whether this was in a location.
+    Unsettled,
+    Elsewhere,
+}
+
+/// Whether a location's marker is visible above `path` now. Only settings can
+/// show that a path is *not* in a location: see [`StorageRoots::placement`].
 pub(crate) fn in_workspace_location(path: &Path) -> bool {
     path.ancestors()
         .any(|parent| parent.join(LOCATION_MARKER_FILE).is_file())
@@ -237,7 +248,7 @@ fn verify_marker(root: &Path, expected: &str) -> Result<(), String> {
 }
 
 #[derive(Debug)]
-pub(super) struct StorageRoots {
+pub(crate) struct StorageRoots {
     primary: StorageRoot,
     locations: Vec<StorageRoot>,
     /// Each configured project's place for new workspaces, or why it has none.
@@ -372,8 +383,29 @@ impl StorageRoots {
         if owner.claim.is_some() {
             return owner.verify().is_err();
         }
-        let in_doubt = self.unreadable.is_some() || self.placements.values().any(Result::is_err);
-        in_doubt && !path.starts_with(&self.primary.path)
+        self.in_doubt(path)
+    }
+
+    fn in_doubt(&self, path: &Path) -> bool {
+        let unusable = self.unreadable.is_some() || self.placements.values().any(Result::is_err);
+        unusable && !path.starts_with(&self.primary.path)
+    }
+
+    /// Where `path` was placed. The settings decide, so a location that lost
+    /// its marker is an error here, never an ordinary directory.
+    pub(crate) fn placement(&self, path: &Path) -> Result<Placement, String> {
+        let owner = self.owner(path);
+        if owner.claim.is_some() {
+            owner.verify()?;
+            return Ok(Placement::Location);
+        }
+        Ok(if in_workspace_location(path) {
+            Placement::Location
+        } else if self.in_doubt(path) {
+            Placement::Unsettled
+        } else {
+            Placement::Elsewhere
+        })
     }
 
     pub(super) fn is_primary(&self, path: &Path) -> bool {

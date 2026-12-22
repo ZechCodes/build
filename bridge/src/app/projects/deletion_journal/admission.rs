@@ -6,6 +6,7 @@ pub(super) struct CapturedDeletion {
     pub(super) sources: Vec<PathBuf>,
     pub(super) workspaces: Vec<crate::workspace::Workspace>,
     pub(super) candidates: Vec<(PathBuf, PathBuf, PathBuf)>,
+    pub(super) storage_roots: Arc<StorageRoots>,
 }
 impl AppState {
     pub(in crate::app::projects) fn prepare_recorded_project_delete(
@@ -106,6 +107,7 @@ impl AppState {
             workspaces,
             sources: self.deletion_sources(),
             candidates,
+            storage_roots: self.workspaces.storage_roots(),
         })
     }
     fn checkout_candidates(

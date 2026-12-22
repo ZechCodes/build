@@ -38,7 +38,7 @@ mod placement;
 pub(crate) use placement::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
 mod reservation;
 mod storage;
-pub(crate) use storage::in_workspace_location;
+pub(crate) use storage::{in_workspace_location, Placement, StorageRoots};
 #[cfg(test)]
 mod storage_tests;
 mod topology;
@@ -175,7 +175,7 @@ pub(crate) type WorkspaceRows = imbl::HashMap<String, Arc<Workspace>>;
 #[derive(Debug)]
 pub struct WorkspaceRegistry {
     root: PathBuf,
-    storage: storage::StorageRoots,
+    storage: Arc<StorageRoots>,
     workspaces: WorkspaceRows,
     placements: WorkspacePlacements,
     topology: HashMap<String, TopologyRegistration>,
@@ -210,7 +210,7 @@ impl WorkspaceRegistry {
     pub fn empty(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self {
-            storage: storage::StorageRoots::open(&root),
+            storage: Arc::new(StorageRoots::open(&root)),
             root,
             workspaces: WorkspaceRows::new(),
             placements: WorkspacePlacements::default(),
@@ -416,6 +416,11 @@ impl WorkspaceRegistry {
     /// location owns is judged against the primary root, which refuses it.
     pub fn storage_anchor_for(&self, path: &Path) -> crate::reclaim::containment::StorageAnchor {
         self.storage.owner(path).anchor()
+    }
+
+    /// The roots this registry loaded, for work that runs off its lock.
+    pub(crate) fn storage_roots(&self) -> Arc<StorageRoots> {
+        self.storage.clone()
     }
 
     /// Every configured project location, whether or not its drive is present.

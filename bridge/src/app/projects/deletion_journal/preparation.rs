@@ -146,6 +146,7 @@ fn complete_capture(captured: &CapturedDeletion) -> Result<ProjectDeletionPlan, 
     // Before the deletion is recorded: a refusal leaves the project as it was.
     let candidates = captured.candidates.iter();
     crate::isolation::location_lock::verify_all_removable(
+        &captured.storage_roots,
         candidates.map(|(source, path, _)| (source.as_path(), path.as_path())),
     )
     .map_err(|e| format!("Project deletion refused: {e}. Retry project.delete"))?;

@@ -3556,7 +3556,9 @@ choice (`StorageRoots`).
   sight. Build's locks carry their own reason (`isolation/location_lock.rs`).
   Before a removal takes any file or record in a location, it checks every
   checkout's lock: one a user made, or one that cannot be read, refuses and
-  leaves everything in place. Unregistering checks the reason again. Ordinary
+  leaves everything in place. The roots the bridge loaded decide what is in a
+  location (`StorageRoots::placement`), so one that loses its marker while the
+  bridge runs refuses too. Unregistering checks the reason again. Ordinary
   workspaces keep the older order, where Git refuses after the files are gone.
   A Rift copy needs its source and the location on one filesystem.
 - Each root has its own `StorageAnchor`. Callers ask for

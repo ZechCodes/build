@@ -2,13 +2,15 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork};
-use crate::workspace::ManifestPublication;
+use crate::workspace::{ManifestPublication, StorageRoots};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct DeleteProjectFiles {
     project_id: String,
     roots: Vec<PathBuf>,
+    storage_roots: Arc<StorageRoots>,
     rift_root: PathBuf,
     retirements: Vec<crate::reaper::Retirement>,
     checkouts: Vec<(PathBuf, PathBuf)>,
@@ -33,9 +35,10 @@ impl DeferredGitWork for DeleteProjectFiles {
             .checkouts
             .iter()
             .map(|(source, path)| (source.as_path(), path.as_path()));
-        crate::isolation::location_lock::verify_all_removable(checkouts).map_err(|error| {
-            format!("Workspace cleanup refused: {error}. Retry project deletion")
-        })?;
+        crate::isolation::location_lock::verify_all_removable(&self.storage_roots, checkouts)
+            .map_err(|error| {
+                format!("Workspace cleanup refused: {error}. Retry project deletion")
+            })?;
         for (source, path) in &self.checkouts {
             if path.exists() {
                 crate::worktree::WorktreeManager::new(source, path.parent().unwrap_or(path))
@@ -226,6 +229,7 @@ impl AppState {
             call: Box::new(DeleteProjectFiles {
                 project_id: project_id.clone(),
                 roots,
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&project_id),
                 retirements,
                 checkouts,

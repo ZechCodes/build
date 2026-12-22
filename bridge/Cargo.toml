@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "build_bridge"
 path = "src/lib.rs"
 
+[[example]]
+name = "memory_probe"
+required-features = ["memory-probe"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
@@ -103,6 +107,8 @@ hpke = { version = "0.13", default-features = false, features = ["x25519", "allo
 cognitive_complexity = "warn"
 
 [features]
+# Standalone synthetic allocator experiment. No daemon entry point.
+memory-probe = []
 # Test fixtures and state guards shared with integration tests through the
 # self dev-dependency. Shipped daemon builds leave this feature off.
 testing = []

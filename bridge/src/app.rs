@@ -28,6 +28,9 @@ mod git;
 mod github;
 mod harness_inventory;
 mod mcp;
+#[cfg(feature = "memory-probe")]
+#[doc(hidden)]
+pub mod memory_probe;
 mod model_catalog;
 mod mutations;
 mod observation_reads;

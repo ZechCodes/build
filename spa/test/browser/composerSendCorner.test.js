@@ -14,8 +14,8 @@ const listening = {
   agentOver: { model: "claude-opus-5-6", active_model: "claude-opus-5-6" },
 };
 const SURFACES = {
-  chat: { root: "#rail-composer", outside: "#rail-body", mount: (page, basePath, width) => mountChatMenu(page, basePath, String(width), listening) },
-  task: { root: "[data-task-composer]", outside: ".task-chat-transcript", mount: (page, basePath) => mountTaskReply(page, basePath, { theme: "dark" }) },
+  chat: { root: "#rail-composer", mount: (page, basePath, width) => mountChatMenu(page, basePath, String(width), listening) },
+  task: { root: "[data-task-composer]", mount: (page, basePath) => mountTaskReply(page, basePath, { theme: "dark" }) },
 };
 const SIZES = [[320, 640], [390, 844], [1320, 850]];
 const HIT_TARGET = 36;
@@ -38,9 +38,8 @@ const readCorner = (page, root) => page.evaluate((root) => {
   const bottom = outer.bottom - border - inner.bottom;
   const panelRadius = drawnRadius(panelStyle, outer) - border;
   const sendRadius = drawnRadius(sendStyle, inner);
-  // Along the diagonal, between the two arcs.
-  const centres = Math.hypot(panelRadius - right - sendRadius, panelRadius - bottom - sendRadius);
-  const curve = panelRadius - sendRadius - centres;
+  // Along the diagonal: an arc of radius r passes its box's corner at r(√2 - 1).
+  const curve = Math.hypot(right, bottom) + (sendRadius - panelRadius) * (Math.SQRT2 - 1);
   return {
     expanded: panel.classList.contains("is-expanded"), size: [inner.width, inner.height].map(round),
     right: round(right), bottom: round(bottom), curve: round(curve), sendRadius: round(sendRadius),
@@ -67,18 +66,22 @@ function expectFitted(corner) {
 const cases = Object.keys(SURFACES).flatMap((surface) => SIZES.map(([width, height]) => [surface, width, height]));
 
 it.each(cases)("fits Send to the %s composer's corner at %ipx", async (surface, width, height) => {
-  const { root, outside, mount } = SURFACES[surface];
+  const { root, mount } = SURFACES[surface];
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(8000);
     const read = async (state) => {
       await settled(page);
       const corner = await readCorner(page, root);
+      if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.log(surface, width, state, JSON.stringify(corner));
       await captureLayout(page, `send-corner-${surface}-${width}-${state}.png`);
       return corner;
     };
     const field = page.locator(`${root} textarea:visible`).first();
     // A press outside: the composer stays open after a press on its own controls.
-    const leave = () => page.locator(outside).click();
+    const leave = async () => {
+      const { x, y, width: across } = await page.locator(root).boundingBox();
+      await page.mouse.click(x + across / 2, y - 12);
+    };
     await page.evaluate(useToneForMicrophone);
     await mount(page, basePath, width);
     expectCompact(await read("compact"));

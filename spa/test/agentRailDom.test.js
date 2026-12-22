@@ -6846,7 +6846,9 @@ describe("sending to an agent that is already there", () => {
       expect(timeline().textContent).not.toContain("tighten the login flow");
       expect(composer().value).toBe("tighten the login flow");
       expect(railHost().querySelector('#railinputcontext [data-context-kind="task"]')?.textContent).toContain("#12");
+      expect(document.activeElement).toBe(composer());
     });
+    expect(composer().selectionStart).toBe("tighten the login flow".length);
     expect(callsTo("thread.post")).toHaveLength(0);
   });
 

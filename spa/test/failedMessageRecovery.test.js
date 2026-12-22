@@ -1,0 +1,218 @@
+// Retry, Edit and Dismiss on a message the bridge never confirmed (#211).
+// Each works on the cached row, so each has to survive a reload, a second
+// press and an acknowledgement that turns up late.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+
+const address = { entityId: "run-3", agentId: "ag-1", conversationId: "ag-1" };
+const threadAddress = { deviceId: "dev-1", entityId: "run-3", kind: "thread", sub: "ag-1" };
+const scope = { deviceId: "dev-1", address: (parts) => ({ deviceId: "dev-1", ...parts }) };
+const attachment = { path: "photo.png", name: "photo.png", size: 12, mime: "image/png" };
+const message = { body: "lost words", attachments: [attachment] };
+const STALE = "2026-01-01T00:00:00.000Z";
+const reply = { type: "message", data: { sequence: 4, role: "agent", body: "reply" } };
+
+let cache, conversationCache, createChatRepository, mergeThreadItems, repositories;
+
+beforeEach(async () => {
+  vi.resetModules();
+  globalThis.indexedDB = new IDBFactory();
+  globalThis.IDBKeyRange = IDBKeyRange;
+  cache = await import("../src/core/localCache.js");
+  conversationCache = await import("../src/core/conversationCache.js");
+  ({ createChatRepository } = await import("../src/core/chatRepository.js"));
+  ({ mergeThreadItems } = await import("../src/core/thread.js"));
+  repositories = [];
+});
+
+afterEach(() => repositories.forEach((repository) => repository.dispose()));
+
+const items = async () => (await cache.readCached(threadAddress)).value.items;
+const rowOf = async (operationId) => (await items()).find(({ data }) => data.operation_id === operationId)?.data;
+
+async function seed(operationId, status, { sent = message, resume = false } = {}) {
+  await conversationCache.writeProvisionalMessage(threadAddress, operationId, sent, { address, message: sent, attempted: true });
+  await conversationCache.acknowledgeProvisionalMessage(threadAddress, operationId, null, status, { retryable: true, resume });
+  const held = (await cache.readCached(threadAddress)).value;
+  held.items.find(({ data }) => data.operation_id === operationId).data.created_at = STALE;
+  await cache.writeCached(threadAddress, held);
+}
+
+function open(call = vi.fn(), capabilities = ["threads.postOperations"]) {
+  const repository = createChatRepository({ scope, call });
+  repositories.push(repository);
+  repository.configureCapabilities({ api_version: "3.24.0", capabilities });
+  return { repository, call, controller: repository.controller(address) };
+}
+
+const unknownOperation = () => Object.assign(new Error("unknown operation_id"), { error_code: "not_found" });
+const lostReply = () => Object.assign(new Error("lost reply"), { uncertain: true, timedOut: true });
+const postsIn = (call) => call.mock.calls.filter(([method]) => method === "thread.post").map(([, params]) => params);
+/** A bridge that never saw the operation and takes the post when `answer` does. */
+const bridge = (answer) => vi.fn(async (method, params) => {
+  if (method === "thread.operation") throw unknownOperation();
+  return answer(params);
+});
+const accepts = (params) => ({ ...params, posted_sequence: 9, operation_status: "queued" });
+
+describe("Retry", () => {
+  it.each(["uncertain", "failed"])("makes an %s row a fresh send at the end before the wire answers", async (status) => {
+    await seed("lost", status);
+    await seed("other", "uncertain");
+    const answer = Promise.withResolvers();
+    const { controller, call } = open(bridge(async (params) => { await answer.promise; return accepts(params); }));
+
+    const retried = controller.retryCachedPost("lost");
+    await vi.waitFor(async () => expect(await rowOf("lost")).toMatchObject({ delivery_status: "sending" }));
+    const rows = await items();
+    expect(rows.map(({ data }) => data.operation_id)).toEqual(["other", "lost"]);
+    expect(Date.parse(rows[1].data.created_at)).toBeGreaterThan(Date.now() - 60_000);
+    expect(rows[1].data).toMatchObject({ body: message.body, attachments: [attachment] });
+
+    answer.resolve();
+    await retried;
+    expect(postsIn(call)).toMatchObject([{ operation_id: "lost", body: message.body, attachments: [attachment] }]);
+    expect((await items()).filter(({ data }) => data.operation_id === "lost")).toMatchObject([
+      { data: { sequence: 9, delivery_status: "queued" } },
+    ]);
+  });
+
+  it("ignores repeat presses while a retry is running, even when it fails", async () => {
+    await seed("lost", "uncertain");
+    const answer = Promise.withResolvers();
+    const { controller, call } = open(bridge(async () => { await answer.promise; throw lostReply(); }));
+
+    const presses = [controller.retryCachedPost("lost"), controller.retryCachedPost("lost")];
+    await vi.waitFor(() => expect(postsIn(call)).toHaveLength(1));
+    presses.push(controller.retryCachedPost("lost"));
+    answer.resolve();
+    await Promise.all(presses);
+
+    expect(postsIn(call)).toHaveLength(1);
+    expect(await items()).toMatchObject([{ data: { operation_id: "lost", delivery_status: "uncertain", local_post: { retryable: true } } }]);
+    await controller.retryCachedPost("lost");
+    expect(postsIn(call).map((post) => post.operation_id)).toEqual(["lost", "lost"]);
+  });
+
+  it("shows one message when the original send is acknowledged during Retry", async () => {
+    await seed("lost", "uncertain");
+    const lookup = Promise.withResolvers();
+    const call = vi.fn(async (_method, params) => { await lookup.promise; return { ...params, posted_sequence: 3, status: "queued" }; });
+    const { controller } = open(call);
+
+    const retried = controller.retryCachedPost("lost");
+    await vi.waitFor(() => expect(call).toHaveBeenCalled());
+    const canonical = { type: "message", data: { sequence: 3, role: "user", body: message.body, operation_id: "lost", delivery_status: "sent" } };
+    await cache.mergeCachedAtomically(threadAddress, (held) => ({ ...held, items: mergeThreadItems(held.items, [canonical, reply]) }));
+    lookup.resolve();
+    await retried;
+
+    expect(postsIn(call)).toEqual([]);
+    expect(await items()).toEqual([canonical, reply]);
+  });
+
+  it("resumes after a reload that interrupted it, under the same operation", async () => {
+    await seed("lost", "uncertain");
+    expect(await conversationCache.restartUndeliveredPost(threadAddress, "lost")).toBe("uncertain");
+    const { repository, call } = open(bridge(accepts));
+    await repository.resolveUncertainPosts();
+    expect(postsIn(call).map((post) => post.operation_id)).toEqual(["lost"]);
+    expect(await items()).toMatchObject([{ data: { sequence: 9 } }]);
+  });
+
+  it("still resends a known failure to a bridge without an operation ledger", async () => {
+    await seed("lost", "failed");
+    const { controller, call } = open(vi.fn(async (_method, params) => accepts(params)), []);
+    await controller.retryCachedPost("lost");
+    expect(postsIn(call)).toHaveLength(1);
+    expect(await rowOf("lost")).toMatchObject({ sequence: 9 });
+  });
+});
+
+describe("Dismiss", () => {
+  it.each(["uncertain", "failed"])("removes an %s message for good and never resends it", async (status) => {
+    await seed("lost", status, { resume: true });
+    const { controller } = open(bridge(accepts), []);
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: false })).resolves.toBe(true);
+    expect(await items()).toEqual([]);
+    expect(controller.readDraft().body).toBe("");
+
+    const reopened = open(bridge(accepts));
+    await reopened.repository.resolveUncertainPosts();
+    expect(postsIn(reopened.call)).toEqual([]);
+    expect(await items()).toEqual([]);
+  });
+
+  it("leaves a late delivery as confirmed history", async () => {
+    await seed("lost", "uncertain");
+    const { controller } = open();
+    await controller.resolveFailedPost({ operationId: "lost", edit: false });
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "lost", null, "uncertain");
+    expect(await items()).toEqual([]);
+
+    const canonical = { type: "message", data: { sequence: 3, role: "user", body: message.body, operation_id: "lost", delivery_status: "sent" } };
+    await cache.mergeCachedAtomically(threadAddress, (held) => ({ ...held, items: mergeThreadItems(held.items, [canonical]) }));
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: false })).resolves.toBe(false);
+    expect(await items()).toEqual([canonical]);
+  });
+
+  it("keeps a message that was acknowledged before the press landed", async () => {
+    await seed("lost", "uncertain");
+    await conversationCache.acknowledgeProvisionalMessage(threadAddress, "lost", 5, "queued");
+    const { controller } = open();
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: false })).resolves.toBe(false);
+    expect(await rowOf("lost")).toMatchObject({ sequence: 5 });
+  });
+});
+
+describe("Edit", () => {
+  it("moves an uncertain message and its attachment into the saved draft", async () => {
+    await seed("lost", "uncertain");
+    const { controller, call } = open();
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: true })).resolves.toBe(true);
+    expect(await items()).toEqual([]);
+    expect(call).not.toHaveBeenCalled();
+
+    const reopened = open();
+    await vi.waitFor(() => expect(reopened.controller.readDraft()).toMatchObject({
+      body: message.body, attachments: [{ descriptor: attachment, status: "ready" }],
+    }));
+  });
+
+  it.each([
+    ["typed text", { body: "newer draft" }],
+    ["an attachment alone", { body: "", attachments: [{ descriptor: { ...attachment, path: "other.png", name: "other.png" }, status: "ready" }] }],
+  ])("keeps both the message and a draft holding %s", async (_name, draft) => {
+    await seed("lost", "uncertain");
+    const { controller } = open();
+    controller.writeDraft(draft);
+    const before = controller.readDraft();
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: true })).rejects.toThrow("Send or clear the current draft");
+    expect(controller.readDraft()).toEqual(before);
+    expect(await rowOf("lost")).toMatchObject({ body: message.body, delivery_status: "uncertain" });
+  });
+
+  it("keeps the row when the draft holding its words could not be saved", async () => {
+    await seed("lost", "uncertain");
+    const { controller } = open();
+    const save = vi.spyOn(controller, "writeDraft").mockImplementation(() => {});
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: true })).rejects.toThrow("Could not save");
+    expect(await rowOf("lost")).toMatchObject({ body: message.body, delivery_status: "uncertain" });
+
+    save.mockRestore();
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: true })).resolves.toBe(true);
+    expect(controller.readDraft().body).toBe(message.body);
+    expect(await rowOf("lost")).toBeUndefined();
+  });
+
+  it("is not blocked by the page the reader is only looking at", async () => {
+    await seed("lost", "uncertain");
+    const { controller } = open(vi.fn(), ["threads.postOperations", "messages.context"]);
+const page = { version: 1, items: [{ kind: "file", path: "README.md" }] };
+    const offered = controller.bindDraftContext({ snapshot: () => page, removeMany: vi.fn(), subscribe: () => () => {} });
+    expect(offered.snapshot()).toEqual(page);
+    await expect(controller.resolveFailedPost({ operationId: "lost", edit: true })).resolves.toBe(true);
+    expect(controller.readDraft().body).toBe(message.body);
+  });
+});

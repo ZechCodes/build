@@ -28,6 +28,7 @@ import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
 import { watchArrivals } from "./chatArrival.js";
 import { ICON_CHECK } from "./icons.js";
+import { deliveryIssueHeadHtml, hasDeliveryIssue, undeliveredPostActionsHtml } from "./undeliveredPost.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
 import { setMotionRowHtml } from "./motion.js";
@@ -170,8 +171,12 @@ export const provisionalItemKey = (operationId) => `${PROVISIONAL_KEY_PREFIX}${o
  *  one provisional is that nothing has confirmed it yet. */
 export const isProvisionalItem = (item) => item?.data?.provisional === true && !!item?.data?.operation_id;
 
-export const isFailedUserPost = (message) => message?.delivery_status === "failed"
-  && isReaderMessage(message) && !message.from_task;
+/** A send the reader can still take back: one the bridge never confirmed, or
+ *  one it recorded as failed. An uncertain message the bridge has numbered is
+ *  history, however its delivery ended. */
+export const isUndeliveredPost = (message) => hasDeliveryIssue(message)
+  && isReaderMessage(message) && !message.from_task
+  && (message.sequence == null || message.delivery_status === "failed");
 
 export const isDismissedPost = (item) => item.type === "message" && item.data?.delivery_status === "dismissed";
 
@@ -757,8 +762,6 @@ const DELIVERY_STATUS_META = {
   submitted: { label: "Queued", description: "Queued for the agent" },
   sent: { label: "Sent", description: "Sent to the agent" },
   seen: { label: "Seen", description: "Seen by the agent" },
-  uncertain: { label: "Delivery uncertain", description: "Message delivery is uncertain" },
-  failed: { label: "Failed", description: "Message delivery failed" },
 };
 
 function deliveryStatusHtml(message) {
@@ -778,8 +781,8 @@ function messageFooterHtml(message) {
   // The delivery report is about a send the reader made: a message that arrived
   // from another agent is on the user's role and was nobody's send but the
   // sender's, so it has no foot at all. The time is said once, beside the
-  // speaker (#1664).
-  const said = message.role === "user" && !message.from_agent;
+  // speaker (#1664), and so is an issue with the delivery (#211).
+  const said = message.role === "user" && !message.from_agent && !hasDeliveryIssue(message);
   const status = said ? deliveryStatusHtml(message) : "";
   return status ? `<div class="thread-message-footer">${status}</div>` : "";
 }
@@ -800,7 +803,10 @@ function postEditorHtml(message) {
 }
 
 function localPostActionsHtml(message, { threadState, canDismissFailed }) {
-  if (isFailedUserPost(message)) return failedPostActionsHtml(message, canDismissFailed);
+  if (isUndeliveredPost(message)) {
+    const resolvable = message.sequence == null ? message.provisional && message.operation_id : canDismissFailed;
+    return resolvable ? undeliveredPostActionsHtml(message, { canRetry: retryableLocalPost(message) }) : "";
+  }
   if (!message.operation_id) return "";
   const lostEdit = threadState.lostPostEdit(message.operation_id);
   const actions = message.provisional ? postButtonsHtml(message) : "";
@@ -820,25 +826,12 @@ const editablePost = (message) => message.delivery_status === "sending" && messa
 export const retryableLocalPost = (message) => message.local_post && message.local_post.retryable !== false
   && message.legacy_post !== "restore" && ["uncertain", "failed"].includes(message.delivery_status);
 
-const RETRY_POST_BUTTON = '<button type="button" class="thread-post-action" data-thread-post-action="retry">Retry</button>';
-const FAILED_POST_BUTTONS = '<button type="button" class="thread-post-action" data-thread-post-action="edit-failed">Edit</button>'
-  + '<button type="button" class="thread-post-action" data-thread-post-action="cancel-failed">Cancel</button>';
-
-function failedPostActionsHtml(message, canDismissFailed) {
-  if (message.sequence != null && !canDismissFailed) return "";
-  if (message.sequence == null && !(message.provisional && message.operation_id)) return "";
-  const sequence = message.sequence == null ? "" : ` data-thread-failed-sequence="${esc(message.sequence)}"`;
-  const retry = message.sequence == null && retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
-  return `<div class="thread-post-actions" data-thread-local-post="${esc(message.operation_id || "")}"${sequence}>${retry}${FAILED_POST_BUTTONS}</div>`;
-}
-
 function postButtonsHtml(message) {
-  if (message.legacy_post === "check") return '<button type="button" class="thread-post-action" data-thread-post-action="retry">Check delivery</button>';
   if (!message.local_post) return "";
   if (editablePost(message)) {
     return `${postEditorHtml(message)}<button type="button" class="thread-post-action" data-thread-post-action="delete">Delete</button>`;
   }
-  return retryableLocalPost(message) ? RETRY_POST_BUTTON : "";
+  return "";
 }
 
 const resolvedRevisionHtml = (message) => message.resolved_by_revision
@@ -1231,22 +1224,31 @@ function messageHtml(message, agentLabel, context) {
   if (kind === INCOMING_KINDS.agent) return arrivedMessageHtml(message, agentLabel, context);
   // An agent's own words are not incoming at all; only the reader's are.
   const user = isReaderMessage(message);
-  const speaker = user ? context.speakers.user : context.speakers.agent;
-  const head = chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, context.now) });
   return `<article class="thread-message thread-comment ${user ? "user" : "agent"} chat-msg${context.continues ? " thread-continues" : ""}"${sequenceAttribute(message)}>
-    ${speaker.avatarHtml}
-    ${head}
+    ${user && hasDeliveryIssue(message) ? deliveryIssueHeadHtml(message) : speakerHeadHtml(message, user, context)}
     <div class="thread-comment-card">${messageCardHtml(message, agentLabel, context)}</div>
   </article>`;
 }
 
+function speakerHeadHtml(message, user, { speakers, now }) {
+  const speaker = user ? speakers.user : speakers.agent;
+  return `${speaker.avatarHtml}
+    ${chatMessageHeadHtml({ name: speaker.name, timeHtml: chatTimeHtml(message.created_at, now) })}`;
+}
+
+/// Whether a message row says who it is itself, so no speaker's head covers it:
+/// an action line, a message sent elsewhere, a notice and an arrival, or what
+/// went wrong with an undelivered one.
+const headsItself = (message) => Boolean(message.task_action || message.sent_to)
+  || incomingKindOf(message) !== INCOMING_KINDS.user
+  || (isReaderMessage(message) && hasDeliveryIssue(message));
+
 /// Which side a plain message is on and when it was said — what a speaker's
-/// run is read from. Nothing for every other row: an action line, a message
-/// sent elsewhere, a notice and an arrival each say who they are themselves.
+/// run is read from. Nothing for every other row.
 function runSideOf(item) {
   if (item?.type !== "message") return null;
   const message = item.data || {};
-  if (message.task_action || message.sent_to || incomingKindOf(message) !== INCOMING_KINDS.user) return null;
+  if (headsItself(message)) return null;
   return {
     speaker: isReaderMessage(message) ? "user" : "agent",
     createdAt: message.created_at,
@@ -2796,7 +2798,12 @@ export function wireThreadPostActions(root, perform, onError) {
     const editor = group.querySelector(".thread-post-editor");
     if (editor) wireLocalPostEditor(editor, operationId, perform, onError);
     group.querySelectorAll("button[data-thread-post-action]").forEach((button) => {
-      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      button.onclick = (event) => {
+        // The first press can move another message under the pointer, and the
+        // second press of a double click is not meant for that one.
+        if (event.detail > 1) return;
+        actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      };
     });
   });
 }

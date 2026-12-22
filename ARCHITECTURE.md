@@ -7277,12 +7277,20 @@ rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
-Failed posts offer Edit and Cancel. Retryable failed posts also offer Retry
-and resume on reconnect when their saved state allows it. Edit first saves
-the message text, attachment descriptors and viewing context in an empty
-composer draft. An occupied draft leaves the failed post in place. Cancel
-leaves the draft alone.
-An unacknowledged failure is removed from the thread cache immediately.
+An uncertain or failed post is headed by an alert icon and its delivery issue
+in place of the avatar, name and time (`core/undeliveredPost.js`). It offers
+Edit and Dismiss, and Retry when its saved intent can be sent again. Retry
+first rewrites the cached row as a fresh `sending` message at the end of the
+conversation, then joins the ordered send queue under the same operation ID.
+Repeat presses join nothing, and another failure returns to the same row. Edit
+first saves the message text, attachment descriptors and viewing context in an
+empty composer draft, then removes the row and focuses the composer. An
+occupied draft leaves both the draft and the post in place. Dismiss leaves the
+draft alone. Some interrupted posts also resume on reconnect when their saved
+state allows it.
+An unacknowledged post is removed from the thread cache immediately. If the
+bridge had taken it after all, it arrives later as ordinary history. An
+uncertain post the bridge has already numbered is history and has no actions.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read
 with a truncated dismissal delta discards the stale window and reloads

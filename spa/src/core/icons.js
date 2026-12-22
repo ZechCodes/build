@@ -29,6 +29,7 @@ export { default as ICON_SQUARE_CHECK } from "lucide-static/icons/square-check.s
 export { default as ICON_SQUARE_SLASH } from "lucide-static/icons/square-slash.svg?raw";
 export { default as ICON_FOLDERS } from "lucide-static/icons/folders.svg?raw";
 export { default as ICON_PLUS } from "lucide-static/icons/plus.svg?raw";
+export { default as ICON_TRIANGLE_ALERT } from "lucide-static/icons/triangle-alert.svg?raw";
 export { default as ICON_CLOCK } from "lucide-static/icons/clock.svg?raw";
 export { default as ICON_PIN } from "lucide-static/icons/pin.svg?raw";
 export { default as ICON_CHEVRON_DOWN } from "lucide-static/icons/chevron-down.svg?raw";

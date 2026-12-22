@@ -158,13 +158,16 @@ export function createCachedBodies({
     return filled;
   }
 
-  const acceptFetched = async (item, startedFrom) => {
+  const acceptFetched = (item, startedFrom) => {
     const { key, value } = valueOf(item);
-    const stringKey = String(key);
+    return acceptValue(String(key), value, startedFrom.get(String(key)));
+  };
+
+  const acceptValue = async (stringKey, value, startedFrom) => {
     const at = addressOf(stringKey);
     const current = at ? await readCached(at) : undefined;
     if (disposed) return null;
-    if (at && recordWriteOf(current) !== startedFrom.get(stringKey)) {
+    if (at && recordWriteOf(current) !== startedFrom) {
       await reread(stringKey);
       return stringKey;
     }
@@ -319,6 +322,16 @@ export function createCachedBodies({
     return disposed ? [] : [...hydrated, ...fetched];
   }
 
+  /** Put `value` in place of whatever is held or stored for `key`, for a
+   *  caller that knows without asking the wire that the body no longer stands.
+   *  Where there is no body, there is nothing to replace. */
+  async function replace(key, value) {
+    const named = String(key);
+    await hydrate([named], false);
+    if (disposed || !held.has(named)) return;
+    await acceptValue(named, value, observedWrite.get(named) ?? null);
+  }
+
   /** Release a large body's joined pages without evicting its IndexedDB
    *  records. A later request hydrates them again from storage. */
   async function forget(key) {
@@ -337,6 +350,7 @@ export function createCachedBodies({
     has: (key) => held.has(String(key)),
     ensure,
     hydrate,
+    replace,
     forget,
     more,
     dispose: () => {

@@ -1829,6 +1829,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
   the answer delivery itself uses, and is absent on every other model.
+  It also adds an optional `ambiguous: true` to a `git.diff` file, batch or
+  paged, whose readable path more than one file displays as (#184). No
+  capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. The opening lists all
@@ -4267,6 +4270,24 @@ shared by every entity on it. Those feed git and files changes into the
 `ChangeBus` and tell `app/checkout_counts.rs` when a checkout's counts may have
 moved.
 Workspace Done and branch rows share an outcome computed from all runs on the workspace root, including runs hidden from the inbox.
+
+#### Names that are not UTF-8
+
+A changed file's path crosses the wire as readable text, with any bytes that are
+not UTF-8 replaced by U+FFFD. The bridge keeps the native path beside it, so each
+`git.status` row's content key, edit time and line counts are its own file's.
+Reading a diff back has only the readable path. `git.diff`
+(`bridge/src/gitgui/patches.rs`) resolves it to a native path when exactly one
+file is meant. When several changed files display as it, or a changed file does
+while another file really has that name, the entry carries `ambiguous: true` with
+an empty patch and content key, and no `range`. The other files of the batch are
+unaffected, and the flag is absent everywhere else. The status cap never splits
+rows that display alike, so the status key moves when one of them goes.
+
+The SPA (`spa/src/core/fileDiffs.js`) never asks for a path its status shows
+twice. An ambiguous answer replaces the cached patch, so a cut or stale status
+showing one row still says why there is no diff, and the path is asked for again
+only once `status_key` moves. Stage and discard still take readable paths.
 
 #### When counts are taken
 

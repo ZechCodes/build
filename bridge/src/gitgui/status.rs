@@ -381,8 +381,22 @@ fn status_files(
         .collect();
     files.sort_by(|(_, a), (_, b)| a["path"].as_str().cmp(&b["path"].as_str()));
     let files_truncated = files.len() > max_files;
-    files.truncate(max_files);
+    if files_truncated {
+        files.truncate(whole_rows_within(&files, max_files));
+    }
     Ok((files, files_truncated))
+}
+
+/// How many of `files`, sorted by readable path and more than `max_files` long,
+/// fit the cap without splitting rows that display alike. A row cut away from
+/// its twin would pass for the only one, and the status key would not move when
+/// the hidden one went.
+fn whole_rows_within(files: &[(PathBuf, Value)], max_files: usize) -> usize {
+    let first_cut = &files[max_files].1["path"];
+    files[..max_files]
+        .iter()
+        .rposition(|(_, file)| &file["path"] != first_cut)
+        .map_or(0, |last_whole| last_whole + 1)
 }
 
 /// The walk AND the census, for a caller that needs the key beside them —

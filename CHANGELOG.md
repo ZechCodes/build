@@ -20,6 +20,13 @@ protocol versions; see
   conversation, so the harness decides when to compact. New installations use
   it; existing numbers are kept (#205, wire 3.58.0).
 
+### Fixed
+
+- Uncommitted files whose names are not UTF-8 show their own diff and line
+  counts. When several files display as the same name, Changes says so instead of
+  showing one file's diff as another's: `git.diff` marks that file `ambiguous`
+  (#184, wire 3.60.0).
+
 ### Rolling back
 
 - A bridge older than wire 3.58.0 ignores Harness default and can compact at a

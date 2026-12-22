@@ -13,9 +13,9 @@
 // a hash of its own rows.
 
 import { fileKey, parseDiff } from "./diff.js";
-import { diffStackEntries, fileContentHtml, fileFoldOf, fileFrameHtml, pagesNoticeHtml } from "./diffRender.js";
+import { diffStackEntries, fileContentHtml, fileFoldOf, fileFrameHtml, fileNoticeHtml, pagesNoticeHtml } from "./diffRender.js";
 import { COLLAPSED_PREVIEW_ROWS } from "./diffWindow.js";
-import { bodyMatches } from "./fileDiffs.js";
+import { ambiguousPaths, bodyMatches } from "./fileDiffs.js";
 import { hashFileRows } from "./reviewMemory.js";
 
 /** How much of a collapsed file's diff is worth keeping in the document: a peek,
@@ -42,6 +42,21 @@ export function fileViewFromStatus(statusFile) {
     editedAt: statusFile.edited_at,
     rows: null,
   };
+}
+
+/** Every file of a `git.status` shape as the stack's views. Files that display
+ *  as one path are `ambiguous`: each keeps a row of its own, numbered by `twin`,
+ *  and none can be asked for its body. */
+export function fileViewsFromStatus(files) {
+  const ambiguous = ambiguousPaths({ files });
+  const rowsSeen = new Map();
+  return files.map((statusFile) => {
+    const view = fileViewFromStatus(statusFile);
+    if (!ambiguous.has(view.path)) return view;
+    const twin = (rowsSeen.get(view.path) || 0) + 1;
+    rowsSeen.set(view.path, twin);
+    return { ...view, ambiguous: true, twin };
+  });
 }
 
 // The one word the stack shows for a file, from the words a diff's file rows
@@ -81,12 +96,18 @@ export function fileViewFromParsedFile(parsedFile, editedAt = undefined) {
   };
 }
 
+const AMBIGUOUS_LABEL = "More than one file displays as this name, so its diff can't be shown.";
+
+/** Whether a file's body cannot be told from another's: the shape shows the
+ *  path twice, or the bridge answered that it could not tell. */
+const isAmbiguous = (view, body) => !view.rows && Boolean(view.ambiguous || body?.ambiguous);
+
 /** The rows to draw: the view's own where a payload carried them, else the
  *  cached body's — and none at all while the body is missing or holds what the
  *  file said before its last edit. */
 function rowsOf(view, body) {
   if (view.rows) return view.rows;
-  if (!bodyMatches(body, view.contentKey)) return null;
+  if (isAmbiguous(view, body) || !bodyMatches(body, view.contentKey)) return null;
   if (body.parsed_rows) return body.parsed_rows;
   const parsed = parseDiff(body.patch)[0];
   body.parsed_rows = parsed ? parsed.rows : [];
@@ -121,9 +142,10 @@ function pagesNotice(file, pages) {
 
 const bodyNoticeHtml = (file, body) => (body && body.pages ? pagesNotice(file, body.pages) : truncatedNoticeHtml(body));
 
-function foldedBodyHtml(file, fold, options) {
-  return fileContentHtml(file, fold, options);
-}
+const foldedBodyHtml = (file, fold, body, options) =>
+  isAmbiguous(file, body)
+    ? fileNoticeHtml(AMBIGUOUS_LABEL)
+    : `${fileContentHtml(file, fold, options)}${bodyNoticeHtml(file, body)}`;
 
 /** One file's entry for the keyed list: its key, and the html of it in the fold
  *  it is in. The cached `{ content_key, patch, truncated, pages? }` is `options.body`
@@ -133,8 +155,7 @@ export function fileEntry(view, options = {}) {
   const body = cachedBody(view, options);
   const file = { ...view, rows: rowsOf(view, body) };
   const fold = fileFoldOf(file, options);
-  const html = `${foldedBodyHtml(file, fold, options)}${bodyNoticeHtml(file, body)}`;
-  return { key: fileKey(file), html: fileFrameHtml(file, options, html) };
+  return { key: fileKey(file), html: fileFrameHtml(file, options, foldedBodyHtml(file, fold, body, options)) };
 }
 
 const noBodies = () => undefined;
@@ -142,8 +163,12 @@ const hydratedViews = new WeakMap();
 
 function hydrateViews(views, bodyOf) {
   const previous = hydratedViews.get(views);
-  const next = views.map((view) => ({ ...view, rows: rowsOf(view, bodyOf(view.path)) }));
-  const unchanged = previous && next.every((view, index) => view.rows === previous[index]?.rows);
+  const next = views.map((view) => {
+    const body = bodyOf(view.path);
+    return { ...view, rows: rowsOf(view, body), ambiguous: isAmbiguous(view, body) };
+  });
+  const unchanged = previous && next.every((view, index) =>
+    view.rows === previous[index]?.rows && view.ambiguous === previous[index]?.ambiguous);
   if (unchanged) return previous;
   hydratedViews.set(views, next);
   return next;

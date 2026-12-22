@@ -7,9 +7,9 @@ const NOTICE = "More than one file displays as this name";
 /** The Changes pane over a checkout holding two files that display as CAFE.
  *  `window.__clearCollision()` removes one of them. */
 async function mountCollidingPane(page, basePath, theme) {
-  await mountLayout(page, '<main class="surface"><div id="pane"></div></main>', {
+  await mountLayout(page, '<main id="stage"><div id="pane"></div></main>', {
     basePath,
-    styles: "main { height: 100vh; box-sizing: border-box; } #pane { height: 100%; overflow: auto; }",
+    styles: "html, body { height: 100%; margin: 0; } body { display: block; } #stage { height: 100vh; max-width: none; margin: 0; padding: 0; box-sizing: border-box; } #pane { position: relative; height: 100%; overflow: hidden; }",
   });
   await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
   await loadBrowserModules(page, { pane: "src/core/gitPane.js", events: "src/core/changeEvents.js" }, basePath);
@@ -60,13 +60,16 @@ for (const theme of ["light", "dark"]) {
         expect(await page.evaluate(() => window.__asked)).toEqual(["plain.txt"]);
         const notice = page.locator("#pane .dload").first();
         expect(await notice.isVisible()).toBe(true);
+        // There is no diff to expand, so nothing offers to or covers the notice.
+        expect(await files.nth(0).locator(".diff-expand").isVisible()).toBe(false);
+        expect(await files.nth(2).locator(".diff-expand").isVisible()).toBe(true);
         await captureLayout(page, `git-pane-ambiguous-names-${theme}.png`);
 
         // Folding one of the two rows leaves the other as it was.
-        await files.nth(0).locator(".fhead .fpath").click();
+        await files.nth(0).locator(".fhead").click();
         await expect.poll(() => files.evaluateAll((all) => all.filter((file) => file.classList.contains("collapsed")).length)).toBe(1);
 
-        await files.nth(0).locator(".fhead .fpath").click();
+        await files.nth(0).locator(".fhead").click();
         await page.evaluate(() => window.__clearCollision());
         await expect.poll(async () => (await texts()).join(), { timeout: 5_000 }).toContain("one body");
         expect((await texts()).join()).not.toContain(NOTICE);

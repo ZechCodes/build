@@ -266,6 +266,8 @@ describe("the shape and its bodies", () => {
 describe("files whose names display alike", () => {
   const CAFE = "caf\ufffd.txt";
   const NOTICE = "More than one file displays as this name";
+  let mounted = null;
+  afterEach(() => mounted?.dispose());
 
   /** A checkout where `rows` status rows read as CAFE beside one plain file,
    *  and git.diff refuses CAFE while more than one file does. */
@@ -302,8 +304,10 @@ describe("files whose names display alike", () => {
   ])("draws the notice with %s, asks no more than once, and reads fresh once it clears", async (_unused, rows, asks) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { tree, answers, at } = collidingTree({ rows, files: 2 });
-    const { container, pane, calls } = await mount({ tree, answers, cacheScope: testCacheScope, scope: { worktree_id: "wt-1", project_id: "p1" } });
+    const { container, pane, calls } = await mount({ tree, answers, cacheScope: testCacheScope });
+    mounted = pane;
     await poll();
+    await vi.waitFor(() => expect(container.textContent.split(NOTICE)).toHaveLength(rows + 1));
     await poll();
     expect(container.querySelectorAll(".file")).toHaveLength(rows + 1);
     expect(container.textContent.split(NOTICE)).toHaveLength(rows + 1);
@@ -314,9 +318,8 @@ describe("files whose names display alike", () => {
     at.rows = 1;
     at.files = 1;
     await poll();
+    await vi.waitFor(() => expect(container.textContent).toContain("the file left"));
     expect(container.textContent).not.toContain(NOTICE);
-    expect(container.textContent).toContain("the file left");
     expect(cafeAsks(calls)).toBe(asks + 1);
-    pane.dispose();
   });
 });

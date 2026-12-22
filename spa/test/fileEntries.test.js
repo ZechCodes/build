@@ -284,6 +284,13 @@ describe("files whose names display alike", () => {
   const NOTICE = "More than one file displays as this name";
   const AMBIGUOUS_BODY = { content_key: "", patch: "", truncated: false, ambiguous: true };
 
+  it("offers no diff to expand where there is none to show", () => {
+    const view = fileViewFromStatus(statusFile(CAFE));
+    expect(fileEntry(view, { body: AMBIGUOUS_BODY }).html).not.toContain('class="file capped"');
+    expect(fileEntry(view, {}).html).toContain('class="file capped"');
+    expect(fileEntry(view, { body: AMBIGUOUS_BODY, fold: "shut" }).html).toContain('class="file collapsed"');
+  });
+
   it("keys every row apart, and still names each by its path", () => {
     const views = fileViewsFromStatus([
       statusFile(CAFE, { content_key: "key-1" }), statusFile(CAFE, { content_key: "key-2" }), statusFile("src/a.js"),

@@ -60,6 +60,9 @@ fn active_detail_measurement(size: usize) -> (usize, usize, usize, detail_scans:
             .working_since = Some("2999-01-01T00:00:00Z".into());
     }
     warm_detail_fixture(&mut state);
+    // The first full seed installs the histories alongside its fragments.
+    // Measure once the fragment inputs include those accepted histories.
+    state.publish_snapshot_projection();
     let old = state.read_view.load();
     let retained = detail_rows(&old);
     let workspaces = state.workspaces.list(None).len();
@@ -129,12 +132,12 @@ fn assert_one_dependency_scan(
         "old detail tombstones were rescanned"
     );
     assert_eq!(
-        count.base_renders, 12,
-        "each requested or incidental owner must render once"
+        count.base_renders, 1,
+        "only the changed owner needs a full detail row"
     );
     assert_eq!(
-        count.variant_renders, 12,
-        "each affected agent variant must render once"
+        count.variant_renders, 1,
+        "only the changed owner's agent variant needs rendering"
     );
 }
 

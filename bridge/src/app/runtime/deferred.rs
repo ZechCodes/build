@@ -1398,6 +1398,39 @@ impl AppState {
         self.note_board_lists_changed(crate::changes::BoardLists::default());
     }
 
+    /// A run-stat insert changes the board without settling an entity edit.
+    pub(in crate::app) fn note_run_stat_insert_observed(
+        &self,
+        timing: &mut BoardNoticeTiming,
+        refill: Option<&str>,
+    ) {
+        timing.board_calls += 1;
+        let mut ran_registry = false;
+        timing.measure(BoardNoticePhase::RegistryReconcile, || {
+            self.settle_device_lifecycle_observed(|| ran_registry = true);
+        });
+        timing.registry_runs += usize::from(ran_registry);
+        let lists = crate::changes::BoardLists::default();
+        let deferred = timing.measure(BoardNoticePhase::NoticeWatchers, || {
+            self.defer_maintenance_notice(lists)
+        });
+        if !deferred {
+            let published = self.publish_read_metadata_observed(timing, refill);
+            timing.measure(BoardNoticePhase::NoticeWatchers, || {
+                if published || refill.is_none() {
+                    self.changes.note_board_lists(lists);
+                } else {
+                    // The cache is fresh. Hold the refill's notice until the
+                    // next accepted full snapshot exposes it to readers.
+                    self.defer_board_notice_until_snapshot(lists);
+                }
+            });
+        }
+        timing.measure(BoardNoticePhase::WatcherRoots, || {
+            self.watchers.board_moved(self.worktree_roots());
+        });
+    }
+
     /// Attention on a live owner changes its row and dependent details.
     pub(in crate::app) fn note_owner_board_changed(&self, owner: &str) {
         {
@@ -1477,7 +1510,7 @@ impl AppState {
             self.defer_maintenance_notice(lists)
         });
         if !deferred {
-            self.publish_read_metadata_observed(timing);
+            self.publish_read_metadata_observed(timing, None);
         }
         timing.measure(BoardNoticePhase::NoticeWatchers, || {
             if !deferred {

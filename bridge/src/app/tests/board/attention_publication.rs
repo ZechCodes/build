@@ -130,9 +130,9 @@ fn known_owner_attention_publication_never_requests_all_workspace_details() {
             "interaction" => app.touch_attention(&fixture.owner),
             "user_message" => app.note_user_message(&fixture.owner),
             "working" => app.observe_working_state(&fixture.owner, true, "2026-10-20T12:00:00Z"),
-            "seen" => {
-                app.see_attention(&fixture.owner, Some(&fixture.agents[0]), Default::default())
-            }
+            "seen" => app
+                .see_attention(&fixture.owner, Some(&fixture.agents[0]), Default::default())
+                .unwrap(),
             _ => unreachable!(),
         });
         assert_eq!(
@@ -186,6 +186,7 @@ fn attention_scoping_keeps_seen_mute_dismiss_and_durable_pruning() {
     let before = fixture.state.lock().unwrap().read_view.load();
     fixture.mutate(|app| {
         app.see_attention(&fixture.owner, Some(&fixture.agents[0]), Default::default())
+            .unwrap();
     });
     assert_eq!(fixture.agent(&fixture.agents[0])["unread_count"], 0);
     assert_eq!(fixture.agent(&fixture.agents[1])["unread_count"], 1);

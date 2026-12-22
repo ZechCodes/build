@@ -6,6 +6,8 @@ use std::sync::Arc;
 
 mod attention;
 pub(in crate::app) use attention::AttentionPatch;
+mod working_time;
+pub(in crate::app) use working_time::WorkingTimePatch;
 
 #[derive(Clone, Debug)]
 pub struct SharedJson(Arc<Node>);

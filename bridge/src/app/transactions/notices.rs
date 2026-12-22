@@ -1,6 +1,7 @@
 use crate::app::board::attention::AgentNews;
 use crate::app::read_view::SnapshotDelta;
 use crate::app::AppState;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 /// A successful inner save can precede its outer owner's settlement. Retain
 /// only the event descriptors until all related owners can publish together.
@@ -11,6 +12,23 @@ pub(super) struct MutationNotice {
 }
 
 impl AppState {
+    /// The tracker settles its staged task rows inside this guard, including
+    /// when the inline actor edit cannot install its candidate.
+    pub(in crate::app) fn with_delayed_mutation_notices(
+        &mut self,
+        publish: impl FnOnce(&mut Self),
+    ) {
+        let previous = std::mem::replace(&mut self.committed_entities.delay_notices, true);
+        let result = catch_unwind(AssertUnwindSafe(|| publish(self)));
+        self.committed_entities.delay_notices = previous;
+        if let Err(panic) = result {
+            resume_unwind(panic);
+        }
+        if !self.committed_entities.has_borrowed(self) {
+            self.flush_committed_mutation_notices();
+        }
+    }
+
     pub(super) fn settle_committed_mutation(
         &mut self,
         owner: String,
@@ -46,6 +64,9 @@ impl AppState {
     }
 
     fn flush_committed_mutation_notices(&mut self) {
+        if self.committed_entities.delay_notices {
+            return;
+        }
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.notices");
         let notices = self.committed_entities.take_notices();

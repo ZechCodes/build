@@ -1,6 +1,6 @@
 //! Admission for operations that stay inside a roster and its conversation.
 use crate::app::mcp::McpConversationGeneration;
-use crate::app::read_context::ReadContext;
+use crate::app::read_context::{IssuedCodingAddress, ReadContext};
 use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::{AppMutex, AppState};
 use crate::timing::{FrameTimer, LockedFor};
@@ -13,6 +13,7 @@ pub(in crate::app) mod spawn;
 
 const PUMP: &str = "internal.agent_record";
 const RESET: &str = "conversation.reset";
+pub(in crate::app) const SEEN: &str = "entity.seen";
 
 fn reset_owners(context: &ReadContext, params: &Value) -> Option<Vec<OwnerChain>> {
     let owner = params.get("entity_id")?.as_str()?;
@@ -80,6 +81,33 @@ pub(in crate::app) fn roster_set(chains: &[OwnerChain]) -> Option<ScopeSet> {
 }
 
 impl AppMutex {
+    pub(in crate::app) fn lock_seen<'a>(
+        &'a self,
+        timer: &'a FrameTimer,
+        params: &Value,
+    ) -> Result<LockedFor<'a, AppState>, &'static str> {
+        let Some(target) = self.read_context().and_then(|context| {
+            let owner = params.get("entity_id")?.as_str()?;
+            let agent = params.get("agent_id")?.as_str()?;
+            context.conversation_target(owner, agent)
+        }) else {
+            return Ok(timer.lock(self));
+        };
+        // reserve_published checks the full alias set again under the guard.
+        let mut app = self.reserve_published(timer, |context| {
+            agent_set(&context.delivery_owners(&target.owner, Some(&target.agent))?)
+        })?;
+        // Pin the target across the registry fallback as well as the queue wait.
+        if app.device_lifecycle_dirty.get() && !spawn::device(&app) {
+            drop(app);
+            app = timer.lock(self);
+        }
+        if !app.seen_target_is_current(&target) {
+            return Err("read target changed during admission");
+        }
+        Ok(app)
+    }
+
     /// Revalidate against the committed index on entry. No record is touched
     /// before we know whether a linked plan requires a Device reservation.
     pub(in crate::app) fn lock_agent<'a>(
@@ -101,6 +129,18 @@ impl AppMutex {
 }
 
 impl AppState {
+    fn seen_target_is_current(&self, target: &IssuedCodingAddress) -> bool {
+        let Ok(address) = self.resolve_conversation_address(&target.owner, Some(&target.agent))
+        else {
+            return false;
+        };
+        address.conversation_id == target.conversation
+            && address.conversation_entity_id == target.canonical_owner
+            && self.conversation_at(&address).is_ok_and(|thread| {
+                thread.id == target.thread_id && thread.generation_revision == target.generation
+            })
+    }
+
     fn unlinked_agent_rosters(&self, owner: &str, agent: &str) -> bool {
         let published = self.read_context.load();
         published

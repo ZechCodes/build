@@ -17,7 +17,7 @@ mod errors;
 pub(in crate::app) mod path_lock;
 mod tree_pages;
 pub(in crate::app) mod uploads;
-use deferred::{FileMutation, FileTarget};
+use deferred::{FileMutation, FilePublication, FileTarget};
 
 #[cfg(test)]
 #[path = "fs/service_test.rs"]
@@ -391,28 +391,35 @@ impl AppState {
         let mut target = FileTarget::capture(self, scope).map_err(deferred::encode_error)?;
         target.destination = Some(require_str(params, "path")?);
         let params = params.clone();
-        Ok(self.file_mutation_result(target, move |root| replace_scoped_file(root, &params)))
+        Ok(
+            self.file_mutation_result(target, FilePublication::Checkout, move |root| {
+                replace_scoped_file(root, &params)
+            }),
+        )
     }
 
     fn invalidate_file_scope(&mut self, scope: &FileScope) {
+        if let Some(entity) = self.invalidate_legacy_file_cache(scope) {
+            self.note_entity_changed(entity);
+        }
+        self.note_board_changed();
+    }
+
+    fn invalidate_legacy_file_cache<'a>(&mut self, scope: &'a FileScope) -> Option<&'a str> {
         match scope {
-            FileScope::WorkspaceSource { .. } | FileScope::ProjectSource { .. } => {}
             FileScope::Legacy(TermScope::Run { run_id }) => {
                 self.invalidate_run_stat(run_id);
-                self.note_entity_changed(run_id);
+                Some(run_id)
             }
             FileScope::Legacy(TermScope::ExternalWorktree {
                 project_id,
                 worktree_id,
             }) => {
                 self.rescan_external_worktrees(project_id);
-                self.note_entity_changed(worktree_id);
+                Some(worktree_id)
             }
-            // The project's own checkout carries no board summary of its
-            // own: the board lists workspaces.
-            FileScope::Legacy(TermScope::Primary { .. } | TermScope::ProjectSource(_)) => {}
+            _ => None,
         }
-        self.note_board_changed();
     }
 }
 

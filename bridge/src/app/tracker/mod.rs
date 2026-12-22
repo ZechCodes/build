@@ -98,7 +98,7 @@ pub(in crate::app) use views::columns_json;
 
 use crate::app::VerbReply;
 use crate::app::{require_str, AppState};
-use crate::store::{Store, TaskSecretRequest};
+use crate::store::{Store, TaskSecretRequest, TrackerTaskPublication};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
 
@@ -504,7 +504,7 @@ impl AppState {
         // Child inbox rows carry this committed title even without a child write.
         let child_parent_changed = write.title_changed
             && self.install_snapshot_task_parent_title(project, &publication.current.task);
-        self.note_observed_tasks_changed(project, publication);
+        self.publish_observed_task_action(project, write, publication);
         if child_parent_changed {
             self.changes.note_board();
         }
@@ -523,14 +523,33 @@ impl AppState {
         }
     }
 
-    fn note_observed_tasks_changed(
+    fn note_observed_tasks_changed(&self, project: &str, publication: &TrackerTaskPublication) {
+        let (changed, counts_changed) = self.install_observed_task_changes(project, publication);
+        self.publish_task_snapshot_projection();
+        self.changes.note_tasks(project, &changed);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn publish_observed_task_action(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+        publication: &TrackerTaskPublication,
+    ) {
+        let (changed, counts_changed) = self.install_observed_task_changes(project, publication);
+        self.publish_task_with_actor_message(write, counts_changed);
+        self.changes.note_tasks(project, &changed);
+        self.note_project_list_counts(counts_changed);
+    }
+
+    fn install_observed_task_changes(
         &self,
         project: &str,
-        publication: &crate::store::TrackerTaskPublication,
-    ) {
+        publication: &TrackerTaskPublication,
+    ) -> (Vec<String>, bool) {
         let counts_changed = self.refresh_project_list_counts(project);
-        self.publish_observed_task_rows(project, publication);
-        self.note_project_list_counts(counts_changed);
+        let changed = self.install_observed_task_rows(project, publication);
+        (changed, counts_changed)
     }
 
     fn publish_observed_task_rows(
@@ -596,6 +615,7 @@ impl AppState {
         self.note_tasks_changed(project_id, &write.task.id);
         self.invalidate_task_parents(project_id, write);
         self.deliver_task_write(project_id, write);
+        self.say_what_the_agent_did(write);
     }
 
     fn invalidate_task_parents(&self, project: &str, write: &TaskWrite) {
@@ -619,7 +639,6 @@ impl AppState {
         self.notify_trackers(project, write);
         self.tell_parent_when_required_done(write);
         self.push_task_news(write);
-        self.say_what_the_agent_did(write);
     }
 
     /// One timeline entry about a linked workspace, without waking anybody.

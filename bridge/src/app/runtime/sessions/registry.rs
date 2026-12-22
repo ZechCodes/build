@@ -261,6 +261,7 @@ impl AgentSessionSnapshot {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(in crate::app) struct AgentDigestFacts {
     pub compaction: Option<crate::harness::compaction::AppliedCompactionPolicy>,
     /// Known Build fallback before the child confirms startup. Kept separate
@@ -276,14 +277,14 @@ pub(in crate::app) struct AgentDigestFacts {
     pub surfaces: CapturedAgentSurfaces,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(in crate::app) enum CapturedAgentSurfaces {
     #[default]
     Empty,
     Activity(SurfaceActivity),
     Detail {
         activity: SurfaceActivity,
-        snapshot: Box<AgentSurfaces>,
+        snapshot: Arc<AgentSurfaces>,
         sequences: HashMap<String, u64>,
         live: bool,
     },
@@ -296,14 +297,18 @@ impl CapturedAgentSurfaces {
             Self::Activity(activity) => (activity, None),
             Self::Detail {
                 activity,
-                mut snapshot,
+                snapshot,
                 sequences,
                 live,
             } => {
-                if !live {
+                let call_sequence = |id: &str| sequences.get(id).copied();
+                let surfaces = if live {
+                    snapshot.wire_value(&call_sequence)
+                } else {
+                    let mut snapshot = Arc::unwrap_or_clone(snapshot);
                     snapshot.retain_finished_execution();
-                }
-                let surfaces = snapshot.wire_value(&|id| sequences.get(id).copied());
+                    snapshot.wire_value(&call_sequence)
+                };
                 (activity, Some(surfaces))
             }
         }
@@ -337,7 +342,7 @@ fn capture_agent_surfaces(tab: &Tab, live: bool, include_surfaces: bool) -> Capt
         .collect();
     CapturedAgentSurfaces::Detail {
         activity,
-        snapshot: Box::new(snapshot),
+        snapshot: Arc::new(snapshot),
         sequences,
         live,
     }

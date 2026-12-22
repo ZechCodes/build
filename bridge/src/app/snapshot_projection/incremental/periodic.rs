@@ -33,7 +33,7 @@ impl AppState {
         let layout = Arc::new(Layout::capture_with_projects(self, Some(&projects)));
         // A deferred board notice can cover more than the marked owners (e.g.
         // project revival). Capture all inputs in that case as well.
-        let (mut cache, changed) = match base.global.as_deref() {
+        let (mut cache, changes) = match base.global.as_deref() {
             Some(old)
                 if delta.maintenance_notice.is_none() && old.layout.as_ref() == Some(&layout) =>
             {
@@ -42,7 +42,11 @@ impl AppState {
             }
             _ => (GlobalProjection::empty(self, Some(layout.clone())), None),
         };
-        let changed = changed.as_ref();
+        let changed = changes.as_ref().map(|changes| &changes.dirty);
+        #[cfg(test)]
+        if let Some(changed) = changed {
+            verify::reused_owner_rows(self, &base, &cache, changed);
+        }
         let mut captures = DigestCaptures::default();
         let runs = capture_runs(self, changed, &mut captures);
         let board = capture_board(self);
@@ -55,6 +59,7 @@ impl AppState {
         let delta = self.prepare_attention_notice_receipts(delta, changed);
         let mut delta = self.prepare_native_owner_snapshots(delta, &base, &requested);
         let mut agents = Vec::with_capacity(requested.len());
+        let now = self.snapshot_elapsed_now();
         for owner in requested {
             delta = self.prepare_snapshot_histories(delta, Some(&owner));
             agents.push((
@@ -100,6 +105,15 @@ impl AppState {
                 };
             }
             let delta = details.assemble(delta, &base, &digests);
+            let delta = match changes {
+                Some(changes) => {
+                    let mut patch = WorkingTimePatch::new(now);
+                    cache.patch_working_times(&changes.elapsed, &mut patch);
+                    facts.patch_working_times(&changes.elapsed, &mut patch);
+                    Self::patch_workspace_working_times(delta, &base, &changes.elapsed, &mut patch)
+                }
+                None => delta,
+            };
             let delta = cache.publish(inputs, delta, &base);
             let facts = facts.with_lists(cache.lists());
             delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache))
@@ -195,10 +209,10 @@ fn capture_workspaces(
             .filter(|ws| app.refuse_deleting_address(&ws.project_id).is_ok())
             .filter(|ws| !app.is_projects_own_checkout(ws))
             .collect::<Vec<_>>(),
-        Some(owners) => cache
+        Some(_) => cache
             .workspaces
             .iter()
-            .filter(|row| row.owner.as_ref().is_some_and(|id| owners.contains(id)))
+            .filter(|row| super::workspaces::session_summary_changed(app, row))
             .filter_map(|row| app.workspaces.get(&row.id))
             .collect(),
     };

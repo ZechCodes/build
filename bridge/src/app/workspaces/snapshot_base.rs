@@ -46,6 +46,8 @@ struct WorkspaceListFields {
 
 impl WorkspaceListFields {
     fn render(self, workspace: &Workspace) -> Value {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::workspace_list_row();
         let (mut row, owner) = self.base.render(workspace);
         row["environment_id"] = Value::String(self.environment_id);
         row["entity_id"] = json!(owner);

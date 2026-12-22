@@ -92,12 +92,18 @@ const settle = async () => {
 /** The route that stands on the one branch the board lists. */
 const BRANCH_ROUTE = { name: "branch", deviceId: "dev-1", projectId: "p1", branch: "build/login" };
 
+const recoverySettled = async (deviceId = "dev-1") => {
+  await passesSettled(sync, deviceId);
+  await changeEvents.subscriptionsSettledFor(deviceId);
+  await passesSettled(sync, deviceId);
+};
+
 /** The sync layer up, its subscriptions registered, and a bridge that pushes. */
 const boot = async (items = [branchItem()], route = { name: "inbox" }) => {
   board = items;
   App.route = route;
   sync.startCacheSync();
-  await settle();
+  await recoverySettled();
   changeEvents.armChangeEvents({ push_events: true }, "dev-1");
 };
 
@@ -165,7 +171,6 @@ describe("a flush arriving at the real subscriptions", () => {
     });
     await changeEvents.greetBridge(bridge.call, { deviceId: "dev-1", beforeRefresh: http ? () => {} : undefined });
     await boot([branchItem({ agents: [agent] })]);
-    await passesSettled(sync, "dev-1");
 
     const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
     const { directoryCacheId } = await import("../src/core/directoryScope.js");
@@ -685,11 +690,14 @@ describe("a pass racing the wire", () => {
     board = [branchItem()];
     const answerInbox = wire.hold("changes.subscribe", (params) => params.subscription_id === "s-inbox");
     await startWithExpiredSubscriptionWait(() => expect(calls("board.list")).toHaveLength(0));
+    await called(bridge.call, () => calls("board.list").length > 0);
+    await passesSettled(sync, "dev-1");
     expect(calls("board.list")).toHaveLength(1);
+    expect(await headOf("run-1")).toBe("before");
     // The git subscription is still queued behind the inbox's: nobody records this.
     head.now = "after";
     answerInbox();
-    await settle();
+    await recoverySettled();
 
     expect(await headOf("run-1")).toBe("after");
   }, 30000);
@@ -790,9 +798,7 @@ describe("a pass racing the wire", () => {
     sync.startCacheSync();
     // Finish the startup recovery, including any pass asked for by late
     // subscription coverage, before adding the file the push will read.
-    await passesSettled(sync, address.deviceId);
-    await changeEvents.subscriptionsSettledFor(address.deviceId);
-    await passesSettled(sync, address.deviceId);
+    await recoverySettled(address.deviceId);
     expect(calls("fs.read"), "startup recovery has no held file to read").toHaveLength(0);
     await cache.writeCached({ ...address, kind: "file", sub: "src/a.js" }, { file: { path: "src/a.js" }, openedAt: 1 });
 
@@ -812,12 +818,14 @@ describe("a pass racing the wire", () => {
     } finally {
       answerFile();
     }
-    await vi.waitFor(() => expect(sync.pushWorkInFlight(address.deviceId)).toEqual({
-      running: 0, pending: 0, backgroundRunning: 0, backgroundPending: 0,
-    }), { timeout: 10_000 });
+    await pushWorkSettled(address.deviceId);
     expect(calls("fs.read")).toHaveLength(1);
     expect(await cache.cachedAddresses(address)).toEqual([]);
   });
+
+  const pushWorkSettled = (deviceId = "dev-1") => vi.waitFor(() => expect(sync.pushWorkInFlight(deviceId)).toEqual({
+    running: 0, pending: 0, backgroundRunning: 0, backgroundPending: 0,
+  }), { timeout: 10_000 });
 
   const cacheBodies = async (count = 5) => {
     const { cacheFileBody } = await import("../src/core/cacheLifetime.js");
@@ -839,19 +847,19 @@ describe("a pass racing the wire", () => {
     const visible = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     try {
       sync.startCacheSync();
-      await settle();
+      await recoverySettled();
       const counts = [calls("fs.read").length];
       for (let pass = 0; pass < 3; pass += 1) {
         if (trigger === "refreshFeed") await refreshFeed("dev-1");
         else document.dispatchEvent(new Event("visibilitychange"));
-        await settle();
+        await passesSettled(sync, "dev-1");
         counts.push(calls("fs.read").length);
       }
       expect(calls("board.list")).toHaveLength(4);
       expect(counts).toEqual([5, 5, 5, 5]);
 
       sync.startCacheSync();
-      await settle();
+      await recoverySettled();
       expect(calls("fs.read")).toHaveLength(10);
       await refreshFeed("dev-1");
       expect(calls("fs.read")).toHaveLength(10);
@@ -860,7 +868,7 @@ describe("a pass racing the wire", () => {
       const device = registerDevice("dev-1");
       await greet();
       stateListeners.forEach((listener) => listener());
-      await settle();
+      await recoverySettled();
       expect(calls("fs.read")).toHaveLength(15);
       await refreshFeed("dev-1");
       expect(calls("fs.read")).toHaveLength(15);
@@ -885,7 +893,7 @@ describe("a pass racing the wire", () => {
     await cacheBodies(2);
     board = [branchItem()];
     sync.startCacheSync();
-    await settle();
+    await recoverySettled();
     expect((await read("run-1", "file", "src/0.js")).value.file.content_b64).toBe("b2xk");
     fail = false;
     await sync.syncDevice("dev-1");
@@ -909,7 +917,7 @@ describe("a pass racing the wire", () => {
     await cacheBodies(2);
     board = [branchItem()];
     sync.startCacheSync();
-    await settle();
+    await recoverySettled();
     const { refreshFeed } = await import("../src/core/taskFeed.js");
     const counts = [calls("fs.read").length];
     for (let pass = 0; pass < 3; pass += 1) {
@@ -921,7 +929,7 @@ describe("a pass racing the wire", () => {
     expect((await read("run-1", "file", "src/0.js")).value.file.content_b64).toBe("b2xk");
 
     sync.startCacheSync();
-    await settle();
+    await recoverySettled();
     await refreshFeed("dev-1");
     expect(calls("fs.read")).toHaveLength(4);
     missing = false;
@@ -943,7 +951,7 @@ describe("a pass racing the wire", () => {
     await cacheBodies(2);
     board = [branchItem()];
     sync.startCacheSync();
-    await settle();
+    await recoverySettled();
     const { refreshFeed } = await import("../src/core/taskFeed.js");
     const counts = [calls("fs.read").length];
     for (let pass = 0; pass < 3; pass += 1) {
@@ -954,7 +962,11 @@ describe("a pass racing the wire", () => {
     expect(calls("fs.read").filter(([, params]) => params.path === "src/1.js")).toHaveLength(1);
 
     // A push renews this path's debt, including the retry if its read fails.
-    await flush([{ entity_id: "run-1", files: { paths: ["src/0.js"] } }], "s-background");
+    expect(changeEvents.dispatchChangeEvent({ type: "changes", subscription_id: "s-background",
+      items: [{ entity_id: "run-1", files: { paths: ["src/0.js"] } }],
+    }, "dev-1")).toBe(true);
+    await called(bridge.call, () => calls("fs.read").length >= 4);
+    await pushWorkSettled();
     expect(calls("fs.read")).toHaveLength(4);
     fail = false;
     await refreshFeed("dev-1");
@@ -964,7 +976,7 @@ describe("a pass racing the wire", () => {
 
     fail = true;
     sync.startCacheSync();
-    await settle();
+    await recoverySettled();
     expect(calls("fs.read")).toHaveLength(7);
     await refreshFeed("dev-1");
     await refreshFeed("dev-1");

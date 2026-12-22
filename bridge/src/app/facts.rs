@@ -18,7 +18,7 @@ use crate::changes::{ChangeBus, EntityFacts, ThreadTip};
 use crate::gitgui::{counted_status_shape, log_page, unpushed_summary, GIT_STATUS_MAX_FILES};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -217,6 +217,54 @@ impl AppState {
     pub(in crate::app) fn invalidate_snapshot_checkout_observations(&self, root: &std::path::Path) {
         let root = self.snapshot_root(root);
         self.invalidate_checkout_observations(|path| self.snapshot_root(path) == root);
+    }
+
+    pub(in crate::app) fn invalidate_saved_file_observations(
+        &self,
+        root: &Path,
+        recorded_root: &Path,
+        file: &Path,
+    ) {
+        if !self.snapshot_projection_initialized() {
+            self.invalidate_snapshot_checkout_observations(root);
+            return;
+        }
+        self.invalidate_checkout_observations(|path| {
+            path == recorded_root
+                || path == root
+                || file.starts_with(self.file_observation_root(path))
+        });
+    }
+
+    /// A sparse save has no board notice. Wake the file and Git subscriptions
+    /// on the affected roots and any Git summary that includes those roots.
+    pub(in crate::app) fn note_saved_file_observations(&self, file: &Path) {
+        use crate::changes::Kind;
+
+        let view = self.read_view.load();
+        for (entity, subject) in &view.facts.subjects {
+            let relative = file
+                .strip_prefix(self.file_observation_root(&subject.root))
+                .ok();
+            if let Some(relative) = relative {
+                self.changes
+                    .note_files(entity, &[relative.display().to_string()]);
+            }
+            let summary_changed = view.facts.summaries.get(entity).is_some_and(|(_, roots)| {
+                roots
+                    .iter()
+                    .any(|root| file.starts_with(self.file_observation_root(root)))
+            });
+            if (relative.is_some() && subject.diff.is_some()) || summary_changed {
+                self.changes.note_kind(entity, Kind::Git);
+            }
+        }
+    }
+
+    fn file_observation_root<'a>(&'a self, path: &'a Path) -> &'a Path {
+        self.snapshot_ownership_paths()
+            .get(path)
+            .map_or(path, PathBuf::as_path)
     }
 
     pub(in crate::app) fn invalidate_source_sync_checkout_observations(

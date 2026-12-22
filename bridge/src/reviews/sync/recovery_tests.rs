@@ -48,10 +48,15 @@ fn journal(f: &Fixture) -> PathBuf {
         .join("candidate.json")
 }
 
-fn child_command(f: &Fixture, phase: &str) -> std::process::Command {
+fn test_process(test: &str) -> std::process::Command {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", test, "--nocapture"]);
     command
-        .args(["--exact", CHILD, "--nocapture"])
+}
+
+fn child_command(f: &Fixture, phase: &str) -> std::process::Command {
+    let mut command = test_process(CHILD);
+    command
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("BUILD_REVIEW_SYNC_TEST_DB", f._home.path().join("db"))
@@ -83,6 +88,29 @@ fn pin_oid(f: &Fixture, snapshot: &str) -> Option<String> {
         pin_prefix(f.task_id(), snapshot, &binding.directory_id).unwrap()
     );
     repo.refname_to_id(&name).ok().map(|oid| oid.to_string())
+}
+
+#[test]
+fn a_review_sync_panic_log_omits_the_path_and_message() {
+    const CHILD: &str = "BUILD_REVIEW_SYNC_PANIC_LOG_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(super::super::catch_turn_panic(|| panic!(
+            "/private/checkout: injected message"
+        )));
+        return;
+    }
+    let output = test_process(concat!(
+        "reviews::sync::reconcile::recovery_tests::",
+        "a_review_sync_panic_log_omits_the_path_and_message"
+    ))
+    .env(CHILD, "1")
+    .output()
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "review sync: turn panicked"
+    );
 }
 
 #[test]
@@ -284,7 +312,7 @@ fn live_writer_lock_excludes_recovery_of_its_candidate_without_health_churn() {
         .collect::<Result<_, _>>()
         .unwrap();
     super::capture(&f.opened.review, &id, &received).unwrap();
-    assert!(super::reconcile_background(&f.store, f.task_id())
+    assert!(super::reconcile_background(&f.store, f.task_id(), |_| {})
         .unwrap_err()
         .starts_with("busy:"));
     assert_eq!(pin_oid(&f, &id).as_deref(), Some(head.as_str()));
@@ -361,8 +389,13 @@ fn explicit_capture_wait_times_out_without_candidate_or_observation_churn() {
     super::capture(&f.opened.review, &id, &received).unwrap();
     let wait = std::time::Duration::from_millis(30);
     let started = std::time::Instant::now();
-    let result =
-        super::reconcile_with_wait(&f.store, f.task_id(), wait, &crate::tracker::Actor::Build);
+    let result = super::reconcile_with_wait(
+        &f.store,
+        f.task_id(),
+        wait,
+        &crate::tracker::Actor::Build,
+        |_| {},
+    );
     assert!(result.unwrap_err().starts_with("busy:"));
     assert!(
         started.elapsed() >= wait,

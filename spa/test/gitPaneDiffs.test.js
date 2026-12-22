@@ -262,3 +262,64 @@ describe("the shape and its bodies", () => {
     pane.dispose();
   });
 });
+
+describe("files whose names display alike", () => {
+  const CAFE = "caf\ufffd.txt";
+  const NOTICE = "More than one file displays as this name";
+  let mounted = null;
+  afterEach(() => mounted?.dispose());
+
+  /** A checkout where `rows` status rows read as CAFE beside one plain file,
+   *  and git.diff refuses CAFE while more than one file does. */
+  function collidingTree({ rows, files }) {
+    const tree = worktreeOf({ [CAFE]: "the file left", "src/a.js": "plain" });
+    const at = { rows, files };
+    const answers = {
+      "git.status": () => {
+        const held = tree.status();
+        const [cafe, plain] = held.files;
+        const twins = Array.from({ length: at.rows }, (_unused, index) => ({ ...cafe, content_key: `${cafe.content_key}${index || ""}` }));
+        return { ...held, files: [...twins, plain], files_truncated: at.files > at.rows, status_key: `s-${at.rows}-${at.files}` };
+      },
+      "git.diff": (params) => ({
+        files: tree.diff(params).files.map((file) =>
+          file.path === CAFE && at.files > 1
+            ? { path: CAFE, content_key: "", patch: "", truncated: false, ambiguous: true }
+            : file),
+      }),
+    };
+    return { tree, answers, at };
+  }
+
+  const poll = async () => {
+    refetchEverything();
+    await vi.advanceTimersByTimeAsync(0);
+    await settle();
+  };
+  const cafeAsks = (calls) => pathsAsked(calls).filter((paths) => paths.includes(CAFE)).length;
+
+  it.each([
+    ["both rows visible", 2, 0],
+    ["one visible row", 1, 1],
+  ])("draws the notice with %s, asks no more than once, and reads fresh once it clears", async (_unused, rows, asks) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { tree, answers, at } = collidingTree({ rows, files: 2 });
+    const { container, pane, calls } = await mount({ tree, answers, cacheScope: testCacheScope });
+    mounted = pane;
+    await poll();
+    await vi.waitFor(() => expect(container.textContent.split(NOTICE)).toHaveLength(rows + 1));
+    await poll();
+    expect(container.querySelectorAll(".file")).toHaveLength(rows + 1);
+    expect(container.textContent.split(NOTICE)).toHaveLength(rows + 1);
+    expect(container.textContent).not.toContain("the file left");
+    expect(container.textContent).toContain("plain");
+    expect(cafeAsks(calls)).toBe(asks);
+
+    at.rows = 1;
+    at.files = 1;
+    await poll();
+    await vi.waitFor(() => expect(container.textContent).toContain("the file left"));
+    expect(container.textContent).not.toContain(NOTICE);
+    expect(cafeAsks(calls)).toBe(asks + 1);
+  });
+});

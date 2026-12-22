@@ -46,6 +46,13 @@ fn write(dir: &Path, name: &str, contents: &str) {
     std::fs::write(dir.join(name), contents).unwrap();
 }
 
+/// A file name of exactly these bytes. Linux only: macOS refuses to create a
+/// name that is not UTF-8.
+#[cfg(target_os = "linux")]
+fn native_name(bytes: &[u8]) -> &std::ffi::OsStr {
+    std::os::unix::ffi::OsStrExt::from_bytes(bytes)
+}
+
 /// A repo with one commit of `f.txt` == "base\n" on branch `main`.
 fn init_repo(dir: &Path) {
     git_ok(dir, &["init", "-q"]);

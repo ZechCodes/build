@@ -652,6 +652,10 @@ pub struct PatchFile {
     pub content_key: String,
     pub patch: String,
     pub truncated: bool,
+    /// More than one file displays as `path`, so there is no telling whose body
+    /// was meant: `patch` and `content_key` are empty. Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ambiguous: bool,
     /// Where a ranged read's page sits in the whole patch. Only on an answer
     /// to a `range`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

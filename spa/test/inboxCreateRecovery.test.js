@@ -29,21 +29,34 @@ const workspaces = [{ id: "ws-1", workspace_id: "ws-1", name: "wire", deviceId: 
 const identity = { accountId: "account", deviceId: "dev-1", principalId: "user:account" };
 const never = () => new Promise(() => {});
 
+/** The browser's lock manager, as far as this page's creates use it. */
+const lockManager = (held = new Map()) => ({
+  held,
+  query: async () => ({ held: [...held.keys()].map((name) => ({ name })) }),
+  async request(name, { ifAvailable }, run) {
+    if (!ifAvailable) throw new Error("only ifAvailable requests are modelled");
+    if (held.has(name)) return run(null);
+    held.set(name, true);
+    try { return await run({ name }); } finally { held.delete(name); }
+  },
+});
+
 const TabChannel = globalThis.BroadcastChannel;
 
 let page;
 let pagesOpened = 0;
+let closedPages = 0;
 let channels = [];
 let opened;
 let asked;
 let answers;
 let bridge;
 
-/** Opens the page. A device call reaches the bridge only from the page now
- *  open, whichever page its form was mounted in. */
+/** Opens the page. A device call reaches the bridge only from a page that is
+ *  still open, whichever page its form was mounted in. */
 async function loadPage() {
   const thisPage = ++pagesOpened;
-  mocks.call = (...args) => (thisPage === pagesOpened ? call(...args) : never());
+  mocks.call = (...args) => (thisPage > closedPages ? call(...args) : never());
   vi.resetModules();
   document.body.innerHTML = '<button id="opener">New</button>';
   const [modal, state, store, cache, writes, methods] = await Promise.all([
@@ -82,6 +95,14 @@ function call(method, params, options) {
   asked.push([method, params]);
   if (method === "workspace.create" && mocks.service) return page.submitWrite(mocks.service, method, params, options);
   return Promise.resolve(answers[method](params));
+}
+
+/** The bridge answers a repeated creation id with the agent it made, within one
+ *  conversation's roster only (bridge/src/agent.rs, `add_idempotent`). */
+function addAgent({ entity_id, creation_id }) {
+  const key = `${entity_id} ${creation_id}`;
+  if (!bridge.agents.has(key)) bridge.agents.set(key, { id: `agent-${9 + bridge.agents.size}` });
+  return { agent: bridge.agents.get(key) };
 }
 
 const flush = async (rounds = 25) => {
@@ -125,13 +146,19 @@ const fill = (placement, name = "Rail") => {
   type("[name=agent-label]", name);
 };
 
+function endOpenPages() {
+  for (const channel of channels) channel.onmessage = null;
+  channels = [];
+  closedPages = pagesOpened;
+  navigator.locks?.held.clear();
+}
+
 /** The page goes away mid-create. Its modules outlive it here, so it is cut off
  *  from the tab channel and the device: otherwise it would hear the next page's
  *  writes and finish the create itself. */
 async function reload(restart = null) {
   await flush();
-  for (const channel of channels) channel.onmessage = null;
-  channels = [];
+  endOpenPages();
   opened = null;
   mocks.service = null;
   await loadPage();
@@ -139,12 +166,23 @@ async function reload(restart = null) {
   asked = [];
 }
 
+/** Another tab opens on the same storage. The first keeps running: its form
+ *  leaves the document, and still acts on what it hears. */
+async function openTab({ durable = false } = {}) {
+  await flush();
+  const first = { opened, form: field("form") };
+  opened = null;
+  await loadPage();
+  if (durable) await startDurableBridge();
+  return first;
+}
+
 beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   mocks.navigate.mockClear();
   mocks.service = null;
-  channels = [];
+  endOpenPages();
   vi.stubGlobal("BroadcastChannel", class extends TabChannel {
     constructor(name) {
       super(name);
@@ -152,12 +190,13 @@ beforeEach(async () => {
     }
   });
   asked = [];
-  bridge = { creates: [], cache: null };
+  bridge = { creates: [], cache: null, agents: new Map() };
+  Object.defineProperty(navigator, "locks", { configurable: true, value: lockManager() });
   answers = {
     "project.ensure_conversation": () => ({ entity_id: "run-p" }),
-    "workspace.ensure_conversation": () => ({ entity_id: "run-w" }),
+    "workspace.ensure_conversation": ({ workspace_id }) => ({ entity_id: `run-${workspace_id}` }),
     "workspace.create": () => ({ id: "ws-new", name: "fresh" }),
-    "agent.add": () => ({ agent: { id: "agent-9" } }),
+    "agent.add": addAgent,
   };
   history.replaceState(null, "", "#/inbox");
   await loadPage();
@@ -171,6 +210,7 @@ afterEach(async () => {
   await flush();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  delete navigator.locks;
 });
 
 describe("a reload while the agent is being added", () => {
@@ -183,7 +223,7 @@ describe("a reload while the agent is being added", () => {
     expect(first.creation_id).toBeTruthy();
 
     await reload();
-    answers["agent.add"] = () => ({ agent: { id: "agent-9" } });
+    answers["agent.add"] = addAgent;
     await open({ projectKey: "dev-1/proj-2" });
     expect(field("[data-create-project]").value).toBe("dev-1/proj-1");
     expect(field("[name=agent-label]").value).toBe("Rail");
@@ -382,17 +422,23 @@ describe("what is saved", () => {
     })]);
   });
 
-  it("sends no workspace request it could not save", async () => {
+  it.each(["durable", "older"])("sends a %s bridge nothing when the pending draft could not be written", async (kind) => {
     const put = IDBObjectStore.prototype.put;
+    const refused = [];
     vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
-      if (String(key).includes("ui-pending")) throw new DOMException("The disk is full.", "QuotaExceededError");
-      return put.call(this, record, key);
+      if (!String(key).includes("ui-pending")) return put.call(this, record, key);
+      refused.push(Object.values(record.value.creates)[0]?.workspaceRequest.params.name);
+      throw new DOMException("The disk is full.", "QuotaExceededError");
     });
+    if (kind === "durable") await startDurableBridge();
     await open({ projectKey: "dev-1/proj-1" });
     fill("new_workspace");
     await pressCreate();
     await vi.waitFor(() => expect(error()).toContain("no workspace was created"), { timeout: 5000 });
+    expect(refused[0]).toBe("fresh");
+    expect(await pending()).toEqual([]);
     expect(asked).toEqual([]);
+    expect(bridge.creates).toEqual([]);
     expect(field("[name=workspace-label]").value).toBe("fresh");
   });
 
@@ -410,7 +456,7 @@ describe("what is saved", () => {
     await opened.close();
 
     await reload();
-    answers["agent.add"] = () => ({ agent: { id: "agent-9" } });
+    answers["agent.add"] = addAgent;
     await open();
     expect(field("[name=agent-label]").value).toBe("Second");
     expect(recovery().hidden).toBe(true);
@@ -422,5 +468,60 @@ describe("what is saved", () => {
     const ids = paramsOf("agent.add").map((params) => params.creation_id);
     expect(ids[0]).not.toBe(first.creation_id);
     expect(ids[1]).toBe(first.creation_id);
+  });
+});
+
+describe("two live tabs", () => {
+  const waiting = async () => {
+    await startDurableBridge();
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("new_workspace");
+    await pressCreate();
+  };
+
+  it("leaves a create to the tab that is still running it", async () => {
+    await waiting();
+    await openTab({ durable: true });
+    await open();
+    expect(field("[name=agent-label]")?.value || "").toBe("");
+    expect(recovery()?.hidden ?? true).toBe(true);
+    await confirm();
+    await flush();
+    expect(bridge.creates).toHaveLength(1);
+    expect(bridge.agents.size).toBe(1);
+    expect(paramsOf("agent.add")).toHaveLength(1);
+  });
+
+  it("makes one agent when both offer the same create and one is sent somewhere else", async () => {
+    await waiting();
+    await reload({});
+    await open();
+    const first = await openTab({ durable: true });
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Rail");
+    first.form.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    await confirm();
+    await flush();
+    expect(bridge.creates).toHaveLength(1);
+    expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-new ")]);
+    expect(error()).toContain("Another tab");
+  });
+
+  it("makes one agent from one confirmation in a browser without locks", async () => {
+    delete navigator.locks;
+    await waiting();
+    await openTab({ durable: true });
+    await open();
+    await pressCreate();
+    await confirm();
+    await flush();
+    const added = paramsOf("agent.add");
+    expect(added).toHaveLength(2);
+    expect(added[1]).toEqual(added[0]);
+    expect(bridge.creates).toHaveLength(1);
+    expect(bridge.agents.size).toBe(1);
   });
 });

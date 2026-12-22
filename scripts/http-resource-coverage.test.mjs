@@ -355,8 +355,8 @@ const sourceFingerprintParts = {
   // and environment edits require a fresh capable greeting and publish cache
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
-  // #261: only composer selectors changed; RPC call sites and params are unchanged.
-  "core/archivedProjectView.js": ["718238af", "4904c18b", "8f88c30a", "459a8235", "b797839f", "0ef5d1e3", "c16df600", "25b9e355"],
+  // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
+  "core/archivedProjectView.js": ["e19327af", "ce98f93f", "8ef66156", "ca8f485a", "c619bb03", "0fd1ddb8", "33c445ed", "c5df52fc"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],

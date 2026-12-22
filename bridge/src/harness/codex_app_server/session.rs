@@ -750,11 +750,11 @@ impl SessionCore {
                             revision,
                         },
                         attempt,
-                        result,
+                        *result,
                     );
                 }
                 if let PendingOperation::ReadThread { thread_id } = operation {
-                    if let Ok(OperationResult::ThreadRead(result)) = result {
+                    if let Ok(OperationResult::ThreadRead(result)) = *result {
                         if result.thread.id == thread_id {
                             if let Some(parent) = self.expected_parent_thread() {
                                 if self
@@ -1990,11 +1990,11 @@ mod tests {
                     input: steered.clone(),
                     audio: Vec::new(),
                 },
-                result: Ok(OperationResult::TurnSteered(
+                result: Box::new(Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {
                         turn_id: TURN_ID.to_string(),
                     },
-                )),
+                ))),
             })
             .unwrap();
         session
@@ -2096,11 +2096,11 @@ mod tests {
                     input: "steer".to_string(),
                     audio: Vec::new(),
                 },
-                result: Ok(OperationResult::TurnSteered(
+                result: Box::new(Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {
                         turn_id: TURN_ID.to_string(),
                     },
-                )),
+                ))),
             })
             .unwrap();
         assert_eq!(
@@ -2300,7 +2300,7 @@ mod tests {
                 operation: PendingOperation::ReadThread {
                     thread_id: CHILD_THREAD_ID.to_string(),
                 },
-                result: Ok(OperationResult::ThreadRead(result.clone())),
+                result: Box::new(Ok(OperationResult::ThreadRead(result.clone()))),
             })
             .unwrap();
         let agent = &session.surfaces().unwrap().subagents[0];
@@ -2322,7 +2322,7 @@ mod tests {
                     operation: PendingOperation::ReadThread {
                         thread_id: CHILD_THREAD_ID.to_string(),
                     },
-                    result: response,
+                    result: Box::new(response),
                 })
                 .unwrap();
         }

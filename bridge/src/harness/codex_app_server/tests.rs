@@ -63,7 +63,10 @@ fn correlated(operation: PendingOperation, result: Result<Value, RpcError>) -> S
         Ok(value) => Ok(operation.decode_result(&value).unwrap()),
         Err(error) => Err(error),
     };
-    SessionEvent::Connection(ConnectionEvent::Response { operation, result })
+    SessionEvent::Connection(ConnectionEvent::Response {
+        operation,
+        result: Box::new(result),
+    })
 }
 
 fn start_thread() -> PendingOperation {

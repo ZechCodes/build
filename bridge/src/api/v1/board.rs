@@ -1134,6 +1134,10 @@ pub struct ModelRow {
     /// not know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
+    /// Whether a recording sent to an agent on this model reaches it as
+    /// sound; written only when it does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub audio_input: bool,
 }
 
 /// One harness and everything it can be asked for.

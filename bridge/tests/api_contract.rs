@@ -3120,7 +3120,7 @@ fn rift_install_is_the_3_57_capability_addition() {
 fn harness_default_compaction_is_the_3_58_capability_addition() {
     let previous = read_json(&fixtures_root().join("history/verbs-3.57.json"));
     let previous_capabilities = string_set(&previous, "capabilities");
-    let released = previous_release_manifest();
+    let released = read_json(&fixtures_root().join("history/verbs-3.58.json"));
     assert_eq!(released["api_version"], "3.58.0");
     let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()

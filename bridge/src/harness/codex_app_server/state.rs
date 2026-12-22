@@ -298,7 +298,7 @@ impl CodexSessionState {
     ) -> Result<Vec<SessionEffect>, StateError> {
         match event {
             ConnectionEvent::Response { operation, result } => {
-                self.response(operation, result, now, limits)
+                self.response(operation, *result, now, limits)
             }
             _ => Err(StateError(
                 "state received a non-response connection event".to_string(),

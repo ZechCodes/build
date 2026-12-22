@@ -730,10 +730,7 @@ fn hears_on_verified_route(
     model: &str,
     reading: impl FnOnce() -> Option<Arc<CliReading>>,
 ) -> bool {
-    let verified = readings
-        .audio_routes
-        .iter()
-        .any(|route| *route == (provider, model));
+    let verified = readings.audio_routes.contains(&(provider, model));
     verified && hears(reading().as_deref(), model)
 }
 

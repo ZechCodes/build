@@ -253,7 +253,7 @@ impl AppServerConnection {
         };
         Ok(ConnectionEvent::Response {
             operation,
-            result: body,
+            result: Box::new(body),
         })
     }
 
@@ -471,8 +471,8 @@ mod tests {
             event,
             ConnectionEvent::Response {
                 operation: PendingOperation::ReadThread { .. },
-                result: Err(_),
-            }
+                result,
+            } if result.is_err()
         ));
         assert_eq!(connection.pending_count(), 0);
     }

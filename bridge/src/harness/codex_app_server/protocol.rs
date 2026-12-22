@@ -427,7 +427,7 @@ impl RpcError {
 pub enum ConnectionEvent {
     Response {
         operation: PendingOperation,
-        result: Result<OperationResult, RpcError>,
+        result: Box<Result<OperationResult, RpcError>>,
     },
     Notification(InboundNotification),
     Request(InboundServerRequest),

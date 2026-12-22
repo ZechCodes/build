@@ -2,6 +2,7 @@
 //! still the one Build started with, so containment alone would allow the
 //! removal. Every verb must refuse before it takes the first file.
 use super::*;
+use crate::isolation::location_lock::before_final_check_for_test;
 
 const OTHER_DRIVE: Option<&str> = Some("other-drive\n");
 const NO_MARKER: Option<&str> = None;
@@ -51,6 +52,51 @@ impl Placed {
         self.fixture.restart();
         self.refuses_intact(method, params);
         self.git(1, &["unlock"]);
+    }
+
+    /// The marker goes, and the user locks the checkout, after every checkout
+    /// passed and just before the files of this one would.
+    pub(super) fn refuses_at_the_final_check(
+        &mut self,
+        index: usize,
+        remove: impl FnOnce(&mut AppState) -> Result<Value, String>,
+    ) {
+        let (source, checkout) = self.checkouts[index].clone();
+        let marker = self.marker();
+        self.git(index, &["unlock"]);
+        self.refuses_after(index, remove, move || {
+            let path = checkout.to_str().unwrap();
+            git_in(&source, &["worktree", "lock", "--reason", "mine", path]);
+            std::fs::remove_file(marker).unwrap();
+        });
+        let lock = std::fs::read_to_string(self.lock_file(index)).unwrap();
+        assert_eq!(lock.trim(), "mine");
+    }
+
+    fn refuses_after(
+        &mut self,
+        index: usize,
+        remove: impl FnOnce(&mut AppState) -> Result<Value, String>,
+        change: impl FnOnce() + 'static,
+    ) {
+        let checkout = self.checkouts[index].1.clone();
+        let reached = std::rc::Rc::new(std::cell::Cell::new(false));
+        let reaches = reached.clone();
+        before_final_check_for_test(&checkout, move || {
+            reaches.set(true);
+            change();
+        });
+        let result = remove(&mut self.fixture.app);
+        assert!(reached.get(), "nothing reached the final check");
+        let kept = checkout.join(SENTINEL).is_file();
+        assert!(kept, "removed files of {}", checkout.display());
+        let error = result.unwrap_err();
+        assert!(error.contains("is unavailable"), "{error}");
+    }
+
+    fn second_directory_params(&self) -> Value {
+        let workspace = self.fixture.app.workspaces.get(&self.id).unwrap();
+        json!({"workspace_id":self.id,"directory_id":workspace.directories[1].id})
     }
 
     fn project_params(&self) -> Value {
@@ -140,9 +186,7 @@ fn reclaim_stops_when_the_marker_is_lost() {
 #[test]
 fn removing_one_directory_stops_when_the_marker_is_lost() {
     let mut placed = Placed::new();
-    let workspace = placed.fixture.app.workspaces.get(&placed.id).unwrap();
-    let directory = workspace.directories[1].id.clone();
-    let params = json!({"workspace_id":placed.id,"directory_id":directory});
+    let params = placed.second_directory_params();
     placed.verb_refuses_without_marker("workspace.remove_directory", &params);
     let app = &mut placed.fixture.app;
     call(app, "workspace.remove_directory", params);
@@ -190,4 +234,41 @@ fn retrying_a_recorded_project_deletion_stops_when_the_marker_is_lost() {
     placed.assert_untouched(&before);
     placed.git(1, &["unlock"]);
     placed.deletes("project.delete", &params);
+}
+
+#[test]
+fn removing_one_directory_checks_the_marker_again_before_its_files() {
+    let mut placed = Placed::new();
+    let params = placed.second_directory_params();
+    placed.refuses_at_the_final_check(1, |app| answer(app, "workspace.remove_directory", &params));
+}
+
+/// Nobody's lock is there to refuse, so only the drive itself can.
+#[test]
+fn a_drive_swapped_before_the_final_check_keeps_the_checkout() {
+    let mut placed = Placed::new();
+    let params = placed.second_directory_params();
+    let marker = placed.marker();
+    placed.git(1, &["unlock"]);
+    placed.refuses_after(
+        1,
+        |app| answer(app, "workspace.remove_directory", &params),
+        move || std::fs::write(marker, OTHER_DRIVE.unwrap()).unwrap(),
+    );
+}
+
+#[test]
+fn project_deletion_checks_the_marker_again_before_each_checkout() {
+    let mut placed = Placed::new();
+    let params = placed.project_params();
+    placed.refuses_at_the_final_check(1, |app| answer(app, "project.delete", &params));
+}
+
+#[test]
+fn project_deletion_without_a_store_checks_the_marker_again() {
+    let mut placed = Placed::new();
+    let base = placed.fixture.base();
+    placed.fixture.app = rooted(&base).with_config(base.join("config.json")).unwrap();
+    let params = placed.project_params();
+    placed.refuses_at_the_final_check(1, |app| answer(app, "project.delete", &params));
 }

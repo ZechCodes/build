@@ -52,6 +52,28 @@ pub(crate) fn verify_removable(
     verify_lock(placement, source, path, name)
 }
 
+#[cfg(test)]
+type FinalCheckHook = (std::path::PathBuf, Box<dyn FnOnce()>);
+#[cfg(test)]
+thread_local! {
+    static BEFORE_FINAL_CHECK: std::cell::RefCell<Option<FinalCheckHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `hook` once every check but the last has passed for the checkout at `path`.
+#[cfg(test)]
+pub(crate) fn before_final_check_for_test(path: &Path, hook: impl FnOnce() + 'static) {
+    BEFORE_FINAL_CHECK.set(Some((path.to_path_buf(), Box::new(hook))));
+}
+
+#[cfg(test)]
+fn reach_final_check(path: &Path) {
+    let due = |hook: &mut FinalCheckHook| hook.0 == path;
+    if let Some((_, hook)) = BEFORE_FINAL_CHECK.with_borrow_mut(|hook| hook.take_if(due)) {
+        hook();
+    }
+}
+
 /// A second look at one checkout, by code that has no settings to ask. Its
 /// caller must already have passed [`verify_all_removable`].
 pub(super) fn verify_still_removable(
@@ -59,6 +81,8 @@ pub(super) fn verify_still_removable(
     path: &Path,
     name: &str,
 ) -> Result<(), WorktreeError> {
+    #[cfg(test)]
+    reach_final_check(path);
     let placement = if in_workspace_location(path) {
         Placement::Location
     } else {

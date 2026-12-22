@@ -231,3 +231,17 @@ fn project_deletion_waits_for_a_missing_workspace_drive() {
     assert_eq!(deleted["ok"], true, "{deleted}");
     assert!(!root.exists());
 }
+
+/// With no claim of its own, a reclaim here would hold up the whole device.
+#[test]
+fn reclaiming_a_placed_workspace_claims_only_what_it_overlaps() {
+    let (mut fixture, old) = Fixture::new();
+    let (placed, _) = fixture.placed();
+    let app = &mut fixture.app;
+    app.initialize_snapshot_projection();
+    app.publish_read_metadata();
+    for workspace in [old, placed] {
+        let claims = app.current_reclaim_probe_claims(&workspace);
+        assert!(claims.is_some(), "{workspace}");
+    }
+}

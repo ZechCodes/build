@@ -182,3 +182,24 @@ fn rolling_back_without_a_journal_stops_when_the_marker_is_lost() {
     let error = result.unwrap_err();
     assert!(error.contains("is unavailable"), "{error}");
 }
+
+#[test]
+fn settling_a_failed_creation_checks_the_marker_again() {
+    let (mut placed, made, result) = create(|_| Ok(()));
+    result.unwrap();
+    placed.refuses_at_the_final_check(REACHED_LAST, |app| {
+        let work = app.prepare_creation_cleanup(&made).unwrap();
+        work.run()
+    });
+}
+
+#[test]
+fn rolling_back_without_a_journal_checks_the_marker_again() {
+    let (mut placed, made, result) = create(|_| Ok(()));
+    result.unwrap();
+    placed.refuses_at_the_final_check(REACHED_LAST, |app| {
+        fail_next_preparation_for_test("creation stopped");
+        let work = app.prepare_creation_workspace(&made, None, true).unwrap();
+        work.run()
+    });
+}

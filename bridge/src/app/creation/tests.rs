@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::AppMutex;
 use crate::harness::HarnessContext;
+use crate::test_support::close_state;
 use tempfile::TempDir;
 
 mod admission_recovery;
@@ -151,19 +152,6 @@ impl Fixture {
     }
     fn run(&self, id: &str) {
         execute(&self.state, self.record(id)).unwrap();
-    }
-}
-/// A deferred Device settle owns the state on its own thread and may still be
-/// writing, so the database is only free once no other owner is left.
-fn close_state(mut state: Arc<AppMutex>) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while let Err(shared) = Arc::try_unwrap(state) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "background work still owns the closed app"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        state = shared;
     }
 }
 fn operation(n: u128) -> String {

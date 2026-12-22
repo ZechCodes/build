@@ -242,6 +242,7 @@ const railHost = () => document.getElementById("agent-rail");
 const waitForRailPaint = (assertion) => painted(holds(assertion), railHost());
 const modelMenuButton = () => railHost().querySelector(".composer-model .caret");
 const menuItem = (action) => railHost().querySelector(`.composer-model .mi[data-action="${action}"]`);
+const waitForModel = (model) => waitForRailPaint(() => expect(menuItem(`model:${model}`)).toBeTruthy());
 const reasoningMenuButton = () => railHost().querySelector(".composer-reasoning .caret");
 const reasoningMenuItem = (action) => railHost().querySelector(`.composer-reasoning .mi[data-action="${action}"]`);
 const bubbles = () => [...railHost().querySelectorAll(".rail-bubble")];
@@ -1371,7 +1372,8 @@ describe("the rail over a machine that is asked nothing", () => {
     await mount();
     // The mount's own read of the open agent's cold conversation is not the
     // push's: let it go out before the calls are cleared.
-    await vi.waitFor(() => expect(callsTo("thread.page")).toHaveLength(1));
+    await waitForCall("thread.page");
+    expect(callsTo("thread.page")).toHaveLength(1);
     calls.length = 0;
 
     await pushRow(branchRow({ agents: [...three(), agent({ id: "ag-4", ordinal: 4 })] }));
@@ -1382,10 +1384,12 @@ describe("the rail over a machine that is asked nothing", () => {
 
   it("reads only cold conversations off the wire where the board writes the work item row", async () => {
     payload = branchRow({ agents: three() });
-    await mount();
+    // Changing selection can cancel a cold read that is still checking disk.
+    await mount({}, () => waitForCall("thread.page"));
     bubbles()[1].click();
-    await flush();
-    await pushRow(branchRow({ agents: three().slice(0, 2) }));
+    await waitForCall("thread.page", 2);
+    await writeRailWorkItem(branchRow({ agents: three().slice(0, 2) }));
+    await waitForRailPaint(() => expect(bubbles().map((bubble) => bubble.dataset.agent)).toEqual(["ag-1", "ag-2", ""]));
 
     const workItemReads = ["branch.get", "task.get", "run.get", "workspace.get"];
     expect(calls.filter((call) => workItemReads.includes(call.method))).toEqual([]);
@@ -3796,13 +3800,15 @@ describe("taking an agent back off the branch", () => {
     const readsBefore = callsTo("thread.page").length;
 
     held.refuse(new Error("agent is mid-spawn"));
-    await flush();
+    await called(bridge.call, () => callsTo("thread.page").slice(readsBefore).some(({ params }) => params.agent_id === "ag-2"));
+    await waitForRailPaint(() => {
+      expect(bubbles()[1]?.classList.contains("active")).toBe(true);
+      expect(headWho(panel())).toBe("Polish the rail");
+      expect(removeButton()).toBeTruthy();
+    });
 
     expect(callsTo("thread.page").slice(readsBefore).map((call) => call.params.agent_id)).toContain("ag-2");
     expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1", "ag-2", ""]);
-    expect(bubbles()[1].classList.contains("active")).toBe(true);
-    expect(headWho(panel())).toBe("Polish the rail");
-    expect(removeButton()).toBeTruthy();
   });
 
   it("removes an agent the create record still names", async () => {
@@ -5271,9 +5277,11 @@ describe("the chat tab of a branch with no agent", () => {
 // and it never asks which harness: the agent is locked to the one it was made
 // on, so the menu asks only what is still a question.
 describe("the composer's model menu", () => {
+  const mountWithModels = () => mount({}, () => waitForModel("claude-haiku-4-5"));
+
   it("offers the open agent's own catalog, and says what the next turn runs on", async () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "low" })] });
-    await mount();
+    await mountWithModels();
 
     expect(modelMenuButton().textContent).toContain("Claude Opus 5");
     expect(reasoningMenuButton().textContent).toContain("low");
@@ -5289,7 +5297,7 @@ describe("the composer's model menu", () => {
 
   it("persists the choice on the entity, saying nothing about the harness", async () => {
     payload = branchRow({ agents: [agent()] });
-    await mount();
+    await mountWithModels();
 
     modelMenuButton().click();
     menuItem("model:claude-opus-5").click();
@@ -5302,7 +5310,7 @@ describe("the composer's model menu", () => {
 
   it("keeps the effort put on top of a pick the bridge has not caught up with", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "" })] });
-    await mount();
+    await mountWithModels();
 
     modelMenuButton().click();
     menuItem("model:claude-opus-5").click();
@@ -5320,7 +5328,7 @@ describe("the composer's model menu", () => {
 
   it("says the model the open agent is actually running on, with no second round trip", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "claude-opus-5", active_effort: "high" })] });
-    await mount();
+    await mountWithModels();
 
     expect(modelMenuButton().textContent).toContain("Claude Opus 5");
     expect(reasoningMenuButton().textContent).toContain("high");
@@ -5329,7 +5337,7 @@ describe("the composer's model menu", () => {
 
   it("names the pending model beside it once the menu has chosen another", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "claude-opus-5" })] });
-    await mount();
+    await mountWithModels();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.choose") {
@@ -5355,7 +5363,7 @@ describe("the composer's model menu", () => {
 
   it("says the harness's defaults stand when an agent has never run and chose nothing", async () => {
     payload = branchRow({ agents: [agent({ model: "", effort: "", active_model: "" })] });
-    await mount();
+    await mountWithModels();
 
     expect(modelMenuButton().textContent).toContain("Harness default");
     expect(reasoningMenuButton().textContent).toContain("Default effort");
@@ -5363,7 +5371,7 @@ describe("the composer's model menu", () => {
 
   it("moves the label the instant a model is picked, before agent.choose answers", async () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5" })] });
-    await mount();
+    await mountWithModels();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.choose") {
@@ -5384,7 +5392,7 @@ describe("the composer's model menu", () => {
 
   it("does not send with the old model while a newly picked model is still applying", async () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5" })] });
-    await mount();
+    await mountWithModels();
     const answering = bridge.call;
     let acknowledgeChoice;
     bridge.call = vi.fn(async (method, params) => {
@@ -5430,7 +5438,7 @@ describe("the composer's model menu", () => {
     payload = branchRow({
       agents: [agent({ model: "claude-opus-5", effort: "low", active_model: "claude-opus-5" })],
     });
-    await mount();
+    await mountWithModels();
 
     modelMenuButton().click();
     menuItem("model:claude-haiku-4-5").click();
@@ -5466,7 +5474,7 @@ describe("the composer's model menu", () => {
   // looked at: a tick that lands nothing proves nothing (#258).
   it("keeps the pick through a row that still names the old model", async () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5" })] });
-    await mount();
+    await mountWithModels();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       if (method === "agent.choose") {
@@ -5491,7 +5499,7 @@ describe("the composer's model menu", () => {
 
   it("says a refusal the standard way and puts the menu back on what the bridge holds", async () => {
     payload = branchRow({ agents: [agent({ model: "claude-opus-5" })] });
-    await mount();
+    await mountWithModels();
     const answering = bridge.call;
     bridge.call = vi.fn(async (method, params) => {
       calls.push({ method, params });
@@ -5628,12 +5636,10 @@ describe("the conversation's local cache", () => {
       { items: [threadItem(1, "what was said before")], olderItemsRemain: false, deliveredSequence: 1, knownTotalItems: 1 },
     );
     feedSnapshot = { items: feedItems, projects: [] };
-    await mount();
-    await flush(); // the auto-selected agent's record is opened
-
-    expect(railHost().querySelector("#rail-body").textContent).toContain("what was said before");
+    await mount({}, () => waitForRailPaint(() => expect(panel()?.textContent).toContain("what was said before")));
     // The conversation is on the disk; the wire is only ever asked for the
     // harnesses this machine offers.
+    await waitForModel("claude-opus-5");
     expect(calls.map((call) => call.method)).toEqual(["models.list"]);
   });
 
@@ -7988,25 +7994,31 @@ describe("the models a machine that has not answered yet offers", () => {
     resetDeviceContexts();
     const standIn = knownDeviceContext("dev-1");
     payload = branchRow({ agents: [agent({ model: "claude-opus-5", effort: "low" })] });
-    await mount({ call: standIn.rpc, chatRepository: standIn.chatRepository });
+    await mount({ call: standIn.rpc, chatRepository: standIn.chatRepository },
+      () => waitForRailPaint(() => expect(modelMenuButton()).toBeTruthy()));
     return standIn;
   };
 
   /** The machine's session lands, and its bridge greets. */
-  const land = async (standIn) => {
+  const land = (standIn) => {
     adoptDeviceSession(sessionAnswering(bridge));
     adoptBridgeSelection(standIn, { version: "2.0.0" }, null);
-    await flush();
   };
 
   it("offers the models the last session left on disk, asking the machine nothing", async () => {
-    await writeCached(deviceModelsAddress("dev-1"), CATALOG);
+    const [claude, ...otherProviders] = CATALOG.providers;
+    await writeCached(deviceModelsAddress("dev-1"), {
+      ...CATALOG,
+      providers: [{ ...claude, models: claude.models.slice(0, 1) }, ...otherProviders],
+    });
     const standIn = await mountOverStandIn();
+    await waitForModel("claude-opus-5");
 
     expect(offeredModels()).toContain("model:claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
-    await land(standIn);
+    land(standIn);
+    await waitForModel("claude-haiku-4-5");
     expect(offeredModels()).toContain("model:claude-opus-5");
   });
 
@@ -8015,7 +8027,13 @@ describe("the models a machine that has not answered yet offers", () => {
     expect(offeredModels()).not.toContain("model:claude-opus-5");
     expect(callsTo("models.list")).toEqual([]);
 
-    await land(standIn);
+    const answer = Promise.withResolvers();
+    catalog = answer.promise;
+    land(standIn);
+    await waitForCall("models.list");
+    expect(offeredModels()).not.toContain("model:claude-opus-5");
+    answer.resolve(CATALOG);
+    await waitForModel("claude-opus-5");
     expect(callsTo("models.list")).toHaveLength(1);
     expect(offeredModels()).toContain("model:claude-opus-5");
   });

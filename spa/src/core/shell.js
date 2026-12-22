@@ -306,13 +306,14 @@ function moveChat(route, parts, standing, asked) {
 /** Put the rail on a standing it is not on, over the selection that standing's
  *  page reads when the page is the one on screen. */
 function placeChat(parts, standing, { projectOrigin = null, preservePageRoute = false } = {}) {
+  const showGrantsImmediately = keepSecretsVisible(parts);
   disposeChat();
   if (!standing.key) return;
   chat = {
     ...standing, rail: null, chosen: false, projectOrigin, preservePageRoute,
     selection: !preservePageRoute && standsOn(page, standing) ? page.selection : createAgentSelection(),
   };
-  standRail(parts, standing.context);
+  standRail(parts, standing.context, showGrantsImmediately);
 }
 
 function disposeChat() {
@@ -386,12 +387,18 @@ function retargetChat(parts, { context, key }) {
   return true;
 }
 
+function keepSecretsVisible(parts) {
+  return parts?.rail.agentView === "secrets" && chatIsShown()
+    && Boolean($("#agent-rail")?.querySelector(".chat-secret-grants"));
+}
+
 /** The rail over this standing, replacing whatever rail is up. */
-function standRail(parts, context) {
+function standRail(parts, context, showGrantsImmediately = keepSecretsVisible(parts)) {
   const mine = ++generation;
   dropChatLock();
   chat.rail?.dispose?.();
   chat.rail = null;
+  if (showGrantsImmediately) parts = { ...parts, rail: { ...parts.rail, showGrantsImmediately } };
   if (!parts.mintsProjectConversation) {
     chat.rail = mountRail(parts.rail, context);
     return;

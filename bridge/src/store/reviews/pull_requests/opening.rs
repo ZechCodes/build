@@ -157,6 +157,14 @@ impl Store {
                     .track(author)
                     .map_err(|error| invalid(&error))?;
             }
+            if let Some(watch) = events
+                .iter()
+                .find(|event| event.kind == TaskEventKind::Watched)
+            {
+                opening.task.set_watched(true);
+                opening.task.watch_started_after = Some(watch.id.clone());
+                opening.task.updated_at.clone_from(&watch.at);
+            }
             write_tracker_task(tx, &opening.task)?;
             let header = ReviewHeader {
                 task_id: opening.task.id.clone(),

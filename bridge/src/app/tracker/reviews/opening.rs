@@ -2,7 +2,7 @@
 mod delivery;
 mod validation;
 
-use super::placement::PlacementRevision;
+use super::{observation::ReviewPublicationGuard, placement::PlacementRevision};
 use crate::api::v1::reviews::{
     errors, ReviewCancelOpeningParams, ReviewOpenParams, ReviewOpenResult, ReviewPushInstruction,
     ReviewReviewer,
@@ -15,7 +15,7 @@ use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::reviews::model::{ReviewOpeningRequest, ReviewOpeningState};
 use crate::reviews::opening::{OpenReviewRequest, OpenedReview};
-use crate::tracker::{Actor, TaskEventKind, TimelineEntry};
+use crate::tracker::Actor;
 use crate::workspace::ManifestPublication;
 use crate::workspace::WorkspaceStatus;
 use delivery::SettlementHooks;
@@ -62,6 +62,8 @@ struct LiveOpeningHooks {
     _manifest_publication: ManifestPublication,
     /// The creator's admitted conversation, retained while Git runs off lock.
     sender: Option<McpConversationGeneration>,
+    publication: Option<ReviewPublicationGuard>,
+    watch_on_create: bool,
 }
 
 impl AppState {
@@ -213,6 +215,8 @@ impl AppState {
         sender: Option<McpConversationGeneration>,
     ) -> Result<VerbReply, String> {
         let project_id = request.workspace.project_id.clone();
+        let publication = matches!(action, OpeningAction::Publish { .. })
+            .then(|| ReviewPublicationGuard::new(self, &project_id, &request.workspace.id, None));
         let hooks = LiveOpeningHooks {
             placement: PlacementRevision::opening(self, &request.workspace),
             registry_root: self.workspaces.root().into(),
@@ -222,6 +226,8 @@ impl AppState {
                 .workspaces
                 .hold_manifest_publication(&request.workspace.id),
             sender,
+            publication,
+            watch_on_create: matches!(action, OpeningAction::Publish { watch: true }),
         };
         let job = OpeningJob {
             store,
@@ -245,32 +251,6 @@ impl AppState {
             gate: self.off_lock_gate.clone(),
         }));
         Ok(VerbReply::deferred(work))
-    }
-
-    fn settle_review_open_watch(
-        &mut self,
-        project_id: &str,
-        task_id: &str,
-        watch: bool,
-        actor: &Actor,
-    ) -> Result<(), String> {
-        let (_, task) = self.tracker_task(task_id)?;
-        if !watch || task.watched {
-            return Ok(());
-        }
-        let timeline = self
-            .tracker_store()?
-            .load_tracker_timeline(task_id)
-            .map_err(|error| error.to_string())?;
-        // An explicit later Unwatch remains authoritative on a lost-response retry.
-        if timeline.iter().any(|entry| {
-            matches!(entry, TimelineEntry::Event(event)
-            if matches!(event.kind, TaskEventKind::Watched | TaskEventKind::Unwatched))
-        }) {
-            return Ok(());
-        }
-        self.set_watching(project_id, task, true, actor.clone())?;
-        Ok(())
     }
 }
 
@@ -297,7 +277,7 @@ impl DeferredGitWork for OpeningJob {
         result
     }
     fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
-        let OpeningAction::Publish { watch } = self.action else {
+        let OpeningAction::Publish { .. } = self.action else {
             return Ok(result.into());
         };
         let task_id = result["task"]["id"]
@@ -306,13 +286,6 @@ impl DeferredGitWork for OpeningJob {
             .to_owned();
         self.install_manifest(app)
             .map_err(|error| self.error(error))?;
-        app.settle_review_open_watch(
-            &self.project_id,
-            &task_id,
-            watch,
-            &self.request.request.creator,
-        )
-        .map_err(|error| self.error(error))?;
         // Reviewer delivery calls the app, so it waits for settlement,
         // after the journal is released.
         let hooks = SettlementHooks {
@@ -337,19 +310,36 @@ impl DeferredGitWork for OpeningJob {
     fn invalidate(&self, app: &mut AppState) {
         let _ = self.install_manifest(app);
         let observed = self.invalidation.take();
+        let committed = self
+            .hooks
+            .publication
+            .as_ref()
+            .is_some_and(ReviewPublicationGuard::needs_retry);
+        if committed && observed.review.is_none() {
+            // The retry publishes the watch and workspace summary together once SQL is readable.
+            return;
+        }
         if let Some(review) = observed.review {
             app.install_workspace_review_observation(&self.request.workspace.id, review);
         }
-        app.note_board_changed();
-        if let Some(task_id) = observed.task_id {
-            app.note_tasks_changed(&self.project_id, &task_id);
-            if let Some(parent) = &observed.parent_task_id {
-                app.changes
-                    .note_tasks(&self.project_id, std::slice::from_ref(parent));
-            }
+        match observed.task_id {
+            Some(task_id) => app.note_review_opening_changed(
+                &self.project_id,
+                &self.request.workspace.id,
+                &task_id,
+                observed.parent_task_id,
+            ),
+            None => app.note_board_changed(),
+        }
+        if let Some(publication) = &self.hooks.publication {
+            publication.finish();
         }
     }
     fn invalidates_on_error(&self) -> bool {
+        true
+    }
+
+    fn publishes_changes(&self) -> bool {
         true
     }
 }

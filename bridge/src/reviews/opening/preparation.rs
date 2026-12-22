@@ -87,13 +87,22 @@ pub(super) fn prepare(
     );
     let events: Vec<TaskEvent> = std::iter::once(event)
         .chain(placed_under_the_work_task(opening))
+        .chain(hooks.watch_on_create().then(|| {
+            TaskEvent::new(
+                &opening.task.id,
+                opening.request.creator.clone(),
+                TaskEventKind::Watched,
+                serde_json::json!({}),
+                &crate::store::now_rfc3339(),
+            )
+        }))
         .collect();
     publication::with_initial_receivers_locked(
         &opening.bindings,
         &opening.task.id,
         &snapshot.id,
         || {
-            store
+            let review = store
                 .publish_review_opening(
                     &opening.project_path,
                     &opening.request_id,
@@ -101,7 +110,9 @@ pub(super) fn prepare(
                     snapshot.clone(),
                     &events,
                 )
-                .map_err(errors::opening_store)
+                .map_err(errors::opening_store)?;
+            hooks.review_published(&opening.project_path, &review);
+            Ok(review)
         },
     )
 }

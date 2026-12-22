@@ -1602,7 +1602,7 @@ async fn a_late_name_capture_cannot_overwrite_its_replacement_session() {
         let replacement = app
             .record_agent_session_start(&run_id, &agent_id, &root, &ModelChoice::default(), "build")
             .expect("the replacement exact session");
-        app.note_self_report(
+        app.save_self_report_unchecked(
             &run_id,
             &agent_id,
             &replacement,

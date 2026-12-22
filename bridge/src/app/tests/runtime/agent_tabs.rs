@@ -586,7 +586,7 @@ fn default_after_a_native_override_restarts_fresh_before_delivery() {
         .session_instance
         .clone()
         .unwrap();
-    app.note_self_report(
+    app.save_self_report_unchecked(
         &run_id,
         &agent_id,
         &instance,
@@ -700,7 +700,7 @@ fn ended_native_session_with_a_changed_choice_restarts_fresh() {
         .session_instance
         .clone()
         .unwrap();
-    app.note_self_report(
+    app.save_self_report_unchecked(
         &run_id,
         &agent_id,
         &instance,

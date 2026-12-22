@@ -7,6 +7,7 @@ use super::runtime::sessions::SecretReleaseAuthority;
 use super::AppState;
 use crate::app::AppMutex;
 use crate::secrets::{Result, SecretError, SecretService, SecretValue};
+use crate::timing::LoggedAppLock;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -40,7 +41,11 @@ impl AppState {
     pub fn spawn_secret_release_socket(state: Arc<AppMutex>, control_path: String) {
         tokio::spawn(async move {
             let (release, stage) = super::off_the_workers(move || {
-                let app = state.lock().unwrap();
+                if state.read_context().is_none() {
+                    LoggedAppLock::lock(&state, "secret.release.initialize")
+                        .initialize_read_context();
+                }
+                let app = LoggedAppLock::lock_device_read(&state, "secret.release.attach");
                 let authority = app.secret_release_authority();
                 let service = app.secret_service();
                 let release = Arc::new(transport::Plane::new(Arc::new(ReleaseBackend {

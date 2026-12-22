@@ -164,6 +164,8 @@ impl AppState {
     }
 
     fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) {
+        // Capture can retire plan documents. Install updates device-wide
+        // registries before the prepared projection replaces the read view.
         let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.capture");
         let inputs = app.capture_maintenance_inputs();
         let capture = app.release();

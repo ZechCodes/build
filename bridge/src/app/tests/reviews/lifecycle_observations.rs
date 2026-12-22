@@ -224,6 +224,115 @@ async fn background_observation_sql_finishes_while_app_mutex_is_held() {
     drop(service);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_background_review_observations_leave_the_newer_close_or_refresh_published() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    for (method, level) in [
+        ("tasks.review.close", ScopeLevel::Task),
+        ("tasks.review.refresh", ScopeLevel::Workspace),
+    ] {
+        let (_home, _repository, shared, opened) = fixture();
+        let task = opened["task"]["id"].as_str().unwrap();
+        let workspace = opened["review"]["workspace_id"].as_str().unwrap();
+        let working = std::path::Path::new(
+            opened["review"]["bindings"][0]["working_repository"]
+                .as_str()
+                .unwrap(),
+        );
+        let (project, store) = {
+            let mut app = shared.lock().unwrap();
+            review_call(&mut app, "tasks.watch", json!({"task_id":task}));
+            (
+                app.workspaces.get(workspace).unwrap().project_id.clone(),
+                app.store.clone().unwrap(),
+            )
+        };
+        let push = |name: &str| {
+            std::fs::write(working.join(name), "review content").unwrap();
+            git_in(working, &["add", name]);
+            git_in(working, &["commit", "-m", name]);
+            git_in(working, &["push"]);
+        };
+        push("background.txt");
+        let (before, loaded) = gates(&shared);
+        let mut service = AppState::spawn_review_sync(shared.clone()).await.unwrap();
+        before.wait_for_arrival();
+        before.release();
+        loaded.wait_for_arrival();
+        {
+            let mut app = shared.lock().unwrap();
+            app.off_lock_review_observation_gate = None;
+            app.off_lock_review_observation_loaded = None;
+        }
+        let committed = store.load_review(task).unwrap().unwrap();
+        assert_eq!(committed.version, 2);
+        if method == "tasks.review.refresh" {
+            push("explicit.txt");
+        }
+        let request = json!({"task_id":task, "expected_version":2, "description":"Close the PR"});
+        let newer = defer(&shared, method, &request)
+            .expect("the newer review job runs off lock")
+            .run();
+        let finish = |done| {
+            shared
+                .lock()
+                .unwrap()
+                .apply_deferred(method, &request, done)
+                .unwrap();
+        };
+        let pending_refresh = if level == ScopeLevel::Workspace {
+            // Refresh has committed, with its publication still outstanding.
+            Some(newer)
+        } else {
+            finish(newer);
+            None
+        };
+        let owner = OwnerChain {
+            task: Some(task.to_owned()),
+            workspaces: (level == ScopeLevel::Workspace)
+                .then(|| workspace.to_owned())
+                .into_iter()
+                .collect(),
+            ..OwnerChain::project(project)
+        };
+        let hold = shared
+            .scopes()
+            .reserve(
+                "test.review_owner",
+                ScopeSet::builder().exclusive(&owner, level).build(),
+                None,
+            )
+            .unwrap();
+        let versions = || {
+            let root = shared.read_view().load();
+            let board = root.get("board.list", "").unwrap();
+            let watched = board["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["task_id"] == task)
+                .expect("the review task is watched");
+            let workspace = root.get("workspace.get", workspace).unwrap();
+            (
+                watched["review_summary"]["version"].clone(),
+                workspace["active_review"]["version"].clone(),
+            )
+        };
+        let accepted = versions();
+        loaded.release();
+        shared.scopes().wait_for_queue_len(1);
+        drop(hold);
+        tokio::time::timeout(Duration::from_secs(10), service.wait_for_completed_turn())
+            .await
+            .unwrap();
+        assert_eq!(versions(), accepted, "stale publication after {method}");
+        if let Some(done) = pending_refresh {
+            finish(done);
+        }
+        assert_eq!(versions(), (json!(3), json!(3)));
+    }
+}
+
 mod delayed_lifecycle_observations_preserve_newer_close_and_replacement {
     use super::assert_delayed_observation_preserves_replacement;
 

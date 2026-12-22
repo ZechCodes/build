@@ -29,6 +29,11 @@ impl WorkspaceReviewObservation {
         summary.get("parent_task_id")?.as_str()
     }
 
+    pub(in crate::app) fn matches(&self, summary: &crate::reviews::records::ReviewSummary) -> bool {
+        let active = &self.value["active_review"];
+        active["task_id"] == summary.task_id && active["version"].as_u64() == Some(summary.version)
+    }
+
     fn set_parent(&mut self, parent: Option<&str>) {
         let active = Arc::make_mut(&mut self.value)["active_review"]
             .as_object_mut()
@@ -82,60 +87,63 @@ impl WorkspaceReviewObservation {
 }
 
 impl AppState {
-    /// The close job retains this until it publishes both sides of the
+    /// The lifecycle job retains this until it publishes both sides of the
     /// committed change. Maintenance can keep publishing other observations.
-    pub(in crate::app) fn hold_review_close_publication(
+    pub(in crate::app) fn hold_review_publication(
         &mut self,
         project: &str,
         workspace: &str,
     ) -> Arc<()> {
-        let pending = &mut self.snapshot_observations.pending_review_closes;
-        pending.retain(|_, close| close.strong_count() != 0);
+        let pending = &mut self.snapshot_observations.pending_review_publications;
+        pending.retain(|_, job| job.strong_count() != 0);
         let key = (project.to_owned(), workspace.to_owned());
-        if let Some(close) = pending.get(&key).and_then(std::sync::Weak::upgrade) {
-            return close;
+        if let Some(job) = pending.get(&key).and_then(std::sync::Weak::upgrade) {
+            return job;
         }
-        let close = Arc::new(());
-        pending.insert(key, Arc::downgrade(&close));
-        close
+        let job = Arc::new(());
+        pending.insert(key, Arc::downgrade(&job));
+        job
     }
 
-    pub(in crate::app) fn workspace_review_close_pending(&self, workspace: &str) -> bool {
+    pub(in crate::app) fn workspace_review_publication_pending(&self, workspace: &str) -> bool {
         self.snapshot_observations
-            .pending_review_closes
+            .pending_review_publications
             .iter()
-            .any(|((_, id), close)| id == workspace && close.strong_count() != 0)
+            .any(|((_, id), job)| id == workspace && job.strong_count() != 0)
     }
 
-    pub(super) fn project_review_close_pending(&self, project: &str) -> bool {
+    pub(super) fn project_review_publication_pending(&self, project: &str) -> bool {
         self.snapshot_observations
-            .pending_review_closes
+            .pending_review_publications
             .iter()
-            .any(|((id, _), close)| id == project && close.strong_count() != 0)
+            .any(|((id, _), job)| id == project && job.strong_count() != 0)
     }
 
     pub(in crate::app) fn install_workspace_review_observation(
         &mut self,
         id: &str,
         mut observed: WorkspaceReviewObservation,
-    ) {
+    ) -> bool {
         if self.workspaces.get(id).is_none() {
-            return;
+            return false;
         }
         let observations = &mut self.snapshot_observations.workspace_reviews;
         if let Some(current) = observations.get(id) {
             if current.version >= observed.version {
-                return;
+                return false;
             }
             observed.preserve_newer_parent(current);
         }
         observations.insert(id.to_owned(), observed);
+        true
     }
 
     #[cfg(test)]
     pub(in crate::app) fn refresh_workspace_review_observation(&mut self, id: &str) {
         match WorkspaceReviewObservation::load(&self.read_view, self.store.as_ref(), id) {
-            Ok(observed) => self.install_workspace_review_observation(id, observed),
+            Ok(observed) => {
+                self.install_workspace_review_observation(id, observed);
+            }
             Err(error) => eprintln!("workspace review observation {id}: {error}"),
         }
     }
@@ -237,7 +245,7 @@ impl AppState {
         refresh: RenderedWorkspaceReviewRefresh,
     ) {
         for (id, observed) in refresh.observations {
-            if !self.workspace_review_close_pending(&id) {
+            if !self.workspace_review_publication_pending(&id) {
                 self.install_workspace_review_observation(&id, observed);
             }
         }

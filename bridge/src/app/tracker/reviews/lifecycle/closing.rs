@@ -97,8 +97,7 @@ impl AppState {
             ));
         }
         let store = self.tracker_store()?.clone();
-        let pending_publication =
-            self.hold_review_close_publication(&project_id, &review.workspace_id);
+        let pending_publication = self.hold_review_publication(&project_id, &review.workspace_id);
         let job = CloseJob {
             store,
             project: project_id,

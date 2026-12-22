@@ -147,6 +147,21 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
             .as_u64()
             .unwrap()
     };
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    let disjoint_task = OwnerChain {
+        task: Some("unrelated-task".into()),
+        ..OwnerChain::project("unrelated-project")
+    };
+    let disjoint = shared
+        .scopes()
+        .reserve(
+            "test.disjoint_task",
+            ScopeSet::builder()
+                .exclusive(&disjoint_task, ScopeLevel::Task)
+                .build(),
+            None,
+        )
+        .unwrap();
     let mut sync = AppState::spawn_review_sync(Arc::clone(&shared))
         .await
         .unwrap();
@@ -156,6 +171,15 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     })
     .await
     .unwrap();
+    let bindings = store
+        .load_review_sync_state(&task)
+        .unwrap()
+        .unwrap()
+        .bindings;
+    let journal =
+        crate::reviews::sync::reconcile::recovery::CaptureJournal::acquire(&task, &bindings)
+            .expect("review reconciliation released its capture fence before publication");
+    drop(journal);
     let committed_version = store.load_review(&task).unwrap().unwrap().version;
     assert_eq!(committed_version, 2);
     assert_eq!(published_version(), 1);
@@ -170,6 +194,7 @@ async fn background_review_sync_publishes_committed_workspace_review_summary() {
     drop(gate);
     turn.await;
     assert_eq!(published_version(), committed_version);
+    drop(disjoint);
 }
 
 #[test]

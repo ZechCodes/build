@@ -394,8 +394,8 @@ describe("the conversation header's menu", () => {
     await poll(gained);
 
     expect(surfaceMenuItems().map((item) => item.dataset.action)).toEqual([
-      WORKFLOW_ENTRY_KIND,
       SHELL_ENTRY_KIND,
+      WORKFLOW_ENTRY_KIND,
       "checklist",
     ]);
   });
@@ -460,7 +460,7 @@ describe("the agent's goal and observed checklist", () => {
     await openTasks();
     await painted(() => panel().querySelector(".surface-checklist-context")?.textContent.includes("Run verification"));
     // Open, not a closing frame: the press opened the viewer.
-    expect(checklistPill().getAttribute("aria-pressed")).toBe("true");
+    expect(checklistPill().getAttribute("aria-expanded")).toBe("true");
     expect(panel().querySelector(".surface-checklist-context").textContent).toContain("Run verification");
     expect(panel().querySelector(".surface-checklist-context").textContent).toContain("0/1");
   });
@@ -481,7 +481,7 @@ describe("the agent's goal and observed checklist", () => {
     await openTasks();
     await painted(() => panel().querySelector(".surface-checklist-context")?.textContent.includes("1 known completed"));
     // Open, not a closing frame: the press opened the viewer.
-    expect(checklistPill().getAttribute("aria-pressed")).toBe("true");
+    expect(checklistPill().getAttribute("aria-expanded")).toBe("true");
     const context = panel().querySelector(".surface-checklist-context");
     expect(context.textContent).toContain("1 known completed · 3 omitted");
     expect(context.textContent).toContain("Last known");

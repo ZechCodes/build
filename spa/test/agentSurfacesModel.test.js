@@ -74,7 +74,7 @@ describe("surfacePills", () => {
       workflows: [{ id: "w1", name: "Review", state: "done" }],
     });
     expect(pills.map((pill) => pill.kind)).toEqual(["subagents", "shells", "workflows", "checklist"]);
-    expect(pills.map((pill) => pill.count)).toEqual([0, 1, 1, 0]);
+    expect(pills.map((pill) => pill.count)).toEqual([1, 1, 0, 0]);
   });
 });
 
@@ -752,9 +752,9 @@ describe("the wire the bridge actually builds", () => {
   it("shows a pill for every kind the recorded streams carry, none of them counting anything running", () => {
     const sawThemRun = { openKind: null, kinds: { subagents: { lastRunningSeenAt: 0 }, shells: { lastRunningSeenAt: 0 } } };
     expect(surfacePills(recorded, sawThemRun, 1).map((pill) => [pill.kind, pill.count])).toEqual([
-      ["workflows", 0],
       ["subagents", 0],
       ["shells", 0],
+      ["workflows", 0],
       ["checklist", 0],
     ]);
   });

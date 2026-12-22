@@ -366,6 +366,25 @@ describe("the fold the finished rows sit under", () => {
     expect(completedRows()[0]).toBe(finishedRow);
   });
 
+  it("stays shut when a snapshot lands just after the press that shut it, with a row open inside", async () => {
+    const surfaces = mount();
+    surfaces.set(snapshot());
+    await pressPill(AGENT_ENTRY_KIND);
+    completedHead().click();
+    const row = completedRows()[0];
+    row.querySelector("summary").click();
+    await vi.waitFor(() => expect(row.open && completedFold().open).toBe(true));
+    await new Promise((settled) => { setTimeout(settled, 50); });
+
+    completedHead().click();
+    const moved = snapshot();
+    moved.subagents[1] = { ...moved.subagents[1], model: "haiku" };
+    surfaces.set(moved);
+    await new Promise((settled) => { setTimeout(settled, 50); });
+
+    expect(completedFold().open).toBe(false);
+  });
+
   it("opens history when an expanded running agent completes, keeping its detail open", async () => {
     const surfaces = mount();
     surfaces.set(snapshot());

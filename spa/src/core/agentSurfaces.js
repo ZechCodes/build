@@ -1,11 +1,9 @@
 import { el } from "../dom.js";
-
 import { EXPANDED_ATTRIBUTE, patchElement } from "./domPatch.js";
 import { hide, motionHooks, reveal } from "./motion.js";
 import { EXITING_ATTRIBUTE, patchList } from "./patchList.js";
 import { elapsedClock } from "./agentRailModel.js";
 import { checklistObservationModel } from "./agentObservationModel.js";
-
 import { openModal } from "./modal.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import {
@@ -223,7 +221,24 @@ export function mountSurfaceViewer(host, kind, {
   };
   const writeFold = (key, open, extra = {}) => {
     if (!foldRecord || !key || foldState[key] === open) return;
-    void foldRecord.write({ ...foldState, [key]: open, ...extra });
+    foldState = { ...foldState, [key]: open, ...extra };
+    void foldRecord.write(foldState);
+  };
+  /** Closing the history closes the rows open inside it, in the same write: a
+   *  row left open there opens the history again. */
+  const rowsClosedWithHistory = (completed) => {
+    const keys = [...completed.querySelectorAll("details.surface-agent[open]")].map((row) => row.dataset.key);
+    for (const key of keys) openedAgentKeys.delete(key);
+    return Object.fromEntries(keys.map((key) => [`agent:${key}`, false]));
+  };
+  /** Saved on the press: the browser says a fold moved a moment after it has,
+   *  and a snapshot painted in between would put the old state back. */
+  const recordPressedFold = (event) => {
+    const fold = event.target.closest("summary")?.parentElement;
+    const key = fold && foldKey(fold);
+    if (!key) return;
+    const closesHistory = key === "history" && fold.open;
+    writeFold(key, !fold.open, closesHistory ? rowsClosedWithHistory(fold) : {});
   };
   const setHistoryOpen = (next, animate = false) => {
     const completed = host.querySelector(COMPLETED_FOLD_SELECTOR);
@@ -408,7 +423,9 @@ export function mountSurfaceViewer(host, kind, {
     if (spawned && onOpenThreadItem) {
       event.preventDefault();
       onOpenThreadItem(Number(spawned.dataset.callSequence));
+      return;
     }
+    if (foldRecord) recordPressedFold(event);
   };
 
   const onViewerKey = (event) => {

@@ -137,13 +137,15 @@ impl DeliveryRunner {
             let state = Arc::clone(state);
             let clock = Arc::clone(timer.clock());
             move || {
-                let _lease = lease;
                 let timer = clock
                     .queued_since(Priority::Foreground, queued_since)
                     .start(AGENT_DELIVERY_METHOD);
-                for compaction in &compactions {
+                for compaction in compactions {
                     send_compaction(&state, &timer, compaction);
                 }
+                // A drain that found the ticket still held left later work
+                // queued. Dropping the last send makes that work eligible.
+                Self::drain_admitted(&state, &timer, lease);
             }
         };
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {

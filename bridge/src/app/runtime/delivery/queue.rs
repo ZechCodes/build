@@ -34,6 +34,8 @@ pub(in crate::app) struct DeliveryQueue {
     executions_in_flight: HashMap<TabKey, Executions>,
     regular_wakes_in_flight: HashMap<TabKey, usize>,
     resumes_in_flight: HashMap<TabKey, usize>,
+    /// Standalone commands retain this ticket across checkout changes.
+    compactions_in_flight: HashMap<String, Weak<()>>,
 }
 
 #[derive(Default)]
@@ -227,7 +229,7 @@ impl DeliveryQueue {
     pub(in crate::app) fn drain_candidates(&self) -> impl Iterator<Item = &PendingAgentTurn> {
         self.queued()
             .chain(self.settling.candidates(&self.queued))
-            .filter(|turn| !self.executions_in_flight.contains_key(&turn.tab_key()))
+            .filter(|turn| !self.provider_send_blocked(&turn.tab_key()))
     }
 
     /// Partition under the caller's existing AppState guard.
@@ -241,23 +243,43 @@ impl DeliveryQueue {
         &mut self,
         mut hold: impl FnMut(&PendingAgentTurn) -> bool,
     ) -> Vec<PendingAgentTurn> {
-        let executions_in_flight = &self.executions_in_flight;
         let mut ready = Vec::new();
         let mut held = Vec::new();
         for entry in std::mem::take(&mut self.queued) {
-            if hold(&entry.turn) || executions_in_flight.contains_key(&entry.turn.tab_key()) {
+            if hold(&entry.turn) || self.provider_send_blocked(&entry.turn.tab_key()) {
                 held.push(entry);
             } else {
                 ready.push(entry.turn);
             }
         }
         self.queued = held;
-        self.settling.release(
+        let mut settling = std::mem::take(&mut self.settling);
+        settling.release(
             &mut ready,
-            |turn| !hold(turn) && !executions_in_flight.contains_key(&turn.tab_key()),
+            |turn| !hold(turn) && !self.provider_send_blocked(&turn.tab_key()),
             Instant::now(),
         );
+        self.settling = settling;
         ready
+    }
+
+    fn provider_send_blocked(&self, key: &TabKey) -> bool {
+        self.executions_in_flight.contains_key(key) || self.compaction_in_flight(&key.tab_id)
+    }
+
+    pub(super) fn compaction_in_flight(&self, tab_id: &str) -> bool {
+        self.compactions_in_flight
+            .get(tab_id)
+            .is_some_and(|ticket| ticket.strong_count() != 0)
+    }
+
+    pub(super) fn reserve_compaction(&mut self, tab: &TabKey) -> Arc<()> {
+        self.compactions_in_flight
+            .retain(|_, ticket| ticket.strong_count() != 0);
+        let ticket = Arc::new(());
+        self.compactions_in_flight
+            .insert(tab.tab_id.clone(), Arc::downgrade(&ticket));
+        ticket
     }
 
     /// When a timer should drain the queue for a settle window that ends, if

@@ -10,10 +10,10 @@
 use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::transactions::AgentWrite;
-use crate::app::{AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, Spawned};
+use crate::app::{AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, Spawned, TabKey};
 use crate::harness::{harness_for, AgentSession, Turn};
 use crate::models::ModelChoice;
-use crate::thread::CompactionDetail;
+use crate::thread::{CompactionDetail, SessionInstance};
 use crate::timing::{FrameTimer, LockedFor};
 use std::sync::Arc;
 
@@ -36,11 +36,14 @@ pub(in crate::app) struct CompactionSend {
     owner: String,
     agent_id: String,
     thread_id: String,
+    key: TabKey,
+    instance: SessionInstance,
     model_choice: ModelChoice,
     choice_revision: u64,
     session: Arc<dyn AgentSession>,
     instructions: Option<String>,
     maintenance: bool,
+    _standalone_ticket: Option<Arc<()>>,
 }
 
 const BLOCKED_COMPACTION: &str = "Automatic compaction unavailable: ";
@@ -145,11 +148,18 @@ impl AppState {
     }
 
     fn compaction_generation_is_current(&self, send: &CompactionSend) -> bool {
-        self.agent_conversation(&send.owner, Some(&send.agent_id))
-            .is_ok_and(|thread| thread.id == send.thread_id)
+        self.agent_binding_exists(&send.owner, &send.agent_id, &send.instance.conversation_id)
             && self
-                .live_agent_session(&send.owner, &send.agent_id)
-                .is_some_and(|session| Arc::ptr_eq(&session, &send.session))
+                .agent_conversation(&send.owner, Some(&send.agent_id))
+                .is_ok_and(|thread| thread.id == send.thread_id)
+            && self
+                .session_registry
+                .agent_snapshot(&send.key)
+                .is_some_and(|tab| {
+                    tab.live
+                        && tab.instance.as_ref() == Some(&send.instance)
+                        && Arc::ptr_eq(&tab.session, &send.session)
+                })
     }
     /// Whether `turn`, about to be said as `prompt` to a session that was
     /// `spawned` for it, should wait for a compaction first. See
@@ -246,6 +256,8 @@ impl AppState {
             session,
             ..
         } = current;
+        let key = turn.tab_key();
+        let instance = self.session_registry.agent_snapshot(&key)?.instance?;
         let maintenance = instructions.is_none() && self.compaction_precedes_only_maintenance(turn);
         if instructions.is_some() {
             assert_agent(&turn.agent_id);
@@ -253,6 +265,8 @@ impl AppState {
         }
         Some(CompactionSend {
             thread_id,
+            key,
+            instance,
             owner: turn.owner.clone(),
             agent_id: turn.agent_id.clone(),
             model_choice: turn.model_choice.clone(),
@@ -260,6 +274,7 @@ impl AppState {
             session,
             instructions,
             maintenance,
+            _standalone_ticket: None,
         })
     }
 
@@ -409,14 +424,22 @@ pub(in crate::app) fn compact_before_turn(
 pub(in crate::app) fn send_compaction(
     state: &Arc<AppMutex>,
     timer: &FrameTimer,
-    send: &CompactionSend,
+    send: CompactionSend,
 ) -> bool {
-    let app = if send.maintenance {
-        timer.lock(state)
-    } else {
-        state.lock_agent(timer, &send.owner, &send.agent_id)
-    };
-    send_admitted_compaction(state, timer, send, app)
+    let app = state.lock_spawn(timer, &send.key, &send.owner, &send.agent_id, |_| true);
+    // Scoped admission already probed the physical root. Device fallback
+    // must check it itself, including if the path changed during admission.
+    if device(&app)
+        && !app.agent_target_exists(
+            &send.owner,
+            &send.agent_id,
+            &send.instance.conversation_id,
+            &send.key.root,
+        )
+    {
+        return false;
+    }
+    send_admitted_compaction(state, timer, &send, app)
 }
 
 fn send_admitted_compaction(
@@ -430,6 +453,8 @@ fn send_admitted_compaction(
     if !app.compaction_generation_is_current(send) {
         return false;
     }
+    app.session_registry
+        .select_execution(&send.key, &send.instance);
     if send.maintenance {
         assert_agent(&send.agent_id);
         app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);

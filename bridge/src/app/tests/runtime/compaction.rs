@@ -137,7 +137,7 @@ fn conversation_reset_retires_live_session_and_rejects_captured_compaction() {
     assert!(!crate::app::runtime::delivery::compaction::send_compaction(
         &fixture.state,
         &timer,
-        &send
+        send
     ));
     assert!(fixture.log.turns().is_empty());
     assert!(fixture.agent().thread.items.is_empty());
@@ -1345,4 +1345,64 @@ fn delivery_regression_textless_naming_send_excludes_a_spoken_turn() {
     assert_eq!(calls.len(), 2);
     assert!(calls[0].contains("set_name"), "{calls:?}");
     assert!(calls[1].contains("follow-up while naming"), "{calls:?}");
+}
+
+#[test]
+fn delivery_regression_withdrawn_compaction_orders_later_requests_and_prompts() {
+    for second_request in [false, true] {
+        let fixture = CompactingAgent::new().with_context(15_000);
+        let send = {
+            let mut app = fixture.state.lock().unwrap();
+            app.compactions
+                .request(RUN, &fixture.agent_id, "first", false);
+            app.take_ready_compactions().pop().unwrap()
+        };
+        if second_request {
+            fixture.state.lock().unwrap().compactions.request(
+                RUN,
+                &fixture.agent_id,
+                "second",
+                false,
+            );
+        } else {
+            let turn = fixture.turn(false);
+            fixture.state.lock().unwrap().delivery_queue.enqueue(turn);
+        }
+        let timer = a_frame(&fixture.state);
+        DeliveryRunner::drain(&fixture.state, &timer);
+        assert!(
+            fixture.log.turns().is_empty(),
+            "later work overtook the withdrawn command"
+        );
+        assert!(crate::app::runtime::delivery::compaction::send_compaction(
+            &fixture.state,
+            &timer,
+            send
+        ));
+        DeliveryRunner::drain(&fixture.state, &timer);
+        assert_eq!(
+            fixture.log.turns(),
+            ["/compact", if second_request { "/compact" } else { "warm" }]
+        );
+    }
+}
+
+#[test]
+fn delivery_regression_withdrawn_compaction_cannot_send_after_checkout_changes() {
+    let fixture = CompactingAgent::new().with_context(15_000);
+    let other = tempfile::tempdir().unwrap();
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "stale", false);
+        let send = app.take_ready_compactions().pop().unwrap();
+        app.runs.get_mut(RUN).unwrap().worktree.path = other.path().to_path_buf();
+        send
+    };
+    assert!(!crate::app::runtime::delivery::compaction::send_compaction(
+        &fixture.state,
+        &a_frame(&fixture.state),
+        send
+    ));
+    assert!(fixture.log.turns().is_empty());
 }

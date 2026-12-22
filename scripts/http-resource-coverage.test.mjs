@@ -387,7 +387,8 @@ const sourceFingerprintParts = {
   "core/agentRail.js": ["29f857ae", "2230de83", "268ef57a", "d994ee03", "4860674f", "54fa7c29", "01d38228", "8663f58b"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
-  "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],
+  // #261: category order and the Todos label only; the storage producer is unchanged.
+  "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
   "core/bridgeApi/v1/compactionParams.js": ["9c2576a7", "a018eb27", "39bb320a", "61974f89", "350af093", "a3cc7df1", "3f630e38", "121f666d"],
   // #1099: Explicit environment feature flag added; adapter method dispatch is unchanged.

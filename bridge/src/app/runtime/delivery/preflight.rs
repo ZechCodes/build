@@ -525,10 +525,13 @@ pub(in crate::app) fn deliver(
         if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
         }
-        let tab = s
-            .session_registry
-            .agent_snapshot(&key)
-            .ok_or(TAB_CLOSED_UNDER_A_TURN)?;
+        let tab = s.session_registry.agent_snapshot(&key);
+        if turn.operation_id.is_some() && tab.as_ref().is_none_or(|tab| !tab.live) {
+            // The frozen target still exists, and no provider input was
+            // attempted. Let the next admission reopen the session.
+            return Ok(DeliveryOutcome::RetryBeforeHandoff);
+        }
+        let tab = tab.ok_or(TAB_CLOSED_UNDER_A_TURN)?;
         if !tab.live
             || !exact_delivery_tab(
                 owner,
@@ -779,7 +782,7 @@ fn submit_legacy_input(
                 "submit legacy delivery {}/{}: {error}",
                 turn.owner, turn.agent_id
             );
-            Err(DeliveryOutcome::Deferred)
+            Err(DeliveryOutcome::RetryBeforeHandoff)
         }
     }
 }

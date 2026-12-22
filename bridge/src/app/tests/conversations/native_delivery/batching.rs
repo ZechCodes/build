@@ -483,3 +483,47 @@ fn delivery_regression_second_owner_save_cannot_strand_submitted_input() {
         Some(MessageDeliveryStatus::Sent)
     );
 }
+
+#[tokio::test]
+async fn review_regression_legacy_submission_error_retries_without_an_external_drain() {
+    use std::time::Duration;
+
+    let fixture = LegacyBatch::new();
+    let log = post_to_legacy_session(&fixture, "send when the store recovers");
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("store/build.db")).unwrap();
+    connection
+        .execute_batch(
+            "
+        CREATE TRIGGER refuse_review_retry BEFORE UPDATE ON thread_items
+        WHEN json_extract(NEW.item, '$.data.delivery_status') = 'submitted'
+        BEGIN SELECT RAISE(ABORT, 'injected temporary submission failure'); END;
+    ",
+        )
+        .unwrap();
+
+    deliver_pending_agent_turns(&fixture.state);
+    assert!(log.turns().is_empty());
+    assert_eq!(fixture.state.lock().unwrap().delivery_queue.queued_len(), 1);
+    connection
+        .execute_batch("DROP TRIGGER refuse_review_retry")
+        .unwrap();
+
+    let delivered = async {
+        while log.turns().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::pin!(delivered);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut delivered)
+            .await
+            .is_err(),
+        "a failed handoff should not retry immediately"
+    );
+    tokio::time::timeout(Duration::from_secs(10), delivered)
+        .await
+        .expect("the failed submission should schedule its own retry");
+    assert_eq!(log.turns().len(), 1);
+    assert!(log.turns()[0].contains("send when the store recovers"));
+}

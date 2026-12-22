@@ -299,6 +299,8 @@ pub(in crate::app) enum DeliveryOutcome {
     Delivered(Option<(String, Spawned)>),
     /// No provider turn has started. The durable intent is safe to queue.
     Deferred,
+    /// A transient fault before provider input needs a scheduled retry.
+    RetryBeforeHandoff,
     /// A live model change must wait for this session's open turn to finish.
     WaitingForTurnEnd,
     /// The agent's session was not running, and starting one was refused

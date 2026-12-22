@@ -14,7 +14,7 @@ let returnRailChoice = null;
 
 // Advance from the index to one detail entry. Switching details replaces that
 // entry, so Back visits the index once before returning to the opening caller.
-export function writeProjectSettingsHistory(previous, route, hash, { trigger = document.activeElement, backgroundHash } = {}) {
+export function writeProjectSettingsHistory(previous, route, hash, { trigger = document.activeElement } = {}) {
   if (hash === location.hash) return;
   if (isProjectSettings(previous?.route) && previous.name === "resolve") {
     history.replaceState(history.state, "", hash);
@@ -24,7 +24,7 @@ export function writeProjectSettingsHistory(previous, route, hash, { trigger = d
     writeSettingsSection(previous, route, hash);
     return;
   }
-  pushOpening(hash, trigger, backgroundHash);
+  pushOpening(hash, trigger);
 }
 
 function writeSettingsSection(previous, route, hash) {
@@ -47,19 +47,18 @@ export function stateForSettingsSubview() {
   return { ...history.state, projectSettings: next };
 }
 
-function pushOpening(hash, trigger, backgroundHash) {
+function pushOpening(hash, trigger) {
   const origin = location.hash;
-  // Back reaches this entry before the caller is remounted. Remember both its
-  // trigger and the page underneath an Account or Device settings panel.
+  // Back reaches this entry before the caller is remounted: remember its trigger.
   const entryId = randomToken();
-  const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), backgroundHash, entryId };
+  const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), entryId };
   returnRailChoice = null;
   const { settingsReturn: _earlier, ...state } = history.state || {};
   history.replaceState({ ...state, projectSettingsReturn }, "");
   history.pushState({ projectSettings: { origin, entryId } }, "", hash);
 }
 
-export const projectSettingsReturn = () => history.state?.projectSettingsReturn;
+const projectSettingsReturn = () => history.state?.projectSettingsReturn;
 
 export const projectSettingsOrigin = () => opening()?.origin ?? null;
 

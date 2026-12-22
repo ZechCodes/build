@@ -9,6 +9,8 @@
 
 import { App, enterPlace, markRoute } from "../../app.js";
 import { $ } from "../../dom.js";
+import { connectionLabelOf, onConnectionsChanged } from "../../core/deviceConnections.js";
+import { knownDeviceContext } from "../../core/deviceContexts.js";
 import { deviceOverviewRoute, deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
 import { deviceMethodSupport, onDeviceMethodSupportChanged, readDeviceMethodSupport } from "../../core/deviceMethodSupport.js";
 import { deviceMetricsOf, onDeviceMetricsChanged, readDeviceMetrics } from "../../core/deviceMetrics.js";
@@ -17,10 +19,11 @@ import { deviceReadings } from "../../core/deviceReadings.js";
 import { deviceWork } from "../../core/deviceWork.js";
 import { retainMarkup } from "../../core/retainedMarkup.js";
 import { hashFromRoute } from "../../core/router.js";
-import { subscribeFeed } from "../../core/taskFeed.js";
+import { refreshFeed, subscribeFeed } from "../../core/taskFeed.js";
 import { esc } from "../../core/text.js";
 import { deviceFor, onDevicesChanged, readCachedDevices } from "../../devices.js";
-import { readingsHtml, workHtml } from "./overview.js";
+import { deviceProjectsPanelHtml, mountDeviceProjects } from "../deviceProjects.js";
+import { connectionHtml, projectWork, readingsHtml, workHtml } from "./overview.js";
 import { DASHBOARD_FEATURES } from "./sections.js";
 import "../../styles/deviceDashboard.css";
 
@@ -33,15 +36,28 @@ const href = (route) => esc(hashFromRoute(route));
 const frameHtml = (nav) => `<div class="device-dashboard">
   <nav class="device-dashboard-nav" aria-label="Device">${nav}</nav>
   <h1 tabindex="-1" data-dashboard-title></h1>
+  <p data-dashboard-unpaired hidden>This device isn’t paired with your account. <a href="#/account/settings/devices">See your devices</a></p>
   <div data-dashboard-body></div>
 </div>`;
 
 /** The parts every dashboard page has: somewhere to put what must stop when
- *  the page goes, and whether it is still up. */
-function standPage(nav) {
+ *  the page goes, and a line in place of it all for a device the account does
+ *  not have. */
+function standPage(nav, deviceId) {
   const root = $("#root");
   root.innerHTML = frameHtml(nav);
   const stops = [];
+  let listed = false;
+  const showPresence = () => {
+    const unpaired = listed && !deviceFor(deviceId);
+    root.querySelector("[data-dashboard-unpaired]").hidden = !unpaired;
+    for (const part of root.querySelectorAll(".device-dashboard-nav, [data-dashboard-body]")) part.hidden = unpaired;
+  };
+  void readCachedDevices().then(() => {
+    listed = true;
+    showPresence();
+  });
+  stops.push(onDevicesChanged(showPresence));
   App.viewDispose = () => {
     for (const stop of stops.splice(0).reverse()) stop?.();
   };
@@ -62,11 +78,12 @@ function mountFeature(page, mount, options) {
 function mountReadings(page, deviceId) {
   const paint = retainMarkup(page.body.appendChild(document.createElement("section")));
   const repaint = () =>
-    paint(readingsHtml(deviceReadings(deviceMetricsOf(deviceId), deviceMethodSupport(deviceId, "device.metrics"))));
+    paint(connectionHtml(connectionLabelOf(deviceId)) + readingsHtml(deviceReadings(deviceMetricsOf(deviceId), deviceMethodSupport(deviceId, "device.metrics"))));
   const whenOurs = (changed) => { if (changed === deviceId) repaint(); };
   repaint();
   const tick = setInterval(repaint, AGE_TICK_MS);
   page.until(
+    onConnectionsChanged(repaint),
     onDeviceMetricsChanged(whenOurs),
     onDeviceMethodSupportChanged(whenOurs),
     keepDeviceMetricsFresh(() => [deviceId]),
@@ -76,19 +93,38 @@ function mountReadings(page, deviceId) {
   void readDeviceMethodSupport(deviceId);
 }
 
+/** The projects paint from their own record, and each row's work from the feed. */
 function mountWork(page, deviceId, options) {
   const paint = retainMarkup(page.body.appendChild(document.createElement("section")));
-  const repaint = (feed) => paint(workHtml(deviceWork(feed, deviceId), deviceId, options));
+  const projects = page.body.appendChild(document.createElement("section"));
+  projects.innerHTML = deviceProjectsPanelHtml();
+  let work = deviceWork(null, deviceId);
+  let repaintProjects = () => {};
+  const repaint = (feed) => {
+    work = deviceWork(feed, deviceId);
+    paint(workHtml(work));
+    repaintProjects();
+  };
   repaint(null);
   page.until(subscribeFeed(repaint));
+  void mountDeviceProjects(projects, {
+    deviceId,
+    deviceName: deviceName(deviceId),
+    callRpc: (...asked) => knownDeviceContext(deviceId).rpc(...asked),
+    // The rail is where a new project is looked for next.
+    onProjectCreated: (_project, target) => refreshFeed(target.id),
+    work: {
+      of: (projectId) => projectWork(work, deviceId, projectId, options),
+      watch: (repaintRows) => { repaintProjects = repaintRows; },
+    },
+  });
 }
 
 function mountOverview({ id, range }, features) {
-  const page = standPage(`<a href="${href({ name: "device", id })}" id="device-dashboard-settings">Device settings</a>`);
+  const page = standPage(`<a href="${href({ name: "device", id })}" id="device-dashboard-settings">Device settings</a>`, id);
   const title = () => { page.title.textContent = deviceName(id); };
   title();
   page.until(onDevicesChanged(title));
-  void readCachedDevices();
   mountReadings(page, id);
   mountFeature(page, features.metricHistory, {
     deviceId: id,
@@ -99,7 +135,7 @@ function mountOverview({ id, range }, features) {
 }
 
 function mountProject({ id, project, day }, features) {
-  const page = standPage(`<a href="${href(deviceOverviewRoute(id))}" data-dashboard-overview></a>`);
+  const page = standPage(`<a href="${href(deviceOverviewRoute(id))}" data-dashboard-overview></a>`, id);
   const overview = document.querySelector("[data-dashboard-overview]");
   const nameDevice = () => { overview.textContent = `${deviceName(id)} overview`; };
   nameDevice();
@@ -109,7 +145,6 @@ function mountProject({ id, project, day }, features) {
   };
   nameProject(null);
   page.until(onDevicesChanged(nameDevice), subscribeFeed(nameProject));
-  void readCachedDevices();
   mountFeature(page, features.projectActivity, {
     deviceId: id,
     projectId: project,

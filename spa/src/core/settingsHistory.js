@@ -3,71 +3,82 @@
 // A visit opens on its own entry, so Back returns to the page that was left.
 // `steps` counts the entries between here and that page; it is missing when a
 // link opened the app here, because there is no such page. `fromIndex` says the
-// entry before this one is the category index, and `over` that this entry was
-// pushed for a device's settings, so closing them is one step back. The entry
-// that was left keeps `settingsReturn`: the control to focus again and, under a
-// device's settings, the page they stood over.
+// entry before this one is the category index. `over` counts the entries back
+// past a device's settings, to App settings when they were opened from there.
+// The entry that was left keeps `settingsReturn`: the control to focus again.
 
 import { isAppSettings, isAppSettingsIndex } from "./appSettingsRoute.js";
+import { isDeviceSettings, isDeviceSettingsIndex, sameDeviceSettings } from "./deviceSettingsRoute.js";
 import { returnFocus } from "./returnFocus.js";
 
-const isDevice = (route) => route?.name === "device";
-export const isSettingsEntry = (route) => isAppSettings(route) || isDevice(route);
+export const isSettingsEntry = (route) => isAppSettings(route) || isDeviceSettings(route);
 
 const visit = () => history.state?.settings;
-const nextSteps = (settings) => settings?.steps && settings.steps + 1;
+const oneMore = (count) => count && count + 1;
 
-/** How far the page a visit returns to is, for a move that adds an entry of its
- *  own; undefined for one that stays on the entry standing. */
-function openingFrom(previous, over) {
-  if (over && isAppSettings(previous)) return { steps: nextSteps(visit()), over };
-  const staysWithin = isDevice(previous) ? over : isAppSettings(previous);
-  return staysWithin ? undefined : { steps: 1, over };
-}
-
-function pushFrom({ trigger, backgroundHash }, hash, settings) {
+function pushFrom(trigger, hash, settings) {
   // Only the latest way out of an entry says where coming back to it lands.
   const { projectSettingsReturn: _earlier, ...state } = history.state || {};
-  history.replaceState({ ...state, settingsReturn: { id: trigger?.id, backgroundHash } }, "");
+  history.replaceState({ ...state, settingsReturn: { id: trigger?.id } }, "");
   history.pushState({ settings }, "", hash);
 }
 
-export function writeSettingsHistory(previous, route, hash, { trigger = document.activeElement, backgroundHash, replaceEntry = false } = {}) {
-  if (hash === location.hash) return;
-  const over = isDevice(route);
-  const opening = replaceEntry ? undefined : openingFrom(previous, over);
-  if (opening) pushFrom({ trigger, backgroundHash }, hash, opening);
-  else writeWithinSettings(previous, route, hash, over);
+const opensCategory = (previous, route) =>
+  isAppSettings(route)
+    ? isAppSettingsIndex(previous) && !isAppSettingsIndex(route)
+    : isDeviceSettingsIndex(previous) && !isDeviceSettingsIndex(route);
+
+/** A move that stays on the surface standing: the index gives its categories
+ *  one entry between them, and everything else takes over the entry it is on. */
+function writeWithin(previous, route, hash) {
+  const settings = visit();
+  if (opensCategory(previous, route)) {
+    const past = { steps: oneMore(settings?.steps), over: oneMore(settings?.over) };
+    history.pushState({ settings: { ...past, fromIndex: true } }, "", hash);
+  } else history.replaceState({ settings: { ...settings } }, "", hash);
 }
 
-function writeWithinSettings(previous, route, hash, over) {
-  const settings = visit();
-  if (isAppSettingsIndex(previous) && !isAppSettingsIndex(route)) {
-    history.pushState({ settings: { steps: nextSteps(settings), fromIndex: true, over } }, "", hash);
-  } else {
-    history.replaceState({ settings: { ...settings, over } }, "", hash);
-  }
+/** Another surface on this entry: the index before it was the last one's. */
+function replaceSurface(route, hash) {
+  const { fromIndex: _lastIndex, over, ...settings } = visit() || {};
+  history.replaceState({ settings: { ...settings, over: isDeviceSettings(route) && over } }, "", hash);
+}
+
+const staysOn = (previous, route) =>
+  isAppSettings(route) ? isAppSettings(previous) : sameDeviceSettings(previous, route);
+
+const takesOver = (previous, route) => isDeviceSettings(previous) && isDeviceSettings(route);
+
+function openingOf(previous, route) {
+  if (isAppSettings(route)) return { steps: 1, over: false };
+  return { steps: isAppSettings(previous) ? oneMore(visit()?.steps) : 1, over: 1 };
+}
+
+export function writeSettingsHistory(previous, route, hash, { trigger = document.activeElement, replaceEntry = false } = {}) {
+  if (hash === location.hash) return;
+  if (replaceEntry || takesOver(previous, route) && !staysOn(previous, route)) replaceSurface(route, hash);
+  else if (staysOn(previous, route)) writeWithin(previous, route, hash);
+  else pushFrom(trigger, hash, openingOf(previous, route));
 }
 
 /** What an entry keeps when the surface on it writes its own link again. */
 export const keptSettingsState = (route) =>
   isSettingsEntry(route) && visit() ? { settings: visit() } : null;
 
-export function leaveAppSettings() {
-  const steps = visit()?.steps;
+function goBack(steps) {
   if (!steps) return false;
   history.go(-steps);
   return true;
 }
 
-function backWhen(flag) {
-  if (!visit()?.[flag]) return false;
+export const leaveAppSettings = () => goBack(visit()?.steps);
+export const leaveDeviceSettings = () => goBack(visit()?.over);
+
+export function returnToCategoryIndex() {
+  if (!visit()?.fromIndex) return false;
   history.back();
   return true;
 }
-
-export const returnToCategoryIndex = () => backWhen("fromIndex");
-export const leaveDeviceSettings = () => backWhen("over");
 
 export const settingsReturn = () => history.state?.settingsReturn;
 

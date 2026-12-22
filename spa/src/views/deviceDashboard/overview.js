@@ -1,5 +1,5 @@
-// The dashboard's own facts, as markup: the machine's readings, its drives, and
-// the work on it. Everything here is said from cached records.
+// The dashboard's own facts, as markup: the machine's connection, its
+// readings, its drives and the work on it. Everything here is said from cached records.
 
 import { deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
 import { projectRoute } from "../../core/projectModel.js";
@@ -21,6 +21,9 @@ function readingHtml(key, name, { percent, text, detail, note }) {
   </li>`;
 }
 
+export const connectionHtml = (label) =>
+  `<p class="device-dashboard-connection">Connection <strong data-device-connection>${esc(label)}</strong></p>`;
+
 const UNITS = "Readings cover the whole machine, not only Build. Memory counts 1 GB as 1,024 MB and drives as 1,000 MB, the way each is sold.";
 
 export function readingsHtml(readings) {
@@ -39,22 +42,17 @@ const counted = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const agentsText = (count) => `${counted(count, "agent", "agents")} running`;
 const workspacesText = (count) => counted(count, "workspace", "workspaces");
 
-/** `ownPage` says a project has a page on the dashboard; without one the row
- *  goes to the project itself. */
-function projectRowHtml(project, deviceId, ownPage) {
-  const route = ownPage ? deviceProjectRoute(deviceId, project.id) : projectRoute({ ...project, deviceId });
-  return `<li><a href="${esc(hashFromRoute(route))}" data-dashboard-project="${esc(project.id)}">
-    <span>${esc(project.name)}</span>
-    <small>${esc(agentsText(project.runningAgents))} · ${esc(workspacesText(project.workspaces))}</small>
-  </a></li>`;
+/** What a project's row says beside its own facts. `ownPage` says a project has
+ *  a page on the dashboard; without one the row goes to the project itself. */
+export function projectWork(work, deviceId, projectId, { ownPage }) {
+  const route = ownPage ? deviceProjectRoute(deviceId, projectId) : projectRoute({ id: projectId, deviceId });
+  const known = work.projects.find((project) => project.id === projectId);
+  return {
+    href: hashFromRoute(route),
+    text: known ? `${agentsText(known.runningAgents)} · ${workspacesText(known.workspaces)}` : "",
+  };
 }
 
-export function workHtml(work, deviceId, { ownPage }) {
-  if (!work.known) return "<h2>Work</h2><p>This device’s work hasn’t been read in this browser yet.</p>";
-  const projects = work.projects.length
-    ? `<ul class="device-projects">${work.projects.map((project) => projectRowHtml(project, deviceId, ownPage)).join("")}</ul>`
-    : "<p>No projects on this device.</p>";
-  return `<h2>Work</h2>
-    <p data-device-work>${esc(agentsText(work.runningAgents))} · ${esc(workspacesText(work.workspaces))}</p>
-    <h2>Projects</h2>${projects}`;
-}
+export const workHtml = (work) => `<h2>Work</h2>${work.known
+  ? `<p data-device-work>${esc(agentsText(work.runningAgents))} · ${esc(workspacesText(work.workspaces))}</p>`
+  : "<p>This device’s work hasn’t been read in this browser yet.</p>"}`;

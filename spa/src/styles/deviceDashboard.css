@@ -14,7 +14,7 @@
   font-size: 1rem;
 }
 
-.device-dashboard :is(.device-readings, .device-projects) {
+.device-dashboard .device-readings {
   display: grid;
   gap: .75rem;
   margin: 0;
@@ -60,17 +60,35 @@
   background: var(--accent);
 }
 
-.device-projects a {
-  display: grid;
-  gap: .2rem;
-  padding: .6rem .75rem;
-  border-radius: 6px;
-  color: inherit;
-  text-decoration: none;
+.device-dashboard [data-device-projects] {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
 }
 
-.device-projects a:hover {
-  background: var(--panel2);
+.device-dashboard .projrow {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.device-dashboard .projrow > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.device-dashboard .projrow .pname {
+  flex-basis: 100%;
+}
+
+.device-dashboard .addproj {
+  flex-wrap: wrap;
+}
+
+.projwork {
+  font-size: 11.5px;
 }
 
 .device-dashboard :focus-visible {
@@ -79,13 +97,9 @@
 }
 
 @media (max-width: 760px) {
-  .device-dashboard-nav a {
+  .device-dashboard :is(.device-dashboard-nav a, .btn, a.pname) {
     display: inline-flex;
     align-items: center;
-    min-height: 44px;
-  }
-
-  .device-projects a {
     min-height: 44px;
   }
 }

@@ -22,7 +22,7 @@ import { onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
 import { App } from "./app.js";
 import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
-import { connectionRowHtml, settingsAvailable } from "./core/connectionMenuRows.js";
+import { connectionRowHtml } from "./core/connectionMenuRows.js";
 import { nothingAnswersMark } from "./core/text.js";
 import { appSettingsRoute } from "./core/appSettingsRoute.js";
 import { deviceOverviewRoute } from "./core/deviceDashboardRoute.js";
@@ -31,13 +31,12 @@ import { onDeviceMetricsChanged, readDeviceMetrics } from "./core/deviceMetrics.
 import { keepDeviceMetricsFresh } from "./core/deviceMetricsRefresh.js";
 import { retainMarkup } from "./core/retainedMarkup.js";
 import { goFromInbox } from "./core/inboxShell.js";
-import { isPairingConnecting, onPairingChanged } from "./core/pendingPairing.js";
 import { onUsageLimitsChanged, readCachedUsageLimits, untilAnyTextChanges } from "./core/usageLimits.js";
 import { onDevicesChanged, readCachedDevices } from "./devices.js";
-import { deviceRecoverySnapshot, onDeviceRecoveryChanged } from "./connection.js";
-import { liveContexts, onDeviceStateChanged, openedContext } from "./core/deviceContexts.js";
-import { CONNECTED, connectionStatus, isRestoringInPlace } from "./core/connectionStatusModel.js";
-import { cachedTerminalTransport, onHttpPreferencesChanged } from "./core/httpConnections.js";
+import { connectionsNow, onConnectionsChanged } from "./core/deviceConnections.js";
+import { openedContext } from "./core/deviceContexts.js";
+import { CONNECTED } from "./core/connectionStatusModel.js";
+import { cachedTerminalTransport } from "./core/httpConnections.js";
 import { uiAddress, watchUiState } from "./core/localUiState.js";
 
 /** How often the countdown is redrawn while a machine waits for its next try. */
@@ -61,40 +60,6 @@ let painted = "";
  *  FROM, and what a screen reader has already been told. */
 let shownState = "";
 let syncActive = false;
-
-const customHttpSources = new Set(["personal", "manual"]);
-
-function activePath(context) {
-  const session = context?.session;
-  if (session?.transport !== "http") return context?.peerLink?.transportPath?.() || null;
-  if (session.transportSource === "hosted") return "tunnel";
-  return customHttpSources.has(session.transportSource) ? "custom" : null;
-}
-
-function idleLabel(device) {
-  if (isPairingConnecting(device)) return "Connecting…";
-  if (!settingsAvailable(device)) return "Offline";
-  const unsupported = openedContext(device.id)?.unsupported;
-  if (unsupported === "bridge") return "Update required";
-  if (unsupported === "app") return "Reload required";
-  return "Offline";
-}
-
-function devicesNow() {
-  const live = new Map(liveContexts().map((context) => [context.deviceId, context]));
-  return App.devices.map((device) => {
-    const context = live.get(device.id);
-    return {
-      id: device.id,
-      name: device.name,
-      live: live.has(device.id),
-      restoring: isRestoringInPlace(context),
-      path: activePath(context),
-      hostname: context?.session?.transportHostname,
-      idleLabel: context ? undefined : idleLabel(device),
-    };
-  });
-}
 
 function terminalFallback(id) {
   const session = openedContext(id)?.session;
@@ -295,7 +260,7 @@ function announce(status) {
 function paint() {
   const host = document.getElementById("connection-status");
   if (!host) return;
-  const status = connectionStatus({ devices: devicesNow(), recoveries: deviceRecoverySnapshot() });
+  const status = connectionsNow();
   const { button, centre, menu } = partsOf(host);
   paintMenu(menu, status);
   paintRing(host, button, centre, status);
@@ -356,11 +321,8 @@ function takeUpDevices() {
 export function mountConnectionStatus() {
   unmountConnectionStatus();
   stopWatching = [
-    onDeviceRecoveryChanged(paint),
-    onDeviceStateChanged(paint),
-    onHttpPreferencesChanged(paint),
+    onConnectionsChanged(paint),
     onBridgeUpdatesChanged(paint),
-    onPairingChanged(paint),
     onDevicesChanged(takeUpDevices),
     onUsageLimitsChanged(paintUsageLimits),
     onDeviceMetricsChanged(paint),

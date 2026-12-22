@@ -25,10 +25,11 @@ import { readCached, mergeCachedAtomically } from "../core/localCache.js";
 
 export function deviceProjectsPanelHtml() {
   return `<div class="panel" data-device-projects>
-      <h3><a href="#/account/environments">Environments</a></h3>
+      <h2>Projects</h2>
       <div id="projlist"><span class="dim" style="font-size:13px">loading…</span></div>
       <div class="addproj">
         <button class="btn primary" id="newrepo">Add project…</button>
+        <a class="btn" href="#/account/environments">All environments</a>
       </div>
     </div>`;
 }
@@ -40,11 +41,16 @@ const projectFactsHtml = (project) =>
     ? "Folder · Git not initialized"
     : `${esc(project.base_branch)} · ${esc(isolationLabel(project.isolation_effective))}`;
 
-const projectRowHtml = (project, deviceId) => `
-  <div class="projrow" data-patch-key="${esc(project.project_id)}"><span class="pname">${esc(project.name)}</span>
+const projectNameHtml = (project, work) => work
+  ? `<a class="pname" href="${esc(work.href)}" data-dashboard-project="${esc(project.project_id)}">${esc(project.name)}</a>`
+  : `<span class="pname">${esc(project.name)}</span>`;
+
+const projectRowHtml = (project, deviceId, work) => `
+  <div class="projrow" data-patch-key="${esc(project.project_id)}">${projectNameHtml(project, work)}
     <span class="ppath">${esc(project.path)}</span>
     <span class="dim" style="font-size:11.5px">${projectFactsHtml(project)}</span>
     <span class="dim" style="font-size:11.5px;white-space:nowrap">${sourceCountText(project)}</span>
+    ${work ? `<span class="dim projwork">${esc(work.text)}</span>` : ""}
     <a class="btn mini projsettings" id="${esc(projectSettingsLinkId(deviceId, project.project_id))}" href="${esc(hashFromRoute(projectSettingsRoute(deviceId, project.project_id)))}">Settings…</a></div>`;
 
 const sourceCountText = (project) => {
@@ -69,15 +75,24 @@ async function copyProjectSettings(deviceId, projects, fence) {
  * The list paints from the cache and watches it, so every write to the
  * machine's projects repaints it; `refresh` is the pull that asks the machine
  * and writes its answer there. The panel stays mounted across a reconnect.
+ *
+ * `work.of(projectId)` answers `{ href, text }`: where a row's name goes and what
+ * is running there. `work.watch(repaint)` hears when that changes.
  */
-export async function mountDeviceProjects(host, { callRpc, deviceId, deviceName, onProjectCreated }) {
+export async function mountDeviceProjects(host, { callRpc, deviceId, deviceName, onProjectCreated, work }) {
   const panel = host.querySelector("[data-device-projects]");
   const list = panel.querySelector("#projlist");
   const retain = retainMarkup(list);
-  const record = watchSettingsRecord(deviceProjectsAddress(deviceId), (projects) => {
+  let projects = null;
+  const paint = () => {
     if (!panel.isConnected || !Array.isArray(projects)) return;
-    retain(projects.map(project => projectRowHtml(project, deviceId)).join("") || '<div class="dim" style="font-size:13px">No projects yet.</div>');
+    retain(projects.map(project => projectRowHtml(project, deviceId, work?.of(project.project_id))).join("") || '<div class="dim" style="font-size:13px">No projects yet.</div>');
+  };
+  const record = watchSettingsRecord(deviceProjectsAddress(deviceId), (held) => {
+    projects = held;
+    paint();
   }, { owner: panel });
+  work?.watch(paint);
 
   const refresh = async () => {
     try {

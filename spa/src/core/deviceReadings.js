@@ -94,6 +94,13 @@ const newestAge = (ages) => {
 
 const ageText = (age) => (age > STALE_AFTER_MS ? `Last reading ${agoText(age)}` : `Updated ${agoText(age)}`);
 
+function drivesOf(held, now) {
+  const { drives: listed = [], partial, unavailable } = held.reading.disks || {};
+  const drives = listed.map((drive) => driveOf(drive, held, now));
+  const reason = NOTES[unavailable] || (drives.length ? "" : NOTES.warming_up);
+  return { drives, fullest: fullestOf(drives), drivesNote: joined(reason, partial && "Some storage couldn’t be matched to a drive") };
+}
+
 /**
  * `held` is `deviceMetricsOf(deviceId)`, `served` whether its bridge serves the
  * method (undefined when not known). Answers `{ message }` when there is
@@ -103,16 +110,13 @@ export function deviceReadings(held, served, now = Date.now()) {
   if (!held) return { message: served === false ? "Update the bridge to see usage" : "No reading yet" };
   const cpu = cpuOf(held, now);
   const memory = memoryOf(held, now);
-  const { drives: listed = [], partial, unavailable } = held.reading.disks || {};
-  const drives = listed.map((drive) => driveOf(drive, held, now));
-  const age = newestAge([cpu.age, memory.age, ...drives.map((drive) => drive.age)]);
+  const disks = drivesOf(held, now);
+  const age = newestAge([cpu.age, memory.age, ...disks.drives.map((drive) => drive.age)]);
   return {
     message: null,
     cpu,
     memory,
-    drives,
-    fullest: fullestOf(drives),
-    drivesNote: joined(NOTES[unavailable] || (drives.length ? "" : NOTES.warming_up), partial && "Some storage couldn’t be matched to a drive"),
+    ...disks,
     stale: age === null || age > STALE_AFTER_MS,
     updated: age === null ? "No reading yet" : ageText(age),
     outdated: served === false ? "Update the bridge to refresh usage" : "",

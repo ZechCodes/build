@@ -519,8 +519,6 @@ input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .dot { width:7px; height:7px; border-radius:999px; background:var(--green); display:inline-block; margin-right:5px; }
 .inbox-account.has-bridge-update { position:relative; }
 .bridge-update-dot { position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; background:var(--amber); box-shadow:0 0 0 2px var(--panel); }
-.bridge-update-sidebar-note { display:block; color:var(--amber); font-size:11px; }
-.settings-sidebar [data-settings-device].has-bridge-update { position:relative; padding-right:24px; }
 .bridge-update-panel .row { max-width:520px; }
 .bridge-update-state { margin:12px 0 4px; font-weight:600; }
 .bridge-update-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
@@ -2805,19 +2803,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
     animation-iteration-count:1 !important; transition-duration:.01ms !important; }
 }
 
-/* Settings overlays the shell; nested sheets remain above its surface. */
-.settings-open > #scrim { z-index:140; }
-.settings-scrim { position:fixed; inset:0; z-index:100; background:var(--scrim); display:grid; place-items:center; padding:24px; }
-.settings-modal { width:min(1080px, 100%); height:min(820px, 90vh); background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:14px; box-shadow:0 20px 70px var(--shadow); display:grid; grid-template-columns:220px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); overflow:hidden; }
-.settings-modal > header { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; min-height:48px; padding:12px 16px 16px; }
-.settings-modal > header h2 { margin:0; font-size:15px; font-weight:600; }
-.settings-modal [data-settings-close] { display:grid; place-items:center; width:30px; height:30px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--ink2); font-size:18px; font-weight:400; }
-.settings-sidebar { padding:12px 10px; overflow:auto; background:var(--panel2); }
-.settings-sidebar .btn { border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--ink2); padding:8px 10px; font-size:13px; font-weight:500; display:flex; flex-direction:column; align-items:flex-start; width:100%; text-align:left; margin-bottom:6px; white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .btn:hover { background:var(--row-hover); color:var(--ink); }
-.settings-sidebar .btn[aria-current] { background:var(--accent-soft); color:var(--accent); }
-.settings-sidebar h3 { margin:22px 8px 10px; font-size:12px; color:var(--ink2); }
-.settings-sidebar small { font-size:11px; opacity:.75; }
 .settings-content { padding:20px 24px; overflow:auto; min-width:0; }
 .settings-content .board-head { margin-top:0; }
 .settings-content h1 { font-size:20px; line-height:1.35; overflow-wrap:anywhere; }
@@ -2833,14 +2818,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .device-settings #device-label { flex:1 1 180px; min-width:0; width:auto; }
 .device-settings #device-label-form .projfolder { max-width:480px; }
 .settings-content code { white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .settings-app { margin-top:22px; }
 @media (max-width:600px) {
-  .settings-scrim { padding:8px; }
-  .settings-modal { height:calc(100dvh - 16px); grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); }
   .settings-content { padding:14px; }
-  .settings-sidebar { display:flex; gap:8px; padding:10px 14px; background:var(--panel2); overflow-x:auto; }
-  .settings-sidebar h3 { display:none; }
-  .settings-sidebar .btn { flex:0 0 130px; margin:0; font-size:12px; justify-content:center; }
   .settings-content .panel { margin-bottom:22px; }
   .settings-content .row { flex-wrap:wrap; }
   .settings-content .row .k { flex-basis:100%; width:auto; }

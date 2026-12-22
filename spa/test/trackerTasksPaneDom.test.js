@@ -1561,7 +1561,7 @@ describe("the two presses", () => {
 
   it("puts the new row in the list without rebuilding the rows around it", async () => {
     await mount();
-    const kept = host.querySelector('[data-task="task-12"]');
+    const kept = await painted((root) => root.querySelector('[data-task="task-12"]'), host);
     await fileWithTheReadHeldOpen();
     expect(host.querySelector('[data-task-group="rest"] .task-title').textContent).toBe("Just filed");
     expect(host.querySelector('[data-task="task-12"]')).toBe(kept);

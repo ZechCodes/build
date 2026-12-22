@@ -18,6 +18,7 @@ afterAll(async () => { await session?.close(); });
 
 /** The app with no device answering: standing in the shell, or on the gate. */
 async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false } = {}) {
+  page.setDefaultTimeout(15_000); // inside the test's own limit, so a failure names its step
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ json: downloadsPayload() }));
   await mountLayout(page, body, { basePath });
@@ -184,11 +185,11 @@ it.each([390, 1280].flatMap((width) => Object.keys(DEVICE_RETURNS).map((way) => 
       // One device's settings lead to another's on the same entry.
       const entries = await page.evaluate(() => history.length);
       await deviceDialog(page).locator('[data-settings-device="laptop"]').click();
-      await hashIs(page, "#/device/laptop");
+      await hashIs(page, "#/device/laptop/settings");
       expect(await page.evaluate(() => history.length)).toBe(entries);
       await followAppSettingsLink(page);
       await DEVICE_RETURNS[way](page);
-      await hashIs(page, "#/device/laptop");
+      await hashIs(page, "#/device/laptop/settings");
       await deviceDialog(page).waitFor();
       await focused(page, "[data-settings-app]");
       expect(await appSettingsFrame(page).count(), "Inbox stands under the device again").toBe(0);

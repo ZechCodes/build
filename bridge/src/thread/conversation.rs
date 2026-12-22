@@ -1511,10 +1511,16 @@ impl Thread {
         instance: &SessionInstance,
         resume_session_id: &str,
     ) -> bool {
-        self.sessions.iter().any(|session| {
-            session.matches_instance(instance)
-                && session.resume_session_id.as_deref() == Some(resume_session_id)
-        })
+        self.session_instance_name(instance) == Some(resume_session_id)
+    }
+
+    /// The provider resume id saved for this exact process.
+    pub(crate) fn session_instance_name(&self, instance: &SessionInstance) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|session| session.matches_instance(instance))?
+            .resume_session_id
+            .as_deref()
     }
 
     /// Attach the provider's resume id to the exact process that announced it.

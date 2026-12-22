@@ -143,7 +143,7 @@ impl PolicyLaunch {
             .unwrap()
             .instance
             .unwrap();
-        app.note_self_report(
+        app.save_self_report_unchecked(
             OWNER,
             &self.agent,
             &instance,

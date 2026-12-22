@@ -32,6 +32,7 @@ let boot;
 let writeDevices;
 const find = (selector) => document.querySelector(selector);
 const heading = () => find("#app-settings-heading")?.textContent;
+const deviceHeading = () => find("#device-settings-heading")?.textContent;
 
 let stopListening;
 
@@ -115,10 +116,10 @@ describe("App settings with every device away", () => {
     await go(settings("diagnostics"));
     await vi.waitFor(() => expect(heading()).toBe("Diagnostics"));
     await go({ name: "device", id: "studio" });
-    await vi.waitFor(() => expect(find("[data-settings-close]")).toBeTruthy());
-    find("[data-settings-close]").click();
-    await vi.waitFor(() => expect(find("[data-settings-close]")).toBeNull());
-    expect(heading()).toBe("Diagnostics");
+    await vi.waitFor(() => expect(deviceHeading()).toBe("General"));
+    find("[data-settings-return]").click();
+    await vi.waitFor(() => expect(heading()).toBe("Diagnostics"));
+    expect(deviceHeading()).toBeUndefined();
   });
 
   it("returns from App settings to the device over the gate's own screen", async () => {
@@ -126,15 +127,15 @@ describe("App settings with every device away", () => {
     await boot();
     const gateScreen = find("#root").textContent;
     await go({ name: "device", id: "studio" });
-    await vi.waitFor(() => expect(find("[data-settings-app]")).toBeTruthy());
-    find("[data-settings-app]").click();
+    await vi.waitFor(() => expect(find('[data-settings-scope="app"]')).toBeTruthy());
+    find('[data-settings-scope="app"]').click();
     await vi.waitFor(() => expect(heading()).toBeTruthy());
     find("[data-settings-return]").click();
-    await vi.waitFor(() => expect(document.activeElement).toBe(find(".settings-modal [data-settings-app]")));
+    await vi.waitFor(() => expect(document.activeElement).toBe(find("#device-settings-app")));
     expect(heading()).toBeUndefined();
-    expect(find("#root").textContent).toBe(gateScreen);
-    find("[data-settings-close]").click();
+    expect(deviceHeading()).toBe("General");
+    find("[data-settings-return]").click();
     await vi.waitFor(() => expect(location.hash).toBe("#/inbox"));
-    expect(find("#root").textContent).toBe(gateScreen);
+    await vi.waitFor(() => expect(find("#root").textContent).toBe(gateScreen));
   });
 });

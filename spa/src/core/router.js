@@ -16,6 +16,7 @@
 //   #/account/settings[/<category>]            — App settings (core/appSettingsRoute.js)
 //   #/account/<page>                            — its older links: devices | archive | environments
 //   #/device/<id>/settings                      — one device's settings
+//   #/device/<id>/overview                      — its dashboard (core/deviceDashboardRoute.js)
 //
 // Every URL the pre-redesign client could mint still opens the nearest of
 // those. Conversation and Agent are the agent rail now, terminals are the
@@ -33,6 +34,7 @@
 // Pure mapping both ways; the app shell owns the hashchange listener.
 
 import { appSettingsRoute, appSettingsSection } from "./appSettingsRoute.js";
+import { dashboardHash, dashboardPlace, devicePage } from "./deviceDashboardRoute.js";
 import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
 import { parseReviewRoute, reviewRoutePath, reviewRouteQuery } from "./taskReviewSelection.js";
@@ -307,7 +309,8 @@ function placeInSurface(route, query) {
   // Both Tasks faces read their layout; the project opens Dashboard and a
   // named workspace opens List. Board is available on either face.
   const view = TASKS_SURFACES.has(route.name) && route.tab === TASKS_TAB ? tasksView(query, route) : null;
-  const position = { ...place, ...agent, ...view, ...commit, ...projectSourcePlace(route, query) };
+  const position = { ...place, ...agent, ...view, ...commit, ...projectSourcePlace(route, query),
+    ...dashboardPlace(route, query) };
   return Object.keys(position).length ? position : null;
 }
 
@@ -435,11 +438,13 @@ const accountPath = ({ page, section }) => {
   return section ? `settings/${encode(section)}` : "settings";
 };
 
-// eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 19, cap 10 — reduce it, then drop this line
+const deviceSurface = (id, page, part) => (id ? devicePage(id, page, part) : inbox());
+
+// eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 18, cap 10 — reduce it, then drop this line
 function surfaceFromSegments(parts) {
   switch (parts[0]) {
     case "device":
-      return parts[1] ? { name: "device", id: parts[1] } : inbox();
+      return deviceSurface(parts[1], parts[2], parts[3]);
     case "inbox":
       return inbox();
     case "account":
@@ -622,7 +627,8 @@ const HASH_WRITERS = Object.freeze({
     const base = `${projectPrefix(route)}/plan/${encode(route.id)}`;
     return route.stage ? `${base}/stage/${encode(route.stage)}` : base;
   },
-  device: (route) => (route.id ? `#/device/${encode(route.id)}/settings` : null),
+  device: ({ id, section }) => (id ? `#/device/${encode(id)}/settings${section ? `/${encode(section)}` : ""}` : null),
+  deviceDashboard: (route) => dashboardHash(route, hashQuery),
   capture: (route) => (route.id ? `#/capture/${encode(route.id)}` : null),
   account: (route) => `#/account/${accountPath(route)}`,
 });

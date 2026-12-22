@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The archive's wiring: one page painted from cached archive records, and a
 // record that opens under the row it belongs to. The archive is a section of
-// the settings modal (views/settingsModal.js), so the nav around it is the
+// the settings page (views/settingsPageFrame.js), so the nav around it is the
 // modal's sidebar and is tested there.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -379,6 +379,6 @@ describe("the account archive page", () => {
     await renderArchive();
     await vi.waitFor(() => expect(document.querySelector("#archive-list").textContent).toContain("unavailable"));
     // The page is on screen either way, and the way back off it is the modal's
-    // sidebar around it (views/settingsModal.js), which this page never draws.
+    // index beside it (views/settingsPageFrame.js), which this page never draws.
   });
 });

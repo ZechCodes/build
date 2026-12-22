@@ -24,6 +24,8 @@ const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, context
     confirmAction: vi.fn(),
   }));
 vi.mock("../src/app.js", () => ({ App, render: () => {} }));
+// The connection menu reads the devices from the state itself.
+vi.mock("../src/appState.js", async (original) => ({ ...await original(), App }));
 vi.mock("../src/connection.js", () => ({
   chooseDeviceTransport: async () => null,
   syncDeviceRecoveryPresence: () => {},
@@ -70,7 +72,7 @@ import { mountConnectionStatus, unmountConnectionStatus } from "../src/connectio
 import { readCachedDevices } from "../src/devices.js";
 import { paintBridgeUpdateMark } from "../src/core/inboxShell.js";
 import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core/localCache.js";
-import { deviceProjectsAddress, deviceSettingsAddress } from "../src/core/settingsRecords.js";
+import { deviceSettingsAddress } from "../src/core/settingsRecords.js";
 import { bridgeUpdateAddress, bridgeUpdateStatus } from "../src/core/bridgeUpdates.js";
 import { dispatchChangeEvent } from "../src/core/changeEvents.js";
 import { readCalls, readInventory, rememberWebhookSupport, writeCallsPage, writeInventoryPage } from "../src/core/webhookCache.js";
@@ -297,42 +299,11 @@ describe("the machine's own panels", () => {
     expect((await readCached(deviceSettingsAddress("other"))).value.projects_dir).toBe("/announced-projects");
   });
 
-  it("paints cached projects and bridge settings while project.list never answers", async () => {
-    await writeCached(deviceProjectsAddress("other"), PROJECTS);
-    session.call = vi.fn((method) => {
-      if (method === "project.list") return new Promise(() => {});
-      if (method === "models.list") return Promise.resolve(CATALOG);
-      return Promise.resolve(SETTINGS);
-    });
+  it("leaves the machine's projects to its overview", async () => {
     await renderDeviceSettings();
-    await vi.waitFor(() => expect(document.querySelector("#projlist .projrow")?.textContent).toContain("relaydb"));
     await vi.waitFor(() => expect(document.querySelector("#defaultharness")?.value).toBe("claude"));
-    expect(session.call).toHaveBeenCalledWith("project.list");
-  });
-
-  it("lists the device's projects over its own connection, with Add project and Settings scoped to that device", async () => {
-    await renderDeviceSettings();
-    await vi.waitFor(() => expect(document.querySelectorAll("#projlist .projrow")).toHaveLength(1));
-
-    expect(session.call).toHaveBeenCalledWith("project.list");
-    const rows = [...document.querySelectorAll("#projlist .projrow")];
-    expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain("relaydb");
-    expect(rows[0].textContent).toContain("Rift (copy-on-write)");
-
-    document.querySelector("#newrepo").click();
-    await vi.waitFor(()=>expect(openNewRepo).toHaveBeenCalled());
-    const addOptions = openNewRepo.mock.calls[0][1];
-    expect(addOptions.defaultDeviceId).toBe("other");
-    expect(addOptions.devices).toContainEqual(expect.objectContaining({ id: "other", name: "Other machine" }));
-    await addOptions.callRpcFor("other")("project.create", { name: "docs" });
-    expect(session.call).toHaveBeenLastCalledWith("project.create", { name: "docs" });
-
-    // A project has no remote of its own (#228): the row names no remote, and
-    // its sources' remotes are edited in the project's settings.
-    expect(rows[0].querySelector(".premote")).toBeNull();
-    const settings = rows[0].querySelector("a.projsettings");
-    expect(settings.getAttribute("href")).toBe("#/device/other/project/p1/settings");
+    expect(document.querySelector("[data-device-projects]")).toBeNull();
+    expect(session.call).not.toHaveBeenCalledWith("project.list");
   });
 
   it("mounts the agent modes, default harness and isolation panels over the same connection", async () => {
@@ -364,7 +335,6 @@ describe("the machine's own panels", () => {
     expect(openSession).not.toHaveBeenCalled();
     expect(document.querySelector("#device-settings-retry").hidden).toBe(true);
     expect(document.querySelector("#device-projects-change").disabled).toBe(true);
-    expect(document.querySelector("#projlist")).toBeNull();
   });
 
   // And the other way round: this tab is the one that is out of date.
@@ -378,19 +348,18 @@ describe("the machine's own panels", () => {
     expect(openSession).not.toHaveBeenCalled();
   });
 
-  it("stands no panel up for a machine it cannot reach, and stands them up on retry", async () => {
+  it("shows a machine it cannot reach from its saved settings, and asks it on retry", async () => {
+    await writeCached(deviceSettingsAddress("other"), { ...SETTINGS, projects_dir: "/saved-projects" });
     App.devices[0].status = "offline";
     await renderDeviceSettings();
-
-
-    // Six panels all saying the machine is away say nothing six times; the page
-    // says it once, where the way back on is.
-    expect(document.querySelector("#projlist")).toBeNull();
-    expect(document.getElementById("defaultharness")).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector("#device-projects-path").textContent).toBe("/saved-projects"));
+    expect(document.querySelector("#device-projects-change").disabled).toBe(true);
     expect(document.querySelector("#device-settings-status").textContent).toContain("Bring this device online");
+    expect(openSession).not.toHaveBeenCalled();
+    expect(session.call).not.toHaveBeenCalled();
 
     document.querySelector("#device-settings-retry").click();
-    await vi.waitFor(() => expect(document.querySelector("#projlist").textContent).toContain("relaydb"));
+    await vi.waitFor(() => expect(document.querySelector("#device-projects-path").textContent).toBe("/projects"));
     await vi.waitFor(() => expect(document.getElementById("defaultharness").value).toBe("claude"));
   });
 
@@ -466,17 +435,17 @@ describe("device settings", () => {
     expect(document.querySelector("#device-label-status").textContent).toBe("Saved.");
   });
 
-  it("keeps the confirmed device name when a rename is refused", async () => {
+  it("keeps what was typed, and says it was not saved, when a rename is refused", async () => {
     renameDevice.mockRejectedValue(new Error("Name could not be saved"));
     await renderDeviceSettings();
     const name = document.querySelector("#device-label");
     name.value = "Workshop";
     document.querySelector("#device-label-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(document.querySelector("#device-label-status").textContent).toBe("Name could not be saved"));
+    await vi.waitFor(() => expect(document.querySelector("#device-label-status").textContent).toBe("Not saved. Name could not be saved"));
 
     expect(App.devices[0].name).toBe("Other machine");
-    expect(name.value).toBe("Other machine");
-    expect(document.querySelector("#device-label-status").textContent).toBe("Name could not be saved");
+    expect(name.value).toBe("Workshop");
+    expect(document.querySelector("#device-label-status").textContent).toBe("Not saved. Name could not be saved");
   });
 
   it("writes the rename against a newer cached presence record", async () => {
@@ -699,7 +668,7 @@ describe("device settings", () => {
     await options.onChoose("/next");
     expect(session.call).toHaveBeenLastCalledWith("settings.set", { projects_dir: "/next" });
     expect(document.querySelector("#device-projects-path").textContent).toBe("/next");
-    expect(document.querySelector("#device-settings-status").textContent).toContain("Saved");
+    expect(document.querySelector("#device-projects-status").textContent).toContain("Saved");
   });
   it("does not connect to an offline or unknown device", async () => {
     App.devices[0].status = "offline";
@@ -784,7 +753,7 @@ it.each(["resolve", "reject"])("ignores a stale save that %ss after reconnect, w
   else rejectSave(new Error("Old connection error"));
   await staleSave;
   expect(document.querySelector("#device-projects-path").textContent).toBe("/latest");
-  expect(document.querySelector("#device-settings-status").textContent).toBe("Saved. New projects will use this folder.");
+  expect(document.querySelector("#device-projects-status").textContent).toBe("Saved. New projects will use this folder.");
 });
 
 
@@ -808,23 +777,14 @@ it("paints cached compaction while the device greeting is pending and keeps its 
   expect(document.querySelector("#root").textContent).toContain("Compaction defaults on this device");
 });
 
-it("replaces the legacy Add project entry from cached environments.create",async()=>{
-  await writeCached({deviceId:"other",entityId:"",kind:"environment-support"},{create:true});
-  await renderDeviceSettings();
-  await vi.waitFor(()=>expect(document.querySelector("#newrepo").textContent).toContain("New environment"));
-  document.querySelector("#newrepo").click();
-  const {openCreateWorkspaceWizard}=await import("../src/core/createWorkspaceWizard.js");
-  expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({newEnvironment:true,deviceId:"other",fixedProject:false}));
-  expect(openNewRepo).not.toHaveBeenCalled();
-});
-
 describe("webhooks on this machine", () => {
   const listed = webhookContract.methods["webhooks.list"].result;
 
-  it("draws nothing until this machine's bridge has advertised webhooks", async () => {
+  it("offers no webhooks until this machine's bridge has advertised them", async () => {
     await renderDeviceSettings();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(document.querySelector("#device-webhooks-panel").innerHTML).toBe("");
+    const panel = document.querySelector("#device-webhooks-panel");
+    await vi.waitFor(() => expect(panel.textContent).toContain("Webhooks appear here once"));
+    expect(panel.querySelector("button, [data-webhook-row]")).toBeNull();
     expect(knownDeviceContext).not.toHaveBeenCalled();
   });
 

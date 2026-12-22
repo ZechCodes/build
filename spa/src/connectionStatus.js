@@ -22,17 +22,21 @@ import { onBridgeUpdatesChanged } from "./core/bridgeUpdates.js";
 import { App } from "./app.js";
 import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
-import { connectionRowHtml, settingsAvailable } from "./core/connectionMenuRows.js";
+import { connectionRowHtml } from "./core/connectionMenuRows.js";
 import { nothingAnswersMark } from "./core/text.js";
 import { appSettingsRoute } from "./core/appSettingsRoute.js";
+import { deviceOverviewRoute } from "./core/deviceDashboardRoute.js";
+import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./core/deviceMethodSupport.js";
+import { onDeviceMetricsChanged, readDeviceMetrics } from "./core/deviceMetrics.js";
+import { keepDeviceMetricsFresh } from "./core/deviceMetricsRefresh.js";
+import { retainMarkup } from "./core/retainedMarkup.js";
 import { goFromInbox } from "./core/inboxShell.js";
-import { isPairingConnecting, onPairingChanged } from "./core/pendingPairing.js";
 import { onUsageLimitsChanged, readCachedUsageLimits, untilAnyTextChanges } from "./core/usageLimits.js";
 import { onDevicesChanged, readCachedDevices } from "./devices.js";
-import { deviceRecoverySnapshot, onDeviceRecoveryChanged } from "./connection.js";
-import { liveContexts, onDeviceStateChanged, openedContext } from "./core/deviceContexts.js";
-import { CONNECTED, connectionStatus, isRestoringInPlace } from "./core/connectionStatusModel.js";
-import { cachedTerminalTransport, onHttpPreferencesChanged } from "./core/httpConnections.js";
+import { connectionsNow, onConnectionsChanged } from "./core/deviceConnections.js";
+import { openedContext } from "./core/deviceContexts.js";
+import { CONNECTED } from "./core/connectionStatusModel.js";
+import { cachedTerminalTransport } from "./core/httpConnections.js";
 import { uiAddress, watchUiState } from "./core/localUiState.js";
 
 /** How often the countdown is redrawn while a machine waits for its next try. */
@@ -43,7 +47,9 @@ const STATE_CLASSES = ["is-connected", "is-attempting", "is-waiting"];
 let stopWatching = [];
 let limitTimer = null;
 let nothingAnswers = false;
-let paintedRows = "";
+let paintRows = null;
+/** Ends what runs only while the menu is open; null while it is shut. */
+let stopReadings = null;
 let countdownTimer = null;
 let menuRecord = null;
 let restoreMenuFocus = false;
@@ -54,40 +60,6 @@ let painted = "";
  *  FROM, and what a screen reader has already been told. */
 let shownState = "";
 let syncActive = false;
-
-const customHttpSources = new Set(["personal", "manual"]);
-
-function activePath(context) {
-  const session = context?.session;
-  if (session?.transport !== "http") return context?.peerLink?.transportPath?.() || null;
-  if (session.transportSource === "hosted") return "tunnel";
-  return customHttpSources.has(session.transportSource) ? "custom" : null;
-}
-
-function idleLabel(device) {
-  if (isPairingConnecting(device)) return "Connecting…";
-  if (!settingsAvailable(device)) return "Offline";
-  const unsupported = openedContext(device.id)?.unsupported;
-  if (unsupported === "bridge") return "Update required";
-  if (unsupported === "app") return "Reload required";
-  return "Offline";
-}
-
-function devicesNow() {
-  const live = new Map(liveContexts().map((context) => [context.deviceId, context]));
-  return App.devices.map((device) => {
-    const context = live.get(device.id);
-    return {
-      id: device.id,
-      name: device.name,
-      live: live.has(device.id),
-      restoring: isRestoringInPlace(context),
-      path: activePath(context),
-      hostname: context?.session?.transportHostname,
-      idleLabel: context ? undefined : idleLabel(device),
-    };
-  });
-}
 
 function terminalFallback(id) {
   const session = openedContext(id)?.session;
@@ -117,6 +89,7 @@ function partsOf(host) {
         <button type="button" class="connection-app-settings" data-app-settings>App settings <span aria-hidden="true">›</span></button>
       </div>`;
     button = host.querySelector(".connection-status");
+    paintRows = retainMarkup(host.querySelector("[data-connection-rows]"));
     mountBuildChannel(button);
     wirePress(host, button);
   }
@@ -133,22 +106,30 @@ function paintMenu(menu, status) {
   const rows = status.rows.map((row) =>
     connectionRowHtml(row, row.status === CONNECTED && terminalFallback(row.id))).join("");
   const html = notice + (rows || '<div class="connection-device-detail connection-no-devices">No paired devices</div>');
-  if (html === paintedRows) return;
-  paintedRows = html;
-  const focusRow = document.activeElement.closest(".mi");
-  const focusedDevice = menu.contains(focusRow) ? focusRow.dataset.device : null;
+  const focused = menu.contains(document.activeElement) ? document.activeElement : null;
   const scrollTop = menu.scrollTop;
-  menu.querySelector("[data-connection-rows]").innerHTML = html;
-  if (menu.hidden) return;
+  if (!paintRows(html) || menu.hidden) return;
   positionOpenMenu();
   menu.scrollTop = scrollTop;
-  if (focusedDevice) restoreRowFocus(menu, focusedDevice);
+  // The device the reader was on has gone, and its row with it.
+  if (focused && !focused.isConnected) menu.previousElementSibling.focus({ preventScroll: true });
 }
 
-function restoreRowFocus(menu, deviceId) {
-  const row = [...menu.querySelectorAll(".mi")].find((item) => item.dataset.device === deviceId);
-  const target = row?.querySelector("button") || row || menu.previousElementSibling;
-  target.focus({ preventScroll: true });
+/** While the menu is open its readings are asked for again, and their ages
+ *  move. Nothing is asked for while it is shut. */
+function keepReadings(open) {
+  if (open === Boolean(stopReadings)) return;
+  if (!open) {
+    stopReadings();
+    stopReadings = null;
+    return;
+  }
+  const stopAsking = keepDeviceMetricsFresh(() => App.devices.map((device) => device.id));
+  const ages = setInterval(paint, TICK_MS);
+  stopReadings = () => {
+    stopAsking();
+    clearInterval(ages);
+  };
 }
 
 // ─── The press ───────────────────────────────────────────────────────────────
@@ -194,6 +175,7 @@ function paintMenuOpen(host, open, restoreFocus = false) {
   if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
   if (menu) menu.hidden = !open;
   host.classList.toggle("is-open", open);
+  keepReadings(open);
   if (open) {
     positionOpenMenu();
     window.addEventListener("resize", positionOpenMenu);
@@ -226,34 +208,44 @@ function onOutsidePress(event) {
   setMenuOpen(host, false);
 }
 
+const MENU_ITEMS = "[data-device-overview], [data-settings-device], [data-app-settings]";
+
+function routeOfItem({ dataset }) {
+  if (dataset.deviceOverview) return deviceOverviewRoute(dataset.deviceOverview);
+  return dataset.settingsDevice ? { name: "device", id: dataset.settingsDevice } : appSettingsRoute();
+}
+
+/** A press that asks for the link itself, in a tab or window of its own. */
+const opensElsewhere = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+
 const navigationKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
-function nextSettingIndex(key, index, length) {
+function nextItemIndex(key, index, length) {
   if (key === "Home") return 0;
   if (key === "End" || (key === "ArrowUp" && index < 0)) return length - 1;
   return (index + (key === "ArrowUp" ? -1 : 1) + length) % length;
 }
 
-async function moveSettingsFocus(event, host, button) {
+async function moveMenuFocus(event, host, button) {
   if (!navigationKeys.has(event.key)) return;
   event.preventDefault();
   if (!menuIsOpen(button)) await setMenuOpen(host, true);
   if (!menuIsOpen(button)) return;
-  const settings = [...host.querySelectorAll("[data-settings-device], [data-app-settings]")];
-  const index = settings.indexOf(document.activeElement);
-  settings[nextSettingIndex(event.key, index, settings.length)]?.focus();
+  const items = [...host.querySelectorAll(MENU_ITEMS)];
+  const index = items.indexOf(document.activeElement);
+  items[nextItemIndex(event.key, index, items.length)]?.focus();
 }
 
 function wirePress(host, button) {
   button.onclick = () => setMenuOpen(host, !menuIsOpen(button), { restoreFocus: true });
-  host.onkeydown = (event) => { void moveSettingsFocus(event, host, button); };
+  host.onkeydown = (event) => { void moveMenuFocus(event, host, button); };
   host.querySelector(".connection-menu").onclick = (event) => {
-    const pressed = event.target.closest("[data-settings-device], [data-app-settings]");
-    if (!pressed) return;
-    const id = pressed.dataset.settingsDevice;
+    const pressed = event.target.closest(MENU_ITEMS);
+    if (!pressed || opensElsewhere(event)) return;
+    event.preventDefault();
     button.focus({ preventScroll: true });
     void setMenuOpen(host, false);
-    goFromInbox(id ? { name: "device", id } : appSettingsRoute());
+    goFromInbox(routeOfItem(pressed));
   };
 }
 
@@ -268,7 +260,7 @@ function announce(status) {
 function paint() {
   const host = document.getElementById("connection-status");
   if (!host) return;
-  const status = connectionStatus({ devices: devicesNow(), recoveries: deviceRecoverySnapshot() });
+  const status = connectionsNow();
   const { button, centre, menu } = partsOf(host);
   paintMenu(menu, status);
   paintRing(host, button, centre, status);
@@ -318,20 +310,23 @@ function paintUsageLimits() {
 }
 
 function takeUpDevices() {
-  for (const device of App.devices) void readCachedUsageLimits(device.id);
+  for (const { id } of App.devices) {
+    void readCachedUsageLimits(id);
+    void readDeviceMetrics(id);
+    void readDeviceMethodSupport(id);
+  }
   paintUsageLimits();
 }
 
 export function mountConnectionStatus() {
   unmountConnectionStatus();
   stopWatching = [
-    onDeviceRecoveryChanged(paint),
-    onDeviceStateChanged(paint),
-    onHttpPreferencesChanged(paint),
+    onConnectionsChanged(paint),
     onBridgeUpdatesChanged(paint),
-    onPairingChanged(paint),
     onDevicesChanged(takeUpDevices),
     onUsageLimitsChanged(paintUsageLimits),
+    onDeviceMetricsChanged(paint),
+    onDeviceMethodSupportChanged(paint),
     subscribeConnectionSync((active) => {
       syncActive = active;
       paintSync(document.querySelector("#connection-status .connection-status"));
@@ -355,7 +350,6 @@ export function unmountConnectionStatus() {
   clearTimeout(limitTimer);
   limitTimer = null;
   nothingAnswers = false;
-  paintedRows = "";
   restoreMenuFocus = false;
   keepTime(false);
   painted = "";

@@ -1,9 +1,5 @@
-// Finding an App settings control by what it is called or what a person might
-// call it. The entries are names only: no value, fingerprint or address a
-// setting holds is ever searched or shown.
 import { APP_SETTINGS_CATEGORIES } from "./appSettingsRoute.js";
-
-const setting = (category, name, control, synonyms) => ({ category, name, control, synonyms });
+import { setting, settingsSearch } from "./settingsSearch.js";
 
 const SETTINGS = [
   setting("account", "Sign out", "#account-sign-out a", "log out logout leave session"),
@@ -26,20 +22,5 @@ const SETTINGS = [
   setting("diagnostics", "Local cache", null, "storage indexeddb offline"),
 ];
 
-const words = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-const searchable = ({ category, name, synonyms }) => words(`${name} ${APP_SETTINGS_CATEGORIES.get(category)} ${synonyms}`);
-const named = (entry, terms) => terms.every((term) => words(entry.name).some((word) => word.startsWith(term)));
-
-/** Every setting whose words start with every word asked for, with those that
- *  match by their own name first. */
-export function searchAppSettings(query) {
-  const terms = words(query);
-  if (!terms.length) return [];
-  const found = SETTINGS.filter((entry) => {
-    const known = searchable(entry);
-    return terms.every((term) => known.some((word) => word.startsWith(term)));
-  });
-  return [...found.filter((entry) => named(entry, terms)), ...found.filter((entry) => !named(entry, terms))];
-}
-
+export const searchAppSettings = settingsSearch(APP_SETTINGS_CATEGORIES, SETTINGS);
 export const appSettingsEntries = () => SETTINGS;

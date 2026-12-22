@@ -91,10 +91,6 @@ const openDevice = () =>
   });
 
 afterEach(() => {
-  if (document.body.classList.contains("settings-open")) {
-    App.route = { name: "inbox" };
-    render();
-  }
   App.viewDispose?.();
   stopShell();
   if (App.poll) clearInterval(App.poll);
@@ -329,26 +325,22 @@ describe("render dispatch", () => {
     expect(App.poll).toBeNull();
   });
 
-  // A device's settings are configuration, not a place: they open OVER the branch and the
-  // branch keeps running underneath. The teardown above is what a NAVIGATION
-  // does; opening a modal is not one, and the console's sessions, the rail and
-  // every read the page holds are still there when it closes.
-  it("opens device settings over the standing page without taking it down", async () => {
+  it("gives a device's settings the page, and Back rebuilds the branch", async () => {
     openDevice();
-    App.route = { name: "branch", deviceId: "dev-1", projectId: "p-1", branch: "build/login", tab: "changes" };
+    const branch = { name: "branch", deviceId: "dev-1", projectId: "p-1", branch: "build/login", tab: "changes" };
+    App.route = branch;
     render();
     await flush();
-    expect(root().querySelector(".gitpane")).toBeTruthy();
-    const console = document.getElementById("console-region").innerHTML;
-    expect(console).not.toBe("");
     App.route = { name: "device", id: "dev-1" };
     render();
     await flush();
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    // The page under the scrim is still the branch's, not a rebuilt frame.
+    expect(root().querySelector("#device-settings-heading")).toBeTruthy();
+    expect(root().querySelector(".gitpane")).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    App.route = branch;
+    render();
+    await flush();
     expect(root().querySelector(".gitpane")).toBeTruthy();
-    expect(document.getElementById("console-region").innerHTML).toBe(console);
-    expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
   });
 });
 

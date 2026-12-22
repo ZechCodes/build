@@ -8798,9 +8798,10 @@ HTTP cache.
 ### Surfaces
 
 Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
-`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings is a
-page (`spa/src/views/appSettingsPage.js`); a device's settings open as a modal
-over whichever page is standing (`spa/src/views/settingsModal.js`).
+`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings
+(`spa/src/views/appSettingsPage.js`) and a device's settings
+(`spa/src/views/deviceSettingsPage.js`) are pages in one frame,
+`spa/src/views/settingsPageFrame.js`.
 
 | Surface | Files |
 | --- | --- |
@@ -8818,7 +8819,8 @@ over whichever page is standing (`spa/src/views/settingsModal.js`).
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
-| Device settings | `spa/src/views/settingsModal.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
+| Device overview | `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit
@@ -8840,8 +8842,28 @@ entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
 Opening App settings, a category from the index, or a device's settings adds one
 history entry. `settingsHistory.js` keeps on it how many steps back the page
 that was left is, so Back and the page's own Back link return there and restore
-focus. App settings opened from a device's settings returns to that device, over
-the page it stood on. Moving between devices keeps the one entry.
+focus. App settings opened from a device's settings returns to that device.
+Moving between devices keeps the one entry.
+
+A device's settings use the same frame and categories as links,
+`#/device/<id>/settings/<category>`; `#/device/<id>` and `/settings` alone are
+the index. All categories are mounted once and moving between them only shows
+another, so the page's connection and anything typed stay. An offline device
+shows its last saved settings with the controls that need it disabled.
+
+The device menu and a device's overview, `#/device/<id>/overview`, paint the
+last `device.metrics` reading from the cache. While either is open and the page
+is visible, `deviceMetricsRefresh.js` asks each connected device again every five
+seconds and writes the answer to the cache; nothing is asked when both are shut.
+`deviceReadings.js` turns a reading into words. A number that was not measured
+is never shown as zero, and one older than a minute says how old it is. Whether
+a bridge serves a method comes from the methods its last greeting named, kept
+per device by `deviceMethodSupport.js`.
+The overview adds every drive, the agents and workspaces counted off the cached
+feed (`deviceWork.js`), and the device's projects. `sections.js` registers what
+else stands on it: a feature gets a host and `{ deviceId, …, onRangeChange }` or
+`onDayChange`, and answers `{ dispose() }`. An unregistered feature has no link
+and no route of its own.
 
 App settings needs no device. The onboarding, waiting and presence-unavailable
 screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets

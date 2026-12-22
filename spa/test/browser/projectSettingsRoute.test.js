@@ -273,8 +273,8 @@ it.each([
 }, 30_000);
 
 const callerOrigins = [
-  { name: "Device Projects", hash: "#/device/flow-device/settings", row: "#projlist a.projsettings", overlays: 1, close: "[data-settings-close]" },
-  { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]', overlays: 0, close: "[data-settings-return]" },
+  { name: "Device Projects", hash: "#/device/flow-device/overview", row: "#projlist a.projsettings" },
+  { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]' },
 ];
 const background = "#/device/other-device/project/p/changes?source=docs";
 
@@ -305,7 +305,7 @@ async function openCallerPanel(page, basePath, hash) {
 
 it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
   "opens the cached project from $name at $width px, retains its environment sheet, and restores the caller on Back",
-  async ({ hash, row, width, overlays, close }) => {
+  async ({ hash, row, width }) => {
     await session.withPage(async ({ page, basePath }) => {
       await openCallerPanel(page, basePath, hash);
       const trigger = page.locator(row);
@@ -313,7 +313,6 @@ it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, w
       await page.waitForFunction(hash => location.hash === hash, settings);
       const frame = page.locator("[data-settings-frame]");
       await frame.waitFor();
-      expect(await page.locator(".settings-scrim").count()).toBe(0);
       expect(await page.locator("#scrim.show").count()).toBe(0);
       if (width < 760) await frame.getByRole("link", { name: "General" }).click();
       const name = frame.getByLabel("Project name");
@@ -352,12 +351,10 @@ it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, w
       await page.goBack();
       await page.waitForFunction(hash => location.hash === hash, hash);
       expect(await page.locator("#scrim.show").count()).toBe(0);
-      expect(await page.locator(".settings-scrim").count()).toBe(overlays);
       await trigger.waitFor();
       await expect.poll(() => trigger.evaluate(node => node === document.activeElement)).toBe(true);
-      await page.locator(close).click();
+      await page.goBack();
       await page.waitForFunction(hash => location.hash === hash, background);
-      expect(await page.locator(".settings-scrim").count()).toBe(0);
       await page.locator('[data-directory="docs"]').waitFor();
       expect(await page.locator("[data-settings-frame]").count()).toBe(0);
     }, { width, height: 800, hasTouch: width < 760 });

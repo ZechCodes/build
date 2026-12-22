@@ -1754,7 +1754,11 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.58.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.59.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
+  (#241). The method name is the capability; clients gate on it and keep the
+  operation optional, because older bridges have none. The opening lists all
+  185 operations. See [Machine readings](#machine-readings).
   3.58.0 adds the `compaction.harnessDefault` capability: device, project and
   workspace compaction maps and `conversation.settings` /
   `conversation.reset` `max_context_tokens` accept `"harness_default"`
@@ -3241,6 +3245,39 @@ Set `retention.enabled=false` for hourly count-only history reports while leavin
 orphan cleanup active. For an offline detailed report, copy the tasks directory
 first, then run `cargo run --example retention_report -- <copied-tasks-directory>`.
 Opening that copy initializes its schema; it never starts the daemon or prunes.
+
+#### Machine readings
+
+`bridge/src/device_metrics/` answers `device.metrics` for the whole machine,
+outside the app mutex. It never walks a directory: the inputs are `/proc/stat`,
+`/proc/meminfo`, `/proc/self/mountinfo`, udev's by-uuid and by-label links, and
+one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
+`unavailable: "unsupported"` and clients should stop asking.
+
+- **CPU and memory** are sampled every 15 seconds and again on a request when
+  the last sample is at least two seconds old. CPU is the busy share between
+  two samples, so it is `warming_up` until there are two, and again after a
+  counter reset.
+- **Drives** are read only when a client asks, so an idle bridge does not wake
+  a sleeping disk. The roots are the bridge's own directories, the folders
+  holding checkouts, and project sources
+  (`app/observation_reads/scopes/storage.rs`). They are grouped by filesystem,
+  so btrfs subvolumes such as `/` and `/home` are one drive even though their
+  device numbers differ.
+- **A drive that hangs** holds one reader thread, and path lookup holds at most
+  one more, however many requests arrive. A reply waits about half a second at
+  most, then lists the drive as `slow` with its last sizes.
+- **Missing is never zero.** A value that could not be refreshed keeps its last
+  reading and `sampled_at` beside the reason. `partial` says that some storage
+  could not be matched to a drive.
+- **Drive IDs** are `drv_` and the first 16 hex digits of a domain-separated
+  SHA-256 over the filesystem UUID. The same filesystem therefore keeps its ID
+  across restarts, remounts and new mount points, with nothing stored. Without
+  a UUID the mount source is hashed, less its subvolume suffix, and the ID
+  lasts while that source does. The hash is not a secret: someone who already
+  knows a UUID could confirm it. Replies carry no path, mount point, device
+  name or UUID. Labels are "System drive", the filesystem's own label with
+  path-like text removed, or what the drive holds.
 
 #### Compaction policy configuration
 

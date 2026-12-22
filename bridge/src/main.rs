@@ -914,6 +914,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         Duration::from_secs(5),
     );
     AppState::spawn_terminal_reaper(app.clone(), Duration::from_secs(30));
+    AppState::spawn_device_metrics_sampler(&app);
     AppState::spawn_upload_reaper(app.clone(), Duration::from_secs(30));
     spawn_update_checks(&runtime.config, app.clone());
     // Measures every workspace and tells the project agent about quiet ones

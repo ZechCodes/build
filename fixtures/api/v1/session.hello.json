@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.58.0",
+    "api_version": "3.59.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -55,6 +55,7 @@
       "conversation.unwatch",
       "conversation.watch",
       "conversations.settings",
+      "device.metrics",
       "diffs.perFile",
       "entity.dismiss",
       "entity.mute",

@@ -13,6 +13,7 @@ use super::read_view::ReadViewSlot;
 use super::AppState;
 use crate::api::{self, ApiError};
 use crate::app::AppMutex;
+use crate::device_metrics::{DeviceMetricsService, StorageRoot};
 use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
@@ -112,6 +113,7 @@ pub(in crate::app) struct ObservationService {
     view: ReadViewSlot,
     admission: Option<Arc<crate::update::AdmissionGate>>,
     github: crate::github::GithubCli,
+    device_metrics: Arc<DeviceMetricsService>,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
     clock: Arc<crate::timing::FrameClock>,
@@ -122,12 +124,14 @@ enum Job {
     Scope(scopes::ScopeReadJob),
     Mixed(mixed::MixedJob),
     Github(crate::github::GithubCli),
+    DeviceMetrics(Arc<DeviceMetricsService>, Vec<StorageRoot>),
 }
 
 enum Fence {
     Scope(scopes::ScopeReadFence),
     Mixed(mixed::MixedFence),
-    Github,
+    /// Answers about the machine, which no committed state can outdate.
+    Unfenced,
 }
 
 impl AppState {
@@ -136,6 +140,7 @@ impl AppState {
             view: self.read_view.clone(),
             admission: self.update_admission(),
             github: self.github.clone(),
+            device_metrics: self.device_metrics.clone(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
             clock: self.frame_clock.clone(),
@@ -210,6 +215,10 @@ impl ObservationService {
                                 .list_repos()
                                 .map(|repos| json!({"repos":repos}))
                                 .map_err(ApiError::classify),
+                            Job::DeviceMetrics(metrics, roots) => {
+                                super::device_metrics::answer(&metrics, &roots)
+                                    .map_err(ApiError::classify)
+                            }
                         }
                     )?;
                     trace_phase!(
@@ -283,7 +292,11 @@ impl ObservationService {
                 .mark_request(frame, "prepare_family_start", std::time::Instant::now());
         }
         let (job, fence) = if method == "github.repos" {
-            (Job::Github(self.github.clone()), Fence::Github)
+            (Job::Github(self.github.clone()), Fence::Unfenced)
+        } else if method == "device.metrics" {
+            let roots = context.scopes.storage_roots();
+            let job = Job::DeviceMetrics(self.device_metrics.clone(), roots);
+            (job, Fence::Unfenced)
         } else if scopes::METHODS.contains(&method) {
             let job = self.prepare_scoped(&context.scopes, method, &params)?;
             let fence = job.fence();
@@ -374,7 +387,7 @@ impl ObservationService {
             match fence {
                 Fence::Scope(fence) => context.scopes.validate(fence),
                 Fence::Mixed(fence) => context.mixed.validate(fence),
-                Fence::Github => Ok(()),
+                Fence::Unfenced => Ok(()),
             }
         )
     }
@@ -410,6 +423,8 @@ mod tests {
         };
         let allowed = service.prepare(frame("fs.list", json!({"path":root.path()})), None)();
         assert_eq!(allowed["ok"], true, "{allowed}");
+        let metrics = service.prepare(frame("device.metrics", json!({})), None)();
+        assert_eq!(metrics["ok"], true, "{metrics}");
         let params = api::v1::testing::fixture("tasks.review.get")["params"].clone();
         let refused = service.prepare(frame("tasks.review.get", params), None)();
         assert_eq!(refused["error_code"], "unavailable", "{refused}");
@@ -488,5 +503,39 @@ mod github_tests {
         );
         assert_eq!(answer["error_code"], "unavailable", "{answer}");
         assert_eq!(answer["error"], "Build cannot list GitHub repositories on fixture-machine because gh did not answer within 20 seconds.");
+    }
+}
+
+#[cfg(test)]
+mod device_metrics_tests {
+    use super::*;
+    use crate::carrier::SessionSender;
+
+    #[test]
+    fn device_metrics_answer_while_the_app_is_held() {
+        let root = tempfile::tempdir().unwrap();
+        let state = AppState::new_unrooted(
+            root.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/observation-device-metrics.sock",
+        )
+        .shared();
+        let handler = AppState::handler(state.clone());
+        let _app = state.lock().unwrap();
+        let answer = handler.call(
+            SessionSender::detached("device-metrics"),
+            Frame {
+                session_id: "device-metrics".into(),
+                message_id: "device-metrics-request".into(),
+                sender: "client".into(),
+                created_at: String::new(),
+                frame_type: "data".into(),
+                payload: json!({"id":7,"method":"device.metrics","params":{}}),
+            },
+        );
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert!(answer["result"]["now"].is_string(), "{answer}");
+        assert!(answer["result"]["disks"]["drives"].is_array(), "{answer}");
     }
 }

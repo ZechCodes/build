@@ -59,6 +59,7 @@ pub mod compaction;
 pub mod config;
 pub mod core_dump;
 pub mod delivery;
+pub mod device_metrics;
 pub mod diff;
 pub(crate) mod encoding;
 pub mod execution;

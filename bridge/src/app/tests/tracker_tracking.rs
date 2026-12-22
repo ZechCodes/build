@@ -1250,53 +1250,90 @@ fn a_failed_actor_message_still_publishes_the_committed_move() {
 
 #[tokio::test]
 async fn two_claim_releases_rebuild_the_move_before_notice() {
-    check_move_publication_after_claim_releases(2, true).await;
+    check_move_publication_after_claim_releases(2, true, ActorThread::Current);
 }
 
 #[tokio::test]
 async fn publication_recovers_after_the_write_exhausts_its_rebuilds() {
-    check_move_publication_after_claim_releases(4, false).await;
+    check_move_publication_after_claim_releases(4, false, ActorThread::Current);
 }
 
-async fn check_move_publication_after_claim_releases(rejections: usize, before_notice: bool) {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, project) = tracked(tmp.path());
-    let actor = coding_agent(&mut state, &project, "actor");
-    let watcher = coding_agent(&mut state, &project, "watcher");
-    let id = task_id(&filed(&mut state, &project, "Rebuild the move"));
-    set_task_tracking(&mut state, &id, &watcher.1, true);
-    state.initialize_snapshot_projection();
-    let store = state.tracker_store().unwrap().clone();
-    let slot = state.read_view.clone();
-    let claims = (0..rejections)
+#[tokio::test]
+async fn queued_publication_skips_the_replaced_actor_thread() {
+    check_move_publication_after_claim_releases(4, false, ActorThread::Reset);
+}
+
+#[tokio::test]
+async fn queued_publication_skips_the_removed_actor_thread() {
+    check_move_publication_after_claim_releases(4, false, ActorThread::Removed);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActorThread {
+    Current,
+    Reset,
+    Removed,
+}
+
+impl ActorThread {
+    fn change(self, app: &mut AppState, project: &str, actor: &(String, String)) {
+        match self {
+            Self::Current => {}
+            Self::Reset => {
+                let generation = app.mcp_conversation_generation(&actor.0, &actor.1).unwrap();
+                let reply = app.handle(req(
+                    "conversation.reset",
+                    json!({
+                        "project_id": project,
+                        "entity_id": actor.0,
+                        "agent_id": actor.1,
+                        "conversation_id": actor.1,
+                        "expected_thread_id": generation.thread_id,
+                    }),
+                ));
+                assert_eq!(reply["ok"], true, "{reply}");
+                assert_ne!(reply["result"]["thread_id"], generation.thread_id);
+            }
+            Self::Removed => {
+                let reply = app.handle(req(
+                    "agent.remove",
+                    json!({"entity_id": actor.0, "agent_id": actor.1}),
+                ));
+                assert_eq!(reply["ok"], true, "{reply}");
+            }
+        }
+    }
+}
+
+fn release_claims_during_task_publication(app: &AppState, project: &str, count: usize) {
+    let slot = &app.read_view;
+    let claims = (0..count)
         .map(|index| {
-            state
-                .lifecycle_claims
+            app.lifecycle_claims
                 .reserve(
                     crate::lifecycle::PendingRow::creating(
                         format!("pending-{index}"),
-                        Some(project.clone()),
+                        Some(project.to_owned()),
                         format!("Pending {index}"),
                     ),
                     None,
-                    &slot,
-                    &state.changes,
+                    slot,
+                    &app.changes,
                 )
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    state.publish_snapshot_projection();
+    app.publish_snapshot_projection();
     assert_eq!(
         slot.load().get("board.list", "").unwrap()["pending"]
             .as_array()
             .unwrap()
             .len(),
-        rejections
+        count
     );
-
-    let board_revision = state.changes.board_revision();
+    let board_revision = app.changes.board_revision();
     for (index, claim) in claims.into_iter().enumerate() {
-        let changes = state.changes.clone();
+        let changes = app.changes.clone();
         crate::app::transactions::save_probe::before_next_snapshot_install(move || {
             if index < 3 {
                 assert_eq!(
@@ -1308,74 +1345,156 @@ async fn check_move_publication_after_claim_releases(rejections: usize, before_n
             drop(claim);
         });
     }
+}
+
+fn move_task_under_publication_contention(
+    app: &mut AppState,
+    actor: &(String, String),
+    watcher: &str,
+    task: &str,
+    before_notice: bool,
+) {
+    let observed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let expected_status = if before_notice {
+        "in_review"
+    } else {
+        "backlog"
+    };
+    app.before_tracker_notice_save_for_test(watcher, {
+        let observed = observed.clone();
+        let slot = app.read_view.clone();
+        let task = task.to_owned();
+        let agent = actor.1.clone();
+        move || {
+            let root = slot.load();
+            assert_eq!(published_task(&root, &task)["status"], expected_status);
+            assert_eq!(
+                published_task_action(&root, &agent, &task, "moved"),
+                before_notice
+            );
+            observed.set(true);
+        }
+    });
+    let (reply, installs) = task_installs(app, |app| {
+        app.on_agent_mcp_action(
+            &actor.0,
+            &actor.1,
+            crate::mcp::BridgeAction::TrackerMoveTask {
+                task_id: task.to_owned(),
+                status: "in_review".into(),
+                track: None,
+            },
+        )
+    });
+    assert_eq!(reply.unwrap()["task"]["status"], "in_review");
+    assert!(observed.get());
+    assert_eq!(
+        installs, 4,
+        "actor candidate, two rebuilds, recipient notice"
+    );
+    assert!(app.lifecycle_claims.pending_rows().is_empty());
+    assert_eq!(
+        published_task(&app.read_view.load(), task)["status"],
+        expected_status
+    );
+}
+
+fn check_move_publication_after_claim_releases(
+    rejections: usize,
+    before_notice: bool,
+    actor_thread: ActorThread,
+) {
+    use crate::changes::{Kind, Scope, SubscriptionSpec};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    state = state.with_change_window(Duration::ZERO);
+    let actor = coding_agent(&mut state, &project, "actor");
+    let watcher = coding_agent(&mut state, &project, "watcher");
+    let id = task_id(&filed(&mut state, &project, "Rebuild the move"));
+    set_task_tracking(&mut state, &id, &watcher.1, true);
+    state.initialize_snapshot_projection();
+    let store = state.tracker_store().unwrap().clone();
+    let slot = state.read_view.clone();
+    release_claims_during_task_publication(&state, &project, rejections);
+
+    let (browser, mut updates, key) = SessionSender::observable("queued-actor-thread");
+    let changes = state.changes.clone();
+    changes.subscribe(
+        &browser,
+        SubscriptionSpec {
+            id: "actor-thread".into(),
+            scope: Scope::Entity(actor.0.clone()),
+            kinds: [Kind::Thread].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let clock = state.frame_clock.clone();
 
     // Enable only the queued retry. Other publishers cannot catch up the view.
     let state = Arc::new(crate::app::AppMutex::new(state));
-    {
-        let mut app = state.lock().unwrap();
+    let timer = clock.frame("test.queued_tracker_publish");
+    let mut grant = {
+        let mut app = timer.lock(&state);
         app.self_handle = Some(Arc::downgrade(&state));
-        let observed = std::rc::Rc::new(std::cell::Cell::new(false));
-        app.before_tracker_notice_save_for_test(&watcher.1, {
-            let observed = observed.clone();
-            let slot = slot.clone();
-            let id = id.clone();
-            let agent = actor.1.clone();
-            move || {
-                let root = slot.load();
-                let status = if before_notice {
-                    "in_review"
-                } else {
-                    "backlog"
-                };
-                assert_eq!(published_task(&root, &id)["status"], status);
-                assert_eq!(
-                    published_task_action(&root, &agent, &id, "moved"),
-                    before_notice
-                );
-                observed.set(true);
-            }
-        });
-        let (reply, installs) = task_installs(&mut app, |app| {
-            app.on_agent_mcp_action(
-                &actor.0,
-                &actor.1,
-                crate::mcp::BridgeAction::TrackerMoveTask {
-                    task_id: id.clone(),
-                    status: "in_review".into(),
-                    track: None,
-                },
-            )
-        });
-        assert_eq!(reply.unwrap()["task"]["status"], "in_review");
-        assert!(observed.get());
-        assert_eq!(
-            installs, 4,
-            "actor candidate, two rebuilds, recipient notice"
-        );
-        assert!(app.lifecycle_claims.pending_rows().is_empty());
-        assert_eq!(
-            published_task(&slot.load(), &id)["status"],
-            if before_notice {
-                "in_review"
-            } else {
-                "backlog"
-            }
-        );
+        assert!(app
+            .facts_handle
+            .set(crate::app::facts::FactsSource::new(
+                slot.clone(),
+                Arc::downgrade(&state),
+            ))
+            .is_ok());
+        move_task_under_publication_contention(&mut app, &actor, &watcher.1, &id, before_notice);
+        crate::app::scopes::Reservation::from(app)
+    };
+
+    // Drain the notice from the write before the worker can take Device.
+    assert_eq!(changes.flush(), 1);
+    let early = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+    let early_tip = &early["items"][0]["thread"][0];
+    assert_eq!(early_tip["agent_id"], actor.1);
+    if actor_thread != ActorThread::Current {
+        let mut app = timer.lock_reserved(&state, grant);
+        actor_thread.change(&mut app, &project, &actor);
+        grant = crate::app::scopes::Reservation::from(app);
+        // Discard the reset or removal's own notification, if it sent one.
+        assert_eq!(changes.flush(), usize::from(updates.try_recv().is_ok()));
     }
 
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let root = slot.load();
-            if published_task(&root, &id)["status"] == "in_review"
-                && published_task_action(&root, &actor.1, &id, "moved")
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the queued publication settles without another write");
+    // Put the worker ahead of this test in admission order before releasing
+    // Device. The next guard is a barrier after the install and its notices.
+    state
+        .scopes()
+        .wait_for_queue_len(usize::from(!before_notice));
+    let board_revision = changes.board_revision();
+    drop(grant);
+    drop(state.lock().unwrap());
+    assert_eq!(
+        changes.board_revision(),
+        board_revision + u64::from(!before_notice)
+    );
+    let root = slot.load();
+    assert_eq!(published_task(&root, &id)["status"], "in_review");
+    let action_visible =
+        root.history(&actor.1).is_some() && published_task_action(&root, &actor.1, &id, "moved");
+    assert_eq!(action_visible, actor_thread == ActorThread::Current);
+
+    let fresh_notice = !before_notice && actor_thread == ActorThread::Current;
+    assert_eq!(changes.has_pending(), fresh_notice);
+    assert_eq!(
+        changes.flush(),
+        usize::from(fresh_notice),
+        "the open thread receives a fresh tip only for the same generation"
+    );
+    if fresh_notice {
+        let fresh = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+        assert_eq!(fresh["items"][0]["thread"][0]["agent_id"], actor.1);
+        assert!(
+            fresh["items"][0]["thread"][0]["last_sequence"].as_u64()
+                > early_tip["last_sequence"].as_u64()
+        );
+    }
     let saved = store.thread_items(&watcher.1).unwrap();
     assert_eq!(
         saved

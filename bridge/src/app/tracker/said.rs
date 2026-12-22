@@ -13,7 +13,9 @@
 //! tool call it made on the way to doing something else.
 
 use super::TaskWrite;
+use crate::app::mcp::McpConversationGeneration;
 use crate::app::AppState;
+use crate::changes::{BoardLists, Kind};
 use crate::thread::TaskAction;
 use crate::timing::LoggedAppLock;
 use crate::tracker::TaskEventKind;
@@ -56,12 +58,12 @@ impl AppState {
             // Owner preparation marks a new revision, and only an accepted
             // snapshot acknowledges those receipts.
             if !saved || pending.revision() == before || !pending.is_empty() {
-                app.rebuild_task_snapshot(counts_changed);
+                app.rebuild_task_snapshot(counts_changed, saved.then_some(agent));
             }
         });
     }
 
-    fn rebuild_task_snapshot(&self, counts_changed: bool) {
+    fn rebuild_task_snapshot(&self, counts_changed: bool, actor: Option<&str>) {
         for _ in 0..TASK_PUBLICATION_REBUILDS {
             if !self.can_publish_snapshot_projection() || self.publish_task_snapshot_projection() {
                 return;
@@ -75,20 +77,45 @@ impl AppState {
             self.self_handle.clone(),
             tokio::runtime::Handle::try_current(),
         ) else {
+            crate::logline::say(
+                "tracker.publication.retry outcome=skipped reason=missing_runtime_or_app_handle",
+            );
             return;
         };
+        let conversation = actor.and_then(|agent| self.task_action_conversation(agent));
         runtime.spawn_blocking(move || {
             let Some(state) = state.upgrade() else {
                 return;
             };
             let app = LoggedAppLock::lock_device_read(&state, "tracker.publication.retry");
-            if app.publish_task_snapshot_projection() {
-                app.changes.note_board_lists(crate::changes::BoardLists {
-                    projects: counts_changed,
-                    ..Default::default()
-                });
+            if !app.publish_task_snapshot_projection() {
+                crate::logline::say("tracker.publication.retry outcome=rejected");
+                return;
             }
+            if let Some(conversation) = conversation.filter(|previous| {
+                app.mcp_conversation_generation(&previous.entity_id, &previous.agent_id)
+                    .is_ok_and(|current| current == *previous)
+            }) {
+                app.changes.note_kind(&conversation.entity_id, Kind::Thread);
+            }
+            app.changes.note_board_lists(BoardLists {
+                projects: counts_changed,
+                ..Default::default()
+            });
         });
+    }
+
+    fn task_action_conversation(&self, agent_id: &str) -> Option<McpConversationGeneration> {
+        let entity = self.entity_of_agent(agent_id)?;
+        let address = self
+            .resolve_conversation_address(&entity, Some(agent_id))
+            .ok()?;
+        let thread_id = self.conversation_at(&address).ok()?.id.clone();
+        Some(McpConversationGeneration {
+            entity_id: address.conversation_entity_id,
+            agent_id: address.conversation_id,
+            thread_id,
+        })
     }
 
     fn try_post_task_action(&mut self, agent_id: &str, action: TaskAction) -> bool {

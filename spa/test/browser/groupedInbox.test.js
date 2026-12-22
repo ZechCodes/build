@@ -364,8 +364,12 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await page.evaluate(() => window.__layoutModules.rail.inboxRouteChanged());
     expect(await add.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Enter");
-    await page.locator("#inbox-create-scrim").waitFor();
+    const create = page.locator("#inbox-create-scrim");
+    await create.waitFor();
     await page.keyboard.press("Escape");
+    // The close animation restores focus to Add. Finish it before sending
+    // Space to Filter so that the key release lands on the same button.
+    await create.waitFor({ state: "detached" });
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
     await filter.press("Space");
     await grouping.selectOption("inbox");
@@ -483,7 +487,7 @@ it("opens both real editors from + with the filtered project on a phone", async 
         await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + kind + ".png", animations: "disabled" });
       }
       await page.keyboard.press("Escape");
-      await modal.waitFor({ state: "hidden", timeout: 4000 });
+      await modal.waitFor({ state: "detached", timeout: 4000 });
     }
   }, { width: 390, height: 800, hasTouch: true });
 });

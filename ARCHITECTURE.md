@@ -5353,14 +5353,21 @@ IDs with the carried ones and refuses the reset if an agent joined or left the
 conversation in the unlocked interval; the held turns are then restored. An
 unrelated conversation proceeds throughout.
 
+A workspace removal can run its filesystem phase while its conversation
+members are still registered. A reset can be admitted in that window using
+the live roster. If removal retires the conversation or an alias before the
+reset commits, settlement refuses because the generation or members changed.
+If reset commits first, the removal can still retire the reset conversation.
+
 The retirement job claims a filesystem footprint of paths, not the device:
 the members' attachment homes, each harness's
 `conversation_artifact_roots` for the members' current and lineage providers
 (Claude `.claude/projects`, Codex `.codex/sessions`, Pi's sessions directory),
 and the parent directory of every artifact a retired tab names, because
 cleanup stages each artifact beside itself. An unrelated checkout removal
-proceeds while the reset holds those paths; an overlapping one waits. An empty
-footprint is correct only when the reset touches nothing outside the store.
+proceeds while the reset holds those paths. A new removal that overlaps the
+reset's footprint is refused as busy. An empty footprint is correct only when
+the reset touches nothing outside the store.
 
 The conversation fence is a `ResetFence` held by the reset request. Taking it
 marks the conversation resetting in the MCP read authority, which admission

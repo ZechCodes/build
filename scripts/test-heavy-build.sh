@@ -456,8 +456,9 @@ probe_guard() {
 for query in -vV -V --version "--print=sysroot" "--print sysroot"; do
     reset_machine
     rm -f "$WORK/ran"
+    status=0
     # shellcheck disable=SC2086 # "--print sysroot" is two arguments
-    status=0; probe_guard - --crate-name ___ $query || status=$?
+    probe_guard - --crate-name ___ $query || status=$?
     if [ "$status" -eq 0 ] && [ -e "$WORK/ran" ]; then
         pass "the rustc guard lets cargo's '$query' query through"
     else
@@ -468,8 +469,9 @@ for compiling in "--print=native-static-libs" "--print=link-args" "--print=sysro
     "--print=sysroot=out.txt" "--print sysroot=out.txt"; do
     reset_machine
     rm -f "$WORK/ran"
+    status=0
     # shellcheck disable=SC2086 # some cases are two arguments
-    status=0; probe_guard src/lib.rs $compiling || status=$?
+    probe_guard src/lib.rs $compiling || status=$?
     expect_refused "the rustc guard refuses '$compiling', which compiles" "$status" 78 "scripts/heavy-build.sh"
 done
 

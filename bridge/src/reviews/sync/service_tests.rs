@@ -22,6 +22,7 @@ impl Running {
             Arc::new(move || living.load(Ordering::Acquire)),
             Arc::new(move |result| {
                 let _ = sender.send(result);
+                None
             }),
             Arc::new(move |_| {
                 (!admission_paused.load(Ordering::Acquire)).then(|| Box::new(()) as Box<dyn Send>)

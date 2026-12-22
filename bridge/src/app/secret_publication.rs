@@ -174,6 +174,8 @@ fn secret_publication_lock<'a>(
     state: &'a AppMutex,
     bus: &std::sync::Weak<crate::changes::ChangeBus>,
 ) -> Option<AppGuard<'a>> {
+    // The flusher can drain changes for any project. Keep the immediate
+    // Device guard and re-wake on contention to avoid queueing the flusher.
     match state.try_lock() {
         Ok(app) => Some(app),
         Err(_) => {

@@ -35,13 +35,6 @@ impl CloseJob {
         *self.completion.borrow_mut() = Some(write);
         Ok(review)
     }
-
-    fn publish_completion(&self, app: &mut AppState) {
-        self.observation.install(app);
-        if let Some(write) = self.completion.take() {
-            app.publish_task_write(&self.project, &write);
-        }
-    }
 }
 
 impl DeferredGitWork for CloseJob {
@@ -57,20 +50,21 @@ impl DeferredGitWork for CloseJob {
         result
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
-        self.publish_completion(app);
-        Ok(result.into())
-    }
-
     fn invalidate(&self, app: &mut AppState) {
-        // Settlement and invalidation share the captured write so completion
-        // notices publish once even when both paths run.
-        self.publish_completion(app);
-        super::invalidates(app, self.observation.workspace());
+        if let Some(write) = self.completion.take() {
+            self.observation.install(app);
+            app.publish_task_write(&self.project, &write);
+            super::invalidates(app, self.observation.workspace());
+        } else {
+            // A sync may have saved a revision while this close held off
+            // publication, even if the close itself saved nothing.
+            self.observation
+                .invalidate(app, &self.project, &self.params.task_id);
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {
-        self.completion.borrow().is_some()
+        true
     }
 }
 

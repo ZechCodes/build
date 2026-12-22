@@ -39,10 +39,13 @@ impl Drop for ReviewSyncHandle {
 
 pub(crate) type SyncAdmission = Arc<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
+/// Returns the saved result when its publication still needs to be retried.
+pub(crate) type SyncPublication = Arc<dyn Fn(SyncResult) -> Option<SyncResult> + Send + Sync>;
+
 pub(crate) fn spawn_admitted(
     store: Store,
     alive: Arc<dyn Fn() -> bool + Send + Sync>,
-    invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+    publish: SyncPublication,
     admission: SyncAdmission,
 ) -> ReviewSyncHandle {
     let stopped = Arc::new(AtomicBool::new(false));
@@ -50,7 +53,7 @@ pub(crate) fn spawn_admitted(
     #[cfg(test)]
     let (turn_finished, completed_turn) = tokio::sync::watch::channel(());
     tokio::spawn(async move {
-        let mut worker = worker::Worker::new_admitted(store, invalidate, admission);
+        let mut worker = worker::Worker::new_admitted(store, publish, admission);
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {

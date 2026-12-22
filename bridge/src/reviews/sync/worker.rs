@@ -26,7 +26,8 @@ pub(super) struct Worker {
     identities: MetadataTasks,
     scanning: Option<Scan>,
     poll_after: Instant,
-    invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+    publish: super::SyncPublication,
+    pending_publications: VecDeque<SyncResult>,
 }
 #[derive(Default)]
 struct Scan {
@@ -46,11 +47,18 @@ enum MetadataWork {
 impl Worker {
     #[cfg(test)]
     pub(super) fn new(store: Store, invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>) -> Self {
-        Self::new_admitted(store, invalidate, Arc::new(|_| Some(Box::new(()))))
+        Self::new_admitted(
+            store,
+            Arc::new(move |result| {
+                invalidate(result);
+                None
+            }),
+            Arc::new(|_| Some(Box::new(()))),
+        )
     }
     pub(super) fn new_admitted(
         store: Store,
-        invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+        publish: super::SyncPublication,
         admission: super::SyncAdmission,
     ) -> Self {
         let (sender, events) = mpsc::sync_channel(128);
@@ -66,13 +74,15 @@ impl Worker {
             identities: BTreeMap::new(),
             scanning: Some(Scan::default()),
             poll_after: Instant::now(),
-            invalidate,
+            publish,
+            pending_publications: VecDeque::new(),
         }
     }
     pub(super) fn turn(&mut self, stopped: &AtomicBool) {
         self.turn_at(stopped, Instant::now());
     }
     fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
+        self.retry_publications(stopped);
         if self.scanning.is_none() && now >= self.poll_after {
             self.scanning = Some(Scan::default());
         }
@@ -89,7 +99,12 @@ impl Worker {
                 Ok(result) => {
                     let retry = result.retry;
                     if result.persisted {
-                        (self.invalidate)(result);
+                        self.pending_publications.retain(|pending| {
+                            pending.task_id != result.task_id
+                                || pending.project_path != result.project_path
+                                || pending.workspace_id != result.workspace_id
+                        });
+                        self.publish_or_retry(result);
                     }
                     retry
                 }
@@ -101,6 +116,28 @@ impl Worker {
             self.scheduler.settle(&task, Instant::now(), retry);
         }
     }
+    // A later reconciliation can be a no-op, and closing can remove a
+    // task from discovery. Retry the publication directly in either case.
+    fn retry_publications(&mut self, stopped: &AtomicBool) {
+        let limit = self.pending_publications.len().min(WORK_PER_TURN);
+        for _ in 0..limit {
+            if stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let result = self
+                .pending_publications
+                .pop_front()
+                .expect("queued publication");
+            self.publish_or_retry(result);
+        }
+    }
+
+    fn publish_or_retry(&mut self, result: SyncResult) {
+        if let Some(pending) = (self.publish)(result) {
+            self.pending_publications.push_back(pending);
+        }
+    }
+
     fn scan_page(&mut self, now: Instant) {
         let Some(mut scan) = self.scanning.take() else {
             return;

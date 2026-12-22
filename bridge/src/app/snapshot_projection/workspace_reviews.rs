@@ -29,6 +29,10 @@ impl WorkspaceReviewObservation {
         summary.get("parent_task_id")?.as_str()
     }
 
+    pub(in crate::app) fn names_task(&self, task: &str) -> bool {
+        self.value["active_review"]["task_id"] == task
+    }
+
     pub(in crate::app) fn matches(&self, summary: &crate::reviews::records::ReviewSummary) -> bool {
         let active = &self.value["active_review"];
         active["task_id"] == summary.task_id && active["version"].as_u64() == Some(summary.version)
@@ -117,6 +121,13 @@ impl AppState {
             .pending_review_publications
             .iter()
             .any(|((id, _), job)| id == project && job.strong_count() != 0)
+    }
+
+    pub(in crate::app) fn workspace_review_observation(
+        &self,
+        id: &str,
+    ) -> Option<&WorkspaceReviewObservation> {
+        self.snapshot_observations.workspace_reviews.get(id)
     }
 
     pub(in crate::app) fn install_workspace_review_observation(

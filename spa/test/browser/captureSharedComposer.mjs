@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { useToneForMicrophone } from "./toneMicrophone.mjs";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Name the directory the captures go to");
@@ -23,19 +24,6 @@ const seed = (theme) => ({
   agentOver: { can_interrupt: true, model: "claude-opus-5-6", active_model: "claude-opus-5-6",
     working_time: { since: new Date(Date.now() - 13 * 3_600_000).toISOString() } },
 });
-
-/** A tone from the page's own audio graph: no microphone, nobody recorded. */
-const useToneForMicrophone = () => {
-  const getUserMedia = async () => {
-    const context = new AudioContext();
-    const tone = context.createOscillator();
-    const out = context.createMediaStreamDestination();
-    tone.connect(out);
-    tone.start();
-    return out.stream;
-  };
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, addEventListener() {}, removeEventListener() {} } });
-};
 
 /** What a connected machine's catalog read leaves in the cache. */
 const holdCatalog = (models) => window.__layoutModules.cache.writeCached({ deviceId: "menu-device", entityId: "", kind: "models" }, {

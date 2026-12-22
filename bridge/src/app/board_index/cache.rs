@@ -239,6 +239,8 @@ pub(in crate::app) struct DiffCache {
     project_cache: HashMap<String, ProjectCache>,
     workspace_summary_membership: HashMap<String, Vec<std::path::PathBuf>>,
     workspace_summary_cache: HashMap<String, (Instant, Vec<std::path::PathBuf>, Value)>,
+    workspace_summary_revisions: imbl::OrdMap<String, u64>,
+    workspace_summary_sequence: u64,
     diff_refreshes_in_flight: HashSet<DiffCacheKey>,
     diff_refreshes_superseded: HashSet<DiffCacheKey>,
 }
@@ -293,14 +295,26 @@ impl DiffCache {
             })
     }
 
+    /// Accepted publications keep this persistent root. A later publication
+    /// can find changed summaries without reading the values or walking the
+    /// unchanged workspace rows. Refreshing an equal value preserves its stamp.
+    pub(in crate::app) fn workspace_summary_revisions(&self) -> &imbl::OrdMap<String, u64> {
+        &self.workspace_summary_revisions
+    }
+
     pub(in crate::app) fn sync_workspace_summaries(
         &mut self,
         memberships: &[(String, Vec<std::path::PathBuf>)],
     ) {
         let current = memberships.iter().cloned().collect::<HashMap<_, _>>();
+        let revisions = &mut self.workspace_summary_revisions;
         self.workspace_summary_cache
             .retain(|workspace_id, (_, repositories, _)| {
-                current.get(workspace_id) == Some(repositories)
+                let keep = current.get(workspace_id) == Some(repositories);
+                if !keep {
+                    revisions.remove(workspace_id);
+                }
+                keep
             });
         let obsolete = self
             .diff_refreshes_in_flight
@@ -570,6 +584,11 @@ impl DiffCache {
             }
             Some(_) => RefreshOutcome::Replaced,
         };
+        if outcome != RefreshOutcome::Unchanged {
+            self.workspace_summary_sequence += 1;
+            self.workspace_summary_revisions
+                .insert(workspace_id.clone(), self.workspace_summary_sequence);
+        }
         let previous = self
             .workspace_summary_cache
             .insert(workspace_id, (now, repositories, summary));

@@ -39,6 +39,7 @@ mod secret_sources;
 mod sizes;
 mod snapshot_base;
 mod snapshots;
+pub(in crate::app) use snapshots::WorkspaceDetailIndex;
 pub(in crate::app) mod writer_revisions;
 
 #[cfg(test)]

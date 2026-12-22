@@ -1377,10 +1377,12 @@ rows are rendered in one pass and reused by push states, retaining the first
 matching project and agent-root entry. Project-scoped workspace filters and
 canonical conversation aliases retain their existing behavior without resolving
 paths per agent. Board workspace summaries observe in-flight delivery roots
-and live session status once for all workspace rows. Push workspace rows join
-summaries through a temporary index that preserves JSON id equality and
-first-match duplicate precedence. Render memos remain fresh for each outer
-guard and end before persistence or canonical mutation. Only an accepted global
+and live session status on each publication. A compatible layout reuses summary
+rows and renders the workspaces affected by changed Git summaries or working
+roots. The workspace push join takes the first matching summary by JSON ID.
+It reuses joined rows when their workspace and summary inputs match the
+accepted rows. Render memos belong to one outer guard and end before
+persistence or canonical mutation. Only an accepted global
 delta retains new pure structural data; failed saves and rejected candidates
 cannot replace it. Metadata publication still refreshes runtime availability
 and saved addressing independently. Adjacent immutable snapshot and read-metadata
@@ -1401,13 +1403,15 @@ session observations, and elapsed-time fields participate in each refresh.
 Registry identities use weak handles so a retained read root cannot keep a
 retired session or terminal screen alive. Attention changes for known owners
 use the same scoped publication; other board invalidations retain their full
-refresh path. Layout reuse compares raw committed compaction policies with
-workspace and project topology rather than rendering every inherited policy to
-check for changes. Workspace detail refresh batches affected owners and aliases
-through one registry and dependency scan. Fresh base rows and agent variants
-share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate. Workspace list rows
-with the same layout and saved session timestamps keep their existing node.
+refresh path. Layout reuse compares raw committed compaction policies alongside
+workspace and project topology. The same settings capture serves the layout
+check and the settings reply. Workspace detail refresh looks up affected owners
+and aliases in the accepted detail index and the validated current ownership index. The
+accepted detail index also locates elapsed-clock rows and obsolete conversation
+variants. When current ownership evidence is unavailable, selection scans the
+workspace registry. Fresh base rows and agent variants reuse matching JSON
+subtrees. Workspace list rows with the same layout and saved session
+timestamps keep their existing node.
 
 Each incremental refresh discovers current active owners once and builds one
 owner dependency index. The active set identifies which native inputs to sample.

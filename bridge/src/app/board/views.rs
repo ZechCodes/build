@@ -156,7 +156,7 @@ struct WorkspaceSummarySubject {
     plain_directories: bool,
 }
 
-struct WorkspaceSummaryFields {
+pub(in crate::app) struct WorkspaceSummaryFields {
     workspace_id: String,
     summary: Value,
     ready: bool,
@@ -166,7 +166,9 @@ struct WorkspaceSummaryFields {
 }
 
 impl WorkspaceSummaryFields {
-    fn render(self) -> Value {
+    pub(in crate::app) fn render(self) -> Value {
+        #[cfg(test)]
+        crate::app::snapshot_projection::summary_counts::summary_render();
         let mut blockers = Vec::new();
         if self.working {
             blockers.push(crate::workspace::FINISH_BLOCKER_AGENT_WORKING);
@@ -649,12 +651,6 @@ impl AppState {
     }
 
     pub(in crate::app) fn cached_workspace_summaries_json(&self) -> Vec<Value> {
-        self.capture_workspace_summaries()()
-    }
-
-    pub(in crate::app) fn capture_workspace_summaries(
-        &self,
-    ) -> impl FnOnce() -> Vec<Value> + Send + 'static {
         let workspaces = self.workspaces.list(None);
         // This observation belongs only to these rows. A later candidate must
         // observe live statuses and accepted delivery roots again.
@@ -666,36 +662,44 @@ impl AppState {
         let inputs = workspaces
             .into_iter()
             .map(|workspace| {
-                let repositories = workspace
-                    .directories
-                    .iter()
-                    .filter(|directory| directory.is_git)
-                    .map(|directory| directory.path.clone())
-                    .collect::<Vec<_>>();
-                WorkspaceSummaryFields {
-                    workspace_id: workspace.id.clone(),
-                    summary: self
-                        .workspace_summary_of(&workspace.id, &repositories)
-                        .map(|(_, summary)| summary.clone())
-                        .unwrap_or(Value::Null),
-                    ready: workspace.status == crate::workspace::WorkspaceStatus::Ready,
-                    working: working_roots.contains(&self.snapshot_root(&workspace.root)),
-                    plain_directories: workspace
-                        .directories
-                        .iter()
-                        .any(|directory| !directory.is_git),
-                    has_repositories: !repositories.is_empty(),
-                }
+                let working = working_roots.contains(&self.snapshot_root(&workspace.root));
+                self.workspace_summary_fields(workspace, working)
             })
             .collect::<Vec<_>>();
-        move || {
-            #[cfg(test)]
-            let _phase =
-                crate::timing::phase_samples::phase("publication.board_workspace_summaries");
-            inputs
-                .into_iter()
-                .map(WorkspaceSummaryFields::render)
-                .collect()
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.board_workspace_summaries");
+        inputs
+            .into_iter()
+            .map(WorkspaceSummaryFields::render)
+            .collect()
+    }
+
+    pub(in crate::app) fn workspace_summary_fields(
+        &self,
+        workspace: &crate::workspace::Workspace,
+        working: bool,
+    ) -> WorkspaceSummaryFields {
+        #[cfg(test)]
+        crate::app::snapshot_projection::summary_counts::summary_input();
+        let repositories = workspace
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git)
+            .map(|directory| directory.path.clone())
+            .collect::<Vec<_>>();
+        WorkspaceSummaryFields {
+            workspace_id: workspace.id.clone(),
+            summary: self
+                .workspace_summary_of(&workspace.id, &repositories)
+                .map(|(_, summary)| summary.clone())
+                .unwrap_or(Value::Null),
+            ready: workspace.status == crate::workspace::WorkspaceStatus::Ready,
+            working,
+            plain_directories: workspace
+                .directories
+                .iter()
+                .any(|directory| !directory.is_git),
+            has_repositories: !repositories.is_empty(),
         }
     }
 
@@ -740,6 +744,13 @@ impl AppState {
     /// Publication joins immutable task payloads and sorts the aggregate once.
     /// Direct board reads above still materialize the complete wire response.
     pub(in crate::app) fn board_projection_rows(&self) -> Value {
+        self.board_projection_rows_with_summaries(|| self.cached_workspace_summaries_json())
+    }
+
+    pub(in crate::app) fn board_projection_rows_with_summaries(
+        &self,
+        summaries: impl FnOnce() -> Vec<Value>,
+    ) -> Value {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.board");
         let runs: Vec<Value> = {
@@ -770,7 +781,7 @@ impl AppState {
                 .collect()
         };
         let checkouts = self.cached_external_worktrees_json();
-        let workspace_summaries = self.cached_workspace_summaries_json();
+        let workspace_summaries = summaries();
         let projects = self
             .projects
             .iter()

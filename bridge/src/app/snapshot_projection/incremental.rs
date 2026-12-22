@@ -12,6 +12,7 @@ pub(in crate::app) use periodic::PeriodicProjection;
 mod refresh;
 mod rows;
 mod source_sync;
+mod summaries;
 #[cfg(test)]
 pub(in crate::app) mod verify;
 mod workspaces;
@@ -62,7 +63,8 @@ impl AppState {
         verify::reused_owner_rows(self, previous, &cache, &changes.dirty);
         let mut elapsed = WorkingTimePatch::new(self.snapshot_elapsed_now());
         cache.patch_working_times(&changes.elapsed, &mut elapsed);
-        let mut delta = cache.publish(ListInputs::capture(self), delta, previous);
+        let inputs = ListInputs::capture(self, cache.layout.as_deref());
+        let mut delta = cache.publish(inputs, delta, previous);
         delta = self.prepare_native_project_snapshots(delta, previous);
         // Refresh requested and incidental clock/alias/root dependencies in
         // one pass. The owner publisher only adds named agent rows and history.
@@ -99,7 +101,7 @@ impl AppState {
         previous: &ReadView,
     ) -> (SnapshotDelta, FullProjection) {
         delta.maintenance_notice = self.maintenance_notice.get().map(|(revision, _)| revision);
-        let board = self.board_projection_rows();
+        let board = self.board_projection_rows_with_summaries(Vec::new);
         let projects = self.snapshot_project_list();
         let (workspaces, reusable) = match self.workspace_list_snapshot(&json!({})) {
             Ok(value) => (value, true),

@@ -19,6 +19,36 @@ mod workspaces;
 pub(in crate::app) use cache::GlobalProjection;
 
 impl AppState {
+    /// A stat refill changes the global run and its dependents. It does not
+    /// admit a new named agent list or conversation history.
+    pub(super) fn prepare_run_stat_refill_snapshot(
+        &self,
+        run_id: &str,
+    ) -> Option<(SnapshotDelta, Arc<ReadView>)> {
+        if !self.can_publish_snapshot_projection()
+            || !self.snapshot_observations.pending_owners.is_empty()
+            || self.maintenance_notice.get().is_some()
+        {
+            return None;
+        }
+        let previous = self.read_view.load();
+        if !previous
+            .global
+            .as_ref()?
+            .runs
+            .iter()
+            .any(|row| row.id == run_id)
+        {
+            return None;
+        }
+        let delta = self.prepare_incremental_owner_snapshot(
+            SnapshotDelta::new(self.read_view.next_version()),
+            &previous,
+            &BTreeSet::from([run_id.to_owned()]),
+        )?;
+        Some((delta, previous))
+    }
+
     pub(in crate::app) fn prepare_incremental_owner_snapshot(
         &self,
         delta: SnapshotDelta,

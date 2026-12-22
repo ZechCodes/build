@@ -68,7 +68,7 @@ fn seed_alias_resume(app: &mut AppState, owner: &str, agent: &str) {
     let instance = app
         .record_agent_session_start(owner, agent, &root, &choice, "build")
         .unwrap();
-    app.note_self_report(
+    app.save_self_report_unchecked(
         owner,
         agent,
         &instance,

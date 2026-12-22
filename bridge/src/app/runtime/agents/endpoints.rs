@@ -1530,7 +1530,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub(in crate::app) fn note_self_report(
+    pub(in crate::app) fn save_self_report_unchecked(
         &mut self,
         owner: &str,
         agent_id: &str,

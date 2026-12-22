@@ -78,6 +78,49 @@ fn add_directory_cuts_a_git_source_onto_a_workspace_branch() {
 }
 
 #[test]
+fn directory_add_validates_beside_unrelated_project() {
+    use crate::app::git::deferred::assert_worker_passes_unrelated_project;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = init_repo_named(temp.path(), "code");
+    let extra = init_repo_named(temp.path(), "docs");
+    let mut app = app(temp.path());
+    let project = app.add_project(repo, "main".into());
+    let workspace = create_workspace(&mut app, &project, "work");
+    let source = app.handle(req(
+        "project.add_source",
+        json!({"project_id": project, "path": extra, "name": "docs"}),
+    ));
+    assert_eq!(source["ok"], true, "{source}");
+    let params = json!({
+        "workspace_id": workspace["workspace_id"],
+        "source_id": source["result"]["sources"][1]["id"],
+    });
+    let state = app.shared();
+    let (accepted, deferred) = state
+        .lock()
+        .unwrap()
+        .dispatch_deferring("workspace.add_directory", &params);
+    assert!(accepted.is_ok(), "{accepted:?}");
+    let (begin, phase) = crate::app::OffLockGate::new();
+    let done = assert_worker_passes_unrelated_project(
+        &state,
+        "workspace.directory.validate_source",
+        phase,
+        || {
+            begin.arrive();
+            deferred.expect("directory add must defer").run()
+        },
+    );
+    let result = state
+        .lock()
+        .unwrap()
+        .apply_deferred("workspace.add_directory", &params, done)
+        .unwrap();
+    assert_eq!(result["directories"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn git_lock_released_before_app_admission_for_directory_add() {
     let temp = tempfile::tempdir().unwrap();
     let repo = init_repo_named(temp.path(), "code");

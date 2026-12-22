@@ -299,7 +299,7 @@ async fn a_conversation_from_before_the_move_is_found_and_its_agent_starts_fresh
         let instance = state
             .record_agent_session_start(&project.owner, &project.agent_id, &root, &choice, "start")
             .expect("the session the agent had before the move");
-        state.note_self_report(
+        state.save_self_report_unchecked(
             &project.owner,
             &project.agent_id,
             &instance,
@@ -400,7 +400,7 @@ fn a_session_had_in_the_base_is_resumed_there() {
             "start",
         )
         .expect("the session the agent has in the base");
-    state.note_self_report(
+    state.save_self_report_unchecked(
         &project.owner,
         &project.agent_id,
         &instance,
@@ -1291,7 +1291,7 @@ fn a_session_filed_in_scratch(state: &mut AppState, project: &ProjectAgent, home
     let instance = state
         .record_agent_session_start(&project.owner, &project.agent_id, &root, &choice, "start")
         .expect("the session the agent had before the move");
-    state.note_self_report(
+    state.save_self_report_unchecked(
         &project.owner,
         &project.agent_id,
         &instance,

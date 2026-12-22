@@ -73,7 +73,7 @@ impl Fixture {
             let tab = app.session_registry.agent_snapshot(&key).unwrap();
             let instance = tab.instance.clone().unwrap();
             assert!(app.session_registry.owns_execution(&instance));
-            app.note_self_report(
+            app.save_self_report_unchecked(
                 OWNER,
                 &self.agent,
                 &instance,
@@ -108,6 +108,59 @@ impl Fixture {
             .find(|agent| agent.id == self.agent)
             .unwrap()
     }
+}
+
+#[test]
+fn name_sweep_skips_persistence_for_an_unchanged_older_tab() {
+    let fixture = Fixture::with_session(
+        DictatedSession::reporting(AgentStatus::Working)
+            .named("older-conversation")
+            .announcing_model("older-model"),
+    );
+    let view = fixture.state.read_view();
+    let before = view.load();
+    let holds = crate::timing::capture_raw_holds_for_test(|| {
+        capture_conversation_names(&fixture.state);
+    });
+    assert!(holds
+        .iter()
+        .any(|hold| hold.starts_with("app_lock_hold=agent.self_report.persist/")));
+    let published = view.load();
+    assert!(!Arc::ptr_eq(&before, &published));
+    let agents = published.get_owned("agent.list", OWNER).unwrap();
+    let published_agent = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["id"] == fixture.agent)
+        .unwrap();
+    assert_eq!(published_agent["active_model"], "older-model");
+    let agent = fixture.durable_agent();
+    assert_eq!(
+        agent.resume_session_id.as_deref(),
+        Some("older-conversation")
+    );
+    assert_eq!(agent.active_model.as_deref(), Some("older-model"));
+
+    fixture.end_after_redirect();
+    let selected = view.load();
+    let holds = crate::timing::capture_raw_holds_for_test(|| {
+        capture_conversation_names(&fixture.state);
+        capture_conversation_names(&fixture.state);
+    });
+    assert!(
+        holds
+            .iter()
+            .all(|hold| !hold.starts_with("app_lock_hold=agent.self_report.persist/")),
+        "a named older tab must not take the persist lock: {holds:?}"
+    );
+    assert!(Arc::ptr_eq(&selected, &view.load()));
+    let agent = fixture.durable_agent();
+    assert_eq!(
+        agent.resume_session_id.as_deref(),
+        Some("selected-conversation")
+    );
+    assert_eq!(agent.active_model.as_deref(), Some("selected-model"));
 }
 
 #[test]
@@ -247,13 +300,13 @@ fn repeated_session_name_does_not_save_or_prepare_another_owner_candidate() {
     };
     {
         let mut app = fixture.state.lock().unwrap();
-        app.note_self_report(OWNER, &fixture.agent, &instance, name());
+        app.save_self_report_unchecked(OWNER, &fixture.agent, &instance, name());
     }
     let samples = fixture.clock.capture_phases();
     let timer = fixture.clock.frame("agent.deliver");
     {
         let mut app = timer.lock(&fixture.state);
-        app.note_self_report(OWNER, &fixture.agent, &instance, name());
+        app.save_self_report_unchecked(OWNER, &fixture.agent, &instance, name());
     }
     drop(timer);
     let captured = samples.snapshot();
@@ -401,7 +454,7 @@ fn matching_resume_name_does_not_bypass_any_session_instance_fence() {
             3 => stale.conversation_id.push_str("-stale"),
             _ => stale.checkout.push_str("-stale"),
         }
-        app.note_self_report(
+        app.save_self_report_unchecked(
             OWNER,
             &fixture.agent,
             &stale,
@@ -438,7 +491,7 @@ fn unchanged_session_name_still_commits_runtime_model_changes() {
             .session_instance
             .clone()
             .unwrap();
-        app.note_self_report(
+        app.save_self_report_unchecked(
             OWNER,
             &fixture.agent,
             &instance,
@@ -516,7 +569,7 @@ fn unchanged_session_name_cannot_bypass_a_reset_reservation() {
         .find(|run| run.id == OWNER)
         .unwrap();
     let _fence = app.session_registry.fence_reset(&fixture.agent);
-    app.note_self_report(
+    app.save_self_report_unchecked(
         OWNER,
         &fixture.agent,
         &instance,

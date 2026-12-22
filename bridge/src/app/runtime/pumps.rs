@@ -1121,15 +1121,14 @@ pub(in crate::app) fn capture_conversation_names(state: &Arc<AppMutex>) {
 /// `false` when either guard was skipped; a capture with nothing to
 /// persist ran.
 pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, wait: bool) -> bool {
-    /// One live agent, taken out of the registry so the name can be asked for
-    /// with the lock released, and put back by `key` once it is known.
+    /// A live session and its recorded values, captured before asking the
+    /// provider off lock.
     struct LiveAgent {
         key: TabKey,
         instance: SessionInstance,
         session: Arc<dyn AgentSession>,
-        recorded: Option<String>,
-        recorded_model: Option<String>,
-        recorded_effort: Option<String>,
+        selected: bool,
+        recorded: SelfReport,
     }
 
     let live: Vec<LiveAgent> = {
@@ -1141,15 +1140,35 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
             .into_iter()
             .filter_map(|tab| {
                 let instance = tab.instance?;
+                let owner = &instance.entity_id;
+                let agent = &instance.agent_id;
+                let selected = s.session_registry.accepts_status_from(&instance, true);
+                let recorded = if selected {
+                    SelfReport {
+                        named: s.recorded_resume_id(owner, agent),
+                        model: s.recorded_active_model(owner, agent),
+                        effort: s.recorded_active_effort(owner, agent),
+                    }
+                } else {
+                    // An older tab can still name its own history. Its model
+                    // and effort cannot change the agent's saved details.
+                    let named = s
+                        .agent_conversation(owner, Some(agent))
+                        .ok()
+                        .and_then(|thread| thread.session_instance_name(&instance))
+                        .map(str::to_owned);
+                    SelfReport {
+                        named,
+                        model: None,
+                        effort: None,
+                    }
+                };
                 Some(LiveAgent {
                     key: tab.key,
-                    instance: instance.clone(),
+                    instance,
                     session: tab.session,
-                    recorded: s.recorded_resume_id(&instance.entity_id, &instance.agent_id),
-                    recorded_model: s
-                        .recorded_active_model(&instance.entity_id, &instance.agent_id),
-                    recorded_effort: s
-                        .recorded_active_effort(&instance.entity_id, &instance.agent_id),
+                    selected,
+                    recorded,
                 })
             })
             .collect()
@@ -1158,15 +1177,11 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
         .into_iter()
         .filter_map(|agent| {
             let said = SelfReport::read(&agent.session);
-            let name_moved = said.named.is_some() && agent.recorded != said.named;
-            let model_moved = said.model.is_some() && agent.recorded_model != said.model;
-            let effort_moved = said.model.is_some() && agent.recorded_effort != said.effort;
-            (name_moved || model_moved || effort_moved).then_some((
-                agent.key,
-                agent.instance,
-                agent.session,
-                said,
-            ))
+            let name_moved = said.named.is_some() && agent.recorded.named != said.named;
+            let choice_moved = agent.selected
+                && said.model.is_some()
+                && (agent.recorded.model != said.model || agent.recorded.effort != said.effort);
+            (name_moved || choice_moved).then_some((agent.key, agent.instance, agent.session, said))
         })
         .collect();
     if moved.is_empty() {

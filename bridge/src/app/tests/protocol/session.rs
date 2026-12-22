@@ -946,7 +946,7 @@ fn seed_exact_resumable_session(
     let instance = app
         .record_agent_session_start(owner, &agent_id, root, choice, "build")
         .expect("the exact prior session");
-    app.note_self_report(
+    app.save_self_report_unchecked(
         owner,
         &agent_id,
         &instance,

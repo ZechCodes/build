@@ -904,11 +904,13 @@ A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
 projects. Cut admission checks those owners' move revisions and common Git
-directories. A serialized source edit uses shared Device to validate and
-recapture observations around its Git work. Workspace creation and reclaim
-claims carry the workspace identity and physical roots. Reclaim also keeps
-the observed common Git registrations and a generation for the reservation
-it will settle.
+directories. A serialized source edit uses shared Device to validate before
+its Git work. Project remote edits also recapture observations under shared
+Device after Git. Deferred Git verbs use shared Device for source validation
+and observation recapture. `workspace.add_directory` uses it for local
+source validation. Workspace creation and reclaim claims carry the workspace
+identity and physical roots. Reclaim also keeps the observed common Git
+registrations and a generation for the reservation it will settle.
 
 The bridge still uses exclusive Device in these sections.
 
@@ -4973,9 +4975,13 @@ advance the status generation. A deferred status observation preserves a newer
 parent for the same review; a different review taking over the workspace never
 inherits that parent overlay.
 Once opening has published durably, an observation failure does not turn it
-into an error or skip settlement. Close likewise returns its captured completed
-review if the subsequent optional sync/merge-intent projection fails, and still
-settles its captured task and completion notices once.
+into an error or skip settlement. The opening saves any automatic watch with
+the review and records its retry receipt at the commit. If the job drops
+before publishing its views, review sync publishes the saved workspace and
+watched-task summaries before sending their notices. Close likewise returns
+its captured completed review if the subsequent optional sync/merge-intent
+projection fails, and still settles its captured task and completion notices
+once.
 
 | RPC verb | MCP tool | Contract |
 | --- | --- | --- |

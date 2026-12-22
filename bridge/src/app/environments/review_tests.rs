@@ -314,7 +314,7 @@ fn inherited_edit_waits_for(blocker: &'static str, section: HeldThrough) -> bool
     let (witness, waits) = mpsc::channel();
     let (finished, done) = mpsc::channel();
     let (waited, outcome) = std::thread::scope(|scope| {
-        let held = matches!(section, HeldThrough::Admission).then(&reserve);
+        let held = matches!(section, HeldThrough::Admission).then(reserve);
         let worker = scope.spawn(move || {
             crate::timing::install_test_lock_witness(witness);
             let outcome = work.run();

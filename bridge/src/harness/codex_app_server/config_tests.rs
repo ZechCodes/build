@@ -17,10 +17,7 @@ use crate::harness::Harness;
 fn native_policy(tokens: u64) -> AppliedCompactionPolicy {
     let mut policy = super::CodexAppServerHarness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(tokens, CompactionSource::Device),
             selected_choice(),
             Some("0.160.0".into()),
             CompactionLaunchIdentity::new("build-thread"),
@@ -416,10 +413,7 @@ fn assert_profile_fallback(harness: &dyn Harness, legacy: bool) {
     choice.provider = harness.provider();
     let policy = harness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 150_000,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
             choice.clone(),
             Some("0.160.0".into()),
             CompactionLaunchIdentity::new("profile-thread"),
@@ -456,7 +450,7 @@ fn assert_profile_fallback(harness: &dyn Harness, legacy: bool) {
 
 fn assert_profile_policy(policy: &AppliedCompactionPolicy, choice: &crate::models::ModelChoice) {
     assert_eq!(policy.enforcement, CompactionEnforcement::Native);
-    assert_eq!(policy.requested.tokens, 150_000);
+    assert_eq!(policy.requested.tokens(), Some(150_000));
     assert_eq!(
         policy.reason.as_deref(),
         Some("codex_model_window_buffer_and_profile_unqualified")

@@ -3,7 +3,7 @@
 import "../styles/scoped-compaction.css";
 import { projectIsArchived } from "./environmentWrites.js";
 import { esc } from "./text.js";
-import { compactionTokenLabel, inheritedCompactionLabel, positiveCompactionTokens, COMPACTION_TIMING, COMPACTION_SAVED } from "./compactionPresentation.js";
+import { compactionTokenLabel, inheritedCompactionLabel, isHarnessDefault, positiveCompactionTokens, COMPACTION_TIMING, COMPACTION_SAVED, HARNESS_DEFAULT, HARNESS_DEFAULT_LABEL } from "./compactionPresentation.js";
 import { compactionSupportAddress } from "./compactionSupport.js";
 import { captureCachedRecord, mergeCachedRecordsTogether, recordWriteOf } from "./localCache.js";
 import { pushFence, pushedSince } from "./pushFence.js";
@@ -34,7 +34,10 @@ function rowHtml([provider, label], prefix) {
       <button id="${esc(id)}-save" type="button" class="btn mini" data-compaction-save data-compaction-action="save" disabled>Save</button>
     </div>
     <p id="${esc(id)}-effective" class="sub" data-compaction-effective></p>
-    <button id="${esc(id)}-inherit" type="button" class="btn mini scoped-compaction-inherit" data-compaction-inherit data-compaction-action="inherit" disabled>Inherit</button>
+    <div class="scoped-compaction-choices">
+      <button id="${esc(id)}-harness" type="button" class="btn mini scoped-compaction-harness" data-compaction-harness-default data-compaction-action="harness" aria-pressed="false" hidden disabled>${HARNESS_DEFAULT_LABEL}</button>
+      <button id="${esc(id)}-inherit" type="button" class="btn mini scoped-compaction-inherit" data-compaction-inherit data-compaction-action="inherit" disabled>Inherit</button>
+    </div>
     <p id="${esc(id)}-status" class="sub scoped-compaction-status" role="status" aria-live="polite"></p>
   </div>`;
 }
@@ -52,12 +55,13 @@ export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope
 function rowControls(section, [provider]) {
   const root = section.querySelector(`[data-compaction-provider="${provider}"]`);
   return { provider, root, input: root.querySelector("input"), save: root.querySelector("[data-compaction-save]"),
-    inherit: root.querySelector("[data-compaction-inherit]"), effective: root.querySelector("[data-compaction-effective]"),
+    inherit: root.querySelector("[data-compaction-inherit]"), harness: root.querySelector("[data-compaction-harness-default]"), effective: root.querySelector("[data-compaction-effective]"),
     status: root.querySelector('[role="status"]'), revision: 0, dirty: false };
 }
 
 function observedRow(value, provider) {
-  return { threshold: thresholdText(value?.compaction_thresholds?.[provider]),
+  const own = value?.compaction_thresholds?.[provider];
+  return { threshold: thresholdText(own), harnessDefault: isHarnessDefault(own),
     inherited: value?.compaction?.inherited?.[provider], effective: value?.compaction?.effective?.[provider] };
 }
 
@@ -77,9 +81,16 @@ function setFlag(node, flag, value) {
   if (node[flag] !== value) node[flag] = value;
 }
 
+function paintHarnessChoice(row, { harnessDefault, disabled, chosen }) {
+  setFlag(row.harness, "hidden", !harnessDefault);
+  setFlag(row.harness, "disabled", disabled || !harnessDefault);
+  const pressed = String(chosen);
+  if (row.harness.getAttribute("aria-pressed") !== pressed) row.harness.setAttribute("aria-pressed", pressed);
+}
+
 function paintRow(row, state) {
   const { value, supported, pending, scope } = state;
-  const { threshold, inherited, effective } = observedRow(value, row.provider);
+  const { threshold, harnessDefault, inherited, effective } = observedRow(value, row.provider);
   if (!row.dirty && !pending) updateInputValue(row.input, threshold);
   setText(row.inherit, inheritedLabel(inherited));
   setText(row.effective, effective ? `Effective: ${compactionTokenLabel(effective)}` : "");
@@ -87,6 +98,7 @@ function paintRow(row, state) {
   const disabled = !supported || !value || Boolean(pending) || archived;
   setFlag(row.save, "disabled", disabled);
   setFlag(row.inherit, "disabled", disabled);
+  paintHarnessChoice(row, { harnessDefault: state.harnessDefault, disabled, chosen: harnessDefault });
   setFlag(row.input, "readOnly", !supported || archived);
 }
 
@@ -120,17 +132,21 @@ function parseInput(row) {
   return undefined;
 }
 
+// The value a choice button writes; `undefined` reads the typed number.
+const actionValues = { inherit: null, harness: HARNESS_DEFAULT };
+
 /** Mount only subscribes to the cache. Existing scope readers and compaction
  * invalidations own pulls, so opening an editor never creates another one. */
 export function mountScopedCompactionEditor(root, { scope, ownerId, deviceId, callRpc, prefix = `compaction-${scope}` }) {
   const section = [...root.querySelectorAll("[data-compaction-editor]")].find((node) => node.dataset.compactionEditor === prefix);
   const address = scopes[scope].address(deviceId, ownerId);
-  const state = { scope, active: true, value: null, supported: false, pending: null };
+  const state = { scope, active: true, value: null, supported: false, harnessDefault: false, pending: null };
   const rows = harnesses.map((harness) => rowControls(section, harness));
   const paint = () => rows.forEach((row) => paintRow(row, state));
   const record = watchSettingsRecord(address, (value) => { state.value = value; paint(); }, { owner: section });
   const support = watchSettingsRecord(compactionSupportAddress(deviceId), (value) => {
     state.supported = value?.harnessThresholds === true;
+    state.harnessDefault = state.supported && value?.harnessDefault === true;
     const message = section.querySelector("[data-compaction-support]");
     setText(message, OLD_BRIDGE);
     setFlag(message, "hidden", !value || state.supported);
@@ -174,7 +190,8 @@ export function mountScopedCompactionEditor(root, { scope, ownerId, deviceId, ca
     const button = event.target.closest("[data-compaction-action]");
     if (!button || button.disabled) return;
     const row = rows.find((row) => row.root.contains(button));
-    const tokens = button.dataset.compactionAction === "inherit" ? null : parseInput(row);
+    const action = button.dataset.compactionAction;
+    const tokens = Object.hasOwn(actionValues, action) ? actionValues[action] : parseInput(row);
     if (tokens !== undefined) void saveRow(row, tokens);
   }
   function onKeydown(event) {

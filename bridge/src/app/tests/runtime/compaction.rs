@@ -277,6 +277,8 @@ impl CompactingAgent {
     ) -> CompactingAgent {
         let (dir, repo) = init_repo();
         let mut app = qa_state(&repo, dir.path());
+        app.settings_set(&json!({"compact_above_tokens": 200_000}))
+            .unwrap();
         let root = insert_run(&mut app, &repo, dir.path(), RUN, RunState::Building);
         let agent_id = crate::agent::derived_agent_id(RUN);
         app.edit_agent_record("test", RUN, &agent_id, |agent| {
@@ -1488,10 +1490,9 @@ fn review_regression_final_status_survives_the_activity_stream_closing_first() {
     let mut pump =
         StatusPublicationProbe::new(&fixture.state, key.clone(), &session, instance.clone());
     let mut queued = fixture.turn(false);
-    // This work is still queued in memory, but no longer needs a provider write.
-    // Draining it must leave the refusal from the final status visible.
+    // This queued work exercises the wake without needing a new provider.
     queued.operation_id = Some("already-discarded-operation".into());
-    {
+    let store = {
         let mut app = fixture.state.lock().unwrap();
         assert!(app
             .session_registry
@@ -1500,7 +1501,28 @@ fn review_regression_final_status_survives_the_activity_stream_closing_first() {
         app.record_agent_session_end(RUN, &fixture.agent_id, &instance);
         app.delivery_queue.enqueue(queued);
         assert!(app.usage_limits.is_empty());
-    }
+        app.store.clone().unwrap()
+    };
+    let agent_id = fixture.agent_id.clone();
+    // Selecting a queued turn clears the prior attempt's start error. Check
+    // the durable refusal while the terminal status still owns publication.
+    pump.before_final_publication(move || {
+        let run = store
+            .load_all_run_rosters()
+            .unwrap()
+            .into_iter()
+            .find(|run| run.id == RUN)
+            .unwrap();
+        assert_eq!(
+            run.agents
+                .iter()
+                .find(|agent| agent.id == agent_id)
+                .unwrap()
+                .start_error
+                .as_deref(),
+            Some(reason)
+        );
+    });
 
     let snapshot =
         SessionStatusSnapshot::new(AgentStatus::Ended { code: Some(1) }).limited(UsageLimited {
@@ -1513,15 +1535,6 @@ fn review_regression_final_status_survives_the_activity_stream_closing_first() {
     assert!(
         !app.usage_limits.is_empty(),
         "the terminal snapshot must record the limit"
-    );
-    assert_eq!(
-        app.runs[RUN]
-            .agents
-            .by_id(&fixture.agent_id)
-            .unwrap()
-            .start_error
-            .as_deref(),
-        Some(reason)
     );
     assert!(
         app.delivery_queue.fixture_is_drained(),

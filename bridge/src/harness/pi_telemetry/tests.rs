@@ -8,10 +8,7 @@ use serde_json::json;
 fn telemetry() -> PiTelemetry {
     let mut policy = PiHarness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 100,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(100, CompactionSource::Device),
             ModelChoice {
                 provider: AgentProvider::Pi,
                 ..ModelChoice::default()
@@ -398,7 +395,7 @@ fn pi_qualification_observer() {
     let mut config = telemetry().config.clone();
     config.path = std::env::var_os("PI_QUAL_LOG").unwrap().into();
     config.owner = std::env::var("PI_QUAL_OWNER").unwrap();
-    config.policy.requested.tokens = 150000;
+    config.policy.requested.threshold = crate::compaction::CompactionThreshold::Tokens(150_000);
     config.policy.launch_identity.thread_id = std::env::var("PI_QUAL_THREAD_ID").unwrap();
     config.policy.launch_identity.id = std::env::var("PI_QUAL_LAUNCH_ID").unwrap();
     let report = PathBuf::from(std::env::var_os("PI_QUAL_REPORT").unwrap());

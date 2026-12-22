@@ -25,9 +25,15 @@ fn staffed(state_root: &Path) -> (tempfile::TempDir, AppState, String, HandedOve
 }
 
 /// Name an agent, and give it a reading of 190k on a model whose window is
-/// known, under the device's default threshold of 200k.
+/// known, under a device threshold of 200k.
 fn rail_scroll_at_190k(state: &mut AppState, entity_id: &str, agent_id: &str) {
     named_rail_scroll(state, entity_id, agent_id);
+    state
+        .patch_compaction_thresholds(
+            crate::compaction::CompactionScope::Device,
+            &json!({"claude": 200_000}),
+        )
+        .expect("the threshold is chosen");
     state
         .set_agent_model_choice(
             entity_id,

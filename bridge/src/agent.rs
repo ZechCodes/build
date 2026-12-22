@@ -276,6 +276,11 @@ pub struct Agent {
     /// inherited policy. Legacy zero overrides are cleared on JSON load.
     #[serde(default, deserialize_with = "crate::compaction::deserialize_override")]
     pub max_context_tokens: Option<u64>,
+    /// An explicit deferral to the harness's own compaction for this
+    /// conversation. Stored beside `max_context_tokens` (which is then absent)
+    /// so older bridges load the record and inherit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub harness_default_compaction: bool,
     /// What this agent is FOR on a project's conversation owner: the one
     /// pinned coordinator, or a worker that writes the project's sources.
     /// `None` on every other owner's agents, and on a project agent written
@@ -368,6 +373,7 @@ impl Agent {
             last_context_at,
             session_cache_read_tokens,
             max_context_tokens,
+            harness_default_compaction,
             project_role,
         } = self;
         Agent {
@@ -399,6 +405,7 @@ impl Agent {
             last_context_at: last_context_at.clone(),
             session_cache_read_tokens: *session_cache_read_tokens,
             max_context_tokens: *max_context_tokens,
+            harness_default_compaction: *harness_default_compaction,
             project_role: *project_role,
         }
     }
@@ -442,25 +449,39 @@ impl Agent {
             last_context_at: None,
             session_cache_read_tokens: None,
             max_context_tokens: None,
+            harness_default_compaction: false,
         }
     }
 
-    /// The legacy scalar shown by compatibility digests. Session enforcement
-    /// uses its captured policy instead. Legacy zeros
-    /// inherit, with the built-in default when the device value is also zero.
-    pub fn compact_at_tokens(&self, device_threshold: u64) -> u64 {
+    /// This conversation's own compaction choice; `None` inherits.
+    pub fn compaction_override(&self) -> Option<crate::compaction::CompactionThreshold> {
+        use crate::compaction::CompactionThreshold;
+        if self.harness_default_compaction {
+            return Some(CompactionThreshold::HarnessDefault);
+        }
         self.max_context_tokens
             .filter(|tokens| *tokens > 0)
-            .or((device_threshold > 0).then_some(device_threshold))
-            .unwrap_or(DEFAULT_COMPACT_ABOVE_TOKENS)
+            .map(CompactionThreshold::Tokens)
+    }
+
+    pub fn set_compaction_override(
+        &mut self,
+        threshold: Option<crate::compaction::CompactionThreshold>,
+    ) {
+        self.harness_default_compaction =
+            threshold == Some(crate::compaction::CompactionThreshold::HarnessDefault);
+        self.max_context_tokens = threshold.and_then(|threshold| threshold.tokens());
     }
 
     /// The context this agent last reported, as what it writes carries it:
     /// the tokens, when they were recorded, the window of the model it runs —
-    /// the one running now, else the one chosen — and its positive compaction
-    /// threshold. `None` without a recorded reading, which includes one cleared
-    /// by a compaction.
-    pub fn context_reading(&self, device_threshold: u64) -> Option<crate::thread::ContextReading> {
+    /// the one running now, else the one chosen — and its resolved Build
+    /// compaction threshold, absent when the harness owns it. `None` without a
+    /// recorded reading, which includes one cleared by a compaction.
+    pub fn context_reading(
+        &self,
+        compact_at: Option<u64>,
+    ) -> Option<crate::thread::ContextReading> {
         let tokens = self.last_context_tokens?;
         let at = self.last_context_at.clone()?;
         let window = self
@@ -468,7 +489,6 @@ impl Agent {
             .as_deref()
             .or(self.choice.model.as_deref())
             .and_then(|model| crate::models::context_window_of(self.choice.provider, model));
-        let compact_at = Some(self.compact_at_tokens(device_threshold));
         Some(crate::thread::ContextReading {
             tokens,
             window,
@@ -1475,16 +1495,45 @@ mod context_tests {
     }
 
     #[test]
-    fn the_agents_own_limit_beats_the_device_and_legacy_zero_inherits() {
-        let tighter = with_context(Some(60_000), Some(50_000));
-        assert_eq!(tighter.compact_at_tokens(200_000), 50_000);
+    fn the_conversation_override_is_tokens_the_harness_default_or_inheritance() {
+        use crate::compaction::CompactionThreshold;
+        let mut agent = with_context(Some(60_000), Some(50_000));
+        assert_eq!(
+            agent.compaction_override(),
+            Some(CompactionThreshold::Tokens(50_000))
+        );
+        agent.set_compaction_override(Some(CompactionThreshold::HarnessDefault));
+        assert_eq!(
+            agent.compaction_override(),
+            Some(CompactionThreshold::HarnessDefault)
+        );
+        assert_eq!(agent.max_context_tokens, None, "no invented tokens");
+        agent.set_compaction_override(Some(CompactionThreshold::Tokens(80_000)));
+        assert_eq!(
+            agent.compaction_override(),
+            Some(CompactionThreshold::Tokens(80_000))
+        );
+        agent.set_compaction_override(None);
+        assert_eq!(agent.compaction_override(), None);
+    }
 
-        let inherited = with_context(Some(900_000), Some(0));
-        assert_eq!(inherited.compact_at_tokens(200_000), 200_000);
-        assert_eq!(inherited.compact_at_tokens(123_456), 123_456);
-
-        let defaulted = with_context(Some(900_000), None);
-        assert_eq!(defaulted.compact_at_tokens(0), 200_000);
+    /// An older bridge ignores the sibling flag and inherits instead of
+    /// refusing to load a non-numeric `max_context_tokens`.
+    #[test]
+    fn a_harness_default_override_is_stored_beside_the_numeric_field() {
+        use crate::compaction::CompactionThreshold;
+        let mut agent = with_context(None, None);
+        agent.set_compaction_override(Some(CompactionThreshold::HarnessDefault));
+        let wire = serde_json::to_value(&agent).unwrap();
+        assert_eq!(wire["harness_default_compaction"], true);
+        assert!(wire["max_context_tokens"].is_null());
+        let loaded: Agent = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            loaded.compaction_override(),
+            Some(CompactionThreshold::HarnessDefault)
+        );
+        let plain = serde_json::to_value(with_context(None, Some(9))).unwrap();
+        assert!(plain.get("harness_default_compaction").is_none(), "{plain}");
     }
 
     #[test]
@@ -1493,7 +1542,7 @@ mod context_tests {
         agent.last_context_at = Some("2026-09-21T09:30:00Z".to_string());
         agent.active_model = Some("claude-opus-5[1m]".to_string());
         assert_eq!(
-            agent.context_reading(0),
+            agent.context_reading(Some(200_000)),
             Some(crate::thread::ContextReading {
                 tokens: 612_000,
                 window: Some(1_000_000),
@@ -1503,38 +1552,36 @@ mod context_tests {
         );
         agent.active_model = None;
         assert_eq!(
-            agent.context_reading(0).and_then(|reading| reading.window),
+            agent
+                .context_reading(None)
+                .and_then(|reading| reading.window),
             None,
             "a default model is no model whose window Build knows"
         );
     }
 
-    /// Where the chat compacts rides the reading: the chat's own limit, else
-    /// the device's, with legacy zero inheriting the positive default.
+    /// Where the chat compacts rides the reading only when Build owns a
+    /// number; deferring to the harness carries no threshold at all.
     #[test]
-    fn a_reading_carries_where_the_chat_compacts() {
+    fn a_reading_carries_only_a_resolved_build_threshold() {
         let mut agent = with_context(Some(190_000), None);
         agent.last_context_at = Some("2026-09-21T09:30:00Z".to_string());
-        let compact_at = |agent: &Agent, device| {
+        let compact_at = |threshold| {
             agent
-                .context_reading(device)
+                .context_reading(threshold)
                 .and_then(|reading| reading.compact_at)
         };
-        assert_eq!(compact_at(&agent, 200_000), Some(200_000));
-        assert_eq!(compact_at(&agent, 0), Some(200_000));
-        agent.max_context_tokens = Some(150_000);
-        assert_eq!(compact_at(&agent, 200_000), Some(150_000));
-        agent.max_context_tokens = Some(0);
-        assert_eq!(compact_at(&agent, 200_000), Some(200_000));
+        assert_eq!(compact_at(Some(150_000)), Some(150_000));
+        assert_eq!(compact_at(None), None);
     }
 
     #[test]
     fn there_is_no_reading_without_tokens_or_a_time() {
         let mut agent = with_context(None, None);
         agent.last_context_at = Some("2026-09-21T09:30:00Z".to_string());
-        assert_eq!(agent.context_reading(200_000), None);
+        assert_eq!(agent.context_reading(Some(200_000)), None);
         let untimed = with_context(Some(612_000), None);
-        assert_eq!(untimed.context_reading(200_000), None);
+        assert_eq!(untimed.context_reading(Some(200_000)), None);
     }
 
     #[test]

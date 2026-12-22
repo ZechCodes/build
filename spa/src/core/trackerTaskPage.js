@@ -73,7 +73,7 @@ import { authenticatedAccountId } from "./accountIdentity.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";
 import { ANSWER_TIMEOUT_MS, DEFAULT_RPC_TIMEOUT_MS } from "./sessionRpc.js";
 import { captureTaskContentRead, taskFullRefreshKey } from "./taskContentAuthority.js";
-import { admitTaskPageWatchDispatch, beginTaskWatchMutation, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
+import { admitTaskPageWatchDispatch, beginTaskWatchMutation, fullTaskWatchAnswer, settleTaskWatchMutation, readTaskWatchState, taskWatchControlAddress } from "./taskWatchAuthority.js";
 import { summaryAddress } from "./taskSummaryCache.js";
 import { syncWatchButton, WATCH_BUTTON_SELECTOR } from "./watchToggle.js";
 import { notifyCommandFailure } from "./commandRefusal.js";
@@ -164,7 +164,7 @@ async function callTaskWatch(authority, method) {
 function validateTaskWatchReply(answer, authority, watched) {
   if (!Object.hasOwn(answer || {}, "task")) return;
   matchingTaskAction(answer.task, authority);
-  if (typeof answer.task.body !== "string" || answer.task.watched !== watched) {
+  if (!fullTaskWatchAnswer(answer, { taskId: authority.taskId, projectId: authority.projectId, watched })) {
     throw new Error("Expected a matching full task watch response");
   }
 }

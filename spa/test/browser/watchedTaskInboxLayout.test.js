@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import unwatchFixture from "../../../fixtures/api/v1/tasks.unwatch.json";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { expandInboxGroup, groupInboxBy, inboxTaskSelector, projectGroup } from "./inboxGrouping.mjs";
 import { ASK_TASK, QUIET_TASK, WATCH_DEVICE, WATCH_PROJECT, adoptWatchedTaskSession,
@@ -69,6 +70,47 @@ for (const { label, width, height, hasTouch } of [
       await rowFor(page, QUIET_TASK).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
       expect(await actions.isVisible()).toBe(true);
+      await disposeWatchedTaskInbox(page);
+    }, { width, height, hasTouch });
+  }, 30_000);
+
+  it(`keeps an unwatched task gone and its count clear after the bridge's serialized reply on ${label}`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await mountWatchedTaskInbox(page, basePath, { unread: true });
+      await groupInboxBy(page, "projects");
+      await expandInboxGroup(listProject(page));
+      await rowFor(page, QUIET_TASK).waitFor();
+      await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "1");
+      await adoptWatchedTaskSession(page);
+      const press = (control) => hasTouch ? control.tap() : control.click();
+      await press(rowFor(page, QUIET_TASK).getByRole("button", { name: "Actions for Quiet task" }));
+      await press(page.getByRole("menuitemcheckbox", { name: "Watch" }));
+      await page.waitForFunction(() => Boolean(window.__settleWatchedTaskUnwatch));
+      // A full bridge task omits a watch that is off.
+      expect(unwatchFixture.result.task).not.toHaveProperty("watched");
+      const reply = { task: { ...unwatchFixture.result.task, id: QUIET_TASK, project_id: WATCH_PROJECT, number: 475,
+        title: "Quiet task", updated_at: new Date().toISOString() } };
+      await page.evaluate((answer) => window.__settleWatchedTaskUnwatch.resolve(answer), reply);
+      await page.waitForFunction(async ({ deviceId, projectId, taskId }) => {
+        const record = await window.__layoutModules.tracker.readTasksRecord(deviceId, projectId);
+        const held = record.tasks.find((task) => task.id === taskId);
+        return held.watched === false && !("__task_watch_intent" in held);
+      }, { deviceId: WATCH_DEVICE, projectId: WATCH_PROJECT, taskId: QUIET_TASK });
+      const settled = async () => {
+        await rowFor(page, ASK_TASK).waitFor();
+        expect(await rowFor(page, QUIET_TASK).count()).toBe(0);
+        expect(await page.locator(".inbox-open-count").textContent()).toBe("");
+        expect(await page.getByText("Couldn't stop watching").count()).toBe(0);
+      };
+      await settled();
+      // Drop the page's own memory of the press: only the cache can answer now.
+      await page.evaluate(() => {
+        const { inbox } = window.__layoutModules;
+        inbox.unmountInboxList();
+        inbox.mountInboxList(() => {});
+      });
+      await settled();
+      await captureLayout(page, `watched-task-inbox-unwatched-${label}.png`);
       await disposeWatchedTaskInbox(page);
     }, { width, height, hasTouch });
   }, 30_000);

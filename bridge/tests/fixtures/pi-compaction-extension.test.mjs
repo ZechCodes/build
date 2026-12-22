@@ -156,6 +156,35 @@ test("unsupported unsafe integer policy stays passive without rounding", async (
   assert.throws(() => fixture({ ...policy, tokens: null, tokens_decimal: "18446744073709551615" }), /invalid compaction policy/);
 });
 
+test("harness default keeps telemetry flowing and never cancels or starts a compaction", async () => {
+  const deferred = { ...policy, tokens: null, enabled: false, harness_default: true };
+  const f = fixture(deferred);
+  assert.deepEqual(f.failures, []);
+  await f.emit("agent_start");
+  f.usage({ tokens: 199999, contextWindow: 200000 });
+  await f.emit("turn_end");
+  for (const reason of ["threshold", "manual", "overflow"]) {
+    assert.equal(await f.emit("session_before_compact", { reason }), undefined);
+  }
+  f.idle(true);
+  await f.emit("agent_settled");
+  const types = f.records.map((r) => r.type);
+  for (const type of ["ready", "working", "context", "settled"]) assert.equal(types.includes(type), true, type);
+  assert.equal(types.includes("unsupported"), false);
+  assert.equal(f.records.some((r) => r.type === "context" && r.tokens === 199999), true);
+});
+
+test("a missing token count is refused unless the harness default is explicit and passive", () => {
+  const missing = { ...policy, tokens: null, enabled: false };
+  for (const invalid of [
+    missing,
+    { ...missing, harness_default: false },
+    { ...missing, harness_default: "true" },
+    { ...missing, harness_default: true, enabled: true },
+    { ...missing, harness_default: true, tokens: 0 },
+  ]) assert.throws(() => fixture(invalid), /invalid compaction policy/);
+});
+
 test("manual success settles after native cleanup only if idle and no pending continuation", async () => {
   const f = fixture();
   await f.emit("session_compact", { reason: "manual" });

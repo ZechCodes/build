@@ -81,8 +81,8 @@ struct AgentDigest {
     last_context_tokens: Option<u64>,
     last_context_at: Option<String>,
     session_cache_read_tokens: Option<u64>,
-    max_context_tokens: Option<u64>,
-    compact_at_tokens: u64,
+    max_context_tokens: Option<crate::compaction::CompactionThreshold>,
+    compact_at_tokens: Option<u64>,
     compaction: Box<dyn FnOnce() -> Value + Send>,
     opening_title: Option<String>,
     inbox: InboxMessageFacts,
@@ -208,6 +208,7 @@ impl AppState {
         let max_context_tokens = self
             .canonical_compaction_override(entity_id, &agent.id)
             .unwrap_or(None);
+        let compact_at_tokens = self.configured_compact_at_tokens(entity_id, agent);
         let working = tab.as_ref().is_some_and(|tab| tab.working);
         let compaction = self.capture_agent_compaction(
             entity_id,
@@ -260,7 +261,7 @@ impl AppState {
             last_context_at: agent.last_context_at.clone(),
             session_cache_read_tokens: agent.session_cache_read_tokens,
             max_context_tokens,
-            compact_at_tokens: max_context_tokens.unwrap_or(self.compact_above_tokens),
+            compact_at_tokens,
             compaction: Box::new(compaction),
             opening_title: agent
                 .topic

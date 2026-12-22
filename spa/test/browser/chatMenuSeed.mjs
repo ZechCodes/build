@@ -15,7 +15,7 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
  *  `bigCounts` puts four-digit counts on the surface rows (the wrap check). */
 /** `names` renames the project, the workspace, the agent and the account's one
  *  machine (#203). */
-export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, names = {} }) {
+export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {} }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
@@ -62,7 +62,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     },
   };
   if (olderBridge) delete agent.compaction;
-  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : [])] }), { deviceId });
+  await greetBridge(async () => ({ push_events: false, api_version: "3.24.0", capabilities: ["changes.subscriptions", "requests.priority", "errors.codes", "diffs.perFile", "tasks.context", "tasks.attachments", "tasks.watching", "conversations.settings", ...(resetCapable ? ["conversation.reset"] : []), ...(harnessDefaultCapable ? ["compaction.harnessThresholds", "compaction.harnessDefault"] : [])] }), { deviceId });
   await writeCached({ deviceId, entityId: "menu-run", kind: "row", sub: "" }, {
     kind: "workspace", entity_id: "menu-run", project_id: projectId, workspace_id: "menu-workspace", agents: [agent],
   });
@@ -94,6 +94,8 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       projectName, ...place, hosted: true, call,
     });
   };
+  // A harness default has no count to report: the harness decides.
+  const effectiveTokens = (limit) => limit === "harness_default" ? null : limit ?? 200000;
   const call = async (method, params) => {
     if (method === "conversation.settings") {
       window.__menuSettingsAsked.push(params);
@@ -103,7 +105,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
       });
       if (settingsDelayMs) await new Promise((resolve) => setTimeout(resolve, settingsDelayMs));
       window.__menuSettingsAnswered.push(params);
-      return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: params.max_context_tokens ?? 200000, ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
+      return { agent_id: params.agent_id, max_context_tokens: params.max_context_tokens, compact_at_tokens: effectiveTokens(params.max_context_tokens), ...(agent.compaction ? { compaction: { inherited: agent.compaction.inherited } } : {}) };
     }
     if (method === "models.list") return { default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", models: [], efforts: [] }] };
     if (method === "conversation.reset" && resetCapable) {

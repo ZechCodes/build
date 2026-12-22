@@ -42,10 +42,7 @@ async fn native_compaction_preserves_the_live_turn_and_delivers_queued_input_onc
         AdkSession::spawn(&compacting_child(directory.path()), None, &adk_choice()).unwrap();
     let mut policy = AdkHarness
         .prepare_compaction_policy(
-            ResolvedCompactionPolicy {
-                tokens: 150_000,
-                source: CompactionSource::Device,
-            },
+            ResolvedCompactionPolicy::at(150_000, CompactionSource::Device),
             adk_choice(),
             None,
             CompactionLaunchIdentity::new("native-compaction-test"),

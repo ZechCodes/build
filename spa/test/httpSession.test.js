@@ -118,7 +118,7 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.57.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.58.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.56.0", before), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.54.0", withheld), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.54.0", withheld.filter((id) => id !== "tasks_get")), routes)).toThrow(expect.objectContaining({ code: "unsupported" }));

@@ -404,7 +404,9 @@ pub struct AgentRemoveParams {
 }
 
 /// `conversation.settings`. `max_context_tokens` must be named: a positive
-/// safe integer of tokens, or `null` to inherit again.
+/// safe integer of tokens, `"harness_default"` (since 3.58.0, announced as
+/// `compaction.harnessDefault`) to defer to the harness's own compaction, or
+/// `null` to inherit again.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ConversationSettingsParams {
     pub entity_id: String,
@@ -416,7 +418,7 @@ pub struct ConversationSettingsParams {
         deserialize_with = "super::board::named",
         skip_serializing_if = "Option::is_none"
     )]
-    pub max_context_tokens: super::board::Named<u64>,
+    pub max_context_tokens: super::board::Named<crate::compaction::CompactionThreshold>,
 }
 
 /// Clear one exact generation, keeping the durable agent and owner identity.
@@ -434,7 +436,7 @@ pub struct ConversationResetParams {
         deserialize_with = "super::board::named",
         skip_serializing_if = "Option::is_none"
     )]
-    pub max_context_tokens: super::board::Named<u64>,
+    pub max_context_tokens: super::board::Named<crate::compaction::CompactionThreshold>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -707,13 +709,16 @@ pub struct AgentDigest {
     /// Cache-read tokens the agent's current session has spent in all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_cache_read_tokens: Option<u64>,
-    /// The canonical conversation's positive compaction threshold; absent
-    /// inherits. Legacy zero loads as inheritance.
+    /// The canonical conversation's override: a positive threshold, or
+    /// `"harness_default"` (since 3.58.0); absent inherits. Legacy zero loads
+    /// as inheritance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_context_tokens: Option<u64>,
-    /// The legacy positive threshold: the canonical conversation's, else
-    /// the device scalar. It does not describe per-harness scope resolution.
-    pub compact_at_tokens: u64,
+    pub max_context_tokens: Option<crate::compaction::CompactionThreshold>,
+    /// The configured Build threshold this conversation resolves to; null
+    /// (since 3.58.0) when it defers to the harness default. Never an
+    /// invented count for the harness's own trigger.
+    #[serde(default)]
+    pub compact_at_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<AgentSurfaces>,
     /// What a project's agent is for: `coordinator` (its one pinned agent) or
@@ -743,11 +748,13 @@ pub struct ConversationSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<serde_json::Value>,
     pub agent_id: String,
-    /// The conversation's own threshold as stored; absent follows the device.
+    /// The conversation's own override as stored; absent inherits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_context_tokens: Option<u64>,
-    /// The legacy positive threshold: the conversation's, else the device scalar.
-    pub compact_at_tokens: u64,
+    pub max_context_tokens: Option<crate::compaction::CompactionThreshold>,
+    /// The configured Build threshold it resolves to; null under the
+    /// harness default.
+    #[serde(default)]
+    pub compact_at_tokens: Option<u64>,
 }
 
 /// `agent.add`. `created` is false when a `creation_id` matched an agent this
@@ -980,7 +987,7 @@ fn conversation_settings(
     guard_conversation_mutation(app, &params.entity_id, &params)?;
     let Some(max_context_tokens) = params.max_context_tokens else {
         return Err(ApiError::invalid_params(
-            "missing required param: max_context_tokens (a number of tokens, or null for the device's)",
+            "missing required param: max_context_tokens (a number of tokens, \"harness_default\", or null to inherit)",
         ));
     };
     answer(app.set_conversation_context_limit(

@@ -70,7 +70,7 @@ pub(super) fn prepare<H: Harness + ?Sized>(
     identity: CompactionLaunchIdentity,
 ) -> Result<AppliedCompactionPolicy, HarnessError> {
     let mut policy = fallback_policy(harness, requested, choice, version, identity)?;
-    if policy.enforcement == CompactionEnforcement::Unsupported {
+    if policy.defers_to_harness() || policy.enforcement == CompactionEnforcement::Unsupported {
         return Ok(policy);
     }
     policy.enforcement = CompactionEnforcement::Native;
@@ -136,7 +136,7 @@ fn native_translation(policy: &AppliedCompactionPolicy) -> Result<&Translation, 
             .version
             .as_deref()
             .unwrap_or_default(),
-        policy.requested.tokens,
+        policy.requested.tokens().unwrap_or_default(),
         translation.model_window,
     )
     .map_err(|reason| HarnessError::Setup(reason.into()))?;

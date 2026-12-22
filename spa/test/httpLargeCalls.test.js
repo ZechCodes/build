@@ -11,7 +11,7 @@ import { createLargeCallLane } from "../src/core/httpLargeCalls.js";
 // refused; the bridge refuses before it reads the body, so the call goes again.
 const route = (method, operationId, path, pathParams, limits = {}) => ({ method, operationId, verb: "POST", path, pathParams, queryParams: [], body: "remaining", ...limits });
 const operations = [
-  route("thread.attach", "thread_attach", "/v1/entities/{entity_id}/attachments", ["entity_id"], { requestMaxBytes: 7056044, responseMaxBytes: 8388608 }),
+  route("thread.attach", "thread_attach", "/v1/entities/{entity_id}/attachments", ["entity_id"], { requestMaxBytes: 7056044, responseMaxBytes: 65536 }),
   route("thread.read", "thread_read", "/v1/entities/{entity_id}/read", ["entity_id"]),
 ];
 const greeting = { api_version: "3.24.0", capabilities: ["bridge.epoch"], bridge_epoch: "epoch", journal_incarnation: "journal", ack_confirm_methods: [] };

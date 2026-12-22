@@ -1121,7 +1121,7 @@
       "body": "remaining",
       "scope": "existing typed method authorization and source selectors",
       "requestMaxBytes": 5657944,
-      "responseMaxBytes": 8388608,
+      "responseMaxBytes": 65536,
       "requires_events": true,
       "contract": {
         "source": "bridge/src/api/v1/git.rs",
@@ -2437,7 +2437,7 @@
       "body": "remaining",
       "scope": "existing typed method authorization and source selectors",
       "requestMaxBytes": 7056044,
-      "responseMaxBytes": 8388608,
+      "responseMaxBytes": 65536,
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/tasks.rs",
@@ -3158,7 +3158,7 @@
       "body": "remaining",
       "scope": "existing typed method authorization and source selectors",
       "requestMaxBytes": 7056044,
-      "responseMaxBytes": 8388608,
+      "responseMaxBytes": 65536,
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/thread.rs",

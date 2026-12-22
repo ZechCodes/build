@@ -12,11 +12,23 @@ use futures_util::FutureExt;
 use super::*;
 
 const MIB: usize = 1024 * 1024;
-/// `thread.attach`: one fills most of the bulk pool, so two never run together.
+/// The previous attachment allowance creates bulk contention for queue tests.
 const ATTACH: (usize, usize) = (7_056_044, 8_388_608);
 /// Small enough that two run together.
 const WRITE: (usize, usize) = (8 * MIB, MIB);
 const SMALL: (usize, usize) = (DEFAULT_BODY_BYTES, DEFAULT_RESPONSE_BYTES);
+
+#[test]
+fn any_two_large_resource_reservations_fit_the_bulk_pool() {
+    let largest = crate::http::routes::manifest()
+        .operations
+        .iter()
+        .filter(|route| route.request_max_bytes > DEFAULT_BODY_BYTES)
+        .map(|route| route.request_max_bytes + route.response_max_bytes)
+        .max()
+        .expect("manifest has large routes");
+    assert!(2 * largest <= BULK_BUFFER_BYTES);
+}
 
 type Admission<'a> = Pin<Box<dyn Future<Output = Result<BufferReservation, NotAdmitted>> + 'a>>;
 

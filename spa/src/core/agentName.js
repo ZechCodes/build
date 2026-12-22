@@ -49,19 +49,31 @@ export function agentDisplayName(agent, fallbackOrdinal = null) {
   return ordinal ? `Agent ${ordinal}` : "Agent";
 }
 
+/** A word's characters as a reader counts them, so an accent, a vowel sign or a
+ *  joined emoji stays whole. Without Intl.Segmenter, its code points. */
+const readableCharacters = (word) => typeof Intl.Segmenter === "function"
+  ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(word), ({ segment }) => segment)
+  : [...word];
+
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const SYMBOL = /\p{S}/u;
+
 /**
- * The one or two letters a bubble wears for an agent that has a name.
+ * The one or two characters that stand for an agent that has a name.
  *
- * Two words give two initials ("Rail scroll" → "RS"), one word gives one
- * letter. `""` for an unnamed agent, whose bubble keeps the painted pattern it
- * has always worn — a letter cut from an ordinal would say nothing the pattern
- * does not already say better.
+ * Each of the first two words holding a letter or digit, in any script, gives
+ * its first one: "Rail scroll" → "RS", "Prompt & tool polish" → "PT",
+ * "Tracker" → "T". A name with neither gives its first symbol or emoji, or
+ * else its first punctuation mark. `""` for an unnamed agent, whose bubble
+ * keeps the painted pattern it has always worn — a letter cut from an ordinal
+ * would say nothing the pattern does not already say better.
  */
 export function agentInitials(agent) {
-  const words = agentName(agent).split(" ").filter(Boolean);
-  if (!words.length) return "";
-  return words
-    .slice(0, 2)
-    .map((word) => [...word][0].toUpperCase())
-    .join("");
+  const words = normalizedAgentName(agent?.name).split(" ").map(readableCharacters);
+  const initials = words
+    .map((characters) => characters.find((character) => LETTER_OR_DIGIT.test(character)))
+    .filter(Boolean);
+  if (initials.length) return initials.slice(0, 2).join("").toUpperCase();
+  const marks = words.flat();
+  return marks.find((mark) => SYMBOL.test(mark)) || marks[0] || "";
 }

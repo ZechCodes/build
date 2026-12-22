@@ -3749,7 +3749,8 @@ function mountRailOnContext(host, context, swap) {
     if (!status) return;
     const error = resettingConversation ? "" : agentStartFailure(agentInFocus());
     if (status.textContent !== error) status.textContent = error;
-    status.hidden = !error;
+    const hidden = !error;
+    if (status.hidden !== hidden) status.hidden = hidden;
   };
 
   const syncChatRecovery = () => {

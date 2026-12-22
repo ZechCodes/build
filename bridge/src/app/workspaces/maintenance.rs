@@ -76,7 +76,7 @@ impl AppState {
     ) -> Vec<String> {
         // A deferred manifest writer owns its settlement. Leave those probes
         // for the next periodic pass rather than writing over its work.
-        if self.active_device_registry_jobs != 0 || self.project_deletion_in_progress {
+        if self.device_registry_job_count() != 0 || self.project_deletion_in_progress {
             return Vec::new();
         }
         self.apply_workspace_refresh(changes, false)

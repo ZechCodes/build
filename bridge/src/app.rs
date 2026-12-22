@@ -342,7 +342,9 @@ pub struct AppState {
     writer_revisions: workspaces::writer_revisions::WriterRevisions,
     active_deferred_filesystem_jobs: workspaces::filesystem_claims::FilesystemClaims,
     /// Only jobs that can publish project/workspace registry changes fence sync.
+    // Jobs settled explicitly use the manual count. Owned jobs keep a lease.
     active_device_registry_jobs: usize,
+    leased_device_registry_jobs: Arc<()>,
     worktrees_root: std::path::PathBuf,
     /// Durable multi-source workspaces plus adopted legacy Git-root checkouts.
     workspaces: crate::workspace::WorkspaceRegistry,
@@ -912,6 +914,7 @@ impl AppState {
             writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
             active_device_registry_jobs: 0,
+            leased_device_registry_jobs: Arc::new(()),
             worktrees_root,
             workspaces,
             projects_dir,

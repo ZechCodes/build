@@ -532,9 +532,10 @@ async fn merge_panic_retries_the_saved_review_publication() {
         );
         panic!("injected panic after saving merge");
     });
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
-        .err()
-        .expect("the merge panicked after saving");
+    let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+    else {
+        panic!("the merge must panic after saving");
+    };
     assert_eq!(
         panic.downcast_ref::<&str>(),
         Some(&"injected panic after saving merge")

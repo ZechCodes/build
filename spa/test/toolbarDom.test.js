@@ -597,6 +597,24 @@ describe("the global search", () => {
     await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject(tasks));
   });
 
+  it.each([
+    ["the search", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true })), () => searchBox()],
+    ["the workspace picker", () => openPicker(), () => menu().querySelector(".tb-filter")],
+  ])("leaves the focus in %s opened before the chosen page takes it", async (_name, openNext, box) => {
+    await standOnWorkspace();
+    openSearch();
+    const held = [];
+    vi.stubGlobal("requestAnimationFrame", (run) => held.push(run));
+    try {
+      foundRow("project", "dev-1/p2").click();
+      await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject({ projectId: "p2" }));
+      await flush();
+      openNext();
+      held.splice(0).forEach((run) => run(performance.now()));
+      expect(document.activeElement).toBe(box());
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("opens another project's workspace from wherever the reader stands", async () => {
     inPrototype();
     await standOnWorkspace();

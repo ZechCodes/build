@@ -642,6 +642,8 @@ async function navigateDestination(route, destination) {
   requestAnimationFrame(() => {
     if (hashFromRoute(App.route) !== hash) return;
     setPanelOpen(false);
+    // A search or menu opened since the choice is where the reader is typing.
+    if (open || search?.isOpen()) return;
     // #root is the persistent main landmark. Cache-first async renderers may
     // replace headings after navigation has already been accepted.
     const target = $("#root");

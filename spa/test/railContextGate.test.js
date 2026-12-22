@@ -165,7 +165,9 @@ const mountProjectRail = () =>
   mountRail({ kind: "project", entityId: OWNER, projectAgent: { projectId: PROJECT_ID, entityId: OWNER } });
 
 const send = async (body) => {
-  panel().querySelector("#railinput").value = body;
+  const field = panel().querySelector("#railinput");
+  field.value = body;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
   panel().querySelector("#railsend").click();
   await flush();
 };
@@ -263,7 +265,9 @@ describe("a message from the conversation host", () => {
 
   it("decides when the message is sent, not when it was typed", async () => {
     await mountProjectRail();
-    panel().querySelector("#railinput").value = "typed on the project's page";
+    const field = panel().querySelector("#railinput");
+    field.value = "typed on the project's page";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
     expect(tray().querySelector('[data-context-gate="open"]')?.textContent.trim()).toBe("Context");
     await pageMovesTo(OTHER_PROJECT);
 

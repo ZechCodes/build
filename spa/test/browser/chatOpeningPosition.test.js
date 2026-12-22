@@ -122,8 +122,10 @@ async function currentPosition(page) {
   return page.locator("#rail-body").evaluate((scroller) => {
     const viewport = scroller.getBoundingClientRect();
     const head = document.querySelector(".rail-head").getBoundingClientRect();
+    // Reading starts below the head and the activity pill's room under it (#261).
+    const readingTop = viewport.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop);
     const line = scroller.querySelector(".thread-unread-line")?.getBoundingClientRect();
-    return { lineOffset: line && line.top - Math.max(viewport.top, head.bottom),
+    return { lineOffset: line && line.top - Math.max(readingTop, head.bottom),
       bottomGap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
       scrollTop: scroller.scrollTop };
   });

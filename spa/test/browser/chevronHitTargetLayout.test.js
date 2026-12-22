@@ -150,7 +150,9 @@ for (const content of ["usage banner", "terminal"]) {
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const bounds = await page.evaluate(() => {
         const body = document.querySelector(".rail-body");
-        const above = body.previousElementSibling;
+        // The activity panel's host stands between them and takes no room (#261).
+        let above = body.previousElementSibling;
+        while (above.matches(".floating-panels")) above = above.previousElementSibling;
         return { top: body.getBoundingClientRect().top, aboveBottom: above.getBoundingClientRect().bottom };
       });
       expect(bounds.top).toBeCloseTo(bounds.aboveBottom, 1);

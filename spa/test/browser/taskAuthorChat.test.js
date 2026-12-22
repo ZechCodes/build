@@ -141,7 +141,10 @@ it.each([
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5_000);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), {
+      // This fixture paints no toolbar. The page still stands in the column's tall row.
+      basePath, styles: "#view-body { grid-row:2; }",
+    });
     await loadChatOverviewModules(page, basePath, modules);
     await page.evaluate(startTask, { fixture: answer.result.task, surface, authorKind });
     // The fixture enters with a URL-bound chat. Close its panel before using the task.

@@ -54,7 +54,7 @@ describe("the composer of an agent not read yet", () => {
     expect(document.activeElement).toBe(box());
   });
 
-  it("leaves alone what is typed before the saved draft is read", async () => {
+  it("puts what is typed before the saved draft is read after it, once", async () => {
     holdWords("hello");
     panelWithComposer();
     const controller = controllerWithSaved("earlier");
@@ -62,7 +62,7 @@ describe("the composer of an agent not read yet", () => {
     write("hello there");
     controller.loaded();
     await handedOver;
-    expect(box().value).toBe("hello there");
+    expect(box().value).toBe("earlier\n\nhello there");
   });
 
   it("still holds the words for the next composer when this one is replaced first", async () => {

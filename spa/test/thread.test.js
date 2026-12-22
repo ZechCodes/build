@@ -811,7 +811,7 @@ describe("thread composer wiring", () => {
       onSubmit: () => Promise.resolve(),
       onInterrupt: () => new Promise((resolve) => { finishInterrupt = resolve; }),
     });
-    expect(host.querySelector("#cs").dataset.action).toBe("stop");
+    expect(host.querySelector("#cs").dataset.action).toBe("stop-agent");
 
     const input = host.querySelector("#ci");
     input.value = "new direction";
@@ -827,7 +827,7 @@ describe("thread composer wiring", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(host.querySelector("#cs").dataset.action).toBe("send");
-    expect(host.querySelector("#cs").disabled).toBe(false);
+    expect(host.querySelector("#cs").disabled).toBe(true);
   });
 
   it("posts once when Cmd+Enter is pressed repeatedly during an in-flight send", async () => {
@@ -932,7 +932,7 @@ describe("sending a message that carries files", () => {
 
   it("changes Stop to Send when a file is attached without any text", async () => {
     const { host } = mountWithTray({}, { canInterrupt: true });
-    expect(host.querySelector("#ts").dataset.action).toBe("stop");
+    expect(host.querySelector("#ts").dataset.action).toBe("stop-agent");
     drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);
     await settle();
     expect(host.querySelector("#ts").dataset.action).toBe("send");

@@ -5521,7 +5521,7 @@ describe("interrupting the turn", () => {
   it("shows stop for a working agent that announced the interrupt", async () => {
     payload = branchRow({ agents: [agent({ working: true, can_interrupt: true })] });
     await mount();
-    expect(send().dataset.action).toBe("stop");
+    expect(send().dataset.action).toBe("stop-agent");
     expect(send().getAttribute("aria-label")).toBe("Stop agent");
   });
 

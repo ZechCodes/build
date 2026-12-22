@@ -242,17 +242,25 @@ const composerAttachmentControls = (parts, attachable, secretAttachable) => {
 export function sendControlHtml({ sendId, canInterrupt = false, hasDraft = false }) {
   const stopping = canInterrupt && !hasDraft;
   const label = stopping ? "Stop agent" : "Send message";
-  return `<button type="button" class="btn primary composer-send${stopping ? " is-stop" : ""}" id="${esc(sendId)}" data-action="${stopping ? "stop" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_SEND}</button>`;
+  return `<button type="button" class="btn primary composer-send" id="${esc(sendId)}" data-action="${stopping ? "stop-agent" : "send"}" aria-label="${label}" title="${label}">${stopping ? ICON_SQUARE : ICON_SEND}</button>`;
 }
 
-/// Repaints the action if it changed, and says whether it did. The stylesheet
-/// eases in the icon of a `data-swapped` control only, so nothing moves when
-/// the composer first paints.
-export function paintSendControl(control, wanted, painted) {
-  if (wanted === painted) return false;
-  if (painted !== null) control.dataset.swapped = "";
-  control.innerHTML = wanted;
-  return true;
+/// Paint the one primary button as `core/composerAction.js` decided. The button
+/// itself is never replaced: swapping it beside the box being typed in is churn
+/// a phone's keyboard is sensitive to (#138). The stylesheet eases in the icon
+/// of a `data-swapped` button only, so nothing moves on the first paint.
+export function paintPrimaryButton(send, { action, label, disabled }) {
+  if (send.dataset.action !== action) {
+    if (send.dataset.action || action !== "send") {
+      send.dataset.swapped = "";
+      send.innerHTML = action === "send" ? ICON_SEND : ICON_SQUARE;
+    }
+    send.dataset.action = action;
+  }
+  if (send.disabled !== disabled) send.disabled = disabled;
+  if (send.title === label) return;
+  send.title = label;
+  send.setAttribute("aria-label", label);
 }
 
 const voiceControlHtml = (parts) =>

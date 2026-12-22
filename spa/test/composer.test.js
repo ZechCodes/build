@@ -6,7 +6,9 @@ import {
   composerHtml,
   formatAttachmentSize,
   mountComposerAttachments,
+  paintPrimaryButton,
   pasteIntent,
+  sendControlHtml,
 } from "../src/core/composer.js";
 import { createChatRepository } from "../src/core/chatRepository.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -329,5 +331,23 @@ describe("size for a human", () => {
     expect(formatAttachmentSize(999)).toBe("999 B");
     expect(formatAttachmentSize(2048)).toBe("2 KB");
     expect(formatAttachmentSize(1_500_000)).toBe("1.5 MB");
+  });
+});
+
+describe("the primary button", () => {
+  // The icon eases in when Send becomes Stop, never as the page first paints.
+  it("marks the button as swapped only when a painted action changes", () => {
+    const host = document.createElement("div");
+    host.innerHTML = sendControlHtml({ sendId: "s" });
+    const button = host.firstElementChild;
+    const send = { action: "send", label: "Send message", disabled: true };
+    paintPrimaryButton(button, send);
+    expect(button.dataset.swapped).toBeUndefined();
+    expect(button.disabled).toBe(true);
+    paintPrimaryButton(button, { action: "stop-agent", label: "Stop agent", disabled: false });
+    expect(button.dataset.swapped).toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Stop agent");
+    expect(button.innerHTML).toContain("lucide-square");
+    expect(host.firstElementChild).toBe(button);
   });
 });

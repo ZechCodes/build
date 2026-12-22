@@ -8997,6 +8997,11 @@ of its own, with the tray's files; words and secrets in the box stay a draft. It
 is let go once the comment is taken or the write queue holds it. A refused one
 stays in the composer and is not restored to the tray as a file as well.
 
+A conversation sends a recording the same way, through `wireThreadComposer` and
+a `standalone` submission in `chatRepository.js`. That takes the files and the
+viewing context, and leaves the words and their secrets as the draft. Refused,
+it is kept as a failed message beside the draft, never put over it.
+
 ### Mermaid fences (#889)
 
 The shared markdown fence reader emits escaped source for complete `mermaid`

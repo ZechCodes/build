@@ -82,6 +82,17 @@ const draftContext = (draft) => draft?.viewing_context ?? null;
 const hasDraftContent = (draft) => Boolean(draft && [
   draft.body, draft.attachments?.length, draft.secrets?.length, draftContext(draft)?.items?.length,
 ].some(Boolean));
+const holdsUserContent = (draft) => Boolean(draft.body || draft.attachments.length || draft.secrets?.length);
+const attachmentPath = (entry) => (entry.descriptor || entry).path;
+const secretId = (secret) => secret.secret_id;
+const allFrom = (held, sent, identify) => {
+  const ids = new Set((sent || []).map(identify));
+  return (held || []).every((item) => ids.has(identify(item)));
+};
+/** Nothing in `draft` was added beside the failed message it was restored from. */
+const holdsOnly = (draft, failed) => draft.body === failed.body
+  && allFrom(draft.attachments, failed.attachments, attachmentPath)
+  && allFrom(draft.secrets, failed.secrets, secretId);
 const contextField = (draft) => draftContext(draft) ? { viewing_context: structuredClone(draft.viewing_context) } : {};
 const failedPostWrites = new Map();
 
@@ -541,28 +552,40 @@ class ChatController {
     return this.#repository.contextualize({ ...message, viewing_context: restored }, null);
   }
 
-  /** `shareContext: false` sends the message with no viewing context at all:
-   * not the page's, not a restored draft's, not one the caller stamped. */
-  captureSubmission(message = this.#draft, { shareContext = true } = {}) {
-    this.#repository.assertActive();
-    if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
-    assertAddress(this.#identity);
-    const operationId = this.#repository.createOperationId();
-    const staged = safeSecrets(message.secrets || this.#draft.secrets);
-    const captured = messageSnapshot(this.#contextualizeDraftMessage({
-      ...message,
-      ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
-    }, shareContext));
-    const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
-    const call = this.#repository.currentCall();
+  /** What leaves with a message, frozen, beside the secrets staged on it. A
+   * standalone message takes none: they belong to the words left behind. */
+  #captureMessage(message, { shareContext, standalone }) {
+    const staged = standalone ? [] : safeSecrets(message.secrets || this.#draft.secrets);
+    const secrets = this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {};
+    return { staged, captured: messageSnapshot(this.#contextualizeDraftMessage({ ...message, ...secrets }, shareContext)) };
+  }
+
+  /** The message took the draft with it, except that a standalone one leaves
+   * the words, their secrets and their context where they are. */
+  #clearSentDraft(standalone) {
     this.#draft = {
-      ...EMPTY_DRAFT,
+      ...(standalone ? draftSnapshot(this.#draft) : EMPTY_DRAFT),
       attachments: [],
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + 1,
     };
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    void this.#cacheDraft?.write({ body: "", attachments: [], secrets: [], owner: this.#draftOwner });
+    void this.#cacheDraft?.write(this.#storedDraft());
+  }
+
+  /** `shareContext: false` sends the message with no viewing context at all:
+   * not the page's, not a restored draft's, not one the caller stamped.
+   * `standalone` sends a message that is not the draft's words, such as a
+   * recording: it takes the files and leaves the rest of the draft. */
+  captureSubmission(message = this.#draft, { shareContext = true, standalone = false } = {}) {
+    this.#repository.assertActive();
+    if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
+    assertAddress(this.#identity);
+    const operationId = this.#repository.createOperationId();
+    const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
+    const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
+    const call = this.#repository.currentCall();
+    this.#clearSentDraft(standalone);
     const submission = Object.freeze({
       operationId,
       address: publicIdentity(this.#identity),
@@ -570,6 +593,7 @@ class ChatController {
       message: captured,
       originalDraft: Object.freeze(originalDraft),
       clearedDraftRevision: this.#draft.revision,
+      standalone,
       scopeEpoch: this.#repository.epoch,
       threadPostOperations: this.#repository.threadPostOperations(),
       call,
@@ -583,15 +607,11 @@ class ChatController {
   /** Capture a send whose agent does not exist yet. Its call, operation id,
    * creation choice, and provisional owner are fixed now; only the durable
    * triple made by agent.add may complete it later. */
-  captureProvisionalSubmission(message = this.#draft, creationChoice = {}, { shareContext = true } = {}) {
+  captureProvisionalSubmission(message = this.#draft, creationChoice = {}, { shareContext = true, standalone = false } = {}) {
     this.#repository.assertActive();
     if (this.#bound) throw new Error("Only an unresolved chat controller can capture a creation send");
     const operationId = this.#repository.createOperationId();
-    const staged = safeSecrets(message.secrets || this.#draft.secrets);
-    const captured = messageSnapshot(this.#contextualizeDraftMessage({
-      ...message,
-      ...(this.#repository.secretAttachments() === true ? { secret_ids: staged.map((secret) => secret.secret_id) } : {}),
-    }, shareContext));
+    const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
     const originalDraft = {
       ...draftSnapshot(this.#draft),
       body: captured.body,
@@ -599,14 +619,7 @@ class ChatController {
       secrets: staged,
     };
     const call = this.#repository.currentCall();
-    this.#draft = {
-      ...EMPTY_DRAFT,
-      attachments: [],
-      revision: this.#draft.revision + 1,
-      attachmentRevision: this.#draft.attachmentRevision + 1,
-    };
-    this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    void this.#cacheDraft?.write({ body: "", attachments: [], secrets: [], owner: this.#draftOwner });
+    this.#clearSentDraft(standalone);
     const submission = Object.freeze({
       operationId,
       creationId: `creation:${operationId}`,
@@ -615,6 +628,7 @@ class ChatController {
       message: captured,
       originalDraft: Object.freeze(originalDraft),
       clearedDraftRevision: this.#draft.revision,
+      standalone,
       scopeEpoch: this.#repository.epoch,
       threadPostOperations: this.#repository.threadPostOperations(),
       call,
@@ -1136,7 +1150,7 @@ class ChatController {
   #restoreDurableFailure(recovery) {
     if (recovery.status !== "rejected" || this.#restoredDurableFailures.has(recovery.operationId)) return;
     this.#restoredDurableFailures.add(recovery.operationId);
-    if (!this.#draft.body && !this.#draft.attachments.length) {
+    if (!holdsUserContent(this.#draft)) {
       this.writeDraft({
         body: recovery.body,
         attachments: recovery.operation.draft?.attachments || [],
@@ -1161,7 +1175,7 @@ class ChatController {
     });
     const draftRevision = this.#draft.revision;
     const result = await this.post(submission);
-    if (this.#draft.revision === draftRevision && this.#draft.body === draft.body) {
+    if (this.#draft.revision === draftRevision && holdsOnly(this.#draft, draft)) {
       this.writeDraft(EMPTY_DRAFT);
     }
     await this.dismissOperation(recovery.operationId);
@@ -1175,7 +1189,7 @@ class ChatController {
   restoreRejected(submission, error) {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(submission.address)) return "retired";
     this.#repository.assertSubmissionActive(submission);
-    if (this.#draft.revision !== submission.clearedDraftRevision) {
+    if (submission.standalone || this.#draft.revision !== submission.clearedDraftRevision) {
       this.#retainRejectedDraft(submission, error);
       return "retained";
     }

@@ -5,10 +5,9 @@
 // without the words in the box: those stay a draft.
 
 import { composerExpansionOf } from "./composerExpansion.js";
-import { composerPartIds } from "./composer.js";
+import { composerPartIds, paintPrimaryButton } from "./composer.js";
 import { mountComposerVoice } from "./composerVoice.js";
 import { primaryAction } from "./composerAction.js";
-import { ICON_SEND, ICON_SQUARE } from "./icons.js";
 import { notifyError } from "./notify.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
 import { releaseVoiceRecorder, voiceRecorderFor } from "./voiceRecordings.js";
@@ -19,21 +18,6 @@ const ATTACHMENTS_MAX = 10;
 /** Where each recording was uploaded. Kept past a view, like the recording:
  *  a failed message must still be known as the one that carried it. */
 const uploads = new WeakMap();
-
-function paintButton(send, { action, label, disabled }) {
-  if (send.dataset.action !== action) {
-    // Only a change of icon moves; the first paint finds Send already there.
-    if (send.dataset.action || action !== "send") {
-      send.dataset.swapped = "";
-      send.innerHTML = action === "send" ? ICON_SEND : ICON_SQUARE;
-    }
-    send.dataset.action = action;
-  }
-  send.disabled = disabled;
-  if (send.title === label) return;
-  send.title = label;
-  send.setAttribute("aria-label", label);
-}
 
 /**
  * `key` names the conversation or task the recording belongs to, and
@@ -102,7 +86,7 @@ export function mountVoiceMessage(root, {
       const blocked = phase === "ready" && !enabled;
       const next = primaryAction({ voice: phase, voiceBlocked: blocked, hasText, hasAttachments, agentRunning });
       const sends = next.action === "send";
-      paintButton(send, {
+      paintPrimaryButton(send, {
         action: next.action,
         label: sends ? (blocked && reason) || label : next.label,
         disabled: next.disabled || (sends && busy),

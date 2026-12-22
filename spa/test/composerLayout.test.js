@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { composerHtml, composerPartIds, paintSendControl, sendControlHtml } from "../src/core/composer.js";
+import { composerHtml, composerPartIds, sendControlHtml } from "../src/core/composer.js";
 
 const styles = ["../src/styles.css", "../src/styles/shell.css", "../src/styles/composer.css"]
   .map((path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8"))
@@ -83,7 +83,7 @@ describe("the send control", () => {
 
   it("is a stop square when a turn can be stopped and the draft is empty", () => {
     const html = markup({ canInterrupt: true });
-    expect(html).toContain('data-action="stop"');
+    expect(html).toContain('data-action="stop-agent"');
     expect(html).toContain('aria-label="Stop agent"');
     expect(html).toContain("lucide-square");
   });
@@ -103,20 +103,6 @@ describe("the send control", () => {
     const parts = composerPartIds("i");
     expect(markup()).toContain(`id="${parts.sendControl}"`);
     expect(sendControlHtml({ sendId: "s", canInterrupt: false })).toContain('id="s"');
-    expect(sendControlHtml({ sendId: "s", canInterrupt: true })).toContain('data-action="stop"');
-  });
-
-  // The icon eases in when Send becomes Stop, never as the page first paints.
-  it("marks the control as swapped only when a painted action changes", () => {
-    const control = { innerHTML: "", dataset: {} };
-    const idle = sendControlHtml({ sendId: "s" });
-    const stop = sendControlHtml({ sendId: "s", canInterrupt: true });
-    expect(paintSendControl(control, idle, null)).toBe(true);
-    expect(control.dataset.swapped).toBeUndefined();
-    expect(paintSendControl(control, idle, idle)).toBe(false);
-    expect(control.dataset.swapped).toBeUndefined();
-    expect(paintSendControl(control, stop, idle)).toBe(true);
-    expect(control.innerHTML).toBe(stop);
-    expect(control.dataset.swapped).toBe("");
+    expect(sendControlHtml({ sendId: "s", canInterrupt: true })).toContain('data-action="stop-agent"');
   });
 });

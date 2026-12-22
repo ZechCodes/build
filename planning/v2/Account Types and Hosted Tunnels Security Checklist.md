@@ -114,18 +114,23 @@ still open/hash `/proc/<pid>/exe`. Hard zero cannot be raised unprivileged:
 startup therefore retains soft zero and emits a fixed warning that a collector
 ignoring `%c` may retain notes. Other setup failures fail closed.
 
-Ordinary bridge-owned command constructors force fork; a committed source guard
-(`bridge/tests/core_dump_command_guard.rs`) rejects new raw constructors outside
-`core_dump::command` in production sources. The connector constructs its Tokio
-command from that protected standard command. The atfork hook opens its proc
-filter before clearing child dumpability with `0 as libc::c_ulong`, then reads
-the current hard limit with raw `getrlimit` and clamps both restored limits to
-it. Captured startup limits/filter remain immutable. It writes the original
-filter through the descriptor and closes it. Const native TLS, the immutable
-snapshot pointer and raw `open/prctl/getrlimit/setrlimit/write/close/_exit` are
-the only hook operations: no allocation, locks or logging. An ordinary child
-is non-dumpable until exec discards inherited daemon memory; a fork without
-exec retains that protection. portable-pty/libgit2 need no patches.
+Ordinary Linux bridge-owned commands normally spawn the restore shim, which
+restores the launch limits and filter in a fresh address space before execing
+the target. Both restored limits are clamped to the current hard limit. The
+source guard (`bridge/tests/core_dump_command_guard.rs`) rejects new raw
+constructors outside the protected factory in production sources. The connector
+constructs its Tokio command from the factory's explicit fork path. That path
+also serves callers that need direct exec errors or their own pre-exec hooks.
+
+For an ordinary full fork, including portable-pty and libgit2 forks that reach
+`pthread_atfork`, the atfork hook opens its proc filter before clearing child
+dumpability with `0 as libc::c_ulong`. It reads the current hard limit with
+raw `getrlimit` and clamps both restored limits. Captured startup limits and
+filter remain immutable. The hook writes the original filter through the
+descriptor and closes it. Const native TLS, the immutable snapshot pointer,
+and raw `open/prctl/getrlimit/setrlimit/write/close/_exit` keep the hook free of
+allocation, locks, and logging. An ordinary child remains non-dumpable while
+it holds inherited daemon memory, including when it never execs.
 
 A scoped const-TLS marker keeps connector forks on the bridge policy until
 connector pre-exec sets **hard and soft `RLIMIT_CORE=min(1, current hard)`,

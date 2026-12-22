@@ -166,7 +166,7 @@ function standOn(route) {
   return hashFromRoute(route);
 }
 
-function applyRoute(route, { newEntry = false, automaticReviewOpening = false, trigger } = {}) {
+function applyRoute(route, { trigger, ...entry } = {}) {
   route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
@@ -183,6 +183,10 @@ function applyRoute(route, { newEntry = false, automaticReviewOpening = false, t
     renderSettingsEntry();
     return;
   }
+  acceptWorkRoute(hash, entry);
+}
+
+function acceptWorkRoute(hash, { newEntry = false, automaticReviewOpening = false }) {
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
@@ -604,15 +608,19 @@ function sameRoute(a, b) {
 function openSettingsOver() {
   if (modalDispose && mountedRoute) return; // already open — the modal owns which section shows
   const returned = projectSettingsReturn();
-  const background = returned?.backgroundHash ? routeFromHash(returned.backgroundHash) : settingsReturnRoute;
-  const surviving = survivingRoute(background);
-  if (!mountedRoute || surviving !== background || (returned?.backgroundHash && !sameRoute(mountedRoute, surviving))) {
-    const opened = App.route;
-    App.route = surviving;
-    renderPage();
-    App.route = opened;
-  }
+  standPageUnderSettings(returned?.backgroundHash);
   modalDispose ??= renderSettingsModal(settingsReturnRoute, { returnTriggerId: returned?.id });
+}
+
+function standPageUnderSettings(returnedHash) {
+  const background = returnedHash ? routeFromHash(returnedHash) : settingsReturnRoute;
+  const surviving = survivingRoute(background);
+  const isStanding = mountedRoute && surviving === background && (!returnedHash || sameRoute(mountedRoute, surviving));
+  if (isStanding) return;
+  const opened = App.route;
+  App.route = surviving;
+  renderPage();
+  App.route = opened;
 }
 
 /** Shut the modal, and say whether there was one. */

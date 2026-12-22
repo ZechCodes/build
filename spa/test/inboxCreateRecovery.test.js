@@ -744,3 +744,178 @@ it("stops a tab whose workspace is confirmed after another tab sent the create e
   expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-1" }]);
   expect(waiting.form.querySelector(".inbox-create-error").textContent).toContain("nothing was sent");
 });
+
+// One slot holds the unsent draft, and every tab shares it. A tab that is
+// behind may only clear the draft it knows.
+describe.each([["with", true], ["without", false]])("a newer draft saved in another tab, %s browser locks", (_name, locks) => {
+  beforeEach(() => { if (!locks) delete navigator.locks; });
+
+  const saved = () => new Promise((done) => setTimeout(done, 250));
+  const submit = (form) => form.dispatchEvent(new Event("submit", { cancelable: true }));
+  const rename = (form, name) => {
+    form.querySelector("[name=agent-label]").value = name;
+    form.querySelector("[name=agent-label]").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const nameIn = (dialog) => dialog.querySelector("[name=agent-label]").value;
+  const reopen = async () => {
+    await opened.close();
+    await open();
+  };
+
+  /** Draft "Rail" is open in this tab and in the stale one it answers. */
+  const railTwice = async () => {
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await saved();
+    const { form, opened: modal } = await openTab();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Rail");
+    return { form, modal, dialog: form.closest(".inbox-create") };
+  };
+
+  /** This tab saves the draft "Second" and closes its modal. */
+  const saveSecond = async () => {
+    await open({ projectKey: "dev-1/proj-1" });
+    expect(field("[name=agent-label]").value).toBe("");
+    fill("workspace", "Second");
+    await saved();
+    await opened.close();
+  };
+
+  /** "Rail" is finished here and "Second" saved, then the stale tab is refused. */
+  const refusedBehindSecond = async () => {
+    const stale = await railTwice();
+    await pressCreate();
+    await saveSecond();
+    submit(stale.form);
+    await flush();
+    expect(stale.form.querySelector(".inbox-create-error").textContent).toContain("already");
+    return stale;
+  };
+
+  const expectSecond = () => {
+    expect(field("[name=agent-label]").value).toBe("Second");
+    expect(field("[name=workspace]").value).toBe("ws-1");
+    expect(recovery().hidden).toBe(true);
+  };
+
+  it("keeps it when the stale tab starts over, and sends nothing", async () => {
+    const stale = await refusedBehindSecond();
+    const before = asked.length;
+    stale.form.querySelector("[data-create-start-over]").click();
+    await saved();
+    await stale.modal.close();
+    await open();
+    expectSecond();
+    expect(asked.slice(before)).toEqual([]);
+    expect(paramsOf("agent.add")).toHaveLength(1);
+    expect(bridge.agents.size).toBe(1);
+  });
+
+  it("keeps it when the stale tab starts over with an edit still waiting to be saved", async () => {
+    const stale = await refusedBehindSecond();
+    rename(stale.form, "Late edit");
+    stale.form.querySelector("[data-create-start-over]").click();
+    await saved();
+    await stale.modal.close();
+    await open();
+    expectSecond();
+    expect(paramsOf("agent.add")).toHaveLength(1);
+  });
+
+  it("shows it in the stale tab after starting over, so typing there cannot replace it unseen", async () => {
+    const stale = await refusedBehindSecond();
+    stale.form.querySelector("[data-create-start-over]").click();
+    await flush();
+    expect(nameIn(stale.dialog)).toBe("Second");
+    expect(stale.dialog.querySelector(".inbox-create-error").textContent).toContain("another tab");
+  });
+
+  it.each([["", "Rail"], [" with an edit still waiting to be saved", "Late edit"]])(
+    "keeps it when the stale tab creates its own draft%s", async (_when, name) => {
+      const stale = await railTwice();
+      let refuse;
+      answers["agent.add"] = () => new Promise((_done, reject) => { refuse = () => reject(new Error("The device is busy.")); });
+      await pressCreate();
+      await opened.close();
+      await saveSecond();
+      refuse();
+      await flush();
+
+      answers["agent.add"] = addAgent;
+      if (name !== "Rail") rename(stale.form, name);
+      submit(stale.form);
+      await saved();
+      expect(paramsOf("agent.add").map((params) => params.name).at(-1)).toBe(name);
+      expect(paramsOf("agent.add")).toHaveLength(2);
+      expect(bridge.agents.size).toBe(1);
+      await open();
+      expectSecond();
+    });
+
+  it("keeps a later edit of the same draft when the stale tab starts over", async () => {
+    const stale = await railTwice();
+    answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+    submit(stale.form);
+    await flush();
+    type("[name=agent-label]", "Rail, edited later");
+    await saved();
+    await opened.close();
+    stale.form.querySelector("[data-create-start-over]").click();
+    await saved();
+    await stale.modal.close();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Rail, edited later");
+    expect(recovery().textContent).toContain("Start over");
+  });
+
+  it("clears its own draft when nothing newer is saved", async () => {
+    answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await pressCreate();
+    field("[data-create-start-over]").click();
+    await flush();
+    expect(field("[name=agent-label]").value).toBe("");
+    await reopen();
+    expect(field("[name=agent-label]").value).toBe("");
+    expect(recovery().hidden).toBe(true);
+  });
+
+  it.each([["", "Rail"], [" and an edit still waiting to be saved", "Late edit"]])(
+    "keeps the draft%s when starting over could not be saved", async (_when, name) => {
+      answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+      await open({ projectKey: "dev-1/proj-1" });
+      fill("project");
+      await pressCreate();
+      const [first] = paramsOf("agent.add");
+      const put = IDBObjectStore.prototype.put;
+      const disk = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
+        if (!String(key).includes("ui-pending")) return put.call(this, record, key);
+        throw new DOMException("The disk is full.", "QuotaExceededError");
+      });
+      if (name !== "Rail") type("[name=agent-label]", name);
+      field("[data-create-start-over]").click();
+      await vi.waitFor(() => expect(error()).toContain("couldn’t start over"), { timeout: 5000 });
+      expect(field(".inbox-create-error").hidden).toBe(false);
+      expect(field("[name=agent-label]").value).toBe(name);
+      expect(recovery().hidden).toBe(false);
+      expect(field("[data-create-project]").disabled).toBe(false);
+      expect(field("[data-create-agent]").disabled).toBe(false);
+
+      await reopen();
+      expect(field("[name=agent-label]").value).toBe(name);
+      expect(recovery().hidden).toBe(false);
+      expect(paramsOf("agent.add")).toHaveLength(1);
+
+      disk.mockRestore();
+      field("[data-create-start-over]").click();
+      await flush();
+      expect(field("[name=agent-label]").value).toBe("");
+      await reopen();
+      expect(field("[name=agent-label]").value).toBe("");
+      answers["agent.add"] = addAgent;
+      await pressCreate();
+      expect(paramsOf("agent.add").at(-1).creation_id).not.toBe(first.creation_id);
+    });
+});

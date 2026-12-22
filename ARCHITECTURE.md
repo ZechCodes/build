@@ -8986,6 +8986,13 @@ for any reason. `composerVoice.js` covers the message field, and the text draft
 under it stays. What a recording is to the bridge is under Recordings in
 [Messages to agents](#messages-to-agents).
 
+Who may use the microphone is decided outside the SPA. The app server's
+`permissions-policy` header allows it to Build's own origin only.
+`desktop/src/security-policy.mjs` grants `media` only to the main frame
+of the Build origin, and only when audio is all that is asked for. The packaged
+Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
+`desktop/package.json`.
+
 `voiceAvailability.js` is the one rule for a recipient that cannot listen: the
 microphone is off and says why, and a finished recording can be played or
 discarded but not sent. It goes by `audio_input` on the running model, as the

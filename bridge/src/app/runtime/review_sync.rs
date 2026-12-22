@@ -1,24 +1,38 @@
 //! Daemon registration and post-persistence invalidation only.
+use crate::app::scopes::{OwnerChain, Reservation, ScopeLevel, ScopeSet};
+use crate::app::snapshot_projection::{WorkspaceReviewObservation, WorkspaceReviewReader};
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::{BoardLists, Kind};
-use crate::reviews::sync::{self, ReviewSyncHandle};
-use crate::timing::LoggedAppLock;
+use crate::reviews::sync::{self, reconcile::SyncResult, PublicationOutcome, ReviewSyncHandle};
+use crate::store::{Store, TrackerTaskPublication};
+use crate::timing::{FrameTimer, LoggedAppLock};
 use std::sync::{Arc, Weak};
+
+enum PublicationClaim {
+    Finished,
+    Retry,
+    Reserved(String, Reservation),
+}
 
 impl AppState {
     /// Explicit daemon startup; constructing an AppState never starts Git work.
     pub async fn spawn_review_sync(state: Arc<AppMutex>) -> Option<ReviewSyncHandle> {
         let weak = Arc::downgrade(&state);
-        let (store, reader) = off_the_workers(move || {
-            let app = state.lock().unwrap();
-            (app.store.clone(), app.workspace_review_reader())
+        let (store, reader, clock) = off_the_workers(move || {
+            let app = LoggedAppLock::lock_device_read(&state, "review.sync.start");
+            (
+                app.store.clone(),
+                app.workspace_review_reader(),
+                app.frame_clock.clone(),
+            )
         })
         .await;
         let store = store?;
         let alive = weak.clone();
         let admission_state = weak.clone();
         let authority = store.clone();
+        let publication_store = store.clone();
         let admission = Arc::new(move |task: &str| {
             // Immutable task ownership is resolved off the app lock; archive
             // and lease acquisition then serialize under that lock.
@@ -31,29 +45,185 @@ impl AppState {
             Arc::new(move || alive.strong_count() > 0),
             Arc::new(move |result| {
                 let Some(state) = weak.upgrade() else {
-                    return;
+                    return PublicationOutcome::Complete;
                 };
-                let observed = reader.load(&result.workspace_id);
-                let mut app = LoggedAppLock::lock(&state, "review.sync.publish");
-                app.apply_review_sync_result(&result, observed);
+                // Reconciliation has returned and dropped its capture journal
+                // and receiver ref locks before publication reserves any keys.
+                let timer = clock.frame("review.sync.publish");
+                Self::apply_review_sync_result(&state, &timer, &publication_store, &reader, result)
             }),
             admission,
         ))
     }
     fn apply_review_sync_result(
-        &mut self,
-        result: &sync::reconcile::SyncResult,
-        observed: Option<crate::app::snapshot_projection::WorkspaceReviewObservation>,
-    ) {
-        let Some(project) = self
-            .project_by_key(&result.project_path)
-            .map(|project| project.id.clone())
-        else {
-            return;
+        state: &AppMutex,
+        timer: &FrameTimer,
+        store: &Store,
+        reader: &WorkspaceReviewReader,
+        result: &SyncResult,
+    ) -> PublicationOutcome {
+        let Some(observed) = reader.load(&result.workspace_id) else {
+            // A failed SQL observation leaves the saved change queued.
+            return PublicationOutcome::SqlError;
         };
-        self.publish_review_observation(&project, &result.task_id, &result.workspace_id, observed);
-        self.changes.note_kind(&result.workspace_id, Kind::State);
+        let ancestors = match store.task_stall_ancestor_ids(&result.project_path, &result.task_id) {
+            Ok(ancestors) => ancestors,
+            Err(error) => {
+                eprintln!("review sync task ancestors {}: {error}", result.task_id);
+                return PublicationOutcome::SqlError;
+            }
+        };
+        let (project, grant) =
+            match Self::reserve_review_sync_publication(state, timer, result, &ancestors) {
+                PublicationClaim::Reserved(project, grant) => (project, grant),
+                PublicationClaim::Finished => return PublicationOutcome::Complete,
+                PublicationClaim::Retry => return PublicationOutcome::Retry,
+            };
+
+        // Keep Task/Workspace reserved while reading the committed task write off lock.
+        let publication = match store.load_review_sync_task_publication(
+            &result.project_path,
+            &result.task_id,
+            &ancestors,
+        ) {
+            Ok(publication) => publication,
+            Err(error) => {
+                eprintln!("review sync task observation {}: {error}", result.task_id);
+                return PublicationOutcome::SqlError;
+            }
+        };
+        let mut app = timer.lock_reserved(state, grant);
+        let Some(publication) = publication else {
+            // The task was removed or moved. Its old owner still needs invalidation.
+            app.note_review_sync_invalidations(&project, result, &ancestors);
+            return PublicationOutcome::Complete;
+        };
+        app.install_review_sync_result(&project, result, observed, &publication)
+    }
+
+    fn install_review_sync_result(
+        &mut self,
+        project: &str,
+        result: &SyncResult,
+        observed: WorkspaceReviewObservation,
+        publication: &TrackerTaskPublication,
+    ) -> PublicationOutcome {
+        let workspace = &result.workspace_id;
+        if self.workspaces.get(workspace).is_some() {
+            let matches_task = |observation: &WorkspaceReviewObservation| {
+                publication
+                    .current
+                    .review
+                    .as_ref()
+                    .is_some_and(|summary| observation.matches(summary))
+            };
+            if matches_task(&observed) {
+                self.install_workspace_review_observation(workspace, observed);
+            } else if observed.names_task(&result.task_id)
+                && !self
+                    .workspace_review_observation(workspace)
+                    .is_some_and(matches_task)
+            {
+                // Close or refresh committed between the SQL reads. Read both again.
+                return PublicationOutcome::Retry;
+            }
+            if self
+                .workspace_review_observation(workspace)
+                .is_some_and(|current| {
+                    current.names_task(&result.task_id) && !matches_task(current)
+                })
+            {
+                // A newer observation won installation, or the workspace's
+                // replacement is still settling. Retry without changing that row.
+                return PublicationOutcome::Retry;
+            }
+        }
+        // A retained task can outlive its workspace or link to a historical review.
+        // Maintenance may already have installed both rows. Subscribers still need notices.
+        self.publish_review_sync_tasks(project, publication);
+        self.note_review_sync_workspace(workspace);
+        PublicationOutcome::Complete
+    }
+
+    fn note_review_sync_invalidations(
+        &self,
+        project: &str,
+        result: &SyncResult,
+        ancestors: &[String],
+    ) {
+        let tasks = std::iter::once(result.task_id.clone())
+            .chain(ancestors.iter().cloned())
+            .collect::<Vec<_>>();
+        self.changes.note_tasks(project, &tasks);
+        self.note_review_sync_workspace(&result.workspace_id);
+    }
+
+    fn note_review_sync_workspace(&self, workspace: &str) {
+        self.changes.note_kind(workspace, Kind::State);
         self.changes.note_board_lists(BoardLists::WORKSPACES);
+    }
+
+    fn reserve_review_sync_publication(
+        state: &AppMutex,
+        timer: &FrameTimer,
+        result: &SyncResult,
+        ancestors: &[String],
+    ) -> PublicationClaim {
+        let app = LoggedAppLock::lock_device_read(state, "review.sync.claims");
+        let Some(project) = app.project_by_key(&result.project_path) else {
+            // There is no registered owner to notify. Project retirement owns its notices.
+            return PublicationClaim::Finished;
+        };
+        let Some((project, claims)) = app.review_sync_publication_claims(result, ancestors) else {
+            // A workspace rehomed under another project must keep its new owner's data.
+            app.note_review_sync_invalidations(&project.id, result, ancestors);
+            return PublicationClaim::Finished;
+        };
+        drop(app);
+        let grant = state
+            .scopes()
+            .reserve(timer.family(), claims.clone(), None)
+            .expect("unbounded review publication reservation");
+        let app = timer.lock_reserved(state, grant);
+        if app.review_sync_publication_claims(result, ancestors) != Some((project.clone(), claims))
+            || app.workspace_review_publication_pending(&result.workspace_id)
+        {
+            // Re-resolve moved owners and wait for a lifecycle producer to settle or drop.
+            return PublicationClaim::Retry;
+        }
+        PublicationClaim::Reserved(project, Reservation::from(app))
+    }
+
+    fn review_sync_publication_claims(
+        &self,
+        result: &SyncResult,
+        ancestors: &[String],
+    ) -> Option<(String, ScopeSet)> {
+        let project = &self.project_by_key(&result.project_path)?.id;
+        if self
+            .workspaces
+            .get(&result.workspace_id)
+            .is_some_and(|workspace| workspace.project_id != *project)
+        {
+            return None;
+        }
+        let owner = OwnerChain {
+            task: Some(result.task_id.clone()),
+            workspaces: vec![result.workspace_id.clone()],
+            ..OwnerChain::project(project)
+        };
+        let mut claims = ScopeSet::builder()
+            .exclusive(&owner, ScopeLevel::Task)
+            .exclusive(&owner, ScopeLevel::Workspace);
+        // A received revision can move the task and clear a parent's stall.
+        for task in ancestors {
+            let owner = OwnerChain {
+                task: Some(task.clone()),
+                ..OwnerChain::project(project)
+            };
+            claims = claims.exclusive(&owner, ScopeLevel::Task);
+        }
+        Some((project.clone(), claims.build()))
     }
 }
 
@@ -65,7 +235,14 @@ struct ReviewSyncLease {
 impl ReviewSyncLease {
     fn enter(state: &Weak<AppMutex>, key: &str) -> Option<Self> {
         let shared = state.upgrade()?;
-        let mut app = shared.lock().ok()?;
+        let mut app = LoggedAppLock::lock_planned(&shared, "review.sync.admit", |app| {
+            let project = app.project_id_for_archive_key(key)?;
+            Some(
+                ScopeSet::builder()
+                    .exclusive(&OwnerChain::project(&project), ScopeLevel::Project)
+                    .build(),
+            )
+        });
         if app
             .archived_project_keys()
             .iter()
@@ -128,11 +305,56 @@ mod tests {
             persisted: true,
             retry: false,
         };
-        let before = app.changes.board_revision();
-        app.apply_review_sync_result(&result, None);
+        let (project, claims) = app.review_sync_publication_claims(&result, &[]).unwrap();
+        assert_eq!(project, sibling);
+        let owner = OwnerChain {
+            task: Some(result.task_id.clone()),
+            workspaces: vec![result.workspace_id.clone()],
+            ..OwnerChain::project(&sibling)
+        };
+        assert!(claims.includes(
+            &ScopeSet::builder()
+                .exclusive(&owner, ScopeLevel::Task)
+                .exclusive(&owner, ScopeLevel::Workspace)
+                .build()
+        ));
+        assert!(!claims.includes(&ScopeSet::legacy_exclusive()));
+
+        let store = Store::new(dir.path().join("tasks")).unwrap();
+        app.store = Some(store.clone());
+        let reader = app.workspace_review_reader();
+        let clock = app.frame_clock.clone();
+        let bus = crate::changes::ChangeBus::new(Duration::ZERO);
+        app.changes = bus.clone();
+        let (sender, _rx, _) = crate::carrier::SessionSender::observable("uuid-review-sync");
+        for (id, entity, kind) in [
+            ("tasks", sibling.as_str(), "tasks"),
+            ("workspace", result.workspace_id.as_str(), "state"),
+        ] {
+            bus.try_subscribe(
+                &sender,
+                serde_json::from_value(serde_json::json!({
+                    "subscription_id":id, "scope":{"kind":"entity","id":entity}, "kinds":[kind]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let state = AppMutex::new(app);
+        let timer = clock.frame("review.sync.publish");
+        let before = bus.board_revision();
+        assert_eq!(
+            AppState::apply_review_sync_result(&state, &timer, &store, &reader, &result),
+            PublicationOutcome::Complete
+        );
         assert!(
-            app.changes.board_revision() > before,
-            "UUID-keyed review sync must publish its task and workspace invalidation"
+            bus.board_revision() > before,
+            "UUID-keyed review sync must publish board invalidation"
+        );
+        assert_eq!(
+            bus.flush(),
+            2,
+            "UUID-keyed review sync must notify its task and workspace subscribers"
         );
     }
 

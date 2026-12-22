@@ -230,6 +230,9 @@ impl AppState {
             watched,
         } in refresh.0
         {
+            if self.project_review_publication_pending(&scope.id) {
+                continue;
+            }
             if self
                 .projects
                 .get(&scope.id)

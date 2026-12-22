@@ -224,6 +224,315 @@ async fn background_observation_sql_finishes_while_app_mutex_is_held() {
     drop(service);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_background_review_observations_leave_the_newer_close_or_refresh_published() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    for (method, level) in [
+        ("tasks.review.close", ScopeLevel::Task),
+        ("tasks.review.refresh", ScopeLevel::Workspace),
+    ] {
+        let (_home, _repository, shared, opened) = fixture();
+        let task = opened["task"]["id"].as_str().unwrap();
+        let workspace = opened["review"]["workspace_id"].as_str().unwrap();
+        let working = std::path::Path::new(
+            opened["review"]["bindings"][0]["working_repository"]
+                .as_str()
+                .unwrap(),
+        );
+        let (project, store) = {
+            let mut app = shared.lock().unwrap();
+            review_call(&mut app, "tasks.watch", json!({"task_id":task}));
+            (
+                app.workspaces.get(workspace).unwrap().project_id.clone(),
+                app.store.clone().unwrap(),
+            )
+        };
+        let push = |name: &str| {
+            std::fs::write(working.join(name), "review content").unwrap();
+            git_in(working, &["add", name]);
+            git_in(working, &["commit", "-m", name]);
+            git_in(working, &["push"]);
+        };
+        push("background.txt");
+        let (before, loaded) = gates(&shared);
+        let mut service = AppState::spawn_review_sync(shared.clone()).await.unwrap();
+        before.wait_for_arrival();
+        before.release();
+        loaded.wait_for_arrival();
+        {
+            let mut app = shared.lock().unwrap();
+            app.off_lock_review_observation_gate = None;
+            app.off_lock_review_observation_loaded = None;
+        }
+        let committed = store.load_review(task).unwrap().unwrap();
+        assert_eq!(committed.version, 2);
+        if method == "tasks.review.refresh" {
+            push("explicit.txt");
+        }
+        let mut request = json!({"task_id":task, "expected_version":2});
+        if method == "tasks.review.close" {
+            request["description"] = json!("Close the PR");
+        }
+        let newer = defer(&shared, method, &request)
+            .expect("the newer review job runs off lock")
+            .run();
+        let finish = |done| {
+            shared
+                .lock()
+                .unwrap()
+                .apply_deferred(method, &request, done)
+                .unwrap();
+        };
+        let pending_refresh = if level == ScopeLevel::Workspace {
+            // Refresh has committed, with its publication still outstanding.
+            Some(newer)
+        } else {
+            finish(newer);
+            None
+        };
+        let owner = OwnerChain {
+            task: Some(task.to_owned()),
+            workspaces: (level == ScopeLevel::Workspace)
+                .then(|| workspace.to_owned())
+                .into_iter()
+                .collect(),
+            ..OwnerChain::project(project)
+        };
+        let hold = shared
+            .scopes()
+            .reserve(
+                "test.review_owner",
+                ScopeSet::builder().exclusive(&owner, level).build(),
+                None,
+            )
+            .unwrap();
+        let versions = || {
+            let root = shared.read_view().load();
+            let board = root.get("board.list", "").unwrap();
+            let watched = board["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["task_id"] == task)
+                .expect("the review task is watched");
+            let workspace = root.get("workspace.get", workspace).unwrap();
+            (
+                watched["review_summary"]["version"].clone(),
+                workspace["active_review"]["version"].clone(),
+            )
+        };
+        let accepted = versions();
+        let turn = service.wait_for_completed_turn();
+        tokio::pin!(turn);
+        assert!(futures_util::poll!(turn.as_mut()).is_pending());
+        loaded.release();
+        shared.scopes().wait_for_queue_len(1);
+        drop(hold);
+        tokio::time::timeout(Duration::from_secs(10), turn)
+            .await
+            .unwrap();
+        assert_eq!(versions(), accepted, "stale publication after {method}");
+        if let Some(done) = pending_refresh {
+            finish(done);
+        }
+        assert_eq!(versions(), (json!(3), json!(3)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_close_publishes_the_revision_saved_while_it_was_pending() {
+    assert_failed_lifecycle_publishes_saved_revision("tasks.review.close").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_refresh_publishes_the_revision_saved_while_it_was_pending() {
+    assert_failed_lifecycle_publishes_saved_revision("tasks.review.refresh").await;
+}
+
+async fn assert_failed_lifecycle_publishes_saved_revision(method: &str) {
+    let probe = BackgroundPublication::new();
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    assert_eq!(probe.versions(), (json!(1), json!(1)));
+
+    let done = job.run();
+    let error = probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .expect_err("the newly saved revision superseded the pending request");
+    assert!(error.contains("stale_version"), "{error}");
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_sync_retries_after_a_pending_publication_is_dropped() {
+    let probe = BackgroundPublication::new();
+    let workspace = probe.opened["review"]["workspace_id"].as_str().unwrap();
+    let pending = {
+        let mut app = probe.state.lock().unwrap();
+        let project = app.workspaces.get(workspace).unwrap().project_id.clone();
+        app.hold_review_publication(&project, workspace)
+    };
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    assert_eq!(probe.versions(), (json!(1), json!(1)));
+
+    drop(pending);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            service.wait_for_completed_turn().await;
+            if probe.versions() == (json!(2), json!(2)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the saved revision is retried after the pending publication drops");
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn maintenance_publishing_first_still_sends_review_sync_notices() {
+    let probe = BackgroundPublication::new();
+    let (mut service, loaded) = probe.park_sync().await;
+    let inputs = probe.state.lock().unwrap().capture_maintenance_inputs();
+    let results = inputs.load();
+    let projection = probe
+        .state
+        .lock()
+        .unwrap()
+        .install_maintenance_results(results)
+        .unwrap();
+    let candidate = projection.assemble();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(candidate);
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    assert_eq!(probe.bus.flush(), 0, "the sync has yet to notify");
+    finish_background_turn(&mut service, loaded).await;
+    probe.assert_notices();
+}
+
+struct BackgroundPublication {
+    _home: tempfile::TempDir,
+    _repository: tempfile::TempDir,
+    state: Arc<AppMutex>,
+    bus: Arc<crate::changes::ChangeBus>,
+    _sender: crate::carrier::SessionSender,
+    _receiver: tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+    opened: Value,
+}
+
+impl BackgroundPublication {
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let (repository, mut app, project) = tracked(home.path());
+        let workspace = workspace(&mut app, &project, "review publication");
+        let opened = wire_actions::open(&mut app, &workspace);
+        review_call(
+            &mut app,
+            "tasks.watch",
+            json!({"task_id":opened["task"]["id"]}),
+        );
+        app.initialize_snapshot_projection();
+        let bus = crate::changes::ChangeBus::new(Duration::ZERO);
+        app.changes = bus.clone();
+        let (sender, receiver, _) = crate::carrier::SessionSender::observable("review-publication");
+        for (subscription, entity, kind) in [
+            ("tasks", project, "tasks"),
+            ("workspace", workspace, "state"),
+        ] {
+            bus.try_subscribe(
+                &sender,
+                serde_json::from_value(json!({
+                    "subscription_id":subscription, "scope":{"kind":"entity","id":entity},
+                    "kinds":[kind]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        Self {
+            _home: home,
+            _repository: repository,
+            state: Arc::new(AppMutex::new(app)),
+            bus,
+            _sender: sender,
+            _receiver: receiver,
+            opened,
+        }
+    }
+
+    async fn park_sync(&self) -> (crate::reviews::sync::ReviewSyncHandle, OffLockGateHandle) {
+        let working = std::path::Path::new(
+            self.opened["review"]["bindings"][0]["working_repository"]
+                .as_str()
+                .unwrap(),
+        );
+        std::fs::write(working.join("saved.txt"), "review revision").unwrap();
+        git_in(working, &["add", "saved.txt"]);
+        git_in(working, &["commit", "-m", "Save a review revision"]);
+        git_in(working, &["push"]);
+        let (waiting, loaded) = gates(&self.state);
+        let service = AppState::spawn_review_sync(self.state.clone())
+            .await
+            .unwrap();
+        waiting.wait_for_arrival();
+        drop(waiting);
+        loaded.wait_for_arrival();
+        let mut app = self.state.lock().unwrap();
+        app.off_lock_review_observation_gate = None;
+        app.off_lock_review_observation_loaded = None;
+        (service, loaded)
+    }
+
+    fn versions(&self) -> (Value, Value) {
+        let task = &self.opened["task"]["id"];
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        let view = self.state.read_view().load();
+        let board = view.get("board.list", "").unwrap();
+        let watched = board["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == *task)
+            .expect("the review task is watched");
+        let workspace = view.get("workspace.get", workspace).unwrap();
+        (
+            watched["review_summary"]["version"].clone(),
+            workspace["active_review"]["version"].clone(),
+        )
+    }
+
+    fn assert_notices(&self) {
+        assert_eq!(
+            self.bus.flush(),
+            2,
+            "the task and workspace subscribers must both be notified"
+        );
+    }
+}
+
+async fn finish_background_turn(
+    service: &mut crate::reviews::sync::ReviewSyncHandle,
+    loaded: OffLockGateHandle,
+) {
+    let turn = service.wait_for_completed_turn();
+    tokio::pin!(turn);
+    assert!(futures_util::poll!(turn.as_mut()).is_pending());
+    drop(loaded);
+    tokio::time::timeout(Duration::from_secs(10), turn)
+        .await
+        .unwrap();
+}
+
 mod delayed_lifecycle_observations_preserve_newer_close_and_replacement {
     use super::assert_delayed_observation_preserves_replacement;
 
@@ -358,7 +667,6 @@ fn close_writer_rejects_review_version_changed_after_admission() {
             "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":"approve"}
         }),
     );
-    let accepted = published_statuses(&shared.lock().unwrap(), &opened);
     let done = job.run();
     let mut app = shared.lock().unwrap();
     let error = app
@@ -378,7 +686,10 @@ fn close_writer_rejects_review_version_changed_after_admission() {
         review.pull_request.unwrap().status,
         crate::reviews::model::PullRequestStatus::Approved
     );
-    assert_eq!(published_statuses(&app, &opened), accepted);
+    assert_eq!(
+        published_statuses(&app, &opened),
+        (json!("approved"), json!("approved"))
+    );
 }
 
 fn task_actions(app: &mut AppState, owner: &str, agent: &str) -> Vec<Value> {

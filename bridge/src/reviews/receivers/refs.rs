@@ -5,6 +5,14 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// What a removal does with a `packed-refs` entry at another commit than the
+/// loose ref that hides it.
+#[derive(Clone, Copy)]
+enum DifferingPackedEntry {
+    Refuse,
+    Discard,
+}
+
 /// Only the holder of this repository's packed-refs lock can reuse its lease.
 pub(crate) struct PackedReferenceLease<'a> {
     directory: PathBuf,
@@ -228,20 +236,24 @@ pub(crate) fn remove_expected_reference_checked(
     remove_expected_reference_finalized(repository, reference, expected, checkpoint, || Ok(()))
 }
 
-pub(crate) fn remove_expected_reference_checked_with_recovery_wait(
+/// Remove a ref whose current tip the caller has just read and no longer needs.
+/// Moving a packed ref leaves its old `packed-refs` entry behind the loose ref,
+/// where Git ignores it, so that entry goes too. A tip that moved since it was
+/// read is still refused.
+pub(crate) fn remove_observed_reference(
     repository: &git2::Repository,
     reference: &str,
-    expected: git2::Oid,
-    recovery_wait: RecoveryWait,
+    observed: git2::Oid,
     checkpoint: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     remove_expected_reference_finalized_with_recovery_wait(
         repository,
         reference,
-        expected,
+        observed,
         checkpoint,
         || Ok(()),
-        recovery_wait,
+        RecoveryWait::TryOnly,
+        DifferingPackedEntry::Discard,
     )
 }
 
@@ -260,6 +272,7 @@ pub(crate) fn remove_expected_reference_finalized(
         checkpoint,
         finalize,
         RecoveryWait::Wait,
+        DifferingPackedEntry::Refuse,
     )
 }
 
@@ -270,6 +283,7 @@ fn remove_expected_reference_finalized_with_recovery_wait(
     checkpoint: impl FnOnce() -> Result<(), String>,
     finalize: impl FnOnce() -> Result<(), String>,
     recovery_wait: RecoveryWait,
+    differing: DifferingPackedEntry,
 ) -> Result<(), String> {
     validate_reference(reference)?;
     let directory = repository.commondir();
@@ -290,20 +304,23 @@ fn remove_expected_reference_finalized_with_recovery_wait(
         return Err(format!("review ref changed: {reference}"));
     }
     let packed_path = directory.join("packed-refs");
-    let packed = packed_without_reference(&packed_path, reference, expected)?;
+    let packed = packed_without_entry(&packed_path, reference, expected, differing)?;
     let loose_path = directory.join(reference);
     ref_guard.verify_owned()?;
     packed_guard.verify_owned()?;
-    if read_regular_optional(&loose_path)?.is_some() {
-        fs::remove_file(&loose_path).map_err(|error| error.to_string())?;
-        sync_parent(&loose_path)?;
-    }
+    let has_loose = read_regular_optional(&loose_path)?.is_some();
+    // The packed entry goes first, as in native Git: an interruption must not
+    // reveal an outdated packed commit as the tip. Both locks stay held.
     if let Some(bytes) = packed {
         packed_file
             .write_all(&bytes)
             .and_then(|()| packed_file.sync_all())
             .map_err(|error| error.to_string())?;
         packed_guard.publish_retaining_lock(&packed_path)?;
+    }
+    if has_loose {
+        fs::remove_file(&loose_path).map_err(|error| error.to_string())?;
+        sync_parent(&loose_path)?;
     }
     ref_guard.verify_owned()?;
     packed_guard.verify_owned()?;
@@ -379,6 +396,15 @@ pub(crate) fn packed_without_reference(
     reference: &str,
     expected: git2::Oid,
 ) -> Result<Option<Vec<u8>>, String> {
+    packed_without_entry(path, reference, expected, DifferingPackedEntry::Refuse)
+}
+
+fn packed_without_entry(
+    path: &Path,
+    reference: &str,
+    expected: git2::Oid,
+    differing: DifferingPackedEntry,
+) -> Result<Option<Vec<u8>>, String> {
     let Some(bytes) = read_regular_optional(path)? else {
         return Ok(None);
     };
@@ -392,7 +418,7 @@ pub(crate) fn packed_without_reference(
             continue;
         }
         removing_peeled = false;
-        if packed_line_matches(line, reference, expected)? {
+        if packed_line_matches(line, reference, expected, differing)? {
             if removed {
                 return Err("review packed ref has duplicate entries".into());
             }
@@ -405,15 +431,23 @@ pub(crate) fn packed_without_reference(
     Ok(removed.then_some(kept))
 }
 
-fn packed_line_matches(line: &str, reference: &str, expected: git2::Oid) -> Result<bool, String> {
+fn packed_line_matches(
+    line: &str,
+    reference: &str,
+    expected: git2::Oid,
+    differing: DifferingPackedEntry,
+) -> Result<bool, String> {
     let Some((oid, name)) = line.trim_end().split_once(' ') else {
         return Ok(false);
     };
     if name != reference {
         return Ok(false);
     }
-    if git2::Oid::from_str(oid).map_err(|error| error.to_string())? != expected {
-        return Err(format!("review packed ref changed: {reference}"));
+    let matches = git2::Oid::from_str(oid).map_err(|error| error.to_string())? == expected;
+    match differing {
+        DifferingPackedEntry::Refuse if !matches => {
+            Err(format!("review packed ref changed: {reference}"))
+        }
+        _ => Ok(true),
     }
-    Ok(true)
 }

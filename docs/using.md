@@ -388,11 +388,42 @@ stop the bridge before deliberately restoring a config.
 
 ## Work isolation
 
-Build uses Git worktrees by default. For copy-on-write checkouts, install the
+Build uses Git worktrees by default. Copy-on-write checkouts need the
 [Rift CLI](https://github.com/anomalyco/rift#install) on the machine running the
-bridge and make `rift` available on the bridge's `PATH`. Select **Rift
-(copy-on-write)** in Work isolation settings, either as that device's default
-or as a project override. The choice applies to new checkouts.
+bridge. Once it is there, select **Rift (copy-on-write)** in Work isolation
+settings, either as that device's default or as a project override. The choice
+applies to new checkouts.
+
+### Install Rift
+
+If the device has no Rift, open its settings, find **Work isolation** and choose
+**Install Rift**. You do not need a project first. The confirmation names the
+device and the version. Build then downloads that release from Rift's GitHub
+page, verifies its checksum, installs it for the current user without
+administrator access, and checks that it works. Your isolation setting stays as
+it is until you select Rift.
+
+- Build uses a `rift` already on the bridge's `PATH` and never replaces it. If
+  that one does not work with Build, update or remove it yourself.
+- Build can install Rift on Linux x64 (glibc 2.39 or newer) and on macOS. On
+  other platforms the settings say why it is not offered.
+- Copy-on-write needs APFS on macOS, or a filesystem such as Btrfs or XFS with
+  reflinks on Linux. If Build knows the checkouts folder cannot do it, the
+  settings say so. Otherwise it is confirmed when the first checkout is made.
+- **Check again** appears when Rift is installed but Build could not verify it
+  or refresh the settings. It does not download anything.
+- The device's setting follows the first project on it. If Rift cannot copy that
+  project, for example because it is a linked Git worktree, the settings give
+  that reason before and after the install, and Rift stays unavailable there
+  until the project changes.
+- If the device's bridge is too old to offer this, update Build there, or
+  install the Rift CLI yourself and make `rift` available on the bridge's
+  `PATH`.
+
+Build keeps its copy at `~/.local/share/build-bridge/rift/bin/rift` and leaves
+your `PATH` and shell settings alone. It does not update Rift by itself.
+
+### How isolation is chosen
 
 A project without its own override inherits its environment's isolation
 setting, then the device default if the environment has no setting. In
@@ -405,7 +436,7 @@ keep their isolation.
 Rift owns filesystem cloning and snapshot creation. Build requests full copies
 to retain ignored build caches, skips Rift hooks, and checks out the task's
 branch for Git sources. Workspace completion verifies pushes and retains files
-with either backend. Build does not install or update Rift for you.
+with either backend.
 
 The first Rift task initializes its source project. On Btrfs, Rift may convert
 the source directory into a subvolume; on other supported filesystems it

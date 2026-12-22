@@ -52,9 +52,10 @@ const tabOf = (route) => ([FILES_TAB, WORKSPACES_TAB, CHANGES_TAB].includes(rout
 
 /** Line two of a workspace row: what it is standing on, what its checkout is
  *  doing when that is not simply "ready", and what the work weighs. The same
- *  three facts the rail's rows carry, with the room this page has for them. */
+ *  three facts the rail's rows carry, with the room this page has for them. A
+ *  workspace in trouble gives the same answer for the last two, said once. */
 const factsLine = (row) =>
-  [row.branch, row.status === "ready" ? "" : row.statusText, row.facts].filter(Boolean).join(" · ");
+  [...new Set([row.branch, row.status === "ready" ? "" : row.statusText, row.facts])].filter(Boolean).join(" · ");
 
 const lifecycleHtml = (row) => row.lifecycle
   ? `<div class="inbox-facts project-lifecycle">${esc(row.lifecycle.text)}</div>` : "";

@@ -11,6 +11,7 @@ const inventoryOperation = "secrets_inventory";
 const editOperation = "secrets_edit";
 const managementOperations = [inventoryOperation, editOperation];
 const failedMessageDismissal = "thread_dismiss_failed";
+const riftInstallOperations = ["bridge_install_rift", "bridge_rift_install_status"];
 const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
@@ -107,22 +108,25 @@ describe("HTTP session adapter and fences", () => {
     session.close();
   });
 
-  it("accepts the 182-operation 3.55 opening and the 178-operation 3.54 opening, not one missing a required operation", () => {
+  it("accepts the 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings, not one missing a required operation", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(182);
+    expect(all).toHaveLength(184);
     expect(all).toEqual(expect.arrayContaining(webhookOperations));
-    const withheld = all.filter((id) => !webhookOperations.includes(id));
+    const before = all.filter((id) => !riftInstallOperations.includes(id));
+    expect(before).toHaveLength(182);
+    const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.55.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.57.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.56.0", before), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.54.0", withheld), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.54.0", withheld.filter((id) => id !== "tasks_get")), routes)).toThrow(expect.objectContaining({ code: "unsupported" }));
   });
 
   it("refuses an opening missing any operation outside the shared optional fixture", () => {
     expect(optional.legacy_client_optional).toEqual([
-      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal,
+      "tasks_secretDetail", ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...riftInstallOperations,
     ]);
     expect(optional.bridge_withheld).toEqual(webhookOperations);
     const allowed = new Set([...optional.legacy_client_optional, ...optional.bridge_withheld]);
@@ -133,13 +137,13 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(10);
+    expect(accepted).toHaveLength(12);
   });
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {
     const readId = "tasks_secretDetail";
     const baseline = resources.operations.filter(({ operationId }) =>
-      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations].includes(operationId));
+      ![readId, ...managementOperations, "project_set_task_stall_thresholds", "tasks_dismiss_ask", failedMessageDismissal, ...webhookOperations, ...riftInstallOperations].includes(operationId));
     expect(baseline).toHaveLength(172);
     const legacyTransport = { ...resources.transport, operation_ids: baseline.map((operation) => operation.operationId) };
     const readGreeting = { ...greeting, ...readOnlyGreeting };

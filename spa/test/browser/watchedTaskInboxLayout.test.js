@@ -24,10 +24,13 @@ for (const { label, width, height, hasTouch } of [
       expect(await rowFor(page, ASK_TASK).textContent()).toContain("Assigned to you");
       await captureLayout(page, `watched-task-inbox-by-status-${label}.png`);
 
+      // Grouped by project, a Done or Closed task leaves its project (#201).
       await groupInboxBy(page, "projects");
       await expandInboxGroup(listProject(page));
-      for (const id of shown) await rowFor(page, id).waitFor();
-      expect(await listProject(page).locator('.conversation-row[data-kind="task"]').count()).toBe(shown.length);
+      const active = shown.slice(0, 3);
+      for (const id of active) await rowFor(page, id).waitFor();
+      expect(await listProject(page).locator('.conversation-row[data-kind="task"]').count()).toBe(active.length);
+      for (const id of ["done-watched-task", "closed-watched-task"]) expect(await rowFor(page, id).count()).toBe(0);
       expect(await rowActionIsUsable(page, ASK_TASK)).toBe(true);
       expect(await rowFor(page, ASK_TASK).textContent()).toContain("Assigned to you");
       expect(await rowFor(page, "unwatched-task").count()).toBe(0);
@@ -86,6 +89,6 @@ async function rowActionIsUsable(page, id) {
     const middle = (rect) => rect.top + rect.height / 2;
     const secondLine = line(".conversation-context");
     return button.contains(hit) && box.right <= innerWidth && box.left >= secondLine.right
-      && box.top >= line(".conversation-meta").bottom - 1 && Math.abs(middle(box) - middle(secondLine)) < 6;
+      && box.top >= line(".conversation-name").bottom - 1 && Math.abs(middle(box) - middle(secondLine)) < 6;
   });
 }

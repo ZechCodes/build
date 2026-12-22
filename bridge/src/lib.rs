@@ -101,6 +101,7 @@ pub mod renamed_ids;
 pub mod resume;
 pub mod retention;
 pub mod reviews;
+pub mod rift_install;
 pub mod router;
 pub mod rtc;
 pub mod run;

@@ -160,7 +160,7 @@ fn one_pass(owners: usize) -> Report {
             (
                 workspace.id.clone(),
                 paths.clone(),
-                workspace_work_summary(&paths),
+                workspace_work_summary(&paths, &crate::app::checkout_counts::Answers::counted()),
             )
         })
         .collect::<Vec<_>>();

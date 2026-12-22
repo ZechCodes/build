@@ -29,8 +29,10 @@ const detail = {
   ],
 };
 
-export async function mountVerdictReviewTask(page, basePath) {
-  await mountLayout(page, '<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>', {
+const directoryRailHtml = '<nav id="dir-rail" aria-label="Directory views"><div class="dirtabs"><button class="dirtab active" type="button" aria-label="Tasks"></button></div></nav>';
+
+export async function mountVerdictReviewTask(page, basePath, { directoryRail = false, reviewSupport = {}, bindings } = {}) {
+  await mountLayout(page, `<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body">${directoryRail ? directoryRailHtml : ""}<main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>`, {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
   });
@@ -44,7 +46,7 @@ export async function mountVerdictReviewTask(page, basePath) {
     support: "src/core/taskReviewSupport.js", local: "src/core/localCache.js",
     references: "src/core/referenceIndex.js", router: "src/core/router.js",
   }, basePath);
-  await page.evaluate(async ({ saved, detail, commit, path }) => {
+  await page.evaluate(async ({ saved, detail, commit, path, reviewSupport }) => {
     const { page: taskPage, tasks, reviews, reads, files, support, local, references, router } = window.__layoutModules;
     const scope = { deviceId: "review-layout", projectId: "p1", taskId: "task-1" };
     const snapshot = saved.snapshots[1];
@@ -55,7 +57,7 @@ export async function mountVerdictReviewTask(page, basePath) {
     const listing = { files: changed, stat: { files_changed: 1, insertions: 2, deletions: 1 }, diff_key: "base:head", files_truncated: false };
     await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
     await reviews.writeReviewRecord(scope, saved, 1);
-    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true, comments: true, pullRequests: true, reject: true, author: true, commits: true, commit: true, since: true, anchorCommit: true } });
+    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true, comments: true, pullRequests: true, reject: true, author: true, commits: true, commit: true, since: true, anchorCommit: true, ...reviewSupport } });
     await local.writeCached(reads.reviewCommitsAddress(identity), { commits: [
       { oid: commit, parents: ["1".repeat(40)], subject: "Preserve review selection", author_name: "Ada", time: 1789012345, insertions: 2, deletions: 1, files_changed: 1 },
     ], commits_truncated: false });
@@ -104,7 +106,7 @@ export async function mountVerdictReviewTask(page, basePath) {
       navigate: (route) => { window.__reviewNavigation.push(route); },
       markReviewRoute: (route) => { window.__reviewNavigation.push(route); history.replaceState(null, "", router.hashFromRoute(route)); },
     });
-  }, { saved, detail, commit, path });
+  }, { saved: { ...saved, ...(bindings && { bindings }) }, detail, commit, path, reviewSupport });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
   await page.waitForSelector(`[data-review-path="${path}"]`);

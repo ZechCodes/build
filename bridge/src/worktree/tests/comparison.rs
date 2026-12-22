@@ -110,3 +110,72 @@ fn a_level_worktree_is_neither_stale_nor_unpushed() {
     assert_eq!(entry.behind, Some(0));
     assert_eq!(entry.uncommitted.insertions, 0);
 }
+
+/// A scan reuses a checkout's line counts while it stands still, and still
+/// reads where its branch is.
+#[test]
+fn a_rescan_of_an_unchanged_worktree_counts_no_lines_but_follows_its_branch() {
+    use crate::diff::spy::{let_the_clock_tick, line_counts_in, once_settled};
+
+    let (dir, repo) = init_repo();
+    let wt_path = dir.path().join("wt-still");
+    git_in(
+        &repo,
+        &["worktree", "add", wt_path.to_str().unwrap(), "-b", "still"],
+    );
+    commit_file(&wt_path, "a");
+    std::fs::write(wt_path.join("note.txt"), "one\n").unwrap();
+    let scan = || {
+        manager(&dir, &repo)
+            .discover("main", &HashSet::new())
+            .unwrap()
+            .remove(0)
+    };
+
+    once_settled(|| {
+        let first = scan();
+        git_in(
+            &wt_path,
+            &["commit", "-q", "--allow-empty", "-m", "no files"],
+        );
+        let (second, counts) = line_counts_in(scan);
+        assert_eq!(counts, 0, "an unchanged checkout was counted again");
+        assert_eq!(second.diffstat, first.diffstat);
+        assert_eq!(second.uncommitted, first.uncommitted);
+        assert_eq!(second.ahead, Some(2));
+        assert_eq!(second.head_subject, "no files");
+
+        let_the_clock_tick();
+        std::fs::write(wt_path.join("note.txt"), "one\ntwo\n").unwrap();
+        let (third, counts) = line_counts_in(scan);
+        assert_eq!(counts, 2, "both of the scan's counts follow the edit");
+        assert_eq!(third.uncommitted.insertions, 2);
+    });
+}
+
+/// Counts kept for a checkout go at the next scan after it leaves the disk,
+/// whoever removed it.
+#[test]
+fn a_scan_drops_the_counts_of_a_removed_worktree() {
+    let (dir, repo) = init_repo();
+    let wt_path = dir.path().join("wt-gone");
+    git_in(
+        &repo,
+        &["worktree", "add", wt_path.to_str().unwrap(), "-b", "gone"],
+    );
+    let wt_path = wt_path.canonicalize().unwrap();
+    let scan = || {
+        manager(&dir, &repo)
+            .discover("main", &HashSet::new())
+            .unwrap()
+    };
+    crate::diff::spy::once_settled(scan);
+    assert!(crate::diff::holds_counts_of(&wt_path));
+
+    git_in(
+        &repo,
+        &["worktree", "remove", "--force", wt_path.to_str().unwrap()],
+    );
+    assert!(scan().is_empty());
+    assert!(!crate::diff::holds_counts_of(&wt_path));
+}

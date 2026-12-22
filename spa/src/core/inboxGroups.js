@@ -154,10 +154,17 @@ const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
  * follow the registry in key order, independent of their rows' activity. */
 const includesEmptyProject = (project, filters) => filters.kind == null && matchesFilters(project, filters);
 
+/** The project grouping lists a task only while it is watched and still open
+ *  (#201): watched is what made it a row, and a Done or Closed task has left
+ *  the project's work. Agent rows stay whatever their state. No hold keeps a
+ *  finished task, even a selected one. */
+const activeInProject = (row) => row.kind !== "task" || !finished(row);
+
 export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();
   const byProject = new Map();
-  for (const row of status.matchedRows) {
+  const matchedRows = status.matchedRows.filter(activeInProject);
+  for (const row of matchedRows) {
     const id = projectGroupOf(row);
     if (!byProject.has(id)) byProject.set(id, []);
     byProject.get(id).push(row);
@@ -171,5 +178,5 @@ export function projectInboxGroups(status, catalog, filters) {
     if (!groups.has(id)) groups.set(id, byProject.get(id));
   }
   for (const entries of groups.values()) entries.sort(byLastMessageDescending);
-  return { ...status, groups: Object.fromEntries(groups) };
+  return { ...status, matchedRows, matchCount: matchedRows.length, groups: Object.fromEntries(groups) };
 }

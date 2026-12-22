@@ -241,6 +241,16 @@
 .workspace-action-status:empty { display:none; }
 .workspace-action-status.error { color:var(--red); }
 
+/* A workspace held for manual recovery (core/workspaceRecoveryNotice.js): over
+   the surface, in the colours of the strip that names an absent machine. */
+.workspace-recovery { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px;
+  padding:8px var(--pane-gutter); background:var(--amber-bg); color:var(--amber); font-size:12.5px; }
+.workspace-recovery p { flex:1 1 300px; min-width:0; margin:0; }
+.workspace-recovery code { overflow-wrap:anywhere; user-select:all; }
+.workspace-recovery .btn { flex:none; }
+/* A group of controls shut together and laid out as if it were not there. */
+.workspace-changes-allowed { display:contents; }
+
 /* ---- work surfaces: a project -----------------------------------------------
    The project's own page: the workspaces it holds, listed in the rail's row
    shape (styles/shell.css .inbox-entry) so the same workspace reads the same

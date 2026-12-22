@@ -249,6 +249,13 @@ const bubbleTooltip = (bubble) => JSON.parse(bubble.dataset.railTooltip);
 const livePainters = () => painters.filter((painter) => !painter.destroyed);
 const countOn = (bubble) => bubble.querySelector(".rail-count");
 const panel = () => railHost().querySelector(".rail-panel");
+// #203: Watch is a checkbox in the panel's ⋮ menu, its description the old
+// switch's title ("Watching · 2", "Not watching").
+const watchItem = () => panel()?.querySelector('.rail-surface-menu .mi[data-action="conversation:watch"]') ?? null;
+const pressWatch = () => {
+  panel().querySelector(".rail-surface-menu .caret").click();
+  watchItem().click();
+};
 /** Whose conversation the head says is open. The head shimmers "Starting" until
  *  the agent names its work, so its title — the topic in full, or the harness
  *  while there is none — is what these cases pin. */
@@ -2118,15 +2125,15 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress());
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false"));
-      expect(panel().querySelector(".rail-watch").title).toBe("Not watching");
+      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("false"));
+      expect(watchItem().querySelector(".md").textContent).toBe("Not watching");
 
       payload = branchRow({ agents: [agent({ watched: true })] });
       await writeRailWorkItem(payload);
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
-      expect(panel().querySelector(".rail-watch").title).toBe("Watching");
+      await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("true"));
+      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
 
-      panel().querySelector(".rail-watch").click();
+      pressWatch();
       await vi.waitFor(() => expect(callsTo("conversation.unwatch")[0]?.params).toEqual({ entity_id: "run-3", agent_id: "ag-1" }));
     } finally {
       resetChangeEvents();
@@ -2136,9 +2143,9 @@ describe("the rail over a machine that is asked nothing", () => {
   it("offers a cached conversation's watch switch before the bridge greets and restores it after an unsupported command", async () => {
     payload = branchRow({ agents: [agent({ watched: true, watchers: 2 })] });
     await mount();
-    const switchButton = () => panel().querySelector(".rail-watch");
-    expect(switchButton()?.getAttribute("aria-pressed")).toBe("true");
-    expect(switchButton()?.title).toBe("Watching · 2");
+    const switchButton = () => watchItem();
+    expect(switchButton()?.getAttribute("aria-checked")).toBe("true");
+    expect(switchButton()?.querySelector(".md")?.textContent).toBe("Watching · 2");
 
     bridge.call = vi.fn(async (method, params) => {
       calls.push({ method, params });
@@ -2147,10 +2154,10 @@ describe("the rail over a machine that is asked nothing", () => {
       }
       return {};
     });
-    switchButton().click();
+    pressWatch();
     await vi.waitFor(() => expect(callsTo("conversation.unwatch")).toHaveLength(1));
-    await vi.waitFor(() => expect(switchButton().getAttribute("aria-pressed")).toBe("true"));
-    expect(switchButton().title).toBe("Watching · 2");
+    await vi.waitFor(() => expect(switchButton().getAttribute("aria-checked")).toBe("true"));
+    expect(switchButton().querySelector(".md").textContent).toBe("Watching · 2");
     expect(notifyError).toHaveBeenCalledWith("This device does not support changing who watches this chat.");
   });
 
@@ -2166,21 +2173,21 @@ describe("the rail over a machine that is asked nothing", () => {
       payload = branchRow({ agents: [agent({ watched: false }), agent({ id: "ag-2", ordinal: 2, watched: true })] });
       await writeRailWorkItem(payload);
       rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1" }));
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
 
-      const pressedA = panel().querySelector(".rail-watch").onclick();
+      pressWatch();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch", { entity_id: "run-3", agent_id: "ag-1" }));
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]').click();
       await vi.waitFor(() => {
         expect(headWho()).toBe(TOPICS["ag-2"]);
-        expect(panel()?.querySelector(".rail-watch")?.title).toBe("Watching");
+        expect(watchItem()?.querySelector(".md")?.textContent).toBe("Watching");
       });
 
       refuseA(new Error("A's watch was refused"));
-      await pressedA;
-      expect(panel().querySelector(".rail-watch").getAttribute("aria-pressed")).toBe("true");
-      expect(panel().querySelector(".rail-watch").title).toBe("Watching");
-      expect(panel().querySelector(".rail-watch").disabled).toBe(false);
+      await flush();
+      expect(watchItem().getAttribute("aria-checked")).toBe("true");
+      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
+      expect(watchItem().hasAttribute("aria-disabled")).toBe(false);
       expect(notifyError).not.toHaveBeenCalled();
       // A was left unwatched, so its bubble went with it (#105); the overview
       // is the way back to it.
@@ -2188,7 +2195,7 @@ describe("the rail over a machine that is asked nothing", () => {
       railHost().querySelector(".rail-overview-toggle").click();
       await waitForRailPaint(() => expect(railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]')).toBeTruthy());
       railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]').click();
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
     } finally {
       resetChangeEvents();
     }
@@ -2213,22 +2220,22 @@ describe("the rail over a machine that is asked nothing", () => {
       });
       rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
         projectAgent: { projectId: "p1", entityId: "run-project" } }));
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.title).toBe("Not watching"));
+      await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
 
-      const pressedWorkspace = panel().querySelector(".rail-watch").onclick();
+      pressWatch();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch",
         { entity_id: "run-one", agent_id: "ag-one" }));
       railHost().querySelector('[data-bubble="project"]').click();
       await vi.waitFor(() => {
         expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent");
-        expect(panel()?.querySelector(".rail-watch")?.title).toBe("Watching");
+        expect(watchItem()?.querySelector(".md")?.textContent).toBe("Watching");
       });
 
       refuseWorkspace(new Error("Workspace watch was refused"));
-      await pressedWorkspace;
-      expect(panel().querySelector(".rail-watch").getAttribute("aria-pressed")).toBe("true");
-      expect(panel().querySelector(".rail-watch").title).toBe("Watching");
-      expect(panel().querySelector(".rail-watch").disabled).toBe(false);
+      await flush();
+      expect(watchItem().getAttribute("aria-checked")).toBe("true");
+      expect(watchItem().querySelector(".md").textContent).toBe("Watching");
+      expect(watchItem().hasAttribute("aria-disabled")).toBe(false);
       expect(notifyError).not.toHaveBeenCalled();
     } finally {
       resetChangeEvents();
@@ -2297,6 +2304,97 @@ describe("the rail over a machine that is asked nothing", () => {
     expect(body.querySelector(".rail-newagent")).not.toBeNull();
     expect(headWho()).toBe("New agent");
     expect(railHost().querySelector("#railinput")).not.toBeNull();
+  });
+});
+
+describe("a workspace held for manual recovery", () => {
+  const said = (sequence, body) => ({ type: "message", data: { sequence, role: "agent", body } });
+  const listed = (status) => ({ items: [], projects: [], workspaces: [
+    { id: "ws-held", workspace_id: "ws-held", project_id: "p1", name: "Held", entity_id: "run-3", status },
+  ] });
+  const mountWorkspace = async (status, agents, over = {}) => {
+    feedSnapshot = listed(status);
+    await writeRailBoard({ projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
+      workspaces: listed(status).workspaces });
+    await writeRailWorkItem(branchRow({ agents }));
+    await writeRailThread("run-3", "ag-1", { items: [said(1, "words said before")] });
+    rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-held", ...over }));
+    await flush();
+  };
+  const addBubble = () => railHost().querySelector('[data-bubble="add"]');
+  const composer = () => railHost().querySelector("#railinput");
+  const refusal = () => railHost().querySelector(".rail-no-new-agent");
+
+  it("keeps the agents it has readable and follows the cached status for another", async () => {
+    await mountWorkspace("recovery_blocked", [agent()]);
+    expect(addBubble()).toBeNull();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+
+    await pushFeed(listed("ready"));
+    expect(addBubble()).not.toBeNull();
+
+    await pushFeed(listed("recovery_blocked"));
+    expect(addBubble()).toBeNull();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+  });
+
+  it("says why nobody can start in an empty one, and offers the form once it is ready", async () => {
+    await mountWorkspace("recovery_blocked", []);
+    expect(refusal().textContent).toContain("Needs manual recovery");
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(refusal()).toBeNull();
+    expect(railHost().querySelector(".rail-newagent")).not.toBeNull();
+    expect(composer()).not.toBeNull();
+  });
+
+  it("closes a new-agent form that was open when the workspace became blocked", async () => {
+    await mountWorkspace("ready", [agent()]);
+    addBubble().click();
+    await flush();
+    expect(railHost().querySelector(".rail-newagent")).not.toBeNull();
+
+    await pushFeed(listed("recovery_blocked"));
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+    expect(refusal()).not.toBeNull();
+
+    railHost().querySelector('[data-bubble="agent"]').click();
+    await flush();
+    expect(railHost().querySelector("#rail-body").textContent).toContain("words said before");
+  });
+
+  it("does not open the form from a new-agent link", async () => {
+    await mountWorkspace("recovery_blocked", [agent()], { addingAgent: true });
+    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    expect(composer()).toBeNull();
+    expect(refusal()).not.toBeNull();
+  });
+
+  it("offers no + in the overview until the cached status is ready", async () => {
+    await mountWorkspace("recovery_blocked", [agent()]);
+    railHost().querySelector(".rail-overview-toggle").click();
+    const section = () => railHost().querySelector('.rail-overview-section[aria-label="Held"]');
+    await waitForRailPaint(() => expect(section()).toBeTruthy());
+    expect(section().querySelector(".rail-overview-add")).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(section().querySelector(".rail-overview-add")).not.toBeNull();
+  });
+
+  it("withholds the + from the project agent's side of the workspace", async () => {
+    payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [agent({ id: "ag-project" })] };
+    await mountWorkspace("recovery_blocked", [agent()], { projectAgent: { projectId: "p1", entityId: "run-project", name: "build" } });
+    await vi.waitFor(() => expect(railHost().querySelector('[data-bubble="project"]')).toBeTruthy());
+    railHost().querySelector('[data-bubble="project"]').click();
+    await flush();
+    expect(railHost().querySelector('[data-bubble="agent"]')).not.toBeNull();
+    expect(addBubble()).toBeNull();
+
+    await pushFeed(listed("ready"));
+    expect(addBubble()).not.toBeNull();
   });
 });
 
@@ -3075,7 +3173,7 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents();
     await mountOverviewReady();
     await openFromOverview("ag-2");
-    panel().querySelector(".rail-watch").click();
+    pressWatch();
     await vi.waitFor(() => {
       expect(callsTo("conversation.watch")[0]?.params).toEqual({ entity_id: "run-3", agent_id: "ag-2" });
       expect(bubbleOf("ag-2").classList.contains("rail-bubble-unwatched")).toBe(false);
@@ -3091,8 +3189,8 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents({ "ag-2": { watched: true } });
     await mountOverviewReady();
     bubbleOf("ag-2").click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("true"));
-    panel().querySelector(".rail-watch").click();
+    await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("true"));
+    pressWatch();
     await vi.waitFor(() => expect(callsTo("conversation.unwatch")).toHaveLength(1));
     await pushRow(threeAgents());
     await vi.waitFor(() => expect(bubbleOf("ag-2")?.classList.contains("rail-bubble-unwatched")).toBe(true));
@@ -3131,7 +3229,7 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents();
     await mountOverviewReady();
     await openFromOverview("ag-2");
-    panel().querySelector(".rail-watch").click();
+    pressWatch();
     await vi.waitFor(() => expect(answerWatch).toBeTypeOf("function"));
 
     rail.dispose();
@@ -3158,7 +3256,7 @@ describe("the strip's watched agents (#105)", () => {
     payload = threeAgents();
     await mountOverviewReady();
     await openFromOverview("ag-2");
-    panel().querySelector(".rail-watch").click();
+    pressWatch();
     await vi.waitFor(() => expect(answerWatch).toBeTypeOf("function"));
     rail.dispose();
     rail = null;
@@ -3262,12 +3360,12 @@ describe("the strip's watched agents (#105)", () => {
       overviewRow("ag-project").click();
       await vi.waitFor(() => {
         expect(projectBubble()?.classList.contains("rail-bubble-unwatched")).toBe(true);
-        expect(panel()?.querySelector(".rail-watch")?.getAttribute("aria-pressed")).toBe("false");
+        expect(watchItem()?.getAttribute("aria-checked")).toBe("false");
       });
 
       // The press moves the mark before the bridge answers; the answer is what
       // keeps the bubble once the reader leaves.
-      panel().querySelector(".rail-watch").click();
+      pressWatch();
       await vi.waitFor(() => expect(bridge.call).toHaveBeenCalledWith("conversation.watch", { entity_id: "run-project", agent_id: "ag-project" }));
       await vi.waitFor(() => expect(projectBubble().classList.contains("rail-bubble-unwatched")).toBe(false));
       answerWatch();
@@ -4913,6 +5011,53 @@ describe("the chat tab of a branch with no agent", () => {
     expect(panel().querySelector("#railinput").placeholder).toContain("start an agent");
   });
 
+  describe("the new agent's name", () => {
+    const name = () => panel().querySelector("[data-new-agent-name]");
+    const note = () => name().getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent);
+    const type = (value) => {
+      name().value = value;
+      name().dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    it("starts nothing while the name does not fit, and keeps the message", async () => {
+      payload = agentless();
+      await mount();
+      expect(note()).toEqual(["2–24 characters", "0 of 24"]);
+      type("a".repeat(25));
+      expect(name().value).toBe("a".repeat(25));
+      expect(note()).toEqual(["Too long. Use 2–24 characters.", "25 of 24"]);
+
+      pressSend("start here");
+      await flush();
+      expect(callsTo("agent.add")).toEqual([]);
+      expect(callsTo("thread.post")).toEqual([]);
+      expect(panel().querySelector("#railinput").value).toBe("start here");
+      expect(document.activeElement).toBe(name());
+
+      type("  Prompt  &  tool polish ");
+      await send("start here");
+      expect(callsTo("agent.add")[0].params.name).toBe("Prompt & tool polish");
+    });
+
+    it("keeps a name that does not fit when another harness is chosen", async () => {
+      payload = agentless();
+      await mount();
+      type("a".repeat(30));
+      card("codex").click();
+      await flush();
+      expect(name().value).toBe("a".repeat(30));
+      expect(note()).toEqual(["Too long. Use 2–24 characters.", "30 of 24"]);
+    });
+
+    it("names nothing when the field is left blank", async () => {
+      payload = agentless();
+      await mount();
+      type("   ");
+      await send("start here");
+      expect(callsTo("agent.add")[0].params).not.toHaveProperty("name");
+    });
+  });
+
   it("creates the chosen agent, delivers to it, starts it, and opens its bubble", async () => {
     payload = agentless();
     await mount();
@@ -5679,7 +5824,7 @@ describe("the agent's surfaces, seeded from the local cache", () => {
   const menuKinds = () =>
     [...railHost().querySelectorAll(".rail-surface-menu .mi")]
       .map((item) => item.dataset.action)
-      .filter((action) => !action.startsWith("detail:") && !action.startsWith("compact:"));
+      .filter((action) => !/^(detail|compact|conversation):/.test(action));
   const pillKinds = () =>
     [...railStatusPills().querySelectorAll(".surface-pill")].map((pill) => pill.dataset.surfaceKind);
   const pillCount = (kind) =>

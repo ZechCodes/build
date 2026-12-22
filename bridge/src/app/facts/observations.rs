@@ -136,7 +136,10 @@ impl ObservationRequest {
                 (
                     workspace.clone(),
                     repositories.clone(),
-                    super::super::board::cache::workspace_work_summary(repositories),
+                    super::super::board::cache::workspace_work_summary(
+                        repositories,
+                        &crate::app::checkout_counts::Answers::counted(),
+                    ),
                 )
             });
         }

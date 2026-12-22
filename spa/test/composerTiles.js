@@ -1,6 +1,6 @@
 // A file's tile shows only its picture or icon, with its name on the label. A
-// picture has its own Remove beside it. For anything else, what can be done with
-// it is in the popover its tile opens.
+// picture's tile opens its preview, which holds its Remove. For anything else, what
+// can be done with it is in the popover its tile opens.
 
 export const tileName = (tile) => tile?.dataset.composerTip;
 
@@ -19,9 +19,10 @@ export function tileNote(tile) {
   return note;
 }
 
-/** The Remove standing beside a picture's tile, or null. */
-export const removeButton = (tile) =>
-  tile.parentElement.querySelector(`:scope > [data-remove-index="${tile.dataset.index}"]`);
+/** The trash button in the open preview, or null. */
+export const previewRemove = () => document.querySelector(".thread-lightbox-remove");
 
-export const removeTile = (tile) =>
-  (removeButton(tile) || openedPopover(tile).querySelector('[data-file-action="remove"]')).click();
+export function removeTile(tile) {
+  const popover = openedPopover(tile);
+  (popover ? popover.querySelector('[data-file-action="remove"]') : previewRemove()).click();
+}

@@ -1013,8 +1013,10 @@ before the ordinary prompt.
 A failed session history save retires the child before pumps start.
 One selected execution owns the agent's work clock and compaction. Earlier
 tabs retain their own session history while a new checkout takes over.
-The selected execution can publish its final status after EOF while its
-registration is retained. A later selection takes over that authority.
+The selected execution can publish its final status and save the agent's
+resume ID, active model and effort after EOF while its registration is retained.
+A later selection takes over those writes. Each tab can still name its own
+session in history.
 After saving a sent receipt, the delivery worker polls the process again.
 It checks the binding and selected live instance before updating the clock.
 An explicit stop invalidates outstanding polls for that agent across

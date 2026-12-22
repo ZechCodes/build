@@ -1524,6 +1524,7 @@ impl AppState {
             .collect()
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn note_self_report(
         &mut self,
         owner: &str,
@@ -1531,7 +1532,7 @@ impl AppState {
         instance: &SessionInstance,
         report: SelfReport,
     ) {
-        AgentWrite::inline(self).note_self_report(owner, agent_id, instance, report)
+        AgentWrite::inline(self).save_self_report(owner, agent_id, instance, report, true)
     }
 }
 
@@ -1543,15 +1544,31 @@ impl AgentWrite<'_> {
     /// leaves the record alone: what it carries is the last session's, which is
     /// exactly what a resume should use if this one dies before naming its own.
     ///
-    /// Both carriers' capture points come through here, so a name a child
-    /// announced and a name a locator found are the same record written by the
-    /// same hand.
+    /// A registered tab can name its own lineage. The last selected instance
+    /// owns the agent-wide details, including time between EOF and its final
+    /// self-report.
     pub(in crate::app) fn note_self_report(
+        &mut self,
+        instance: &SessionInstance,
+        report: SelfReport,
+    ) {
+        let update_agent = self.session_registry.accepts_status_from(instance, true);
+        self.save_self_report(
+            &instance.entity_id,
+            &instance.agent_id,
+            instance,
+            report,
+            update_agent,
+        );
+    }
+
+    fn save_self_report(
         &mut self,
         owner: &str,
         agent_id: &str,
         instance: &SessionInstance,
         report: SelfReport,
+        update_agent: bool,
     ) {
         if let Some(named) = report.named {
             let named_result = self
@@ -1575,11 +1592,13 @@ impl AgentWrite<'_> {
                 eprintln!("note_self_report {owner}: {error}");
                 return;
             }
-            if self.recorded_resume_id(owner, agent_id).as_deref() != Some(named.as_str()) {
+            if update_agent
+                && self.recorded_resume_id(owner, agent_id).as_deref() != Some(named.as_str())
+            {
                 self.record_agent_resume_id(owner, agent_id, Some(named));
             }
         }
-        if report.model.is_some() {
+        if update_agent && report.model.is_some() {
             self.record_agent_runtime_choice(owner, agent_id, report.model, report.effort);
         }
     }

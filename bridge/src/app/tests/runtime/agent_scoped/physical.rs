@@ -901,6 +901,76 @@ fn review_regression_tab_exit_before_native_handoff_leaves_the_operation_queued(
     check_tab_exit_before_native_handoff(false);
 }
 
+#[test]
+fn older_tab_exit_drains_a_turn_queued_after_redirecting_back() {
+    use crate::operation::OperationStatus;
+
+    let fixture = Alias::new(AgentStatus::Working);
+    let state = &fixture.state;
+    let key = fixture.turn.tab_key();
+    fixture.redirect();
+    let (older, latest, launches) = {
+        let mut app = state.lock().unwrap();
+        app.session_registry.test_tab_mut(&key).unwrap().session = Arc::new(
+            DictatedSession::reporting(AgentStatus::Working)
+                .announcing_model("running-model")
+                .applying_model_before_prompt()
+                .recording_into(&fixture.log),
+        );
+        let later = insert_agent_tab(
+            &mut app,
+            &fixture.other,
+            A,
+            &fixture.turn.agent_id,
+            DictatedSession::reporting(AgentStatus::Waiting),
+        );
+        let launches = super::reset::capture_spawns(&mut app, fixture.other.clone());
+        (
+            app.session_registry.agent_snapshot(&key).unwrap(),
+            app.session_registry.agent_snapshot(&later).unwrap(),
+            launches,
+        )
+    };
+    ActivityProbe::new(state, latest.key, &latest.session, latest.instance.unwrap()).close();
+    fs::remove_file(&fixture.alias).unwrap();
+    symlink(&key.root, &fixture.alias).unwrap();
+
+    let operation = "turn-back-at-original-checkout";
+    let receipt = || {
+        state
+            .lock()
+            .unwrap()
+            .operation_receipt(operation)
+            .unwrap()
+            .unwrap()
+    };
+    scoped_post(state, operation).unwrap();
+    DeliveryRunner::drain(state, &a_frame(state));
+    assert_eq!(receipt().status, OperationStatus::Queued);
+    assert!(fixture.log.turns().is_empty());
+    assert!(launches.lock().unwrap().is_empty());
+    assert!(!state
+        .lock()
+        .unwrap()
+        .session_registry
+        .has_execution(&fixture.turn.agent_id));
+
+    let instance = older.instance.unwrap();
+    let mut status =
+        StatusPublicationProbe::new(state, key.clone(), &older.session, instance.clone());
+    ActivityProbe::new(state, key, &older.session, instance).close();
+    assert!(
+        !status.observe(&SessionStatusSnapshot::new(AgentStatus::Ended {
+            code: Some(0),
+        }))
+    );
+
+    let settled = receipt();
+    assert_eq!(settled.status, OperationStatus::Delivered);
+    assert_eq!(settled.execution_error, None);
+    assert_eq!(launches.lock().unwrap().len(), 1);
+}
+
 fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
     let fixture = Alias::new(AgentStatus::Waiting);
     let state = &fixture.state;

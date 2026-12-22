@@ -675,12 +675,39 @@ pub(in crate::app) fn end_of_session(
     if !still_pumping_instance(&s, key, session, &instance) {
         return;
     }
-    s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, report);
-    // The process is what a session IS, so this is where the conversation's
-    // lineage closes — and where a turn the dead process was holding is closed,
-    // so the row stops reading as working.
-    s.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
-    s.publish_owner_snapshot_projection(&instance.entity_id);
+    AgentWrite::inline(&mut s).note_self_report(&instance, report);
+    let wake = finish_output_end(&mut s, key, &instance);
+    drop(s);
+    drain_after_output_end(state, wake);
+}
+
+fn finish_output_end(
+    app: &mut AppState,
+    key: &TabKey,
+    instance: &SessionInstance,
+) -> Option<Arc<crate::timing::FrameClock>> {
+    app.record_agent_session_end(&instance.entity_id, &instance.agent_id, instance);
+    app.publish_owner_snapshot_projection(&instance.entity_id);
+
+    // After a redirect back, a turn can wait behind the older process even
+    // though the last selected one has finished. The older process's status
+    // watch cannot wake that turn, so EOF wakes work for this exact checkout.
+    (!app.session_registry.has_execution(&instance.agent_id)
+        && !app.session_registry.accepts_status_from(instance, true)
+        && app.delivery_queue.queued().any(|turn| {
+            turn.owner == instance.entity_id
+                && turn.agent_id == instance.agent_id
+                && turn.conversation_id == instance.conversation_id
+                && turn.root == key.root
+        }))
+    .then(|| Arc::clone(&app.frame_clock))
+}
+
+fn drain_after_output_end(state: &Arc<AppMutex>, clock: Option<Arc<crate::timing::FrameClock>>) {
+    if let Some(clock) = clock {
+        let timer = clock.frame(AGENT_DELIVERY_METHOD);
+        DeliveryRunner::drain(state, &timer);
+    }
 }
 
 /// Pump one session's reported activity and surface revisions.
@@ -916,7 +943,7 @@ impl ActivityPump {
                 eprintln!("provider failure receipt {operation}: {error}");
             }
         }
-        s.note_self_report(owner, agent, instance, said);
+        s.note_self_report(instance, said);
         let published_owner = if turn_failed {
             record_activity(&mut s, &self.key, owner, agent, report)
         } else {
@@ -959,7 +986,7 @@ impl ActivityPump {
             return;
         };
         match said.named {
-            Some(_) => s.note_self_report(&instance.entity_id, &instance.agent_id, instance, said),
+            Some(_) => AgentWrite::inline(&mut s).note_self_report(instance, said),
             // A session that ended having never announced a conversation of its
             // own is the shape of one spawned with an id that no longer
             // resolves: the child exits without an init line. Clearing sends
@@ -967,7 +994,10 @@ impl ActivityPump {
             // one restart rather than every restart — and where the child died
             // at startup for an unrelated reason, the probe is what would have
             // answered anyway.
-            None => s.record_agent_resume_id(&instance.entity_id, &instance.agent_id, None),
+            None if s.session_registry.accepts_status_from(instance, true) => {
+                s.record_agent_resume_id(&instance.entity_id, &instance.agent_id, None);
+            }
+            None => {}
         }
         // A call still open when the child's stream ended never got an answer
         // and never will: it is closed here, saying so, BEFORE the session ends
@@ -989,11 +1019,10 @@ impl ActivityPump {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
         self.observe_background_work(&mut s, false);
-        // The process is what a session IS, so this is where the conversation's
-        // lineage closes — and where a turn the dead process was holding is
-        // closed, so the row stops reading as working.
-        s.record_agent_session_end(&instance.entity_id, &instance.agent_id, instance);
-        s.publish_owner_snapshot_projection(&instance.entity_id);
+        let wake = finish_output_end(&mut s, &self.key, instance);
+        drop(s);
+        drop(timer);
+        drain_after_output_end(&state, wake);
     }
 }
 
@@ -1129,7 +1158,7 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
     };
     for (key, instance, session, said) in moved {
         if still_pumping_instance(&s, &key, &session, &instance) {
-            s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, said);
+            AgentWrite::inline(&mut s).note_self_report(&instance, said);
             s.publish_owner_snapshot_projection(&instance.entity_id);
         }
     }

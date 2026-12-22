@@ -49,7 +49,7 @@ function frameHtml(route, category) {
         <h1 tabindex="-1">App settings</h1>
         <div role="search">
           <label for="app-settings-search">Search App settings</label>
-          <input id="app-settings-search" type="search" autocomplete="off" spellcheck="false" aria-controls="app-settings-results">
+          <input id="app-settings-search" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" aria-controls="app-settings-results">
         </div>
         <div id="app-settings-results" hidden><p class="dim" role="status"></p><ul></ul></div>
         <nav aria-label="App settings categories" data-settings-categories>${categoryLinksHtml(category)}</nav>

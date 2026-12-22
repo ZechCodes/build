@@ -142,6 +142,8 @@ it.each([390, 1280])("opens with no devices, and over every device being offline
     await page.locator('[data-settings-section="downloads"]').click();
     await heading(page, "Downloads").waitFor();
     await expectNoSidewaysScroll(page);
+    const [frame, view] = await Promise.all([".app-settings-frame", "#view"].map((selector) => page.locator(selector).boundingBox()));
+    expect(Math.abs(frame.y + frame.height - view.y - view.height), "the page fills the frame").toBeLessThan(2);
     await captureLayout(page, `app-settings-no-devices-${width}.png`);
     await page.locator("[data-settings-return]").click();
     await page.locator("#ocode").waitFor();
@@ -185,6 +187,11 @@ it("gives every link and control on a phone a 44px target and a name", async () 
       .filter((control) => control.getClientRects().length && control.getBoundingClientRect().height < 43.5)
       .map((control) => `${control.textContent.trim() || control.id} ${control.getBoundingClientRect().height}`));
     expect(small).toEqual([]);
+    await page.locator('[data-settings-section="new-work"]').click();
+    await heading(page, "New work").waitFor();
+    const fields = await page.locator(".app-settings-detail select:visible").evaluateAll((selects) => selects.map((select) => select.getBoundingClientRect().height));
+    expect(fields.length).toBeGreaterThan(0);
+    expect(Math.min(...fields)).toBeGreaterThanOrEqual(43.5);
     const unnamed = await page.locator(".app-settings-frame :is(a, button, input, select)").evaluateAll((controls) => controls
       .filter((control) => !control.textContent.trim() && !control.labels?.length && !control.getAttribute("aria-label")).map((control) => control.outerHTML));
     expect(unnamed).toEqual([]);

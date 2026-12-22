@@ -142,8 +142,14 @@
     display: inline-flex;
   }
 
-  .app-settings-frame :is(.app-settings-breadcrumb a, .app-settings-index-link, .btn, select, input) {
+  .app-settings-frame :is(.app-settings-breadcrumb a, .app-settings-index-link, .btn) {
     min-height: 44px;
+  }
+
+  /* Fields keep their shared style and take a finger's height from its tokens. */
+  .app-settings-frame {
+    --select-height: 44px;
+    --select-compact-height: 44px;
   }
 
   .app-settings-frame :is(.app-settings-breadcrumb a, .app-settings-index-link, a.btn) {

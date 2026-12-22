@@ -3,7 +3,7 @@ use super::*;
 use crate::app::snapshot_projection::work_counts::{elapsed_clock, owner_closure};
 use crate::orchestrator::ActiveRun;
 use crate::run::StageProgress;
-use crate::thread::MessageDeliveryStatus;
+use crate::thread::{MessageDeliveryStatus, MessageRole, ThreadItem};
 use time::macros::datetime;
 
 mod session;
@@ -74,7 +74,7 @@ fn branch_clock_resumes(app: &mut AppState) {
 
 fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
     use Field::{Push, Run};
-    let cases: [(_, _, Edit); 19] = [
+    let cases: [(_, _, Edit); 21] = [
         ("attention", Run("/muted"), |app, _| {
             app.board.attention_mut().set_muted(OWNER, true);
         }),
@@ -143,6 +143,24 @@ fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
                 ));
             },
         ),
+        ("opening-title", Run("/agents/0/title"), |app, _| {
+            // Edit the fixture body in place so only the derived title changes.
+            let thread = owner(app).agents.sole_thread_mut();
+            let Some(ThreadItem::Message(opening)) = thread.items.first_mut() else {
+                panic!("fixture has an opening message");
+            };
+            assert_eq!(opening.role, MessageRole::User);
+            opening.body = "new opening title".into();
+        }),
+        (
+            "accepted-history",
+            Run("/agents/0/unread_count"),
+            |app, _| {
+                let agent = &app.runs[OWNER].agents.sole().id;
+                let delta = SnapshotDelta::new(app.read_view.next_version()).remove_history(agent);
+                assert!(app.read_view.publish_delta(delta));
+            },
+        ),
         ("thread-sequence", Run("/thread/last_sequence"), |app, _| {
             owner(app)
                 .agents
@@ -182,13 +200,28 @@ fn publish(app: &AppState, path: Publication) {
     }
 }
 
-fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
-    let (_tmp, mut app) = fixture_with_run_seed(2, |app, id, mut run| {
+fn seeded_fixture(name: &str) -> (tempfile::TempDir, AppState, Option<LiveSession>) {
+    let (tmp, mut app) = fixture_with_run_seed(2, |app, id, mut run| {
         if id == OWNER {
             run.agents.sole_mut().working_since = Some(CLOCK.into());
+            if name == "accepted-history" {
+                let thread = run.agents.sole_thread_mut();
+                for number in 1..=4 {
+                    thread.post_agent(format!("unread reply {number}"), None, CLOCK);
+                }
+            }
         }
         app.finish_run_mutation(id, run)
     });
+    if name == "accepted-history" {
+        // The fixture has already published the whole thread. Seed the row
+        // inputs with only the newest item resident and the full history held.
+        let thread = owner(&mut app).agents.sole_thread_mut();
+        let earlier = thread.total_item_count() - 1;
+        let sequence = thread.last_sequence();
+        let newest = thread.items.pop().unwrap();
+        thread.adopt_stored_tail(vec![newest], earlier, sequence);
+    }
     let live = matches!(name, "list-session" | "detail-session")
         .then(|| LiveSession::register(&mut app, OWNER));
     if name == "list-session" {
@@ -196,7 +229,10 @@ fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
     }
     // Include the accepted histories in the baseline inputs before the edit.
     app.publish_snapshot_projection();
-    let before = app.read_view.load();
+    (tmp, app, live)
+}
+
+fn assert_baseline(name: &str, field: &Field, before: &ReadView) {
     assert!(before
         .global
         .as_ref()
@@ -205,16 +241,49 @@ fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
         .contains(OWNER));
     if name == "list-session" {
         assert_eq!(
-            field.read(&before),
+            field.read(before),
             true,
             "the List sample saw the open turn"
         );
         assert_eq!(
-            Field::Push("/agents/0/turn_open").read(&before),
+            Field::Push("/agents/0/turn_open").read(before),
             false,
             "the Detail sample saw the closed turn"
         );
     }
+    if name == "accepted-history" {
+        assert_eq!(
+            field.read(before),
+            4,
+            "the accepted history includes all replies"
+        );
+    }
+}
+
+fn assert_wire_change(
+    name: &str,
+    path: Publication,
+    old: &Value,
+    updated: &Value,
+    expected: &Value,
+) {
+    if name == "accepted-history" {
+        assert_eq!(*expected, 1, "the resident reply remains unread");
+    }
+    assert_ne!(
+        expected, old,
+        "{name} {path:?}: the full producer must expose the edit"
+    );
+    assert_eq!(
+        updated, expected,
+        "{name} {path:?}: reused field differs from full rebuild"
+    );
+}
+
+fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
+    let (_tmp, mut app, live) = seeded_fixture(name);
+    let before = app.read_view.load();
+    assert_baseline(name, &field, &before);
 
     edit(&mut app, live.as_ref());
     assert!(
@@ -230,15 +299,7 @@ fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
 
     app.publish_snapshot_projection();
     let full = app.read_view.load();
-    let expected = field.read(&full);
-    assert_ne!(
-        expected, old_field,
-        "{name} {path:?}: the full producer must expose the edit"
-    );
-    assert_eq!(
-        updated_field, expected,
-        "{name} {path:?}: reused field differs from full rebuild"
-    );
+    assert_wire_change(name, path, &old_field, &updated_field, &field.read(&full));
     assert!(
         incremental == image(&full, &requests),
         "{name} {path:?}: reads or pushes differ from full rebuild"

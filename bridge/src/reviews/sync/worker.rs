@@ -1,6 +1,6 @@
 use super::reconcile::{reconcile_background, SyncResult};
 use super::scheduler::{retry_delay, Scheduler};
-use super::{PanicRetry, PublicationOutcome};
+use super::{catch_turn_panic, PanicRetry, PublicationOutcome};
 use crate::store::Store;
 use crate::watch::metadata::{metadata_roots, MetadataCallback, MetadataWatchers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -35,12 +35,22 @@ pub(super) struct Worker {
 
 struct PendingPublication {
     result: SyncResult,
-    backoff: Option<PublicationBackoff>,
+    backoff: Option<RetryBackoff>,
 }
 
-struct PublicationBackoff {
+struct RetryBackoff {
     after: Instant,
     failures: u32,
+}
+
+impl RetryBackoff {
+    fn after_failure(previous: Option<&Self>, now: Instant) -> Self {
+        let failures = previous.map_or(1, |retry| retry.failures.saturating_add(1));
+        Self {
+            after: now + retry_delay(failures),
+            failures,
+        }
+    }
 }
 
 impl PendingPublication {
@@ -52,14 +62,7 @@ impl PendingPublication {
     }
 
     fn back_off(&mut self, now: Instant) {
-        let failures = self
-            .backoff
-            .as_ref()
-            .map_or(1, |retry| retry.failures.saturating_add(1));
-        self.backoff = Some(PublicationBackoff {
-            after: now + retry_delay(failures),
-            failures,
-        });
+        self.backoff = Some(RetryBackoff::after_failure(self.backoff.as_ref(), now));
     }
 
     fn same_owner(&self, result: &SyncResult) -> bool {
@@ -77,6 +80,7 @@ struct Scan {
     refreshed: BTreeSet<PathBuf>,
     pending: VecDeque<MetadataWork>,
     complete: bool,
+    discovery_backoff: Option<RetryBackoff>,
 }
 enum MetadataWork {
     Load(String),
@@ -122,7 +126,7 @@ impl Worker {
         &mut self,
         stopped: &AtomicBool,
         retry_requests: &mut tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
-    ) {
+    ) -> bool {
         let now = Instant::now();
         for _ in 0..WORK_PER_TURN {
             let Ok(result) = retry_requests.try_recv() else {
@@ -145,14 +149,21 @@ impl Worker {
                     .push_back(PendingPublication::fresh(result)),
             }
         }
-        self.turn_at(stopped, now);
+        self.turn_with_clock(stopped, Instant::now)
     }
-    fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
-        self.retry_publications(stopped, Instant::now);
+
+    #[cfg(test)]
+    fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) -> bool {
+        self.turn_with_clock(stopped, || now)
+    }
+
+    fn turn_with_clock(&mut self, stopped: &AtomicBool, clock: impl Fn() -> Instant) -> bool {
+        let now = clock();
+        self.retry_publications(stopped, &clock);
         if self.scanning.is_none() && now >= self.poll_after {
             self.scanning = Some(Scan::default());
         }
-        self.scan_page(now);
+        let metadata_panicked = self.scan_page(now, &clock);
         self.drain_events(now);
         for (task, _lease) in self
             .scheduler
@@ -170,7 +181,7 @@ impl Worker {
                 Ok(result) => {
                     let retry = result.retry;
                     if result.persisted {
-                        self.publish_reconciled(result, Instant::now);
+                        self.publish_reconciled(result, &clock);
                     }
                     retry
                 }
@@ -179,8 +190,9 @@ impl Worker {
                     true
                 }
             };
-            self.scheduler.settle(&task, Instant::now(), retry);
+            self.scheduler.settle(&task, clock(), retry);
         }
+        metadata_panicked
     }
     fn publish_reconciled(&mut self, result: SyncResult, now: impl FnOnce() -> Instant) {
         // A newer save gets a fresh attempt, including when its older result was delayed.
@@ -233,8 +245,8 @@ impl Worker {
     }
 
     pub(super) fn recover_after_panic(&mut self, now: Instant) -> PanicRetry {
-        // Admitted leases have unwound. An interrupted scan has already
-        // dropped its cursor, and its expired poll deadline starts a new scan.
+        // Admitted leases have unwound. Tasks that never started keep their
+        // deadlines, and the interrupted task backs off.
         let delayed_task = self.scheduler.requeue_interrupted(now);
         let mut delayed_publication = false;
         if let Some(mut pending) = self.in_flight_publication.take() {
@@ -256,22 +268,45 @@ impl Worker {
         }
     }
 
-    fn scan_page(&mut self, now: Instant) {
+    fn scan_page(&mut self, now: Instant, clock: impl FnOnce() -> Instant) -> bool {
         let Some(mut scan) = self.scanning.take() else {
-            return;
+            return false;
         };
-        if scan.pending.is_empty() && !scan.complete && !self.discover_page(&mut scan, now) {
-            self.poll_after = now + POLL;
-            return;
+        if scan
+            .discovery_backoff
+            .as_ref()
+            .is_some_and(|retry| now < retry.after)
+        {
+            self.scanning = Some(scan);
+            return false;
         }
-        self.scan_metadata(&mut scan);
+        if scan.pending.is_empty() && !scan.complete {
+            let mut discovered = false;
+            if catch_turn_panic(|| discovered = self.discover_page(&mut scan, now)) {
+                scan.discovery_backoff = Some(RetryBackoff::after_failure(
+                    scan.discovery_backoff.as_ref(),
+                    clock(),
+                ));
+                self.scanning = Some(scan);
+                return true;
+            }
+            scan.discovery_backoff = None;
+            if !discovered {
+                self.poll_after = now + POLL;
+                return false;
+            }
+        }
+        let panicked = self.scan_metadata(&mut scan);
         if scan.complete && scan.pending.is_empty() {
             self.finish_scan(scan, now);
         } else {
             self.scanning = Some(scan);
         }
+        panicked
     }
     fn discover_page(&mut self, scan: &mut Scan, now: Instant) -> bool {
+        #[cfg(test)]
+        registration_tests::before_discovery();
         let tasks = match self
             .store
             .list_active_review_sync_tasks(scan.after.as_deref(), PAGE)
@@ -291,12 +326,15 @@ impl Worker {
         }
         true
     }
-    fn scan_metadata(&mut self, scan: &mut Scan) {
+    fn scan_metadata(&mut self, scan: &mut Scan) -> bool {
+        let mut panicked = false;
         for _ in 0..METADATA_PER_TURN {
             let Some(work) = scan.pending.pop_front() else {
                 break;
             };
-            match work {
+            // The item has left the queue. Keep the rest of the scan intact
+            // and give the failed item another chance on the next poll.
+            panicked |= catch_turn_panic(|| match work {
                 MetadataWork::Load(task) => self.load_metadata(&task, scan),
                 MetadataWork::Resolve(repository, task) => {
                     self.resolve_metadata(repository, &task, scan);
@@ -306,12 +344,13 @@ impl Worker {
                         eprintln!("review sync: metadata watch: {error}");
                     }
                 }
-            }
+            });
         }
+        panicked
     }
     fn load_metadata(&self, task: &str, scan: &mut Scan) {
         #[cfg(test)]
-        registration_tests::record_load();
+        registration_tests::record_load(task);
         let Ok(Some(review)) = self.store.load_review_sync_state(task) else {
             return;
         };

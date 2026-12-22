@@ -264,3 +264,49 @@ fn receipt(fixture: &Fixture) -> SyncResult {
         retry: false,
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_panic_after_settling_the_task_delays_the_whole_turn() {
+    struct PanickingLease;
+    impl Drop for PanickingLease {
+        fn drop(&mut self) {
+            panic!("injected panic after the admitted task settled");
+        }
+    }
+
+    let fixture = fixture().await;
+    let (requested, requests) = mpsc::unbounded_channel();
+    let (published, mut published_rx) = mpsc::unbounded_channel();
+    let mut handle = spawn_admitted(
+        fixture.store.clone(),
+        Arc::new(|| true),
+        Arc::new(move |result| {
+            if result.workspace_id.is_empty() {
+                published.send(()).unwrap();
+            }
+            PublicationOutcome::Complete
+        }),
+        Arc::new(|_| Some(Box::new(PanickingLease))),
+        requests,
+    );
+    tokio::time::timeout(WATCHDOG, handle.completed_turn.changed())
+        .await
+        .expect("the first turn completes")
+        .unwrap();
+    assert!(
+        *handle.completed_turn.borrow(),
+        "the settled lease panicked"
+    );
+
+    requested.send(receipt(&fixture)).unwrap();
+    tokio::time::sleep(Duration::from_millis(1900)).await;
+    assert!(
+        published_rx.try_recv().is_err(),
+        "the worker backs off for two seconds"
+    );
+
+    tokio::time::timeout(Duration::from_millis(300), published_rx.recv())
+        .await
+        .expect("publication resumes after the whole-turn delay")
+        .unwrap();
+}

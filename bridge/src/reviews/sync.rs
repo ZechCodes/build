@@ -106,8 +106,14 @@ pub(crate) fn spawn_admitted(
             }
             let stopping = stop.clone();
             let result = tokio::task::spawn_blocking(move || {
-                let retry = catch_turn_panic(|| worker.turn(&stopping, &mut retry_requests))
-                    .then(|| worker.recover_after_panic(std::time::Instant::now()));
+                let mut metadata_panicked = false;
+                let retry = if catch_turn_panic(|| {
+                    metadata_panicked = worker.turn(&stopping, &mut retry_requests);
+                }) {
+                    Some(worker.recover_after_panic(std::time::Instant::now()))
+                } else {
+                    metadata_panicked.then_some(PanicRetry::Item)
+                };
                 (worker, retry_requests, retry)
             })
             .await;

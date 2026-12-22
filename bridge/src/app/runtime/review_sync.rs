@@ -292,20 +292,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = AppState::new_unrooted(dir.path().join("worktrees"), "main", true, "unused");
         let state = Arc::new(AppMutex::new(app));
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _app = state.lock().unwrap();
-            panic!("inject poisoned app state");
-        }))
-        .is_err());
         let weak = Arc::downgrade(&state);
+        let publication_state = state.clone();
         let (log, mut lines) = tokio::sync::mpsc::unbounded_channel();
+        let (requests, pending) = tokio::sync::mpsc::unbounded_channel();
         let _worker = sync::spawn_admitted(
             Store::new(dir.path().join("store")).unwrap(),
             Arc::new(move || review_sync_can_run(&weak, |line| log.send(line).unwrap())),
-            Arc::new(|_| panic!("a worker must never publish through poisoned state")),
+            Arc::new(move |_| {
+                let _app = publication_state.lock().unwrap();
+                panic!("inject poisoned app state from the review worker");
+            }),
             Arc::new(|_| panic!("a worker must never admit work through poisoned state")),
-            tokio::sync::mpsc::unbounded_channel().1,
+            pending,
         );
+        requests
+            .send(SyncResult {
+                task_id: "review".into(),
+                project_path: String::new(),
+                workspace_id: String::new(),
+                persisted: true,
+                retry: false,
+            })
+            .unwrap();
 
         tokio::time::timeout(Duration::from_secs(45), async {
             assert_eq!(

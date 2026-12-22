@@ -146,9 +146,9 @@ fn a_panic_after_commit_releases_the_capture_and_later_publishes_the_save() {
     let stopped = AtomicBool::new(false);
     let start = Instant::now();
     PANIC_AFTER_COMMIT.set(true);
-    assert!(super::super::catch_turn_panic(
-        || worker.turn_at(&stopped, start)
-    ));
+    assert!(super::super::catch_turn_panic(|| {
+        worker.turn_at(&stopped, start);
+    }));
     let review = fixture.review();
     assert_eq!(review.snapshots.len(), 2);
     assert_eq!(

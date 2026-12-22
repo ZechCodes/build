@@ -1351,12 +1351,15 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 body.gated #global-controls,
 body.gated #side-panel,
 body.gated #toolbar,
-body.gated #status-tools,
+body.gated:not(.gate-settings) #status-tools,
 body.gated #console-region { display:none !important; }
 /* One track, not the panel's track at zero: a change in the number of tracks
    cannot be animated, so the page does not slide over as the gate lifts. */
 body.gated #shell { grid-template-columns:minmax(0, 1fr); }
 body.gated #view { grid-column:1; }
+/* With no toolbar above it the page would fall into the toolbar's row and end
+   where its content does; App settings fills the frame. */
+body.gate-settings #view-body { grid-row:2; }
 
 /* ---- shell view stubs (filled in by the views that land on top of them) ---- */
 .shell-stub { display:grid; place-content:center; gap:6px; text-align:center;

@@ -190,7 +190,10 @@ it("replaces the active hostname with Tunnel and WebRTC while keeping keyboard f
     }
 
     await page.keyboard.press("End");
-    expect(await page.getByRole("button", { name: "Settings for Build workstation" })
+    expect(await menu.getByRole("button", { name: "App settings" })
+      .evaluate((element) => document.activeElement === element)).toBe(true);
+    await page.keyboard.press("ArrowUp");
+    expect(await page.getByRole("button", { name: "Settings for Office desktop" })
       .evaluate((element) => document.activeElement === element)).toBe(true);
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "hidden" });

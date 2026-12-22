@@ -8694,8 +8694,9 @@ HTTP cache.
 ### Surfaces
 
 Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
-`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. Settings routes
-open as a modal (`spa/src/views/settingsModal.js`).
+`VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings is a
+page (`spa/src/views/appSettingsPage.js`); a device's settings open as a modal
+over whichever page is standing (`spa/src/views/settingsModal.js`).
 
 | Surface | Files |
 | --- | --- |
@@ -8712,7 +8713,8 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
-| Settings | `spa/src/views/settingsModal.js`, `settings.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
+| App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
+| Device settings | `spa/src/views/settingsModal.js`, `deviceSettings.js`, `devicePanels.js` in `spa/src/views/`; `spa/src/sheets/` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit
@@ -8723,7 +8725,29 @@ dependents and linked workspace or conversation. The task's close or reopen
 action is also available there. The dialog traps Tab focus, closes on Escape
 or backdrop click and returns focus to its opener.
 
-The welcome screen and local Settings share the quiet Sign out link from
+App settings holds what belongs to the account and this browser. Each category
+is a link, `#/account/settings/<category>`, and one is mounted at a time.
+`#/account/settings` alone is the category index on a phone and Account on a
+desktop; `#/account/devices`, `/environments` and `/archive` still open their
+categories. `APP_SETTINGS_SECTIONS` in `spa/src/views/appSettings/sections.js`
+gives each category its scope text and its mount, and a new control also gets an
+entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
+
+Opening App settings, a category from the index, or a device's settings adds one
+history entry. `settingsHistory.js` keeps on it how many steps back the page
+that was left is, so Back and the page's own Back link return there and restore
+focus. App settings opened from a device's settings returns to that device, over
+the page it stood on. Moving between devices keeps the one entry.
+
+App settings needs no device. The onboarding, waiting and presence-unavailable
+screens in `spa/src/views/gate.js` set `App.gateScreen`, which lets
+`renderOverGate` in `spa/src/app.js` draw App settings, or a device's settings,
+over them. The page and anything typed in it stay when the gate hands the app
+back. The version gates set no `gateScreen` and still hold every route. The
+device menu always ends in App settings, and offline devices keep their settings
+cog.
+
+The welcome screen and App settings share the quiet Sign out link from
 `spa/src/core/signOut.js`. In a browser it leaves the document for the server's
 `/auth/logout` confirmation; Electron intercepts that exact same-origin path
 in `desktop/src/security-policy.mjs` and invokes the Account menu's existing

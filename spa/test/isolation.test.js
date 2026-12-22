@@ -442,9 +442,10 @@ describe("the account's settings page", () => {
     globalThis.fetch = vi.fn(async () => {
       throw new Error("no network in tests");
     });
-    const { renderSettings } = await import("../src/views/settings.js");
+    const { App } = await import("../src/app.js");
+    const { mountAppSettingsCategory } = await import("./appSettingsMount.js");
 
-    await renderSettings();
+    await mountAppSettingsCategory(App, "new-work");
     await flush();
 
     expect(document.querySelector("#root #creationdev")).toBeTruthy(); // the page did stand up

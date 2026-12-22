@@ -13,7 +13,9 @@
 //   #/project/<projectId>/branch/<name>/<tab>   — tab is changes | files
 //   #/project/<projectId>/plan/<planId>[/stage/<stageId>]
 //   #/capture/<captureId>                       — what to do with a capture
-//   #/account[/<page>]                          — page is settings | devices | archive | environments
+//   #/account/settings[/<category>]            — App settings (core/appSettingsRoute.js)
+//   #/account/<page>                            — its older links: devices | archive | environments
+//   #/device/<id>/settings                      — one device's settings
 //
 // Every URL the pre-redesign client could mint still opens the nearest of
 // those. Conversation and Agent are the agent rail now, terminals are the
@@ -30,6 +32,7 @@
 //
 // Pure mapping both ways; the app shell owns the hashchange listener.
 
+import { appSettingsRoute, appSettingsSection } from "./appSettingsRoute.js";
 import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
 import { parseReviewRoute, reviewRoutePath, reviewRouteQuery } from "./taskReviewSelection.js";
@@ -422,6 +425,16 @@ function extraProjectFace(projectId, collection, section) {
   return section ? { ...route, section: projectSettingsSection(section) } : route;
 }
 
+function accountPage(page, section) {
+  if (page === "settings" && section) return appSettingsRoute(appSettingsSection(section));
+  return ACCOUNT_PAGES.has(page) ? { name: "account", page } : appSettingsRoute();
+}
+
+const accountPath = ({ page, section }) => {
+  if (ACCOUNT_PAGES.has(page) && page !== "settings") return page;
+  return section ? `settings/${encode(section)}` : "settings";
+};
+
 // eslint-disable-next-line complexity -- ratchet: surfaceFromSegments is at 19, cap 10 — reduce it, then drop this line
 function surfaceFromSegments(parts) {
   switch (parts[0]) {
@@ -430,9 +443,9 @@ function surfaceFromSegments(parts) {
     case "inbox":
       return inbox();
     case "account":
-      return { name: "account", page: ACCOUNT_PAGES.has(parts[1]) ? parts[1] : "settings" };
+      return accountPage(parts[1], parts[2]);
     case "settings":
-      return { name: "account", page: "settings" };
+      return appSettingsRoute();
     case "capture":
       // A capture belongs to no project until something routes it, so the
       // decision page is named by the capture and nothing else.
@@ -611,7 +624,7 @@ const HASH_WRITERS = Object.freeze({
   },
   device: (route) => (route.id ? `#/device/${encode(route.id)}/settings` : null),
   capture: (route) => (route.id ? `#/capture/${encode(route.id)}` : null),
-  account: (route) => `#/account/${ACCOUNT_PAGES.has(route.page) ? route.page : "settings"}`,
+  account: (route) => `#/account/${accountPath(route)}`,
 });
 
 /**

@@ -390,7 +390,7 @@ const sourceFingerprintParts = {
   // #245: A named agent is awaited through the existing roster and feed refreshes; no new RPC method.
   // #261: The composer, activity pill and voice recipient read cached state; sends keep the existing post route.
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
-  "core/agentRail.js": ["fd997be8", "450d85c7", "1f522eac", "957a193d", "8f141bf4", "68a8cdbf", "bc8f698e", "76e31407"],
+  "core/agentRail.js": ["b6c3ac41", "6b92cc42", "4a2d35f8", "d4cfa55a", "f283850d", "83520825", "e6110114", "9aa95059"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.

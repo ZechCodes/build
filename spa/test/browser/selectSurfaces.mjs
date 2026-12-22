@@ -134,8 +134,8 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     m.defaults.mountHarnessDefaults(root, { catalog });
   }
   if (name === "device settings") {
-    root.innerHTML = '<div id="device-projects-panel"></div><div id="device-bridge-panels"></div>';
-    disposers.push(m.panels.standUpDevicePanels({ projectsHost: root.firstElementChild, bridgeHost: root.lastElementChild, callRpc, device }));
+    root.innerHTML = `<div id="device-bridge-panels">${m.panels.devicePanelHostsHtml()}</div>`;
+    disposers.push(m.panels.standUpDevicePanels({ bridgeHost: root.firstElementChild, callRpc, device }));
     const transportHost = document.createElement("section");
     root.append(transportHost);
     disposers.push(m.httpControls.mountHttpTransportControls(transportHost, device.id));

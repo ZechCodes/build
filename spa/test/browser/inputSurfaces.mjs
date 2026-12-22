@@ -56,7 +56,7 @@ export const INPUT_SOURCES = {
   "sheets/projectSourceControls.js": "project settings / project remote",
   "sheets/projectSources.js": "project settings",
   "sheets/workspaceSettings.js": "workspace folder / workspace remote",
-  "views/deviceSettings.js": "device label",
+  "views/deviceSettings/labelForm.js": "device label",
   "views/gate.js": "source guard only: private onboarding pairing renderer",
   "views/projectTaskStallSettings.js": "project lifecycle",
 };

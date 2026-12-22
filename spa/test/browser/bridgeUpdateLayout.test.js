@@ -14,20 +14,9 @@ for (const { label, width, height, state } of [
 ]) {
   it(`fits the bridge update settings on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
-      await mountLayout(page, `<div class="settings-scrim"><section class="settings-modal" role="dialog" aria-label="Device settings">
-        <header><h2>Device settings</h2><button class="btn" data-settings-close aria-label="Close settings">✕</button></header>
-        <nav class="settings-sidebar" aria-label="Settings sections">
-          <h3>Devices</h3>
-          <button class="btn has-bridge-update" data-settings-device="laptop" aria-current="page">Laptop
-            <small>online<span class="bridge-update-sidebar-note">Update available</span></small>
-            <span class="bridge-update-dot" aria-hidden="true"></span></button>
-          <a class="btn settings-app" data-settings-app href="#/account/settings">App settings</a>
-        </nav>
-        <div class="settings-content"><div class="device-settings">
-          <div class="board-head"><div><h1>Laptop settings</h1><p>The projects this machine holds, and how agents run on it.</p></div></div>
-          <div id="device-updates-panel"></div>
-        </div></div>
-      </section></div>`, { basePath });
+      await mountLayout(page, `<main id="root" class="surface"><div class="app-settings-frame">
+        <div class="settings-content device-settings"><div id="device-updates-panel"></div></div>
+      </div></main>`, { basePath });
       await loadBrowserModules(page, { panel: "src/core/bridgeUpdatePanel.js" }, basePath);
       await page.evaluate((status) => {
         const host = document.querySelector("#device-updates-panel");
@@ -107,14 +96,14 @@ it("renders the complete device settings view with a connected fixture bridge", 
     await page.evaluate(() => { delete window.__layoutModules; delete window.__layoutModuleError; });
     await loadBrowserModules(page, {
       app: "src/app.js", contexts: "src/core/deviceContexts.js",
-      cache: "src/core/localCache.js", modal: "src/views/settingsModal.js",
+      cache: "src/core/localCache.js", page: "src/views/deviceSettingsPage.js",
       events: "src/core/changeEvents.js",
     }, basePath);
     await page.evaluate(async (update) => {
-      const { app, contexts, cache, modal } = window.__layoutModules;
+      const { app, contexts, cache, page } = window.__layoutModules;
       const device = { id: "laptop", name: "Laptop", status: "online", fingerprint: "fixture-key" };
       app.App.devices = [device];
-      app.App.route = { name: "device", id: "laptop" };
+      app.App.route = { name: "device", id: "laptop", section: "updates" };
       await cache.writeCached(cache.DEVICES_ADDRESS, [device]);
       const settings = { projects_dir: "/home/ada/Projects", default_harness: "claude", agent_modes: {}, isolation: "worktree", isolation_available: { rift: false, reason: "Fixture" } };
       const session = {
@@ -127,14 +116,14 @@ it("renders the complete device settings view with a connected fixture bridge", 
         },
       };
       contexts.adoptDeviceSession(session);
-      window.__closeSettings = modal.renderSettingsModal();
+      void page.renderDeviceSettingsPage();
     }, UPDATE);
     try {
       await page.waitForSelector(".bridge-update-state", { timeout: 5000 });
     } catch (error) {
       throw new Error(`${error.message}; page errors: ${errors.join(" | ")}; content: ${(await page.locator(".settings-content").textContent()).slice(0, 1200)}`);
     }
-    expect(await page.locator(".settings-content #device-settings-title").textContent()).toBe("Laptop settings");
+    expect(await page.locator("#device-settings-title").textContent()).toBe("Laptop settings");
     await page.locator("#device-updates-panel").scrollIntoViewIfNeeded();
     await captureLayout(page, "full-settings-available.png");
     await page.evaluate((update) => window.__layoutModules.events.dispatchChangeEvent({

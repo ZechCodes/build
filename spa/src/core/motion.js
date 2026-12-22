@@ -7,6 +7,8 @@ const HIDE = "hide";
 const OPACITY = "opacity";
 const CLIP_FROM_TOP = "clip-from-top";
 const CLIP_FROM_BOTTOM = "clip-from-bottom";
+// Covers the menu shadow's 66 px reach (18 px offset plus 48 px blur).
+const MENU_SHADOW_CLIP_PADDING_PX = 70;
 
 const BORROWED_PROPERTIES = ["width", "height", "opacity", "overflow"];
 
@@ -170,9 +172,11 @@ const clips = axis => axis === CLIP_FROM_TOP || axis === CLIP_FROM_BOTTOM;
 function endsOfMove(element, axis) {
   if (axis === OPACITY) return { grown: { opacity: 1 }, gone: { opacity: 0 } };
   if (clips(axis)) {
+    const outside = `-${MENU_SHADOW_CLIP_PADDING_PX}px`;
+    const closed = axis === CLIP_FROM_TOP ? `${outside} ${outside} 100% ${outside}` : `100% ${outside} ${outside} ${outside}`;
     return {
-      grown: { clipPath: "inset(0)", opacity: 1 },
-      gone: { clipPath: axis === CLIP_FROM_TOP ? "inset(0 0 100% 0)" : "inset(100% 0 0 0)", opacity: 0 },
+      grown: { clipPath: `inset(${outside})`, opacity: 1 },
+      gone: { clipPath: `inset(${closed})`, opacity: 0 },
     };
   }
   return {

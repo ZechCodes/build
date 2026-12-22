@@ -483,6 +483,7 @@ export function mountSplitMenu(container, {
     sayExpanded();
     if (announce) onOpenChange?.(true);
     liftIfScrolling();
+    refreshPlacement();
     if (menu.hidden) opensAbove = getComputedStyle(menu).top === "auto";
     // Grow from the anchor without moving rows or changing the scroll range.
     reveal(menu, menuMove());

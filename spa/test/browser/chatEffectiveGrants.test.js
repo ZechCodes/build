@@ -329,7 +329,7 @@ it("resolves the coordinator on a workspace deep link and follows cached members
 it("keeps a press on Secrets when the menu finishes opening", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
-    // Pause this reveal near the end, with part of the last row exposed.
+    // Pause this reveal before its final keyframe.
     await page.evaluate(() => {
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (...args) {

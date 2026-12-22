@@ -12,7 +12,7 @@ beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePa
 afterAll(async () => { await session?.close(); });
 
 const BACK = "#conversation-host #rail-panel [data-chat-back]";
-const SIZES = [["desktop", { width: 1180, height: 840 }], ["phone", { width: 390, height: 844 }]];
+const SIZES = [["desktop", { width: 1180, height: 840 }], ["phone", { width: 390, height: 844, hasTouch: true }]];
 
 /** Runs in the page: what the control looks like, and a hand on its motion. */
 function installBadgeProbe(selector) {
@@ -81,15 +81,20 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
     }, size);
   });
 
-  it.each([[0, ""], [7, "7"]])("goes back to the list when pressed at %i", async (count, number) => {
+  it.each([
+    [0, "", "Back to Inbox"],
+    [7, "7", "Back to Inbox, 7 unread conversations"],
+  ])("goes back to the list when pressed at %i", async (count, number, label) => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath);
       await settledAt(page, count);
-      const back = page.locator(BACK);
+      const back = page.locator("#conversation-host").getByRole("button", { name: label, exact: true });
+      expect(await back.evaluate((button, selector) => button.matches(selector), BACK)).toBe(true);
       expect(await back.locator(".back-badge").getAttribute("data-digits")).toBe(String(number.length));
       if (count) expect(await back.locator(".back-badge-number").textContent()).toBe(number);
       expect(await page.evaluate(() => document.body.dataset.panelFace)).toBe("detail");
-      await back.click();
+      // A finger on the phone, a mouse on the desktop.
+      await (size.hasTouch ? back.tap() : back.click());
       await page.waitForFunction(() => document.body.dataset.panelFace === "list"
         && document.querySelector("#conversation-host").inert
         && document.querySelector("#inbox-rail").contains(document.activeElement));

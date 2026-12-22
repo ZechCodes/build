@@ -4547,9 +4547,15 @@ describe("the conversation panel", () => {
       await writeRailThread("run-3", "ag-2", said("ag-2"));
     };
 
+    /** The first agent's words are drawn, however many turns the disk took. */
+    const firstWords = async () => {
+      await vi.waitFor(() => expect(panel().textContent).toContain("words from ag-1"));
+      await flush();
+    };
+
     it("shows the conversation of the agent it switched to, off the disk, asking nothing", async () => {
       await twoAgents();
-      await mount();
+      await mount({}, firstWords);
       expect(panel().textContent).toContain("words from ag-1");
       const asked = calls.length;
 
@@ -4564,7 +4570,7 @@ describe("the conversation panel", () => {
 
     it("never shows one agent's words under another's name while the record is being opened", async () => {
       await twoAgents();
-      await mount();
+      await mount({}, firstWords);
       expect(panel().textContent).toContain("words from ag-1");
 
       // The press repaints before the record can be read. Whatever the panel

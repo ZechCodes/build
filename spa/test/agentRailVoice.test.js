@@ -65,7 +65,13 @@ const mount = async () => {
   });
   await vi.waitFor(() => expect(recorders.length).toBeGreaterThan(0));
 };
-const open = async (row = branchRow()) => { await writeRailWorkItem(row); await mount(); };
+/** The live button. The composer is rebuilt once the roster names its agent, so
+ *  one read before then may be off the page. */
+const mic = () => document.querySelector("#rail-composer .composer-mic");
+/** The composer standing is the agent's own, and so is the last recorder made:
+ *  the one mounted ahead of the roster has no model to name. */
+const agentsComposer = () => vi.waitFor(() => expect(mic().title).toMatch(/^(Record a voice message|Sol )/));
+const open = async (row = branchRow()) => { await writeRailWorkItem(row); await mount(); await agentsComposer(); };
 
 beforeEach(async () => {
   document.body.innerHTML = bodyHtml;
@@ -113,28 +119,37 @@ describe("a voice message in the conversation", () => {
 
   it("says why the microphone is off, and records nothing when it is pressed", async () => {
     await open(branchRow({ model: "sol" }));
-    const mic = document.querySelector("#rail-composer .composer-mic");
-    await vi.waitFor(() => expect(mic.title).toBe("Sol can’t listen to recordings."));
-    expect(mic.hidden).toBe(false);
-    expect(mic.getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
-    expect(mic.getAttribute("aria-disabled")).toBe("true");
-    mic.click();
+    expect(mic().title).toBe("Sol can’t listen to recordings.");
+    expect(mic().hidden).toBe(false);
+    expect(mic().getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
+    expect(mic().getAttribute("aria-disabled")).toBe("true");
+    mic().click();
     expect(recorder().start).not.toHaveBeenCalled();
     expect(notifyError).toHaveBeenCalledWith("Sol can’t listen to recordings.");
     expect(posts()).toEqual([]);
   });
 
+  it("names the model on the live microphone when the roster lands after the composer", async () => {
+    await mount();
+    await vi.waitFor(() => expect(mic().title).toBe("This agent’s model can’t listen to recordings."));
+    const early = mic();
+    await writeRailWorkItem(branchRow({ model: "sol" }));
+
+    await vi.waitFor(() => expect(mic().title).toBe("Sol can’t listen to recordings."));
+    expect(mic().getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
+    expect(early.isConnected).toBe(false);
+  });
+
   it("finds the recording again on coming back to the conversation", async () => {
     await open();
     const first = recorder();
-    const made = recorders.length;
     first.move(READY);
     rail.dispose();
     document.body.innerHTML = bodyHtml;
     await mount();
 
     await vi.waitFor(() => expect(document.querySelector("#rail-composer [data-voice=play]")).toBeTruthy());
-    expect(recorders).toHaveLength(made);
+    // Only the first recorder was ever given a recording to play.
     expect(first.listeners.size).toBe(1);
   });
 

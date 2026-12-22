@@ -1289,6 +1289,13 @@ describe("the board", () => {
 });
 
 describe("moving a card", () => {
+  const waitForMove = async (method = "tasks.update") => {
+    await called(call, () => listed(method).length > 0);
+    const moves = listed(method);
+    expect(moves).toHaveLength(1);
+    return moves[0][1];
+  };
+
   const drop = (taskId, columnId) => {
     const data = new Map([["text/plain", taskId]]);
     host.querySelector(`[data-column-drop="${columnId}"]`).dispatchEvent(
@@ -1303,8 +1310,7 @@ describe("moving a card", () => {
     await mount({ view: "board" });
     call.mockClear();
     drop("task-12", "in_review");
-    await vi.waitFor(() => expect(listed("tasks.update")).toHaveLength(1));
-    expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-12", status: "in_review" });
+    expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
   });
 
   it.each([false, true])("moves a board card to Closed using the advertised protocol (%s)", async (canonical) => {
@@ -1314,8 +1320,7 @@ describe("moving a card", () => {
     call.mockClear();
     drop("task-12", "closed");
     const method = canonical ? "tasks.update" : "tasks.close";
-    await vi.waitFor(() => expect(listed(method)).toHaveLength(1));
-    expect(listed(method)[0][1]).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
+    expect(await waitForMove(method)).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
     await painted(holds(() => expect(cardsIn("closed")).toEqual(["task-12"])), host);
     expect(cardsIn("done")).not.toContain("task-12");
   });
@@ -1331,7 +1336,7 @@ describe("moving a card", () => {
     await mount({ view: "board" });
     drop("task-12", "done");
     await vi.waitFor(() => expect(cardsIn("done")).toEqual(["task-12"]));
-    await vi.waitFor(() => expect(listed("tasks.update")).toHaveLength(1));
+    await waitForMove();
     settle({});
     const updateIndex = call.mock.calls.findIndex(([method]) => method === "tasks.update");
     await call.mock.results[updateIndex].value;
@@ -1386,10 +1391,10 @@ describe("moving a card", () => {
   it("moves a focused card with the arrow keys", async () => {
     await mount({ view: "board" });
     call.mockClear();
-    const card = host.querySelector('.task-card[data-task="task-12"]');
+    const card = await painted((root) => root.querySelector('.task-card[data-task="task-12"]'), host);
+    card.focus();
     card.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    await vi.waitFor(() => expect(listed("tasks.update")).toHaveLength(1));
-    expect(listed("tasks.update")[0][1]).toEqual({ task_id: "task-12", status: "in_review" });
+    expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
   });
 
   it("stops at the ends rather than wrapping", async () => {

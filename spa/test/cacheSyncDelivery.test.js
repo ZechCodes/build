@@ -107,6 +107,12 @@ const flush = async (items, subscriptionId = "s-inbox") => {
   await settle();
 };
 
+const recoverySettled = async (deviceId = "dev-1") => {
+  await passesSettled(sync, deviceId);
+  await changeEvents.subscriptionsSettledFor(deviceId);
+  await passesSettled(sync, deviceId);
+};
+
 const calls = (method) => bridge.call.mock.calls.filter(([name]) => name === method);
 const read = (entityId, kind, sub = "") => cache.readCached({ deviceId: "dev-1", entityId, kind, sub });
 
@@ -685,11 +691,14 @@ describe("a pass racing the wire", () => {
     board = [branchItem()];
     const answerInbox = wire.hold("changes.subscribe", (params) => params.subscription_id === "s-inbox");
     await startWithExpiredSubscriptionWait(() => expect(calls("board.list")).toHaveLength(0));
+    await called(bridge.call, () => calls("board.list").length > 0);
+    await passesSettled(sync, "dev-1");
     expect(calls("board.list")).toHaveLength(1);
+    expect(await headOf("run-1")).toBe("before");
     // The git subscription is still queued behind the inbox's: nobody records this.
     head.now = "after";
     answerInbox();
-    await settle();
+    await recoverySettled();
 
     expect(await headOf("run-1")).toBe("after");
   }, 30000);
@@ -814,12 +823,6 @@ describe("a pass racing the wire", () => {
     expect(calls("fs.read")).toHaveLength(1);
     expect(await cache.cachedAddresses(address)).toEqual([]);
   });
-
-  const recoverySettled = async (deviceId = "dev-1") => {
-    await passesSettled(sync, deviceId);
-    await changeEvents.subscriptionsSettledFor(deviceId);
-    await passesSettled(sync, deviceId);
-  };
 
   const pushWorkSettled = (deviceId = "dev-1") => vi.waitFor(() => expect(sync.pushWorkInFlight(deviceId)).toEqual({
     running: 0, pending: 0, backgroundRunning: 0, backgroundPending: 0,

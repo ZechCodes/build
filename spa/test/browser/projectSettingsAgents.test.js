@@ -304,12 +304,12 @@ it("dismisses confirmation on navigation and returns successful deletion to the 
       window.__finishSettingsWrite.resolve({ project_id: "p", deleted: true });
     });
     await page.waitForFunction(hash => location.hash === hash, caller);
-    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.locator("[data-settings-return]").click();
     await page.waitForFunction(() => location.hash === "#/inbox");
   }, { width: 390, height: 700 });
 }, 30_000);
 
-it("returns a deletion to Account Environments and closes it over Inbox when its background project was deleted", async () => {
+it("returns a deletion to Account Environments and leaves it for Inbox when its background project was deleted", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountSettings(page, basePath, projectTask);
     await page.evaluate(async address => {
@@ -331,11 +331,10 @@ it("returns a deletion to Account Environments and closes it over Inbox when its
     });
 
     await page.waitForFunction(() => location.hash === "#/account/environments");
-    const modal = page.getByRole("dialog", { name: "Settings" });
-    await modal.locator('[data-environments-device="flow-device"] [data-environment-project="sibling"]').waitFor();
+    const accountSettings = page.locator(".app-settings-frame");
+    await accountSettings.locator('[data-environments-device="flow-device"] [data-environment-project="sibling"]').waitFor();
     expect(await member.count()).toBe(0);
-    await expect.poll(() => modal.getByRole("button", { name: "Close settings" }).evaluate(node => node === document.activeElement)).toBe(true);
-    await modal.getByRole("button", { name: "Close settings" }).click();
+    await accountSettings.locator("[data-settings-return]").click();
     await page.waitForFunction(() => location.hash === "#/inbox");
     await page.goForward();
     await page.waitForFunction(() => location.hash === "#/inbox" && window.__layoutModules.app.App.route.name === "inbox");

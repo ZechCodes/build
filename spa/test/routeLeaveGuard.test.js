@@ -58,7 +58,7 @@ describe("route leave guards", () => {
     App.routeLeaveGuard = vi.fn(() => new Promise((resolve) => { decide = resolve; }));
 
     const first = go({ name: "inbox" });
-    // A page rather than the account: the account is a modal over whatever the
+    // A page rather than a device's settings: those are a modal over whatever the
     // reader was on, and taking one up deliberately does NOT drop what they are
     // looking at (app.js `pageIsChanging`). The subject here is the guard and
     // which route wins, so the route that wins is a place.
@@ -118,7 +118,7 @@ describe("route leave guards", () => {
     initRouter();
     const entries = history.length;
     const link = document.createElement("a");
-    link.href = "#/account";
+    link.href = "#/project/p2";
     document.body.append(link);
     App.routeLeaveGuard = vi.fn(async () => false);
     link.click();
@@ -128,8 +128,8 @@ describe("route leave guards", () => {
 
     App.routeLeaveGuard = null;
     link.click();
-    expect(App.route.name).toBe("account");
-    expect(location.hash).toBe("#/account/settings");
+    expect(App.route.name).toBe("project");
+    expect(location.hash).toBe("#/project/p2");
     expect(history.length).toBe(entries);
     link.remove();
   });

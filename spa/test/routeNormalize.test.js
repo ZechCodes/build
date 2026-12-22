@@ -122,7 +122,6 @@ describe("a route that names its device", () => {
 
   it("replaces the current history entry when navigating between surfaces", () => {
     const entries = history.length;
-    go({ name: "account" });
     go({ name: "inbox" });
     go({ name: "branch", deviceId: "dev-1", projectId: "p1", branch: "main", tab: "changes" });
 

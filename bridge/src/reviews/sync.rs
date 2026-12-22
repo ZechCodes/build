@@ -58,6 +58,7 @@ impl PublicationRetries {
         *self.0.lock().unwrap() = Some(sender);
     }
 
+    /// Retry a publication left unfinished by explicit review work.
     pub(crate) fn request(&self, result: SyncResult) {
         if let Some(sender) = self.0.lock().unwrap().as_ref() {
             let _ = sender.send(result);

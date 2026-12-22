@@ -114,6 +114,69 @@ fn a_new_result_replaces_a_delayed_result_and_can_retry_on_the_next_turn() {
 }
 
 #[test]
+fn a_user_retry_wakes_only_its_review_and_keeps_the_failure_backoff() {
+    let home = tempfile::tempdir().unwrap();
+    let (sender, attempts) = mpsc::channel();
+    let mut worker = Worker::new_admitted(
+        Store::new(home.path()).unwrap(),
+        Arc::new(move |result| {
+            sender.send(result.task_id.clone()).unwrap();
+            PublicationOutcome::SqlError
+        }),
+        Arc::new(|_| None),
+    );
+    let stopped = AtomicBool::new(false);
+    // Park both reviews beyond the live clock used by Worker::turn.
+    let start = Instant::now() + Duration::from_secs(60);
+    worker.publish_reconciled(result("one"), || start);
+    worker.publish_reconciled(result("two"), || start);
+    worker.retry_publications(&stopped, || start + Duration::from_secs(2));
+    assert_eq!(
+        attempts.try_iter().collect::<Vec<_>>(),
+        ["one", "two", "one", "two"]
+    );
+
+    let (sender, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    let retries = super::super::PublicationRetries::default();
+    retries.attach(sender);
+    retries.request(result("one"));
+    retries.request(result("one"));
+    let action_at = Instant::now();
+    worker.turn(&stopped, &mut receipts);
+    assert_eq!(
+        attempts.try_iter().collect::<Vec<_>>(),
+        ["one"],
+        "only the review requested by the user gets an immediate attempt"
+    );
+
+    let second = worker
+        .pending_publications
+        .iter()
+        .find(|entry| entry.result.task_id == "two")
+        .unwrap()
+        .sql_retry
+        .as_ref()
+        .unwrap();
+    assert_eq!(second.failures, 2);
+    assert_eq!(second.after, start + Duration::from_secs(6));
+    let first = worker
+        .pending_publications
+        .iter()
+        .find(|entry| entry.result.task_id == "one")
+        .unwrap()
+        .sql_retry
+        .as_ref()
+        .unwrap();
+    assert_eq!(first.failures, 3);
+    let due = first.after;
+    assert!(due >= action_at + Duration::from_secs(8));
+    worker.retry_publications(&stopped, || due - Duration::from_millis(1));
+    assert!(attempts.try_recv().is_err());
+    worker.retry_publications(&stopped, || due);
+    assert_eq!(attempts.try_iter().collect::<Vec<_>>(), ["one"]);
+}
+
+#[test]
 fn publication_retries_respect_the_turn_limit_and_stop_between_attempts() {
     let home = tempfile::tempdir().unwrap();
     let stopped = Arc::new(AtomicBool::new(false));

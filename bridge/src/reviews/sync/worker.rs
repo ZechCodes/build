@@ -109,22 +109,29 @@ impl Worker {
         stopped: &AtomicBool,
         retry_requests: &mut tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
     ) {
+        let now = Instant::now();
         for _ in 0..WORK_PER_TURN {
             let Ok(result) = retry_requests.try_recv() else {
                 break;
             };
-            // If a receipt is already queued, its next attempt reads the
-            // current durable state for this owner.
-            if !self
+            // Explicit review work gives its owner an immediate attempt.
+            // Keep the failure count so another SQL error still backs off.
+            match self
                 .pending_publications
-                .iter()
-                .any(|pending| pending.same_owner(&result))
+                .iter_mut()
+                .find(|pending| pending.same_owner(&result))
             {
-                self.pending_publications
-                    .push_back(PendingPublication::fresh(result));
+                Some(PendingPublication {
+                    sql_retry: Some(retry),
+                    ..
+                }) => retry.after = now,
+                Some(_) => (),
+                None => self
+                    .pending_publications
+                    .push_back(PendingPublication::fresh(result)),
             }
         }
-        self.turn_at(stopped, Instant::now());
+        self.turn_at(stopped, now);
     }
     fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
         self.retry_publications(stopped, Instant::now);
@@ -193,7 +200,9 @@ impl Worker {
     fn publish_or_retry(&mut self, mut pending: PendingPublication, now: impl FnOnce() -> Instant) {
         pending.sql_retry = match (self.publish)(&pending.result) {
             PublicationOutcome::Complete => return,
-            PublicationOutcome::Retry => None,
+            // A hold or a busy reservation leaves the SQL failure streak
+            // intact. The entry was already due, so try again next turn.
+            PublicationOutcome::Retry => pending.sql_retry,
             PublicationOutcome::SqlError => {
                 let failures = pending
                     .sql_retry

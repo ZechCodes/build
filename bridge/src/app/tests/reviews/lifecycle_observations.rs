@@ -546,6 +546,51 @@ async fn merge_panic_retries_the_saved_review_publication() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_panic_retries_the_saved_review_publication() {
+    assert_lifecycle_panic_retries_publication("tasks.review.close", "closed").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopen_panic_retries_the_saved_review_publication() {
+    assert_lifecycle_panic_retries_publication("tasks.review.reopen", "open").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_panic_retries_the_saved_review_publication() {
+    assert_lifecycle_panic_retries_publication("tasks.review.refresh", "open").await;
+}
+
+async fn assert_lifecycle_panic_retries_publication(method: &str, status: &str) {
+    let probe = BackgroundPublication::for_lifecycle(method);
+    let mut requests = probe.capture_retry_requests();
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    let version = before.0.as_u64().unwrap();
+    let task = probe.opened["task"]["id"].as_str().unwrap().to_owned();
+    let status_at_save = status.to_owned();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
+    WorkspaceReviewReader::before_next_load_for_test(move || {
+        let saved = store.load_review(&task).unwrap().unwrap();
+        assert!(saved.version > version);
+        assert_eq!(json!(saved.pull_request.unwrap().status), status_at_save);
+        panic!("injected panic after saving lifecycle action");
+    });
+    let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+    else {
+        panic!("the review action must panic after saving");
+    };
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"injected panic after saving lifecycle action")
+    );
+    probe
+        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, status)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_retries_publication_after_workspace_read_failure() {
     assert_lifecycle_retries_workspace_read("tasks.review.close", "closed").await;
 }
@@ -561,23 +606,12 @@ async fn reopen_retries_publication_after_workspace_read_failure() {
 }
 
 async fn assert_lifecycle_retries_workspace_read(method: &str, status: &str) {
-    let mut probe = BackgroundPublication::new();
-    if method == "tasks.review.reopen" {
-        let closed = review_call(
-            &mut probe.state.lock().unwrap(),
-            "tasks.review.close",
-            params("tasks.review.close", &probe.opened),
-        );
-        probe.opened["review"] = closed["review"].clone();
-    }
+    let probe = BackgroundPublication::for_lifecycle(method);
     let mut requests = probe.capture_retry_requests();
     let request = params(method, &probe.opened);
     let job = defer(&probe.state, method, &request).unwrap();
     let hold = probe.hold_publication();
     let before = probe.versions();
-    if method == "tasks.review.refresh" {
-        probe.push_revision();
-    }
     WorkspaceReviewReader::before_next_load_for_test(|| {
         Err("injected workspace review read failure".into())
     });
@@ -675,6 +709,23 @@ struct BackgroundPublication {
 }
 
 impl BackgroundPublication {
+    fn for_lifecycle(method: &str) -> Self {
+        let mut probe = Self::new();
+        match method {
+            "tasks.review.reopen" => {
+                let closed = review_call(
+                    &mut probe.state.lock().unwrap(),
+                    "tasks.review.close",
+                    params("tasks.review.close", &probe.opened),
+                );
+                probe.opened["review"] = closed["review"].clone();
+            }
+            "tasks.review.refresh" => probe.push_revision(),
+            _ => (),
+        }
+        probe
+    }
+
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let (repository, mut app, project) = tracked(home.path());

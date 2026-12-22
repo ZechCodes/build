@@ -52,8 +52,12 @@ impl DeferredGitWork for PublicationJob {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        self.observation
-            .invalidate(app, &self.project_id, &self.task_id);
+        if !self
+            .observation
+            .invalidate(app, &self.project_id, &self.task_id)
+        {
+            self.observation.request_retry(app);
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {

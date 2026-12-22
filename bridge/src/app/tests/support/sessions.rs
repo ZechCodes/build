@@ -8,6 +8,7 @@ use crate::harness::surfaces::SurfaceActivity;
 #[derive(Clone, Default)]
 pub(in crate::app::tests) struct SessionLog {
     turns: Arc<Mutex<Vec<String>>>,
+    audio: Arc<Mutex<Vec<Vec<PathBuf>>>>,
     choices: Arc<Mutex<Vec<Option<ModelChoice>>>>,
     ended: Arc<std::sync::atomic::AtomicBool>,
     interrupted: Arc<std::sync::atomic::AtomicBool>,
@@ -17,6 +18,11 @@ impl SessionLog {
     /// Every turn the daemon has handed this session, in order.
     pub(in crate::app::tests) fn turns(&self) -> Vec<String> {
         self.turns.lock().unwrap().clone()
+    }
+
+    /// The recordings each of those turns carried as sound.
+    pub(in crate::app::tests) fn audio(&self) -> Vec<Vec<PathBuf>> {
+        self.audio.lock().unwrap().clone()
     }
 
     pub(in crate::app::tests) fn choices(&self) -> Vec<Option<ModelChoice>> {
@@ -189,6 +195,7 @@ impl AgentSession for DictatedSession {
     }
     fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
         self.log.turns.lock().unwrap().push(turn.text.clone());
+        self.log.audio.lock().unwrap().push(turn.audio.clone());
         self.log.choices.lock().unwrap().push(
             turn.choice
                 .as_ref()

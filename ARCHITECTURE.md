@@ -5537,6 +5537,21 @@ nothing. Attachments ride in the turn's text after the body: no harness has a
 per-turn system channel, and the app server's receipts match the echoed text,
 so the transport and the wire are untouched.
 
+**Recordings.** A voice message is an ordinary audio attachment, on a thread
+post or a task comment. `turn_attachments` also collects the audio files of the
+messages a turn delivers, and `deliver` puts them on `Turn::audio` when
+`installed::listens` answers true for the turn's model. That takes both a route
+in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
+installed CLI listing the model with audio input. A route is added only after a
+real recording was heard on it, and the list is empty today, so no agent is
+handed sound yet. Codex takes recordings as `localAudio` input beside the text
+on `turn/start` and `turn/steer`. The text is the first input and names every
+file either way, so a model that cannot listen still sees that a recording came
+and the echo receipts keep matching. A task comment's recordings go only with
+the notice of the agent the comment is for: its addressee, or the holder when it
+has none. Watchers get the line alone. A comment may consist of files with no
+words; one with neither words, files nor secrets is refused.
+
 Stored thread bodies (tracker, dependency and runtime notices) name tools
 bare, because they are thread content any harness may later read; the
 harness-exact name travels on the attachment of the turn that delivers them.

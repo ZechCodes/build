@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import {
   ATTACHMENT_MAX_BYTES,
   LARGE_PASTE_CHARS,
@@ -221,6 +221,15 @@ describe("attaching", () => {
   describe("a staged picture", () => {
     const png = (name = "shot.png") => new File(["png"], name, { type: "image/png" });
     const lightbox = () => document.querySelector(".thread-lightbox");
+    // jsdom has no object URLs.
+    beforeEach(() => {
+      URL.createObjectURL = vi.fn(() => "blob:shot");
+      URL.revokeObjectURL = vi.fn();
+    });
+    afterEach(() => {
+      delete URL.createObjectURL;
+      delete URL.revokeObjectURL;
+    });
     const popover = () => document.querySelector(".composer-file-popover");
     const closeLightbox = async () => {
       document.querySelector(".thread-lightbox-close").click();
@@ -236,6 +245,8 @@ describe("attaching", () => {
       tile.click();
       expect(lightbox().getAttribute("aria-label")).toBe("Image preview: shot.png");
       expect(popover()).toBeNull();
+      await vi.waitFor(() => expect(lightbox().querySelector("img").src).toBe("blob:shot"));
+      expect(URL.createObjectURL.mock.calls[0][0].name).toBe("shot.png");
       await closeLightbox();
       expect(document.activeElement).toBe(tile);
       expect(controller.attachments()).toHaveLength(1);

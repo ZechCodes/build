@@ -29,7 +29,7 @@ describe("what a file's tile opens", () => {
     open(picture).querySelector('[data-file-action="preview"]').click();
     const [[shown]] = openAttachmentLightbox.mock.calls[0];
     expect(shown).toMatchObject({ trigger: tile, kind: "image", name: "shot.png" });
-    expect(shown.source().body.size).toBe(3);
+    expect(shown.source().body.blob.size).toBe(3);
   });
 
   it("tries a failed upload again only while its file is at hand", () => {

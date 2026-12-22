@@ -5,6 +5,7 @@
 
 import { attachmentKind, attachmentNote } from "./composer.js";
 import { openComposerPopover } from "./composerPopover.js";
+import { mediaBodyOfBlob } from "./mediaBlob.js";
 import { esc } from "./text.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 
@@ -14,7 +15,7 @@ const bytesOfDataUrl = (dataUrl) =>
   Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), (character) => character.charCodeAt(0));
 
 // A draft restored from the cache has the picture's data URL but not its File.
-const bodyOf = (entry) => entry.file || (entry.dataUrl && new Blob([bytesOfDataUrl(entry.dataUrl)], { type: entry.mime }));
+const blobOf = (entry) => entry.file || (entry.dataUrl && new Blob([bytesOfDataUrl(entry.dataUrl)], { type: entry.mime }));
 
 const hasBody = (entry) => !!(entry.file || entry.dataUrl);
 
@@ -32,7 +33,7 @@ export function openAttachmentPreview(tileOf, entry, { onClose } = {}) {
     path: entry.descriptor?.path || entry.name,
     kind: attachmentKind(entry.name, entry.mime),
     name: entry.name,
-    source: () => ({ body: bodyOf(entry), mime: entry.mime }),
+    source: () => ({ body: mediaBodyOfBlob(blobOf(entry)), mime: entry.mime }),
   }], 0, { onClose });
 }
 

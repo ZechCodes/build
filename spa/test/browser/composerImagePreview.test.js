@@ -53,7 +53,9 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
 
         const before = await scrolls();
         await press(tile);
-        await preview.locator("img").waitFor();
+        const shown = preview.locator("img");
+        await shown.waitFor();
+        await expect.poll(() => shown.evaluate((image) => image.naturalWidth)).toBe(1);
         expect(await popover.count()).toBe(0);
         await press(preview.getByRole("button", { name: "Close preview" }));
         await preview.waitFor({ state: "detached" });

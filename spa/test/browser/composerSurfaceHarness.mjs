@@ -26,7 +26,11 @@ export async function mountComposer(page, basePath, surface, timeline = []) {
     const host = document.querySelector("#composer-host");
     const { project_id: projectId, id: taskId } = task;
     const deviceId = "attach-menu-device";
-    const scope = { deviceId, projectId, callRpc: () => new Promise(() => {}) };
+    // Uploads land; every other read stays unanswered, so the page stands on its cache.
+    const callRpc = (method, params) => (method === "tasks.attach"
+      ? Promise.resolve({ name: params.filename, path: `/store/${params.filename}`, mime: "image/png", size: 70 })
+      : new Promise(() => {}));
+    const scope = { deviceId, projectId, callRpc };
     const catalog = { providers: [] };
     document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="11111111-1111-4111-8111-111111111111">');
     await secretSupport.rememberTaskSecretSupport(deviceId, { tasks: { secretAttachments: true } });

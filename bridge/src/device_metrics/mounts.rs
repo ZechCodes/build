@@ -1,0 +1,199 @@
+//! Which drive a path is on, from the kernel's mount table. Reading the table
+//! touches no drive, so this works while one hangs.
+//!
+//! Device numbers cannot tell drives apart: each btrfs subvolume has its own.
+//! The filesystem UUID can, and failing that the mounted source.
+
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const LONGEST_LABEL: usize = 64;
+
+/// What udev knows about block devices, by resolved device path.
+#[derive(Default)]
+pub(crate) struct DeviceNames {
+    uuids: HashMap<String, String>,
+    labels: HashMap<String, String>,
+}
+
+impl DeviceNames {
+    /// `(device, value)` pairs; labels keep udev's `\xNN` escapes.
+    pub fn new<D: Into<String>, V: Into<String>>(
+        uuids: impl IntoIterator<Item = (D, V)>,
+        labels: impl IntoIterator<Item = (D, V)>,
+    ) -> Self {
+        let named = |(device, value): (D, V)| (device.into(), value.into());
+        Self {
+            uuids: uuids.into_iter().map(named).collect(),
+            labels: labels.into_iter().map(named).collect(),
+        }
+    }
+}
+
+/// What makes two mounts the same drive. Holds a UUID or a device name, so
+/// only [`DriveKey::id`] may leave the bridge.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct DriveKey(String);
+
+impl DriveKey {
+    fn of(source: &str, device_number: &str, names: &DeviceNames) -> Self {
+        if let Some(uuid) = names.uuids.get(source) {
+            return Self(format!("uuid:{uuid}"));
+        }
+        // A local device, or a network share such as `host:/export`. Anything
+        // else is a placeholder that unrelated mounts share.
+        if source.starts_with('/') || source.contains(':') {
+            return Self(format!("source:{source}"));
+        }
+        Self(format!("source:{source}:{device_number}"))
+    }
+
+    /// The same for the same filesystem on every start, and not reversible to
+    /// a UUID.
+    pub fn id(&self) -> String {
+        let digest = Sha256::digest(format!("build device.metrics drive\0{}", self.0));
+        let hex: String = digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("drv_{hex}")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Mount {
+    pub id: u64,
+    pub point: PathBuf,
+    pub drive: DriveKey,
+    pub label: Option<String>,
+    /// An automount trigger stands where a drive will appear; it is not one.
+    placeholder: bool,
+}
+
+pub(crate) struct MountTable(Vec<Mount>);
+
+impl MountTable {
+    /// Parse `/proc/self/mountinfo`; see `proc_pid_mountinfo(5)`.
+    pub fn parse(mountinfo: &str, names: &DeviceNames) -> Self {
+        Self(
+            mountinfo
+                .lines()
+                .filter_map(|line| parse_mount(line, names))
+                .collect(),
+        )
+    }
+
+    /// The deepest mount holding `path`; of mounts stacked on one directory,
+    /// the latest hides the others.
+    pub fn holding(&self, path: &Path) -> Option<&Mount> {
+        self.0
+            .iter()
+            .filter(|mount| path.starts_with(&mount.point))
+            .max_by_key(|mount| mount.point.components().count())
+            .filter(|mount| !mount.placeholder)
+    }
+
+    /// Where to read a drive's sizes: any of its mounts gives the same answer.
+    pub fn mount_of(&self, drive: &DriveKey) -> Option<&Mount> {
+        self.0.iter().find(|mount| mount.drive == *drive)
+    }
+
+    pub fn has_drive(&self, drive: &DriveKey) -> bool {
+        self.mount_of(drive).is_some()
+    }
+
+    pub fn has_mount(&self, wanted: &Mount) -> bool {
+        self.0
+            .iter()
+            .any(|mount| mount.id == wanted.id && mount.drive == wanted.drive)
+    }
+
+    pub fn is_system(&self, drive: &DriveKey) -> bool {
+        self.holding(Path::new("/"))
+            .is_some_and(|mount| mount.drive == *drive)
+    }
+}
+
+/// What each mount was made from.
+pub(crate) fn sources(mountinfo: &str) -> impl Iterator<Item = String> + '_ {
+    mountinfo.lines().filter_map(|line| {
+        let (_, filesystem) = line.split_once(" - ")?;
+        Some(mounted_source(filesystem.split(' ').nth(1)?))
+    })
+}
+
+fn mounted_source(escaped: &str) -> String {
+    let source = unescape(escaped, "\\", 3, 8);
+    without_subvolume(&source).to_string()
+}
+
+fn parse_mount(line: &str, names: &DeviceNames) -> Option<Mount> {
+    // Optional fields end at a lone hyphen.
+    let (mount, filesystem) = line.split_once(" - ")?;
+    let mut mount = mount.split(' ');
+    let id = mount.next()?.parse().ok()?;
+    let device_number = mount.nth(1)?;
+    let point = unescape(mount.nth(1)?, "\\", 3, 8);
+    let mut filesystem = filesystem.split(' ');
+    let kind = filesystem.next()?;
+    let source = mounted_source(filesystem.next()?);
+    Some(Mount {
+        id,
+        point: point.into(),
+        drive: DriveKey::of(&source, device_number, names),
+        label: names
+            .labels
+            .get(&source)
+            .and_then(|label| safe_label(label)),
+        placeholder: kind == "autofs",
+    })
+}
+
+/// `findmnt` and some tools write a btrfs source as `/dev/sda1[/subvolume]`.
+fn without_subvolume(source: &str) -> &str {
+    match source.split_once("[/") {
+        Some((device, _)) if source.ends_with(']') => device,
+        _ => source,
+    }
+}
+
+/// A label a person gave the filesystem, or nothing if it could pass for a
+/// path or shows nothing.
+fn safe_label(escaped: &str) -> Option<String> {
+    let label: String = unescape(escaped, "\\x", 2, 16)
+        .chars()
+        .filter(|character| !character.is_control() && !redirects_text(*character))
+        .take(LONGEST_LABEL)
+        .collect();
+    let label = label.trim();
+    (!label.is_empty() && !label.contains(['/', '\\'])).then(|| label.to_string())
+}
+
+/// Invisible characters that reorder the text around them.
+fn redirects_text(character: char) -> bool {
+    matches!(character, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Undo byte escapes: `marker` followed by `digits` digits in `radix`.
+fn unescape(text: &str, marker: &str, digits: usize, radix: u32) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(marker) {
+        let (before, escape) = rest.split_at(start);
+        bytes.extend_from_slice(before.as_bytes());
+        let code = escape.get(marker.len()..marker.len() + digits);
+        match code.and_then(|code| u8::from_str_radix(code, radix).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &escape[marker.len() + digits..];
+            }
+            None => {
+                bytes.extend_from_slice(marker.as_bytes());
+                rest = &escape[marker.len()..];
+            }
+        }
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    String::from_utf8_lossy(&bytes).into_owned()
+}

@@ -246,6 +246,7 @@ mod author_context;
 mod board;
 mod configuration;
 mod conversations;
+mod device_metrics;
 mod filesystem;
 mod git;
 mod github;

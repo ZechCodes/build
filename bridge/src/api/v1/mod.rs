@@ -36,7 +36,7 @@
 //! Families: [`board`] (`board.list`, `archived.list`, `project.*`,
 //! `capture.*`, `settings.*`, `models.list`), [`thread`] (`thread.*`,
 //! `agent.add/choose/remove`), [`changes`] (`changes.subscribe/unsubscribe`),
-//! [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
+//! [`device_metrics`] (`device.metrics`), [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
 //! (`github.repos`), [`harnesses`] (`harnesses.list`, `harnesses.refresh`), [`lifecycle`] (the `task.*` reads, `run.*`,
 //! `branch.dispatch/finish`, `entity.*`),
 //! [`workspace`] (`workspace.*`), [`updates`] (`bridge.update_status`,
@@ -49,6 +49,7 @@
 
 pub mod board;
 pub mod changes;
+pub mod device_metrics;
 pub mod environment;
 pub mod git;
 pub mod github;
@@ -473,7 +474,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 18] {
+fn families() -> [&'static [(&'static str, Handler)]; 19] {
     [
         board::methods(),
         environment::methods(),
@@ -481,6 +482,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 18] {
         thread::methods(),
         git::methods(),
         github::methods(),
+        device_metrics::methods(),
         harnesses::methods(),
         tasks::methods(),
         reviews::methods(),

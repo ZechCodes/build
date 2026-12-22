@@ -1,0 +1,4 @@
+23 1 0:31 /@ / rw,relatime shared:1 - btrfs /dev/mapper/root rw,compress=zstd:1,ssd,subvolid=256,subvol=/@
+25 23 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+41 23 0:54 /@home /home rw,relatime shared:30 - btrfs /dev/mapper/root rw,compress=zstd:1,ssd,subvolid=257,subvol=/@home
+52 41 253:1 / /home/dev/Projects rw,relatime shared:44 - xfs /dev/mapper/vg-projects rw,inode64,noquota

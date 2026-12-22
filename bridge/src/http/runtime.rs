@@ -3651,8 +3651,12 @@ mod tests {
         assert_eq!(runtime.opening_count(), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn real_listener_applies_policy_and_shutdown_fences_openings() {
+        with_manual_time(listener_policy_and_shutdown()).await;
+    }
+
+    async fn listener_policy_and_shutdown() {
         struct IssuingVerifier;
 
         #[async_trait]
@@ -3733,8 +3737,12 @@ mod tests {
         assert_eq!(opened.status(), StatusCode::CREATED);
         assert_eq!(runtime.opening_count(), 1);
 
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-        assert_eq!(runtime.opening_count(), 0);
+        // Advance past the listener's first periodic sweep and observe it
+        // reclaiming the expired opening before shutting the listener down.
+        tokio::time::advance(std::time::Duration::from_millis(1_001)).await;
+        while runtime.opening_count() != 0 {
+            tokio::task::yield_now().await;
+        }
 
         stop.send(true).unwrap();
         server.await.unwrap().unwrap();

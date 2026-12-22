@@ -64,6 +64,15 @@ describe("the composer's model settings", () => {
     expect(chosen("model")).toBe("claude-haiku-4-5");
   });
 
+  it("says the models have not loaded, and shows them once they have", () => {
+    settings.set({ default_provider: "", providers: [] }, "claude_adk", { provider: "claude_adk", model: "", effort: "" }, "claude-opus-5", "");
+    button().click();
+    expect(settingsPopover().textContent).toContain("models haven’t loaded yet");
+    settings.set(CATALOG, "claude_adk", { provider: "claude_adk", model: "", effort: "" }, "claude-opus-5", "");
+    expect(offered("model")).toEqual(["claude-opus-5", "claude-haiku-4-5"]);
+    expect(settingsPopover().textContent).not.toContain("haven’t loaded");
+  });
+
   it("closes when the conversation behind it moves to another harness", () => {
     button().click();
     settings.set(CATALOG, "codex", { provider: "codex", model: "", effort: "" });

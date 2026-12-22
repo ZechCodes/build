@@ -40,7 +40,7 @@ function fade(element, entering) {
   const standing = element.ownerDocument.defaultView.getComputedStyle(element);
   const from = entering ? shut : { opacity: standing.opacity, transform: standing.transform };
   element.getAnimations().forEach((animation) => animation.cancel());
-  return element.animate([from, entering ? { opacity: 1, transform: "none" } : shut], { ...timing, fill: "forwards" });
+  return element.animate([from, entering ? { opacity: 1, transform: "none" } : shut], { ...timing, fill: entering ? "none" : "forwards" });
 }
 
 /** Open `html` above `anchor`. Returns `{ element, place, isOpen, close }`;

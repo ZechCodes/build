@@ -30,11 +30,14 @@ const groupHtml = (field, title, options) => (options.length
     </fieldset>`
   : "");
 
+// A machine that has not answered yet, on a browser that never held its list.
+const NO_MODELS_HTML = '<p class="model-update-note">The models haven’t loaded yet.</p>';
+
 function settingsHtml({ catalog, provider, activeModel, activeEffort }, draft) {
   const note = modelMenuNote(catalog, provider);
   const models = modelSelectorOptions(catalog, provider, draft.model ? draft : { ...draft, model: activeModel });
   return `<div class="composer-settings-body">
-      ${groupHtml("model", "Model", models)}
+      ${groupHtml("model", "Model", models) || NO_MODELS_HTML}
       ${groupHtml("effort", "Reasoning", reasoningSelectorOptions(catalog, provider, draft, activeModel, activeEffort))}
       ${note ? `<p class="model-update-note">${esc(note)}</p>` : ""}
     </div>

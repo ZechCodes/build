@@ -74,6 +74,14 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
     { type: "message", data: { id: "m2", sequence: 2, role: "agent", body: "Reading the menu code now.", created_at: minute(2) } },
     ...extraItems,
   ] });
+  if (models.length) {
+    await writeCached({ deviceId, entityId: "", kind: "models" }, {
+      default_provider: "claude_adk", providers: [{ id: "claude_adk", label: "Claude Code", efforts: ["low", "medium", "high"], models }],
+    });
+    // The rail reads the list through the machine's context, which offers what
+    // the cache holds while the machine is away.
+    window.__layoutModules.contexts.knownDeviceContext(deviceId);
+  }
   await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: projectName }]);
   await writeCached({ deviceId, entityId: "", kind: "workspaces", sub: "" }, [
     { id: "menu-workspace", project_id: projectId, entity_id: "menu-run", name: workspaceName },
@@ -132,7 +140,7 @@ export const settled = (page) => page.waitForFunction(() => document.getAnimatio
 
 export const chatMenuModuleGroups = [{ app: "src/app.js" }, {
   rail: "src/core/agentRail.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js",
-  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", ...hostedLayoutModule,
+  merge: "src/core/feedMerge.js", events: "src/core/changeEvents.js", contexts: "src/core/deviceContexts.js", ...hostedLayoutModule,
 }];
 
 /** The rail on the page, its menu's controls painted and its motion settled.

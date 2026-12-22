@@ -17,7 +17,10 @@
   padding:4px 8px; max-width:200px; cursor:pointer;
   transition:border-color var(--motion-fast), color var(--motion-fast);
 }
-.fmenu-press-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fmenu-press-label { display:flex; min-width:0; }
+.fmenu-press-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* How many more are chosen stays whole; the name beside it gives way. */
+.fmenu-press-more { flex:none; white-space:pre; }
 .fmenu-press:hover { border-color:var(--line3); color:var(--ink); }
 .fmenu-press:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* Something is chosen here. The one accent on the bar, so "which of these four

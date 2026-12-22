@@ -24,7 +24,7 @@ import { watchUiState } from "./localUiState.js";
 import { scrollWithin } from "./scrollWithin.js";
 import {
   firstActive,
-  menuPressLabel,
+  menuPressParts,
   menuRows,
   moveActive,
   searchLabel,
@@ -52,6 +52,9 @@ const frameHtml = (id, name, multi) => `<div class="filter-menu" data-filter-men
       </div>
     </div>
   </div>`;
+
+const PRESS_PARTS = ["fmenu-press-name", "fmenu-press-more"];
+const pressPart = (text, index) => Object.assign(document.createElement("span"), { className: PRESS_PARTS[index], textContent: text });
 
 const rowHtml = (row, id, index) =>
   row.kind === "group"
@@ -103,8 +106,9 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
   // ---- painting ------------------------------------------------------------
 
   const paintPress = () => {
-    const text = menuPressLabel({ name: label, options, chosen, summary });
-    pressLabel.textContent = text;
+    const parts = menuPressParts({ name: label, options, chosen, summary });
+    const text = parts.join("");
+    if (text !== pressLabel.textContent) pressLabel.replaceChildren(...parts.map(pressPart));
     press.title = text; // said whole where the press has to cut it
     press.classList.toggle("is-set", chosen.length > 0);
   };

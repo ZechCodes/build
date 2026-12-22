@@ -138,17 +138,22 @@ const labelOf = (options, value) =>
  * words: `Build & 2 more`.
  */
 const SEVERAL = {
-  count: (name, _first, more) => `${name} · ${more + 1}`,
-  first: (_name, first, more) => `${first} +${more}`,
-  more: (_name, first, more) => `${first} & ${more} more`,
+  count: (name, _first, more) => [`${name} · ${more + 1}`],
+  first: (_name, first, more) => [first, ` +${more}`],
+  more: (_name, first, more) => [first, ` & ${more} more`],
 };
 
-export function menuPressLabel({ name, options, chosen, summary = "first" }) {
+/** Those words in two parts: a name, which a narrow press may cut short, and
+ *  how many more there are, which it may not. The second is left out when the
+ *  first says it all. */
+export function menuPressParts({ name, options, chosen, summary = "first" }) {
   const held = chosen || [];
-  if (!held.length) return emptyOption(options)?.label || name;
-  if (held.length === 1) return labelOf(options, held[0]);
+  if (!held.length) return [emptyOption(options)?.label || name];
+  if (held.length === 1) return [labelOf(options, held[0])];
   return SEVERAL[summary](name, labelOf(options, held[0]), held.length - 1);
 }
+
+export const menuPressLabel = (menu) => menuPressParts(menu).join("");
 
 /** What the reader is told a search box searches. Said out loud rather than
  *  only placed, because a placeholder is not an accessible name. */

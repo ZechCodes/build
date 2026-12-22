@@ -9,10 +9,11 @@
 
 import { bridgeAdapter } from "./changeEvents.js";
 import { canAnswer, contextFor } from "./deviceContexts.js";
+import { DASHBOARD_RANGES } from "./deviceDashboardRoute.js";
 import { deviceMethodSupport, readDeviceMethodSupport } from "./deviceMethodSupport.js";
 import { mergeCached, readCached, subscribeCache } from "./localCache.js";
 
-export const HISTORY_RANGES = Object.freeze(["1h", "24h", "7d", "30d"]);
+export const HISTORY_RANGES = DASHBOARD_RANGES;
 export const DEFAULT_HISTORY_RANGE = "24h";
 
 export const HISTORY_METHOD = "device.metrics_history";

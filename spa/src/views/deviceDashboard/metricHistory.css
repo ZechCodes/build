@@ -45,6 +45,10 @@
 .mh-table th:first-child { text-align:left; font-weight:400; }
 .mh-table thead th:nth-child(n) { position:sticky; top:0; background:var(--panel); font-weight:600; }
 .mh-table .mh-none { text-align:center; color:var(--dim); }
+@media (max-width: 760px) {
+  .mh-ranges button { min-height:44px; }
+  .mh-details summary { padding:13px 0; }
+}
 /* Forced colours drop backgrounds; the bars are the data, so they stay. */
 @media (forced-colors: active) {
   .mh-average, .mh-highest, .mh-gap { forced-color-adjust:none; }

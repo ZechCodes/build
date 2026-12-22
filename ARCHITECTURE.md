@@ -969,6 +969,12 @@ membership revision before it frees the slot, so a waiting writer's own
 revision begins cleanly.
 
 The tracker publishes task-to-project ownership after a committed task write.
+An inline agent task write stages the saved task rows and project counts for
+the snapshot that publishes the agent's own action message. If that edit
+cannot publish the snapshot, the tracker tries up to two rebuilds from
+committed state before sending notices. If both are rejected, it sends the
+notices and queues a fresh publication after releasing the app mutex. A
+person's task write publishes immediately.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through

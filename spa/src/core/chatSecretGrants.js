@@ -1,11 +1,13 @@
 import { panelCloseHtml } from "./hostedChatHead.js";
-import { readCachedMany, subscribeCache } from "./localCache.js";
+import { cacheHealth, readCachedMany, subscribeCache } from "./localCache.js";
 import { isProvisionalKey } from "./optimistic.js";
 import { retainMarkup } from "./retainedMarkup.js";
 import { mountSecretInventory } from "./secretInventoryPanel.js";
 
 const title = "Secrets this agent can use";
 const menuOpenerSelector = ".rail-head .rail-surface-menu .caret";
+const unavailable = '<p class="dim">Secrets are unavailable for this chat.</p>';
+const FIRST_PAINT_WAIT_MS = 750;
 
 export function effectiveGrantRecipient(agent, { projectId, ownerId, workspaceId }) {
   if (!projectId || !ownerId || !agent?.id || !agent.thread_id || agent.state === "ended" || isProvisionalKey(agent.id)) return null;
@@ -83,20 +85,41 @@ function restoreHeaderFocus(panel) {
 }
 
 function createPanel(panel, onClose) {
-  panel.insertAdjacentHTML("beforeend", `<section class="chat-secret-grants" aria-labelledby="chat-secret-grants-title">
-    <header class="chat-secret-grants-head">
+  const root = panel.ownerDocument.createElement("section");
+  root.className = "chat-secret-grants";
+  root.setAttribute("aria-labelledby", "chat-secret-grants-title");
+  root.innerHTML = `<header class="chat-secret-grants-head">
       <button class="btn mini" type="button" data-chat-secret-grants-back>Back to chat</button>
       <h2 id="chat-secret-grants-title" tabindex="-1">${title}</h2>
       ${panelCloseHtml()}
     </header>
     <div class="chat-secret-grants-scroll"><div data-chat-secret-grants-list></div></div>
-    <div data-chat-secret-grants-overlay></div>
-  </section>`);
-  const root = panel.lastElementChild;
+    <div data-chat-secret-grants-overlay></div>`;
   const heading = root.querySelector("h2");
   root.querySelector("[data-chat-secret-grants-back]").onclick = onClose;
-  heading.focus({ preventScroll: true });
-  return { root, heading };
+  let shown = false;
+  let fallback;
+  function show() {
+    if (shown) return;
+    clearTimeout(fallback);
+    shown = true;
+    panel.append(root);
+    heading.focus({ preventScroll: true });
+  }
+  return {
+    root, heading, show,
+    standsIn: host => host === panel && (!shown || root.parentElement === panel),
+    waitForPaint(current) {
+      if (shown) return;
+      clearTimeout(fallback);
+      // Keep the way back available even when IndexedDB never answers.
+      fallback = setTimeout(() => { if (current()) show(); }, FIRST_PAINT_WAIT_MS);
+    },
+    dispose() {
+      clearTimeout(fallback);
+      root.remove();
+    },
+  };
 }
 
 export function createChatSecretGrants({ context, onClose, active, onEdit, agentName }) {
@@ -114,7 +137,7 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     stopWatching?.();
     stopWatching = null;
     clearInventory();
-    view?.root.remove();
+    view?.dispose();
     view = null;
     recipientKey = scopeKey = undefined;
   }
@@ -127,27 +150,36 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     clearInventory();
     if (restoreFocus) view.heading.focus({ preventScroll: true });
     const host = view.root.querySelector("[data-chat-secret-grants-list]");
+    const { show } = view;
     if (!scope) {
-      host.innerHTML = '<p class="dim">Secrets are unavailable for this chat.</p>';
+      host.innerHTML = unavailable;
+      show();
       return;
     }
     const scroller = host.parentElement;
     scroller.scrollTop = 0;
+    const retain = retainWithScroll(host, scroller);
     inventory = mountSecretInventory(host, {
       context: inventoryContext, scope, current: () => current() && scopeKey === next,
       overlay: view.root.querySelector("[data-chat-secret-grants-overlay]"),
-      retain: retainWithScroll(host, scroller), focusFallback: () => view.heading, onEdit, agentName,
+      retain(markup) {
+        const { state } = cacheHealth();
+        retain(state === "absent" || state === "stood-down" ? unavailable : markup);
+        // The first local inventory paint and the overlay become visible together.
+        show();
+      },
+      focusFallback: () => view.heading, onEdit, agentName,
     });
   }
 
   function sync(panel, { recipient, open, current }) {
     if (!open) {
-      const restoreFocus = view?.root.contains(panel.ownerDocument.activeElement);
+      const restoreFocus = panel && view?.root.contains(panel.ownerDocument.activeElement);
       close();
       if (restoreFocus) restoreHeaderFocus(panel);
       return;
     }
-    if (view?.root.parentElement !== panel) {
+    if (!view?.standsIn(panel)) {
       close();
       view = createPanel(panel, onClose);
     }
@@ -157,7 +189,10 @@ export function createChatSecretGrants({ context, onClose, active, onEdit, agent
     stopWatching?.();
     clearInventory();
     scopeKey = undefined;
-    const stands = () => active() && view?.root.isConnected && current() && recipientKey === key;
+    const opening = view;
+    const stands = () => active() && view === opening && opening.standsIn(panel)
+      && panel.isConnected && current() && recipientKey === key;
+    opening.waitForPaint(stands);
     stopWatching = watchRecipient(context.deviceId, recipient, stands, scope => showScope(scope, stands));
   }
 

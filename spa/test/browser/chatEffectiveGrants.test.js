@@ -115,6 +115,134 @@ const trigger = page => ({
 const panel = page => page.getByRole("region", { name: grantsLabel });
 const byId = (page, id) => panel(page).locator(`[data-secret-row][data-patch-key="${id}"]`);
 
+it.each([
+  { name: "the cached grant", cached: true },
+  { name: "the no-saved-list notice", cached: false },
+])("paints $name in the first Secrets frame", async ({ cached }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    await openFixture(page, basePath, { snapshots: cached ? [[scope(pin), [pinGrant]]] : [] });
+    await menuCaret(page).click();
+    await secretsItem(page).waitFor();
+
+    // Open inside a frame so the observer is already running when the panel
+    // first becomes visible, even if mounting it takes more than one frame.
+    const first = await page.evaluate(() => new Promise(resolve => {
+      function sample() {
+        const grants = document.querySelector(".chat-secret-grants");
+        if (!grants?.getClientRects().length || getComputedStyle(grants).visibility !== "visible") {
+          requestAnimationFrame(sample);
+          return;
+        }
+        const list = grants.querySelector("[data-chat-secret-grants-list]");
+        const row = list.querySelector('[data-secret-row][data-patch-key="sec_pin"]');
+        resolve({
+          cachedRow: Boolean(row?.getClientRects().length),
+          noSavedList: list.textContent.includes("No saved list yet."),
+        });
+      }
+      requestAnimationFrame(() => {
+        document.querySelector('.rail-head .rail-surface-menu [data-action="conversation:secrets"]').click();
+        sample();
+      });
+    }));
+
+    expect(first).toEqual({ cachedRow: cached, noSavedList: !cached });
+  });
+}, 30_000);
+
+async function holdInventorySupportRead(page, fail = false) {
+  await page.evaluate(fail => {
+    const get = IDBObjectStore.prototype.get;
+    const completion = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, "oncomplete");
+    const held = new WeakSet();
+    let reached, release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    window.inventoryReadReached = new Promise(resolve => { reached = resolve; });
+    Object.defineProperty(IDBTransaction.prototype, "oncomplete", {
+      ...completion,
+      set(callback) {
+        completion.set.call(this, held.has(this) ? event => {
+          void waiting.then(() => callback.call(this, event));
+        } : callback);
+      },
+    });
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.transaction.mode === "readonly" && String(key).includes("|secret-management-support|")) {
+        reached();
+        if (fail) throw new DOMException("Fixture cache read refused", "SecurityError");
+        held.add(this.transaction);
+      }
+      return get.call(this, key);
+    };
+    window.releaseInventoryReads = () => {
+      IDBObjectStore.prototype.get = get;
+      Object.defineProperty(IDBTransaction.prototype, "oncomplete", completion);
+      release();
+    };
+  }, fail);
+}
+
+async function openWhileReadingInventory(page, fail = false) {
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 2000);
+  await holdInventorySupportRead(page, fail);
+  await menuCaret(page).press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => window.inventoryReadReached);
+}
+
+it.each(["slow", "failed", "never-finishing"])("opens usable Secrets controls with a %s cache read", async outcome => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    const entries = await page.evaluate(() => history.length);
+    await openWhileReadingInventory(page, outcome === "failed");
+    if (outcome === "slow") {
+      await secretsItem(page).evaluate(item => {
+        item.closest(".splitbtn").querySelector(".caret").click();
+        item.click();
+      });
+      expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+      expect(await panel(page).count()).toBe(0);
+    }
+    await page.clock.runFor(1000);
+    await page.clock.resume();
+
+    const heading = panel(page).getByRole("heading", { name: grantsLabel });
+    await heading.waitFor();
+    expect(await heading.evaluate(node => document.activeElement === node)).toBe(true);
+    expect(await panel(page).getByText("No saved list yet.").count()).toBe(0);
+    if (outcome === "slow") {
+      await page.evaluate(() => window.releaseInventoryReads());
+      await byId(page, pinGrant.secret_id).waitFor();
+      expect(await panel(page).count()).toBe(1);
+    }
+    await panel(page).getByRole("button", { name: "Back to chat" }).press("Enter");
+    await panel(page).waitFor({ state: "detached" });
+    expect(await menuCaret(page).evaluate(node => document.activeElement === node)).toBe(true);
+  });
+}, 30_000);
+
+it.each(["Back", "switching chats"])("retires a waiting Secrets open after %s", async leave => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openFixture(page, basePath, { snapshots: [[scope(pin), [pinGrant]]] });
+    await openWhileReadingInventory(page);
+    expect(await panel(page).count()).toBe(0);
+    await page.evaluate(({ leave, agent }) => {
+      const app = window.__layoutModules.app;
+      if (leave === "Back") history.back();
+      else void app.go({ ...app.App.route, agent, agentView: undefined });
+    }, { leave, agent: worker.agent_id });
+    await page.clock.resume();
+    await page.waitForFunction(() => !window.__layoutModules.app.App.route.agentView);
+    await page.evaluate(() => window.releaseInventoryReads());
+    await page.clock.fastForward(1000);
+    expect(await panel(page).count()).toBe(0);
+  });
+}, 30_000);
+
 /** The strip of bubbles went with the rails (#1667): an agent is picked from
  *  the page's Agents overview, opened by the page's own button. */
 async function pickAgent(page, agentId) {
@@ -551,6 +679,7 @@ async function expectRailFace(page, { title, agent, view, newAgent }) {
     const { agent, agentView, newAgent } = window.__layoutModules.router.routeFromHash(location.hash);
     return { agent, view: agentView, newAgent };
   })).toEqual({ agent, view, newAgent });
+  if (view === "secrets") await panel(page).waitFor();
   expect(await panel(page).count()).toBe(view === "secrets" ? 1 : 0);
 }
 

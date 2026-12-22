@@ -3311,6 +3311,33 @@ range, and `views/deviceDashboard/metricHistory.js` draws it.
 - **Failures:** an unreadable file is left where it is and opened again later,
   a newer schema is refused, and the reply says `storage_failed`.
 
+#### Project activity and disk usage
+
+`bridge/src/project_details/` answers what one project has been doing and what
+it occupies. Callers capture its inputs under the app mutex; every repository
+and directory is opened after it is released.
+
+`project.activity` counts non-merge commits reachable from local branches by
+author time, in 15-minute UTC buckets the app folds into local days. Each
+commit ID counts once across a project's sources. A rebased commit counts
+again while a local branch still reaches the old copy. Remote and review refs
+are excluded. `project.activity_commits` pages through one range; its cursor
+carries the history's revision, so a page after the branches moved is refused
+as a `conflict` and the app reads the day again. A source is `ok`, `partial`,
+`not_tracked` (not Git) or `unavailable`.
+
+`project.measure_disk` is the only method that starts a walk, and
+`project.disk` reports its state and result. One walk runs at a time, on a
+low-priority thread, and requests for a project already waiting join it. Sizes
+are allocated blocks. A file counts once by device and inode, and a nested root
+belongs to its deepest owner. Storage several projects use is listed apart
+with the projects using it and never added to a total. A place that cannot be
+measured keeps its last size and date, and the total is `partial`. It is also
+partial when a workspace location is away, since that drive's workspaces are
+missing from the list. Results live in memory; after a restart the app keeps
+painting its cached, dated measurement until a new one replaces it. Build
+output outside the workspaces is not attributed to any project.
+
 #### Compaction policy configuration
 
 `bridge/src/compaction.rs` defines sparse per-harness threshold maps, and

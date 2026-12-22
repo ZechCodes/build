@@ -5,15 +5,37 @@ use super::{StoredAnswer, TaskWrite};
 use crate::app::AppState;
 use crate::tracker::{Actor, Task, TaskComment};
 
+/// Something Build says on a task once. The id names what it is about, so
+/// saying it again changes nothing.
+pub(super) struct BuildComment {
+    pub(super) id: String,
+    pub(super) body: String,
+}
+
 impl AppState {
     pub(in crate::app) fn comment_terminal_agent_failure(
         &mut self,
-        mut task: Task,
+        task: Task,
         failure_key: &str,
         body: &str,
     ) -> Result<(), String> {
+        self.comment_once_as_build(
+            task,
+            BuildComment {
+                id: format!("tc-agent-failure-{failure_key}"),
+                body: body.into(),
+            },
+        )
+    }
+
+    /// Put Build's comment on the task and in the user's unread, unless it is
+    /// already there. Wakes no agent.
+    pub(super) fn comment_once_as_build(
+        &mut self,
+        mut task: Task,
+        BuildComment { id, body }: BuildComment,
+    ) -> Result<(), String> {
         let project = self.tracker_task(&task.id)?.0;
-        let id = format!("tc-agent-failure-{failure_key}");
         if self
             .tracker_store()?
             .load_tracker_comment(&id)
@@ -30,7 +52,7 @@ impl AppState {
             id,
             task_id: write.task.id.clone(),
             author: Actor::Build,
-            body: body.into(),
+            body,
             refs: Vec::new(),
             attachments: Vec::new(),
             created_at: now.clone(),

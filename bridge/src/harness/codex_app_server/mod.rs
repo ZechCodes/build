@@ -117,6 +117,11 @@ impl Harness for CodexAppServerHarness {
         true
     }
 
+    /// `turn/start` and `turn/steer` both take `localAudio` items.
+    fn delivers_recordings(&self) -> bool {
+        true
+    }
+
     fn models(&self) -> Vec<ModelOption> {
         codex::models()
     }

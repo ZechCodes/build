@@ -322,6 +322,7 @@ impl DeliveryRunner {
                 Ok(DeliveryOutcome::Delivered(None)) => s.record_agent_start_declined(&turn),
                 Ok(DeliveryOutcome::Delivered(Some(_))) => {}
                 Ok(DeliveryOutcome::Refused(why)) => s.record_agent_start_unrunnable(&turn, &why),
+                Ok(DeliveryOutcome::Unheard(_)) => s.record_recording_withheld(&turn),
                 Ok(DeliveryOutcome::Deferred | DeliveryOutcome::WaitingForTurnEnd) => {
                     completed_delivery_freed_capacity |=
                         waiting_for_turn_end && turn_end_observed(&s, &turn);
@@ -385,14 +386,16 @@ fn settle_operation(
                 | DeliveryOutcome::RetryBeforeHandoff { .. },
             ) => OperationStatus::Queued,
             // Settled with its reason: a failure, and a certain one.
-            Ok(DeliveryOutcome::Delivered(_) | DeliveryOutcome::Refused(_)) => {
-                OperationStatus::Delivered
-            }
+            Ok(
+                DeliveryOutcome::Delivered(_)
+                | DeliveryOutcome::Refused(_)
+                | DeliveryOutcome::Unheard(_),
+            ) => OperationStatus::Delivered,
             Err(_) => OperationStatus::Uncertain,
         };
         let execution_error = match delivered {
             Ok(DeliveryOutcome::Delivered(None)) => Some(AGENT_START_DECLINED_SESSION_OVER),
-            Ok(DeliveryOutcome::Refused(why)) => Some(why.as_str()),
+            Ok(DeliveryOutcome::Refused(why) | DeliveryOutcome::Unheard(why)) => Some(why.as_str()),
             Err(error) => Some(error.as_str()),
             _ => None,
         };

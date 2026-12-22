@@ -97,7 +97,7 @@ use std::collections::BTreeSet;
 /// 3.57.0 adds the confirmed Rift install for Work isolation.
 /// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
 /// 3.59.0 adds `device.metrics`: CPU, memory and drive readings (#241).
-/// 3.60.0 marks the models that listen to recordings, `audio_input` (#261).
+/// 3.60.0 marks the models a recording reaches as sound, `audio_input` (#261).
 pub const API_VERSION: &str = "3.60.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the

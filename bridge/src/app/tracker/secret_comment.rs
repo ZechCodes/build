@@ -95,6 +95,8 @@ impl AppState {
             self.prepare_agent_files(agent_files)?
         };
         self.prepare_task_write(&mut write, now)?;
+        // The comment is still in the composer, recording and all.
+        let unheard = self.comment_recording_refusal(&write);
         let mut records = Vec::new();
         let result = self
             .tracker_store()?
@@ -112,6 +114,7 @@ impl AppState {
                             }),
                         }
                         .map_err(StoreError::TaskEditRejected)?;
+                        refuse_unheard(&files, unheard)?;
                         comments.to_mut()[0].attachments = files;
                     }
                     Ok(ObservedTaskActivity {
@@ -167,6 +170,19 @@ impl AppState {
             self.publish_task_secret_claims(project_id, records);
         }
         Ok(with_opinion_guidance(reply, advisory))
+    }
+}
+
+/// A voice message is not saved for an agent that could not be given it.
+fn refuse_unheard(
+    files: &[crate::thread::MessageAttachment],
+    refusal: Option<String>,
+) -> Result<(), StoreError> {
+    match refusal {
+        Some(why) if files.iter().any(crate::voice_message::is_voice_message) => {
+            Err(StoreError::TaskEditRejected(why))
+        }
+        _ => Ok(()),
     }
 }
 

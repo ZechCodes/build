@@ -285,6 +285,9 @@ pub(super) fn catch_up_lines<'a>(
     let mut lines: Vec<String> = items
         .rev()
         .filter_map(|item| match item {
+            // Naming a recording the agent was never given would read as if
+            // it had been.
+            ThreadItem::Message(message) if crate::voice_message::is_unheard(message) => None,
             ThreadItem::Message(message) => Some(format!(
                 "- {}{}{}{}{}{}: {}{}{}",
                 message.role.as_str(),

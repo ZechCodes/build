@@ -216,14 +216,6 @@ impl Drop for PendingAsk {
     }
 }
 
-/// A model, and the harness that hands it recordings.
-type AudioRoute = (AgentProvider, &'static str);
-
-/// The routes a real recording has been heard on: the model repeated a phrase
-/// that was only in the sound. A CLI listing audio input is not enough, so a
-/// route missing here stays off.
-const VERIFIED_AUDIO_ROUTES: &[AudioRoute] = &[];
-
 /// Every CLI's last usable answer, or its latest answer until one succeeds.
 pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
@@ -233,7 +225,6 @@ pub struct Readings {
     now: Clock,
     claude_account: Option<ClaudeAccount>,
     changed: watch::Sender<u64>,
-    audio_routes: &'static [AudioRoute],
     /// Asked in place of every CLI's own probe, in a test.
     #[cfg(test)]
     stand_in: Option<&'static dyn CliProbe>,
@@ -286,13 +277,6 @@ impl Readings {
         readings
     }
 
-    /// The same readings, counting `routes` as the verified ones.
-    #[cfg(test)]
-    pub(crate) fn hearing_on(mut self: Arc<Self>, routes: &'static [AudioRoute]) -> Arc<Self> {
-        Arc::get_mut(&mut self).expect("just made").audio_routes = routes;
-        self
-    }
-
     fn with(schedule: Option<Scheduler>, now: Clock, ttl: Duration) -> Arc<Self> {
         Arc::new(Self {
             entries: Mutex::new(HashMap::new()),
@@ -302,7 +286,6 @@ impl Readings {
             now,
             claude_account: None,
             changed: watch::channel(0).0,
-            audio_routes: VERIFIED_AUDIO_ROUTES,
             #[cfg(test)]
             stand_in: None,
         })
@@ -666,8 +649,7 @@ pub fn model_offer_from(readings: &Arc<Readings>, provider: AgentProvider) -> Mo
     let reading = readings.reading(harness.binary(), harness.cli_probe());
     let mut offer = harness.offer(reading.as_deref());
     for model in &mut offer.models {
-        model.audio_input =
-            hears_on_verified_route(readings, provider, &model.id, || reading.clone());
+        model.audio_input = harness.delivers_recordings() && hears(reading.as_deref(), &model.id);
     }
     offer
 }
@@ -711,27 +693,62 @@ fn refusal(
     harness.offer(reading).refusal(model, harness.cli_name())
 }
 
-/// Whether `choice`'s model can be handed a recording: its route is verified
-/// and the installed CLI lists it with audio input. False for a choice that
-/// names no model, and before the CLI has answered.
+/// Whether `choice`'s model can be handed a recording: its harness has a way
+/// to pass sound on, and the installed CLI lists the model with audio input.
+/// Answers from what `readings` hold, so it is false before the CLI has
+/// answered, and for a choice that names no model.
 pub fn listens(readings: &Arc<Readings>, choice: &ModelChoice) -> bool {
-    choice.model.as_deref().is_some_and(|model| {
-        hears_on_verified_route(readings, choice.provider, model, || {
-            let harness = harness_for(choice.provider);
-            readings.reading(harness.binary(), harness.cli_probe())
-        })
+    listens_on(harness_for(choice.provider), choice, |harness| {
+        readings.reading(harness.binary(), harness.cli_probe())
     })
 }
 
-/// The CLI's answer is asked for only on a verified route.
-fn hears_on_verified_route(
-    readings: &Readings,
-    provider: AgentProvider,
-    model: &str,
-    reading: impl FnOnce() -> Option<Arc<CliReading>>,
+/// [`listens`], asking the CLI again before saying no, as
+/// [`refuse_unrunnable`] does. It waits on the CLI, so it is for delivery
+/// alone, which runs off every RPC.
+pub fn listens_when_asked_again(readings: &Arc<Readings>, choice: &ModelChoice) -> bool {
+    listens(readings, choice)
+        || listens_on(harness_for(choice.provider), choice, |harness| {
+            readings.fresh_reading(harness.binary(), harness.cli_probe(), REFUSAL_FRESHNESS)
+        })
+}
+
+/// Why a recording for `choice` would be refused on what `readings` hold now,
+/// for an RPC, which cannot wait on a CLI. As with [`held_refusal`], an answer
+/// older than [`REFUSAL_FRESHNESS`] refuses nothing: delivery asks again.
+pub fn held_recording_refusal(readings: &Arc<Readings>, choice: &ModelChoice) -> Option<String> {
+    let harness = harness_for(choice.provider);
+    let may_listen = harness.delivers_recordings()
+        && choice.model.as_deref().is_some_and(|model| {
+            let (reading, read_at) = readings.held_with_age(harness.binary(), harness.cli_probe());
+            read_at.is_none_or(|age| age >= REFUSAL_FRESHNESS) || hears(reading.as_deref(), model)
+        });
+    (!may_listen).then(|| recording_refusal(choice))
+}
+
+/// Why `choice` was not handed a recording: what the connection can pass on,
+/// never what the model itself is able to do.
+pub fn recording_refusal(choice: &ModelChoice) -> String {
+    let harness = harness_for(choice.provider);
+    let connection = harness.cli_name();
+    if !harness.delivers_recordings() {
+        return format!("Build can\u{2019}t pass recordings to {connection} yet.");
+    }
+    match choice.model.as_deref() {
+        Some(model) => format!("{connection} doesn\u{2019}t accept recordings for {model}."),
+        None => format!("Choose a {connection} model that accepts recordings first."),
+    }
+}
+
+/// The CLI is asked only for a harness that could pass the sound on.
+fn listens_on(
+    harness: &'static dyn Harness,
+    choice: &ModelChoice,
+    reading: impl FnOnce(&'static dyn Harness) -> Option<Arc<CliReading>>,
 ) -> bool {
-    let verified = readings.audio_routes.contains(&(provider, model));
-    verified && hears(reading().as_deref(), model)
+    choice.model.as_deref().is_some_and(|model| {
+        harness.delivers_recordings() && hears(reading(harness).as_deref(), model)
+    })
 }
 
 fn hears(reading: Option<&CliReading>, chosen: &str) -> bool {

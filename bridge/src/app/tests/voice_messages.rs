@@ -1,5 +1,6 @@
-//! A voice message reaches the agent as sound (#261): the turn carries the
-//! recording itself on a verified route, and only the file's name elsewhere.
+//! A voice message reaches the agent as sound or not at all (#261, #295): the
+//! turn carries the recording where the installed CLI lists the model with
+//! audio input and Build's connection to it passes sound on.
 //!
 //! Three ways in (a new message, one sent while the agent works, a task
 //! comment), each with a recording alone and beside another file.
@@ -10,13 +11,8 @@ use super::*;
 use crate::app::AppMutex;
 use crate::harness::installed::{CliProbe, CliReading, ListedModel, Readings};
 
-const LISTENER: &str = "gpt-6.3-astra";
-const TEXT_ONLY: &str = "gpt-6-sol";
-const ROUTES: &[(AgentProvider, &str)] = &[
-    (AgentProvider::CodexAppServer, LISTENER),
-    // Verified once, but the installed CLI no longer lists it with audio.
-    (AgentProvider::CodexAppServer, TEXT_ONLY),
-];
+pub(super) const LISTENER: &str = "gpt-6.3-astra";
+pub(super) const TEXT_ONLY: &str = "gpt-6-sol";
 
 struct CodexWithAudio;
 
@@ -37,25 +33,48 @@ impl CliProbe for CodexWithAudio {
     }
 }
 
-struct Conversation {
+pub(super) struct Conversation {
     _home: tempfile::TempDir,
-    _state_root: tempfile::TempDir,
-    state: Arc<AppMutex>,
+    pub(super) state_root: tempfile::TempDir,
+    pub(super) state: Arc<AppMutex>,
     handler: FrameHandler,
-    project: String,
-    owner: String,
-    agent: String,
-    log: SessionLog,
+    pub(super) project: String,
+    pub(super) owner: String,
+    pub(super) agent: String,
+    pub(super) log: SessionLog,
+}
+
+pub(super) fn codex(model: &str) -> ModelChoice {
+    ModelChoice {
+        provider: AgentProvider::CodexAppServer,
+        model: Some(model.into()),
+        effort: None,
+    }
+}
+
+/// `app` as these tests need it: Codex's list answered here, and no wait
+/// before a notice goes out.
+pub(super) fn configured(app: AppState) -> AppState {
+    let mut app = app.with_cli_readings(Readings::answering_inline(&CodexWithAudio));
+    app.delivery_queue
+        .set_notice_settle_window_for_test(Duration::ZERO);
+    // The first question only starts the reading.
+    crate::harness::installed::held_recording_refusal(&app.cli_readings, &codex(LISTENER));
+    app
 }
 
 impl Conversation {
-    fn with(status: AgentStatus, model: &str, routes: &'static [(AgentProvider, &str)]) -> Self {
+    pub(super) fn with(
+        model: &str,
+        session: impl FnOnce(&std::path::Path) -> DictatedSession,
+    ) -> Self {
         let state_root = tempfile::tempdir().unwrap();
         let (home, app, project) = tracked(state_root.path());
-        let mut app =
-            app.with_cli_readings(Readings::answering_inline(&CodexWithAudio).hearing_on(routes));
-        app.delivery_queue
-            .set_notice_settle_window_for_test(Duration::ZERO);
+        let mut app = configured(
+            app.with_config(state_root.path().join("config.json"))
+                .unwrap(),
+        );
+        app.persist();
         let workspace = workspace(&mut app, &project, "voice");
         let ensured = app.handle(req(
             "workspace.ensure_conversation",
@@ -64,30 +83,27 @@ impl Conversation {
         let owner = ensured["result"]["run_id"].as_str().unwrap().to_string();
         let added = app.handle(req("agent.add", json!({ "entity_id": owner })));
         let agent = added["result"]["agent"]["id"].as_str().unwrap().to_string();
-        let choice = ModelChoice {
-            provider: AgentProvider::CodexAppServer,
-            model: Some(model.into()),
-            effort: None,
-        };
-        app.set_agent_model_choice(&owner, &agent, choice.clone())
+        app.set_agent_model_choice(&owner, &agent, codex(model))
             .unwrap();
-        let root = app.workspaces.get(&workspace).unwrap().root.clone();
+        let session = session(state_root.path());
+        Self::around(app, (home, state_root), (project, owner, agent), session)
+    }
+
+    /// Serve `app`, with `session` as the agent's running session.
+    pub(super) fn around(
+        mut app: AppState,
+        (home, state_root): (tempfile::TempDir, tempfile::TempDir),
+        (project, owner, agent): (String, String, String),
+        session: DictatedSession,
+    ) -> Self {
         let log = SessionLog::default();
-        insert_agent_tab(
-            &mut app,
-            &root,
-            &owner,
-            &agent,
-            DictatedSession::reporting(status)
-                .natively_accepting(choice)
-                .recording_into(&log),
-        );
+        run_session(&mut app, &owner, &agent, session, &log);
         app.initialize_snapshot_projection();
         let state = app.shared();
         let handler = AppState::handler(Arc::clone(&state));
         Self {
             _home: home,
-            _state_root: state_root,
+            state_root,
             state,
             handler,
             project,
@@ -98,16 +114,46 @@ impl Conversation {
     }
 
     fn listening(status: AgentStatus) -> Self {
-        Self::with(status, LISTENER, ROUTES)
+        Self::with(LISTENER, |_| DictatedSession::reporting(status))
     }
 
-    fn ask(&self, method: &str, params: Value) -> Value {
-        let answered = call(&self.handler, method, params);
+    /// Everything but the running bridge, for the next one to open.
+    pub(super) async fn stop(
+        self,
+    ) -> (
+        (tempfile::TempDir, tempfile::TempDir),
+        (String, String, String),
+    ) {
+        let running = Arc::downgrade(&self.state);
+        drop((self.state, self.handler));
+        wait_for(Duration::from_secs(10), || {
+            (running.strong_count() == 0).then_some(())
+        })
+        .await
+        .expect("the bridge stops");
+        (
+            (self._home, self.state_root),
+            (self.project, self.owner, self.agent),
+        )
+    }
+
+    /// Ask without the frame handler, which would deliver at once.
+    pub(super) fn accept(&self, method: &str, params: Value) {
+        let answer = self.state.lock().unwrap().handle(req(method, params));
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+
+    pub(super) fn try_ask(&self, method: &str, params: Value) -> Value {
+        call(&self.handler, method, params)
+    }
+
+    pub(super) fn ask(&self, method: &str, params: Value) -> Value {
+        let answered = self.try_ask(method, params);
         assert_eq!(answered["ok"], true, "{method}: {answered}");
         answered["result"].clone()
     }
 
-    fn post(&self, body: &str, files: &[(&str, Vec<u8>)]) {
+    pub(super) fn post_params(&self, body: &str, files: &[(&str, Vec<u8>)]) -> Value {
         let attachments: Vec<Value> = files
             .iter()
             .map(|(name, bytes)| {
@@ -120,29 +166,45 @@ impl Conversation {
                 )
             })
             .collect();
-        self.ask(
-            "thread.post",
-            json!({
-                "entity_id": self.owner, "agent_id": self.agent,
-                "conversation_id": self.agent, "body": body, "attachments": attachments,
-            }),
-        );
+        json!({
+            "entity_id": self.owner, "agent_id": self.agent,
+            "conversation_id": self.agent, "body": body, "attachments": attachments,
+        })
     }
 
-    /// Comment on a task this agent holds.
-    fn comment(&self, body: &str, files: &[(&str, Vec<u8>)]) {
+    fn post(&self, body: &str, files: &[(&str, Vec<u8>)]) {
+        self.ask("thread.post", self.post_params(body, files));
+    }
+
+    /// A task this agent holds.
+    pub(super) fn held_task(&self) -> String {
         let task = {
             let mut app = self.state.lock().unwrap();
             filed(&mut app, &self.project, "listen")
         };
-        let task_id = task["id"].as_str().unwrap();
-        self.ask(
+        let task_id = task["id"].as_str().unwrap().to_string();
+        self.assign(&task_id, &self.agent);
+        task_id
+    }
+
+    /// Assign without the frame handler, whose own delivery would run beside
+    /// a test that delivers by hand.
+    fn assign(&self, task_id: &str, agent: &str) {
+        self.accept(
             "tasks.assign",
             json!({
                 "task_id": task_id,
-                "assignee": { "kind": "agent", "agent_id": self.agent },
+                "assignee": { "kind": "agent", "agent_id": agent },
             }),
         );
+    }
+
+    pub(super) fn comment_params(
+        &self,
+        task_id: &str,
+        body: &str,
+        files: &[(&str, Vec<u8>)],
+    ) -> Value {
         let attachments: Vec<Value> = files
             .iter()
             .map(|(name, bytes)| {
@@ -155,26 +217,49 @@ impl Conversation {
                 )
             })
             .collect();
-        self.ask(
-            "tasks.comment",
-            json!({ "task_id": task_id, "body": body, "attachments": attachments }),
+        json!({ "task_id": task_id, "body": body, "attachments": attachments })
+    }
+
+    /// Comment on a task this agent holds.
+    fn comment(&self, body: &str, files: &[(&str, Vec<u8>)]) {
+        let task_id = self.held_task();
+        self.ask("tasks.comment", self.comment_params(&task_id, body, files));
+    }
+
+    pub(super) fn choose(&self, model: &str) {
+        self.state
+            .lock()
+            .unwrap()
+            .set_agent_model_choice(&self.owner, &self.agent, codex(model))
+            .unwrap();
+    }
+
+    /// The user's message carrying a voice message, as the thread shows it.
+    pub(super) fn message_with_a_recording(&self) -> Value {
+        let page = self.ask(
+            "thread.page",
+            json!({ "entity_id": self.owner, "agent_id": self.agent, "limit": 100 }),
         );
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["data"])
+            .find(|message| {
+                message["attachments"]
+                    .as_array()
+                    .is_some_and(|files| files.iter().any(|file| file["name"] == VOICE))
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("no recording in {page}"))
     }
 
     /// The bytes of every recording handed over as sound so far.
-    fn heard(&self) -> Vec<Vec<u8>> {
-        self.log
-            .audio()
-            .concat()
-            .iter()
-            .map(|path| {
-                assert!(path.is_absolute(), "{path:?}");
-                std::fs::read(path).unwrap()
-            })
-            .collect()
+    pub(super) fn heard(&self) -> Vec<Vec<u8>> {
+        heard(&self.log)
     }
 
-    async fn hears_exactly(&self, recording: Vec<u8>) {
+    pub(super) async fn hears_exactly(&self, recording: Vec<u8>) {
         wait_for(Duration::from_secs(10), || {
             (!self.heard().is_empty()).then_some(())
         })
@@ -184,14 +269,41 @@ impl Conversation {
     }
 }
 
+pub(super) fn heard(log: &SessionLog) -> Vec<Vec<u8>> {
+    log.audio()
+        .concat()
+        .iter()
+        .map(|path| {
+            assert!(path.is_absolute(), "{path:?}");
+            std::fs::read(path).unwrap()
+        })
+        .collect()
+}
+
+/// Put `session` behind `agent`, running on the model it is set to.
+pub(super) fn run_session(
+    app: &mut AppState,
+    owner: &str,
+    agent: &str,
+    session: DictatedSession,
+    log: &SessionLog,
+) {
+    let root = app.entity_agent_root(owner).unwrap();
+    let session = session
+        .natively_accepting(codex(LISTENER))
+        .natively_accepting(codex(TEXT_ONLY))
+        .recording_into(log);
+    insert_agent_tab(app, &root, owner, agent, session);
+}
+
 /// A WebM's head as Chromium records it, with sound no other case shares.
-fn recording(sound: &str) -> Vec<u8> {
+pub(super) fn recording(sound: &str) -> Vec<u8> {
     [b"\x1aE\xdf\xa3 A_OPUS ".as_slice(), sound.as_bytes()].concat()
 }
 
-const VOICE: &str = "voice-message.webm";
+pub(super) const VOICE: &str = "voice-message.webm";
 
-fn picture() -> (&'static str, Vec<u8>) {
+pub(super) fn picture() -> (&'static str, Vec<u8>) {
     ("shot.png", b"\x89PNG\r\n\x1a\nshot".to_vec())
 }
 
@@ -239,30 +351,78 @@ async fn a_task_comment_with_a_file_hands_over_only_the_recording_as_sound() {
     chat.hears_exactly(recording("comment mixed")).await;
 }
 
-/// The words still name the file, so an agent that cannot listen can say so.
-async fn only_the_name_arrives(chat: Conversation) {
-    chat.post("", &[(VOICE, recording("unheard"))]);
+/// A model Codex does not list with audio input, and a connection Build
+/// passes no sound through.
+fn deaf_choices() -> [ModelChoice; 2] {
+    [
+        codex(TEXT_ONLY),
+        ModelChoice {
+            provider: AgentProvider::Codex,
+            model: Some(LISTENER.into()),
+            effort: None,
+        },
+    ]
+}
+
+fn unable_to_listen(choice: ModelChoice) -> Conversation {
+    let chat = Conversation::listening(AgentStatus::Waiting);
+    chat.state
+        .lock()
+        .unwrap()
+        .set_agent_model_choice(&chat.owner, &chat.agent, choice)
+        .unwrap();
+    chat
+}
+
+fn says_what_the_connection_cannot_do(error: &Value) {
+    let error = error.as_str().unwrap();
+    assert!(error.contains("Codex"), "{error}");
+    assert!(!error.contains("listen"), "{error}");
+}
+
+#[tokio::test]
+async fn a_voice_message_no_one_can_pass_on_is_refused_with_its_files() {
+    for choice in deaf_choices() {
+        let chat = unable_to_listen(choice);
+        let mut params =
+            chat.post_params("Look at this", &[picture(), (VOICE, recording("refused"))]);
+        params["operation_id"] = json!("refused-voice");
+        let answer = chat.ask("thread.post", params);
+        says_what_the_connection_cannot_do(&answer["operation_error"]);
+        let message = chat.message_with_a_recording();
+        assert_eq!(message["delivery_status"], "failed", "{message}");
+        assert_eq!(message["body"], "Look at this");
+        assert_eq!(message["attachments"].as_array().unwrap().len(), 2);
+        assert!(chat.log.turns().is_empty(), "{:?}", chat.log.turns());
+    }
+}
+
+#[tokio::test]
+async fn a_task_comment_no_one_can_pass_on_is_not_saved() {
+    for choice in deaf_choices() {
+        let chat = unable_to_listen(choice);
+        let task_id = chat.held_task();
+        let params = chat.comment_params(&task_id, "Look", &[(VOICE, recording("refused"))]);
+        let answer = chat.try_ask("tasks.comment", params);
+        assert_eq!(answer["ok"], false, "{answer}");
+        let task = chat.ask("tasks.get", json!({ "task_id": task_id }));
+        assert!(!task.to_string().contains(VOICE), "{task}");
+    }
+}
+
+/// Only what the user says into the recorder must be heard. Audio they attach
+/// is a file, and an agent can open a file by name.
+#[tokio::test]
+async fn an_audio_file_that_is_not_a_voice_message_still_goes_by_name() {
+    let chat = unable_to_listen(codex(TEXT_ONLY));
+    chat.post("Convert this", &[("interview.webm", recording("file"))]);
     wait_for(Duration::from_secs(10), || {
         (!chat.log.turns().is_empty()).then_some(())
     })
     .await
     .expect("the message is delivered");
+    assert!(chat.log.turns()[0].contains("interview.webm"));
     assert_eq!(chat.heard(), Vec::<Vec<u8>>::new());
-    assert!(
-        chat.log.turns()[0].contains(VOICE),
-        "{:?}",
-        chat.log.turns()
-    );
-}
-
-#[tokio::test]
-async fn a_model_not_listed_with_audio_input_gets_the_files_name() {
-    only_the_name_arrives(Conversation::with(AgentStatus::Waiting, TEXT_ONLY, ROUTES)).await;
-}
-
-#[tokio::test]
-async fn a_route_nobody_verified_gets_the_files_name() {
-    only_the_name_arrives(Conversation::with(AgentStatus::Waiting, LISTENER, &[])).await;
 }
 
 #[tokio::test]

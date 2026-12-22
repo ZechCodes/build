@@ -184,7 +184,7 @@ mod untimed {
             | DeliveryOutcome::RetryBeforeHandoff { .. } => {
                 panic!("the test turn is immediately eligible")
             }
-            DeliveryOutcome::Refused(why) => Err(why),
+            DeliveryOutcome::Refused(why) | DeliveryOutcome::Unheard(why) => Err(why),
         })
     }
 
@@ -330,6 +330,7 @@ mod transactions;
 mod updates;
 mod usage_limits;
 mod user_session;
+mod voice_message_recovery;
 mod voice_messages;
 mod web_push;
 mod webhook_admission;

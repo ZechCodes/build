@@ -164,7 +164,12 @@ fn the_last_selected_tab_can_save_its_own_details_after_its_execution_is_release
         let mut app = fixture.state.lock().unwrap();
         let instance = app.session_registry.session_instance(&fixture.key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &fixture.agent, &instance);
         assert!(!app.session_registry.has_execution(&fixture.agent));

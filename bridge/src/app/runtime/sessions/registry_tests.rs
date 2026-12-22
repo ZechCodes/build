@@ -70,6 +70,7 @@ fn agent_tab(
             session_instance: Some(row.clone()),
             screen: None,
             live: true,
+            end: Default::default(),
             call_sequences: HashMap::new(),
             last_delivered_at: None,
         },
@@ -330,6 +331,7 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
         &key,
         &session,
         &instance,
+        SessionEndReason::ProviderExit,
         LifecycleDiagnostic {
             event: "synthetic_end",
             origin: "test",
@@ -343,7 +345,20 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
         .authenticate("agent-a", "synthetic-token")
         .is_none());
     registry.install_secret_token("synthetic-replacement".into(), None, caller);
-    registry.test_remove_tab(&key);
+    let end = registry.test_tab(&key).unwrap().end.clone();
+    registry.retire_tab(
+        &key,
+        "closed",
+        LifecycleDiagnostic {
+            event: "synthetic_retirement",
+            origin: "test",
+            reason: None,
+            operation_id: None,
+            provider_thread_id: None,
+            caller: None,
+        },
+    );
+    assert_eq!(end.reason(), Some(SessionEndReason::ProviderExit));
     assert!(authority
         .authenticate("agent-a", "synthetic-replacement")
         .is_none());

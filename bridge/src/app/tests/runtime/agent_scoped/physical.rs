@@ -986,7 +986,12 @@ fn check_tab_exit_before_native_handoff(owner_still_open: bool) {
         let session = Arc::clone(&tab.session);
         assert!(app
             .session_registry
-            .end_agent_stream_if_current(&key, &session, &instance)
+            .end_agent_stream_if_current(
+                &key,
+                &session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown
+            )
             .is_some());
         app.record_agent_session_end(A, &instance.agent_id, &instance);
         if !owner_still_open {

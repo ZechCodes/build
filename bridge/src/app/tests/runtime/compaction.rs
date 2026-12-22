@@ -1496,7 +1496,12 @@ fn review_regression_final_status_survives_the_activity_stream_closing_first() {
         let mut app = fixture.state.lock().unwrap();
         assert!(app
             .session_registry
-            .end_agent_stream_if_current(&key, &session, &instance)
+            .end_agent_stream_if_current(
+                &key,
+                &session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown
+            )
             .is_some());
         app.record_agent_session_end(RUN, &fixture.agent_id, &instance);
         app.delivery_queue.enqueue(queued);

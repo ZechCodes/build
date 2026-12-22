@@ -96,6 +96,7 @@ fn discard_unused_refused_with_agent_sessions() {
         session_instance: None,
         screen: None,
         live: true,
+        end: Default::default(),
         call_sequences: Default::default(),
         last_delivered_at: None,
     };

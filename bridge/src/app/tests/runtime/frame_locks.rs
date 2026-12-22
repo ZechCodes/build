@@ -695,6 +695,7 @@ pub(in crate::app::tests) fn gated_tab(
         session: Arc::new(harness),
         session_instance,
         live: true,
+        end: Default::default(),
         call_sequences: HashMap::new(),
         last_delivered_at: None,
     }

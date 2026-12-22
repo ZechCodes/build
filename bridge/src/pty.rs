@@ -314,6 +314,7 @@ pub struct PtySession {
     /// crash-detection message ("exit code N") could never recover the code after
     /// the first poll.
     exit_code: Mutex<Option<i32>>,
+    stop_requested: AtomicBool,
     /// A launch-known or provider-located conversation identity. `None` is for
     /// a terminal with no conversation to name, such as the human's shell.
     identity: Option<crate::harness::SessionIdentitySource>,
@@ -491,6 +492,7 @@ impl PtySession {
             settle: spec.settle,
             submit_delay: spec.submit_delay,
             exit_code: Mutex::new(None),
+            stop_requested: AtomicBool::new(false),
             identity: None,
             activity_rx: Mutex::new(None),
             compaction_sidecar: spec.compaction_sidecar.clone(),
@@ -563,6 +565,7 @@ impl PtySession {
 
     /// Kill the harness process.
     pub fn kill(&self) -> Result<(), HarnessError> {
+        self.stop_requested.store(true, Ordering::Release);
         self.child.lock().unwrap().kill()?;
         Ok(())
     }
@@ -777,6 +780,12 @@ impl AgentSession for PtySession {
         PtySession::exited_within(self, timeout)
     }
 
+    fn confirmed_provider_exit(&self) -> bool {
+        !self.stop_requested.load(Ordering::Acquire)
+            && self.exited_within(crate::orchestrator::PROMPT_WRITE_EXIT_GRACE)
+            && !self.stop_requested.load(Ordering::Acquire)
+    }
+
     /// Kill the harness and reap it — see [`PtySession::kill_and_reap`].
     fn end(&self) {
         self.kill_and_reap();
@@ -954,6 +963,7 @@ impl PtySession {
     /// unix child does not reap on drop, so every phase transition on a long-lived
     /// daemon would otherwise leak one process-table entry.
     pub fn kill_and_reap(&self) {
+        self.stop_requested.store(true, Ordering::Release);
         let mut child = self.child.lock().unwrap();
         let _ = child.kill();
         let _ = child.wait();
@@ -1358,6 +1368,15 @@ mod tests {
         // Repeated polls keep returning it even though try_wait reaps only once.
         assert_eq!(session.exit_code(), Some(3));
         assert!(session.has_exited());
+        assert!(session.confirmed_provider_exit());
+    }
+
+    #[test]
+    fn self_signalled_child_is_a_confirmed_provider_exit() {
+        let spec = HarnessSpec::new("sh").arg("-c").arg("kill -TERM $$");
+        let session = PtySession::spawn(&spec, None, small_pty()).unwrap();
+        assert!(session.exited_within(Duration::from_secs(5)));
+        assert!(session.confirmed_provider_exit());
     }
 
     #[tokio::test]

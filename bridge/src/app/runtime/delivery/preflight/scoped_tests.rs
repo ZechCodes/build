@@ -157,6 +157,7 @@ fn warm_session(app: &mut AppState, turn: &PendingAgentTurn) {
         session_instance: Some(instance),
         screen: None,
         live: true,
+        end: Default::default(),
         call_sequences: Default::default(),
         last_delivered_at: None,
     };

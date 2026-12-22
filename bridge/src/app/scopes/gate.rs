@@ -62,6 +62,12 @@ impl AppMutex {
         }
     }
 
+    /// Mark shutdown before ending child processes, even if a request holds
+    /// the app mutex.
+    pub fn begin_shutdown(&self) {
+        self.signals.begin_shutdown();
+    }
+
     /// Device-wide signals that need no admission: reachable while any
     /// request holds the app mutex or waits for the device.
     pub(in crate::app) fn signals(&self) -> &crate::app::device_signals::DeviceSignals {

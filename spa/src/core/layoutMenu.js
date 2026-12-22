@@ -9,11 +9,15 @@
 // Choosing is core/layoutController.js's `setLayoutPreference`; this module
 // only asks.
 
+import { openOnHover } from "./hoverOpen.js";
 import { ICON_CHECK } from "./icons.js";
 import { layoutState, setLayoutPreference } from "./layoutController.js";
 import { effectiveLayout } from "./layoutModel.js";
+import { claimSurface, releaseSurface } from "./openSurface.js";
 
 const BUTTONS = "[data-layout-menu]";
+/** The one resting the mouse opens: the Inbox header's own (core/hoverOpen.js). */
+const HOVER_BUTTON = "#inbox-header [data-layout-menu]";
 /** The heads whose context menu this is. A chat filling a phone offers no
  *  layouts (core/layoutModel.js `phonePanel`): its head closes the panel instead. */
 const HEADS = ".inbox-head, body:not([data-phone-panel]) #conversation-host .rail-head, [data-layout-context]";
@@ -86,11 +90,13 @@ export function mountLayoutMenu() {
   let popup = null;
   let button = null;
   let returnTo = null;
+  const surface = { element: () => popup, close: () => close() };
 
   const close = ({ restoreFocus = false } = {}) => {
     if (!popup) return;
     popup.remove();
     popup = null;
+    releaseSurface(surface);
     button?.setAttribute("aria-expanded", "false");
     if (restoreFocus && returnTo?.isConnected) returnTo.focus({ preventScroll: true });
     button = null;
@@ -121,18 +127,22 @@ export function mountLayoutMenu() {
     if (item) choose(item);
   };
 
-  const open = (anchor, { opener = null, point = null } = {}) => {
+  const open = (anchor, { opener = null, point = null, focus = true } = {}) => {
     close();
+    claimSurface(surface);
     button = opener;
-    returnTo = opener || document.activeElement;
+    returnTo = focus && opener ? opener : document.activeElement;
     popup = menuElement();
     document.body.append(popup);
     place(popup, anchor, point);
     popup.addEventListener("keydown", onMenuKey);
     popup.addEventListener("click", onMenuClick);
     button?.setAttribute("aria-expanded", "true");
-    (popup.querySelector('[aria-checked="true"]') || popup.querySelector(ROWS)).focus({ preventScroll: true });
+    if (focus) focusChosen();
   };
+
+  const focusChosen = () =>
+    (popup.querySelector('[aria-checked="true"]') || popup.querySelector(ROWS)).focus({ preventScroll: true });
 
   const onClick = (event) => {
     const pressed = event.target.closest?.(BUTTONS);
@@ -172,6 +182,10 @@ export function mountLayoutMenu() {
 
   const onResize = () => close();
 
+  const stopHover = openOnHover(document, HOVER_BUTTON, {
+    ...surface, isOpen: () => Boolean(popup), engage: focusChosen,
+    open: (hovered) => open(hovered, { opener: hovered, focus: false }),
+  });
   document.addEventListener("click", onClick);
   document.addEventListener("contextmenu", onContextMenu);
   document.addEventListener("keydown", onHeadKey);
@@ -180,6 +194,7 @@ export function mountLayoutMenu() {
   window.addEventListener("resize", onResize);
   return () => {
     close();
+    stopHover();
     document.removeEventListener("click", onClick);
     document.removeEventListener("contextmenu", onContextMenu);
     document.removeEventListener("keydown", onHeadKey);

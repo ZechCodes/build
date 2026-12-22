@@ -53,7 +53,7 @@ beforeEach(async () => {
   localStorage.clear();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
   document.body.innerHTML = '<div id="connection-status" hidden></div>';
-  Object.assign(App, { gated: false, deviceFilter: null, selectedDeviceId: "a", devices: [
+  Object.assign(App, { gated: false, deviceFilter: [], selectedDeviceId: "a", devices: [
     { id: "a", name: "Laptop", status: "online" }, { id: "b", name: "Desktop", status: "offline" },
   ] });
   resetDeviceContexts();
@@ -76,13 +76,13 @@ describe("device settings in the connection menu", () => {
     await initLayout();
     setPanelOpen(true);
     expect(document.body.classList.contains("panel-open")).toBe(true);
-    await rememberDeviceFilter("b");
+    await rememberDeviceFilter(["b"]);
     await press();
     cog("a").click();
     expect(go).toHaveBeenCalledWith({ name: "device", id: "a" });
     expect(document.body.classList.contains("panel-open")).toBe(false);
     await vi.waitFor(() => expect(menu().hidden).toBe(true));
-    expect(App.deviceFilter).toBe("b");
+    expect(App.deviceFilter).toEqual(["b"]);
     expect(App.selectedDeviceId).toBe("a");
   });
 
@@ -123,18 +123,18 @@ describe("device settings in the connection menu", () => {
 });
 
 it("remembers the filter independently and clears it if ownership is removed", async () => {
-  await rememberDeviceFilter("b");
+  await rememberDeviceFilter(["b"]);
   resetDeviceFilterCache();
-  App.deviceFilter = null;
+  App.deviceFilter = [];
   await mountDeviceFilterCache();
-  expect(App.deviceFilter).toBe("b");
+  expect(App.deviceFilter).toEqual(["b"]);
   expect(App.selectedDeviceId).toBe("a");
 
   const { fetchDevices } = await import("../src/api.js");
   fetchDevices.mockResolvedValue([{ id: "a", name: "Laptop", status: "online" }]);
   const { refreshDevices } = await import("../src/devices.js");
   await refreshDevices();
-  expect(App.deviceFilter).toBeNull();
+  expect(App.deviceFilter).toEqual([]);
 });
 
 it("shows when Build is displaying cached work and clears the notice when a device answers", () => {

@@ -12,7 +12,8 @@ const RAISED = {
   "src/styles/repoPicker.css": [".repo-picker-list"],
   "src/styles/surfaces.css": [".workspace-refmenu"],
   "src/styles/taskReview.css": [".task-review-more-body"],
-  "src/styles/tasks.css": [".fmenu-pop"],
+  "src/styles/filterMenu.css": [".fmenu-pop"],
+  "src/styles/inboxPanels.css": [".inbox-panel"],
 };
 
 /** The declarations of the first rule whose selector is exactly `selector`. */

@@ -9,6 +9,8 @@
 // same way. Completion ends any Unread hold immediately. The caller schedules
 // a redraw at `nextAt`.
 
+import { accepts } from "./inboxFilters.js";
+
 export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done", "closed"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
 export const HOLD_MS = 5000;
@@ -45,11 +47,11 @@ function latestByKey(rows) {
   return [...latest.values()];
 }
 
-const FILTERED_FIELDS = Object.freeze(["deviceId", "projectKey", "kind"]);
+const FILTERED_FIELDS = Object.freeze({ deviceId: "deviceIds", projectKey: "projectKeys", kind: "kinds" });
 
-/** Device, project and type combine: a row must agree with every one set. */
+/** Devices, projects and types combine: every list must accept the row. */
 const matchesFilters = (row, filters) =>
-  FILTERED_FIELDS.every((field) => filters[field] == null || row[field] === filters[field]);
+  Object.entries(FILTERED_FIELDS).every(([field, list]) => accepts(filters[list], row[field]));
 
 const unreadSum = (rows) => rows.reduce((sum, row) => sum + (countsAsUnread(row) ? row.unreadCount : 0), 0);
 
@@ -152,7 +154,7 @@ const projectGroupOf = (row) => `project:${row.projectKey || "unassigned"}`;
 
 /** Keep the order of the account feed's registration lists. Unknown projects
  * follow the registry in key order, independent of their rows' activity. */
-const includesEmptyProject = (project, filters) => filters.kind == null && matchesFilters(project, filters);
+const includesEmptyProject = (project, filters) => !filters.kinds?.length && matchesFilters(project, filters);
 
 /** The project grouping lists a task only while it is watched and still open
  *  (#201): watched is what made it a row, and a Done or Closed task has left

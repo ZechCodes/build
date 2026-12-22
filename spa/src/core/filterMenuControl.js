@@ -31,6 +31,7 @@ import {
   toggleChoice,
 } from "./filterMenu.js";
 import { fieldTraits } from "./fieldTraits.js";
+import "../styles/filterMenu.css";
 
 let mounted = 0;
 
@@ -38,8 +39,8 @@ const ICON_CHEVRON = `<svg class="fmenu-caret" viewBox="0 0 12 12" aria-hidden="
 
 const frameHtml = (id, name, multi) => `<div class="fmenu" data-filter-menu="${esc(name)}">
     <button class="fmenu-press" type="button" id="${id}-press"
-      aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}-pop">
-      <span class="fmenu-press-label"></span>${ICON_CHEVRON}
+      aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}-pop" aria-describedby="${id}-chosen">
+      <span class="fmenu-press-label" id="${id}-chosen"></span>${ICON_CHEVRON}
     </button>
     <div class="fmenu-pop" id="${id}-pop" hidden role="group" aria-labelledby="${id}-press">
       <input class="fmenu-search mini" id="${id}-search" type="text" ${fieldTraits("search")}

@@ -329,11 +329,6 @@ select {
 select.mini {
   height:var(--select-compact-height); font-size:12px; max-width:min(180px, 100%);
 }
-.inbox-filter-menu select { --select-field-bg:var(--input, var(--panel)); height:30px; padding-left:8px; font-size:12px; }
-.inbox-filter-menu select.filtered { border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
-@media (pointer:coarse) {
-  .inbox-filter-menu select { min-height:40px; }
-}
 /* The project source glyph sits inside the field and follows its text size. */
 .console-source-control { position:relative; display:inline-flex; flex:none; font-size:12px; }
 select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); }

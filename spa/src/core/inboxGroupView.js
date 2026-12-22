@@ -2,6 +2,7 @@
 // mounted across feed updates, and only the rows in view are patched, so
 // folded history stays cheap.
 import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCLE, ICON_PLUS, ICON_SQUARE_CHECK } from "./icons.js";
+import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
@@ -9,6 +10,7 @@ import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
+import { claimSurface, releaseSurface } from "./openSurface.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { esc } from "./text.js";
@@ -55,10 +57,12 @@ export function mountInboxAdd(host, onChoose) {
   const placement = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
     placeCreateMenu(menu, host.closest("#inbox-rail"));
   }) : null;
-  return mountSplitMenu(host, {
+  const surface = { element: () => menu, close: () => control.closeMenu() };
+  const control = mountSplitMenu(host, {
     onChoose,
     liftFromScroller: false,
     onOpenChange(open) {
+      (open ? claimSurface : releaseSurface)(surface);
       if (open) {
         placement?.observe(menu);
         const rail = host.closest("#inbox-rail");
@@ -66,6 +70,11 @@ export function mountInboxAdd(host, onChoose) {
       } else placement?.disconnect();
     },
   });
+  openOnHover(host, ".caret", {
+    ...surface, isOpen: control.isOpen, open: () => control.openMenu(),
+    engage: () => host.querySelector(".caret").focus({ preventScroll: true }),
+  });
+  return control;
 }
 
 /** The ⋯ opens the project's actions as a menu over the list (core/inboxProjectMenu.js). */

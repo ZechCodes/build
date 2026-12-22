@@ -1,0 +1,120 @@
+// A cached machine reading in the words the menu and the dashboard say it in.
+//
+// A number that was not measured is never written as zero: it is absent, and
+// `note` says why. A number the bridge could not read again keeps its last
+// value with the note beside it.
+
+import { sampleAgeMs } from "./deviceMetrics.js";
+
+/** Past this a reading is the last one, not the current one. */
+export const STALE_AFTER_MS = 60_000;
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const NOTES = Object.freeze({
+  warming_up: "Not measured yet",
+  read_failed: "Couldn’t be read",
+  unsupported: "Not available on this device",
+});
+
+const DRIVE_NOTES = Object.freeze({ slow: "Drive is responding slowly", unavailable: "Drive unavailable" });
+
+export function agoText(ms) {
+  if (ms < MINUTE) return `${Math.floor(ms / 1000)}s ago`;
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)} min ago`;
+  if (ms < DAY) return `${Math.floor(ms / HOUR)}h ago`;
+  return `${Math.floor(ms / DAY)}d ago`;
+}
+
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+const inUnit = (bytes, unit) => {
+  const amount = bytes / unit;
+  return amount < 10 ? String(Math.round(amount * 10) / 10) : String(Math.round(amount));
+};
+
+/** Memory is sold in powers of 1024 and drives in powers of 1000, and both are
+ *  labelled GB; each is written the way its own label reads. */
+const MEMORY_GB = 1024 ** 3;
+const memoryText = (bytes) => inUnit(bytes, MEMORY_GB);
+export const driveSizeText = (bytes) => (bytes >= 1e12 ? `${inUnit(bytes, 1e12)} TB` : `${inUnit(bytes, 1e9)} GB`);
+
+/** The share of a drive that is taken, out of what can be used at all. */
+function drivePercent({ used_bytes: used, available_bytes: available }) {
+  if (!isNumber(used) || !isNumber(available) || used + available <= 0) return null;
+  return Math.round((used / (used + available)) * 100);
+}
+
+const olderNote = (age) => (age > STALE_AFTER_MS ? `Last measured ${agoText(age)}` : "");
+
+const joined = (...parts) => parts.filter(Boolean).join(" · ");
+
+/** One of the readings: `percent` and `text` are null when there is no number. */
+function measured(percent, text, reason, age) {
+  const known = percent !== null;
+  return { percent, text: known ? text : null, age, note: joined(NOTES[reason] || (known ? "" : NOTES.warming_up), known && olderNote(age)) };
+}
+
+function cpuOf(held, now) {
+  const { busy_percent: busy, sampled_at: at, unavailable } = held.reading.cpu || {};
+  const percent = isNumber(busy) ? Math.round(busy) : null;
+  return measured(percent, `${percent}%`, unavailable, sampleAgeMs(held, at, now));
+}
+
+function memoryOf(held, now) {
+  const { used_bytes: used, total_bytes: total, sampled_at: at, unavailable } = held.reading.memory || {};
+  const percent = isNumber(used) && total > 0 ? Math.round((used / total) * 100) : null;
+  return measured(percent, `${memoryText(used)}/${memoryText(total)} GB`, unavailable, sampleAgeMs(held, at, now));
+}
+
+function driveOf(drive, held, now) {
+  const percent = drivePercent(drive);
+  const age = sampleAgeMs(held, drive.sampled_at, now);
+  const known = percent !== null;
+  return {
+    id: drive.id,
+    label: drive.label,
+    percent,
+    age,
+    text: known ? `${percent}%` : null,
+    detail: known ? `${driveSizeText(drive.used_bytes)} used, ${driveSizeText(drive.available_bytes)} free` : "",
+    note: joined(DRIVE_NOTES[drive.status] || (known ? "" : NOTES.warming_up), known && olderNote(age)),
+  };
+}
+
+const fullestOf = (drives) =>
+  drives.filter(({ percent }) => percent !== null).reduce((fullest, drive) => (!fullest || drive.percent > fullest.percent ? drive : fullest), null);
+
+const newestAge = (ages) => {
+  const known = ages.filter((age) => age !== null);
+  return known.length ? Math.min(...known) : null;
+};
+
+const ageText = (age) => (age > STALE_AFTER_MS ? `Last reading ${agoText(age)}` : `Updated ${agoText(age)}`);
+
+/**
+ * `held` is `deviceMetricsOf(deviceId)`, `served` whether its bridge serves the
+ * method (undefined when not known). Answers `{ message }` when there is
+ * nothing to show but words, or the readings.
+ */
+export function deviceReadings(held, served, now = Date.now()) {
+  if (!held) return { message: served === false ? "Update the bridge to see usage" : "No reading yet" };
+  const cpu = cpuOf(held, now);
+  const memory = memoryOf(held, now);
+  const { drives: listed = [], partial, unavailable } = held.reading.disks || {};
+  const drives = listed.map((drive) => driveOf(drive, held, now));
+  const age = newestAge([cpu.age, memory.age, ...drives.map((drive) => drive.age)]);
+  return {
+    message: null,
+    cpu,
+    memory,
+    drives,
+    fullest: fullestOf(drives),
+    drivesNote: joined(NOTES[unavailable] || (drives.length ? "" : NOTES.warming_up), partial && "Some storage couldn’t be matched to a drive"),
+    stale: age === null || age > STALE_AFTER_MS,
+    updated: age === null ? "No reading yet" : ageText(age),
+    outdated: served === false ? "Update the bridge to refresh usage" : "",
+  };
+}

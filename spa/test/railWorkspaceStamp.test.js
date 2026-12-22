@@ -142,7 +142,9 @@ const mountProjectRail = () =>
   mountRail({ kind: "project", entityId: OWNER, projectAgent: { projectId: PROJECT_ID, entityId: OWNER } });
 
 const send = async (body) => {
-  panel().querySelector("#railinput").value = body;
+  const field = panel().querySelector("#railinput");
+  field.value = body;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
   panel().querySelector("#railsend").click();
   await flush();
 };

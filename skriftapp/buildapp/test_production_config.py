@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 import yaml
-from skrift.config import RateLimitConfig
+from skrift.config import RateLimitConfig, SecurityHeadersConfig
 from skrift.ratelimit import RateLimiter
 
 from buildapp import controllers
@@ -75,6 +75,15 @@ def _csp_directives(config: dict) -> dict[str, list[str]]:
         if parts:
             directives[parts[0]] = parts[1:]
     return directives
+
+
+@pytest.mark.parametrize(
+    "config_name", ["app.yaml", "app.channel-dev.yaml", "app.dev.yaml", "app.mail.yaml"]
+)
+def test_only_the_apps_own_origin_may_ask_for_the_microphone(config_name: str):
+    headers = SecurityHeadersConfig(**load_config(config_name)["security_headers"])
+    sent = dict(headers.build_headers())
+    assert sent[b"permissions-policy"] == b"camera=(), microphone=(self), geolocation=()"
 
 
 def test_production_auth_is_passkey_only():

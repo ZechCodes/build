@@ -161,8 +161,7 @@ export function modelMenuNote(catalog, providerId) {
   return modelUpdateNote(catalogForProvider(catalog || {}, providerId));
 }
 
-/** The model and reasoning controls are separate in the composer so both
- * choices remain visible without opening an ambiguously named combined menu. */
+/** The models the composer's settings offer, without a "harness default" row. */
 export function modelSelectorOptions(catalog, providerId, choice) {
   return modelMenuOptions(catalog, providerId, choice)
     .filter((option) => option.id.startsWith("model:") && option.id !== "model:");
@@ -179,10 +178,6 @@ export function reasoningSelectorOptions(catalog, providerId, choice, activeMode
   return modelMenuOptions(catalog, providerId, { ...choice, model })
     .filter((option) => option.id.startsWith("effort:") && option.id !== "effort:")
     .map((option) => ({ ...option, selected: option.id === `effort:${selectedEffort}` }));
-}
-
-export function reasoningSelectorLabel(catalog, providerId, choice, activeModel = "", activeEffort = "") {
-  return effectiveEffort(catalog, providerId, choice, activeModel, activeEffort) || "Default effort";
 }
 
 export function activeModelLabel(catalog, providerId, modelId) {
@@ -244,11 +239,10 @@ export function shortModelLabel(catalog, providerId, modelId) {
   return shortModelNameOr(modelId, activeModelLabel(catalog, providerId, modelId));
 }
 
-const withChoiceEffort =(name, choice) => (choice.effort ? `${name} · ${choice.effort}` : name);
-
 const pendingModelLabel = (catalog, providerId, choice) => {
   const model = modelInCatalog(catalogForProvider(catalog || {}, providerId).models || [], choice.model);
-  return withChoiceEffort(model ? model.label : choice.model, choice);
+  const name = model ? model.label : choice.model;
+  return choice.effort ? `${name} · ${choice.effort}` : name;
 };
 
 const runsThePendingModel = (catalog, providerId, choice, activeModel) => {
@@ -262,13 +256,6 @@ const runsThePendingModel = (catalog, providerId, choice, activeModel) => {
 export function movesAtNextStart(catalog, providerId, choice, activeModel) {
   if (!activeModel || !choice.model) return false;
   return !runsThePendingModel(catalog, providerId, choice, activeModel);
-}
-
-export function modelMenuLabel(catalog, providerId, choice, activeModel = "") {
-  if (!activeModel) return choice.model ? pendingModelLabel(catalog, providerId, choice) : "Harness default";
-  const active = activeModelLabel(catalog, providerId, activeModel);
-  if (!movesAtNextStart(catalog, providerId, choice, activeModel)) return withChoiceEffort(active, choice);
-  return `${active} → ${pendingModelLabel(catalog, providerId, choice)}`;
 }
 
 export function modelMenuTitle(catalog, providerId, choice, activeModel = "") {

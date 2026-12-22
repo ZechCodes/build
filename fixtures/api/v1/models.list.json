@@ -105,7 +105,8 @@
               "xhigh",
               "max",
               "ultra"
-            ]
+            ],
+            "audio_input": true
           }
         ],
         "binary": "codex",
@@ -124,6 +125,11 @@
       "cli_version",
       "unavailable"
     ]
+  },
+  "audio_input": {
+    "since": "3.60.0",
+    "capability": "models.audioInput",
+    "note": "True on a model that a recording sent to its agent reaches as sound: the installed CLI lists it with audio input and Build has verified the route. Absent on every other model, whose agent is told the file's name and path only."
   },
   "errors": [
     "internal"

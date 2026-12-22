@@ -8,8 +8,8 @@
 // fifty writes a second, two of them on the panel the textarea sits in, plus
 // two style writes on the textarea and a new send button for every key.
 //
-// So nothing an agent does writes into the composer row: its Working clock and
-// its context gauge tick in the footer beside the row, never inside it. And no
+// So nothing an agent does writes into the composer row: its Working clock
+// ticks in the footer beside the row, never inside it. And no
 // attribute anywhere in the rail is set to the value it already holds.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
@@ -152,7 +152,7 @@ describe("the rail composer while an agent works", () => {
     return input;
   };
 
-  const clock = () => document.querySelector(".rail-status-text")?.textContent ?? "";
+  const clock = () => document.querySelector("#rail-runtime .rail-status-text")?.textContent ?? "";
 
   /** Seconds passing on the rail's own clock. */
   const tick = async (ms) => {
@@ -161,7 +161,7 @@ describe("the rail composer while an agent works", () => {
   };
 
   /** Everything that moves while an agent works and the reader types: its
-   *  turn starting, its Working clock running, the gauge climbing, its words
+   *  turn starting, its Working clock running, its context filling, its words
    *  arriving, the reader's own arrival recorded, the conversation scrolled,
    *  and the turn ending. Says what the clock read as the turn began and
    *  after it had run. */
@@ -211,11 +211,10 @@ describe("the rail composer while an agent works", () => {
     expect([input.selectionStart, input.selectionEnd]).toEqual([5, 5]);
   });
 
-  it("writes nothing in the composer row while the clock runs and the gauge climbs", async () => {
+  it("writes nothing in the composer row while the clock runs and the context fills", async () => {
     await mountOnAPhone();
     typeInto();
     const composer = document.getElementById("rail-composer");
-    const gauge = document.getElementById("railinputgauge");
     const watch = watchRail(document.getElementById("agent-rail"));
 
     const { began, ran } = await workAround();
@@ -223,12 +222,10 @@ describe("the rail composer while an agent works", () => {
     const records = watch.take();
     const inComposer = records.filter((record) => composer.contains(record.target));
     expect(inComposer.map(describeTarget)).toEqual([]);
-    // Both did move, beside the row rather than in it.
+    // The clock did move, beside the row rather than in it.
     expect(began).not.toBe("");
     expect(ran).not.toBe(began);
-    expect(gauge.textContent).toBe("140k");
-    expect(composer.contains(gauge)).toBe(false);
-    expect(composer.contains(document.querySelector(".rail-status-text"))).toBe(false);
+    expect(composer.contains(document.getElementById("rail-runtime"))).toBe(false);
   });
 
   it("leaves the clock's text alone on a tick that reads the same", async () => {
@@ -240,7 +237,7 @@ describe("the rail composer while an agent works", () => {
     await mountOnAPhone();
     typeInto();
     await push(branchRow({ items: conversation, working: true, since: new Date(Date.now() - 5000).toISOString() }));
-    const text = document.querySelector(".rail-status-text");
+    const text = document.querySelector("#rail-runtime .rail-status-text");
     expect(text.textContent).not.toBe("");
     const writes = [];
     const observer = new MutationObserver((batch) => writes.push(...batch));

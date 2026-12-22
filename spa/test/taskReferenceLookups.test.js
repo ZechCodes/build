@@ -48,7 +48,7 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory(); globalThis.IDBKeyRange = IDBKeyRange;
   live.current = true; live.identity = "identity"; live.away = false; live.session = {}; live.greetingWait = undefined;
   live.moved = new Set(); live.greeted = new Set(); live.watches = new Set();
-  live.context = { deviceId: scope.deviceId, greeted: {}, active: () => live.current,
+  live.context = { deviceId: scope.deviceId, greeted: {}, active: () => live.current, modelCatalog: async () => null,
     adapter: { capabilities: { tasks: { lookup: true }, changes: { subscriptions: true, kinds: ["tasks"] } } },
     rpc: vi.fn(async (method, params) => method === "tasks.lookup" ? result(params.number) : new Promise(() => {})) };
   cache = await import("../src/core/localCache.js");

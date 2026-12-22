@@ -10572,7 +10572,8 @@
                                   "xhigh",
                                   "max",
                                   "ultra"
-                                ]
+                                ],
+                                "audio_input": true
                               }
                             ],
                             "binary": "codex",
@@ -16574,7 +16575,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.59.0",
+                        "api_version": "3.60.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -16688,6 +16689,7 @@
                           "messages.context",
                           "messages.fromAgent",
                           "messages.taskNotices",
+                          "models.audioInput",
                           "models.installedCli",
                           "models.list",
                           "params.strict",

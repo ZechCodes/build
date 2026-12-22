@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { accountId, descriptor, deviceId, projectId, taskId } from "./taskSecretFixtures.js";
 import { columns, task, comment } from "./trackerWireFixture.js";
 import { chooseTaskAction } from "./taskHeaderControls.js";
+import { tileNames } from "./composerTiles.js";
 
 const runtime = vi.hoisted(() => ({ context: null, opening: null, greetings: new Set() }));
 vi.mock("@build/secure-transport", async original => ({
@@ -229,7 +230,7 @@ it("restores a refused create with its uploaded file and revokes only the staged
   await vi.waitFor(() => expect(find(".task-compose-error").textContent).toContain("Filing refused"));
   expect((await journal("new_body")).attempt).toBeNull();
   expect(find("#task-new-summary").value).toBe("Secret filing");
-  expect(find(".task-compose").textContent).toContain("evidence.txt");
+  expect(tileNames(find(".task-compose"))).toContain("evidence.txt");
   find("[data-compose-cancel]").click();
   document.querySelector("[data-confirm-ok]").click();
   await vi.waitFor(() => expect(find(".task-compose")).toBeNull());

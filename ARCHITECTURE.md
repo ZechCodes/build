@@ -1823,7 +1823,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.59.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.60.0 adds the `models.audioInput` capability: `models.list` puts
+  `audio_input: true` on a model that a recording reaches as sound (#261). It is
+  the answer delivery itself uses, and is absent on every other model.
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. The opening lists all
@@ -3729,7 +3732,7 @@ native compaction is activity within the ongoing turn.
 Actual reopening, including recovery after process loss or bridge restart,
 resolves the policy again. Exact resume preserves the conversation's saved
 context reading and timestamp, including for an idle reopen or bridge recovery.
-That reading remains available for the context gauge, threshold decisions and
+That reading remains available for threshold decisions and
 compaction before/after reporting. A resume probe that establishes the recorded
 session is gone clears its reading when the replacement starts fresh;
 conversation reset also clears it. Warm turns, idle demotion (which retains
@@ -4783,8 +4786,8 @@ viewport; a cold review still opens with the usual responsive columns or tabs.
 
 The comment bar mounts once beside the task page frame and stays aligned to
 the reading column as the page switches layouts. It shares the chat composer
-surface and controls. An empty draft keeps the field inline, and text moves
-the same field above the actions. The bar measures its height for the
+surface and controls (see [The message composer](#the-message-composer)). The
+bar measures its height for the
 scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
 covers. The jump pill floats above the bar without taking up room inside it.
@@ -5729,6 +5732,21 @@ harness it says to load them with `ToolSearch select:`, and elsewhere it adds
 nothing. Attachments ride in the turn's text after the body: no harness has a
 per-turn system channel, and the app server's receipts match the echoed text,
 so the transport and the wire are untouched.
+
+**Recordings.** A voice message is an ordinary audio attachment, on a thread
+post or a task comment. `turn_attachments` also collects the audio files of the
+messages a turn delivers, and `deliver` puts them on `Turn::audio` when
+`installed::listens` answers true for the turn's model. That takes both a route
+in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
+installed CLI listing the model with audio input. A route is added only after a
+real recording was heard on it, and the list is empty today, so no agent is
+handed sound yet. Codex takes recordings as `localAudio` input beside the text
+on `turn/start` and `turn/steer`. The text is the first input and names every
+file either way, so a model that cannot listen still sees that a recording came
+and the echo receipts keep matching. A task comment's recordings go only with
+the notice of the agent the comment is for: its addressee, or the holder when it
+has none. Watchers get the line alone. A comment may consist of files with no
+words; one with neither words, files nor secrets is refused.
 
 Stored thread bodies (tracker, dependency and runtime notices) name tools
 bare, because they are thread content any harness may later read; the
@@ -7556,10 +7574,10 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   preferences are stored in localStorage. The conversation menu uses the digest's
   inherited observation and preserves its existing scalar override. Legacy numeric
   observations remain read-only and can be cleared separately; absent observations
-  show the older-bridge update copy without start/resume timing claims. The gauge
-  measures usage against applied policy (translated trigger for native enforcement),
-  labels applied-at-start evidence and pending settings separately, and falls back
-  to the model window when active policy or native trigger is unknown.
+  show the older-bridge update copy without start/resume timing claims. The menu
+  labels applied-at-start evidence and pending settings separately. The composer
+  shows no context usage (#261); the reading is still recorded and still drives
+  compaction.
 - **Waiting-on capability history** (#564). `taskWaitingOnSupport.js` keeps
   the per-device `task-waiting-on-support` cache record beside other capability
   flags. `waitingOn` describes the latest greeting for rendering Waiting on /
@@ -8864,8 +8882,11 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
+| What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
+| How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
 | Workspace navigation | linked project ancestry, the local workspace selector in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
@@ -9127,6 +9148,8 @@ watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
 scroll shuts it only when the row or button it opened from has moved or gone,
 because a scroll event can arrive after the menu opened over a settled list.
+Split button menus follow the same rule (`anchorWatch.js`): pressing a chat's ⋮
+folds the composer, which scrolls the messages under a header that stays put.
 Grouped by project, each project heading's ⋯ opens Open Workspaces, Chat, New
 workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
@@ -9171,6 +9194,60 @@ compact “D” corner bubble and the accessible description “Dev build”.
 `core/buildChannel.js` sets the tab title before boot and decorates the button
 when `connectionStatus.js` creates it; connection transitions retain that node.
 Production builds have neither the bubble nor its description.
+
+### The message composer
+
+Conversations and task comments share one composer: `core/composer.js` for the
+markup, draft and attachments, and `styles/composer.css` for the layout, which
+follows the composer's own width, never the window's. Each surface keeps its
+own submission rules.
+
+At rest it is one line. `composerExpansion.js` opens it while anything in it is
+in use: focus, a press on one of its controls, or a hold taken by a popover or
+a recording. Opening changes one class. The same nodes are laid out
+differently, so focus, caret, undo and an IME composition carry on. Files and
+viewing context stand in a scrolling strip above the box. A file's tile shows
+its picture or type; `composerTip.js` shows its name and
+`composerAttachmentPopover.js` its actions.
+
+`composerSettings.js` holds the model and its reasoning in one popover. Both are
+a draft until Apply. Popovers stand on `document.body`, take Escape with
+`preventDefault`, and so close before anything behind them.
+
+`composerAction.js` alone decides what the primary button does: stop a
+recording, then send, then stop the agent. Viewing context never enables Send
+by itself.
+
+`voiceRecorder.js` owns the microphone and the finished recording.
+`voiceRecordings.js` keeps one per conversation or task, so a recording survives
+the view being rebuilt.
+Only `start()` asks for the microphone, and it is released when recording ends
+for any reason. `composerVoice.js` covers the message field, and the text draft
+under it stays. What a recording is to the bridge is under Recordings in
+[Messages to agents](#messages-to-agents).
+
+Who may use the microphone is decided outside the SPA. The app server's
+`permissions-policy` header allows it to Build's own origin only.
+`desktop/src/security-policy.mjs` grants `media` only to the main frame
+of the Build origin, and only when audio is all that is asked for. The packaged
+Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
+`desktop/package.json`.
+
+`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
+microphone is off and says why, and a finished recording can be played or
+discarded but not sent. It goes by `audio_input` on the running model, as the
+machine's cached catalog lists it; on a task, the recipient is the agent that
+holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
+recording's delivery and the primary button. `taskVoice.js` adapts it to both
+task reply boxes. A recording is a comment
+of its own, with the tray's files; words and secrets in the box stay a draft. It
+is let go once the comment is taken or the write queue holds it. A refused one
+stays in the composer and is not restored to the tray as a file as well.
+
+A conversation sends a recording the same way, through `wireThreadComposer` and
+a `standalone` submission in `chatRepository.js`. That takes the files and the
+viewing context, and leaves the words and their secrets as the draft. Refused,
+it is kept as a failed message beside the draft, never put over it.
 
 ### Mermaid fences (#889)
 

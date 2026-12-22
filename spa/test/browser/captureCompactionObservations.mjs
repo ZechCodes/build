@@ -35,8 +35,7 @@ try {
           await page.keyboard.press("Escape");
           await settled(page);
         }
-        await page.locator("#railinputgauge").hover();
-        await page.screenshot({ path: join(output, `menu-gauge-${name}-${width}.png`) });
+        await page.screenshot({ path: join(output, `conversation-${name}-${width}.png`) });
       }, { width, height: 840 });
     }
   }

@@ -288,7 +288,10 @@ impl AppState {
         let task_id = require_str(params, "task_id")?;
         let (project_id, task) = self.tracker_task(&task_id)?;
         task.require_commentable()?;
-        let body = edits::comment_body(params, secret_request.is_some())?;
+        let carries_files = params["attachments"]
+            .as_array()
+            .is_some_and(|files| !files.is_empty());
+        let body = edits::comment_body(params, secret_request.is_some() || carries_files)?;
         let refs = refs::fenced_refs(params, &task, &self.task_checkout_ids(&task))?;
         let device_files = params
             .get("attachments")

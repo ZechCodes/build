@@ -4,13 +4,15 @@ const effectOf = (row) => row.effect || row.confirmation?.effect;
 const needsAttention = (row) => !row.dismissed && (row.unresolved || ["failed", "outcome_unknown", "result_expired"].includes(row.state));
 const errorOf = (row) => row.error || row.confirmation?.error;
 const isTerminal = (row) => errorOf(row)?.code === "task_terminal";
+/** What the comment said, or the files it was when it had no words. */
+const saidIn = ({ body = "", attachments = [] } = {}) => body || attachments.map(({ name }) => name).join(", ");
 const failureHtml = (row, canRetry) => {
   const refused = effectOf(row) === "unapplied";
   const error = errorOf(row);
   const blocked = refused && !canRetry ? " disabled" : "";
   return `<div class="chat-recovery-entry" data-write-operation="${esc(row.operationId)}">
     <span><strong>${refused ? "Your comment wasn’t saved" : "Comment outcome unresolved"}</strong>
-      <span>${esc(row.draft?.body || "")}</span>
+      <span>${esc(saidIn(row.draft))}</span>
       <span>${esc(error?.message || messageOf(error || ""))}</span>
     </span>
     <button type="button" data-write-action="retry"${blocked}>${refused ? "Retry" : "Check again"}</button>

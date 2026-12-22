@@ -69,9 +69,19 @@ export function installUnauthorizedResponsePolicy(webRequest, getWebContents, re
   });
 }
 
+// Electron names the media in a request's list and in a check's single field.
+function isMicrophoneOnly({ isMainFrame, mediaType, mediaTypes = [mediaType] }) {
+  return isMainFrame === true && mediaTypes.length > 0 && mediaTypes.every((media) => media === "audio");
+}
+
+const PERMITTED = {
+  notifications: () => true,
+  media: isMicrophoneOnly,
+};
+
 export function createPermissionPolicy() {
-  return (permission, requestingUrl) => {
-    if (permission !== "notifications") return false;
+  return (permission, requestingUrl, details = {}) => {
+    if (!Object.hasOwn(PERMITTED, permission) || !PERMITTED[permission](details)) return false;
     return parseUrl(requestingUrl)?.origin === APP_ORIGIN;
   };
 }

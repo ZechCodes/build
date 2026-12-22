@@ -166,7 +166,8 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     await opener.click();
     const bounds = await bar.boundingBox();
     const pane = await page.locator("#task-pane").boundingBox();
-    expect(bounds.height).toBeLessThanOrEqual(64);
+    // The 50px composer row (#261), the verdict row above it and 4px below.
+    expect(bounds.height).toBeLessThanOrEqual(76);
     expect(bounds.y + bounds.height).toBeCloseTo(pane.y + pane.height, 0);
     const choices = menu.getByRole("menuitem");
     expect(await choices.allTextContents()).toEqual(["Reject", "Request changes"]);

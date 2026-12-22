@@ -534,8 +534,8 @@ mod tests {
             event,
             crate::harness::codex_app_server::protocol::ConnectionEvent::Response {
                 operation: PendingOperation::ReadGoal { .. },
-                result: Err(_)
-            }
+                result,
+            } if result.is_err()
         ));
         connection
             .request(PendingOperation::ReadGoal {
@@ -553,8 +553,8 @@ mod tests {
             malformed_error,
             crate::harness::codex_app_server::protocol::ConnectionEvent::Response {
                 operation: PendingOperation::ReadGoal { .. },
-                result: Err(_)
-            }
+                result,
+            } if result.is_err()
         ));
     }
 

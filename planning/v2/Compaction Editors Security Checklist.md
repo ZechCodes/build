@@ -1,6 +1,7 @@
 # Compaction editors security checklist
 
-Scope: #661, SPA scoped settings, conversation menu and context gauge. Wire,
+Scope: #661, SPA scoped settings, and conversation menu. The context
+gauge it also covered was removed in #261. Wire,
 policy persistence and harness enforcement remain covered by the #660 and
 session-policy checklists. Each control is worth 10 points. **Score: 100/100.**
 
@@ -14,7 +15,7 @@ session-policy checklists. Each control is worth 10 points. **Score: 100/100.**
 | 6 | Cold views and later greetings read cached records without transport-status branches; no compaction setting is stored in localStorage | Three settings surface cache tests; editor mount sends no RPC; editor storage-method spies and conversation storage snapshot/write assertions |
 | 7 | Removing a surface retires subscriptions and pending save authority; repainting retained sections preserves their ownership | Editor removal/transplant tests and project settings integration regression |
 | 8 | Draft input, focus and selection survive cache and greeting updates; keyboard and narrow layouts remain usable | Editor DOM suite, settings integration regressions, Chromium full-project-sheet Save/Inherit focus and Enter checks after cache push or late greeting, scoped-editor and menu-continuity suites |
-| 9 | Gauge denominator comes only from applied active policy or a known model window; pending configuration cannot masquerade as active enforcement | `contextGauge.test.js`, menu observation tests and Chromium gauge-state captures; applied-at-start/fallback/unknown labels |
+| 9 | Pending configuration cannot masquerade as active enforcement: the menu names the configured and the applied setting separately, and an unknown applied setting is called unknown | `conversationCompaction.test.js`, `harnessDefaultCompaction.test.js` and the Chromium `compactionMenuContinuity.test.js`; applied-at-start/unknown labels |
 | 10 | Untrusted values and errors enter textContent/value or escaped markup; changes introduce no credentials, subprocesses, network policy or live bridge operations | Editor safe error-rendering tests; existing escape helpers; complexity ratchet, Semgrep, gitleaks and diff gates in #661 handoff ledger |
 
 The UI does not claim that saving restarts work or changes the current session.

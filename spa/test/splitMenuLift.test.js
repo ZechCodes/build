@@ -140,13 +140,15 @@ describe("a split menu that opens inside a scrolling container", () => {
     expect(menu.style.left).toBe("760px");
   });
 
-  it("closes when the container scrolls, and takes its inline placement with it", async () => {
+  it("closes when a scroll moves its button, and takes its inline placement with it", async () => {
     const host = scrollingHost();
     const { container, caret, menu } = mountMenuInside(host);
-    container.querySelector(".splitbtn").getBoundingClientRect = () => box({ top: 500, bottom: 530, left: 900, right: 980 });
+    let top = 500;
+    container.querySelector(".splitbtn").getBoundingClientRect = () => box({ top, bottom: top + 30, left: 900, right: 980 });
     caret.click();
     expect(menu.hidden).toBe(false);
 
+    top -= 40;
     host.dispatchEvent(new Event("scroll", { bubbles: false }));
     await motionBeat();
 

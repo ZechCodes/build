@@ -589,7 +589,7 @@ fn construct_app(runtime: &RuntimePaths, identity: &DeviceIdentity) -> Result<Ap
         .with_projects_dir_default(config.projects_dir.clone())
         .with_config(&runtime.config_path)
         .map_err(|error| format!("cannot load config: {error}"))?;
-    app.with_task_store(&runtime.tasks_dir)
+    app.with_resolved_task_store(&runtime.tasks_dir, &config.tasks_dir)
         .map_err(|error| task_store_startup_error(&runtime.tasks_dir, &error))?
         .with_secret_vault(&config.state_root, &identity.device_id)
         .map_err(|error| format!("cannot open device secret vault: {error}"))

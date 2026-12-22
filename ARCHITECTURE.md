@@ -814,8 +814,9 @@ after it, finish owns the result and invalidation even if the session closes.
 Cancellation does not wait for a staging mutex held by an in-flight service.
 That service retains the staging file and performs cleanup after it finishes.
 Intermediate stages retain the verb's original result-type check. Only the
-final successful stage stamps user activity; that existing `save_user_session`
-call still runs under the app mutex and remains a known #681 violation for step 6b.
+final successful stage stamps user activity. The routed drain records it in
+app state during settlement and persists it after releasing the app guard,
+before sending the reply.
 
 `thread.page` is a message-counted page with folded activity digests. Wire
 3.20.0 announces `threads.leanActivity`: with optional `activity: "newest"`,

@@ -61,6 +61,30 @@ pub(super) fn persist_activity(store: Option<&crate::store::Store>, updated: Opt
     }
 }
 
+pub(super) struct UserActivityWrite {
+    store: crate::store::Store,
+    session: UserSession,
+}
+
+impl UserActivityWrite {
+    pub(super) fn capture(
+        store: Option<&crate::store::Store>,
+        session: Option<UserSession>,
+    ) -> Option<Self> {
+        let (store, session) = store.zip(session)?;
+        Some(Self {
+            store: store.clone(),
+            session,
+        })
+    }
+
+    pub(super) fn persist(activity: Option<Self>) {
+        if let Some(Self { store, session }) = activity {
+            persist_activity(Some(&store), Some(session));
+        }
+    }
+}
+
 impl AppState {
     /// Observe only newly appended words. An in-place edit of an older item
     /// keeps its creation sequence and therefore cannot move an inbox row.

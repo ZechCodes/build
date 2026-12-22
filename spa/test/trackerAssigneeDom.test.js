@@ -559,7 +559,7 @@ describe("what the picker leaves to the task", () => {
     openOn({ callRpc: call, onAssigned });
     await choose("agent:agent-1");
     press("[data-assign-go]");
-    await flush();
+    await vi.waitFor(() => expect(onAssigned).toHaveBeenCalledTimes(1));
     // The whole answer goes back untouched; nothing here reads into it.
     expect(onAssigned.mock.calls[0][0].dispatch.workspace_id).toBeNull();
     handle = null;

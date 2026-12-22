@@ -39,6 +39,8 @@ let cache, tasks, reviews, reads, support, mountTaskPage;
 let host, page;
 beforeEach(async () => {
   vi.resetModules();
+  host = null;
+  page = null;
   delayed.review = null;
   delayed.commits = null;
   delayed.commitReads = 0;
@@ -56,7 +58,7 @@ beforeEach(async () => {
   document.body.append(host);
   await tasks.writeTasksRecord(scope.deviceId, scope.projectId, { tasks: [], columns: columns() });
 });
-afterEach(() => { page?.dispose(); host.remove(); delayed.review = null; delayed.commits = null; });
+afterEach(() => { page?.dispose(); host?.remove(); delayed.review = null; delayed.commits = null; });
 
 async function seed({ summary = false, review = true } = {}) {
   const detail = { task: task({ id: scope.taskId, title: "Review the saved changes", ...(summary ? { review_summary: { status: "open" } } : {}) }),

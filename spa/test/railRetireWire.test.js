@@ -199,6 +199,7 @@ let stopRouter;
 const noteUnhandled = (reason) => unhandled.push(reason);
 
 beforeEach(async () => {
+  modules = null;
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;

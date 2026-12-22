@@ -479,6 +479,11 @@ class ChatController {
     return this.readDraft();
   }
 
+  /** Settles once the draft saved for this conversation has been read. */
+  async draftLoaded() {
+    await this.#cacheDraft?.ready.catch(() => {});
+  }
+
   #storedDraft() {
     return {
       body: this.#draft.body,

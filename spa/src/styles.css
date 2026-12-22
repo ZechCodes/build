@@ -1268,7 +1268,10 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 /* Hidden on x for the corners; auto on y so a menu given a max-height by the
    lift (core/splitButton.js, a menu taller than the room it has) scrolls
    inside it rather than being cut. */
-.splitmenu { position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
+/* No transitions: a menu is measured the moment it is placed, and the
+   reduced-motion rule's short `transition-duration` would answer with where it
+   was before. The reveal animates on its own. */
+.splitmenu { transition:none; position:absolute; bottom:calc(100% + 6px); right:0; min-width:180px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow); overflow:hidden auto; z-index:25; }
 .splitmenu[hidden] { display:none; }
 .splitmenu .mi { padding:9px 13px; font-size:13px; cursor:pointer; display:flex; flex-direction:column; gap:1px; }
 .splitmenu .mi:hover { background:var(--accent-soft); }

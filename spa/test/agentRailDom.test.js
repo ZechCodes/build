@@ -82,6 +82,7 @@ const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototy
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const shellCss = readFileSync(resolve("src/styles/shell.css"), "utf8");
 const sharedCss = readFileSync(resolve("src/styles.css"), "utf8");
+const panelsCss = readFileSync(resolve("src/styles/floatingPanels.css"), "utf8");
 const layoutCss = readFileSync(resolve("src/styles/layout.css"), "utf8");
 
 // The rail refreshes the feed after its send settles, including any wake.
@@ -272,8 +273,13 @@ const headWho = (root = railHost()) => root.querySelector(".rail-who").title;
 const tuiToggle = () => panel().querySelector(".rail-tui");
 const callsTo = (method) => calls.filter((call) => call.method === method);
 const waitForCall = (method, count = 1) => called(bridge.call, () => callsTo(method).length >= count);
+/** Write in the box as a reader does: the input event is what offers Send. */
+const typeMessage = (body, input = panel().querySelector("#railinput")) => {
+  input.value = body;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
 const pressSend = (body) => {
-  panel().querySelector("#railinput").value = body;
+  typeMessage(body);
   panel().querySelector("#railsend").click();
 };
 const railStatus = () => railHost().querySelector("#rail-status");
@@ -756,13 +762,16 @@ describe("the conversation panel's pin", () => {
     expect(sharedCss).toMatch(/\.composer-glass > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
   });
 
-  it("shares the clearer glass values across the header, composer, and activity viewer", () => {
+  it("shares the clearer glass values across the header, composer, and activity pill", () => {
     expect(shellCss).toMatch(/--chat-glass-opacity:72%;/);
     expect(shellCss).toMatch(/--chat-glass-blur:6px;/);
     const glassTint = /color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g;
     const glassBlur = /backdrop-filter:blur\(var\(--chat-glass-blur\)\)/g;
-    expect(shellCss.match(glassTint)).toHaveLength(2);
-    expect(shellCss.match(glassBlur)).toHaveLength(4);
+    expect(shellCss.match(glassTint)).toHaveLength(1);
+    expect(shellCss.match(glassBlur)).toHaveLength(2);
+    const pill = panelsCss.match(/\.floating-panels-bar \{[^}]*\}/)?.[0];
+    expect(pill).toMatch(/var\(--chat-glass-opacity, 72%\), transparent\)/);
+    expect(pill?.match(/backdrop-filter:blur\(var\(--chat-glass-blur, 6px\)\)/g)).toHaveLength(2);
     const composerSurface = sharedCss.match(/\.composer-glass::before \{[^}]*\}/)?.[0];
     expect(composerSurface?.match(glassTint)).toHaveLength(1);
     expect(composerSurface?.match(glassBlur)).toHaveLength(2);
@@ -3058,7 +3067,7 @@ describe("the bubble strip", () => {
     await mount();
     railHost().querySelector('[data-bubble="add"]').click();
     await flush();
-    railHost().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     railHost().querySelector("#railsend").click();
     await called(refreshFeed);
     expect(callsTo("agent.add")[0].params).toMatchObject({ entity_id: "run-3", provider: "codex" });
@@ -3817,7 +3826,7 @@ describe("taking an agent back off the branch", () => {
   it("removes an agent the create record still names", async () => {
     payload = branchRow({ agents: [] });
     await mount();
-    panel().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     panel().querySelector("#railsend").click();
     await flush();
     expect(bubbles()[0].dataset.agent).toBe("ag-2");
@@ -4104,7 +4113,7 @@ describe("the conversation panel", () => {
       return answering(method, params);
     });
 
-    panel().querySelector("#railinput").value = "wake up";
+    typeMessage("wake up");
     panel().querySelector("#railsend").click();
     await waitForRailPaint(() => expect(bubbles()[0].classList.contains("starting")).toBe(true));
 
@@ -4124,7 +4133,7 @@ describe("the conversation panel", () => {
     payload = branchRow({ agents: [agent({ state: "exited" })] });
     await mount();
 
-    panel().querySelector("#railinput").value = "wake up";
+    typeMessage("wake up");
     panel().querySelector("#railsend").click();
     await flush();
     expect(bubbles()[0].classList.contains("starting")).toBe(true);
@@ -4937,7 +4946,7 @@ describe("the first message", () => {
   it("posts to the agent that is there, and starts it when no session is live", async () => {
     payload = branchRow({ agents: [agent({ state: "idle" })] });
     await mount();
-    panel().querySelector("#railinput").value = "please look at this";
+    typeMessage("please look at this");
     panel().querySelector("#railsend").click();
     await waitForCall("agent.start");
     expect(callsTo("agent.start")).toHaveLength(1);
@@ -4976,7 +4985,7 @@ describe("the first message", () => {
     await shared.adopt();
     await mount({ kind: "branch", projectId: "p1", branch: "build/login", adopting: () => shared });
 
-    panel().querySelector("#railinput").value = "start here";
+    typeMessage("start here");
     panel().querySelector("#railsend").click();
     await waitForCall("thread.post");
 
@@ -4989,7 +4998,7 @@ describe("the first message", () => {
     await mount({ kind: "task", projectId: "p1", taskId: "plan-1" });
     // Send once the task's roster has put its agent on the strip.
     await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.agent)).toEqual(["ag-1"]));
-    panel().querySelector("#railinput").value = "plan this";
+    typeMessage("plan this");
     panel().querySelector("#railsend").click();
     await called(refreshFeed);
     expect(callsTo("thread.post")).toHaveLength(1);
@@ -5560,7 +5569,7 @@ describe("interrupting the turn", () => {
     payload = branchRow({ agents: [agent({ working: true })] });
     await mount();
     const input = panel().querySelector("#railinput");
-    input.value = "half a sent";
+    typeMessage("half a sent");
     expect(send().dataset.action).toBe("send");
 
     payload = branchRow({ agents: [agent({ working: true, can_interrupt: true })] });
@@ -5669,7 +5678,7 @@ describe("the conversation's local cache", () => {
       },
     });
     await mount();
-    panel().querySelector("#railinput").value = "and mine";
+    typeMessage("and mine");
     panel().querySelector("#railsend").click();
     await called(refreshFeed);
 
@@ -6051,7 +6060,7 @@ describe("a workspace's conversation", () => {
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "ws-1", sourceId: "root" });
     const input = railHost().querySelector("#railinput");
     expect(input).not.toBeNull();
-    input.value = "fix the deployed workspace";
+    typeMessage("fix the deployed workspace", input);
     railHost().querySelector("#railsend").click();
 
     await waitForCall("thread.post");
@@ -6099,7 +6108,7 @@ describe("a workspace's conversation", () => {
     });
 
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true });
-    railHost().querySelector("#railinput").value = "start in this workspace";
+    typeMessage("start in this workspace");
     railHost().querySelector("#railsend").click();
     await waitForCall("agent.start");
 
@@ -6131,7 +6140,7 @@ describe("a workspace's conversation", () => {
     });
 
     await mount({ kind: "workspace", projectId: "p1", workspaceId: "workspace-1", autofocusComposer: true });
-    railHost().querySelector("#railinput").value = "keep this draft";
+    typeMessage("keep this draft");
     railHost().querySelector("#railsend").click();
     await flush();
     expect(railHost().querySelector("#railinput").value).toBe("keep this draft");
@@ -6170,7 +6179,7 @@ describe("a workspace's conversation", () => {
       return heldRefresh.promise;
     });
     try {
-      railHost().querySelector("#railinput").value = "keep this draft";
+      typeMessage("keep this draft");
       railHost().querySelector("#railsend").click();
       await refreshStarted.promise;
       expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "workspace unavailable");
@@ -8835,7 +8844,7 @@ describe("cached project worker rail", () => {
   it("sends on the exact worker conversation and preserves sibling drafts when it leaves", async () => {
     await mountWorkers();
     await waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
-    panel().querySelector("#railinput").value = "edit original source";
+    typeMessage("edit original source");
     panel().querySelector("#railsend").click();
     await waitForCall("thread.post");
     expect(callsTo("thread.post")).toHaveLength(1);
@@ -8936,7 +8945,7 @@ describe("cached project worker rail", () => {
     await mountWorkers();
     railHost().querySelector('[data-bubble="add"]').click();
     await flush();
-    panel().querySelector("#railinput").value = "work in the original source";
+    typeMessage("work in the original source");
     panel().querySelector("#railsend").click();
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Update this device to use project agents."));
     expect(callsTo("agent.add")).toEqual([]);
@@ -9040,7 +9049,7 @@ describe("a link to an agent the cached roster does not hold yet", () => {
     };
     const sendAttempt = () => {
       const input = panel()?.querySelector("#railinput");
-      if (input) input.value = "for the new agent";
+      if (input) typeMessage("for the new agent", input);
       panel()?.querySelector("#railsend")?.click();
     };
 

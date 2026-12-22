@@ -37,11 +37,15 @@ describe("a message that is not the draft's words", () => {
     expect(controller.readDraft()).toMatchObject(words);
   });
 
-  it("is kept beside the words when it is refused, never put over them", () => {
-    const { controller } = draftingController();
+  it("is kept beside the words when it is refused, never put over them", async () => {
+    const { call, controller } = draftingController();
     const submission = controller.captureSubmission(recording, { standalone: true });
-    expect(controller.restoreRejected(submission, new Error("refused"))).toBe("retained");
+    const refusal = new Error("refused");
+    call.mockRejectedValueOnce(refusal);
+    await expect(controller.post(submission)).rejects.toThrow("refused");
+    expect(controller.restoreRejected(submission, refusal)).toBe("retained");
     expect(controller.readDraft()).toMatchObject(words);
+    expect(controller.retryableFailures()).toMatchObject([{ message: { attachments: [VOICE] }, error: "refused" }]);
     expect(controller.recoveries()).toHaveLength(1);
   });
 

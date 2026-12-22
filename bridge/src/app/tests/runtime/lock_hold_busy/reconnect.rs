@@ -6,12 +6,21 @@ use crate::execution::ExecutionService;
 
 const RUNNING: usize = 40;
 const FRAME_LIMIT: Duration = Duration::from_secs(1);
-const METHODS: [&str; 4] = [
+pub(super) const RESUME_METHODS: [&str; 4] = [
     "session.hello",
     "changes.subscribe",
     "user.present",
     "sync.snapshot",
 ];
+
+pub(super) fn resume_requests(task_id: &str) -> impl IntoIterator<Item = (&'static str, Value)> {
+    RESUME_METHODS.into_iter().zip([
+        json!({}),
+        all_state("reconnected"),
+        json!({}),
+        json!({"scope":{"kind":"task","task_id":task_id},"limit":10}),
+    ])
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "release timing: client resume while 40 independent agents report status"]
@@ -39,12 +48,7 @@ async fn resume_during_40_busy_agents() {
         .sessions()
         .resume(http_caller(), client.session.id())
         .unwrap();
-    for (method, params) in METHODS.into_iter().zip([
-        json!({}),
-        all_state("reconnected"),
-        json!({}),
-        json!({"scope":{"kind":"task","task_id":busy.tasks[0]},"limit":10}),
-    ]) {
+    for (method, params) in resume_requests(&busy.tasks[0]) {
         assert!(
             observers.iter().any(|task| !task.is_finished()),
             "all status pumps finished before {method}"
@@ -68,7 +72,7 @@ async fn resume_during_40_busy_agents() {
         measurements["agent.poll_status"]["frame.total"]["count"],
         RUNNING * STATUS_OBSERVATIONS_PER_AGENT
     );
-    for method in METHODS {
+    for method in RESUME_METHODS {
         let phases = &measurements[method];
         assert_eq!(phases["frame.lock_wait"]["count"], 1, "{method}: {phases}");
         assert_eq!(

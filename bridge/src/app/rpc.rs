@@ -188,6 +188,15 @@ fn dispatch_frame(
     timer: FrameTimer,
     after_reply: &mut AfterReply,
 ) -> Value {
+    #[cfg(test)]
+    let _scope_trace = state.scopes().trace_enabled().then(|| {
+        use super::scopes::{ScopeTraceContext, ScopeTracePhase};
+        ScopeTraceContext {
+            request_id: crate::timing::reservation_request_id(&frame),
+            phase: ScopeTracePhase::Action,
+        }
+        .enter()
+    });
     // A session ended (client `close` frame, or the relay's session_closed on
     // browser disconnect): release its attachments so the bridge stops encrypting
     // terminal output into a session nobody will ever read.

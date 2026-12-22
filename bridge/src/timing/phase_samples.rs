@@ -12,22 +12,21 @@ use std::collections::BTreeMap;
 
 type Measurements = BTreeMap<String, BTreeMap<String, Vec<f64>>>;
 
+#[derive(Default)]
+struct Capture {
+    measurements: Measurements,
+    last_completion: Option<Instant>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct PhaseSamples {
-    measurements: Arc<Mutex<Measurements>>,
+    capture: Arc<Mutex<Capture>>,
     active_frames: Arc<AtomicUsize>,
 }
 
 impl PhaseSamples {
     fn record(&self, method: &str, phase: &str, duration: Duration) {
-        self.measurements
-            .lock()
-            .unwrap()
-            .entry(method.into())
-            .or_default()
-            .entry(phase.into())
-            .or_default()
-            .push(duration.as_secs_f64() * 1000.0);
+        self.capture.lock().unwrap().record(method, phase, duration);
     }
 
     /// Caller-side latency, measured outside FrameTimer through parsed reply
@@ -36,16 +35,38 @@ impl PhaseSamples {
         self.record(method, "client.total", elapsed);
     }
 
+    pub(crate) fn record_reconnect_total(&self, method: &str, elapsed: Duration) {
+        let mut capture = self.capture.lock().unwrap();
+        capture.record(method, "reconnect.total", elapsed);
+        capture.record(method, "client.total", elapsed);
+    }
+
+    pub(crate) fn completion_counts(&self) -> (BTreeMap<String, (usize, usize)>, Option<Instant>) {
+        let capture = self.capture.lock().unwrap();
+        let counts = capture
+            .measurements
+            .iter()
+            .map(|(method, phases)| {
+                let count = |phase| phases.get(phase).map_or(0, Vec::len);
+                (
+                    method.clone(),
+                    (count("client.total"), count("reconnect.total")),
+                )
+            })
+            .collect();
+        (counts, capture.last_completion)
+    }
+
     pub(crate) fn active_frames(&self) -> usize {
         self.active_frames.load(Ordering::Acquire)
     }
 
     pub(crate) fn clear(&self) {
-        self.measurements.lock().unwrap().clear();
+        *self.capture.lock().unwrap() = Capture::default();
     }
 
     pub(crate) fn snapshot(&self) -> Value {
-        let captured = self.measurements.lock().unwrap().clone();
+        let captured = self.capture.lock().unwrap().measurements.clone();
         let mut methods = serde_json::Map::new();
         for (method, phases) in captured {
             let mut rows = serde_json::Map::new();
@@ -58,6 +79,20 @@ impl PhaseSamples {
             methods.insert(method, Value::Object(rows));
         }
         Value::Object(methods)
+    }
+}
+
+impl Capture {
+    fn record(&mut self, method: &str, phase: &str, duration: Duration) {
+        if phase == "client.total" || (phase == "frame.total" && method == "agent.deliver") {
+            self.last_completion = Some(Instant::now());
+        }
+        self.measurements
+            .entry(method.into())
+            .or_default()
+            .entry(phase.into())
+            .or_default()
+            .push(duration.as_secs_f64() * 1000.0);
     }
 }
 

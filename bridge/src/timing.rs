@@ -195,7 +195,7 @@ impl QueueRecord {
 #[cfg(test)]
 mod requests;
 #[cfg(test)]
-pub(crate) use requests::RequestObserver;
+pub(crate) use requests::{mcp_reservation_request_id, reservation_request_id, RequestObserver};
 
 pub struct FrameClock {
     publication: PublicationTiming,
@@ -749,6 +749,8 @@ impl<'a, T> LockedFor<'a, T> {
             .held_micros
             .fetch_add(micros(held), Ordering::Relaxed);
         self.timer.method.lock_hold.record(held);
+        #[cfg(test)]
+        self.timer.sample_read_duration("lock.hold", held);
     }
 }
 

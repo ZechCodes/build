@@ -6863,6 +6863,22 @@ applies to all frame and caller totals, alongside the hold percentile and
 maximum gates. Status timing covers observation work, not watch-notification
 delivery latency.
 
+The nightly timing workflow also runs 40 writers with status observations,
+encrypted client requests, and a reconnect on the same execution service.
+It compares one `entity.seen` with eight concurrent calls and reports writer
+permit, foreground queue, reservation, AppState mutex, and client reply waits
+separately. It sums all AppState mutex holds, including internal service
+guards, and reports the longest individual acquisition per frame method.
+Diff-refresh settlement has a separate count, total and longest hold.
+The trial limits live with the workload so the report and checks use the
+same values.
+
+An opt-in test trace joins dispatcher timestamps with reservation tickets by
+an opaque request ID. Action and delivery admission have separate phases,
+and the delivery worker carries the ID of the request that started its
+drain. Each conflict names the holder or older waiter by ticket, family, and
+opaque scope key. Grant and release times share the dispatcher clock's epoch.
+
 Four MCP timing cases reuse that fixture's 200 saved conversations, 190 Git
 worktrees, 700 initial tasks and 12 simulated running agents. They cover the
 read cohort alone, with writers/status/RPCs, and with that same busy cohort

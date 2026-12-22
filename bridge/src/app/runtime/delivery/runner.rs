@@ -7,6 +7,8 @@ mod tests;
 
 use super::compaction::{send_compaction, CompactionSend};
 use crate::app::runtime::agents::scoped::{drain, spawn::device};
+#[cfg(test)]
+use crate::app::scopes::{ScopeTraceContext, ScopeTracePhase};
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     deliver, AppMutex, AppState, DeliveryOutcome, PendingAgentTurn, PendingTurns,
@@ -61,6 +63,13 @@ impl DeliveryRunner {
         timer: &FrameTimer,
         lease: Option<AdmissionLease>,
     ) {
+        // Attribute the drain to the request that entered it, including when
+        // the batch picks up turns that earlier requests queued.
+        #[cfg(test)]
+        let _scope_trace = ScopeTraceContext::current().map(|mut context| {
+            context.phase = ScopeTracePhase::Delivery;
+            context.enter()
+        });
         let (compactions, turns, settle_wake, usage_limit_wake) = {
             let mut app = match drain::claim(state, timer, drain::discover(state, timer)) {
                 Ok(app) => app,
@@ -137,7 +146,11 @@ impl DeliveryRunner {
             let queued_since = WaitTimer::start();
             let state = Arc::clone(state);
             let clock = Arc::clone(timer.clock());
+            #[cfg(test)]
+            let scope_trace = ScopeTraceContext::current();
             move || {
+                #[cfg(test)]
+                let _scope_trace = scope_trace.map(|context| context.enter());
                 let timer = clock
                     .queued_since(Priority::Foreground, queued_since)
                     .start(AGENT_DELIVERY_METHOD);
@@ -226,8 +239,12 @@ impl DeliveryRunner {
         };
         let state = Arc::clone(state);
         let queued_since = WaitTimer::start();
+        #[cfg(test)]
+        let scope_trace = ScopeTraceContext::current();
         let delivering = runtime.spawn_blocking(move || {
             let _lease = lease;
+            #[cfg(test)]
+            let _scope_trace = scope_trace.map(|context| context.enter());
             #[cfg(test)]
             let _background = settlement_probe::background();
             DeliveryRunner::run_queued(&state, turns, queued_since)

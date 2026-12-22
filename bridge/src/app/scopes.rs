@@ -10,6 +10,8 @@ pub(super) mod owners;
 mod table;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod trace;
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -21,6 +23,8 @@ pub(crate) use keys::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet, Sco
 #[cfg(test)]
 pub(crate) use table::observe_queued_scope;
 pub(crate) use table::{Reservation, ScopeTable};
+#[cfg(test)]
+pub(crate) use trace::{ScopeTraceContext, ScopeTracePhase};
 
 fn report_wait(family: &'static str, waited: Duration) {
     report_wait_to(family, waited, |line| crate::logline::say(line));

@@ -1,8 +1,23 @@
 //! Opt-in per-request timestamps for paired, test-only execution measurements.
 use super::*;
 use crate::transport::Frame;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(crate) type RequestObserver = dyn Fn(&Frame, &'static str, Instant) + Send + Sync;
+
+/// Join dispatcher marks and reservations by the opaque transport identity.
+/// No payload fields, including the application request ID, reach the trace.
+pub(crate) fn reservation_request_id(frame: &Frame) -> u64 {
+    let mut id = DefaultHasher::new();
+    (&frame.session_id, &frame.message_id).hash(&mut id);
+    id.finish() & !(1 << 63)
+}
+
+pub(crate) fn mcp_reservation_request_id() -> u64 {
+    // The local MCP socket has no transport message ID.
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed) | (1 << 63)
+}
 
 impl FrameClock {
     pub(crate) fn observe_requests(&self, observer: Arc<RequestObserver>) {

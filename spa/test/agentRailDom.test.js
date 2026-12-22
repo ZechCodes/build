@@ -9019,6 +9019,51 @@ describe("cached project worker rail", () => {
   });
 });
 
+describe("a link to an agent the cached roster does not hold yet", () => {
+  const NEW_AGENT = "ag-new";
+  const newAgent = (over = {}) => agent({ id: NEW_AGENT, conversation_id: "new-chat", name: "New agent", ordinal: 2, watched: true, ...over });
+  const openBubble = () => railHost().querySelector(".rail-strip > .active")?.dataset.agent ?? null;
+
+  const projectPin = () => agent({ id: "project-pin", conversation_id: "pin-chat", project_role: "coordinator", name: "Coordinator" });
+  const projectSide = {
+    fallback: "project-pin",
+    async roster(agents = []) {
+      await writeCached({ deviceId: "dev-1", entityId: "run-project", kind: "project-agents" },
+        { entity_id: "run-project", pinned_agent_id: "project-pin", agents: [projectPin(), ...agents] });
+      await flush();
+    },
+    async mount(context) {
+      payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [projectPin()] };
+      await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+      await this.roster();
+      await mount({ kind: "project", entityId: "run-project", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  const watchedAgent = () => agent({ id: "ag-watched", conversation_id: "watched-chat", name: "Watched agent", watched: true });
+  const workspaceRow = (agents) => ({ kind: "workspace", entity_id: "workspace-owner", project_id: "p1", agents: [watchedAgent(), ...agents] });
+  const workspaceSide = {
+    fallback: "ag-watched",
+    roster: (agents = []) => pushRow(workspaceRow(agents)),
+    async mount(context) {
+      payload = workspaceRow([]);
+      await writeRailBoard({ items: [payload], projects: [{ project_id: "p1", name: "Project" }],
+        workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }] });
+      await mount({ kind: "workspace", workspaceId: "ws", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  describe.each([["pinned project", projectSide], ["watched workspace", workspaceSide]])("%s", (_name, side) => {
+    it("selects the linked agent when a delayed roster names it", async () => {
+      const selection = createAgentSelection();
+      await side.mount({ selection });
+      await side.roster([newAgent({ project_role: "worker" })]);
+      await vi.waitFor(() => expect(railHost().querySelector(`[data-agent="${NEW_AGENT}"]`)).toBeTruthy());
+      expect({ selected: selection.get(), bubble: openBubble() }).toEqual({ selected: NEW_AGENT, bubble: NEW_AGENT });
+    });
+  });
+});
+
 
 describe("cached project worker task rows", () => {
   const workerId = "project-notice-worker";

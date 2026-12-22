@@ -43,6 +43,23 @@ const feed = {
   ],
 };
 
+// The bridge holds a blocked workspace's files aside and starts nobody in it.
+describe("a workspace held for manual recovery", () => {
+  const withStatus = (status) => ({ ...feed, workspaces: feed.workspaces.map((one) => ({ ...one, status })) });
+  const idsWhen = (status) => assigneeOptions(workspaceAgents(withStatus(status), PROJECT_KEY)).map((option) => option.id);
+
+  it("offers its agents and no new one, with or without agents, until it is ready again", () => {
+    const inWorkspaces = (ids) => ids.filter((id) => /^(agent|new_agent):/.test(id));
+    expect(inWorkspaces(idsWhen("ready"))).toEqual(["agent:agent-1", "agent:agent-2", "new_agent:ws-1", "new_agent:ws-2"]);
+    expect(inWorkspaces(idsWhen("recovery_blocked"))).toEqual(["agent:agent-1", "agent:agent-2"]);
+  });
+
+  it("still names the agents standing in it", () => {
+    expect(agentLabels(workspaceAgents(withStatus("recovery_blocked"), PROJECT_KEY)))
+      .toEqual(agentLabels(workspaceAgents(withStatus("ready"), PROJECT_KEY)));
+  });
+});
+
 describe("who this project's agents are", () => {
   it("reads every workspace of the project and the agents standing in it", () => {
     const groups = workspaceAgents(feed, PROJECT_KEY);

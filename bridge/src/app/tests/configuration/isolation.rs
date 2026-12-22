@@ -178,19 +178,151 @@ fn settings_get_reports_the_account_isolation_and_what_this_volume_can_make() {
     );
 }
 
-/// Whether a volume can clone is a project's question, so a bridge with no
-/// project has no volume to ask — and says exactly that rather than
-/// reporting a machine limit it never tested.
-#[test]
-fn with_no_project_registered_the_clone_answer_names_the_missing_project() {
-    let mut state = AppState::new_unrooted("/tmp/no-such-wt", "main", true, "/tmp/test.sock");
+#[cfg(unix)]
+const SUPPORTED_RIFT: &str = "#!/bin/sh\nprintf '%s\\n' 'init create remove list gc --here --name --into --copy-all --no-hooks'\n";
 
-    let settings = state.handle(req("settings.get", json!({})));
-    assert_eq!(
-        settings["result"]["isolation_available"],
-        json!({ "rift": false, "reason": "no project registered yet" }),
-        "{settings:?}"
+#[cfg(unix)]
+fn empty_account(dir: &std::path::Path) -> AppState {
+    let mut state = AppState::new_unrooted(dir.join("wt"), "main", true, "/tmp/test.sock")
+        .with_config(dir.join("config.json"))
+        .unwrap();
+    state.initialize_snapshot_projection();
+    state
+}
+
+#[cfg(unix)]
+fn use_fake_rift(dir: &std::path::Path, body: &str) -> crate::isolation::probe::RiftForTest {
+    let executable = dir.join("rift");
+    crate::isolation::test_fixture::write_executable(&executable, body);
+    crate::isolation::probe::RiftForTest::install(executable)
+}
+
+/// The device answers before anything is registered: reading, saving, the
+/// pushed settings, a reload and the first project's checkouts all agree.
+#[cfg(unix)]
+#[test]
+fn an_empty_account_chooses_rift_and_the_first_project_uses_it() {
+    let (dir, repo) = init_repo();
+    let _rift = use_fake_rift(dir.path(), SUPPORTED_RIFT);
+    let available = json!({ "rift": true, "reason": null });
+    let mut state = empty_account(dir.path());
+
+    let read = state.handle(req("settings.get", json!({})));
+    assert_eq!(read["result"]["isolation_available"], available, "{read:?}");
+    let saved = state.handle(req("settings.set", json!({ "isolation": "rift" })));
+    assert_eq!(saved["ok"], true, "{saved:?}");
+    assert_eq!(saved["result"]["isolation"], "rift", "{saved:?}");
+    assert_eq!(saved["result"]["isolation_available"], available);
+    let view = state.read_view.load();
+    let published = view.get("settings.get", "").unwrap();
+    assert_eq!(published["isolation"], "rift", "{published:?}");
+    assert_eq!(published["isolation_available"], available);
+    assert!(
+        !dir.path().join("wt/.rift").exists(),
+        "probing registers nothing"
     );
+    drop(state);
+
+    let mut state = empty_account(dir.path());
+    let reloaded = state.handle(req("settings.get", json!({})));
+    assert_eq!(reloaded["result"]["isolation"], "rift", "{reloaded:?}");
+
+    let project = state.handle(req("project.create", open_folder(json!({ "path": repo }))));
+    assert_eq!(project["ok"], true, "{project:?}");
+    let project_id = project["result"]["project_id"].as_str().unwrap();
+    assert_eq!(
+        state.resolved_isolation(project_id),
+        crate::isolation::ResolvedIsolation::honoured(Isolation::Rift)
+    );
+    let settings = state.handle(req("settings.get", json!({})));
+    assert_eq!(settings["result"]["isolation_available"], available);
+}
+
+/// An unsupported device says what it lacks, refuses Rift in the same words,
+/// and still makes the first project's checkouts as worktrees.
+#[cfg(unix)]
+#[test]
+fn an_empty_account_without_a_capable_rift_is_refused_with_the_device_reason() {
+    let (dir, repo) = init_repo();
+    let _rift = use_fake_rift(
+        dir.path(),
+        "#!/bin/sh\nprintf 'init create remove list gc\\n'\n",
+    );
+    let mut state = empty_account(dir.path());
+
+    let read = state.handle(req("settings.get", json!({})));
+    let available = &read["result"]["isolation_available"];
+    assert_eq!(available["rift"], false, "{read:?}");
+    let reason = available["reason"].as_str().unwrap();
+    assert!(reason.contains("lacks required capabilities"), "{reason}");
+    let refused = state.handle(req("settings.set", json!({ "isolation": "rift" })));
+    assert_eq!(
+        refused["error"],
+        format!("Rift isolation is unavailable: {reason}; locked to worktrees"),
+        "{refused:?}"
+    );
+    assert_eq!(state.isolation, Isolation::Worktree);
+
+    state.isolation = Isolation::Rift;
+    let project_id = state.add_project(repo, "main".to_string());
+    let resolved = state.resolved_isolation(&project_id);
+    assert_eq!(resolved.isolation, Isolation::Worktree);
+    assert_eq!(resolved.downgrade.as_deref(), Some(reason));
+}
+
+/// Snapshot rendering reads the last observation. A CLI that changes under it
+/// is seen by the next producer, and a save publishes what it just observed.
+#[cfg(unix)]
+#[test]
+fn an_empty_account_snapshot_never_probes_and_a_save_refreshes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let rift = use_fake_rift(dir.path(), SUPPORTED_RIFT);
+    let mut state = empty_account(dir.path());
+    state.handle(req("settings.get", json!({})));
+    drop(rift);
+    let _missing = crate::isolation::probe::RiftForTest::install(dir.path().join("missing"));
+
+    state.publish_all_snapshot_projection();
+    let published = |state: &AppState| {
+        state.read_view.load().get("settings.get", "").unwrap()["isolation_available"].clone()
+    };
+    assert_eq!(published(&state)["rift"], true, "rendering must not probe");
+
+    let saved = state.handle(req(
+        "settings.set",
+        json!({ "watch_agent_filed_tasks": true }),
+    ));
+    assert_eq!(saved["ok"], true, "{saved:?}");
+    assert_eq!(saved["result"]["isolation_available"]["rift"], false);
+    assert_eq!(published(&state), saved["result"]["isolation_available"]);
+}
+
+/// Installing Rift on an empty device reaches clients without a restart or a
+/// project, and an observation begun earlier cannot undo a newer one.
+#[cfg(unix)]
+#[test]
+fn maintenance_publishes_a_rift_installed_before_any_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = crate::isolation::probe::RiftForTest::install(dir.path().join("missing"));
+    let mut state = empty_account(dir.path());
+    let published = |state: &AppState| {
+        state.read_view.load().get("settings.get", "").unwrap()["isolation_available"]["rift"]
+            .clone()
+    };
+    assert_eq!(published(&state), false);
+    let stale = state.capture_device_isolation_refresh().observe();
+    drop(missing);
+    let _rift = use_fake_rift(dir.path(), SUPPORTED_RIFT);
+
+    let results = state.capture_maintenance_inputs().load();
+    if let Some(projection) = state.install_maintenance_results(results) {
+        state.publish_prepared_snapshot_projection(projection.assemble());
+    }
+    assert_eq!(published(&state), true);
+
+    state.install_device_isolation(stale);
+    state.publish_all_snapshot_projection();
+    assert_eq!(published(&state), true);
 }
 
 /// Choosing to clone is kept where the volume can clone, and the answer the

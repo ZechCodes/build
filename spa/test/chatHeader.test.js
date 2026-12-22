@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout, conversationScope, OPEN_IN_PROJECT } from "../src/core/chatHeader.js";
+import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout, conversationScope, syncChatHeaderDevice } from "../src/core/chatHeader.js";
 
 // The rules alone: a comment may name a token to say why it is not used.
 const styles = readFileSync(resolve(process.cwd(), "src/styles/chat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -11,9 +11,8 @@ const CONVERSATION = {
   name: "Reviewer",
   heading: { text: "Care reconciliation rules", starting: false },
   provider: "claude_adk",
-  scope: { kind: "project", label: "Project scope" },
-  crumbs: ["Zimmerman Web"],
-  openHref: "#/project/p1",
+  scope: { kind: "project", label: "Zimmerman Web", href: "#/project/p1?agent=a1" },
+  project: { name: "Zimmerman Web", href: "#/project/p1" },
   controlsHtml: '<button type="button" class="rail-tui">TUI</button>',
 };
 
@@ -35,26 +34,26 @@ describe("the conversation's header beside the list", () => {
     const meta = head.querySelector(".chat-head-meta");
     expect(meta.querySelector('.rail-harness-icon[data-harness-icon="claude_adk"]')).not.toBeNull();
     expect(meta.querySelector(".rail-who-name").textContent).toBe("Reviewer");
-    expect(meta.querySelector('.chat-head-scope[data-scope="project"]').textContent.trim()).toBe("Project scope");
-    expect(meta.querySelector(".chat-head-scope svg")).not.toBeNull();
+    const scope = meta.querySelector('a.chat-head-scope[data-scope="project"]');
+    expect(scope.textContent.trim()).toBe("Zimmerman Web");
+    expect(scope.getAttribute("href")).toBe("#/project/p1?agent=a1");
+    expect(scope.hasAttribute("data-chat-head-link")).toBe(true);
+    expect(scope.getAttribute("aria-label")).toBe("Go to project Zimmerman Web");
+    expect(scope.querySelector("svg")).not.toBeNull();
+    expect(meta.textContent).not.toContain("Project scope");
+    expect(meta.querySelector(".chat-head-device")).toBeNull();
     expect(head.querySelector(".rail-who").title).toBe("Care reconciliation rules");
   });
 
-  it("leaves out the way back and the breadcrumb the list beside it already gives", () => {
+  it("leaves out the way back and the bar the page behind it already gives", () => {
     expect(head.querySelector("[data-chat-back]")).toBeNull();
-    expect(head.querySelector(".chat-head-crumbs")).toBeNull();
+    expect(head.querySelector(".chat-head-bar, .chat-head-crumbs, .chat-head-device")).toBeNull();
     expect(head.querySelector("[data-layout-menu]")).toBeNull();
-    expect(head.textContent).not.toContain("Zimmerman Web");
   });
 
-  it("ends on an icon-only way to the conversation's page, named for a tooltip and a screen reader", () => {
-    const open = head.querySelector("a[data-chat-open-project]");
-    expect(open.getAttribute("href")).toBe("#/project/p1");
-    expect(open.title).toBe(OPEN_IN_PROJECT);
-    expect(open.getAttribute("aria-label")).toBe("Open in project");
-    expect(open.textContent.trim()).toBe("");
-    expect(open.querySelector("svg")).not.toBeNull();
-    expect(head.lastElementChild).toBe(open);
+  it("offers no Open icon: the scope link is the way to the conversation's page", () => {
+    expect(head.querySelector("[data-chat-open-project]")).toBeNull();
+    expect(head.lastElementChild.matches(".rail-tui")).toBe(true);
   });
 
   it("keeps the conversation's own controls and wears no status badge", () => {
@@ -65,28 +64,54 @@ describe("the conversation's header beside the list", () => {
 });
 
 describe("the conversation's header on a panel of its own", () => {
-  const head = headOf({ layout: "single", hosted: true, crumbs: ["Build", "mint-agent"] });
+  const head = headOf({
+    layout: "single", hosted: true,
+    scope: { kind: "workspace", label: "mint-agent", href: "#/project/p1/workspace/w1/changes?agent=a1" },
+    project: { name: "Build", href: "#/project/p1" },
+  });
 
-  it("leads with the way back to the list and where the conversation lives", () => {
+  it("leads with the way back to the list and only the project it lives in, as a link", () => {
     expect(head.dataset.chatHeader).toBe("single");
     const bar = head.querySelector(".chat-head-bar");
     const back = bar.querySelector("button[data-chat-back]");
     expect(back.getAttribute("aria-label")).toBe("Back to Inbox");
     expect(back.textContent.trim()).toBe("");
     expect(back.querySelector("svg")).not.toBeNull();
-    const crumbs = [...bar.querySelectorAll(".chat-head-crumbs .chat-head-crumb")].map((crumb) => crumb.textContent);
-    expect(crumbs).toEqual(["Build", "mint-agent"]);
-    expect(bar.querySelector(".chat-head-crumbs").getAttribute("aria-label")).toBe("Conversation");
+    const crumbs = bar.querySelector(".chat-head-crumbs");
+    expect(crumbs.getAttribute("aria-label")).toBe("Conversation");
+    const project = crumbs.querySelector("a.chat-head-project[data-chat-head-link]");
+    expect(project.textContent).toBe("Build");
+    expect(project.getAttribute("href")).toBe("#/project/p1");
+    expect(project.getAttribute("aria-label")).toBe("Go to project Build");
+    expect(bar.textContent).not.toContain("mint-agent");
   });
 
-  it("puts the layout menu and the way to the page at the bar's far end", () => {
+  it("follows the project name with a device chip that waits for a name", () => {
+    const device = head.querySelector(".chat-head-crumbs .chat-head-device");
+    expect(device.previousElementSibling.matches(".chat-head-project")).toBe(true);
+    expect(device.hidden).toBe(true);
+    syncChatHeaderDevice(head.parentElement, "Studio <Mac>");
+    expect(device.hidden).toBe(false);
+    expect(device.textContent).toBe("Studio <Mac>");
+    expect(device.title).toBe("Device: Studio <Mac>");
+    syncChatHeaderDevice(head.parentElement, "");
+    expect(device.hidden).toBe(true);
+  });
+
+  it("names the workspace under the title, with the branch icon, as the way to the conversation's page", () => {
+    const scope = head.querySelector('.chat-head-meta a.chat-head-scope[data-scope="workspace"]');
+    expect(scope.textContent.trim()).toBe("mint-agent");
+    expect(scope.getAttribute("href")).toBe("#/project/p1/workspace/w1/changes?agent=a1");
+    expect(scope.getAttribute("aria-label")).toBe("Go to workspace mint-agent");
+  });
+
+  it("ends the bar on the layout menu with no Open icon", () => {
     const bar = head.querySelector(".chat-head-bar");
     const layout = bar.querySelector("button[data-layout-menu]");
     expect(layout.getAttribute("aria-haspopup")).toBe("menu");
     expect(layout.getAttribute("aria-expanded")).toBe("false");
     expect(layout.title).toBe("Inbox layout");
-    expect(bar.querySelector("[data-layout-menu]").previousElementSibling.matches("a[data-chat-open-project]")).toBe(true);
-    expect(head.querySelectorAll("[data-chat-open-project]")).toHaveLength(1);
+    expect(head.querySelector("[data-chat-open-project]")).toBeNull();
   });
 
   it("puts the controls in the bar above the title and identity", () => {
@@ -106,7 +131,7 @@ describe("what a header says when there is less to say", () => {
     expect(head.querySelector(".chat-head-title").matches(".rail-who-name")).toBe(true);
     expect(head.querySelector(".rail-who-work")).toBeNull();
     expect(head.querySelector(".rail-who").title).toBe("New agent");
-    expect(head.querySelector(".chat-head-scope").textContent.trim()).toBe("Project scope");
+    expect(head.querySelector(".chat-head-scope").textContent.trim()).toBe("Zimmerman Web");
   });
 
   it("shimmers a title the agent has not written yet", () => {
@@ -116,18 +141,25 @@ describe("what a header says when there is less to say", () => {
   });
 
   it("is one plain row for a head that is nobody's conversation", () => {
-    const head = headOf({ name: "Agents", heading: null, identity: false, scope: null, openHref: "", layout: "single" });
+    const head = headOf({ name: "Agents", heading: null, identity: false, scope: null, project: null, layout: "single" });
     expect(head.dataset.chatHeader).toBe("plain");
     expect(head.querySelector(".rail-who-name").textContent).toBe("Agents");
     expect(head.querySelector(".chat-head-meta, .chat-head-bar, .rail-harness-icon, [data-chat-open-project]")).toBeNull();
   });
 
-  it("offers no way to a page it was not given, and writes what it is given as text", () => {
-    const head = headOf({ layout: "two-column", openHref: "", name: "<b>x</b>", scope: { kind: "workspace", label: "<i>w</i>" } });
-    expect(head.querySelector("[data-chat-open-project]")).toBeNull();
+  it("writes what it is given as text", () => {
+    const head = headOf({ layout: "single", hosted: true, name: "<b>x</b>",
+      scope: { kind: "workspace", label: "<i>w</i>", href: "#/w" }, project: { name: "<u>p</u>", href: "#/p" } });
     expect(head.querySelector(".rail-who-name").textContent).toBe("<b>x</b>");
     expect(head.querySelector('.chat-head-scope[data-scope="workspace"]').textContent.trim()).toBe("<i>w</i>");
-    expect(head.querySelector("b, i")).toBeNull();
+    expect(head.querySelector(".chat-head-project").textContent).toBe("<u>p</u>");
+    expect(head.querySelector("b, i, u")).toBeNull();
+  });
+
+  it("keeps the bar without a project link until the project's name is known", () => {
+    const head = headOf({ layout: "single", hosted: true, project: null });
+    expect(head.querySelector(".chat-head-bar")).not.toBeNull();
+    expect(head.querySelector(".chat-head-crumbs, .chat-head-device")).toBeNull();
   });
 });
 
@@ -141,13 +173,16 @@ describe("which header a mount wears", () => {
 });
 
 describe("where a conversation works", () => {
-  it("is the project for the project's agents and the workspace for a workspace's", () => {
-    expect(conversationScope({ kind: "project" })).toEqual({ kind: "project", label: "Project scope" });
-    expect(conversationScope({ kind: "workspace", workspaceName: "mint-agent" })).toEqual({ kind: "workspace", label: "mint-agent" });
+  it("is the project's own name for the project's agents and the workspace for a workspace's", () => {
+    expect(conversationScope({ kind: "project", projectName: "Build", projectId: "p1" }))
+      .toEqual({ kind: "project", label: "Build", href: "#/project/p1" });
+    expect(conversationScope({ kind: "workspace", projectId: "p1", workspaceId: "w1", workspaceName: "mint-agent", agentId: "a1" }))
+      .toEqual({ kind: "workspace", label: "mint-agent", href: "#/project/p1/workspace/w1/changes?agent=a1" });
   });
 
   it("says nothing where there is no name to give", () => {
     expect(conversationScope({ kind: "workspace", workspaceName: "" })).toBeNull();
+    expect(conversationScope({ kind: "project", projectName: "" })).toBeNull();
     expect(conversationScope({ kind: "task" })).toBeNull();
     expect(conversationScope({})).toBeNull();
   });
@@ -159,30 +194,27 @@ describe("what the rail knows, as what a head says", () => {
     projectName: "Build", workspaceName: "mint-agent", agentId: "a1",
   };
 
-  it("names the project, then the workspace, and opens the workspace's page on this agent", () => {
+  it("names the project in the bar and the workspace under the title, each a way to its page", () => {
     expect(chatHeadPlace(WORKSPACE)).toEqual({
       layout: "single",
       hosted: true,
-      scope: { kind: "workspace", label: "mint-agent" },
-      crumbs: ["Build", "mint-agent"],
-      openHref: "#/device/d1/project/p1/workspace/w1/changes?agent=a1",
+      scope: { kind: "workspace", label: "mint-agent", href: "#/device/d1/project/p1/workspace/w1/changes?agent=a1" },
+      project: { name: "Build", href: "#/device/d1/project/p1" },
     });
   });
 
-  it("names only the project for the project's own agents", () => {
+  it("names the project's own name, with this agent open, for the project's own agents", () => {
     const place = chatHeadPlace({ ...WORKSPACE, kind: "project", workspaceId: null, workspaceName: "" });
-    expect(place.crumbs).toEqual(["Build"]);
-    expect(place.scope).toEqual({ kind: "project", label: "Project scope" });
-    expect(place.openHref).toBe("#/device/d1/project/p1?agent=a1");
+    expect(place.project).toEqual({ name: "Build", href: "#/device/d1/project/p1" });
+    expect(place.scope).toEqual({ kind: "project", label: "Build", href: "#/device/d1/project/p1?agent=a1" });
   });
 
   it("leaves out a name it has not learned yet", () => {
-    expect(chatHeadPlace({ ...WORKSPACE, projectName: "" }).crumbs).toEqual(["mint-agent"]);
+    expect(chatHeadPlace({ ...WORKSPACE, projectName: "" }).project).toBeNull();
   });
 
-  it("offers no page to a conversation already standing on it, nor to a kind with no page of its own", () => {
-    expect(chatHeadPlace({ ...WORKSPACE, hosted: false }).openHref).toBe("");
-    expect(chatHeadPlace({ ...WORKSPACE, kind: "task" })).toEqual({ layout: "single", hosted: true, scope: null, crumbs: [], openHref: "" });
+  it("names nothing for a kind with no page of its own", () => {
+    expect(chatHeadPlace({ ...WORKSPACE, kind: "task" })).toEqual({ layout: "single", hosted: true, scope: null, project: null });
   });
 });
 
@@ -198,8 +230,8 @@ describe("the header's stylesheet", () => {
     expect(ruleOf('.rail-panel:has(> .rail-head[data-hosted-chat-head])')).toContain("--surface-head:");
   });
 
-  it("draws the way to the page in the accent and never in the fill", () => {
-    expect(ruleOf(".chat-head-icon")).toContain("color:var(--accent)");
+  it("draws the way back in the accent and never in the fill", () => {
+    expect(ruleOf(".chat-head-back")).toContain("color:var(--accent)");
     expect(styles).not.toContain("accent-fill");
   });
 

@@ -226,9 +226,8 @@ pub(crate) fn summarize_worktree(repo: &git2::Repository) -> Result<WorkSummary,
             .statuses(Some(&mut status_options))
             .map_err(|error| error.to_string())?
             .is_empty();
-    let stat = crate::diff::diff_against_commit_in(repo, base.oid(), crate::diff::DiffPaths::All)
-        .map_err(|error| error.to_string())?
-        .stat();
+    let stat = crate::diff::patch_stat_against_commit(repo, base.oid())
+        .map_err(|error| error.to_string())?;
     Ok(WorkSummary {
         pushes,
         behind,
@@ -240,6 +239,14 @@ pub(crate) fn summarize_worktree(repo: &git2::Repository) -> Result<WorkSummary,
 }
 
 pub fn aggregate_work_summary(repo_paths: &[std::path::PathBuf]) -> Result<WorkSummary, String> {
+    aggregate_work_summary_with(repo_paths, work_summary)
+}
+
+/// The same total over whatever `summarize` knows of each checkout.
+pub(crate) fn aggregate_work_summary_with(
+    repo_paths: &[std::path::PathBuf],
+    summarize: impl Fn(&Path) -> Result<WorkSummary, String>,
+) -> Result<WorkSummary, String> {
     repo_paths.iter().try_fold(
         WorkSummary {
             pushes: 0,
@@ -250,7 +257,7 @@ pub fn aggregate_work_summary(repo_paths: &[std::path::PathBuf]) -> Result<WorkS
             clean: true,
         },
         |total, path| {
-            let summary = work_summary(path)?;
+            let summary = summarize(path)?;
             Ok(WorkSummary {
                 pushes: total
                     .pushes

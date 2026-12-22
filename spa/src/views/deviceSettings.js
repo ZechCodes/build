@@ -224,6 +224,7 @@ export async function renderDeviceSettings({ root = $("#root"), deviceId = App.r
       bridgeHost: root.querySelector("#device-bridge-panels"),
       callRpc,
       device,
+      deviceName: () => device.name,
     });
   };
   const save = async (path) => {

@@ -75,6 +75,23 @@ export const workspaceFailedText = (reason) => {
   return first ? `Failed: ${first}` : "Failed";
 };
 
+/** What a workspace the bridge reports as `recovery_blocked` says wherever it is
+ *  listed: the state's own word names the bridge's machinery, not what it means
+ *  for the reader. */
+export const workspaceRecoveryText = "Needs manual recovery";
+
+/** What the chat panel says where its new-agent form would be. */
+export const workspaceTakesNoAgentText = `${workspaceRecoveryText}. New agents can't start in this workspace.`;
+
+/** What the box under a diff says while the notes in it cannot be sent. */
+export const workspaceTakesNoNotesText = `${workspaceRecoveryText}. Notes can't be sent from this workspace. Your drafts are kept.`;
+
+/** And why, on the surfaces with room for it. Removing the workspace was
+ *  interrupted after its files had been set aside, and something now standing
+ *  at the original path kept the bridge from putting them back. */
+export const workspaceRecoveryReason =
+  "Build stopped partway through removing this workspace and couldn't put it back, because something else is now at its original path. Its files were kept.";
+
 /** The short mark a control whose machine cannot answer wears: the title on a
  *  greyed row, the reason a shut menu item gives, and the words a call to that
  *  machine is refused with. A label, not a sentence — the sentences above are

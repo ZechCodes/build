@@ -2127,6 +2127,7 @@ mod tests {
         for request in [
             Request::patch("/v1/settings"),
             Request::put("/v1/tasks/task/comments/comment/dismissal"),
+            Request::post("/v1/bridge/rift-installations"),
         ] {
             let mut write = request
                 .header(AUTHORIZATION, "Bearer account-bound-token")

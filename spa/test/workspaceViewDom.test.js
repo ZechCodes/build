@@ -559,6 +559,60 @@ describe("workspace surface", () => {
     expect(call).not.toHaveBeenCalledWith("workspace.retry", expect.anything());
   });
 
+  describe("a workspace waiting for manual recovery", () => {
+    const staged = "/w/p-1/.build-workspace-removing-abc/checkout";
+    const blocked = { ...workspace, status: "recovery_blocked", root: staged };
+    const address = { deviceId: "dev-1", entityId: "", kind: "workspaces" };
+    const notice = () => document.querySelector("#root > .workspace-recovery");
+    const stand = (tab) => {
+      App.route = { name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId: "ws-1", sourceId: "assets", tab };
+    };
+
+    it.each(["changes", "files", "tasks"])("says over %s what happened, and where its files are, off the record alone", async (tab) => {
+      stand(tab);
+      const call = device("dev-1", async () => blocked);
+      await standUp();
+      expect(notice().textContent).toContain("Needs manual recovery");
+      expect(notice().querySelector("code").textContent).toBe(staged);
+      expect(notice().getAttribute("role")).toBe("status");
+      expect(notice().nextElementSibling.id).toBe("tabbody");
+      expect(retry()).toBeNull();
+      expect(call).not.toHaveBeenCalledWith("workspace.retry", expect.anything());
+    });
+
+    it("offers neither Git initialization nor a review the bridge would refuse", async () => {
+      stand("changes");
+      device("dev-1", async () => blocked);
+      await standUp();
+      await flush();
+      expect(document.querySelector("[data-init-git]")).toBeNull();
+      expect(document.querySelector("#tabbody [data-workspace-review]")).toBeNull();
+    });
+
+    it("opens the files from the notice", async () => {
+      stand("changes");
+      device("dev-1", async () => blocked);
+      await standUp();
+      notice().querySelector("[data-recovery-files]").click();
+      await vi.waitFor(() => expect(App.route.tab).toBe("files"));
+      expect(location.hash).toContain("files");
+    });
+
+    it("comes and goes with the cached record", async () => {
+      stand("changes");
+      device("dev-1", async () => ({ ...workspace, status: "ready" }));
+      await standUp();
+      expect(notice()).toBeNull();
+      expect(document.querySelector("[data-init-git]")).not.toBeNull();
+      await writeCached(address, [blocked]);
+      await vi.waitFor(() => expect(notice()).not.toBeNull());
+      expect(document.querySelector("[data-init-git]")).toBeNull();
+      await writeCached(address, [{ ...workspace, status: "ready" }]);
+      await vi.waitFor(() => expect(notice()).toBeNull());
+      await vi.waitFor(() => expect(document.querySelector("[data-init-git]")).not.toBeNull());
+    });
+  });
+
   it("refreshes a failed workspace pane after Retry without replacing its terminal console", async () => {
     const failedWorkspace = { ...workspace, status: "failed" };
     App.route = { name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId: "ws-1", sourceId: "repo", tab: "changes" };

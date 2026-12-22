@@ -89,6 +89,10 @@ impl ProbeChild {
             .ok_or_else(|| std::io::Error::other("the probe's stdin is closed"))
     }
 
+    pub(super) fn close_stdin(&mut self) {
+        drop(self.child.stdin.take());
+    }
+
     /// The next line it said, `None` once it has said everything, or why it
     /// cannot be read: the deadline passed, or it said too much.
     pub(super) fn next_line(&mut self) -> std::io::Result<Option<String>> {

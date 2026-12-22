@@ -28,6 +28,22 @@ from .service import service_manager
 
 
 CANDIDATE_FILE = "buildctl-candidate"
+BRIDGE_CARGO_BUILD = ["cargo", "build", "--release", "--locked", "--bin", "build-bridge"]
+# Runs under the heavy-build lock: build in the gated target, then copy the
+# binary out before the lock is released.
+GATED_BUILD_SCRIPT = (
+    "cargo build --release --locked --bin build-bridge && "
+    'mkdir -p -- "$(dirname -- "$1")" && '
+    'cp -- "$BUILD_HEAVY_CARGO_TARGET_DIR/release/build-bridge" "$1"'
+)
+
+
+def heavy_build_policy(home, environ):
+    """The policy path scripts/heavy-build.sh reads, resolved the same way."""
+    if environ.get("BUILD_HEAVY_POLICY"):
+        return Path(environ["BUILD_HEAVY_POLICY"])
+    config = environ.get("XDG_CONFIG_HOME") or str(home / ".config")
+    return Path(config) / "build/heavy-build.conf"
 PENDING_FILE = "buildctl-pending"
 
 # Bridge install-gate reasons for which pairing or approval can help.
@@ -329,6 +345,8 @@ class Bridge:
         ) as temporary:
             root = self.env.path(Path(temporary))
             source = root / "source"
+            binary = root / "target/release/build-bridge"
+            command, child_env = self.cargo_command(binary)
             try:
                 self.runner.run(
                     [
@@ -342,25 +360,10 @@ class Bridge:
                         sha,
                     ]
                 )
-                child_env = clean_environment(os.environ)
-                child_env["CARGO_TARGET_DIR"] = str(root / "target")
                 self.runner.run(
-                    [
-                        "nice",
-                        "-n",
-                        "10",
-                        "cargo",
-                        "build",
-                        "--release",
-                        "--locked",
-                        "--bin",
-                        "build-bridge",
-                    ],
-                    cwd=source / "bridge",
-                    env=child_env,
-                    diagnostics=True,
+                    command, cwd=source / "bridge", env=child_env, diagnostics=True
                 )
-                self.stage(root / "target/release/build-bridge", destination)
+                self.stage(binary, destination)
             finally:
                 self.runner.run(
                     [
@@ -374,6 +377,29 @@ class Bridge:
                     ],
                     check=False,
                 )
+
+    def cargo_command(self, binary):
+        """Build directly, or through the operator checkout's heavy-build gate.
+
+        The gate comes from self.repo, never from the ref being built, so
+        refs that predate the gate are confined the same way.
+        """
+        child_env = clean_environment(os.environ)
+        policy = heavy_build_policy(self.env.home, child_env)
+        if not policy.exists():
+            child_env["CARGO_TARGET_DIR"] = str(binary.parents[1])
+            return ["nice", "-n", "10", *BRIDGE_CARGO_BUILD], child_env
+        gate = self.repo / "scripts/heavy-build.sh"
+        if not gate.is_file():
+            raise BuildctlError(
+                f"this machine has a heavy-build policy ({policy}) but {gate} is missing; "
+                "deploy from a checkout that has the gate"
+            )
+        child_env.pop("CARGO_TARGET_DIR", None)
+        child_env["BUILD_HEAVY_POLICY"] = str(policy)
+        child_env["BUILD_HEAVY_CHECKOUT_KEY"] = f"buildctl/{self.env.name}"
+        command = ["sh", str(gate), "sh", "-c", GATED_BUILD_SCRIPT, "sh", str(binary)]
+        return command, child_env
 
     def stage(self, source, destination):
         self.env.require_mutation()

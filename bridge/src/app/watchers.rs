@@ -1,27 +1,39 @@
 //! Which worktrees have a filesystem watcher on them, and why (wire spec Part
 //! 1, step 1.2).
 //!
-//! One [`WorktreeWatcher`] per worktree that at least one subscription covers
-//! with `git` or `files`. The set is reconciled — never pushed one at a time —
-//! against two inputs: what the bus says is covered
+//! One watcher per checkout, for either of two reasons. A subscription covers
+//! it with `git` or `files`: that set is reconciled, never pushed one at a
+//! time, against what the bus says is covered
 //! ([`ChangeBus::covered_worktrees`]) and what the board currently lists as a
 //! worktree entity (the roots snapshot the app refreshes on every board
-//! change). A watcher starts when both say yes and drops when either says no,
-//! so a subscription going away and an entity leaving the board are the same
-//! code path.
+//! change), so a subscription going away and an entity leaving the board are
+//! the same code path. Or the board's counts are taken from it and it is active
+//! ([`CheckoutCounts::active_roots`]), which needs no client at all.
+//! Subscriptions are honoured whatever the checkout's activity: an open
+//! workspace is an active one.
+//!
+//! A watcher that misses events, or whose checkout or ignore rules changed
+//! under it, is started again, at most once per [`RESTART_AFTER`]. One that
+//! cannot start leaves its subscribers `polled` and its counts taken in full
+//! on every refresh.
 //!
 //! Reconciling starts watchers, and starting one walks the tree to register
 //! inotify watches, so it never runs under the app mutex. Session control
 //! runs passes on its own reconcile thread. Ordinary dispatch uses the
 //! off-lock drain. Both wait for the pass before reporting `live` or `polled`.
-//! Other triggers wake [`WorktreeWatchers::spawn_reconciler`].
+//! Other triggers wake [`WorktreeWatchers::spawn_reconciler`], the only one
+//! that starts watchers for the counts, so no client ever waits for those.
 
+mod checkout;
+
+use super::checkout_counts::CheckoutCounts;
 use crate::changes::ChangeBus;
-use crate::watch::{WatchError, WorktreeWatcher};
+use crate::watch::WatchError;
+use checkout::{WatchedCheckout, RESTART_AFTER};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Entity id → worktree root, for every entity that has a checkout: a run's
 /// worktree, a project's primary checkout, an external worktree, a project's
@@ -37,15 +49,22 @@ pub(in crate::app) const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 pub(in crate::app) struct WorktreeWatchers {
     /// The board's worktree entities, as of the last board change.
     roots: Mutex<WorktreeRoots>,
-    /// The watchers alive right now, by entity id. Held only by
-    /// [`reconcile`](Self::reconcile), which is the one writer, for the whole
-    /// pass. Lock order: `running`, then `roots` or the bus's subscriptions.
-    running: Mutex<BTreeMap<String, WorktreeWatcher>>,
+    /// The watchers alive right now, by canonical checkout root. A
+    /// [`reconcile`](Self::reconcile) holds it for the whole pass. Lock order:
+    /// `running`, then any other here, the counts' or the bus's.
+    running: Mutex<BTreeMap<PathBuf, WatchedCheckout>>,
+    /// The counts these watchers vouch for.
+    counts: Arc<CheckoutCounts>,
+    /// The checkouts last found worth a watcher for their counts alone.
+    counted: Mutex<BTreeSet<PathBuf>>,
+    /// Those whose start failed, and when. Logged once, tried again every
+    /// [`SWEEP_INTERVAL`].
+    refused: Mutex<BTreeMap<PathBuf, Instant>>,
     /// Worktrees whose start failed and was logged. Once per worktree, for
     /// as long as it is on the board.
     warned: Mutex<BTreeSet<String>>,
     /// The reconciler task's doorbell.
-    wake: tokio::sync::Notify,
+    wake: Arc<tokio::sync::Notify>,
     /// Runs inside [`reconcile`](Self::reconcile) between reading its inputs
     /// and applying them, so a test can hold one pass there.
     #[cfg(test)]
@@ -54,7 +73,16 @@ pub(in crate::app) struct WorktreeWatchers {
 
 impl WorktreeWatchers {
     pub(in crate::app) fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+        let wake = Arc::new(tokio::sync::Notify::new());
+        Arc::new(Self {
+            counts: Arc::new(CheckoutCounts::waking(Arc::clone(&wake))),
+            wake,
+            ..Self::default()
+        })
+    }
+
+    pub(in crate::app) fn counts(&self) -> &Arc<CheckoutCounts> {
+        &self.counts
     }
 
     /// Every entity the board lists with a checkout — what `{"kind":"all"}`
@@ -113,7 +141,9 @@ impl WorktreeWatchers {
     /// Whether a watcher is on this entity's worktree right now.
     #[cfg(test)]
     pub(in crate::app) fn is_watching(&self, entity_id: &str) -> bool {
-        self.running.lock().unwrap().contains_key(entity_id)
+        self.running()
+            .values()
+            .any(|checkout| checkout.serves(entity_id))
     }
 
     /// The worktrees whose watcher could not start, each logged once.
@@ -127,6 +157,12 @@ impl WorktreeWatchers {
             .collect()
     }
 
+    /// Each pass recomputes coverage from scratch, so the next one can repair
+    /// a partial set left by a panic while holding this guard.
+    fn running(&self) -> MutexGuard<'_, BTreeMap<PathBuf, WatchedCheckout>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Bring the running set in line with what is covered and on the board.
     /// BLOCKING: starting a watcher registers a watch per directory. Runs on
     /// the reconcile thread, the off-lock drain or `spawn_blocking`.
@@ -135,12 +171,7 @@ impl WorktreeWatchers {
     /// in the order they read: a pass holding an older snapshot can never
     /// apply it after a newer one and restart a watcher that one stopped.
     pub(in crate::app) fn reconcile(&self, bus: &Arc<ChangeBus>) {
-        // Each pass recomputes coverage from scratch, so the next pass can
-        // repair a partial set left by a panic while holding this guard.
-        let mut running = self
-            .running
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut running = self.running();
         let roots = self.roots.lock().unwrap().clone();
         let covered = bus.covered_worktrees();
         let wanted: BTreeMap<&str, &PathBuf> = roots
@@ -155,26 +186,165 @@ impl WorktreeWatchers {
                 hold();
             }
         }
-        running.retain(|id, _| wanted.contains_key(id.as_str()));
         self.forget_uncovered(bus, &roots, &wanted);
-        for (id, root) in wanted {
-            if running.contains_key(id) {
-                continue;
+        let mut subscribed = entities_by_checkout(&wanted);
+        for (root, checkout) in running.iter() {
+            checkout.serve(subscribed.get(root).cloned().unwrap_or_default());
+        }
+        self.drop_unwanted(&mut running);
+        subscribed.retain(|root, entities| match running.get(root) {
+            Some(checkout) if !checkout.is_due(root) => {
+                entities.iter().for_each(|id| bus.clear_polled(id));
+                false
             }
-            match WorktreeWatcher::start(root, id, Arc::clone(bus)) {
-                Ok(watcher) => {
-                    let (watched, skipped) = watcher.coverage();
-                    crate::logline::say(format!(
-                        "watch: {id} watching {watched} directories, {skipped} ignored subtrees left unwatched"
-                    ));
-                    running.insert(id.to_string(), watcher);
+            _ => true,
+        });
+        for (root, entities) in subscribed {
+            self.start_for(entities, root, &mut running, bus);
+        }
+    }
+
+    /// Watch a checkout for its subscribers, in place of a watcher that lost
+    /// track of it if there was one.
+    fn start_for(
+        &self,
+        entities: BTreeSet<String>,
+        root: PathBuf,
+        running: &mut BTreeMap<PathBuf, WatchedCheckout>,
+        bus: &Arc<ChangeBus>,
+    ) {
+        // Dropped first: the two would need twice the watches between them.
+        let restarted = self.stop(&root, running);
+        let named = entities.iter().cloned().collect::<Vec<_>>().join(", ");
+        match WatchedCheckout::start(&root, entities.clone(), bus, &self.wake) {
+            Ok(checkout) => {
+                let (watched, skipped) = checkout.extent();
+                crate::logline::say(format!(
+                    "watch: {named} watching {watched} directories, {skipped} ignored subtrees left unwatched"
+                ));
+                self.install(root, checkout, running);
+                for id in &entities {
                     bus.clear_polled(id);
+                    if restarted {
+                        // Nobody saw what happened while it was away.
+                        bus.note_kind(id, crate::changes::Kind::Git);
+                    }
                 }
-                Err(error) => {
+            }
+            Err(error) => {
+                for id in &entities {
                     self.warn_once(id, &error);
                     bus.mark_polled(id);
                 }
             }
+        }
+    }
+
+    fn install(
+        &self,
+        root: PathBuf,
+        checkout: WatchedCheckout,
+        running: &mut BTreeMap<PathBuf, WatchedCheckout>,
+    ) {
+        self.counts.attach(&root, checkout.coverage());
+        running.insert(root, checkout);
+    }
+
+    fn stop(&self, root: &Path, running: &mut BTreeMap<PathBuf, WatchedCheckout>) -> bool {
+        self.counts.detach(root);
+        running.remove(root).is_some()
+    }
+
+    fn drop_unwanted(&self, running: &mut BTreeMap<PathBuf, WatchedCheckout>) {
+        let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        running.retain(|root, checkout| {
+            let wanted = checkout.has_subscribers() || counted.contains(root);
+            if !wanted {
+                self.counts.detach(root);
+            }
+            wanted
+        });
+    }
+
+    /// Watch the active checkouts whose counts the board keeps asking for, and
+    /// let go of those that went quiet. BLOCKING, but a checkout's start does
+    /// not hold the running set, so a subscriber never waits for this pass.
+    pub(in crate::app) fn watch_counted(&self, bus: &Arc<ChangeBus>) {
+        let active = self.counts.active_roots();
+        *self.counted.lock().unwrap_or_else(PoisonError::into_inner) = active.clone();
+        self.refused().retain(|root, _| active.contains(root));
+        let missing: Vec<PathBuf> = {
+            let mut running = self.running();
+            self.drop_unwanted(&mut running);
+            active
+                .into_iter()
+                .filter(|root| needs_start(running.get(root), root) && !self.was_refused(root))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let (began, mut started, mut directories) = (Instant::now(), 0, 0);
+        for root in missing {
+            if let Some(watched) = self.start_counted(root, bus) {
+                started += 1;
+                directories += watched;
+            }
+        }
+        crate::logline::say(format!(
+            "watch: started {started} checkouts for their counts, {directories} directories in {} ms",
+            began.elapsed().as_millis()
+        ));
+    }
+
+    fn start_counted(&self, root: PathBuf, bus: &Arc<ChangeBus>) -> Option<usize> {
+        {
+            let mut running = self.running();
+            if !needs_start(running.get(&root), &root) {
+                return None;
+            }
+            self.stop(&root, &mut running);
+        }
+        let checkout = match WatchedCheckout::start(&root, BTreeSet::new(), bus, &self.wake) {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                if self.refused().insert(root, Instant::now()).is_none() {
+                    eprintln!("[watch] {error}; its counts are taken in full every refresh");
+                }
+                return None;
+            }
+        };
+        self.refused().remove(&root);
+        let (watched, _) = checkout.extent();
+        let mut running = self.running();
+        // A subscriber may have started one meanwhile. Theirs stays.
+        if running.contains_key(&root) {
+            return None;
+        }
+        self.install(root, checkout, &mut running);
+        Some(watched)
+    }
+
+    fn refused(&self) -> MutexGuard<'_, BTreeMap<PathBuf, Instant>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn was_refused(&self, root: &Path) -> bool {
+        self.refused()
+            .get(root)
+            .is_some_and(|at| at.elapsed() < SWEEP_INTERVAL)
+    }
+
+    /// Sooner than usual while a watcher that lost track waits to start again.
+    fn next_sweep(&self) -> Duration {
+        let waiting = self
+            .running()
+            .iter()
+            .any(|(root, checkout)| !checkout.holds(root));
+        if waiting {
+            RESTART_AFTER
+        } else {
+            SWEEP_INTERVAL
         }
     }
 
@@ -215,15 +385,41 @@ impl WorktreeWatchers {
     pub(in crate::app) fn spawn_reconciler(watchers: Arc<Self>, bus: Arc<ChangeBus>) {
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                let mut sweep = SWEEP_INTERVAL;
                 loop {
-                    let _ = tokio::time::timeout(SWEEP_INTERVAL, watchers.wake.notified()).await;
+                    let _ = tokio::time::timeout(sweep, watchers.wake.notified()).await;
                     let (watchers, bus) = (Arc::clone(&watchers), Arc::clone(&bus));
-                    let _ = tokio::task::spawn_blocking(move || watchers.reconcile(&bus)).await;
+                    let pass = tokio::task::spawn_blocking(move || {
+                        watchers.reconcile(&bus);
+                        watchers.watch_counted(&bus);
+                        watchers.next_sweep()
+                    });
+                    sweep = pass.await.unwrap_or(SWEEP_INTERVAL);
                 }
             });
         }
     }
 }
+
+/// The wanted entities by the checkout they share. A root that cannot be
+/// resolved keeps its spelling, and fails to start under it.
+fn entities_by_checkout(wanted: &BTreeMap<&str, &PathBuf>) -> BTreeMap<PathBuf, BTreeSet<String>> {
+    let mut checkouts: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for (id, root) in wanted {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        checkouts.entry(root).or_default().insert(id.to_string());
+    }
+    checkouts
+}
+
+/// Whether the counts need a watcher started here. One with subscribers is
+/// theirs to start again.
+fn needs_start(running: Option<&WatchedCheckout>, root: &Path) -> bool {
+    running.is_none_or(|checkout| checkout.is_due(root) && !checkout.has_subscribers())
+}
+
+#[cfg(test)]
+mod count_tests;
 
 #[cfg(test)]
 mod tests {

@@ -22,6 +22,7 @@
 
 import { applyMountedGitChanges, applyProjectSourceChanges } from "./cacheSync.js";
 import { workspaceCommentMessages } from "./workspaceCommentMessages.js";
+import { watchWorkspaceNotes } from "./workspaceNotes.js";
 import { reviewCommentContext } from "./reviewCommentContext.js";
 import { esc } from "./text.js";
 import { directoryCacheId, syncWalksCheckout } from "./directoryScope.js";
@@ -233,7 +234,7 @@ export const TOOLBAR_BUTTON_VARIANT = "mini";
  *  in flight), so the SAME settle that re-enables the toolbar must also re-enable
  *  it, or a Fetch/Push leaves it stuck disabled. */
 export function settleReenableSelectors() {
-  return [".gtfetch", ".gtsync .btn", ".gtstash .btn", ".csbox-actions .btn:not(.caret)"];
+  return [".gtfetch", ".gtsync .btn", ".gtstash .btn", ".csbox-actions .btn:not(.caret):not([data-unavailable])"];
 }
 
 /** Pull split button: fast-forward primary, then merge / rebase in the menu. */
@@ -588,21 +589,18 @@ export function mountGitPane(
   const cacheAddress = (kind, sub) =>
     cacheEntityId ? cacheScope?.address({ entityId: cacheEntityId, kind, sub }) || null : null;
 
-  /** The workspace this pane's checkout is a source of, off the machine's own
-   *  workspace list — which is the only record that says where each source is
-   *  mounted, and what this pane needs to write a comment's path against the
-   *  workspace root rather than against the source. */
-  const cachedWorkspace = async () => {
-    const address = cacheScope?.address({ entityId: "", kind: "workspaces" });
-    const workspaces = (address ? (await readCached(address))?.value : null) || [];
-    return workspaces.find((workspace) => (workspace.id || workspace.workspace_id) === scope.workspace_id) || null;
-  };
+  /** Whether this checkout's workspace takes notes, and the record a note's
+   *  path is written against the workspace root from. */
+  const workspaceNotes = watchWorkspaceNotes({
+    cacheScope,
+    workspaceId: scope?.workspace_id,
+    onChange: () => composer && renderComposer(),
+  });
 
   const submitComments = async (messages) => {
     const destination = agentSelection.scope();
     if (scope.workspace_id) {
-      const workspace = await cachedWorkspace();
-      if (!workspace) throw new Error("Workspace source directory is unavailable");
+      const workspace = await workspaceNotes.sendingWorkspace();
       messages = workspaceCommentMessages(messages, workspace, scope.source_id);
       const { entity_id } = await callRpc("workspace.ensure_conversation", { workspace_id: scope.workspace_id });
       if (!entity_id) throw new Error("Workspace conversation is unavailable");
@@ -1118,6 +1116,7 @@ export function mountGitPane(
     const commitsHere = selected === "uncommitted" || selected === "review";
     return {
       commentable: offer.commentable,
+      commentsUnavailable: workspaceNotes.unavailable(),
       pendingComments: offer.pending,
       uncommitted: commitsHere && commitBoxVisible(lastStatus),
       commitExtras: agentCommitOptions,
@@ -2485,6 +2484,7 @@ export function mountGitPane(
       stopCommitMeasurement();
       stopToolbarMeasurement();
       unwatchRecords?.();
+      workspaceNotes.dispose();
       checkoutBinding += 1;
       stopCheckoutGreeting();
       document.removeEventListener("visibilitychange", checkoutVisibilityChanged);

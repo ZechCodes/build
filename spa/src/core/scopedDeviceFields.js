@@ -28,8 +28,10 @@ function ownedWorkspace(value) {
 }
 
 const ownedWorkspaces = (value) => Array.isArray(value) ? value.map(ownedWorkspace) : value;
+const deviceFeedFields = ["items", "projects", "workspaces"];
 function ownedFeed(value) {
-  if (!value) return value;
+  // Before any list lands, board observations alone make this record.
+  if (!value || !deviceFeedFields.some((field) => Object.hasOwn(value, field))) return null;
   const next = { ...value };
   for (const field of ["items", "runs", "plans", "externalWorktrees", "external_worktrees", "pending", "projects"]) {
     if (Array.isArray(next[field])) next[field] = next[field].map(ownedRow);

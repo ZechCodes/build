@@ -2,11 +2,14 @@
 import { ICON_LOCK, ICON_LOCK_OPEN } from "./icons.js";
 import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { notifyError } from "./notify.js";
+import { workspaceRecoveryBlocked } from "./workspaceModel.js";
 const pending = new Set();
 const pendingFocus = new WeakSet();
 const keyOf = (state) => `${state.deviceId}/${state.workspaceId}`;
+/** Null where there is no lock to offer, which includes a workspace held for
+ * manual recovery: the bridge refuses to write its record. */
 export function workspaceLockState(workspace, supported) {
-  if (!workspace || !supported) return null;
+  if (!workspace || !supported || workspaceRecoveryBlocked(workspace)) return null;
   const state = { deviceId: workspace.deviceId, workspaceId: workspace.id, locked: workspace.locked === true };
   return { ...state, pending: pending.has(keyOf(state)) };
 }

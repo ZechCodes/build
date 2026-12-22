@@ -346,8 +346,11 @@ function captureStillHeld(capture, addresses, held) {
 function capturedValueCurrent(capture, address, held) {
   const key = addressKey(address), written = capture.writes.get(key) ?? null;
   if (written === recordWriteOf(held)) return true;
-  return written !== null && capture.projections.has(key)
-    && capture.projections.get(key) === deviceOwnedProjection(address.kind, held?.value);
+  const owned = deviceOwnedProjection(address.kind, held?.value);
+  // A record that did not exist at capture may since hold runtime
+  // observations alone, which are still nothing the device owns.
+  const before = written === null ? deviceOwnedProjection(address.kind, null) : capture.projections.get(key);
+  return owned !== undefined && owned === before;
 }
 
 function captureProjections(addresses, held) {

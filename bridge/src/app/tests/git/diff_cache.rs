@@ -973,3 +973,39 @@ fn an_invalidated_stat_discards_the_compute_it_overtook() {
         "the superseded compute kept its claim after landing"
     );
 }
+
+/// A run's line counts are reused while its checkout stands still. What is read
+/// beside them is not: a commit that changes no file still moves the branch.
+#[test]
+fn a_reused_run_count_still_reports_the_branch_as_it_is_now() {
+    use crate::app::board::cache::run_diffstat;
+    use crate::diff::spy::{line_counts_in, once_settled};
+
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    git_in(&repo, &["checkout", "-q", "-b", "work"]);
+    std::fs::write(repo.join("first.txt"), "one\ntwo\n").unwrap();
+
+    once_settled(|| {
+        let before = run_diffstat(&repo, "main");
+        assert_eq!(before["insertions"], json!(2));
+        assert_eq!(before["branch"], json!("work"));
+        assert_eq!(before["ahead"], json!(0));
+
+        git_in(&repo, &["checkout", "-q", "-b", "renamed"]);
+        git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "no files"]);
+        let (after, counts) = line_counts_in(|| run_diffstat(&repo, "main"));
+
+        assert_eq!(counts, 0, "an unchanged checkout was counted again");
+        for field in ["files_changed", "insertions", "deletions", "uncommitted"] {
+            assert_eq!(after[field], before[field], "{field}");
+        }
+        assert_eq!(after["branch"], json!("renamed"));
+        assert_eq!(after["ahead"], json!(1));
+        let head = git2::Repository::open(&repo).unwrap();
+        let committed = head.head().unwrap().peel_to_commit().unwrap().time();
+        assert_eq!(
+            after["head_committed_at"],
+            json!(crate::worktree::rfc3339_from_unix(committed.seconds()))
+        );
+    });
+}

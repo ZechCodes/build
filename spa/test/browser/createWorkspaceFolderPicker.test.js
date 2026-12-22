@@ -8,6 +8,7 @@ const modules = {
   cache: "src/core/localCache.js",
   contexts: "src/core/deviceContexts.js",
   deviceSettings: "src/views/deviceSettings.js",
+  motion: "src/core/motion.js",
   newRepo: "src/sheets/newRepo.js",
   support: "src/core/environmentSupport.js",
   ui: "src/core/localUiState.js",
@@ -88,6 +89,8 @@ it.each([
     await page.evaluate(() => window.folderWizard.flushDraft());
 
     const chooseFolder = page.getByRole("button", { name: "Choose folder…" });
+    // The wizard is usable while its opening reveal still grows the dialog's height.
+    await page.evaluate(() => window.__layoutModules.motion.motionSettled());
     await chooseFolder.scrollIntoViewIfNeeded();
     const beforeOpen = await wizardGeometry(page);
     await press(chooseFolder);

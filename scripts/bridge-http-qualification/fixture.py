@@ -192,22 +192,29 @@ TERMINAL_LISTENER = (
 )
 
 
+def lib_test_binary(binary, scratch):
+    from run import cargo_target
+
+    binary = binary.resolve(strict=True)
+    target = (cargo_target(scratch) / "debug/deps").resolve()
+    if binary.parent != target or not re.fullmatch(r"build_bridge-[0-9a-f]{16}", binary.name):
+        raise ValueError("provide the cargo lib test executable from the task scratch or gated target")
+    return binary
+
+
 def terminal_qualification(args):
-    from run import (base_environment, ensure_free_ports, install_shutdown_handlers,
+    from run import (base_environment, cargo_target, ensure_free_ports, install_shutdown_handlers,
                      launch, run_logged, wait_ready)
 
     scratch = args.scratch_root
-    binary = args.bridge_test_binary.resolve(strict=True)
-    target = (scratch / "target/debug/deps").resolve()
-    if binary.parent != target or not re.fullmatch(r"build_bridge-[0-9a-f]{16}", binary.name):
-        raise ValueError("provide the cargo lib test executable from the task scratch target")
+    binary = lib_test_binary(args.bridge_test_binary, scratch)
     install_shutdown_handlers()
     ensure_free_ports([args.issuer_port, args.bridge_port])
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=scratch))
     for name in ("home", "tmp", "empty-ca-dir"):
         (run_dir / name).mkdir()
     env = base_environment(run_dir)
-    env.update(CARGO_TARGET_DIR=str(scratch / "target"), BUILD_HTTP_QUALIFICATION_SCRATCH=str(scratch))
+    env.update(CARGO_TARGET_DIR=str(cargo_target(scratch)), BUILD_HTTP_QUALIFICATION_SCRATCH=str(scratch))
     repo = args.repo.resolve()
     command = [
         sys.executable, Path(__file__).resolve(), "--repo", repo, "--run-dir", run_dir,

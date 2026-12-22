@@ -289,3 +289,75 @@ it("settles the connection ring on HTTPS reconnect and starts a new snapshot on 
     stopWatch(); sync.stopCacheSync(); contexts.contextFor(deviceId)?.session?.close();
   }
 }, 30000);
+
+// A first sync with nothing on disk: the rail has only what the cache says.
+const pageOne = () => reply({ consistency: "leased", lease: { id: "lease-first", expires_at_ms: Date.now() + 300_000 },
+  watermark: "1", cursor: "cursor-first", next_page: "page-2", records: [deviceRecord("project", "proj-1", project("First project"))] });
+const pageTwo = () => reply({ consistency: "leased", lease: { id: "lease-first", expires_at_ms: Date.now() + 300_000 },
+  watermark: "1", cursor: "cursor-first", records: deviceRecords().filter((record) => record.kind !== "project") });
+const unreadHint = () => document.querySelector("#group-unread .conversation-empty")?.textContent;
+
+it("paints an empty first sync from the cache, then resumes the failed page and publishes it whole", async () => {
+  inbox.setInboxView("inbox"); inbox.mountInboxList(); await feed.startFeed();
+  expect(unreadHint()).toBe("No conversations synced yet");
+  let failing = true;
+  const request = vi.fn(async (method, params) => {
+    if (method === "sync.changes") return reply({ head: "1", cursor: "cursor-first", changes: [] });
+    if (!params.page) return pageOne();
+    if (failing) throw Object.assign(new Error("sync.snapshot timed out"), { timedOut: true });
+    return pageTwo();
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  expect(await settledRetry(request, 2, 1000, () => startEngine(request, vi.fn()))).toBe(false);
+  expect(await cache.readCached(address("projects"))).toBeFalsy();
+  expect(unreadHint()).toBe("No conversations synced yet");
+  failing = false;
+  expect(await engine.catchUp(scope)).toBe(true);
+  vi.useRealTimers();
+  expect(request.mock.calls.filter(([method]) => method === "sync.snapshot").map(([, params]) => params.page ?? null))
+    .toEqual([null, "page-2", "page-2"]);
+  await vi.waitFor(() => expect(document.querySelectorAll("#group-unread .conversation-row").length).toBeGreaterThan(0));
+  expect((await cache.readCached(address("projects"))).value.map((row) => row.name)).toEqual(["First project"]);
+});
+
+it("says caught up once an empty snapshot has listed the device", async () => {
+  inbox.setInboxView("inbox"); inbox.mountInboxList(); await feed.startFeed();
+  const request = vi.fn(async (method) => method === "sync.snapshot"
+    ? reply({ consistency: "leased", watermark: "1", cursor: "cursor-none", records: [] })
+    : reply({ head: "1", cursor: "cursor-none", changes: [] }));
+  expect(await startEngine(request, vi.fn())).toBe(true);
+  await vi.waitFor(() => expect(unreadHint()).toBe("You’re all caught up"));
+});
+
+it("keeps a first snapshot that a runtime board observation overtook, along with that observation", async () => {
+  inbox.setInboxView("inbox"); inbox.mountInboxList(); await feed.startFeed();
+  const { release, activeOwner } = await ownDeviceScope();
+  try {
+    const { enrichDeviceRuntimeBoard } = await import("../src/core/scopedDeviceRuntime.js");
+    const request = vi.fn(async (method, params) => {
+      if (method === "sync.changes") return reply({ head: "1", cursor: "cursor-first", changes: [] });
+      if (!params.page) return pageOne();
+      await enrichDeviceRuntimeBoard(deviceId, { pending: [], external_worktrees: [], plans: [],
+        runs: [{ entity_id: "run-1", project_id: "proj-1" }] }, activeOwner);
+      expect((await cache.readCached(address("feed"))).value.runs).toHaveLength(1);
+      expect(unreadHint()).toBe("No conversations synced yet");
+      return pageTwo();
+    });
+    expect(await startEngine(request, vi.fn())).toBe(true);
+    expect(request.mock.calls.map(([method]) => method)).toEqual(["sync.snapshot", "sync.snapshot", "sync.changes"]);
+    expect((await cache.readCached(address("feed"))).value.runs).toMatchObject([{ entity_id: "run-1", deviceId }]);
+  } finally { release(); }
+});
+
+it("still refuses a first snapshot after another writer listed the device's items", async () => {
+  const { release } = await ownDeviceScope();
+  try {
+    const request = vi.fn(async (method, params) => {
+      if (!params.page) return pageOne();
+      await cache.writeCached(address("feed"), { items: [{ kind: "branch", entity_id: "newer", project_id: "proj-1", deviceId }] });
+      return pageTwo();
+    });
+    expect(await startEngine(request, vi.fn())).toBe(false);
+    expect((await cache.readCached(address("feed"))).value.items.map((row) => row.entity_id)).toEqual(["newer"]);
+  } finally { release(); }
+});

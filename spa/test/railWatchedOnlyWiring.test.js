@@ -104,6 +104,8 @@ async function cacheBranch(row) {
 const rail = () => document.getElementById("agent-rail");
 const stripIds = () => [...rail().querySelectorAll('.rail-bubble[data-bubble="agent"]')].map((node) => node.dataset.agent);
 const bubbleOf = (agentId) => rail().querySelector(`.rail-bubble[data-agent="${agentId}"]`);
+// #203: Watch is a checkbox in the panel's ⋮ menu.
+const watchItem = () => rail().querySelector('.rail-surface-menu .mi[data-action="conversation:watch"]');
 
 it("opens a linked unwatched agent on a temporary bubble, finds it marked Not watching, and keeps it once watched", async () => {
   await greetSession();
@@ -114,7 +116,7 @@ it("opens a linked unwatched agent on a temporary bubble, finds it marked Not wa
   standShell(App.route);
 
   await painted(() => bubbleOf("ag-quiet")?.classList.contains("active")
-    && rail().querySelector(".rail-watch")?.getAttribute("aria-pressed") === "false");
+    && watchItem()?.getAttribute("aria-checked") === "false");
   expect(stripIds()).toEqual(["ag-watched", "ag-quiet"]);
   expect(bubbleOf("ag-quiet").classList.contains("rail-bubble-unwatched")).toBe(true);
 
@@ -137,7 +139,8 @@ it("opens a linked unwatched agent on a temporary bubble, finds it marked Not wa
   const { readCached } = await import("../src/core/localCache.js");
   const cachedWatch = async () => (await readCached({ deviceId: "dev-1", entityId: "run-1", kind: "row" }))
     ?.value?.agents?.find((one) => one.id === "ag-quiet")?.watched;
-  rail().querySelector(".rail-watch").click();
+  rail().querySelector(".rail-surface-menu .caret").click();
+  watchItem().click();
   await called(call, () => call.mock.calls.some(([method]) => method === "conversation.watch"));
   expect(call).toHaveBeenCalledWith("conversation.watch", { entity_id: "run-1", agent_id: "ag-quiet" });
   await vi.waitFor(async () => expect(await cachedWatch()).toBe(true));

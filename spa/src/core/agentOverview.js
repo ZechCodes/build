@@ -220,7 +220,7 @@ export function workspaceTasks(tasks, workspaceId, agentIds = []) {
 /** Sections in reading order: the project's agents first, then by rank. Every
  *  workspace named gets its section, agents or none, so an empty one still has
  *  its way in and its +; the quiet ones go last. */
-function overviewSections(rows, showProjectAgents, workspaces, tasks) {
+function overviewSections(rows, { showProjectAgents, workspaces, tasks, takesNewAgent = () => true }) {
   const sections = new Map();
   if (showProjectAgents) sections.set("project", { section: "project", name: "Project agents", workspaceId: "", rows: [] });
   for (const { workspaceId, name } of workspaces) {
@@ -232,6 +232,7 @@ function overviewSections(rows, showProjectAgents, workspaces, tasks) {
     sections.get(key).rows.push(row);
   }
   for (const section of sections.values()) {
+    section.takesNewAgent = section.section === "workspace" && takesNewAgent(section.workspaceId);
     section.tasks = section.section === "workspace"
       ? workspaceTasks(tasks, section.workspaceId, section.rows.map((row) => row.id)) : [];
   }
@@ -245,8 +246,9 @@ function overviewSections(rows, showProjectAgents, workspaces, tasks) {
 const addButtonHtml = (section) => `<button type="button" class="iconbtn rail-overview-add" data-overview-add="${esc(section.workspaceId)}" aria-label="Add an agent to ${esc(section.name)}" title="Add an agent to ${esc(section.name)}">+</button>`;
 
 /** The +'s slot, held empty on the project's heading (#192): the project has
- *  no + of its own, and its dot stands in the dots' column all the same. */
-const addSlotHtml = (section) => (section.section === "workspace" ? addButtonHtml(section) : '<span class="rail-overview-add-slot"></span>');
+ *  no + of its own, and its dot stands in the dots' column all the same. A
+ *  workspace that takes no new agent holds it empty too. */
+const addSlotHtml = (section) => (section.takesNewAgent ? addButtonHtml(section) : '<span class="rail-overview-add-slot"></span>');
 
 const seeAllHtml = (section, count) => `<button type="button" class="rail-overview-see-all" data-overview-scope="${esc(section.workspaceId)}" aria-label="See all ${count} agents in ${esc(section.name)}">See all ${count}</button>`;
 
@@ -317,13 +319,14 @@ export function overviewAddFor(target) {
  *  workspace, each capped and opening its own overview; `{ kind: "workspace",
  *  workspaceId }` shows that one workspace beside the project's agents. Any
  *  other scope draws the rows as they are. `tasks` is the project's cached
- *  task list, which names the task each workspace is for. */
-export function overviewHtml(rows, { showProjectAgents = false, scope = null, workspaces = [], tasks = [] } = {}) {
+ *  task list, which names the task each workspace is for. `takesNewAgent`
+ *  answers, by workspace id, whether its heading offers the +. */
+export function overviewHtml(rows, { showProjectAgents = false, scope = null, workspaces = [], tasks = [], takesNewAgent } = {}) {
   const shown = rowsInScope(rows, scope);
   const named = workspaces.filter((workspace) => inScope(scope, workspace.workspaceId));
   if (!shown.length && !showProjectAgents && !named.length) return '<p class="rail-overview-empty">No agents here yet.</p>';
   const projectScope = scope?.kind === "project";
-  return overviewSections(shown, showProjectAgents, named, tasks)
+  return overviewSections(shown, { showProjectAgents, workspaces: named, tasks, takesNewAgent })
     .map((section) => sectionHtml(section, projectScope)).join("");
 }
 

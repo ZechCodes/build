@@ -491,8 +491,8 @@ existing kind, or the run's `last_error`-free summary line) reading
 
 - `settings.get` adds `"isolation": "worktree"|"cow"` and
   `"isolation_available": {"cow": bool, "reason": string|null}` (the account-level
-  probe uses the first registered project, or reports `cow: false` with
-  `"no project registered yet"` when there is none).
+  probe uses the first registered project; when there is none the device itself
+  answers, from the Rift CLI capability check plus the worktrees-root path check).
 - `settings.set {"isolation": "worktree"|"cow"}` — refuses `"cow"` when unavailable:
   `"copy-on-write isolation is unavailable: <reason>; locked to worktrees"`.
   Field-wise like every other settings field; unknown value → the same shape of

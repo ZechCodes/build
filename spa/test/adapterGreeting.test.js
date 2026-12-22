@@ -35,6 +35,7 @@ const NONE = {
   environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
   workspaces: { measureSizes: false, setLocked: false },
   webhooks: { v1: false },
+  rift: { install: false },
 };
 
 /** What a bridge that takes subscriptions, priorities and coded refusals
@@ -111,6 +112,7 @@ describe("the adapter a greeting selects", () => {
       environments: { list: false, createProject: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false },
       workspaces: { measureSizes: false, setLocked: false },
       webhooks: { v1: false },
+      rift: { install: false },
     });
   });
 

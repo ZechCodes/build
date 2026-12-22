@@ -117,6 +117,13 @@ impl OffLockJob for DiffRefreshJob {
         self.claim.take().expect("diff refresh claim taken once")
     }
 
+    #[cfg(test)]
+    fn observe_dispatch(&self) {
+        if let Some(observer) = &self.observer {
+            observer(DiffJobPhase::Dispatch, &self.refresh.key());
+        }
+    }
+
     fn decide(self) -> Option<DiffCacheEntry> {
         self.refresh
             .compute_with(self.observer.as_ref(), &self.answers)
@@ -323,7 +330,7 @@ impl DiffCacheRefresh {
         answers: &Answers,
     ) -> Option<DiffCacheEntry> {
         if let Some(observer) = observer {
-            observer(&self.key());
+            observer(DiffJobPhase::Compute, &self.key());
         }
         match self {
             Self::RunStat {
@@ -446,11 +453,17 @@ pub(in crate::app) fn workspace_work_summary(
     })
 }
 
-/// Called on the thread that is about to compute a diff-cache entry, before the
-/// git work. The seam the stale-while-revalidate tests observe: it is how they
-/// hold a compute open on purpose and check the app mutex is free while it
-/// runs. `None` in production — nothing outside tests ever sets it.
-pub(in crate::app) type DiffComputeObserver = Arc<dyn Fn(&DiffCacheKey) + Send + Sync>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::app) enum DiffJobPhase {
+    #[cfg(test)]
+    Dispatch,
+    Compute,
+}
+
+/// Observes a queued diff on the dispatching thread and before Git work on the
+/// computing thread. Tests can check ownership or hold the compute open here.
+pub(in crate::app) type DiffComputeObserver =
+    Arc<dyn Fn(DiffJobPhase, &DiffCacheKey) + Send + Sync>;
 
 /// One run's diffstat against its base, plus what sits uncommitted in its tree.
 ///

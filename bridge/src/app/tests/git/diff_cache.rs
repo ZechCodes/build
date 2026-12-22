@@ -1,6 +1,8 @@
 use super::*;
+use crate::app::board::cache::{DiffComputeObserver, DiffJobPhase};
 use crate::app::runtime::deferred::JobKind;
 use crate::app::AppMutex;
+use std::collections::HashSet;
 
 // ==== stale-while-revalidate for the poll diff caches ======================
 //
@@ -124,8 +126,8 @@ fn watch_run_stat_computes(
 ) -> Arc<std::sync::atomic::AtomicUsize> {
     let computes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&computes);
-    state.lock().unwrap().diff_compute_observer = Some(Arc::new(move |key| {
-        if matches!(key, DiffCacheKey::RunStat(_)) {
+    state.lock().unwrap().diff_compute_observer = Some(Arc::new(move |phase, key| {
+        if phase == DiffJobPhase::Compute && matches!(key, DiffCacheKey::RunStat(_)) {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(hold);
         }
@@ -273,56 +275,131 @@ async fn a_refresh_overtaken_by_a_mutation_publishes_nothing() {
     );
 }
 
-/// The rule the incident was a violation of: the git work never runs with
-/// the app mutex in hand — not the background refresh, and not the
-/// first-ever compute a caller waits for.
+/// A maintenance pass must dispatch with the app guard released, and the
+/// worker must enter Git without an app guard of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_diff_is_computed_while_the_app_mutex_is_held() {
     let (dir, repo) = init_repo();
-    let (state, handler, _run_id, _worktree) = daemon_with_a_run_to_diff(&repo, dir.path());
+    let mut app = qa_state_before_admission(&repo, dir.path());
+    let run = adopted_run(&mut app, &repo, dir.path(), "swr-run");
+    let worktree = &app.runs[&run].worktree.path;
+    std::fs::write(worktree.join("first.txt"), "one\n").unwrap();
+    let state = app.shared();
+    let handler = AppState::handler(Arc::clone(&state));
 
-    // Each compute reports whether the app mutex could be taken while it ran.
-    // A compute holding it (or running under a caller that holds it) never
-    // sees it free.
-    type Observation = (DiffCacheKey, bool);
-    let observations: Arc<Mutex<Vec<Observation>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorded = Arc::clone(&observations);
-    let weak = Arc::downgrade(&state);
-    state.lock().unwrap().diff_compute_observer = Some(Arc::new(move |key| {
-        let mut free = false;
-        for _ in 0..20 {
-            if weak.upgrade().is_some_and(|state| state.try_lock().is_ok()) {
-                free = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        recorded.lock().unwrap().push((key.clone(), free));
-    }));
+    let keys = {
+        let mut app = state.lock().unwrap();
+        let project = app.project_at(0).id.clone();
+        app.invalidate_run_stat(&run);
+        app.clear_external_scan_for_test(&project);
+        app.sync_workspace_summaries(&[]);
+        let summaries = app.workspace_summary_memberships();
+        assert!(!summaries.is_empty());
+        [
+            DiffCacheKey::RunStat(run.clone()),
+            DiffCacheKey::ExternalScan(project),
+        ]
+        .into_iter()
+        .chain(
+            summaries
+                .into_iter()
+                .map(|(id, repos)| DiffCacheKey::WorkspaceSummary(id, repos)),
+        )
+        .collect::<Vec<_>>()
+    };
 
-    // The lifecycle producer claims every refresh; polls only read.
-    produce_board_observations(&state).await;
-    poll_board(&handler).await;
-    // … then background refreshes of what is now stale.
+    assert_maintenance_diff_jobs(&state, &keys).await;
+    let stat = seeded_run_stat(&handler, &run).await;
+    assert!(
+        stat["uncommitted"]["files_changed"]
+            .as_u64()
+            .is_some_and(|count| count > 0),
+        "the first refresh counted the new file: {stat}"
+    );
     state.lock().unwrap().force_stale_diff_caches = true;
-    produce_board_observations(&state).await;
+    assert_maintenance_diff_jobs(&state, &keys).await;
     poll_board(&handler).await;
+}
 
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while observations.lock().unwrap().len() < 4 {
-            produce_board_observations(&state).await;
-            poll_board(&handler).await;
-            tokio::time::sleep(Duration::from_millis(25)).await;
+type DiffObservation = (DiffCacheKey, DiffJobPhase, bool);
+
+fn observe_diff_guard() -> (
+    DiffComputeObserver,
+    tokio::sync::mpsc::UnboundedReceiver<DiffObservation>,
+) {
+    let (reported, observations) = tokio::sync::mpsc::unbounded_channel();
+    let observer = Arc::new(move |phase, key: &DiffCacheKey| {
+        let held = crate::app::scopes::state_guard_held();
+        let _ = reported.send((key.clone(), phase, held));
+    });
+    (observer, observations)
+}
+
+fn assert_diff_off_lock((key, phase, held): DiffObservation) -> (DiffCacheKey, DiffJobPhase) {
+    assert!(
+        !held,
+        "a diff ran while the app mutex was held: {key:?} at {phase:?}"
+    );
+    (key, phase)
+}
+
+async fn assert_maintenance_diff_jobs(state: &Arc<AppMutex>, keys: &[DiffCacheKey]) {
+    let (observer, mut observations) = observe_diff_guard();
+    state.lock().unwrap().diff_compute_observer = Some(observer);
+    let mut expected = keys
+        .iter()
+        .cloned()
+        .flat_map(|key| {
+            [
+                (key.clone(), DiffJobPhase::Dispatch),
+                (key, DiffJobPhase::Compute),
+            ]
+        })
+        .collect::<HashSet<_>>();
+
+    let worker = Arc::clone(state);
+    tokio::task::spawn_blocking(move || AppState::republish_isolation(&worker))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !expected.is_empty() {
+            let next = observations
+                .recv()
+                .await
+                .expect("diff observer is installed");
+            expected.remove(&assert_diff_off_lock(next));
+        }
+        // The next pass must get new claims for the same entries.
+        while {
+            let app = state.lock().unwrap();
+            keys.iter().any(|key| app.diff_refresh_is_running(key))
+        } {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        while let Ok(next) = observations.try_recv() {
+            assert_diff_off_lock(next);
         }
     })
     .await
-    .expect("the caches refresh");
+    .unwrap_or_else(|_| panic!("maintenance did not settle its diffs, missing {expected:?}"));
+}
 
-    let seen = observations.lock().unwrap().clone();
-    assert!(
-        seen.iter().all(|(_, free)| *free),
-        "a diff ran while the app mutex was held: {seen:?}"
-    );
+#[test]
+#[should_panic(expected = "a diff ran while the app mutex was held")]
+fn diff_guard_probe_detects_compute_under_the_mutex() {
+    let (dir, repo) = init_repo();
+    let state = qa_state(&repo, dir.path()).shared();
+    let (observer, mut observations) = observe_diff_guard();
+    std::thread::spawn(move || {
+        let app = state.lock().unwrap();
+        let (id, repos) = app.workspace_summary_memberships().pop().unwrap();
+        app.workspace_summary_refresh(&id, repos)
+            .compute(Some(&observer));
+    })
+    .join()
+    .unwrap();
+    assert_diff_off_lock(observations.try_recv().expect("the held compute ran"));
 }
 
 // ==== a board read never computes ========================================
@@ -344,8 +421,8 @@ fn gate_diff_computes(
     wanted: impl Fn(&DiffCacheKey) -> bool + Send + Sync + 'static,
 ) -> OffLockGateHandle {
     let (gate, handle) = OffLockGate::new();
-    state.lock().unwrap().diff_compute_observer = Some(Arc::new(move |key| {
-        if wanted(key) {
+    state.lock().unwrap().diff_compute_observer = Some(Arc::new(move |phase, key| {
+        if phase == DiffJobPhase::Compute && wanted(key) {
             gate.arrive();
         }
     }));
@@ -913,8 +990,8 @@ fn a_scan_that_cannot_read_its_repository_settles_the_board() {
     let project_id = state.project_at(0).id.clone();
     let computes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = Arc::clone(&computes);
-    state.diff_compute_observer = Some(Arc::new(move |key| {
-        if matches!(key, DiffCacheKey::ExternalScan(_)) {
+    state.diff_compute_observer = Some(Arc::new(move |phase, key| {
+        if phase == DiffJobPhase::Compute && matches!(key, DiffCacheKey::ExternalScan(_)) {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     }));

@@ -65,6 +65,9 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
     type Decided: Send + 'static;
     fn kind(&self) -> JobKind;
     fn claim(&mut self) -> Self::Claim;
+    #[cfg(test)]
+    fn observe_dispatch(&self) {}
+
     /// MUST run with the state lock released.
     fn decide(self) -> Self::Decided;
     /// Queued jobs may need to revalidate inputs after waiting for the
@@ -832,6 +835,8 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(state: Arc<AppMutex>, job: J
 }
 
 fn spawn_on<J: OffLockJob>(runtime: tokio::runtime::Handle, state: Arc<AppMutex>, mut job: J) {
+    #[cfg(test)]
+    job.observe_dispatch();
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("dispatch");
     runtime.spawn(async move {

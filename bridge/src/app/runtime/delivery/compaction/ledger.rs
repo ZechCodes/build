@@ -13,6 +13,7 @@
 
 use crate::thread::CompactionDetail;
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, Weak};
 
 /// The agent a fact is about: its conversation owner and its id.
 type AgentKey = (String, String);
@@ -44,6 +45,8 @@ pub(in crate::app) struct SentCompaction {
 pub(in crate::app) struct CompactionLedger {
     requested: HashMap<AgentKey, CompactionRequest>,
     sent: HashMap<AgentKey, SentCompaction>,
+    // Only a live provider call can collect an early reading.
+    sending: HashMap<AgentKey, Weak<OnceLock<u64>>>,
 }
 
 impl CompactionLedger {
@@ -54,6 +57,7 @@ impl CompactionLedger {
     pub(in crate::app) fn forget(&mut self, owner: &str, agent_id: &str) {
         self.requested.remove(&key(owner, agent_id));
         self.sent.remove(&key(owner, agent_id));
+        self.sending.remove(&key(owner, agent_id));
     }
     /// Ask for one agent's compaction, replacing whatever it had asked for.
     pub(in crate::app) fn request(
@@ -116,12 +120,50 @@ impl CompactionLedger {
             .map(|request| request.instructions)
     }
 
+    pub(super) fn begin_send(&mut self, owner: &str, agent_id: &str) -> Arc<OnceLock<u64>> {
+        self.sending
+            .retain(|_, reading| reading.strong_count() != 0);
+        let reading = Arc::new(OnceLock::new());
+        self.sending
+            .insert(key(owner, agent_id), Arc::downgrade(&reading));
+        reading
+    }
+
+    pub(in crate::app) fn observe_sending(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        context: u64,
+    ) -> bool {
+        let Some(reading) = self
+            .sending
+            .get(&key(owner, agent_id))
+            .and_then(Weak::upgrade)
+        else {
+            return false;
+        };
+        let _ = reading.set(context);
+        true
+    }
+
     /// Remember a compaction sent to the agent until it can be measured.
     pub(in crate::app) fn sent(&mut self, owner: &str, agent_id: &str, sent: SentCompaction) {
         self.sent.insert(key(owner, agent_id), sent);
     }
 
-    /// The agent's unmeasured compaction, taken to be stamped.
+    pub(super) fn measure(&mut self, owner: &str, agent_id: &str, context: u64) {
+        if let Some(sent) = self.sent.get_mut(&key(owner, agent_id)) {
+            sent.detail.context_after.get_or_insert(context);
+        }
+    }
+
+    pub(super) fn measured(&self, owner: &str, agent_id: &str) -> Option<&SentCompaction> {
+        self.sent
+            .get(&key(owner, agent_id))
+            .filter(|sent| sent.detail.context_after.is_some())
+    }
+
+    /// Forget the measurement once its row has committed.
     pub(in crate::app) fn take_sent(
         &mut self,
         owner: &str,

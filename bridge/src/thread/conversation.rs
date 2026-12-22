@@ -1335,16 +1335,19 @@ impl Thread {
         event.updated_sequence = bumped;
         true
     }
+    pub(crate) fn compaction_row_after(&self, sent_after: u64) -> Option<usize> {
+        self.items.iter().rposition(|item| {
+            matches!(item, ThreadItem::Event(event)
+                if event.event == ThreadEventKind::Compaction && event.sequence > sent_after)
+        })
+    }
+
     /// Write what Build knows about the compaction it sent after
     /// `sent_after` onto the newest `Compaction` row minted since, and say
     /// whether there was one. The row's sequence is bumped so cursored clients
     /// re-ship it.
     pub fn stamp_compaction(&mut self, sent_after: u64, detail: &CompactionDetail) -> bool {
-        let found = self.items.iter().rposition(|item| {
-            matches!(item, ThreadItem::Event(event)
-                if event.event == ThreadEventKind::Compaction && event.sequence > sent_after)
-        });
-        let Some(index) = found else {
+        let Some(index) = self.compaction_row_after(sent_after) else {
             return false;
         };
         let bumped = self.next();

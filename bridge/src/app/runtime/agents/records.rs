@@ -980,7 +980,12 @@ impl AgentWrite<'_> {
         context: crate::harness::TurnContext,
     ) {
         assert_agent(agent_id);
-        self.stamp_sent_compaction(owner, agent_id, context.context_tokens);
+        if !self
+            .compactions
+            .observe_sending(owner, agent_id, context.context_tokens)
+        {
+            self.stamp_sent_compaction(owner, agent_id, context.context_tokens);
+        }
         let unchanged = self
             .entity_agents(owner)
             .ok()
@@ -1127,13 +1132,19 @@ impl AgentWrite<'_> {
         activity: &crate::harness::AgentActivity,
         parent_sequence: Option<u64>,
     ) -> Option<u64> {
-        self.record_activity_row(
+        let sequence = self.record_activity_row(
             owner,
             agent_id,
             activity_event_kind(activity),
             activity.summary().to_string(),
             parent_sequence,
-        )
+        );
+        if sequence.is_some()
+            && matches!(activity, crate::harness::AgentActivity::Compaction { .. })
+        {
+            self.publish_compaction_measurement(owner, agent_id);
+        }
+        sequence
     }
 
     /// Mint one activity row, and hand back the counter value it was minted at

@@ -311,21 +311,26 @@ impl AgentWrite<'_> {
         context_after: u64,
     ) {
         assert_agent(agent_id);
-        let Some(sent) = self.compactions.take_sent(owner, agent_id) else {
+        self.compactions.measure(owner, agent_id, context_after);
+        self.publish_compaction_measurement(owner, agent_id);
+    }
+
+    /// The activity and status streams can arrive in either order.
+    pub(in crate::app) fn publish_compaction_measurement(&mut self, owner: &str, agent_id: &str) {
+        let Some(sent) = self.compactions.measured(owner, agent_id).cloned() else {
             return;
         };
-        let detail = CompactionDetail {
-            context_after: Some(context_after),
-            ..sent.detail
-        };
+        if !self
+            .agent_conversation(owner, Some(agent_id))
+            .is_ok_and(|thread| thread.compaction_row_after(sent.sent_after).is_some())
+        {
+            return;
+        }
         let stamped = self.edit_agent_conversation(owner, agent_id, |thread, _| {
-            Ok(thread.stamp_compaction(sent.sent_after, &detail))
+            Ok(thread.stamp_compaction(sent.sent_after, &sent.detail))
         });
-        if !matches!(stamped, Ok(true)) {
-            eprintln!(
-                "stamp compaction {owner}/{agent_id}: no row since {}",
-                sent.sent_after
-            );
+        if matches!(stamped, Ok(true)) {
+            self.compactions.take_sent(owner, agent_id);
         }
     }
 }
@@ -430,6 +435,7 @@ fn send_admitted_compaction(
         app.begin_stall_nudge(&send.owner, &send.agent_id, &send.session, Spawned::Warm);
     }
     let sent = app.compaction_about_to_send(send, &command);
+    let early_reading = app.compactions.begin_send(&send.owner, &send.agent_id);
     drop(app);
     let compaction = Turn::with_choice(
         command.as_str(),
@@ -446,6 +452,8 @@ fn send_admitted_compaction(
     if !app.compaction_generation_is_current(send) {
         return false;
     }
+    let context_after = early_reading.get().copied();
+    drop(early_reading);
     let mut app = AgentWrite::reserved(state, timer, app);
     if !send.maintenance {
         app.record_work_after_stall_maintenance(
@@ -462,8 +470,13 @@ fn send_admitted_compaction(
             None,
         );
     }
-    app.forget_agent_context(&send.owner, &send.agent_id);
+    if context_after.is_none() {
+        app.forget_agent_context(&send.owner, &send.agent_id);
+    }
     assert_agent(&send.agent_id);
     app.compactions.sent(&send.owner, &send.agent_id, sent);
+    if let Some(context_after) = context_after {
+        app.stamp_sent_compaction(&send.owner, &send.agent_id, context_after);
+    }
     true
 }

@@ -1173,3 +1173,143 @@ fn compaction_wire_saves_never_replace_the_applied_session_policy() {
     assert!(agent.log.turns().is_empty());
     assert!(!agent.log.ended());
 }
+
+struct PausedProvider {
+    log: std::sync::Mutex<Vec<String>>,
+    first_send: std::sync::Mutex<Option<OffLockGate>>,
+}
+
+impl AgentSession for PausedProvider {
+    fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        self.log.lock().unwrap().push(turn.text.clone());
+        let first = self.first_send.lock().unwrap().take();
+        if let Some(first) = first {
+            first.arrive();
+        }
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        AgentStatus::Waiting
+    }
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+use crate::app::runtime::pumps::status_publication_probe::StatusPublicationProbe;
+use crate::test_support::off_lock::OffLockGateHandle;
+
+fn provider_and_instance(
+    fixture: &CompactingAgent,
+    key: &TabKey,
+) -> (Arc<dyn AgentSession>, crate::thread::SessionInstance) {
+    let app = fixture.state.lock().unwrap();
+    let tab = app.session_registry.test_tab(key).unwrap();
+    (
+        Arc::clone(&tab.session),
+        tab.session_instance.clone().unwrap(),
+    )
+}
+
+fn pause_provider(fixture: &CompactingAgent) -> (TabKey, Arc<PausedProvider>, OffLockGateHandle) {
+    let (send, paused) = OffLockGate::new();
+    let provider = Arc::new(PausedProvider {
+        log: Default::default(),
+        first_send: std::sync::Mutex::new(Some(send)),
+    });
+    let key = fixture.turn(false).tab_key();
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .session_registry
+        .test_tab_mut(&key)
+        .unwrap()
+        .session = provider.clone();
+    (key, provider, paused)
+}
+
+#[test]
+fn delivery_regression_context_pumped_during_compaction_survives_deduplication() {
+    for row_arrives_early in [true, false] {
+        check_context_during_compaction(row_arrives_early);
+    }
+}
+
+fn check_context_during_compaction(row_arrives_early: bool) {
+    let fixture = CompactingAgent::new().with_context(200_000);
+    let (key, provider, paused) = pause_provider(&fixture);
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump = StatusPublicationProbe::new(&fixture.state, key, &session, instance);
+    let mut snapshot = SessionStatusSnapshot::new(AgentStatus::Waiting);
+    snapshot.context = Some(TurnContext {
+        context_tokens: 200_000,
+        cache_read_tokens: 7,
+    });
+    assert!(pump.observe(&snapshot));
+
+    let send = {
+        let mut app = fixture.state.lock().unwrap();
+        app.compactions
+            .request(RUN, &fixture.agent_id, "keep context", false);
+        app.take_ready_compactions().pop().unwrap()
+    };
+    let record_activity = || {
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .record_agent_activity(
+                RUN,
+                &fixture.agent_id,
+                &crate::harness::AgentActivity::Compaction { completed: true },
+                None,
+            )
+            .unwrap()
+    };
+    std::thread::scope(|threads| {
+        let paused = paused;
+        threads.spawn(|| {
+            assert!(crate::app::runtime::delivery::compaction::send_compaction(
+                &fixture.state,
+                &a_frame(&fixture.state),
+                send
+            ));
+        });
+        paused.wait_for_arrival();
+        assert!(provider.log.lock().unwrap()[0].starts_with("/compact"));
+        if row_arrives_early {
+            record_activity();
+        }
+        snapshot.context = Some(TurnContext {
+            context_tokens: 31_000,
+            cache_read_tokens: 11,
+        });
+        assert!(pump.observe(&snapshot));
+        paused.release();
+    });
+    if !row_arrives_early {
+        record_activity();
+    }
+    assert!(pump.observe(&snapshot));
+    let agent = fixture.agent();
+    assert_eq!(agent.last_context_tokens, Some(31_000));
+    assert_eq!(agent.session_cache_read_tokens, Some(11));
+    let detail = agent
+        .thread
+        .items
+        .iter()
+        .find_map(|item| match item {
+            crate::thread::ThreadItem::Event(event) => event.compaction.as_ref(),
+            _ => None,
+        })
+        .expect("the compaction row has its measurements");
+    assert_eq!(detail.context_before, Some(200_000));
+    assert_eq!(detail.context_after, Some(31_000));
+}

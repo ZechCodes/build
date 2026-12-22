@@ -50,25 +50,25 @@ impl LegacyShell {
         }
     }
 
-    fn request(&self, method: &str, reconcile: Option<OffLockGate>) -> mpsc::Receiver<Event> {
+    fn observe(
+        &self,
+        marker: OffLockGate,
+        reconcile: Option<OffLockGate>,
+    ) -> (mpsc::Sender<Event>, mpsc::Receiver<Event>) {
         let (events, received) = mpsc::channel();
         let writes = events.clone();
         self.app.lock().unwrap().terminal_adoption_observer = Some(Arc::new(move |phase| {
-            let event = match phase {
-                AdoptionPhase::Marker => Event::Marker,
-                AdoptionPhase::Reconcile => Event::Reconcile,
-                AdoptionPhase::Settled => Event::Settled,
+            let (event, gate) = match phase {
+                AdoptionPhase::Marker => (Event::Marker, Some(&marker)),
+                AdoptionPhase::Reconcile => (Event::Reconcile, reconcile.as_ref()),
+                AdoptionPhase::Settled => (Event::Settled, None),
             };
             let _ = writes.send(event);
-            if let Some(gate) = reconcile
-                .as_ref()
-                .filter(|_| phase == AdoptionPhase::Reconcile)
-            {
+            if let Some(gate) = gate {
                 gate.arrive();
             }
         }));
-        self.submit(method, events);
-        received
+        (events, received)
     }
 
     fn submit(&self, method: &str, events: mpsc::Sender<Event>) {
@@ -151,27 +151,30 @@ async fn legacy_terminal_list_with_stalled_writer_finishes_within_100ms() {
 
 fn list_with_held_writer(reply_deadline: Duration) {
     let fixture = LegacyShell::new();
-    let writer = fixture.store.writer_for_test();
-    let events = fixture.request("term.list", None);
-    fixture.assert_shell_in_list(
-        events
-            .recv_timeout(reply_deadline)
-            .expect("list should reply while the writer is held"),
-    );
+    let (marker, marking) = OffLockGate::new();
+    let (replies, events) = fixture.observe(marker, None);
+    let first = {
+        let _writer = fixture.store.writer_for_test();
+        fixture.submit("term.list", replies);
+        events.recv_timeout(reply_deadline)
+    };
+    fixture.assert_shell_in_list(first.expect("list should reply while the writer is held"));
     assert!(matches!(
         events.recv_timeout(PATIENCE).unwrap(),
         Event::Marker
     ));
 
-    // Another opening can list while the first adoption waits on the writer.
-    // Hold AppState too so this also witnesses the publication-only read path.
+    // The first adoption has reached its off-lock marker. Take the app guard
+    // before the writer so a background reconciler can finish its own write.
     let app = fixture.app.lock().unwrap();
+    let writer = fixture.store.writer_for_test();
+    marking.release();
     let (overlap, received) = mpsc::channel();
     fixture.submit("term.list", overlap);
     let concurrent = received.recv_timeout(PATIENCE);
     let installed_before_mark = app.workspaces.get(&fixture.workspace).is_some();
-    drop(app);
     drop(writer);
+    drop(app);
     fixture.assert_shell_in_list(
         concurrent.expect("a second list should reply while both guards are held"),
     );
@@ -182,10 +185,14 @@ fn list_with_held_writer(reply_deadline: Duration) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_terminal_attach_waits_for_marker_but_replies_before_reconcile() {
     let fixture = LegacyShell::new();
-    let writer = fixture.store.writer_for_test();
-    let (gate, held) = OffLockGate::new();
-    let events = fixture.request("term.attach", Some(gate));
-    let first = events.recv_timeout(PATIENCE).unwrap();
+    let (marker, marking) = OffLockGate::new();
+    let (reconcile, reconciling) = OffLockGate::new();
+    let (replies, events) = fixture.observe(marker, Some(reconcile));
+    fixture.submit("term.attach", replies);
+    assert!(matches!(
+        events.recv_timeout(PATIENCE).unwrap(),
+        Event::Marker
+    ));
     let installed_before_mark = fixture
         .app
         .lock()
@@ -193,12 +200,28 @@ async fn legacy_terminal_attach_waits_for_marker_but_replies_before_reconcile() 
         .workspaces
         .get(&fixture.workspace)
         .is_some();
+    // Attach has completed Device admission for the marker. From here the
+    // test can stall the writer without waiting for another app reservation.
+    let writer = fixture.store.writer_for_test();
+    marking.release();
+    let before_write = events.try_recv();
     drop(writer);
     let second = events.recv_timeout(PATIENCE).unwrap();
-    held.wait_for_arrival();
-    held.release();
+    reconciling.wait_for_arrival();
+    let store = fixture.store.clone();
+    let read_marker =
+        tokio::task::spawn_blocking(move || store.writer().device_registry_generation().unwrap());
+    let marked = tokio::time::timeout(PATIENCE, read_marker).await;
+    reconciling.release();
     assert!(!installed_before_mark);
-    assert!(matches!(first, Event::Marker));
+    assert!(matches!(before_write, Err(mpsc::TryRecvError::Empty)));
+    assert!(
+        marked
+            .expect("the marker is readable while reconciliation is parked")
+            .expect("the marker reader does not panic")
+            .is_some(),
+        "the reply must follow the durable marker"
+    );
     let Event::Reply(reply) = second else {
         panic!("attach attempted to reconcile before sending its reply");
     };

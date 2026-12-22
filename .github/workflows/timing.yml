@@ -1,6 +1,6 @@
 name: Bridge timing tests
 
-# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #771, #890, #902, #1239):
+# Opt-in timing checks (#280, #289, #709, #738, #741, #751, #771, #890, #902, #1239, #1779):
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
@@ -17,12 +17,15 @@ name: Bridge timing tests
 # bounded_reads_carrier_max_and_p99_with_both_locks_held
 # (tests/bounded_task_carrier_perf.rs), aggregate task query latency
 # (tests/bounded_task_query_perf.rs), guard-free MCP SQL, catalog and review reads,
+# grouped MCP reads with AppState and both writer turns held,
 # retained history and long task open, contended maintenance guard drop,
 # the four owner-commit native snapshot scale rows at 16 and 32 agents per run,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), term.list with both
-# AppState and the screen mutex held, term.list before and after closing a
-# shell with an unrelated plan borrowed, and the terminal witnesses in
+# AppState and the screen mutex held, term.list after creating a shell and
+# before and after closing one with an unrelated plan borrowed, native reads
+# with the app mutex held, cached diffstat and board replies during refresh,
+# and the terminal witnesses in
 # src/http/runtime/terminal/tests/snapshot_slots.rs:
 # mounted_tls_lost_close_stops_spa_ticket_requests,
 # mounted_tls_trickling_readers_recover_both_snapshot_slots,
@@ -33,10 +36,11 @@ name: Bridge timing tests
 # and mounted_tls_real_browser_recovers_maximal_snapshot remain manual.
 # They compare wall-clock times against
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
-# the bridge, so they are out of `cargo test` and run here instead, alone on a
-# fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
-# MCP read, terminal roster, SSE push latency and task-carrier regressions use the release profile
-# the local shipping build uses. Stream order and delivery beside a stalled client
+# the bridge, so the ceilings are checked here, alone on a fresh runner.
+# The git, PTY flood, maintenance guard and terminal witnesses use the debug profile.
+# Busy lock holds, MCP and native reads, terminal roster and cached board replies,
+# SSE push latency and task-carrier checks use the local shipping release profile.
+# Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
 # default tests through the same twelve-scenario fixture.
 # Owner-commit correctness still runs at one and four agents per run in both conversation shapes.
@@ -208,19 +212,56 @@ jobs:
           grep -Fx -- "$test: test" <<< "$listed"
           nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
-      - name: Terminal and MCP SQL reads with locks held
+      - name: Terminal, board, and MCP reads during blocked work
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           for test in \
             app::tests::runtime::terminals::observations::terminal_observation_lists_live_shell_within_100ms_while_both_locks_are_held \
+            app::tests::runtime::terminals::observations::terminal_observation_lists_created_shell_within_100ms \
             app::tests::runtime::terminals::observations::terminal_observation_lists_before_and_after_close_within_100ms \
+            app::tests::git::diff_cache::stale_diffstat_answers_within_300ms_during_refresh \
+            app::tests::git::diff_cache::board_list_answers_within_100ms_during_scan \
             app::tests::mcp_task_reads::guardfree::mcp_guardfree_sql_reads_meet_latency_budget
           do
             listed=$(nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test")
             grep -Fx -- "$test: test" <<< "$listed"
             nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
           done
+
+      - name: Grouped MCP reads with the app mutex and both writer turns held
+        if: ${{ !cancelled() }}
+        env:
+          BUILD_TEST_MCP_READ_TIMING: "1"
+        shell: bash
+        run: |
+          suite=app::tests::mcp_task_reads::guardfree
+          tests=(
+            "${suite}::mcp_guardfree_snapshot_lists_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_history_reads_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_auth_and_surface_refusals_precede_sql_and_app_wait"
+            "${suite}::mcp_guardfree_old_token_lease_cannot_revoke_replacement"
+            "${suite}::mcp_guardfree_update_refusal_precedes_auth_and_app_wait"
+            "${suite}::mcp_guardfree_project_sources_complete_with_app_and_both_writer_turns_held"
+            "${suite}::mcp_guardfree_project_sources_enforce_surface_token_and_bound_project"
+            "${suite}::mcp_guardfree_project_sources_follow_source_add_remove_commits"
+          )
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --exact --list "${tests[@]}")
+          for test in "${tests[@]}"; do
+            grep -Fx -- "$test: test" <<< "$listed"
+          done
+          nice -n 10 cargo test --release --locked --lib -- --exact --test-threads=1 --nocapture "${tests[@]}"
+
+      - name: Native snapshot reads with the app mutex held
+        if: ${{ !cancelled() }}
+        env:
+          BUILD_TEST_NATIVE_READ_TIMING: "1"
+        run: |
+          suite=app::tests::runtime::native_reads::
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --list "$suite")
+          grep -Fx -- "${suite}stream_snapshots_publish_each_append_completion_and_bounded_replay: test" <<< "$listed"
+          grep -Fx -- "${suite}plan_docs::delayed_negative_document_observation_cannot_undo_successful_ingestion: test" <<< "$listed"
+          nice -n 10 cargo test --release --locked --lib -- --test-threads=1 --nocapture "$suite"
 
   bounded-task-carrier:
     name: Bounded task carrier latency (release)

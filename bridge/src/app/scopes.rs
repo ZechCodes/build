@@ -62,6 +62,11 @@ pub(crate) fn is_entered() -> bool {
     ENTERED.with_borrow(|entered| entered.current.is_some())
 }
 
+#[cfg(test)]
+pub(in crate::app) fn state_guard_held() -> bool {
+    STATE_GUARDS.get() != 0
+}
+
 /// Lock classes, outermost first: reservation, review fences, Git common
 /// directory, state guards, SQLite (#11 S9). Review fences (the merge lease,
 /// the opening journal) are taken outside Git. A reserved section may wait

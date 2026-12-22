@@ -4,6 +4,14 @@ use std::sync::mpsc;
 
 pub(in crate::app::tests::mcp_task_reads) const READ_BUDGET: Duration = Duration::from_millis(100);
 
+pub(super) fn read_budget() -> Duration {
+    if std::env::var("BUILD_TEST_MCP_READ_TIMING").as_deref() == Ok("1") {
+        READ_BUDGET
+    } else {
+        WATCHDOG
+    }
+}
+
 /// Own the holder before waiting for readiness, so unwinding always releases it.
 struct HeldApp {
     release: Option<mpsc::Sender<()>>,
@@ -58,7 +66,7 @@ impl Request {
 struct Measured {
     request: Request,
     reading: tokio::task::JoinHandle<Value>,
-    early: Option<Result<Value, tokio::task::JoinError>>,
+    replied: bool,
     elapsed: Duration,
 }
 
@@ -67,7 +75,7 @@ pub(super) async fn group(
     requests: Vec<Request>,
     release_capacity: impl FnOnce(),
 ) {
-    group_with_budget(fixture, requests, release_capacity, READ_BUDGET).await;
+    group_with_budget(fixture, requests, release_capacity, read_budget()).await;
 }
 
 pub(super) async fn group_with_budget(
@@ -81,19 +89,30 @@ pub(super) async fn group_with_budget(
     let holder = HeldApp::new(fixture.state.clone());
     let mut measured = Vec::new();
     for request in requests {
+        let (reply, replied) = mpsc::channel();
+        let state = fixture.state.clone();
+        let plane = fixture.plane.clone();
+        let frame = request.frame.clone();
         let started = std::time::Instant::now();
-        let mut reading = tokio::spawn(socket_reply(
-            fixture.state.clone(),
-            fixture.plane.clone(),
-            request.frame.clone(),
-        ));
-        let early = tokio::time::timeout(budget, &mut reading).await.ok();
+        let reading = tokio::spawn(async move {
+            let answer = socket_reply(state, plane, frame).await;
+            let _ = reply.send(());
+            answer
+        });
+        // Keep the test driver's wall-clock wait independent of the runtime
+        // workers, which can be parked on a held lock if a read regresses.
+        let replied = replied.recv_timeout(budget).is_ok();
         measured.push(Measured {
             request,
             reading,
-            early,
+            replied,
             elapsed: started.elapsed(),
         });
+        // Release the guards before starting another read if a server may
+        // still be blocking a runtime worker on one of the held locks.
+        if !replied {
+            break;
+        }
     }
     // A classifier regression may also wait on writer turns or SQL capacity.
     // Release every test-owned blocker before joining and asserting anything.
@@ -102,14 +121,11 @@ pub(super) async fn group_with_budget(
     release_capacity();
     let mut answers = Vec::new();
     for row in measured {
-        let timely = row.early.is_some() && row.elapsed <= budget;
-        let answer = match row.early {
-            Some(answer) => answer.map_err(|error| error.to_string()),
-            None => tokio::time::timeout(WATCHDOG, row.reading)
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|answer| answer.map_err(|error| error.to_string())),
-        };
+        let timely = row.replied && row.elapsed <= budget;
+        let answer = tokio::time::timeout(WATCHDOG, row.reading)
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|answer| answer.map_err(|error| error.to_string()));
         answers.push((row.request, answer, timely, row.elapsed));
     }
     let late = answers

@@ -13,7 +13,7 @@ const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map
 
 const PLACEMENTS = {
   project: { owner: "project-run", hash: "#/device/dev/project/build?agent=ag-new" },
-  workspace: { owner: "workspace-run", hash: "#/device/dev/project/build/workspace/ws?agent=ag-new" },
+  workspace: { owner: "workspace-run", hash: "#/device/dev/project/build/workspace/ws/changes?agent=ag-new" },
 };
 
 /** Runs in the page: one project and one workspace, each with an agent the
@@ -40,7 +40,7 @@ async function seed() {
     await write("row", row, owner);
     if (owner === "project-run") await write("project-agents", row, owner);
   };
-  window.__roster = (owner) => writeRoster(owner, [agent("ag-new", "New agent", { ordinal: 2, project_role: "worker" })]);
+  window.__roster = (owner) => writeRoster(owner, [agent("ag-new", "New agent", { ordinal: 2, project_role: "worker", topic: "Fresh work" })]);
 
   window.__asked = [];
   const answers = {
@@ -114,7 +114,7 @@ it.each(Object.keys(PLACEMENTS).flatMap((placement) => [
     await composer(page).waitFor({ state: "attached" });
     await settled(page);
     expect(await place(page)).toBe(hash);
-    expect(await page.locator("#agent-rail .chat-head-title").textContent()).toContain("New agent");
+    expect(await page.locator("#agent-rail .chat-head-title").textContent()).toBe("Fresh work");
     await captureLayout(page, `inbox-create-${placement}-${form}-arrived.png`);
 
     await composer(page).evaluate((input) => {

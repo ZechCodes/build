@@ -589,12 +589,16 @@ fn incremental_owner_closure_retains_state_stat_and_structural_fallback_rules() 
         .next()
         .unwrap()
         .state = crate::agent::AgentLifecycle::Ended;
-    let effects = app.board.diff_mut().store_run_stat_for_adapter(
+    let publication = app.board.diff_mut().prepare_run_stat(
         "run-02".into(),
         json!({"files_changed":7,"insertions":11,"deletions":3}),
         std::time::Instant::now(),
     );
-    drop(effects); // Install an observed token without a separate publication.
+    // The insert installed an observed token without a separate publication.
+    assert!(matches!(
+        publication,
+        crate::app::board_index::CachePublication::RunStatInserted { .. }
+    ));
     let count = publish(&app, "run-00");
     assert_eq!(output(&count).dirty, ids(&["run-00", "run-01", "run-02"]));
     assert!(output(&count).active.is_empty());

@@ -227,6 +227,7 @@ impl AppState {
                 };
                 off_the_workers(move || {
                     Self::maintenance_tick(&state, |line| crate::logline::say(line));
+                    crate::app::board::report_diff_refresh_apply_totals();
                 })
                 .await;
             }

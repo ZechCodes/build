@@ -7,6 +7,7 @@ mod external_scan;
 
 use super::{
     AttentionIndex, CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey,
+    RunStatFill,
 };
 
 #[test]
@@ -276,7 +277,7 @@ fn invalidated_run_repopulation_is_not_a_file_change() {
     let mut cache = DiffCache::default();
     let key = DiffCacheKey::RunStat("run-1".to_string());
     let first = cache.claim_refresh(key.clone()).unwrap();
-    cache.publish_refresh(
+    let publication = cache.publish_refresh(
         first,
         Some(DiffCacheEntry::RunStat {
             run_id: "run-1".to_string(),
@@ -284,7 +285,19 @@ fn invalidated_run_repopulation_is_not_a_file_change() {
         }),
         Instant::now(),
     );
+    assert!(matches!(
+        publication,
+        CachePublication::RunStatInserted {
+            fill: RunStatFill::FirstFill,
+            ..
+        }
+    ));
+    let superseded = cache.claim_refresh(key.clone()).unwrap();
     cache.invalidate_run_stat("run-1");
+    cache.invalidate_run_stat("run-1");
+    assert!(cache
+        .publish_refresh(superseded, None, Instant::now())
+        .is_empty());
 
     let next = cache.claim_refresh(key).unwrap();
     let effects = cache.publish_refresh(
@@ -297,7 +310,26 @@ fn invalidated_run_repopulation_is_not_a_file_change() {
     );
 
     assert_eq!(effects, vec![CacheEffect::BoardChanged]);
+    assert!(matches!(
+        effects,
+        CachePublication::RunStatInserted {
+            fill: RunStatFill::Refill,
+            ..
+        }
+    ));
     assert!(cache.run_files_changed_at("run-1").is_none());
+
+    cache.invalidate_run_stat("run-1");
+    cache.forget_run_stat("run-1");
+    let publication =
+        cache.prepare_run_stat("run-1".into(), json!({"files_changed": 3}), Instant::now());
+    assert!(matches!(
+        publication,
+        CachePublication::RunStatInserted {
+            fill: RunStatFill::FirstFill,
+            ..
+        }
+    ));
 }
 
 #[test]

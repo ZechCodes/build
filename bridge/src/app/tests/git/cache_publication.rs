@@ -124,8 +124,8 @@ const SUMMARY_PHASES: [&str; 4] = [
 ];
 
 /// After the summary phases and the outcome: the cache install's two
-/// sub-phases, then the off-lock free with its running totals.
-const INSTALL_AND_DROP_FIELDS: [&str; 9] = [
+/// sub-phases, then the off-lock free and guarded apply running totals.
+const INSTALL_AND_DROP_FIELDS: [&str; 14] = [
     "install_claim_ms",
     "install_claim_cpu_ms",
     "install_store_ms",
@@ -135,6 +135,11 @@ const INSTALL_AND_DROP_FIELDS: [&str; 9] = [
     "drop_applies_total",
     "drop_ms_total",
     "drop_ms_max",
+    "apply_guard",
+    "apply_outcome",
+    "apply_count_total",
+    "apply_hold_ms_total",
+    "apply_insert_full_snapshots_total",
 ];
 
 /// Every clock read during the apply advances the test clock by `step_ms`, so
@@ -179,7 +184,12 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
     expected.extend(INSTALL_AND_DROP_FIELDS.map(String::from));
     assert_eq!(names, expected, "{line}");
     assert_eq!(fields[SUMMARY_PHASES.len() * 2], ("outcome", "inserted"));
-    for (name, value) in fields.into_iter().filter(|(name, _)| *name != "outcome") {
+    assert!(fields.contains(&("apply_guard", "install")), "{line}");
+    assert!(fields.contains(&("apply_outcome", "inserted")), "{line}");
+    for (name, value) in fields
+        .into_iter()
+        .filter(|(name, _)| !matches!(*name, "outcome" | "apply_guard" | "apply_outcome"))
+    {
         let parsed = value
             .parse::<f64>()
             .unwrap_or_else(|_| panic!("{name}={value} is not a sample: {line}"));
@@ -188,15 +198,19 @@ fn a_long_workspace_summary_apply_logs_wall_and_thread_cpu_for_each_phase() {
 }
 
 #[test]
-fn a_workspace_summary_apply_under_the_hold_threshold_logs_nothing() {
+fn a_short_workspace_summary_apply_counts_its_hold_without_a_long_hold_line() {
     let fixture = SummaryFixture::new();
     // Other tests apply concurrently, so the shared total only bounds below.
     let before = crate::app::board::disposals_for_test();
-    assert_eq!(settle_summary_on_worker(fixture, 0), Vec::<String>::new());
+    let (applies, hold) = crate::app::board::workspace_summary_inserts_for_test();
+    assert_eq!(settle_summary_on_worker(fixture, 1), Vec::<String>::new());
     assert!(
         crate::app::board::disposals_for_test() > before,
         "a short apply still counts its off-lock free"
     );
+    let (new_applies, new_hold) = crate::app::board::workspace_summary_inserts_for_test();
+    assert!(new_applies > applies);
+    assert!(new_hold > hold);
 }
 
 fn assert_changed_run_stat_is_published(claimed_refresh: bool) {

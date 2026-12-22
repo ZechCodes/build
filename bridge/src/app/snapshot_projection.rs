@@ -218,6 +218,7 @@ impl AppState {
         });
         if let Some((delta, base)) = prepared {
             timing.snapshot_runs += 1;
+            timing.full_snapshot_runs += 1;
             timing.measure(BoardNoticePhase::SnapshotCommit, || {
                 self.publish_prepared_snapshot_projection(delta);
                 // Retain the capture's root through the commit, as before.

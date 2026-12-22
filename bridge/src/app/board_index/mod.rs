@@ -22,7 +22,7 @@ pub(in crate::app) use attention::AttentionIndex;
 pub(in crate::app) use attention::EntityClock;
 pub(in crate::app) use cache::{
     CacheEffect, CachePublication, DiffCache, DiffCacheEntry, DiffCacheKey, ExternalScanCache,
-    RefreshClaim, ScanResult, ScanTotals,
+    RefreshClaim, RunStatFill, ScanResult, ScanTotals,
 };
 #[cfg(test)]
 pub(in crate::app) use displaced::observe_displaced_drops_for_test;

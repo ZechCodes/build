@@ -1,4 +1,4 @@
-use crate::app::runtime::deferred::JobKind;
+use crate::app::runtime::deferred::{BoardNoticeTiming, JobKind};
 use crate::app::ActiveRun;
 
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use crate::timing::LoggedAppLock;
 use crate::worktree::{ExternalWorktree, WorktreeManager};
 
 use super::super::board_index::{
-    CachePublication, Displaced, ScanResult, ScanTotals, StoredRefresh,
+    CachePublication, Displaced, RunStatFill, ScanResult, ScanTotals, StoredRefresh,
 };
 pub(in crate::app) use super::super::board_index::{
     DiffCacheEntry, DiffCacheKey, ExternalScanCache,
@@ -19,7 +19,9 @@ pub(in crate::app) use super::super::board_index::{
 use super::super::checkout_counts::{Answers, Reuse};
 use super::super::snapshot_projection::incremental::PeriodicProjection;
 use super::super::{AppMutex, AppState, CacheEffect, OffLockJob, RefreshClaim};
-use super::refresh_install_timing::{dispose, Disposal, RefreshInstallTiming};
+use super::refresh_install_timing::{
+    dispose, ApplyLabels, ApplySample, ApplySuffix, Disposal, PublishOutcome, RefreshInstallTiming,
+};
 use super::summary_apply_timing::{SummaryApplyPhase, SummaryApplyTiming};
 
 /// External-worktree scans are refreshed at most this often per project; the
@@ -44,8 +46,9 @@ pub(in crate::app) struct DiffRefreshJob {
     pub(in crate::app) answers: Answers,
 }
 
-/// Only a changed run stat still needs a projection after installation.
+/// Cache settlements distinguish first fills and refills from a changed stat.
 enum InstalledRefresh {
+    RunStatInserted { run_id: String, fill: RunStatFill },
     RunStatChanged(String),
     Settled(Option<ScanResult>),
 }
@@ -56,7 +59,14 @@ struct InstalledDiffRefresh {
     installed: InstalledRefresh,
     install: RefreshInstallTiming,
     summary: Option<SummaryApplyTiming>,
+    insert: Option<RunStatInsertTiming>,
     displaced: Displaced,
+}
+
+#[derive(Clone, Copy)]
+struct RunStatInsertTiming {
+    fill: RunStatFill,
+    notice: BoardNoticeTiming,
 }
 
 fn scan_result_suffix(result: Option<ScanResult>) -> &'static str {
@@ -77,6 +87,8 @@ struct RefreshSettlement {
     summary: Option<SummaryApplyTiming>,
     install: RefreshInstallTiming,
     disposal: Option<Disposal>,
+    insert: Option<RunStatInsertTiming>,
+    apply: Option<ApplySample>,
 }
 
 impl std::fmt::Display for RefreshSettlement {
@@ -95,6 +107,12 @@ impl std::fmt::Display for RefreshSettlement {
         write!(f, "{}", self.install)?;
         if let Some(disposal) = self.disposal {
             write!(f, "{disposal}")?;
+        }
+        if let Some(insert) = self.insert {
+            insert.notice.write_run_stat_insert(f)?;
+        }
+        if let Some(apply) = self.apply {
+            write!(f, "{apply}")?;
         }
         Ok(())
     }
@@ -150,10 +168,12 @@ impl OffLockJob for DiffRefreshJob {
             installed,
             install,
             summary,
+            insert,
             displaced,
         } = app.install_diff_refresh(claim, entry);
         let (result, follow_up) = match installed {
             InstalledRefresh::Settled(result) => (result, None),
+            InstalledRefresh::RunStatInserted { .. } => (None, None),
             InstalledRefresh::RunStatChanged(run_id) => {
                 (None, run_stat_follow_up(&mut app, run_id))
             }
@@ -163,11 +183,21 @@ impl OffLockJob for DiffRefreshJob {
             totals: external_scan.then(|| app.board.diff().scan_totals()),
             summary,
             install,
-            disposal: None,
+            insert,
+            ..RefreshSettlement::default()
         };
-        app.release_then(|| {
+        let labels = ApplyLabels::install(
+            label,
+            install.outcome,
+            result,
+            insert.map(|timing| timing.fill),
+        );
+        let full_snapshots = insert.map_or(0, |timing| timing.notice.full_snapshot_runs);
+        app.release_then(|elapsed| {
+            let disposal = dispose(displaced);
             suffix.set(RefreshSettlement {
-                disposal: Some(dispose(displaced)),
+                apply: Some(labels.record(elapsed, full_snapshots)),
+                disposal: Some(disposal),
                 ..settlement
             });
         });
@@ -240,39 +270,73 @@ fn publish_run_stat_projection(
         #[cfg(test)]
         pause_run_stat_assembly_for_test();
         let delta = projection.inputs.assemble();
-        let app = LoggedAppLock::lock_job(state, DiffRefreshJob::APPLY_LABEL, label, "apply");
-        if app.board.diff().run_stat_changed_at(run_id) != Some(changed_at) {
-            return;
-        }
-        if !app.can_publish_snapshot_projection() {
-            // The owner's dirty receipt still belongs to the next publisher.
-            return;
-        }
-        // This projection may include dirty stats from sibling installs. A Git
-        // invalidation can clear one of those without advancing the read view.
-        if stat_versions_current(&app, &projection.stat_versions) {
-            app.publish_prepared_snapshot_projection(delta);
-        }
-        if note_published_run_stat(&app, run_id) {
-            return;
-        }
-        // A sibling publication can supersede our base. Retry from the
-        // accepted view once, then use the synchronous publication boundary.
-        if attempt == RUN_STAT_PROJECTION_ATTEMPTS {
-            app.publish_owner_snapshot_projection(run_id);
-            note_published_run_stat(&app, run_id);
-            drop(app);
+        let suffix = std::cell::Cell::new(None);
+        let app = LoggedAppLock::lock_job_with_suffix(
+            state,
+            DiffRefreshJob::APPLY_LABEL,
+            label,
+            "apply",
+            || ApplySuffix(suffix.get()),
+        );
+        let (outcome, retry) = settle_run_stat_projection(
+            &app,
+            run_id,
+            changed_at,
+            &projection.stat_versions,
+            delta,
+            attempt < RUN_STAT_PROJECTION_ATTEMPTS,
+        );
+        app.release_then(|elapsed| {
+            suffix.set(Some(
+                ApplyLabels::publish(label, outcome).record(elapsed, 0),
+            ));
+        });
+        if outcome == PublishOutcome::SyncFallback {
             #[cfg(test)]
             RUN_STAT_SYNC_FALLBACKS.with(|count| count.set(count.get() + 1));
             crate::logline::say(format_args!(
                 "{} fallback=sync attempts={attempt}",
                 DiffRefreshJob::APPLY_LABEL,
             ));
-            return;
         }
-        projection =
-            capture_run_stat_projection(&app).expect("publication was eligible under this guard");
+        let Some(next) = retry else { return };
+        projection = next;
     }
+}
+
+fn settle_run_stat_projection(
+    app: &AppState,
+    run_id: &str,
+    changed_at: Instant,
+    versions: &[(String, Option<Instant>)],
+    delta: crate::app::read_view::SnapshotDelta,
+    retry: bool,
+) -> (PublishOutcome, Option<RunStatProjection>) {
+    if app.board.diff().run_stat_changed_at(run_id) != Some(changed_at) {
+        return (PublishOutcome::Superseded, None);
+    }
+    if !app.can_publish_snapshot_projection() {
+        // The owner's dirty receipt still belongs to the next publisher.
+        return (PublishOutcome::Deferred, None);
+    }
+    // This projection may include dirty stats from sibling installs. A Git
+    // invalidation can clear one of those without advancing the read view.
+    if stat_versions_current(app, versions) {
+        app.publish_prepared_snapshot_projection(delta);
+    }
+    if note_published_run_stat(app, run_id) {
+        return (PublishOutcome::Published, None);
+    }
+    // A sibling publication can supersede our base. Retry from the
+    // accepted view once, then use the synchronous publication boundary.
+    if retry {
+        let next =
+            capture_run_stat_projection(app).expect("publication was eligible under this guard");
+        return (PublishOutcome::Retry, Some(next));
+    }
+    app.publish_owner_snapshot_projection(run_id);
+    note_published_run_stat(app, run_id);
+    (PublishOutcome::SyncFallback, None)
 }
 
 fn note_published_run_stat(app: &AppState, run_id: &str) -> bool {
@@ -815,15 +879,26 @@ impl AppState {
             .measure(SummaryApplyPhase::CacheInstall, || {
                 self.install_refresh_entry(claim, entry)
             });
-        if is_summary && !effects.is_empty() {
+        let insert = if let InstalledRefresh::RunStatInserted { run_id, fill } = &installed {
+            debug_assert!(self.board.diff().run_stat(run_id).is_some());
+            let mut notice = BoardNoticeTiming::default();
+            self.note_run_stat_insert_observed(&mut notice);
+            Some(RunStatInsertTiming {
+                fill: *fill,
+                notice,
+            })
+        } else if is_summary && !effects.is_empty() {
             self.note_workspace_summary_refresh(&mut summary);
+            None
         } else {
             self.apply_cache_effects(effects);
-        }
+            None
+        };
         InstalledDiffRefresh {
             installed,
             install,
             summary: is_summary.then_some(summary),
+            insert,
             displaced,
         }
     }
@@ -1009,6 +1084,11 @@ impl AppState {
             } => (
                 InstalledRefresh::Settled(scan_result),
                 effects,
+                Displaced::default(),
+            ),
+            CachePublication::RunStatInserted { run_id, fill } => (
+                InstalledRefresh::RunStatInserted { run_id, fill },
+                vec![CacheEffect::BoardChanged],
                 Displaced::default(),
             ),
             CachePublication::RunStatChanged(pending) => {

@@ -6,8 +6,8 @@
 // creation id and, for a new workspace, the exact request and its operation id.
 // A newer draft never shares a record with it.
 
-import { updateUiState } from "./localUiState.js";
 import { isBlankAgentDraft } from "./inboxCreateModel.js";
+import { holdsAgentDraft } from "./inboxDraftSlot.js";
 import { claimCreate, claimedCreates } from "./inboxCreateClaims.js";
 import { claimAgentCreate, closeAgentCreate, forgetReturnedCreate, readAgentLedger, releaseAgentCreate } from "./inboxAgentLedger.js";
 
@@ -22,11 +22,6 @@ const REFUSALS = Object.freeze({
   stale: "This create has changed in another tab, so nothing was sent. Close this form and open it again to continue, or start over.",
   unsaved: "Build couldn’t save this create, so nothing was sent. Try again.",
 });
-
-/** Whether `record` holds something a reader would lose: a draft, or a create
- *  whose outcome is still open. */
-export const holdsAgentDraft = (record) =>
-  Boolean(record && (record.recovered || record.workspaceRequest || !isBlankAgentDraft(record.agent)));
 
 /** A saved draft, with what the ledger knows of its create. */
 function knownDraft(draft, { creates, closed }) {
@@ -65,17 +60,17 @@ export async function openingAgentRecord(saved, lists) {
  * Holds one modal's draft while its create runs.
  *
  * `claim` takes the create for this press, or throws before anything is sent.
- * It then empties the form's record, so a modal opened meanwhile starts blank
- * under its own creation id. `settle` fixes the destination once a new
- * workspace gives it one, and throws if another tab chose first. `giveBack`
- * returns the draft to the form's record unless something newer is there.
- * `finish` closes the create for every tab.
+ * It then clears the draft from its slot (core/inboxDraftSlot.js), so a modal
+ * opened meanwhile starts blank under its own creation id. `settle` fixes the
+ * destination once a new workspace gives it one, and throws if another tab
+ * chose first. `giveBack` returns the draft to the slot unless something newer
+ * is there. `finish` closes the create for every tab.
  */
-export function pendingAgentHold({ record, address, save }) {
+export function pendingAgentHold({ record, slot }) {
   let held = false;
   let release = null;
   let sender = "";
-  let emptied = Promise.resolve();
+  let cleared = Promise.resolve();
 
   function letGo() {
     release?.();
@@ -110,14 +105,9 @@ export function pendingAgentHold({ record, address, save }) {
   async function returnDraft(certain) {
     const draft = structuredClone(record);
     const released = releaseAgentCreate(draft, { sender, certain });
-    await emptied;
+    await cleared;
     await released;
-    let returned = false;
-    await updateUiState(address, (current) => {
-      returned = record.creationId === draft.creationId && Boolean(current)
-        && (current.creationId === draft.creationId || !holdsAgentDraft(current));
-      return returned ? draft : current;
-    });
+    const returned = await slot.putBack((stored) => Boolean(stored) && record.creationId === draft.creationId);
     // A retry has taken the entry over again.
     if (held) return;
     inFlight.delete(draft.creationId);
@@ -129,15 +119,18 @@ export function pendingAgentHold({ record, address, save }) {
     isHeld: () => held,
     async claim(changes) {
       held = true;
+      await slot.pause();
       try {
         await claimForPress(changes);
       } catch (error) {
         held = false;
         letGo();
+        await slot.resume({ restore: true });
         throw error;
       }
       inFlight.add(record.creationId);
-      emptied = save({ now: true, value: { projectKey: record.projectKey } }).catch(() => {});
+      cleared = slot.clear();
+      void slot.resume();
     },
     settle: take,
     /** `certain` says the device made no agent for this press. */

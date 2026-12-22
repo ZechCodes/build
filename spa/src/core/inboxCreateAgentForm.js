@@ -77,7 +77,8 @@ const fieldValues = (form) => ({
  * one. A refusal that comes back after the form `isDismissed` is a notice.
  *
  * `recovery()` answers what to say about an earlier create this draft belongs
- * to, or "", and `onStartOver` drops that create. `workspaceRequested()` says a
+ * to, or "". `onStartOver` drops that create and mounts a new form, or throws
+ * with this one still in use. `workspaceRequested()` says a
  * new workspace has been asked for, so its name is settled.
  */
 export function mountAgentForm(host, {
@@ -94,11 +95,16 @@ export function mountAgentForm(host, {
   const press = form.querySelector("[data-create-agent]");
   const nameInput = form.querySelector("[name=agent-label]");
   const recoveryNote = form.querySelector("[data-create-recovery]");
+  const startOverButton = form.querySelector("[data-create-start-over]");
   let busy = false;
 
   const say = (text) => {
     errorLine.textContent = text;
     errorLine.hidden = !text;
+  };
+  const report = (title, error) => {
+    if (isDismissed()) notifyError(title, messageOf(error));
+    else say(messageOf(error));
   };
   const paintRecovery = () => {
     const text = busy ? "" : recovery();
@@ -169,8 +175,20 @@ export function mountAgentForm(host, {
     } catch (error) {
       onRefused(error);
       setBusy(false);
-      if (isDismissed()) notifyError("Could not create the agent", messageOf(error));
-      else say(messageOf(error));
+      report("Could not create the agent", error);
+    }
+  }
+
+  async function startOver() {
+    if (busy) return;
+    say("");
+    setBusy(true);
+    try {
+      await onStartOver();
+    } catch (error) {
+      setBusy(false);
+      startOverButton.focus({ preventScroll: true });
+      report("Could not start over", error);
     }
   }
 
@@ -181,11 +199,12 @@ export function mountAgentForm(host, {
     event.preventDefault();
     void create();
   });
-  form.querySelector("[data-create-start-over]").onclick = () => onStartOver();
+  startOverButton.onclick = () => { void startOver(); };
   form.querySelector("[data-create-cancel]").onclick = () => onCancel();
   paint();
 
   return {
+    say,
     focus: () => form.querySelector("[name=inbox-create-placement]:checked")?.focus({ preventScroll: true }),
     dispose: () => { host.innerHTML = ""; },
   };

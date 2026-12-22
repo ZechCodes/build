@@ -20,7 +20,7 @@
 import "../styles/inboxCreate.css";
 import { openModal, modalDialogHtml } from "./modal.js";
 import { esc, messageOf } from "./text.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { uiAddress } from "./localUiState.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
@@ -29,6 +29,7 @@ import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } 
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
 import { closeAgentCreate } from "./inboxAgentLedger.js";
+import { holdsAgentDraft, openDraftSlot } from "./inboxDraftSlot.js";
 import { openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
@@ -40,6 +41,8 @@ const KINDS = Object.freeze({
 
 const TITLE_ID = "inbox-create-title";
 const NEW_PROJECT = "__new__";
+const START_OVER_UNSAVED = "Build couldn’t start over because it couldn’t save the change. Your draft is still here. Try again.";
+const OTHER_DRAFT_KEPT = "Started over. This newer draft was saved in another tab.";
 
 const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: kind });
 
@@ -123,7 +126,7 @@ function mountAgentPanel(host, context) {
     call: creationCall(project.deviceId),
     capabilities: () => bridgeCapabilities(project.deviceId),
     creationId: () => record.creationId,
-    onChange: () => { if (!create.isHeld()) context.save(); },
+    onChange: () => { if (!create.isHeld()) context.slot.save(); },
     onSubmit: create.start,
     onWorkspaceCreated: create.keepWorkspace,
     onRefused: create.refuse,
@@ -176,11 +179,8 @@ export function openInboxCreate(kind, options = {}) {
   const picker = dialog.querySelector("[data-create-project]");
   const panelHost = dialog.querySelector("[data-create-panel]");
 
-  // The record is read once, at mount. Later readbacks are this modal's own
-  // writes, and adopting them would swap out the draft the form is editing.
-  const address = draftAddress(kind);
-  const saved = watchUiState(address, () => {}, { debounceMs: 180 });
-  const save = ({ now = false, value = record } = {}) => (now ? saved.write({ ...value }) : saved.schedule({ ...value }));
+  const slot = openDraftSlot(draftAddress(kind), record);
+  const holdPicker = (held) => { picker.disabled = held; };
 
   /** Close, then go to `route`. A reader who already dismissed the modal, or
    *  who left `page` since, stays where they are. */
@@ -192,8 +192,8 @@ export function openInboxCreate(kind, options = {}) {
     });
   }
 
-  const panelContext = (project) => ({ project, record, address, options, finish, save, madeWorkspaces: state.madeWorkspaces,
-    startOver, isDismissed: modal.isClosing, holdPicker: (held) => { picker.disabled = held; } });
+  const panelContext = (project) => ({ project, record, slot, options, finish, madeWorkspaces: state.madeWorkspaces,
+    startOver, isDismissed: modal.isClosing, holdPicker });
 
   function mountPanel() {
     state.panel?.dispose();
@@ -214,17 +214,37 @@ export function openInboxCreate(kind, options = {}) {
     dialog.querySelector("[data-project-error]").hidden = true;
     state.projectKey = projectKey;
     record.projectKey = projectKey;
-    void save();
+    slot.save();
     paintPicker();
     mountPanel();
   }
 
-  /** Drop the agent draft and the earlier create it belongs to. */
-  function startOver() {
-    void closeAgentCreate(record.creationId);
+  /** Drop the agent draft and the earlier create it belongs to. Throws with
+   *  both kept when the create could not be closed. A draft another tab has
+   *  saved since is not this one's to drop, so the form goes on with it. */
+  async function startOver() {
+    holdPicker(true);
+    await slot.pause();
+    if (!await closeAgentCreate(record.creationId)) {
+      await slot.resume({ restore: true });
+      holdPicker(false);
+      throw new Error(START_OVER_UNSAVED);
+    }
+    const clearing = slot.clear();
     for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
+    const other = await clearing;
+    if (other) Object.assign(record, await openingAgentRecord(other, lists));
+    if (!state.done) showFresh();
+  }
+
+  /** Mount the panel again on the record as it now is. */
+  function showFresh() {
+    state.projectKey = initialProjectKey(state.choices, record.projectKey);
+    paintPicker();
     mountPanel();
-    void save({ now: true });
+    void slot.resume();
+    holdPicker(false);
+    if (holdsAgentDraft(record)) state.panel?.say(OTHER_DRAFT_KEPT);
     picker.focus({ preventScroll: true });
   }
 
@@ -273,7 +293,7 @@ export function openInboxCreate(kind, options = {}) {
     state.done = true;
     state.away?.();
     state.panel?.dispose();
-    saved.dispose();
+    slot.dispose();
   }
 
   picker.addEventListener("change", () => {
@@ -287,7 +307,7 @@ export function openInboxCreate(kind, options = {}) {
   const preferredProject = () => (record.recovered || record.workspaceRequest
     ? record.projectKey : options.projectKey || record.projectKey) || "";
 
-  const ready = saved.ready.then((value) => spec.opening(value, lists)).then((value) => {
+  const ready = slot.ready.then((value) => spec.opening(value, lists)).then((value) => {
     if (state.done) return;
     Object.assign(record, value || {});
     const preferred = preferredProject();

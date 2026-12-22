@@ -31,8 +31,9 @@ import { canAnswer, contextFor, deviceContextIdentity, onDeviceStateChanged, res
 import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
 import { appSettingsCategory, isAppSettings, isAppSettingsIndex } from "./core/appSettingsRoute.js";
 import { deviceSettingsCategory, isDeviceSettingsIndex, sameDeviceSettings } from "./core/deviceSettingsRoute.js";
+import { isDeviceDashboard } from "./core/deviceDashboardRoute.js";
 import { isProjectSettings } from "./core/projectSettingsRoute.js";
-import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
+import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeDashboardHistory, writeSettingsHistory } from "./core/settingsHistory.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
@@ -178,6 +179,11 @@ function applyRoute(route, { trigger, replaceEntry, ...entry } = {}) {
     renderSettingsEntry();
     return;
   }
+  if (isDeviceDashboard(route)) {
+    writeDashboardHistory(hash, trigger);
+    renderSettingsEntry(focusDashboardTitle);
+    return;
+  }
   acceptWorkRoute(hash, entry);
 }
 
@@ -212,13 +218,13 @@ function acceptProjectSettings(previous, route, hash, trigger) {
 
 /** A pushed entry fires no hashchange, so the page it names is rendered here,
  *  once the view that navigated has settled. */
-function renderSettingsEntry() {
+function renderSettingsEntry(focusPage = focusSettingsHeading) {
   acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
     if (!mayRender() || App.route !== standing) return;
     render();
-    focusSettingsHeading();
+    focusPage();
   });
 }
 
@@ -463,6 +469,9 @@ const SETTINGS_SURFACES = [
   { stays: sameDeviceSettings, isIndex: isDeviceSettingsIndex, category: deviceSettingsCategory },
 ];
 
+const focusDashboardTitle = () =>
+  document.querySelector("[data-dashboard-title]")?.focus({ preventScroll: true });
+
 function returnFromSettings(previous, route) {
   const surface = SETTINGS_SURFACES.find(({ stays }) => stays(previous, route));
   if (surface?.isIndex(route)) focusSettingsSection(surface.category(previous));
@@ -473,6 +482,7 @@ function returnFromSettings(previous, route) {
 const FOCUS_RETURNS = [
   [isProjectSettings, returnFromProjectSettings],
   [isSettingsEntry, returnFromSettings],
+  [isDeviceDashboard, restoreSettingsTrigger],
 ];
 
 function followRouteLink(event) {

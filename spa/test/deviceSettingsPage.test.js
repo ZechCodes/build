@@ -80,12 +80,12 @@ describe("a device's settings page", () => {
 
   it("moves between categories without mounting again, so typed text stays", async () => {
     await open(device("a", "general"));
-    const field = find("input");
+    const field = find("[data-settings-content] input");
     field.value = "typed";
     expect(follow(device("a", "agents"))).toBe(true);
     expect(find("#device-settings-heading").textContent).toBe("Agents");
     expect(follow(device("a", "general"))).toBe(true);
-    expect(find("input")).toBe(field);
+    expect(find("[data-settings-content] input")).toBe(field);
     expect(field.value).toBe("typed");
     expect(settings).toHaveBeenCalledTimes(1);
   });
@@ -111,7 +111,7 @@ describe("a device's settings page", () => {
     expect(dispose).toHaveBeenCalledOnce();
     refuse(new Error("The first device failed"));
     await new Promise((done) => setTimeout(done));
-    expect(find("input").value).toBe("b");
+    expect(find("[data-settings-content] input").value).toBe("b");
     expect(root().textContent).not.toContain("The first device failed");
   });
 

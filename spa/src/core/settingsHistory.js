@@ -1,4 +1,4 @@
-// The history entries App settings and a device's settings write.
+// The history entries App settings, a device's settings and its dashboard write.
 //
 // A visit opens on its own entry, so Back returns to the page that was left.
 // `steps` counts the entries between here and that page; it is missing when a
@@ -16,11 +16,16 @@ export const isSettingsEntry = (route) => isAppSettings(route) || isDeviceSettin
 const visit = () => history.state?.settings;
 const oneMore = (count) => count && count + 1;
 
-function pushFrom(trigger, hash, settings) {
+function pushFrom(trigger, hash, entry) {
   // Only the latest way out of an entry says where coming back to it lands.
   const { projectSettingsReturn: _earlier, ...state } = history.state || {};
   history.replaceState({ ...state, settingsReturn: { id: trigger?.id } }, "");
-  history.pushState({ settings }, "", hash);
+  history.pushState(entry, "", hash);
+}
+
+/** A dashboard page opens on its own entry too, so Back finds what it left. */
+export function writeDashboardHistory(hash, trigger = document.activeElement) {
+  if (hash !== location.hash) pushFrom(trigger, hash, null);
 }
 
 const opensCategory = (previous, route) =>
@@ -58,7 +63,7 @@ export function writeSettingsHistory(previous, route, hash, { trigger = document
   if (hash === location.hash) return;
   if (replaceEntry || takesOver(previous, route) && !staysOn(previous, route)) replaceSurface(route, hash);
   else if (staysOn(previous, route)) writeWithin(previous, route, hash);
-  else pushFrom(trigger, hash, openingOf(previous, route));
+  else pushFrom(trigger, hash, { settings: openingOf(previous, route) });
 }
 
 /** What an entry keeps when the surface on it writes its own link again. */

@@ -130,7 +130,8 @@ it.each([390, 1280])("opens the overview and its settings by keyboard, and Back 
     await page.locator('[data-device-overview="workstation"]').focus();
     await page.keyboard.press("Enter");
     await hashIs(page, OVERVIEW);
-    expect(await page.locator("#connection-device-menu").isVisible()).toBe(false);
+    await page.locator("#connection-device-menu").waitFor({ state: "hidden" });
+    await focused(page, "[data-dashboard-title]");
     await page.locator("#device-dashboard-settings").focus();
     const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
     expect(outline).not.toBe("none");
@@ -141,6 +142,7 @@ it.each([390, 1280])("opens the overview and its settings by keyboard, and Back 
     await focused(page, "#device-dashboard-settings");
     await page.goBack();
     await hashIs(page, "#/inbox");
+    await focused(page, "#connection-status-button");
   }, { width, height: 900, hasTouch: width <= 760 });
 }, 30_000);
 

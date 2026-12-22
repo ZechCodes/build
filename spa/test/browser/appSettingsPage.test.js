@@ -183,7 +183,7 @@ it.each([390, 1280].flatMap((width) => Object.keys(DEVICE_RETURNS).map((way) => 
       await openDeviceFromMenu(page);
       // One device's settings lead to another's on the same entry.
       const entries = await page.evaluate(() => history.length);
-      await page.locator('[data-settings-device="laptop"]').click();
+      await page.locator('a[data-settings-device="laptop"]').click();
       await hashIs(page, "#/device/laptop/settings");
       expect(await page.evaluate(() => history.length)).toBe(entries);
       await followAppSettingsLink(page);

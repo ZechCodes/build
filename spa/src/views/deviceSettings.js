@@ -17,7 +17,7 @@ import { deviceSettingsAddress, watchSettingsRecord } from "../core/settingsReco
 import { mountBridgeUpdatePanel } from "../core/bridgeUpdatePanel.js";
 import { scopedCompactionEditorHtml, mountScopedCompactionEditor } from "../core/scopedCompactionEditor.js";
 import { mountHttpTransportControls } from "../core/httpTransportControls.js";
-import { settingsConnection } from "./deviceSettings/connection.js";
+import { settingsConnection } from "./deviceSettings/settingsConnection.js";
 import { deactivateDeviceHtml, mountDeactivateDevice } from "./deviceSettings/deactivate.js";
 import { deviceLabelHtml, mountDeviceLabel } from "./deviceSettings/labelForm.js";
 import { mountProjectsFolder, projectsFolderHtml } from "./deviceSettings/projectsFolder.js";
@@ -27,13 +27,13 @@ const categoryHtml = (id, html) => `<div data-settings-category="${id}">${html}<
 const titleHtml = (name) => `<a class="btn mini" href="#/account/settings">Local settings</a>
     <div class="board-head"><div><h1 id="device-settings-title">${esc(name)} settings</h1><p>How agents run on this machine.</p></div></div>`;
 
-const pageHtml = (name, embedded) => `
+const pageHtml = ({ id, name }, embedded) => `
     ${embedded ? "" : titleHtml(name)}
     <div class="device-settings-notice">
       <p id="device-settings-status" role="status" aria-live="polite"></p>
       <button class="btn mini" id="device-settings-retry" hidden>Retry</button>
     </div>
-    ${categoryHtml("general", deviceLabelHtml(name) + projectsFolderHtml(name, deviceId))}
+    ${categoryHtml("general", deviceLabelHtml(name) + projectsFolderHtml(name, id))}
     ${categoryHtml("connection", '<div class="panel" id="device-http-transport"></div>')}
     <div id="device-bridge-panels">${devicePanelHostsHtml()}</div>
     ${categoryHtml("compaction", scopedCompactionEditorHtml({ scope: "device", prefix: "device-compaction" }))}
@@ -59,7 +59,7 @@ export async function renderDeviceSettings(options = {}) {
     root.innerHTML = NOT_FOUND;
     return;
   }
-  root.innerHTML = pageHtml(device.name, embedded);
+  root.innerHTML = pageHtml(device, embedded);
   if (category) showDeviceCategory(root, category);
   await mountDevice(root, device, options);
 }

@@ -1078,7 +1078,7 @@ const dynamicSites = {
     ") . rpc ( ... asked )"
   ],
   // #275: the settings page's own session; its callers name mapped settings methods.
-  "views/deviceSettings/connection.js": [
+  "views/deviceSettings/settingsConnection.js": [
     "session . call ( ... asked )"
   ],
   "views/projectChanges.js": [

@@ -6,7 +6,8 @@
 // where list and conversation share one panel.
 
 import { setHidden } from "../dom.js";
-import { ICON_CHEVRON_LEFT, ICON_EXTERNAL_LINK, ICON_X } from "./icons.js";
+import { backButtonHtml } from "./backBadge.js";
+import { ICON_EXTERNAL_LINK, ICON_X } from "./icons.js";
 import { layoutMenuButtonHtml } from "./layoutMenu.js";
 import { PIN_CLASS } from "./pinControl.js";
 import { esc } from "./text.js";
@@ -16,7 +17,7 @@ const OPEN_IN_PROJECT = "[data-chat-open-project]";
 const OPEN_LABEL = "Open in project";
 
 export const inboxBackHtml = (className, attributes = "data-chat-back") =>
-  `<button type="button" class="${className}" ${attributes} aria-label="Back to Inbox" title="Back to Inbox">${ICON_CHEVRON_LEFT}</button>`;
+  backButtonHtml(className, attributes);
 
 export const projectsBackHtml = (className) =>
   inboxBackHtml(className, "data-projects-back");

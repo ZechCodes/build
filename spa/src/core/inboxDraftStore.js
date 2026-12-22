@@ -82,7 +82,7 @@ export const discardShelved = (entry) => changeShelf((drafts) => {
   return drafts;
 });
 
-const DRAFT_PLACES = Object.freeze({ slot: "slot", shelf: "shelf", none: "" });
+const PLACES = Object.freeze({ slot: "slot", shelf: "shelf", none: "" });
 
 /**
  * Save a stamped draft: in the slot when it may replace what is there,
@@ -98,15 +98,15 @@ export async function saveDraft(address, draft, { active, accepts = () => true }
     isPlaced = isAccepted && mayReplace(stored, draft);
     return isPlaced ? placedOver(stored, draft) : stored;
   }, active);
-  if (!committed || !isAccepted) return DRAFT_PLACES.none;
+  if (!committed || !isAccepted) return PLACES.none;
   if (isPlaced) {
     await takeOffShelf(draft.stamp);
-    return DRAFT_PLACES.slot;
+    return PLACES.slot;
   }
   if (holdsAgentDraft(draft) && revisionOf(draft) !== draft.stamp.base) {
-    return await putOnShelf(draft) ? DRAFT_PLACES.shelf : DRAFT_PLACES.none;
+    return await putOnShelf(draft) ? PLACES.shelf : PLACES.none;
   }
   // Back to where it started: only this form's own entry is out of date.
   await takeOffShelf({ form: draft.stamp.form });
-  return DRAFT_PLACES.none;
+  return PLACES.none;
 }

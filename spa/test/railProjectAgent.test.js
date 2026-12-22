@@ -43,6 +43,7 @@ vi.mock("../src/core/agentCanvas.js", () => ({
 const { App, resetApplication } = await import("../src/app.js");
 const { adoptBridgeSelection, adoptDeviceSession, contextFor } = await import("../src/core/deviceContexts.js");
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
+const { AWAITED_AGENT_MS } = await import("../src/core/awaitedAgent.js");
 const { resetChangeEvents } = await import("../src/core/changeEvents.js");
 const { resetOptimistic } = await import("../src/core/optimistic.js");
 const { wipeCache } = await import("../src/core/localCache.js");
@@ -528,13 +529,40 @@ describe("a rail mounted on the agent a URL named", () => {
     expect(addBubble()).toBeTruthy();
   });
 
-  it("leaves the rail on the workspace when the id names no conversation it can reach", async () => {
+  it("waits for an id it cannot reach, offering no composer, then settles on the workspace", async () => {
+    // The clock still runs, so the rail's own reads settle; the test moves it
+    // through the wait.
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
     owner = OWNER;
 
     await mountWorkspaceRail({ openAgentId: "gone" });
+    const waiting = async () => {
+      await painted(() => agentBubble("wa-1"));
+      expect(["Fix login redirect", "Sort the workspaces"]).not.toContain(headWho());
+      expect(projectBubble().classList.contains("active")).toBe(false);
+      expect(agentBubble("wa-1").classList.contains("active")).toBe(false);
+      expect(panel().querySelector("#railinput")).toBeNull();
+      expect(panel().querySelector("#railsend")).toBeNull();
+    };
+    await waiting();
+    await vi.advanceTimersByTimeAsync(AWAITED_AGENT_MS * 2 / 3);
+    await flush();
+    await waiting();
+
+    await vi.advanceTimersByTimeAsync(AWAITED_AGENT_MS);
+    await flush();
 
     expect(headWho()).toBe("Fix login redirect");
+    expect(agentBubble("wa-1").classList.contains("active")).toBe(true);
     expect(projectBubble().classList.contains("active")).toBe(false);
+    expect(panel().querySelector("#railinput")).toBeTruthy();
+    // Waiting and giving up only moved the reader: nothing was sent or made.
+    for (const method of ["thread.post", "agent.add", "project.ensure_conversation"]) {
+      expect(callsTo(method)).toEqual([]);
+    }
   });
 });
 

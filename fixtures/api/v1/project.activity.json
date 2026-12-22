@@ -1,5 +1,6 @@
 {
   "method": "project.activity",
+  "since": "3.61.0",
   "params": {
     "project_id": "proj-1",
     "from": "2026-12-01T05:00:00Z",
@@ -14,15 +15,15 @@
     "buckets": [
       {
         "at": "2026-12-21T14:30:00Z",
-        "commits": 3
+        "commits": 5
       },
       {
         "at": "2026-12-22T09:15:00Z",
         "commits": 1
       }
     ],
-    "total": 4,
-    "partial": false,
+    "total": 6,
+    "partial": true,
     "sources": [
       {
         "id": "source-1",
@@ -33,6 +34,14 @@
         "commits": 4
       },
       {
+        "id": "source-3",
+        "name": "archive",
+        "path": "/home/me/archive",
+        "status": "partial",
+        "branches": 2,
+        "commits": 2
+      },
+      {
         "id": "source-2",
         "name": "notes",
         "path": "/home/me/notes",
@@ -41,5 +50,11 @@
         "commits": 0
       }
     ]
-  }
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
 }

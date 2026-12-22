@@ -1,5 +1,6 @@
 {
   "method": "project.activity_commits",
+  "since": "3.61.0",
   "params": {
     "project_id": "proj-1",
     "from": "2026-12-22T05:00:00Z",
@@ -21,5 +22,12 @@
     ],
     "next_cursor": "6f1c0b7d5a9e4c3281d0f7b6a5e4d3c2.1797915600.1798002000.1797931211.4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     "partial": false
-  }
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "conflict",
+    "unavailable",
+    "internal"
+  ]
 }

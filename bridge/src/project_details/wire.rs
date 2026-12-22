@@ -235,26 +235,11 @@ fn measure_disk(app: &mut AppState, params: DiskParams) -> Result<Answer<Measure
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     #[test]
-    fn every_example_round_trips() {
-        let examples = [
-            include_str!("examples/project.activity.json"),
-            include_str!("examples/project.activity_commits.json"),
-            include_str!("examples/project.disk.json"),
-            include_str!("examples/project.measure_disk.json"),
-        ];
-        assert_eq!(examples.len(), methods().len());
-        for (example, (method, handler)) in examples.iter().zip(methods()) {
-            let example: Value = serde_json::from_str(example).unwrap();
-            assert_eq!(example["method"], *method);
-            handler.parse_params(&example["params"]).unwrap();
-            assert_eq!(
-                handler.round_trip_result(&example["result"]).unwrap(),
-                example["result"],
-                "{method}"
-            );
+    fn every_fixture_round_trips() {
+        for (method, _) in methods() {
+            crate::api::v1::testing::fixture_round_trips(methods(), method);
         }
     }
 }

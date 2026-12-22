@@ -1,0 +1,87 @@
+{
+  "method": "device.metrics_history",
+  "since": "3.61.0",
+  "params": {
+    "range": "24h"
+  },
+  "result": {
+    "now": "2026-12-22T03:10:05Z",
+    "range": "24h",
+    "from": "2026-12-21T03:10:05Z",
+    "to": "2026-12-22T03:10:05Z",
+    "status": "recording",
+    "series": [
+      {
+        "id": "cpu",
+        "kind": "cpu",
+        "label": "CPU",
+        "unit": "percent",
+        "bucket_seconds": 900,
+        "last_sampled_at": "2026-12-22T03:10:00Z",
+        "points": [
+          {
+            "start": "2026-12-22T02:30:00Z",
+            "first_sampled_at": "2026-12-22T02:30:07Z",
+            "last_sampled_at": "2026-12-22T02:44:52Z",
+            "average": 18.5,
+            "maximum": 61.2,
+            "samples": 60,
+            "total_bytes": null
+          },
+          {
+            "start": "2026-12-22T03:00:00Z",
+            "first_sampled_at": "2026-12-22T03:00:07Z",
+            "last_sampled_at": "2026-12-22T03:10:00Z",
+            "average": 12.4,
+            "maximum": 30.0,
+            "samples": 41,
+            "total_bytes": null
+          }
+        ]
+      },
+      {
+        "id": "memory",
+        "kind": "memory",
+        "label": "Memory",
+        "unit": "bytes",
+        "bucket_seconds": 900,
+        "last_sampled_at": "2026-12-22T03:10:00Z",
+        "points": [
+          {
+            "start": "2026-12-22T03:00:00Z",
+            "first_sampled_at": "2026-12-22T03:00:07Z",
+            "last_sampled_at": "2026-12-22T03:10:00Z",
+            "average": 21474836480.0,
+            "maximum": 22548578304.0,
+            "samples": 41,
+            "total_bytes": 67108864000
+          }
+        ]
+      },
+      {
+        "id": "drv_5f0c2a9b1e7d4c36",
+        "kind": "drive",
+        "label": "System drive",
+        "unit": "bytes",
+        "bucket_seconds": 900,
+        "last_sampled_at": "2026-12-22T03:10:04Z",
+        "points": [
+          {
+            "start": "2026-12-22T03:00:00Z",
+            "first_sampled_at": "2026-12-22T03:10:04Z",
+            "last_sampled_at": "2026-12-22T03:10:04Z",
+            "average": 410000000000.0,
+            "maximum": 410000000000.0,
+            "samples": 1,
+            "total_bytes": 500000000000
+          }
+        ]
+      }
+    ]
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
+}

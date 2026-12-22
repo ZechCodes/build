@@ -1,4 +1,4 @@
-//! The application adapter for `device.metrics`: which directories matter, and
+//! The application adapter for `device.metrics` and its history: which directories matter, and
 //! the background samples. Readings themselves never touch [`AppState`].
 
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::observation_reads::scopes::ScopeReadContext;
 use super::{AppMutex, AppState, DeferredWork, VerbReply};
+use crate::device_metrics::history::HistoryRange;
 use crate::device_metrics::{DeviceMetricsService, StorageRoot, SAMPLE_INTERVAL};
 
 /// The reply body. Waits on drives, so never call it holding the app mutex.
@@ -17,7 +18,23 @@ pub(in crate::app) fn answer(
     serde_json::to_value(metrics.read(roots)).map_err(|error| error.to_string())
 }
 
+/// The reply body of `device.metrics_history`. Reads the history file, so
+/// never call it holding the app mutex.
+pub(in crate::app) fn history_answer(
+    metrics: &DeviceMetricsService,
+    range: HistoryRange,
+) -> Result<Value, String> {
+    serde_json::to_value(metrics.history(range)).map_err(|error| error.to_string())
+}
+
 impl AppState {
+    pub(crate) fn defer_device_metrics_history(&mut self, range: HistoryRange) -> VerbReply {
+        let metrics = self.device_metrics.clone();
+        VerbReply::deferred(DeferredWork::External(Box::new(move || {
+            history_answer(&metrics, range)
+        })))
+    }
+
     /// Queue the readings for the drain, which takes them with the mutex released.
     pub(crate) fn defer_device_metrics(&mut self) -> VerbReply {
         let metrics = self.device_metrics.clone();

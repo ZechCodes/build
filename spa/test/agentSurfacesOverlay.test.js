@@ -308,7 +308,7 @@ describe("openSurfaceOverlay", () => {
 describe("the conversation header's menu", () => {
   it("offers one option per kind the agent has content in", async () => {
     await mount();
-    expect(surfaceMenuItems().map((item) => item.dataset.action)).toEqual([WORKFLOW_ENTRY_KIND, SHELL_ENTRY_KIND]);
+    expect(surfaceMenuItems().map((item) => item.dataset.action)).toEqual([SHELL_ENTRY_KIND, WORKFLOW_ENTRY_KIND]);
     expect(menuItem(SHELL_ENTRY_KIND).textContent).toContain("Shells");
     expect(menuItem(SHELL_ENTRY_KIND).textContent).toContain("1 running");
   });
@@ -369,7 +369,7 @@ describe("the conversation header's menu", () => {
     await mount();
     const groups = [...panel().querySelectorAll('.rail-surface-menu [role="group"]')];
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Show", "Detail", "Compact at", "Conversation"]);
-    expect([...groups[0].querySelectorAll(".mi")].map((item) => item.dataset.action)).toEqual([WORKFLOW_ENTRY_KIND, SHELL_ENTRY_KIND]);
+    expect([...groups[0].querySelectorAll(".mi")].map((item) => item.dataset.action)).toEqual([SHELL_ENTRY_KIND, WORKFLOW_ENTRY_KIND]);
     expect(conversationMenuActions()).toEqual([WATCH_ACTION]);
   });
 
@@ -450,7 +450,7 @@ describe("the agent's goal and observed checklist", () => {
 
     expect(panel().querySelector(".agent-observation-checklist")).toBe(null);
     const tasks = panel().querySelector('[data-surface-kind="checklist"]');
-    expect(tasks.textContent).toContain("Checklist");
+    expect(tasks.textContent).toContain("Todos");
     expect(tasks.textContent).toContain("0/1");
   });
 

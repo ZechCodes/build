@@ -45,7 +45,7 @@ const checklistSnapshot = {
 describe("surfacePills", () => {
   it("gives one pill per kind that has content, counting what is running in it", () => {
     expect(surfacePills(checklistSnapshot)).toEqual([
-      { kind: "checklist", label: "Checklist", count: 1, progress: "1/3" },
+      { kind: "checklist", label: "Todos", count: 1, progress: "1/3" },
     ]);
   });
 
@@ -73,7 +73,7 @@ describe("surfacePills", () => {
       subagents: [{ id: "a1", label: "Reader", state: "running" }],
       workflows: [{ id: "w1", name: "Review", state: "done" }],
     });
-    expect(pills.map((pill) => pill.kind)).toEqual(["workflows", "subagents", "shells", "checklist"]);
+    expect(pills.map((pill) => pill.kind)).toEqual(["subagents", "shells", "workflows", "checklist"]);
     expect(pills.map((pill) => pill.count)).toEqual([0, 1, 1, 0]);
   });
 });
@@ -82,7 +82,7 @@ describe("surfaceMenuOptions", () => {
   it("offers every kind with content, whatever the grace would say about its pill", () => {
     const settled = { shells: [{ id: "s1", state: "done" }], checklist: [{ id: "t1", state: "pending" }] };
     expect(surfacePills(settled)).toEqual([
-      { kind: "checklist", label: "Checklist", count: 0, progress: "0/1" },
+      { kind: "checklist", label: "Todos", count: 0, progress: "0/1" },
     ]);
     expect(surfaceMenuOptions(settled).map((option) => option.id)).toEqual([SHELL_ENTRY_KIND, "checklist"]);
   });
@@ -93,7 +93,7 @@ describe("surfaceMenuOptions", () => {
       checklist: [{ id: "t1", state: "completed" }],
     });
     expect(shells).toEqual({ id: SHELL_ENTRY_KIND, label: "Shells", description: "2 running" });
-    expect(checklist).toEqual({ id: "checklist", label: "Checklist", description: "1/1 completed" });
+    expect(checklist).toEqual({ id: "checklist", label: "Todos", description: "1/1 completed" });
   });
 
   it("offers nothing at all for a snapshot with no kinds", () => {

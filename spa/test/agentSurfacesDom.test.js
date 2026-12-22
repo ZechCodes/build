@@ -82,9 +82,9 @@ describe("the surface pills", () => {
     surfaces.set(snapshot());
 
     expect([...document.querySelectorAll(".surface-pill")].map((button) => button.dataset.surfaceKind)).toEqual([
-      WORKFLOW_ENTRY_KIND,
       AGENT_ENTRY_KIND,
       SHELL_ENTRY_KIND,
+      WORKFLOW_ENTRY_KIND,
       CHECKLIST_ENTRY_KIND,
     ]);
     expect(document.querySelector(".surface-viewer")).toBe(null);

@@ -54,6 +54,7 @@
 //! by an account before anything is written. `uninstall-service` removes it.
 
 mod daemon_secrets;
+mod state_instance_lock;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -81,8 +82,18 @@ use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
-    build_bridge::core_dump::report_fork_timing();
-    run_main_runtime(dispatch());
+    match std::env::args().nth(1).as_deref() {
+        Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
+        _ => {
+            let config = bridge_config();
+            // Take ownership before recovery can relaunch a helper that
+            // changes state. A lock error defers recovery until startup can
+            // establish that no other bridge is serving that state.
+            let (_state_locks, tasks_dir) =
+                state_instance_lock::acquire(&config).unwrap_or_else(|error| exit_startup(error));
+            run_main_runtime(serve(config, tasks_dir));
+        }
+    }
 }
 
 fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
@@ -96,15 +107,15 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
     runtime.shutdown_timeout(std::time::Duration::from_secs(1));
 }
 
-async fn dispatch() {
-    if std::env::args().nth(1).as_deref() == Some("--vault-format") {
+async fn dispatch(command: &str) {
+    if command == "--vault-format" {
         println!(
             "build-bridge vault-format {}",
             build_bridge::secrets::vault::format_floor::SUPPORTED_FORMAT
         );
         return;
     }
-    if std::env::args().nth(1).as_deref() == Some("install-runtime-launcher") {
+    if command == "install-runtime-launcher" {
         let result = std::env::current_exe()
             .and_then(|binary| build_bridge::runtime_launcher::install_sibling(&binary));
         if result.is_err() {
@@ -114,7 +125,7 @@ async fn dispatch() {
         return;
     }
     // Runtime retrieval must never resolve daemon configuration or open state.
-    if std::env::args().nth(1).as_deref() == Some("secrets") {
+    if command == "secrets" {
         let args: Result<Vec<_>, _> = std::env::args_os()
             .skip(2)
             .map(|arg| arg.into_string())
@@ -132,22 +143,21 @@ async fn dispatch() {
         Ok(config::Channel::Prod) => None,
         Err(error) => exit_startup(error),
     };
-    match std::env::args().nth(1).as_deref() {
-        Some("serve") | None => serve().await,
-        Some("mcp") => mcp_stdio(dev_config.as_ref()),
-        Some("provision") => provision(),
-        Some("pair") => pair().await,
-        Some("backup") => backup(),
-        Some("install-service") => install_service().await,
-        Some("uninstall-service") => uninstall_service(),
-        Some("update-helper") => update_helper(),
+    match command {
+        "mcp" => mcp_stdio(dev_config.as_ref()),
+        "provision" => provision(),
+        "pair" => pair().await,
+        "backup" => backup(),
+        "install-service" => install_service().await,
+        "uninstall-service" => uninstall_service(),
+        "update-helper" => update_helper(),
         // One repository's Git state for the workspace reclaim service, read
         // in a process of its own so the service can kill it at its budget.
-        Some("measure-git") => println!("{}", build_bridge::reclaim::git_reading_line()),
-        Some("--version") | Some("-V") => {
+        "measure-git" => println!("{}", build_bridge::reclaim::git_reading_line()),
+        "--version" | "-V" => {
             println!("build-bridge {}", env!("CARGO_PKG_VERSION"));
         }
-        Some(other) => {
+        other => {
             eprintln!(
                 "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service|uninstall-service|update-helper <job-path>|--version]"
             );
@@ -223,7 +233,8 @@ fn provision() {
     println!("{}", serde_json::to_string_pretty(&bundle).unwrap());
 }
 
-async fn serve() {
+async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
+    build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.
     relay::install_crypto_provider();
@@ -235,13 +246,12 @@ async fn serve() {
     // A power loss can remove the helper's transient service while leaving a
     // candidate that fails before full app construction. Relaunch recovery as
     // early as possible so that candidate cannot strand its prior binary.
-    let config = bridge_config();
     if config.channel == config::Channel::Prod {
         if let Err(error) = build_bridge::update::installer::ensure_recovery(&config.home) {
             eprintln!("bridge update recovery: {error}");
         }
     }
-    let runtime = match resolve_runtime_paths(config) {
+    let runtime = match resolve_runtime_paths(config, tasks_dir) {
         Ok(runtime) => runtime,
         Err(error) => exit_startup(error),
     };
@@ -317,7 +327,7 @@ fn configure_updates(app: AppState, runtime: &RuntimePaths) -> Result<AppState, 
     };
     let backend = build_bridge::update::release::ProductionBackend::new(
         home,
-        runtime.tasks_dir.clone(),
+        runtime.update_task_store().to_path_buf(),
         managed_binary.unwrap_or(running_binary),
         replaceable_development_build,
     );
@@ -386,7 +396,17 @@ struct RuntimePaths {
     qa_agent: bool,
 }
 
-fn resolve_runtime_paths(config: BridgeConfig) -> Result<RuntimePaths, String> {
+impl RuntimePaths {
+    /// Keep the configured path so the installer can detect a symlink at its leaf.
+    fn update_task_store(&self) -> &std::path::Path {
+        &self.config.tasks_dir
+    }
+}
+
+fn resolve_runtime_paths(
+    config: BridgeConfig,
+    tasks_dir: std::path::PathBuf,
+) -> Result<RuntimePaths, String> {
     // Placeholders and completed checkouts must hash the same canonical root.
     std::fs::create_dir_all(&config.worktrees).map_err(|error| {
         format!(
@@ -408,7 +428,6 @@ fn resolve_runtime_paths(config: BridgeConfig) -> Result<RuntimePaths, String> {
         std::env::var("BRIDGE_QA_AGENT").as_deref(),
         Ok("1") | Ok("true")
     );
-    let tasks_dir = config.tasks_dir.clone();
     let state_root = config.task_state_root();
     let harness_context = HarnessContext::resolved_for_channel(
         config.mcp_socket.clone(),
@@ -577,7 +596,7 @@ fn construct_app(runtime: &RuntimePaths, identity: &DeviceIdentity) -> Result<Ap
         .with_projects_dir_default(config.projects_dir.clone())
         .with_config(&runtime.config_path)
         .map_err(|error| format!("cannot load config: {error}"))?;
-    app.with_task_store(&runtime.tasks_dir)
+    app.with_resolved_task_store(&runtime.tasks_dir, &config.tasks_dir)
         .map_err(|error| task_store_startup_error(&runtime.tasks_dir, &error))?
         .with_secret_vault(&config.state_root, &identity.device_id)
         .map_err(|error| format!("cannot open device secret vault: {error}"))
@@ -1665,6 +1684,35 @@ mod tests {
         assert!(!valid_release_repo("ZechCodes/build-releases/other"));
         assert!(!valid_release_repo("../build-releases"));
         assert!(!valid_release_repo("ZechCodes/repo\nExecStart=/other"));
+    }
+
+    #[test]
+    fn updater_uses_the_configured_symlink_and_refuses_to_update_the_store() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("state/store");
+        std::fs::create_dir_all(&target).unwrap();
+        let configured = root.path().join("state/tasks");
+        std::os::unix::fs::symlink(&target, &configured).unwrap();
+        let config = build_bridge::config::resolve(
+            |key| (key == "BRIDGE_TASKS_DIR").then(|| configured.to_string_lossy().into_owned()),
+            &root.path().join("home"),
+        )
+        .unwrap();
+        let resolved = config.resolve_tasks_dir().unwrap();
+        let runtime = super::resolve_runtime_paths(config, resolved.clone()).unwrap();
+
+        assert_eq!(runtime.tasks_dir, resolved);
+        assert_eq!(runtime.update_task_store(), configured);
+        let error = build_bridge::update::installer::create_job(
+            &runtime.config.home,
+            runtime.update_task_store(),
+            &root.path().join("build-bridge"),
+            "0.0.1",
+            "e2bfe0a5-cb01-4823-b310-e85f60fd33cd",
+            false,
+        )
+        .expect_err("the updater must refuse the linked store");
+        assert_eq!(error, "symlinked task store cannot be updated safely");
     }
 
     /// A config as `install-service` resolves one, from no environment at all.

@@ -1118,9 +1118,20 @@ impl AppState {
     /// when the daemon died as `interrupted`, and abandon tasks whose worktrees are
     /// gone. A corrupt task file is a hard error naming the file — boot fails
     /// rather than silently dropping a task.
-    pub fn with_task_store(mut self, dir: impl Into<std::path::PathBuf>) -> Result<Self, String> {
+    pub fn with_task_store(self, dir: impl Into<std::path::PathBuf>) -> Result<Self, String> {
         let dir = dir.into();
-        let parent = dir
+        self.with_resolved_task_store(&dir, &dir)
+    }
+
+    /// Open the store at the path resolved during locking. Validate the
+    /// harness state root against the configured path so a symlink at the
+    /// task directory's leaf does not move the harness or upload ledger.
+    pub fn with_resolved_task_store(
+        mut self,
+        dir: &std::path::Path,
+        configured_dir: &std::path::Path,
+    ) -> Result<Self, String> {
+        let parent = configured_dir
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."));
@@ -1134,7 +1145,10 @@ impl AppState {
             ));
         }
         let config = self.config_value(&self.projects_dir, self.default_harness, self.isolation);
-        let stored = load_stored_tasks(dir, self.config_loaded_from_disk.then_some(&config))?;
+        let stored = load_stored_tasks(
+            dir.to_path_buf(),
+            self.config_loaded_from_disk.then_some(&config),
+        )?;
         self.restore_stored_tasks(stored)?;
         self.task_admission_seed = arc_swap::ArcSwap::from_pointee(
             self.store

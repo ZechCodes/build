@@ -120,7 +120,9 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 
 fn ready_to_execute(path: &Path, mut on_busy: impl FnMut()) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(1);
-    let mut probe = crate::core_dump::command(path);
+    // The probe needs the target's exec errno. The shim reports a failed exec
+    // through its exit status, which cannot distinguish ETXTBSY from other errors.
+    let mut probe = crate::core_dump::forked_command(path);
     // With no arguments SOURCE exits 2 before resolving a bridge or reading
     // launch authority. A successful exec proves no writable description of
     // this inode remains, including descriptions retained by fork children.
@@ -240,6 +242,12 @@ mod tests {
     }
 
     fn retained_writer_child_actor(mode: &str) {
+        crate::core_dump::protect_credentials().unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            crate::core_dump::command(std::env::current_exe().unwrap()).get_program(),
+            "/proc/self/exe",
+        );
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("build-bridge");
         let runtime = directory.path().join(".build-runtime");

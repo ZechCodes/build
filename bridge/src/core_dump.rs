@@ -27,10 +27,10 @@ pub fn report_fork_timing() {
 
 /// Ordinary children retain the launcher's core policy. On Linux, once the
 /// policy is installed, the command spawns this executable as a shim that
-/// restores the policy and then execs `program` in the same process, so the
-/// spawn never forks the daemon (see `restore_shim`). A program a direct spawn
-/// would not find keeps [`forked_command`], so the spawn still fails with
-/// `NotFound`.
+/// restores the policy and then execs `program` in the same process. The
+/// shim keeps the command eligible for `posix_spawn` (see `restore_shim`).
+/// Programs the shim cannot preflight use [`forked_command`] to preserve
+/// direct spawn errors such as `NotFound`.
 ///
 /// Callers that add their own `pre_exec` hook must use [`forked_command`]: the
 /// shim would run after their hook and replace the policy it set.
@@ -44,11 +44,11 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     forked_command(program)
 }
 
-/// Ordinary children that take their own `pre_exec` hook. A pre-exec hook
-/// forces Rust's fork path, so the atfork restoration also runs for simple
-/// commands that would otherwise use posix_spawn (which bypasses atfork
-/// handlers). Forking copies the daemon's page tables while it holds the
-/// memory-map lock, so prefer [`command`] where no hook is needed.
+/// Direct spawning for callers that require exec errors or a custom hook.
+/// On Linux a pre-exec hook forces Rust's fork path, so atfork restoration
+/// runs even for commands that could otherwise use `posix_spawn`. Forking
+/// copies the daemon's page tables while it holds the memory-map lock, so
+/// prefer [`command`] when the shim can meet the caller's requirements.
 pub fn forked_command(program: impl AsRef<OsStr>) -> Command {
     let command = new_command(program.as_ref());
 

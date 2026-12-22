@@ -145,17 +145,34 @@ keeps the soft limit at zero and produces a startup warning, rather than
 failing with `EINVAL`. Other policy installation errors fail startup before
 credential reads.
 
-Ordinary command constructors force fork, and an allocation-free
-`pthread_atfork` child hook restores the captured limit/filter. It opens its
-proc filter before clearing child dumpability changes ownership, then uses raw
-`getrlimit` to clamp both restored limits to the current hard limit. This also
-handles an operator lowering the bridge's hard limit after startup. Existing
-portable-pty and libgit2 fork paths need no dependency changes. The child stays
-non-dumpable while it holds inherited daemon memory; exec resets that flag. A
-child that never execs keeps that memory protected and its restored limits,
-without allocation, locks or logging in the hook. The committed
-`core_dump_command_guard` test prevents raw command construction outside the
-protected factory in production sources.
+On Linux, `core_dump::command` normally uses the restore shim in
+`bridge/src/core_dump/restore_shim.rs`. It starts `/proc/self/exe` without
+a pre-exec hook so Rust can use `posix_spawn` and avoid copying the daemon's
+page tables. Before `main`, the shim restores the launcher's core limit
+and dump filter in its fresh address space and execs the target in the
+same process. Restoration clamps both limits to the current hard limit.
+
+`core_dump::forked_command` forces a full fork for programs the shim cannot
+preflight, including relative paths, so callers get direct spawn errors.
+The runtime launcher readiness probe uses it for the target's `ETXTBSY`
+errno. The hosted connector, webhook sandbox, and PR hook writer use it
+for their own pre-exec work. Forks through portable-pty and libgit2 also
+use the registered policy hook when they reach `pthread_atfork`. For an
+ordinary full fork, the allocation-free child hook opens the proc filter
+before clearing dumpability, then restores the filter and clamps the
+limits to the current hard limit. The child stays non-dumpable while it
+holds inherited daemon memory, and exec resets that flag. The
+`core_dump_command_guard` test checks that production commands use the
+protected factory.
+
+For renewed fork-latency investigation, start with `fork_timing slow_fork`
+in the daemon log. The `serve` reporter in
+`bridge/src/core_dump/fork_timing.rs` logs recorded forks of at least 10 ms
+with running totals for the samples processed through that line and a
+separate count of dropped samples. Faster forks after the last line have
+no published total until another slow fork is logged. The hook sees only
+forks that reach `pthread_atfork`. The thread ID is the only attribution
+in the log.
 
 Connector spawns use a scoped const-TLS marker to skip ordinary restoration,
 keeping the daemon policy across fork. Their own pre-exec hook sets both core
@@ -2532,9 +2549,18 @@ cannot fix it asks the user on the task).
   an older schema refuse the newer store before startup writes.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
-  published. Concurrent normal daemon opens of the same store are unsupported;
-  there is no single-instance lock here that makes them impossible. Backup is a
-  separate supported open and must not run startup maintenance.
+  published. Before opening state, `serve` takes a nonblocking, exclusive
+  process-owned advisory lock on `bridge-instance.lock` at the channel state
+  root, the configured task-state root, and the resolved task store's parent
+  when it differs. The daemon opens the resolved store path. The files stay
+  in place and the kernel releases the locks when the process exits,
+  including after runtime shutdown. Deploy and rollback stop the old unit
+  before starting its replacement. Older binaries need the same
+  stop-before-start discipline.
+  `buildctl migrate` apply and rollback still require both units stopped, and
+  treat a leftover lock file as operational metadata. Live migration preview
+  and the online backup subcommand read through SQLite without taking the
+  daemon's lock or running startup maintenance.
 - **JSON files**: projects and settings in `~/.build/config.json`
   (`bridge/src/app/config/`), the device identity in `~/.build/identity.json`
   (`bridge/src/identity.rs`), workspace manifests `.build-workspace.json`
@@ -4243,10 +4269,12 @@ until the last look passes. One that cannot be put back keeps it and is
 logged as staged for manual recovery; Build never deletes it. A copy also
 stays held when the bridge stops between the move and the last look. Every
 sweep counts the held entries and their allocated bytes onto the lifecycle
-record as `held_trash` (`{entries, bytes}`, absent when nothing is held;
-`bridge/src/reclaim/held.rs`), whether or not pruning is on, and logs the
-count whenever it changes, so an operator can recover or delete the copies
-by hand. A count that cannot finish keeps the last one. Writes into
+record as `held_trash` (absent when nothing is held), whether or not
+pruning is on, and logs changes so an operator can recover or delete the copies
+by hand. Once the top-level listing finishes, an incomplete size walk reports
+the new `entries` and the measured `bytes` with `bytes_partial: true`. If the
+listing cannot finish, the sweep keeps the previous report without logging a
+change. Writes into
 build output are not activity, before or during the prune. The last look
 also reads the holds, including every sharing workspace's linked tasks, and
 the conversation again under the lock with the reservation still held; a

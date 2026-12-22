@@ -193,11 +193,19 @@ it("keeps the same focused menu inside its bound when Tasks arrive during its op
       animation.currentTime = animation.effect.getTiming().duration / 3;
       window.__openingAnimation = animation;
       menu.querySelector('[role="slider"]').focus({ preventScroll: true });
-      return { height: menu.getBoundingClientRect().height, paused: animation.playState === "paused" };
+      const box = menu.getBoundingClientRect();
+      const centerX = box.left + box.width / 2;
+      return {
+        height: box.height,
+        topHit: menu.contains(document.elementFromPoint(centerX, box.top + 8)),
+        bottomHit: menu.contains(document.elementFromPoint(centerX, box.bottom - 8)),
+        paused: animation.playState === "paused",
+      };
     });
     expect(opening.paused).toBe(true);
-    expect(opening.height).toBeGreaterThan(0);
-    expect(opening.height).toBeLessThan(menuHeight);
+    expect(opening.height).toBeCloseTo(menuHeight, 0);
+    expect(opening.topHit).toBe(true);
+    expect(opening.bottomHit).toBe(false);
     // The original reveal began before this observer. Any further animation,
     // close, replacement, or focus loss from the cache update is a violation.
     await observeCompactionMenu(page);

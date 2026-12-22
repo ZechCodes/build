@@ -22,7 +22,12 @@ fn a_delayed_working_snapshot_does_not_restore_the_clock_after_eof() {
         let mut app = fixture.state.lock().unwrap();
         let instance = app.session_registry.session_instance(&fixture.key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &fixture.agent, &instance);
     }
@@ -37,13 +42,51 @@ fn a_delayed_working_snapshot_does_not_restore_the_clock_after_eof() {
 }
 
 #[test]
+fn stale_tab_final_context_does_not_replace_the_last_executions_reading() {
+    let mut fixture = Fixture::passive();
+    let mut latest = snapshot(AgentStatus::Ended { code: Some(0) }, STOP);
+    latest.context = Some(TurnContext {
+        context_tokens: 321,
+        cache_read_tokens: 54,
+    });
+    let mut older = snapshot(AgentStatus::Ended { code: Some(0) }, STOP);
+    older.context = Some(TurnContext {
+        context_tokens: 987,
+        cache_read_tokens: 65,
+    });
+    fixture.observe_final_reports_in_exit_order(&latest, &older);
+
+    assert_eq!(fixture.durable_agent().last_context_tokens, Some(321));
+}
+
+#[test]
+fn stale_tab_final_usage_limit_does_not_stop_the_agent_or_limit_its_provider() {
+    let mut fixture = Fixture::passive();
+    let latest = snapshot(AgentStatus::Ended { code: Some(0) }, STOP);
+    let older = snapshot(AgentStatus::Ended { code: Some(1) }, STOP).limited(
+        crate::harness::usage_limit::UsageLimited {
+            said: "superseded provider reported a limit".into(),
+            resets_at: None,
+        },
+    );
+    fixture.observe_final_reports_in_exit_order(&latest, &older);
+
+    assert!(fixture.state.lock().unwrap().usage_limits.is_empty());
+}
+
+#[test]
 fn a_working_report_received_after_session_exit_cannot_reopen_the_clock() {
     let fixture = Fixture::passive();
     {
         let mut app = fixture.state.lock().unwrap();
         let instance = app.session_registry.session_instance(&fixture.key).unwrap();
         app.session_registry
-            .end_agent_stream_if_current(&fixture.key, &fixture.session, &instance)
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
             .unwrap();
         app.record_agent_session_end(OWNER, &fixture.agent, &instance);
         app.on_agent_mcp_action(
@@ -168,6 +211,52 @@ impl Fixture {
             agent,
             clock,
         }
+    }
+
+    fn observe_final_reports_in_exit_order(
+        &mut self,
+        latest: &SessionStatusSnapshot,
+        older: &SessionStatusSnapshot,
+    ) {
+        let root = self._directory.path().join("redirected");
+        std::fs::create_dir(&root).unwrap();
+        let (key, session, instance) = {
+            let mut app = self.state.lock().unwrap();
+            app.runs.get_mut(OWNER).unwrap().worktree.path = root.clone();
+            let key = insert_agent_tab(
+                &mut app,
+                &root,
+                OWNER,
+                &self.agent,
+                DictatedSession::reporting(AgentStatus::Waiting),
+            );
+            let tab = app.session_registry.agent_snapshot(&key).unwrap();
+            let instance = tab.instance.unwrap();
+            assert!(app.session_registry.owns_execution(&instance));
+            assert!(app.session_registry.agent_stream_is_open(&self.key));
+            (key, tab.session, instance)
+        };
+        let mut latest_pump =
+            StatusPublicationProbe::new(&self.state, key.clone(), &session, instance);
+
+        self.end_status_tab(&key, &session);
+        assert!(!latest_pump.observe(latest));
+        self.end_status_tab(&self.key, &self.session);
+        assert!(!self.pump.observe(older));
+    }
+
+    fn end_status_tab(&self, key: &TabKey, session: &Arc<dyn AgentSession>) {
+        let mut app = self.state.lock().unwrap();
+        let instance = app.session_registry.session_instance(key).unwrap();
+        app.session_registry
+            .end_agent_stream_if_current(
+                key,
+                session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
+            .unwrap();
+        app.record_agent_session_end(OWNER, &self.agent, &instance);
     }
 
     fn observe(&mut self, snapshot: &SessionStatusSnapshot) -> Value {

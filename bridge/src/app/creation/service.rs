@@ -3,8 +3,34 @@ use crate::app::AppMutex;
 use crate::execution::CallContext;
 use crate::timing::LoggedAppLock;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Weak};
 use std::time::{Duration, Instant};
+
+/// Tracks settlement only for operations with an admission in flight.
+#[derive(Default)]
+pub(in crate::app) struct CreationDispatches(Mutex<HashMap<String, Weak<AtomicBool>>>);
+
+impl CreationDispatches {
+    fn watch(&self, operation_id: &str) -> Arc<AtomicBool> {
+        let mut watches = self.0.lock().unwrap();
+        watches.retain(|_, watch| watch.strong_count() != 0);
+        let watch = watches.entry(operation_id.to_owned()).or_default();
+        if let Some(settled) = watch.upgrade() {
+            return settled;
+        }
+        let settled = Arc::new(AtomicBool::new(false));
+        *watch = Arc::downgrade(&settled);
+        settled
+    }
+
+    pub(super) fn settle(&self, operation_id: &str) {
+        let watch = self.0.lock().unwrap().remove(operation_id);
+        if let Some(settled) = watch.and_then(|watch| watch.upgrade()) {
+            settled.store(true, Ordering::Release);
+        }
+    }
+}
 
 pub(in crate::app) fn dispatch(
     state: &Arc<AppMutex>,
@@ -21,15 +47,23 @@ pub(in crate::app) fn dispatch(
     if !worker_running(state) {
         return ApiError::unavailable("creation executor could not start").into_reply(id);
     }
-    let result = serde_json::from_value::<WriteMetadata>(metadata)
-        .map_err(|e| ApiError::invalid_params(e.to_string()))
-        .and_then(|metadata| admit(state, method, params, metadata));
-    match result {
+    let metadata = match serde_json::from_value::<WriteMetadata>(metadata) {
+        Ok(metadata) => metadata,
+        Err(error) => return ApiError::invalid_params(error.to_string()).into_reply(id),
+    };
+    // Observe before reading the journal. The worker signals under the same
+    // state guard it uses to release the claims.
+    let settled = state.creation_dispatches.watch(&metadata.operation_id);
+    match admit(state, method, params, metadata) {
         Err(error) => error.into_reply(id),
         Ok(record) => {
+            #[cfg(test)]
+            tests::at_boundary(tests::Boundary::DispatchAdmitted);
             let wakeup = {
                 let mut app = super::claims::lock(state, "creation.dispatch", &record.execution);
-                if !matches!(record.state.as_str(), "succeeded" | "failed") {
+                if !settled.load(Ordering::Acquire)
+                    && !matches!(record.state.as_str(), "succeeded" | "failed")
+                {
                     app.track_creation_workspace(&record.execution);
                     if let Err(error) = app.hold_creation_sources(&record.execution) {
                         eprintln!("restore creation sources: {error}");

@@ -48,7 +48,7 @@ fn save_run_record(
     kind: RunMutationKind<'_>,
 ) -> Result<(), String> {
     #[cfg(test)]
-    save_probe::before_sql();
+    save_probe::at_save_boundary();
     match kind {
         RunMutationKind::Post(acceptance) => {
             acceptance.check_owner(&record.id)?;

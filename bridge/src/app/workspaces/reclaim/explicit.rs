@@ -13,6 +13,7 @@
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::workspaces::branch_delete::BranchDeletion;
 use crate::app::workspaces::deletion::Removal;
+use crate::app::workspaces::lifecycle_claims::ReclaimLease;
 use crate::app::workspaces::removal_aliases::RemovalAliases;
 use crate::app::{AppState, DeferredGit, DeferredWork, VerbReply};
 use crate::reclaim::containment::{ValidatedBoundary, WorkspaceBoundary};
@@ -24,13 +25,12 @@ use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 struct ReclaimClaim {
     workspace: Workspace,
     boundary: WorkspaceBoundary,
     revision: TopologyRevision,
-    reserved_since: Instant,
+    lease: ReclaimLease,
     actor: Actor,
     params: Value,
     policy: ReclaimPolicy,
@@ -106,7 +106,11 @@ impl DeferredGitWork for MeasureBeforeReclaim {
             ProbePhase::Initial => claim.policy.budget(stop),
             ProbePhase::Final => claim.policy.final_check_budget(stop),
         };
-        let mut blockers = git_holds(&claim.workspace, &claim.boundary, &claim.policy, &budget);
+        let mut blockers = if claim.lease.live() {
+            git_holds(&claim.workspace, &claim.boundary, &claim.policy, &budget)
+        } else {
+            vec![crate::reclaim::HOLD_UNMEASURED]
+        };
         if !self.aliases.physically_current() {
             blockers.push(crate::reclaim::HOLD_UNMEASURED);
         }
@@ -120,8 +124,8 @@ impl DeferredGitWork for MeasureBeforeReclaim {
 
     fn invalidate(&self, _: &mut AppState) {}
 
-    fn wake_delivery_after_refusal(&self, app: &AppState) -> bool {
-        self.claim.reservation(app).is_none()
+    fn wake_delivery_after_refusal(&self, _: &AppState) -> bool {
+        !self.claim.lease.live()
     }
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
@@ -172,16 +176,8 @@ impl ReclaimClaim {
         }))
     }
 
-    fn reservation<'a>(&self, app: &'a AppState) -> Option<&'a super::ReclaimReservation> {
-        app.reclaim_reserved
-            .get(&self.workspace.id)
-            .filter(|reservation| reservation.since == self.reserved_since)
-    }
-
     fn release(&self, app: &mut AppState) {
-        if self.reservation(app).is_some() {
-            app.release_reservation(&self.workspace.id);
-        }
+        app.release_reservation(&self.workspace.id, &self.lease);
     }
 
     fn checked_workspace(
@@ -193,9 +189,7 @@ impl ReclaimClaim {
             .workspaces
             .get(&self.workspace.id)
             .ok_or_else(|| format!("unknown workspace_id: {}", self.workspace.id))?;
-        if !self
-            .reservation(app)
-            .is_some_and(super::ReclaimReservation::live)
+        if !self.lease.live()
             || app.workspace_removal_busy(&workspace.id)
             || app.workspace_has_moving_source(workspace)
             || app.workspace_contains_pending_shell(&workspace.id)
@@ -249,9 +243,9 @@ impl AppState {
             .workspaces
             .topology_revision(&workspace.id)
             .ok_or_else(|| format!("unknown workspace_id: {}", workspace.id))?;
-        self.reserve_workspace(&workspace.id);
+        let lease = self.reserve_workspace(&workspace.id);
         let claim = Arc::new(ReclaimClaim {
-            reserved_since: self.reclaim_reserved[&workspace.id].since,
+            lease,
             workspace,
             boundary,
             revision,

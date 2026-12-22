@@ -40,4 +40,8 @@ impl ActivityProbe {
         let timer = self.0.frame_clock.frame("agent.activity");
         self.0.consume_report(report, timer)
     }
+
+    pub(in crate::app) fn close(&self) {
+        self.0.closed();
+    }
 }

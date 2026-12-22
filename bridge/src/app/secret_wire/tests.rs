@@ -615,7 +615,7 @@ fn registry_secret_fixture() -> Fixture {
 }
 
 fn assert_registry_job_keeps_secrets_available(f: &mut Fixture) {
-    assert!(f.app.active_device_registry_jobs > 0);
+    assert!(f.app.device_registry_job_count() > 0);
     let store = f.app.store.as_ref().unwrap().clone();
     assert!(store
         .writer()
@@ -695,7 +695,7 @@ fn assert_registry_job_keeps_secrets_available(f: &mut Fixture) {
             )
             .is_ok());
         assert!(f.app.dispatch_api_with_context("secrets.revoke", &json!({"scope":scope,"secret_id":id,"operation_id":uuid::Uuid::new_v4().to_string()}), Some(&user)).is_ok());
-        assert!(f.app.active_device_registry_jobs > 0);
+        assert!(f.app.device_registry_job_count() > 0);
     }
 }
 

@@ -1,5 +1,4 @@
 //! Display names and forward-looking source membership on an environment.
-use super::source_edits::EnvironmentSourceMove;
 use crate::app::projects::scoped_source_edit::SourceEditOperation;
 use crate::app::projects::{canonical_source_path, ProjectSource};
 use crate::app::{require_str, AppState};
@@ -159,11 +158,7 @@ impl AppState {
             return Err("an environment must have at least one source".into());
         }
         self.refuse_environment_source_move(&id, source)?;
-        let held = EnvironmentSourceMove {
-            environment: id.clone(),
-            projects: self.environment_project_ids(&id),
-        };
-        held.begin(self);
+        let held = self.claim_environment_source_moves(&id, &self.environment_project_ids(&id));
         let revision = self
             .projects
             .environment_source_topology_revision(&id, &source_id);
@@ -181,8 +176,8 @@ impl AppState {
             },
             None,
             vec![],
-            move |app, result| {
-                held.end(app);
+            move |_, result| {
+                drop(held);
                 result
             },
             move |app| {

@@ -157,18 +157,6 @@ impl<'a, T> ReservedGuard<'a, T> {
         drop(self.state);
         self.operation.leave()
     }
-
-    /// The spawn predicate and Condvar must stay paired with the std guard.
-    /// The caller may only pass this guard straight into wait_timeout.
-    pub(super) fn release_for_wait(self) -> MutexGuard<'a, Protected<T>> {
-        assert!(self
-            .operation
-            .grant()
-            .covers(&scopes::ScopeKey::Device, scopes::ScopeMode::Exclusive));
-        drop(self.state);
-        drop(self.operation);
-        self.data
-    }
 }
 
 impl<T> std::ops::Deref for ReservedGuard<'_, T> {

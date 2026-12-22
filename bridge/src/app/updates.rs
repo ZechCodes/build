@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::execution::CallContext as SessionSender;
+use crate::timing::LoggedAppLock;
 use crate::update::{AdmissionGate, UpdateService, UpdateState, UpdateStatus};
 
 impl AppState {
@@ -29,7 +30,7 @@ impl AppState {
                 interval.tick().await;
                 let checking = Arc::clone(&app);
                 let (service, working_agents) = off_the_workers(move || {
-                    let app = checking.lock().unwrap();
+                    let app = LoggedAppLock::lock_device_read(&checking, "update.check");
                     (app.update_service(), app.update_has_working_agents())
                 })
                 .await;

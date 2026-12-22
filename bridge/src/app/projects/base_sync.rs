@@ -11,6 +11,7 @@
 
 use crate::app::git::deferred::{acquire_validated, validate_topology};
 use crate::app::runtime::deferred::BoardNoticeTiming;
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::workspaces::filesystem_claims::{
     FilesystemLease, GitRegistrations, GitSourceFootprint,
 };
@@ -564,14 +565,10 @@ fn local_base_commits(subject: &SyncSubject) -> usize {
 /// Sync independent repositories side by side. Aliases sharing refs are
 /// prepared together under one acquisition of their common Git directory.
 ///
-/// A cut's app sections hold shared Device (#11 S9), never across Git. Every
-/// conflict they check lives in a device-wide registry that its writers
-/// change in one app-mutex hold and publish as a lease or revision: Git
-/// registrations (common-dir aliases), reclaim reservations, removal and
-/// source-sync leases (deletion registrations), project deletion fences, and
-/// source-move revisions of projects, environments and workspace sources.
-/// Shared Device admits narrow grants beside the cut and keeps out exclusive
-/// Device writers, such as publication, rewires and the periodic service.
+/// Registration discovery reads shared Device. Each group's admission and
+/// revalidation share its source owners, including the members of an
+/// environment-owned source. The filesystem leases and move revisions carry
+/// those checks across Git, where neither the app mutex nor a grant is held.
 pub(in crate::app) fn sync_before_cut(
     subjects: &[SyncSubject],
     state: Option<&std::sync::Weak<AppMutex>>,
@@ -582,8 +579,8 @@ pub(in crate::app) fn sync_before_cut(
     let state = state.and_then(std::sync::Weak::upgrade);
     let state = state.as_deref();
     let registrations = state.map(|state| {
-        let mut inputs =
-            cut_section(state, "project.cut.registrations").capture_git_registrations();
+        let mut inputs = LoggedAppLock::lock_device_read(state, "project.cut.registrations")
+            .capture_git_registrations();
         for subject in subjects {
             inputs.include_saved_source(&subject.path);
         }
@@ -622,7 +619,7 @@ fn sync_cut_group(
 ) -> Result<Vec<Synced>, String> {
     let (moves, filesystem) = shared
         .map(|(state, registrations)| {
-            cut_section(state, "project.cut.claim").claim_cut_sources(
+            cut_section(state, "project.cut.claim", &group).claim_cut_sources(
                 &group,
                 &common_dir,
                 registrations,
@@ -638,7 +635,7 @@ fn sync_cut_group(
         "Another source operation is still running; try creating the workspace again.",
         || {
             if let Some(state) = state {
-                let app = cut_section(state, "project.cut.validate");
+                let app = cut_section(state, "project.cut.validate", &group);
                 for subject in &group {
                     subject.validate(&app)?;
                 }
@@ -656,7 +653,8 @@ fn sync_cut_group(
         return Err(super::MOVED_GIT_SOURCE.to_string());
     }
     let synced = group
-        .into_iter()
+        .iter()
+        .cloned()
         .map(|subject| sync_for_a_cut(subject, deadline));
     let mut synced = synced.collect::<Result<Vec<_>, _>>()?;
     drop(held);
@@ -665,7 +663,7 @@ fn sync_cut_group(
     }
     if let Some(state) = state {
         let refresh = {
-            let app = cut_section(state, "project.cut.revalidate");
+            let app = cut_section(state, "project.cut.revalidate", &group);
             validate_topology(&moves)?;
             for sync in &mut synced {
                 sync.subject.validate(&app)?;
@@ -683,12 +681,33 @@ fn sync_cut_group(
     Ok(synced)
 }
 
-/// One app section of a workspace cut: shared Device, see `sync_before_cut`.
 fn cut_section<'a>(
     state: &'a AppMutex,
     callsite: &'static str,
+    group: &[SyncSubject],
 ) -> LoggedAppLock<'a, AppState, fn(&str)> {
-    LoggedAppLock::lock_device_read(state, callsite)
+    let owners = cut_move_owners(group);
+    LoggedAppLock::lock_planned(state, callsite, |app| {
+        let mut scope = ScopeSet::builder().shared(&OwnerChain::default(), ScopeLevel::Device);
+        for &owner in &owners {
+            if app.projects.environment(owner).is_some() {
+                for project in app.environment_project_ids(owner) {
+                    scope = scope.shared(&OwnerChain::project(project), ScopeLevel::Project);
+                }
+            } else {
+                scope = scope.shared(&OwnerChain::project(owner), ScopeLevel::Project);
+            }
+        }
+        Some(scope.build())
+    })
+}
+
+fn cut_move_owners(group: &[SyncSubject]) -> std::collections::BTreeSet<&str> {
+    group
+        .iter()
+        .filter(|subject| subject.origin != SyncOrigin::Retry || subject.enabled)
+        .map(|subject| subject.project_id.as_str())
+        .collect()
 }
 
 fn observe_cut_repositories(
@@ -807,41 +826,37 @@ impl AppState {
         }
     }
 
-    fn capture_sync_move_revisions(
-        &mut self,
-        owner: &str,
-    ) -> Result<Vec<TopologyRevision>, String> {
+    fn capture_sync_move_revisions(&self, owner: &str) -> Result<Vec<TopologyRevision>, String> {
         let moved = || super::MOVED_GIT_SOURCE.to_string();
         if self.projects.environment(owner).is_some() {
             let environment = self
-                .source_moves
-                .environment_idle_revision(owner)
+                .projects
+                .environment_source_move_revision(owner)
                 .ok_or_else(moved)?;
             let mut revisions = vec![environment];
             for member in self.environment_project_ids(owner) {
-                revisions.push(self.source_moves.idle_revision(&member).ok_or_else(moved)?);
+                revisions.push(
+                    self.projects
+                        .project_source_move_revision(&member)
+                        .ok_or_else(moved)?,
+                );
             }
             Ok(revisions)
         } else {
             Ok(vec![self
-                .source_moves
-                .idle_revision(owner)
+                .projects
+                .project_source_move_revision(owner)
                 .ok_or_else(moved)?])
         }
     }
 
     fn capture_cut_move_revisions(
-        &mut self,
+        &self,
         group: &[SyncSubject],
     ) -> Result<Vec<TopologyRevision>, String> {
-        let projects: std::collections::BTreeSet<_> = group
-            .iter()
-            .filter(|subject| subject.origin != SyncOrigin::Retry || subject.enabled)
-            .map(|subject| subject.project_id.as_str())
-            .collect();
         let mut revisions = Vec::new();
-        for project in projects {
-            revisions.extend(self.capture_sync_move_revisions(project)?);
+        for owner in cut_move_owners(group) {
+            revisions.extend(self.capture_sync_move_revisions(owner)?);
         }
         Ok(revisions)
     }

@@ -184,18 +184,16 @@ fn legacy_delivery_batch_finishes_once_per_status_and_preserves_sparse_selection
         before,
         "duplicates and delayed uncertainty must not mint new mutation counters"
     );
-    for samples in captured {
-        let method = &samples["agent.deliver"];
-        assert_eq!(method["entered.finisher.save"]["count"], 1, "{samples}");
-        assert_eq!(
-            method["entered.publication.global"]["count"], 1,
-            "{samples}"
-        );
-        assert_eq!(
-            method["entered.sql.write"]["count"], 2,
-            "one status transaction and one owner save: {samples}"
-        );
-    }
+    let submitted = &captured[0]["agent.deliver"];
+    assert!(
+        submitted.get("entered.finisher.save").is_none(),
+        "{submitted}"
+    );
+    assert_eq!(submitted["entered.sql.write"]["count"], 1, "{submitted}");
+    let sent = &captured[1]["agent.deliver"];
+    assert_eq!(sent["entered.finisher.save"]["count"], 1, "{sent}");
+    assert_eq!(sent["entered.publication.global"]["count"], 1, "{sent}");
+    assert_eq!(sent["entered.sql.write"]["count"], 2, "{sent}");
 }
 
 #[test]
@@ -364,4 +362,160 @@ fn frozen_legacy_delivery_batch_ignores_an_agent_rebound_to_another_conversation
         assert_eq!(store.thread_items(&replacement).unwrap(), before.0);
         assert_eq!(store.total_changes(), before.1);
     }
+}
+
+fn post_to_legacy_session(fixture: &LegacyBatch, body: &str) -> SessionLog {
+    let log = SessionLog::default();
+    let mut app = fixture.state.lock().unwrap();
+    let root = app.entity_agent_root(&fixture.owner).unwrap();
+    insert_agent_tab(
+        &mut app,
+        &root,
+        &fixture.owner,
+        &fixture.agent,
+        DictatedSession::reporting(AgentStatus::Waiting).recording_into(&log),
+    );
+    app.set_agent_name(&fixture.owner, &fixture.agent, "Delivery")
+        .unwrap();
+    let posted = app.handle(req(
+        "thread.post",
+        json!({"entity_id": fixture.owner, "body":body}),
+    ));
+    assert_eq!(posted["ok"], true, "{posted}");
+    log
+}
+
+#[test]
+fn delivery_regression_legacy_bookkeeping_failure_leaves_input_retryable() {
+    let fixture = LegacyBatch::new();
+    let log = post_to_legacy_session(&fixture, "deliver on retry");
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("store/build.db")).unwrap();
+    connection
+        .execute_batch(
+            "
+        CREATE TRIGGER refuse_submitted_owner_save BEFORE UPDATE ON agents
+        WHEN EXISTS (
+            SELECT 1 FROM thread_items WHERE agent_id = NEW.id
+            AND json_extract(item, '$.data.delivery_status') = 'submitted'
+        )
+        BEGIN SELECT RAISE(ABORT, 'submitted owner save failed'); END;
+    ",
+        )
+        .unwrap();
+
+    deliver_pending_agent_turns(&fixture.state);
+    assert!(log.turns().is_empty());
+    {
+        let app = fixture.state.lock().unwrap();
+        app.require_store().unwrap().recover_operations().unwrap();
+    }
+    let message = |expected| {
+        assert_eq!(
+            fixture
+                .messages()
+                .into_iter()
+                .find(|message| message.body == "deliver on retry")
+                .unwrap()
+                .delivery_status,
+            expected
+        );
+    };
+    message(None);
+    connection
+        .execute_batch("DROP TRIGGER refuse_submitted_owner_save")
+        .unwrap();
+    deliver_pending_agent_turns(&fixture.state);
+    assert_eq!(log.turns().len(), 1);
+    assert!(log.turns()[0].contains("deliver on retry"));
+    message(Some(MessageDeliveryStatus::Sent));
+}
+
+#[test]
+fn delivery_regression_second_owner_save_cannot_strand_submitted_input() {
+    let fixture = LegacyBatch::new();
+    let log = post_to_legacy_session(&fixture, "must reach provider");
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("store/build.db")).unwrap();
+    connection
+        .execute_batch(
+            "
+        CREATE TABLE submitted_owner_updates (count INTEGER);
+        INSERT INTO submitted_owner_updates VALUES (0);
+        CREATE TRIGGER refuse_second_submitted_owner_save BEFORE UPDATE ON agents
+        WHEN EXISTS (
+            SELECT 1 FROM thread_items WHERE agent_id = NEW.id
+            AND json_extract(item, '$.data.delivery_status') = 'submitted'
+        )
+        BEGIN
+            UPDATE submitted_owner_updates SET count = count + 1;
+            SELECT CASE WHEN (SELECT count FROM submitted_owner_updates) > 1
+                THEN RAISE(ABORT, 'later owner save fails') END;
+        END;
+    ",
+        )
+        .unwrap();
+    deliver_pending_agent_turns(&fixture.state);
+    connection
+        .execute_batch("DROP TRIGGER refuse_second_submitted_owner_save")
+        .unwrap();
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .require_store()
+        .unwrap()
+        .recover_operations()
+        .unwrap();
+    assert_eq!(
+        log.turns().len(),
+        1,
+        "the Submitted transaction is sufficient for handoff"
+    );
+    assert!(log.turns()[0].contains("must reach provider"));
+    assert_eq!(
+        fixture
+            .messages()
+            .into_iter()
+            .find(|message| message.body == "must reach provider")
+            .unwrap()
+            .delivery_status,
+        Some(MessageDeliveryStatus::Sent)
+    );
+}
+
+#[tokio::test]
+async fn review_regression_legacy_submission_error_retries_without_an_external_drain() {
+    use std::time::Duration;
+
+    let fixture = LegacyBatch::new();
+    let log = post_to_legacy_session(&fixture, "send when the store recovers");
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("store/build.db")).unwrap();
+    connection
+        .execute_batch(
+            "
+        CREATE TRIGGER refuse_review_retry BEFORE UPDATE ON thread_items
+        WHEN json_extract(NEW.item, '$.data.delivery_status') = 'submitted'
+        BEGIN SELECT RAISE(ABORT, 'injected temporary submission failure'); END;
+    ",
+        )
+        .unwrap();
+
+    deliver_pending_agent_turns(&fixture.state);
+    assert!(log.turns().is_empty());
+    assert_eq!(fixture.state.lock().unwrap().delivery_queue.queued_len(), 1);
+    connection
+        .execute_batch("DROP TRIGGER refuse_review_retry")
+        .unwrap();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while log.turns().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the failed submission should schedule its own retry");
+    assert_eq!(log.turns().len(), 1);
+    assert!(log.turns()[0].contains("send when the store recovers"));
 }

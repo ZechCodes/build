@@ -70,6 +70,7 @@ fn agent_tab(
             session_instance: Some(row.clone()),
             screen: None,
             live: true,
+            end: Default::default(),
             call_sequences: HashMap::new(),
             last_delivered_at: None,
         },
@@ -153,6 +154,31 @@ fn claim_take_and_settle_are_infallible() {
     assert!(registry.claim_is_held(&key));
     registry.settle_spawn_claim(claim);
     assert!(!registry.claim_is_held(&key));
+}
+
+#[test]
+fn global_fences_agent_spawn_claim_follows_agent_across_checkout_changes() {
+    let mut registry = SessionRegistry::new();
+    let original = TabKey::agent(Path::new("/original"), "agent-a");
+    let moved = TabKey::agent(Path::new("/moved"), "agent-a");
+    let unrelated = TabKey::agent(Path::new("/original"), "agent-b");
+    let claim = registry.take_spawn_claim(original);
+    assert!(matches!(
+        registry.spawn_availability(&moved, "owner", "agent-a", false),
+        SpawnAvailability::Claimed(_)
+    ));
+    assert!(!registry.claim_is_held(&moved));
+    assert!(matches!(
+        registry.spawn_availability(&unrelated, "owner", "agent-b", false),
+        SpawnAvailability::Available
+    ));
+    assert!(registry.pending_agent_within(Path::new("/original")));
+    assert!(!registry.pending_agent_within(Path::new("/moved")));
+    registry.settle_spawn_claim(claim);
+    assert!(matches!(
+        registry.spawn_availability(&moved, "owner", "agent-a", false),
+        SpawnAvailability::Available
+    ));
 }
 
 #[test]
@@ -305,6 +331,7 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
         &key,
         &session,
         &instance,
+        SessionEndReason::ProviderExit,
         LifecycleDiagnostic {
             event: "synthetic_end",
             origin: "test",
@@ -318,7 +345,20 @@ fn ending_or_removing_the_exact_session_revokes_its_secret_capability() {
         .authenticate("agent-a", "synthetic-token")
         .is_none());
     registry.install_secret_token("synthetic-replacement".into(), None, caller);
-    registry.test_remove_tab(&key);
+    let end = registry.test_tab(&key).unwrap().end.clone();
+    registry.retire_tab(
+        &key,
+        "closed",
+        LifecycleDiagnostic {
+            event: "synthetic_retirement",
+            origin: "test",
+            reason: None,
+            operation_id: None,
+            provider_thread_id: None,
+            caller: None,
+        },
+    );
+    assert_eq!(end.reason(), Some(SessionEndReason::ProviderExit));
     assert!(authority
         .authenticate("agent-a", "synthetic-replacement")
         .is_none());

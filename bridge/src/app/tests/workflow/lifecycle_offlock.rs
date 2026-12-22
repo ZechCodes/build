@@ -1,5 +1,6 @@
 use super::*;
-use crate::app::AppMutex;
+use crate::app::{AppMutex, DeferredWork};
+use crate::lifecycle::{PendingRow, Performed, WorktreeChange, WorktreeMutation};
 
 /// Run one frame against shared state without blocking the calling test.
 pub(in crate::app::tests) fn frame_on_a_thread(
@@ -8,9 +9,20 @@ pub(in crate::app::tests) fn frame_on_a_thread(
     method: &'static str,
     params: Value,
 ) -> std::sync::mpsc::Receiver<Value> {
+    frame_on_a_thread_with(state, session_id, method, params, || {})
+}
+
+pub(in crate::app::tests) fn frame_on_a_thread_with(
+    state: &Arc<AppMutex>,
+    session_id: &'static str,
+    method: &'static str,
+    params: Value,
+    before_dispatch: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Receiver<Value> {
     let (answered, answers) = std::sync::mpsc::channel();
     let state = Arc::clone(state);
     std::thread::spawn(move || {
+        before_dispatch();
         let peers = state.lock().unwrap().peers_slot();
         let response = dispatch_frame(
             &state,
@@ -30,6 +42,186 @@ pub(in crate::app::tests) fn pending_on_the_board(board: &Value) -> Vec<Value> {
         .as_array()
         .unwrap_or_else(|| panic!("the board ships its pending rows: {board:?}"))
         .clone()
+}
+
+enum ClaimWork {
+    Success,
+    Failure,
+    Panic,
+}
+
+impl WorktreeMutation for ClaimWork {
+    type Output = ();
+
+    fn perform(self) -> Result<Performed<()>, String> {
+        match self {
+            Self::Success => Ok(Performed {
+                change: WorktreeChange::nothing(),
+                output: (),
+            }),
+            Self::Failure => Err("lifecycle work failed".into()),
+            Self::Panic => panic!("lifecycle work panicked off-lock"),
+        }
+    }
+}
+
+fn claim_row() -> PendingRow {
+    PendingRow::creating(
+        "same".into(),
+        Some("project".into()),
+        "Same checkout".into(),
+    )
+}
+
+fn claim_reply(_: &mut AppState, result: Result<(), String>) -> Result<Value, String> {
+    result.map(|()| Value::Null)
+}
+
+#[test]
+fn lifecycle_claim_releases_when_work_panics_before_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused").shared();
+    let job = {
+        let mut app = state.lock().unwrap();
+        let work = app
+            .reserve_lifecycle(claim_row(), ClaimWork::Panic, claim_reply)
+            .unwrap();
+        let job = app.claim_deferred(DeferredWork::Lifecycle(Box::new(work)), None);
+        assert!(app.row_claiming(&claim_row()).is_some());
+        assert_eq!(app.device_registry_job_count(), 1);
+        assert_eq!(
+            app.read_view.load().get_owned("board.list", "").unwrap()["pending"][0]["entity_id"],
+            "same"
+        );
+        job
+    };
+
+    let worker = std::thread::spawn(move || {
+        let _ = job.run();
+    });
+    assert!(
+        worker.join().is_err(),
+        "work must unwind before it can settle"
+    );
+
+    let mut app = state.lock().unwrap();
+    assert_eq!(app.device_registry_job_count(), 0);
+    assert_eq!(
+        app.read_view.load().get_owned("board.list", "").unwrap()["pending"],
+        json!([])
+    );
+    let replacement = app
+        .reserve_lifecycle(claim_row(), ClaimWork::Success, claim_reply)
+        .expect("conflicting work must be accepted after the original job panics");
+    assert_eq!(app.pending_rows_json().len(), 1);
+    drop(app);
+    let outcome = replacement.run();
+    let mut app = state.lock().unwrap();
+    assert!(app.apply_lifecycle(outcome).is_ok());
+    assert!(app.pending_rows_json().is_empty());
+}
+
+#[test]
+fn lifecycle_claim_is_held_through_successful_and_failed_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused");
+    for (work, fails) in [(ClaimWork::Success, false), (ClaimWork::Failure, true)] {
+        let outcome = app
+            .reserve_lifecycle(
+                claim_row(),
+                work,
+                |app: &mut AppState, result: Result<(), String>| {
+                    assert!(
+                        app.reserve_row(claim_row()).is_err(),
+                        "apply still owns the claim"
+                    );
+                    claim_reply(app, result)
+                },
+            )
+            .unwrap()
+            .run();
+        assert_eq!(app.apply_lifecycle(outcome).is_err(), fails);
+        assert!(app.row_claiming(&claim_row()).is_none());
+        assert!(app.pending_rows_json().is_empty());
+    }
+}
+
+#[test]
+fn lifecycle_claim_releases_unrun_work_and_unapplied_outcomes_under_the_app_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused").shared();
+    for run in [false, true] {
+        let mut app = state.lock().unwrap();
+        let work = app
+            .reserve_lifecycle(claim_row(), ClaimWork::Success, claim_reply)
+            .unwrap();
+        let job = app.claim_deferred(DeferredWork::Lifecycle(Box::new(work)), None);
+        if run {
+            drop(app);
+            let outcome = job.run();
+            app = state.lock().unwrap();
+            assert!(app.row_claiming(&claim_row()).is_some());
+            drop(outcome);
+        } else {
+            drop(job);
+        }
+        assert!(app.row_claiming(&claim_row()).is_none());
+        assert_eq!(app.device_registry_job_count(), 0);
+        assert!(app.pending_rows_json().is_empty());
+    }
+}
+
+#[test]
+fn lifecycle_claim_releases_when_apply_panics_under_the_app_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused").shared();
+    let job = state
+        .lock()
+        .unwrap()
+        .reserve_lifecycle(
+            claim_row(),
+            ClaimWork::Success,
+            |app: &mut AppState, _: Result<(), String>| -> Result<Value, String> {
+                assert!(app.row_claiming(&claim_row()).is_some());
+                std::panic::panic_any("apply panicked");
+            },
+        )
+        .unwrap();
+    let outcome = job.run();
+    let mut app = state.lock().unwrap();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = app.apply_lifecycle(outcome);
+    }))
+    .expect_err("apply intentionally panicked");
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"apply panicked"));
+    assert!(app.row_claiming(&claim_row()).is_none());
+    assert!(app.pending_rows_json().is_empty());
+}
+
+#[test]
+fn global_fences_lifecycle_settlement_releases_only_its_project_claim() {
+    use crate::lifecycle::PendingState;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused");
+    let row = |project: &str| {
+        let mut row =
+            PendingRow::on_directory("same".into(), project.into(), PendingState::Updating);
+        row.project_id = Some(project.into());
+        row
+    };
+    let first = app.reserve_row(row("project-one")).unwrap();
+    let _second = app.reserve_row(row("project-two")).unwrap();
+
+    drop(first);
+
+    assert!(app.row_claiming(&row("project-one")).is_none());
+    assert!(app.row_claiming(&row("project-two")).is_some());
+    assert_eq!(
+        app.pending_rows_json().len(),
+        1,
+        "the other project keeps its row"
+    );
 }
 
 /// Two dispatches of the same words name the same branch, and the branch is

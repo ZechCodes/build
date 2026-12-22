@@ -1,5 +1,6 @@
 use super::reconcile::{reconcile_background, SyncResult};
-use super::scheduler::Scheduler;
+use super::scheduler::{retry_delay, Scheduler};
+use super::PublicationOutcome;
 use crate::store::Store;
 use crate::watch::metadata::{metadata_roots, MetadataCallback, MetadataWatchers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -26,7 +27,33 @@ pub(super) struct Worker {
     identities: MetadataTasks,
     scanning: Option<Scan>,
     poll_after: Instant,
-    invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+    publish: super::SyncPublication,
+    pending_publications: VecDeque<PendingPublication>,
+}
+
+struct PendingPublication {
+    result: SyncResult,
+    sql_retry: Option<SqlRetry>,
+}
+
+struct SqlRetry {
+    after: Instant,
+    failures: u32,
+}
+
+impl PendingPublication {
+    fn fresh(result: SyncResult) -> Self {
+        Self {
+            result,
+            sql_retry: None,
+        }
+    }
+
+    fn same_owner(&self, result: &SyncResult) -> bool {
+        self.result.task_id == result.task_id
+            && self.result.project_path == result.project_path
+            && self.result.workspace_id == result.workspace_id
+    }
 }
 #[derive(Default)]
 struct Scan {
@@ -46,11 +73,18 @@ enum MetadataWork {
 impl Worker {
     #[cfg(test)]
     pub(super) fn new(store: Store, invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>) -> Self {
-        Self::new_admitted(store, invalidate, Arc::new(|_| Some(Box::new(()))))
+        Self::new_admitted(
+            store,
+            Arc::new(move |result| {
+                invalidate(result.clone());
+                PublicationOutcome::Complete
+            }),
+            Arc::new(|_| Some(Box::new(()))),
+        )
     }
     pub(super) fn new_admitted(
         store: Store,
-        invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+        publish: super::SyncPublication,
         admission: super::SyncAdmission,
     ) -> Self {
         let (sender, events) = mpsc::sync_channel(128);
@@ -66,13 +100,41 @@ impl Worker {
             identities: BTreeMap::new(),
             scanning: Some(Scan::default()),
             poll_after: Instant::now(),
-            invalidate,
+            publish,
+            pending_publications: VecDeque::new(),
         }
     }
-    pub(super) fn turn(&mut self, stopped: &AtomicBool) {
-        self.turn_at(stopped, Instant::now());
+    pub(super) fn turn(
+        &mut self,
+        stopped: &AtomicBool,
+        retry_requests: &mut tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
+    ) {
+        let now = Instant::now();
+        for _ in 0..WORK_PER_TURN {
+            let Ok(result) = retry_requests.try_recv() else {
+                break;
+            };
+            // Explicit review work gives its owner an immediate attempt.
+            // Keep the failure count so another SQL error still backs off.
+            match self
+                .pending_publications
+                .iter_mut()
+                .find(|pending| pending.same_owner(&result))
+            {
+                Some(PendingPublication {
+                    sql_retry: Some(retry),
+                    ..
+                }) => retry.after = now,
+                Some(_) => (),
+                None => self
+                    .pending_publications
+                    .push_back(PendingPublication::fresh(result)),
+            }
+        }
+        self.turn_at(stopped, now);
     }
     fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
+        self.retry_publications(stopped, Instant::now);
         if self.scanning.is_none() && now >= self.poll_after {
             self.scanning = Some(Scan::default());
         }
@@ -89,7 +151,7 @@ impl Worker {
                 Ok(result) => {
                     let retry = result.retry;
                     if result.persisted {
-                        (self.invalidate)(result);
+                        self.publish_reconciled(result, Instant::now);
                     }
                     retry
                 }
@@ -101,6 +163,59 @@ impl Worker {
             self.scheduler.settle(&task, Instant::now(), retry);
         }
     }
+    fn publish_reconciled(&mut self, result: SyncResult, now: impl FnOnce() -> Instant) {
+        // A newer save gets a fresh attempt, including when its older result was delayed.
+        self.pending_publications
+            .retain(|pending| !pending.same_owner(&result));
+        self.publish_or_retry(PendingPublication::fresh(result), now);
+    }
+
+    // A later reconciliation can be a no-op, and closing can remove a
+    // task from discovery. Retry the publication directly in either case.
+    fn retry_publications(&mut self, stopped: &AtomicBool, clock: impl Fn() -> Instant) {
+        let now = clock();
+        let mut remaining = WORK_PER_TURN;
+        for _ in 0..self.pending_publications.len() {
+            if remaining == 0 || stopped.load(Ordering::Acquire) {
+                break;
+            }
+            let pending = self
+                .pending_publications
+                .pop_front()
+                .expect("queued publication");
+            if pending
+                .sql_retry
+                .as_ref()
+                .is_some_and(|retry| now < retry.after)
+            {
+                // Sleeping entries do not consume an attempt from this turn.
+                self.pending_publications.push_back(pending);
+                continue;
+            }
+            remaining -= 1;
+            self.publish_or_retry(pending, &clock);
+        }
+    }
+
+    fn publish_or_retry(&mut self, mut pending: PendingPublication, now: impl FnOnce() -> Instant) {
+        pending.sql_retry = match (self.publish)(&pending.result) {
+            PublicationOutcome::Complete => return,
+            // A hold or a busy reservation leaves the SQL failure streak
+            // intact. The entry was already due, so try again next turn.
+            PublicationOutcome::Retry => pending.sql_retry,
+            PublicationOutcome::SqlError => {
+                let failures = pending
+                    .sql_retry
+                    .map_or(1, |retry| retry.failures.saturating_add(1));
+                Some(SqlRetry {
+                    after: now() + retry_delay(failures),
+                    failures,
+                })
+            }
+        };
+        self.pending_publications.push_back(pending);
+    }
+
     fn scan_page(&mut self, now: Instant) {
         let Some(mut scan) = self.scanning.take() else {
             return;
@@ -324,3 +439,7 @@ mod tests {
 #[cfg(test)]
 #[path = "worker/registration_tests.rs"]
 mod registration_tests;
+
+#[cfg(test)]
+#[path = "worker/publication_tests.rs"]
+mod publication_tests;

@@ -221,6 +221,96 @@ fn call(handler: &FrameHandler, method: &str, params: Value) -> Value {
 }
 
 #[test]
+fn maintenance_keeps_watched_review_consistent_before_close_settlement() {
+    assert_watched_review_close_publication(false);
+}
+
+#[test]
+fn maintenance_keeps_watched_review_consistent_with_a_busy_read_pool() {
+    assert_watched_review_close_publication(true);
+}
+
+fn assert_watched_review_close_publication(pool_busy: bool) {
+    let (_home, _repository, shared, workspace) = fixture();
+    let review = summary(&shared, &workspace);
+    let task = review["task_id"].as_str().unwrap();
+    let handler = AppState::handler(shared.clone());
+    call(&handler, "tasks.watch", json!({"task_id":task}));
+    let statuses = || {
+        let view = shared.read_view().load();
+        let workspace_row = view.get("workspace.get", &workspace).unwrap();
+        let board = view.get("board.list", "").unwrap();
+        let watched = board["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == task)
+            .expect("the PR is watched on this root");
+        (
+            watched["review_summary"]["status"].clone(),
+            workspace_row["active_review"]["status"].clone(),
+        )
+    };
+    assert_eq!(statuses(), (json!("open"), json!("open")));
+
+    let pool = shared.lock().unwrap().store.as_ref().unwrap().read_pool();
+    let mut readers = Vec::new();
+    if pool_busy {
+        while let Some(reader) = pool.try_acquire() {
+            readers.push(reader);
+        }
+        assert!(!readers.is_empty());
+    }
+    let (gate, task_read) = OffLockGate::new();
+    let inputs = {
+        let mut app = shared.lock().unwrap();
+        app.off_lock_review_observation_gate = Some(gate);
+        let inputs = app.capture_maintenance_inputs();
+        app.off_lock_review_observation_gate = None;
+        inputs
+    };
+    let maintenance = std::thread::spawn(move || inputs.load());
+    task_read.wait_for_arrival();
+    let method = "tasks.review.close";
+    let params = json!({"task_id":task, "expected_version":review["version"], "description":"Close during maintenance"});
+    let (admitted, close) = shared.lock().unwrap().dispatch_deferring(method, &params);
+    assert!(admitted.is_ok(), "{admitted:?}");
+    let completed = close.expect("close runs off lock").run();
+    // Dropping the permit lets every later workspace observation proceed.
+    drop(task_read);
+    let results = maintenance.join().unwrap();
+    let captured = shared
+        .lock()
+        .unwrap()
+        .install_maintenance_results(results)
+        .unwrap();
+    let candidate = captured.assemble();
+    let previous = shared.read_view().load();
+    shared
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(candidate);
+    assert!(
+        !Arc::ptr_eq(&previous, &shared.read_view().load()),
+        "maintenance publishes before close settles"
+    );
+    let before_settle = statuses();
+
+    shared
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &params, completed)
+        .unwrap();
+    let after_settle = statuses();
+    assert_eq!(
+        before_settle,
+        (json!("open"), json!("open")),
+        "one accepted root before close settles"
+    );
+    assert_eq!(after_settle, (json!("closed"), json!("closed")));
+}
+
+#[test]
 fn delayed_maintenance_batch_preserves_newer_close_and_replacement_review() {
     for replace in [false, true] {
         let (_home, _repository, shared, workspace) = fixture();

@@ -2,7 +2,7 @@
 //! endpoint and the production TLS listener. Evidence here is fresh for
 //! `WINDOW` instead of production's 30 s, with grant time advanced explicitly.
 use super::*;
-use std::future::Future;
+use crate::http::test_time::with_manual_time;
 use std::time::Duration;
 use tokio::time::{advance, Instant};
 use wiremock::matchers::{body_partial_json, method, path};
@@ -14,20 +14,6 @@ const WINDOW: Duration = Duration::from_secs(6);
 const OPENING_BEARER: &str = "account-bound-token";
 const OTHER_BEARER: &str = "other-family-token";
 const INTROSPECT: &str = "/api/bridge-http/introspect";
-
-async fn with_manual_time(test: impl Future<Output = ()>) {
-    // A pending blocking task inhibits Tokio's automatic clock advances while
-    // the test awaits real socket I/O. Its wall-clock bound only catches hangs.
-    let (finished, completion) = std::sync::mpsc::channel();
-    let mut watchdog =
-        tokio::task::spawn_blocking(move || completion.recv_timeout(Duration::from_secs(30)));
-    tokio::select! {
-        () = test => {}
-        _ = &mut watchdog => panic!("hosted renewal fixture timed out waiting for I/O"),
-    }
-    finished.send(()).unwrap();
-    watchdog.await.unwrap().unwrap();
-}
 
 fn active(family: &str) -> ResponseTemplate {
     let exp = std::time::SystemTime::now()

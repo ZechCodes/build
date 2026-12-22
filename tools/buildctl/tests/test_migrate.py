@@ -116,6 +116,15 @@ def test_migration_preserves_pending_target_activation_in_fresh_state(state):
     assert pending.read_text() == 'b' * 40 + '\n'
 
 
+def test_migration_accepts_a_stopped_targets_bridge_instance_lock(state):
+    migrator, source, target, _, _, _ = state
+    (source / 'bridge-instance.lock').write_bytes(b'source')
+    (target / 'bridge-instance.lock').touch()
+    result = migrator.run(prod_stopped=True)
+    assert result['verified']
+    assert (target / 'bridge-instance.lock').read_bytes() == b''
+
+
 def test_online_backup_preserves_rows_and_rewrites_state(state):
     migrator, source, target, original, projects, _ = state
     identity = (target / 'identity.json').read_bytes()

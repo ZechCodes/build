@@ -152,11 +152,11 @@ fn unrelated_record_cannot_take_an_agent_claim() {
 }
 
 #[test]
-fn terminal_settlement_wakes_but_does_not_release_the_agent_claim() {
+fn terminal_settlement_leaves_the_agent_completion_pending() {
     let f = Fixture::new();
-    let state = &f.state;
-    let mut app = f.timer.lock(state);
+    let mut app = f.timer.lock(&f.state);
     let agent = app.session_registry.take_spawn_claim(f.key.clone());
+    let completion = app.session_registry.spawn_claim_completion(&f.key).unwrap();
     let shell_key = TabKey {
         root: f.key.root.clone(),
         tab_id: app.session_registry.next_terminal_id(),
@@ -167,63 +167,51 @@ fn terminal_settlement_wakes_but_does_not_release_the_agent_claim() {
         None,
         f.key.root.clone(),
     );
-    let (settle, proceed) = mpsc::channel();
-    let decision = std::thread::scope(|threads| {
-        threads.spawn(|| {
-            state
-                .lock()
-                .unwrap()
-                .session_registry
-                .settle_spawn_claim(shell)
-        });
-        state.scopes().wait_for_queue_len(1);
-        threads.spawn(|| {
-            // Queue ahead of the awakened waiter. The shell's notification
-            // must send it back through admission before the agent settles.
-            let grant = state.scopes().legacy("third writer");
-            state.scopes().wait_for_queue_len(1);
-            let app = f.timer.lock_reserved(state, grant);
-            assert_eq!(app.session_registry.pending_shell_count(), 0);
-            assert!(app.session_registry.claim_is_held(&f.key));
-            settle.send(()).unwrap();
-            state.scopes().wait_for_queue_len(2);
-        });
-        state.scopes().wait_for_queue_len(2);
-        threads.spawn(move || {
-            proceed.recv_timeout(GATE).unwrap();
-            state
-                .lock()
-                .unwrap()
-                .session_registry
-                .settle_spawn_claim(agent);
-        });
-        let deadline = Instant::now() + GATE;
-        let decision =
-            wait_for_spawn_claim(&f.state, app, &f.key, &f.request(), deadline, &f.timer).unwrap();
-        assert!(Instant::now() < deadline, "missed the agent notification");
-        decision
-    });
-    f.abandon(decision);
+    app.session_registry.settle_spawn_claim(shell);
+    assert_eq!(app.session_registry.pending_shell_count(), 0);
+    assert!(!completion.wait(Duration::ZERO));
+    app.session_registry.settle_spawn_claim(agent);
+    assert!(completion.wait(Duration::ZERO));
 }
 
 #[test]
-fn timed_out_wait_rechecks_a_claim_settled_by_the_queued_writer() {
+fn waiting_agent_reclaims_its_slot_while_an_unrelated_record_is_held() {
     let f = Fixture::new();
-    let state = &f.state;
-    let mut app = f.timer.lock(state);
-    let agent = app.session_registry.take_spawn_claim(f.key.clone());
+    let (agent, completion) = {
+        let mut app = f.timer.lock(&f.state);
+        let agent = app.session_registry.take_spawn_claim(f.key.clone());
+        let completion = app.session_registry.spawn_claim_completion(&f.key).unwrap();
+        (agent, completion)
+    };
+    let unrelated = f
+        .state
+        .scopes()
+        .reserve("unrelated", other_record(), None)
+        .unwrap();
     let decision = std::thread::scope(|threads| {
-        threads.spawn(|| {
-            let grant = state.scopes().legacy("queued writer");
-            // No notification. Only expiry can send the waiter back to the
-            // table. Settle before it can reacquire and inspect the predicate.
-            state.scopes().wait_for_queue_len(1);
-            let mut app = f.timer.lock_reserved(state, grant);
-            app.session_registry.settle_spawn_claim(agent);
+        let (done, result) = mpsc::channel();
+        let fixture = &f;
+        let waiter = threads.spawn(move || {
+            let deadline = Instant::now() + GATE;
+            let decision = wait_for_spawn_claim(
+                &fixture.state,
+                completion,
+                &fixture.key,
+                &fixture.request(),
+                deadline,
+                &fixture.timer,
+            );
+            done.send(decision).unwrap();
         });
-        state.scopes().wait_for_queue_len(1);
-        let deadline = Instant::now() + Duration::from_millis(100);
-        wait_for_spawn_claim(&f.state, app, &f.key, &f.request(), deadline, &f.timer).unwrap()
+        // This can happen either before or after the worker starts waiting.
+        // Its completion must stay visible until the worker resumes.
+        drop(agent);
+        let early = result.recv_timeout(GATE);
+        drop(unrelated);
+        waiter.join().unwrap();
+        early
+            .expect("spawn retry should use the agent scope")
+            .unwrap()
     });
     f.abandon(decision);
 }
@@ -233,8 +221,17 @@ fn timeout_with_the_claim_still_held_does_not_take_it() {
     let f = Fixture::new();
     let mut app = f.timer.lock(&f.state);
     let agent = app.session_registry.take_spawn_claim(f.key.clone());
+    let completion = app.session_registry.spawn_claim_completion(&f.key).unwrap();
+    drop(app);
     let deadline = Instant::now() + Duration::from_millis(10);
-    let decision = wait_for_spawn_claim(&f.state, app, &f.key, &f.request(), deadline, &f.timer);
+    let decision = wait_for_spawn_claim(
+        &f.state,
+        completion,
+        &f.key,
+        &f.request(),
+        deadline,
+        &f.timer,
+    );
     assert!(matches!(decision, Err(StartFailure::Failed(reason)) if reason.contains("timed out")));
     let mut app = f.state.lock().unwrap();
     assert!(app.session_registry.claim_is_held(&f.key));
@@ -295,6 +292,7 @@ fn warm_spawn_checks_the_process_without_a_reservation_then_rechecks_identity() 
             session_instance: None,
             screen: None,
             live: true,
+            end: Default::default(),
             call_sequences: HashMap::new(),
             last_delivered_at: None,
         };
@@ -307,7 +305,7 @@ fn warm_spawn_checks_the_process_without_a_reservation_then_rechecks_identity() 
         if retire {
             f.abandon(decision);
         } else {
-            assert!(matches!(decision, SpawnDecision::Live(id) if id == f.key.tab_id));
+            assert!(matches!(decision, SpawnDecision::Live(tab) if tab.wire_id == f.key.tab_id));
         }
     }
 }

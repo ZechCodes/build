@@ -596,6 +596,11 @@ impl AgentSession for AdkSession {
         }
     }
 
+    fn confirmed_provider_exit(&self) -> bool {
+        self.exited_within(crate::orchestrator::PROMPT_WRITE_EXIT_GRACE)
+            && self.exit.confirmed_provider_exit()
+    }
+
     /// Close stdin, then kill and reap.
     ///
     /// Stdin first because it is how this child is asked to leave — the child
@@ -603,6 +608,7 @@ impl AgentSession for AdkSession {
     /// and the reap follow regardless: killing without collecting the status
     /// leaks one zombie per session on a daemon that never restarts.
     fn end(&self) {
+        self.exit.request_stop();
         self.state.lock().unwrap().closed = true;
         self.stdin.lock().unwrap().take();
         let reaped = {

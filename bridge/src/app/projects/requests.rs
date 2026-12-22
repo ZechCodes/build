@@ -448,13 +448,27 @@ impl AppState {
         T: WorktreeMutation,
         S: crate::app::runtime::lifecycle::LifecycleSettlement<T::Output>,
     {
+        self.defer_project_holding(dest, title, state, |_| (mutation, settlement))
+    }
+
+    pub(in crate::app) fn defer_project_holding<T, S>(
+        &mut self,
+        dest: std::path::PathBuf,
+        title: String,
+        state: PendingState,
+        take: impl FnOnce(&mut AppState) -> (T, S),
+    ) -> Result<crate::app::VerbReply, String>
+    where
+        T: WorktreeMutation,
+        S: crate::app::runtime::lifecycle::LifecycleSettlement<T::Output>,
+    {
         self.validate_secret_source(&dest)?;
         let row = PendingRow::on_directory(
             crate::worktree::external_worktree_id(&crate::worktree::canonical_planned_path(&dest)),
             title,
             state,
         );
-        self.defer_lifecycle(row, mutation, settlement)
+        self.defer_lifecycle_holding(row, take)
     }
 
     /// Create a brand-new git repo (with an initial commit so its base branch

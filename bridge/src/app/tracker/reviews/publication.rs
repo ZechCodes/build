@@ -1,5 +1,5 @@
 use super::super::StoredAnswer;
-use super::observation::ReviewInvalidation;
+use super::observation::{ReviewInvalidation, ReviewPublicationGuard};
 use super::placement::PlacementRevision;
 use crate::api::v1::reviews::{errors, ReviewPushParams, ReviewUpdateParams};
 use crate::app::git::deferred::DeferredGitWork;
@@ -22,6 +22,7 @@ enum PublicationRequest {
 }
 
 struct PublicationJob {
+    publication: ReviewPublicationGuard,
     store: Store,
     project_id: String,
     task_id: String,
@@ -37,6 +38,7 @@ struct PublicationJob {
 
 impl DeferredGitWork for PublicationJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.publication.start();
         let result = self.run_publication().map_err(|message| {
             let mut details = json!({
                 "task_id": self.task_id, "expected_version": self.expected_version,
@@ -52,8 +54,12 @@ impl DeferredGitWork for PublicationJob {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        self.observation
-            .invalidate(app, &self.project_id, &self.task_id);
+        if self
+            .observation
+            .invalidate(app, &self.project_id, &self.task_id)
+        {
+            self.publication.finish();
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {
@@ -125,8 +131,11 @@ impl AppState {
                 .collect(),
         };
         let placement = PlacementRevision::publication(self, &workspace);
+        let observation = ReviewInvalidation::new(self, &review, &task);
+        let publication = observation.hold_publication(self, &project_id);
         Ok(self.defer_publication(PublicationJob {
-            observation: ReviewInvalidation::new(self, &review, &task),
+            publication,
+            observation,
             store: self.tracker_store()?.clone(),
             project_id,
             task_id: params.task_id,
@@ -170,8 +179,11 @@ impl AppState {
                 .collect(),
         };
         let placement = PlacementRevision::publication(self, &workspace);
+        let observation = ReviewInvalidation::new(self, &review, &task);
+        let publication = observation.hold_publication(self, &project_id);
         Ok(self.defer_publication(PublicationJob {
-            observation: ReviewInvalidation::new(self, &review, &task),
+            publication,
+            observation,
             store: self.tracker_store()?.clone(),
             project_id,
             task_id: params.task_id,

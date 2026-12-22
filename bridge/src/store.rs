@@ -167,6 +167,8 @@ pub use tracker::{TaskFilter, TaskSeek, TaskStretch};
 /// Things that can go wrong reading or writing the store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("legacy delivery target changed before submission")]
+    LegacyDeliveryTargetChanged,
     #[error("sync journal: {0}")]
     SyncInvalid(String),
     #[error("invalid task summary data: {0}")]

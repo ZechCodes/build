@@ -2,7 +2,7 @@
 use super::{projection, version};
 use crate::api::v1::reviews::{errors, ReviewCloseParams};
 use crate::app::git::deferred::DeferredGitWork;
-use crate::app::tracker::reviews::observation::ReviewInvalidation;
+use crate::app::tracker::reviews::observation::{ReviewInvalidation, ReviewPublicationGuard};
 use crate::app::tracker::{StoredAnswer, TaskWrite};
 use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
@@ -11,14 +11,18 @@ use crate::store::Store;
 use crate::tracker::Actor;
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::sync::Arc;
+use tokio::sync::Notify;
 
 struct CloseJob {
+    publication: ReviewPublicationGuard,
     store: Store,
     project: String,
     params: ReviewCloseParams,
     actor: Actor,
     completion: RefCell<Option<TaskWrite>>,
     observation: ReviewInvalidation,
+    reclaim_nudge: Arc<Notify>,
 }
 
 impl CloseJob {
@@ -33,17 +37,11 @@ impl CloseJob {
         *self.completion.borrow_mut() = Some(write);
         Ok(review)
     }
-
-    fn publish_completion(&self, app: &mut AppState) {
-        self.observation.install(app);
-        if let Some(write) = self.completion.take() {
-            app.publish_task_write(&self.project, &write);
-        }
-    }
 }
 
 impl DeferredGitWork for CloseJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.publication.start();
         let result = self.complete().map(|review| {
             projection::result(&self.store, review.clone()).unwrap_or_else(|error| {
                 // Completion is durable; optional observations cannot refuse it.
@@ -55,20 +53,41 @@ impl DeferredGitWork for CloseJob {
         result
     }
 
-    fn settle(&self, app: &mut AppState, result: Value) -> Result<crate::app::VerbReply, String> {
-        self.publish_completion(app);
-        Ok(result.into())
-    }
-
     fn invalidate(&self, app: &mut AppState) {
-        // Settlement and invalidation share the captured write so completion
-        // notices publish once even when both paths run.
-        self.publish_completion(app);
-        super::invalidates(app, self.observation.workspace());
+        let published = if let Some(write) = self.completion.take() {
+            let observed = self.observation.install(app);
+            app.publish_task_write(&self.project, &write);
+            super::invalidates(app, self.observation.workspace());
+            observed
+        } else {
+            // A sync may have saved a revision while this close held off
+            // publication, even if the close itself saved nothing.
+            self.observation
+                .invalidate(app, &self.project, &self.params.task_id)
+        };
+        if published {
+            self.publication.finish();
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {
-        self.completion.borrow().is_some()
+        true
+    }
+}
+
+impl Drop for CloseJob {
+    fn drop(&mut self) {
+        if self
+            .completion
+            .get_mut()
+            .as_ref()
+            .is_some_and(TaskWrite::finishes_a_workspace_task)
+        {
+            // Settlement has not taken the saved completion. The reclaim
+            // sweep can check it once this job releases the publication hold.
+            self.publication.release();
+            self.reclaim_nudge.notify_one();
+        }
     }
 }
 
@@ -94,13 +113,17 @@ impl AppState {
                 json!({"task_id":params.task_id,"recovery":"Reopen a Closed PR, or open a new PR after merge."}),
             ));
         }
+        let store = self.tracker_store()?.clone();
+        let observation = ReviewInvalidation::new(self, &review, &task);
         let job = CloseJob {
-            store: self.tracker_store()?.clone(),
+            publication: observation.hold_publication(self, &project_id),
+            store,
             project: project_id,
             params,
             actor,
             completion: RefCell::default(),
-            observation: ReviewInvalidation::new(self, &review, &task),
+            observation,
+            reclaim_nudge: self.reclaim_nudge.clone(),
         };
         let work = DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),

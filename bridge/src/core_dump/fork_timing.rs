@@ -1,9 +1,9 @@
-//! How long each fork took on the thread that called it. Observation only:
-//! the core policy's atfork hook is the one place every ordinary child's
-//! fork passes, so its prepare and parent slots stamp the monotonic clock
-//! around the fork. A fork of a large process copies its page tables while
-//! holding `mmap_lock`, and every other thread's page fault or mmap waits
-//! behind it; these samples name that wait.
+//! Observe how long recorded forks take on the thread that called them.
+//! The core policy's atfork prepare and parent handlers stamp the monotonic
+//! clock around forks that reach them. Ordinary shim spawns can use
+//! `posix_spawn` and bypass these handlers. A full fork copies page tables
+//! under `mmap_lock`, so page faults and mmap on other threads can stall
+//! while the fork runs.
 //!
 //! The handlers run between fork's halves, so they only read the clock and
 //! write atomics into a preallocated ring. Nothing in them allocates, locks
@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
-/// Forks slower than this get a line of their own; every fork counts.
+/// Recorded forks at or above this threshold get a line of their own.
 const SLOW_FORK: Duration = Duration::from_millis(10);
 const REPORT_EVERY: Duration = Duration::from_secs(1);
 const SLOTS: usize = 256;
@@ -86,8 +86,7 @@ pub(super) fn report() {
     }
 }
 
-/// Every fork since the bridge started, so the cost shows even when no
-/// single fork is slow enough to log.
+/// Totals for recorded forks, published with each slow-fork line.
 #[derive(Default)]
 struct ForkTotals {
     forks: u64,
@@ -167,10 +166,14 @@ impl<const N: usize> Ring<N> {
 
     /// Lock-free and allocation-free: safe inside an atfork handler.
     fn record(&self, sample: ForkSample) {
-        let mut index = self.head.load(Ordering::Relaxed);
+        self.record_at(sample, self.head.load(Ordering::Relaxed));
+    }
+
+    fn record_at(&self, sample: ForkSample, mut index: u64) {
         loop {
-            // The tail only grows, so a stale read can only make this cautious.
-            if index - self.tail.load(Ordering::Acquire) >= N as u64 {
+            // A writer and the drainer can both advance past our head snapshot.
+            // The compare-exchange below refreshes that stale head before we write.
+            if index.saturating_sub(self.tail.load(Ordering::Acquire)) >= N as u64 {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 return;
             }
@@ -253,6 +256,19 @@ mod tests {
         ring.record(sample(3));
         assert_eq!(ring.drain(), vec![sample(2), sample(3)]);
         assert_eq!(ring.dropped(), 0);
+    }
+
+    #[test]
+    fn a_writer_resumes_after_the_drainer_passes_its_head_snapshot() {
+        let ring = Ring::<2>::new();
+        let snapshot = ring.head.load(Ordering::Relaxed);
+        ring.record(sample(1));
+        assert_eq!(ring.drain(), vec![sample(1)]);
+
+        ring.record_at(sample(2), snapshot);
+
+        assert_eq!(ring.dropped(), 0);
+        assert_eq!(ring.drain(), vec![sample(2)]);
     }
 
     #[test]

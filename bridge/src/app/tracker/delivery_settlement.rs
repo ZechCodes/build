@@ -1,7 +1,7 @@
 //! Settle a saved assignment after its external work, admitting a newly
 //! provisioned recipient independently of the task's initial reservation.
 
-use super::deferred_delivery::TaskDeliveryWork;
+use super::deferred_delivery::{DeliveryGit, TaskDeliveryWork};
 use super::delivery_admission::{DeliveryPhase, SettlementAdmission};
 use super::AssignTarget;
 use crate::app::projects::{
@@ -9,7 +9,7 @@ use crate::app::projects::{
 };
 use crate::app::scopes::{Reservation, ScopeKey, ScopeMode};
 use crate::app::transactions::AgentWrite;
-use crate::app::{AppMutex, AppState, DeferredGit};
+use crate::app::{AppMutex, AppState};
 use crate::store::DeliveryIntent;
 use crate::timing::FrameTimer;
 use serde_json::{json, Value};
@@ -36,7 +36,7 @@ pub(in crate::app) struct DeliverySettlement {
 
 enum Step {
     Resources {
-        git: DeferredGit,
+        git: DeliveryGit,
         result: Result<Value, String>,
     },
     Recipient,
@@ -94,7 +94,7 @@ impl DeliverySettlement {
         else {
             unreachable!("resource settlement requires a completed Git job");
         };
-        app.release_delivery_resources(&self.intent, Some(&git));
+        let git = git.release_claims();
         app.device_lifecycle_holds += 1;
         let applied = app.settle_delivery_resource(&mut self.intent, &git, result);
         app.device_lifecycle_holds -= 1;

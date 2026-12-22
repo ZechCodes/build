@@ -1,5 +1,6 @@
 use super::agents::records::record_activity_in;
 use super::agents::scoped::spawn::{assert_agent, device};
+use super::sessions::SessionEndReason;
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     off_the_workers, record_activity, AppMutex, AppState, DeliveryRunner, LifecycleDiagnostic,
@@ -214,6 +215,10 @@ impl StatusPump {
             if !still_pumping_instance(&app, &self.key, &session, instance) {
                 return false;
             }
+            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
+            if !app.session_registry.accepts_status_from(instance, ended) {
+                return !ended;
+            }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
             if matches!(snapshot.status, AgentStatus::Working)
@@ -270,12 +275,15 @@ impl StatusPump {
                 snapshot,
                 &mut self.recorded_limit,
             );
-            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
             if let Some(reason) = ended.then(|| session.start_refused()).flatten() {
                 app.record_agent_start_refused(owner, &instance.agent_id, &reason);
             }
-            let turn_ended = snapshot.ended_turn_count > self.recorded_turn_end_count;
-            self.recorded_turn_end_count = snapshot.ended_turn_count;
+            let turn_ended = Self::observe_turn_end(
+                &mut app,
+                &instance.agent_id,
+                &mut self.recorded_turn_end_count,
+                snapshot.ended_turn_count,
+            );
             let retry_deferred = usage_limit_moved
                 || match snapshot.status {
                     // ADK can keep reporting Working after the parent turn closes.
@@ -308,6 +316,21 @@ impl StatusPump {
             DeliveryRunner::drain(&state, &timer);
         }
         !ended
+    }
+
+    fn observe_turn_end(
+        app: &mut AppState,
+        agent_id: &str,
+        recorded_count: &mut u64,
+        ended_turn_count: u64,
+    ) -> bool {
+        let previous = std::mem::replace(recorded_count, ended_turn_count);
+        if ended_turn_count > previous {
+            app.delivery_queue.note_clock_stop(agent_id);
+            true
+        } else {
+            false
+        }
     }
 
     /// A new native process reports Starting/Waiting before the restart
@@ -442,7 +465,12 @@ fn record_new_turn_context(
     else {
         return;
     };
-    app.record_agent_turn_context(&instance.entity_id, &instance.agent_id, context);
+    app.record_agent_turn_context(
+        &instance.entity_id,
+        &instance.agent_id,
+        context,
+        Some(instance),
+    );
     *recorded = Some(context);
 }
 
@@ -556,6 +584,16 @@ pub(in crate::app) fn still_pumping_instance(
         .agent_pump_matches(key, session, instance)
 }
 
+fn observed_session_end(state: &AppMutex, provider_exit: bool) -> SessionEndReason {
+    if state.signals().is_shutting_down() {
+        SessionEndReason::BridgeShutdown
+    } else if provider_exit {
+        SessionEndReason::ProviderExit
+    } else {
+        SessionEndReason::Unknown
+    }
+}
+
 /// The death rites of the session a byte pump was watching.
 ///
 /// The app mutex is taken twice, with the reading a dying session owes between
@@ -570,6 +608,9 @@ pub(in crate::app) fn end_of_session(
     instance: Option<&SessionInstance>,
     screen: &ScreenHandle,
 ) {
+    let provider_exit = instance.is_some()
+        && !state.signals().is_shutting_down()
+        && session.confirmed_provider_exit();
     let ended_agent = {
         let mut s = LoggedAppLock::lock(state, "agent.session_end.capture");
         if !still_pumping(&s, key, session) {
@@ -596,6 +637,7 @@ pub(in crate::app) fn end_of_session(
                     key,
                     session,
                     instance,
+                    observed_session_end(state, provider_exit),
                     LifecycleDiagnostic {
                         event: "session_ended_observed",
                         origin: "session_output_closed",
@@ -648,12 +690,39 @@ pub(in crate::app) fn end_of_session(
     if !still_pumping_instance(&s, key, session, &instance) {
         return;
     }
-    s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, report);
-    // The process is what a session IS, so this is where the conversation's
-    // lineage closes — and where a turn the dead process was holding is closed,
-    // so the row stops reading as working.
-    s.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
-    s.publish_owner_snapshot_projection(&instance.entity_id);
+    AgentWrite::inline(&mut s).note_self_report(&instance, report);
+    let wake = finish_output_end(&mut s, key, &instance);
+    drop(s);
+    drain_after_output_end(state, wake);
+}
+
+fn finish_output_end(
+    app: &mut AppState,
+    key: &TabKey,
+    instance: &SessionInstance,
+) -> Option<Arc<crate::timing::FrameClock>> {
+    app.record_agent_session_end(&instance.entity_id, &instance.agent_id, instance);
+    app.publish_owner_snapshot_projection(&instance.entity_id);
+
+    // After a redirect back, a turn can wait behind the older process even
+    // though the last selected one has finished. The older process's status
+    // watch cannot wake that turn, so EOF wakes work for this exact checkout.
+    (!app.session_registry.has_execution(&instance.agent_id)
+        && !app.session_registry.accepts_status_from(instance, true)
+        && app.delivery_queue.queued().any(|turn| {
+            turn.owner == instance.entity_id
+                && turn.agent_id == instance.agent_id
+                && turn.conversation_id == instance.conversation_id
+                && turn.root == key.root
+        }))
+    .then(|| Arc::clone(&app.frame_clock))
+}
+
+fn drain_after_output_end(state: &Arc<AppMutex>, clock: Option<Arc<crate::timing::FrameClock>>) {
+    if let Some(clock) = clock {
+        let timer = clock.frame(AGENT_DELIVERY_METHOD);
+        DeliveryRunner::drain(state, &timer);
+    }
 }
 
 /// Pump one session's reported activity and surface revisions.
@@ -805,7 +874,9 @@ impl ActivityPump {
     }
 
     fn observe_background_work(&self, state: &mut AppState, running: bool) {
-        if self.background_work.swap(running, Ordering::Relaxed) != running {
+        if self.background_work.swap(running, Ordering::Relaxed) != running
+            && state.session_registry.owns_execution(&self.instance)
+        {
             state.record_agent_stall_activity_at(
                 &self.instance.entity_id,
                 &self.instance.agent_id,
@@ -870,6 +941,16 @@ impl ActivityPump {
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return false;
         }
+        // An older registered tab can still report its transcript activity.
+        // Its compaction and failure observations cannot settle the current turn.
+        if matches!(
+            report.activity,
+            crate::harness::AgentActivity::TurnFailed { .. }
+                | crate::harness::AgentActivity::Compaction { .. }
+        ) && !s.session_registry.owns_execution(instance)
+        {
+            return true;
+        }
         // A newer turn can be consumed while this report waits for admission.
         // Reconcile its bounded receipt only after locking and session fencing.
         for operation in failure_receipt_operations(&session, report) {
@@ -877,7 +958,7 @@ impl ActivityPump {
                 eprintln!("provider failure receipt {operation}: {error}");
             }
         }
-        s.note_self_report(owner, agent, instance, said);
+        s.note_self_report(instance, said);
         let published_owner = if turn_failed {
             record_activity(&mut s, &self.key, owner, agent, report)
         } else {
@@ -898,6 +979,8 @@ impl ActivityPump {
             return;
         };
         let said = SelfReport::read(&session);
+        let provider_exit =
+            !state.signals().is_shutting_down() && session.confirmed_provider_exit();
         // Protocol sessions publish their final status before closing the
         // activity stream. Consume that exact boundary here as well as in the
         // watch pump: the two tasks race, and EOF must not call a completed
@@ -913,14 +996,16 @@ impl ActivityPump {
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return;
         }
-        let Some(unanswered_call_sequences) = s
-            .session_registry
-            .end_agent_stream_if_current(&self.key, &session, instance)
-        else {
+        let Some(unanswered_call_sequences) = s.session_registry.end_agent_stream_if_current(
+            &self.key,
+            &session,
+            instance,
+            observed_session_end(&state, provider_exit),
+        ) else {
             return;
         };
         match said.named {
-            Some(_) => s.note_self_report(&instance.entity_id, &instance.agent_id, instance, said),
+            Some(_) => AgentWrite::inline(&mut s).note_self_report(instance, said),
             // A session that ended having never announced a conversation of its
             // own is the shape of one spawned with an id that no longer
             // resolves: the child exits without an init line. Clearing sends
@@ -928,7 +1013,10 @@ impl ActivityPump {
             // one restart rather than every restart — and where the child died
             // at startup for an unrelated reason, the probe is what would have
             // answered anyway.
-            None => s.record_agent_resume_id(&instance.entity_id, &instance.agent_id, None),
+            None if s.session_registry.accepts_status_from(instance, true) => {
+                s.record_agent_resume_id(&instance.entity_id, &instance.agent_id, None);
+            }
+            None => {}
         }
         // A call still open when the child's stream ended never got an answer
         // and never will: it is closed here, saying so, BEFORE the session ends
@@ -943,15 +1031,17 @@ impl ActivityPump {
                 NO_ANSWER_SESSION_ENDED,
             );
         }
-        if let Some(snapshot) = final_status.as_ref() {
+        if let Some(snapshot) = final_status
+            .as_ref()
+            .filter(|_| s.session_registry.owns_execution(instance))
+        {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
         self.observe_background_work(&mut s, false);
-        // The process is what a session IS, so this is where the conversation's
-        // lineage closes — and where a turn the dead process was holding is
-        // closed, so the row stops reading as working.
-        s.record_agent_session_end(&instance.entity_id, &instance.agent_id, instance);
-        s.publish_owner_snapshot_projection(&instance.entity_id);
+        let wake = finish_output_end(&mut s, &self.key, instance);
+        drop(s);
+        drop(timer);
+        drain_after_output_end(&state, wake);
     }
 }
 
@@ -1087,7 +1177,7 @@ pub(in crate::app) fn capture_conversation_names_within(state: &Arc<AppMutex>, w
     };
     for (key, instance, session, said) in moved {
         if still_pumping_instance(&s, &key, &session, &instance) {
-            s.note_self_report(&instance.entity_id, &instance.agent_id, &instance, said);
+            AgentWrite::inline(&mut s).note_self_report(&instance, said);
             s.publish_owner_snapshot_projection(&instance.entity_id);
         }
     }

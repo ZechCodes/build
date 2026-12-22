@@ -75,6 +75,11 @@ impl BridgeConfig {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
     }
+
+    /// Resolve the task store's location even before a fresh store exists.
+    pub fn resolve_tasks_dir(&self) -> io::Result<PathBuf> {
+        canonicalize_state_path(&self.tasks_dir)
+    }
 }
 
 /// Resolve config from an environment lookup and the user's home directory.

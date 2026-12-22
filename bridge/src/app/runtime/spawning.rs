@@ -1,4 +1,5 @@
 use super::agents::scoped::spawn;
+use super::sessions::{SessionEnd, SpawnCompletion};
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     spawn_tab_pumps, AgentSpawnRequest, AppMutex, AppState, McpTokenLease, SpawnAvailability,
@@ -15,7 +16,7 @@ use crate::orchestrator::{ActivePlan, PreparedAgentLaunch};
 use crate::screen::{ScreenHandle, TerminalHandle};
 use crate::store::now_rfc3339;
 use crate::thread::{SessionInstance, SessionStart};
-use crate::timing::{FrameTimer, LockedFor, SpawnWaitLog};
+use crate::timing::{FrameTimer, LockedFor};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,10 +37,16 @@ pub(in crate::app) enum Spawned {
     Fresh,
 }
 
+#[derive(Debug)]
+pub(in crate::app) struct EnsuredAgentTab {
+    pub(in crate::app) wire_id: String,
+    pub(in crate::app) end: SessionEnd,
+}
+
 /// What the lock-held half of a spawn decided.
 pub(in crate::app) enum SpawnDecision {
     /// A live tab of this owner's — found on arrival, or waited out.
-    Live(String),
+    Live(EnsuredAgentTab),
     /// The entity's session is over, so there is no agent to open.
     NoSession,
     /// Nobody else is opening this tab, so this caller is. Boxed because a
@@ -140,45 +147,17 @@ impl SettlingHandle {
     }
 }
 
-/// One worktree's agent spawn, reserved.
-///
-/// Held from the acquisition that found no live tab to the acquisition that
-/// publishes the new one, so two callers of one tab produce one harness — two
-/// agents in one worktree would both report `done` for the same owner, and the
-/// second report is an illegal transition that lands on the thread as a bogus
-/// failure. Every way out of a spawn releases it: [`SpawnClaim::settle`] under
-/// a lock the caller already holds, and [`Drop`] on any path that never got
-/// there, a panic included.
-pub(in crate::app) struct SpawnClaim {
-    token: Option<SpawnClaimToken>,
-    state: SettlingHandle,
-}
+/// The addressed agent owns the launch through publication or retirement.
+/// The token releases that ownership even when the launch unwinds off-lock.
+pub(in crate::app) struct SpawnClaim(SpawnClaimToken);
 
 impl SpawnClaim {
     pub(in crate::app) fn take(s: &mut AppState, key: &TabKey) -> SpawnClaim {
-        SpawnClaim {
-            token: Some(s.session_registry.take_spawn_claim(key.clone())),
-            state: s.settling_handle(),
-        }
+        SpawnClaim(s.session_registry.take_spawn_claim(key.clone()))
     }
 
-    pub(in crate::app) fn settle(mut self, s: &mut AppState) {
-        let token = self
-            .token
-            .take()
-            .expect("an unsettled spawn owns its claim");
-        s.session_registry.settle_spawn_claim(token);
-    }
-}
-
-impl Drop for SpawnClaim {
-    fn drop(&mut self) {
-        let Some(token) = self.token.take() else {
-            return;
-        };
-        self.state.settle(move |s| {
-            s.session_registry.settle_spawn_claim(token);
-        });
+    pub(in crate::app) fn settle(self, s: &mut AppState) {
+        s.session_registry.settle_spawn_claim(self.0);
     }
 }
 
@@ -210,12 +189,12 @@ pub(in crate::app) fn ensure_agent_tab(
     root: &std::path::Path,
     request: AgentSpawnRequest<'_>,
     timer: &FrameTimer,
-) -> Result<Option<(String, Spawned)>, StartFailure> {
+) -> Result<Option<(EnsuredAgentTab, Spawned)>, StartFailure> {
     // The turn already captured a physical destination. Resolving it
     // again could follow a replacement symlink to a different checkout.
     let key = TabKey::agent(root, request.agent_id);
     let reserved = match claim_agent_spawn(state, &key, &request, timer)? {
-        SpawnDecision::Live(wire_id) => return Ok(Some((wire_id, Spawned::Warm))),
+        SpawnDecision::Live(tab) => return Ok(Some((tab, Spawned::Warm))),
         SpawnDecision::NoSession => return Ok(None),
         SpawnDecision::Reserved(reserved) => *reserved,
     };
@@ -232,7 +211,7 @@ pub(in crate::app) fn ensure_agent_tab(
         request.phase,
         timer,
     )?
-    .map(|wire_id| (wire_id, Spawned::Fresh)))
+    .map(|tab| (tab, Spawned::Fresh)))
 }
 
 /// Decide, under the lock, what this caller is to do about the tab.
@@ -250,15 +229,15 @@ pub(in crate::app) fn claim_agent_spawn(
     let app = state.lock_spawn(timer, key, request.owner, request.agent_id, |_| true);
     match claim_available_spawn(state, app, key, request, timer)? {
         SpawnAdmission::Ready(decision) => Ok(decision),
-        SpawnAdmission::Waiting(app) => {
-            wait_for_spawn_claim(state, app, key, request, deadline, timer)
+        SpawnAdmission::Waiting(claim) => {
+            wait_for_spawn_claim(state, claim, key, request, deadline, timer)
         }
     }
 }
 
-enum SpawnAdmission<'a> {
+enum SpawnAdmission {
     Ready(SpawnDecision),
-    Waiting(LockedFor<'a, AppState>),
+    Waiting(Arc<SpawnCompletion>),
 }
 
 fn claim_available_spawn<'a>(
@@ -267,7 +246,7 @@ fn claim_available_spawn<'a>(
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     timer: &'a FrameTimer,
-) -> Result<SpawnAdmission<'a>, StartFailure> {
+) -> Result<SpawnAdmission, StartFailure> {
     let mut checked = None;
     loop {
         if app.checkout_removal_blocks_writers(&key.root) {
@@ -295,11 +274,12 @@ fn claim_available_spawn<'a>(
             request.force_fresh,
         ) {
             SpawnAvailability::Live(wire_id) => {
-                let (current, process) = app
+                let tab = app
                     .session_registry
                     .agent_snapshot(key)
-                    .expect("live agent tab")
-                    .spawn_probe();
+                    .expect("live agent tab");
+                let end = tab.end.clone();
+                let (current, process) = tab.spawn_probe();
                 let Some((_, live)) = checked.take().filter(|(previous, _)| *previous == current)
                 else {
                     // Reading a PTY's exit code can wait for the reaper. Drop
@@ -317,18 +297,19 @@ fn claim_available_spawn<'a>(
                     continue;
                 };
                 if live {
-                    return Ok(SpawnAdmission::Ready(SpawnDecision::Live(wire_id)));
+                    return Ok(SpawnAdmission::Ready(SpawnDecision::Live(
+                        EnsuredAgentTab { wire_id, end },
+                    )));
                 }
-                app.session_registry.claim_is_held(key)
+                app.session_registry.spawn_claim_completion(key)
             }
-            SpawnAvailability::Claimed => true,
-            SpawnAvailability::Available => false,
+            SpawnAvailability::Claimed(claim) => Some(claim),
+            SpawnAvailability::Available => None,
         };
-        if claimed {
-            if !scoped {
-                return Ok(SpawnAdmission::Waiting(app));
-            }
-        } else if !scoped
+        if let Some(claim) = claimed {
+            return Ok(SpawnAdmission::Waiting(claim));
+        }
+        if !scoped
             || !app
                 .session_registry
                 .spawn_may_retire_tabs(key, request.owner)
@@ -339,9 +320,8 @@ fn claim_available_spawn<'a>(
                 reserved,
             ))));
         }
-        // Cleanup can cross owners. The foundation's condvar also requires
-        // Device on entry and on every wake. Resolve the predicate afresh
-        // after dropping the narrow grant, so a settlement here cannot be lost.
+        // Retiring an old tab can cross owners. Recheck under Device before
+        // opening or replacing a session in that case.
         drop(app);
         app = timer.lock(state);
     }
@@ -364,23 +344,18 @@ fn spawn_target_exists(
     }
 }
 
-/// Reserve stack space only after finding another spawn already in progress.
-/// Drop the app guard before flushing any captured release samples.
+/// Wait off-lock for this claimant. The completion is latched, so a
+/// settlement between releasing admission and starting the wait is visible.
 #[cold]
 #[inline(never)]
-fn wait_for_spawn_claim<'a>(
-    state: &'a AppMutex,
-    app: LockedFor<'a, AppState>,
+fn wait_for_spawn_claim(
+    state: &AppMutex,
+    mut claim: Arc<SpawnCompletion>,
     key: &TabKey,
     request: &AgentSpawnRequest<'_>,
     deadline: std::time::Instant,
-    timer: &'a FrameTimer,
+    timer: &FrameTimer,
 ) -> Result<SpawnDecision, StartFailure> {
-    // The scratch slots are initialized individually only when a hold is logged.
-    let mut releases =
-        std::mem::MaybeUninit::<[_; SpawnWaitLog::slots_for(AGENT_SPAWN_WAIT)]>::uninit();
-    let mut log = SpawnWaitLog::new(timer, &mut releases);
-    let mut app = app;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -390,13 +365,11 @@ fn wait_for_spawn_claim<'a>(
             )
             .into());
         }
-        let finished = app.session_registry.spawn_finished();
-        app = app.wait_until(&finished, left, &mut log, |state| {
-            !state.session_registry.claim_is_held(key)
-        });
+        timer.measure_spawn_wait(|| claim.wait(left));
+        let app = state.lock_spawn(timer, key, request.owner, request.agent_id, |_| true);
         match claim_available_spawn(state, app, key, request, timer)? {
             SpawnAdmission::Ready(decision) => return Ok(decision),
-            SpawnAdmission::Waiting(waiting) => app = waiting,
+            SpawnAdmission::Waiting(waiting) => claim = waiting,
         }
     }
 }
@@ -799,7 +772,7 @@ pub(in crate::app) fn publish_agent_tab(
     model_choice: &ModelChoice,
     phase: &str,
     timer: &FrameTimer,
-) -> Result<Option<String>, StartFailure> {
+) -> Result<Option<EnsuredAgentTab>, StartFailure> {
     let OpenedSession {
         tab,
         output,
@@ -813,7 +786,10 @@ pub(in crate::app) fn publish_agent_tab(
         .agent()
         .map(|(owner, agent_id)| (owner.to_string(), agent_id.to_string()))
         .expect("an agent spawn opens an agent tab");
-    let wire_id = tab.wire_id();
+    let ensured = EnsuredAgentTab {
+        wire_id: tab.wire_id(),
+        end: tab.end.clone(),
+    };
     let pumps;
     let inherited;
     {
@@ -848,12 +824,12 @@ pub(in crate::app) fn publish_agent_tab(
             });
         if !policy_current {
             s.session_registry.revoke_mcp_token_if_current(&token_lease);
-            claim.settle(&mut s);
             drop(s);
             if let Some(screen) = &tab.screen {
                 screen.close(SPAWN_NEVER_OPENED);
             }
             tab.session.end();
+            drop(claim);
             return Ok(None);
         }
         // The probe read the recorded name and the provider no longer holds it.
@@ -897,7 +873,7 @@ pub(in crate::app) fn publish_agent_tab(
         inherited.fit_child_to_screen();
     }
     spawn_tab_pumps(state, key.clone(), pumps, Arc::clone(timer.clock()));
-    Ok(Some(wire_id))
+    Ok(Some(ensured))
 }
 
 /// Move the clients that were waiting for `tab`'s agent onto the screen it will

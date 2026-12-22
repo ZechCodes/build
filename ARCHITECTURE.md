@@ -145,17 +145,34 @@ keeps the soft limit at zero and produces a startup warning, rather than
 failing with `EINVAL`. Other policy installation errors fail startup before
 credential reads.
 
-Ordinary command constructors force fork, and an allocation-free
-`pthread_atfork` child hook restores the captured limit/filter. It opens its
-proc filter before clearing child dumpability changes ownership, then uses raw
-`getrlimit` to clamp both restored limits to the current hard limit. This also
-handles an operator lowering the bridge's hard limit after startup. Existing
-portable-pty and libgit2 fork paths need no dependency changes. The child stays
-non-dumpable while it holds inherited daemon memory; exec resets that flag. A
-child that never execs keeps that memory protected and its restored limits,
-without allocation, locks or logging in the hook. The committed
-`core_dump_command_guard` test prevents raw command construction outside the
-protected factory in production sources.
+On Linux, `core_dump::command` normally uses the restore shim in
+`bridge/src/core_dump/restore_shim.rs`. It starts `/proc/self/exe` without
+a pre-exec hook so Rust can use `posix_spawn` and avoid copying the daemon's
+page tables. Before `main`, the shim restores the launcher's core limit
+and dump filter in its fresh address space and execs the target in the
+same process. Restoration clamps both limits to the current hard limit.
+
+`core_dump::forked_command` forces a full fork for programs the shim cannot
+preflight, including relative paths, so callers get direct spawn errors.
+The runtime launcher readiness probe uses it for the target's `ETXTBSY`
+errno. The hosted connector, webhook sandbox, and PR hook writer use it
+for their own pre-exec work. Forks through portable-pty and libgit2 also
+use the registered policy hook when they reach `pthread_atfork`. For an
+ordinary full fork, the allocation-free child hook opens the proc filter
+before clearing dumpability, then restores the filter and clamps the
+limits to the current hard limit. The child stays non-dumpable while it
+holds inherited daemon memory, and exec resets that flag. The
+`core_dump_command_guard` test checks that production commands use the
+protected factory.
+
+For renewed fork-latency investigation, start with `fork_timing slow_fork`
+in the daemon log. The `serve` reporter in
+`bridge/src/core_dump/fork_timing.rs` logs recorded forks of at least 10 ms
+with running totals for the samples processed through that line and a
+separate count of dropped samples. Faster forks after the last line have
+no published total until another slow fork is logged. The hook sees only
+forks that reach `pthread_atfork`. The thread ID is the only attribution
+in the log.
 
 Connector spawns use a scoped const-TLS marker to skip ordinary restoration,
 keeping the daemon policy across fork. Their own pre-exec hook sets both core
@@ -435,11 +452,18 @@ each. There is no per-account stream limit.
 A large call is a resource call whose request body may pass 1 MiB
 (`DEFAULT_BODY_BYTES`): `thread.attach`, `tasks.attach`, `fs.write` and
 `fs.uploadChunk`. One runs per opening and two per bridge, and their
-reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. An
-attachment reserves 15,444,652 bytes and an upload chunk 14,046,552, so one of
-either leaves no room for another large call anywhere on the bridge. Only two
-file writes, at 9,852,248 bytes each, run together. The total, family and
-opening byte pools refuse at once, as they do for every call.
+reservations together stay inside the 22 MiB `BULK_BUFFER_BYTES` pool. Attachment
+uploads return file metadata and upload chunks return a byte count. Those three
+routes reserve a 64 KiB reply, bringing the full reservation to 7,121,580 bytes
+for an attachment and 5,723,480 for a chunk. With file writes at 9,852,248 bytes
+each, any two large resource reservations fit in the pool.
+
+The total byte pool refuses at once. Large calls also get an immediate refusal
+from the family and opening byte pools. An ordinary call that reaches either
+of those caps may wait up to 250 ms before reading its body. Up to eight
+ordinary calls can wait per bridge. Each holds a socket and takes its full
+reservation when room returns. If it times out or the waiting slots are full,
+it receives retryable 429 `overloaded`.
 
 A large call that finds its turn taken waits for it at admission, before its
 handler reads the body. The waiting calls of every opening stand in one line,
@@ -464,8 +488,8 @@ seconds are up a call is refused without another look, however often the line
 changes after that. At most four calls wait on one opening and sixteen on the
 bridge, and a call past either cap is refused at once.
 
-A call that is waiting when its client is seen to disconnect leaves the line
-without taking a turn. Hyper reads one chunk of a body (at most 16 KiB here)
+A waiting call is cancelled when the listener detects that its client
+disconnected. Hyper reads one chunk of a body (at most 16 KiB here)
 ahead of the handler and then leaves the socket alone, so the listener watches
 each accepted socket for the peer's close itself
 (`http/listener/peer_close.rs`). A close arrives behind everything the client
@@ -790,8 +814,9 @@ after it, finish owns the result and invalidation even if the session closes.
 Cancellation does not wait for a staging mutex held by an in-flight service.
 That service retains the staging file and performs cleanup after it finishes.
 Intermediate stages retain the verb's original result-type check. Only the
-final successful stage stamps user activity; that existing `save_user_session`
-call still runs under the app mutex and remains a known #681 violation for step 6b.
+final successful stage stamps user activity. The routed drain records it in
+app state during settlement and persists it after releasing the app guard,
+before sending the reply.
 
 `thread.page` is a message-counted page with folded activity digests. Wire
 3.20.0 announces `threads.leanActivity`: with optional `activity: "newest"`,
@@ -836,45 +861,73 @@ Each device shares its `AppState` as `Arc<AppMutex>` through
 owner index with a private std mutex and a per-device `ScopeTable`. Every
 synchronous state section reserves its keys before acquiring the mutex.
 Direct guards, `LoggedAppLock` and `FrameTimer` all use `timing/scoped_mutex.rs`.
+Their ordinary `lock` helpers request exclusive Device. Scoped helpers take
+the grant their caller resolved, and `lock_device_read` takes shared Device.
 The guard unlocks state before returning its reservation, including on unwind.
 Direct callers retain poison recovery and immediate try-lock behavior.
 
 Small device-wide values live outside the mutex in `app/device_signals.rs`.
 Its `DeviceSignals` holds the notification throttle, the stall-sweep wakeup,
 the review-verdict poll deadline and `ConfigWrites`. `AppMutex::signals()`
-reaches it without a reservation. The creation worker holds the startup store writer and takes the
-app mutex only for the archive check of a retry whose backoff has elapsed.
+reaches it without a reservation. The creation worker reads pending attempts
+from its own store handle. It reserves a state section for an eligible
+attempt's archive check and for the execution steps that read or publish live
+state.
 Applying committed thread items edits only the plan or run that hosts the
 conversation, under that record's scope.
 
-`app/scopes.rs` orders claims by device, project, workspace, record or
-tracker task, conversation, then agent. A plan and a run each own a complete
-roster and history. Their typed IDs are independent of tracker tasks.
+`app/scopes/keys.rs` orders claims by Device, Project, the slot for a project
+conversation before it has a run, Workspace, the Plan/Run/Task tier,
+Conversation, then Agent. A plan and a run each own a complete roster and
+history. Their typed IDs are independent of tracker tasks.
 `ReadContext::resolve_scope_owner` keeps each committed owner addressable while
 borrowed and includes every applicable workspace alias. Two runs can use one
 checkout and a project run can have no workspace. Retirement names the typed
 record, so a borrowed plan survives retirement of a run with the same ID.
 The index retains raw checkouts and an immutable version of the observed roots.
 A newly observed alias can therefore affect a borrowed record. Publication
-refreshes admission on acceptance, before notices. Uncertain roots require
-exclusive Device. A plan's own chain omits its linked implementation checkout.
-Every path that depends on that checkout, including `take_plan` locating
-conversations, keeps exclusive Device until a layer includes and revalidates
-the implementation's claims.
+refreshes admission on acceptance, before notices. Uncertain roots use
+exclusive Device. Paths that depend on a plan's linked checkout keep Device
+when the resolved owner set leaves that implementation out.
 
-The builder adds shared ancestors, unions keys and gives exclusive requests
-precedence. Admission grants the entire set together. Conflicting requests
-wait in FIFO order. A try cannot pass a conflicting waiter. Only bookkeeping
-holds the table mutex.
+The builder adds shared ancestors, unions keys and keeps the stronger mode
+for each key. Admission grants the entire set together. Conflicting requests
+wait in FIFO order, and disjoint requests can pass. A grant below Device has
+Device as a shared ancestor, so an exclusive Device waiter holds later scoped
+requests behind it even while the app mutex is free. A try refuses behind a
+conflicting waiter. Only bookkeeping holds the table mutex.
 
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
 A message between agents takes the union for sender and recipient. Agent
-pumps, delivery and spawn phases resolve their own sets. Taking exclusive
-Device remains necessary for unresolved ownership, linked plan checkouts,
-resets of a conversation with a plan member, global recovery, pending registry
-reconciliation, mixed task effects and spawn admission with parked projects.
+pumps, delivery and spawn phases resolve their own sets. Source moves keep
+claims for the project or for the environment and its affected member
+projects. Cut admission checks those owners' move revisions and common Git
+directories. A serialized source edit uses shared Device to validate and
+recapture observations around its Git work. Workspace creation and reclaim
+claims carry the workspace identity and physical roots. Reclaim also keeps
+the observed common Git registrations and a generation for the reservation
+it will settle.
+
+The bridge still uses exclusive Device in these sections.
+
+- Startup and whole-device recovery warm the live registry, repair rosters,
+  and restore pending work. Update quiescence uses an immediate Device probe
+  to check the live agents before it can proceed.
+- Device registry reconciliation, legacy workspace adoption, project and
+  environment registration or deletion, and whole-device snapshot install
+  can change ownership across projects. Secret membership publication can
+  try a Device grant. Shared config file serialization has its own slot.
+- Device usage and retry batches, mixed review or delivery outboxes, and parts
+  of the terminal and recovery sweeps still operate across owners. Some cache,
+  fact, upload and receipt workers still use the legacy lock for their
+  capture or publication.
+- Cold or unresolved RPC/MCP targets, old terminal and router paths, linked
+  plan dependencies, mixed attachment or task effects, and launches that
+  may revive a parked project or retire another owner's tab use the legacy
+  fallback. Deferred work without a valid settle grant can return through the
+  same fallback.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
@@ -929,9 +982,11 @@ transaction before saving.
 
 A tracked board move publishes the committed row before it reserves any
 recipient conversation. Each recipient's notice rechecks that recipient's
-binding, the committed event and tracking state before saving. Finishing a
-task still sends the last notice to the trackers it removed. A failed
-conversation save leaves the task write and the other recipients intact.
+binding, the committed event and tracking state before saving. When task and
+recipient ownership resolve, this grant stays narrow during registry
+reconciliation. Finishing a task still sends the last notice to the trackers
+it removed. A failed conversation save leaves the task write and the other
+recipients intact.
 The last required child’s move to Done also checks the parent’s current
 assignee and required-child counts before sending the parent’s notice.
 
@@ -950,13 +1005,21 @@ interrupt, spawn decision, compaction or handoff, narrow admission takes
 the roster grant first. It keeps that grant while probing the owner's live
 path outside the app mutex, then verifies the raw path, ownership and
 binding on reentry. A conflicting cached observation requires a Device
-check. Handoff repeats the probe after pre-send persistence. A stale
-target ends the attempt. Changes to compaction inputs during a session
-poll require a fresh decision before the ordinary prompt.
+check. Handoff rechecks the target after preparatory reads and saves.
+For legacy input, the final checkout probe runs inside the submission
+transaction before it commits. A stale target rolls back the submission.
+Changes to compaction inputs during a session poll require a fresh decision
+before the ordinary prompt.
 
 A failed session history save retires the child before pumps start.
+One selected execution owns the agent's work clock and compaction. Earlier
+tabs retain their own session history while a new checkout takes over.
+The selected execution can publish its final status and save the agent's
+resume ID, active model and effort after EOF while its registration is retained.
+A later selection takes over those writes. Each tab can still name its own
+session in history.
 After saving a sent receipt, the delivery worker polls the process again.
-It checks the binding and live session before updating the working clock.
+It checks the binding and selected live instance before updating the clock.
 An explicit stop invalidates outstanding polls for that agent across
 checkouts, even if there was no clock yet. Reset retires all retained
 registrations for each alias, including ended tabs at earlier checkouts.
@@ -964,8 +1027,10 @@ An unmatched live tab, spawn claim or delivery ticket keeps reset busy.
 
 Before exposing state, a narrowed dispatch reloads committed ownership under
 the app mutex and checks the guard's grant for every key and mode in every
-build. On a miss it unlocks state, releases the stale grant and retries up to
-three times. Unresolved ownership takes exclusive Device after both releases.
+build. On a changed set it unlocks state, releases the stale grant and retries
+up to three times. An unresolved set or missing record ancestor goes to Device
+after both releases. If a resolvable set keeps changing, dispatch returns
+retryable busy. The planned-lock helper can fall back to Device after retries.
 Published facts and independent SQL reads bypass the gate. A source
 subscription missing from facts tries a shared project claim. Cloning the
 update-admission handle reads the copy `AppMutex` kept at construction and
@@ -974,15 +1039,21 @@ mutex. The update readiness probe scans live records and tries exclusive
 Device.
 Secret publication retries on contention.
 
-End each reservation before deferred work or a delivery drain. Callbacks,
-settles and cleanup each enter separately. Lock classes, outermost first:
-reservation, review fences, Git common directory, state guards, SQLite. A
-thread holding a `SyncLock` may not reserve, and a Git wait under the app
-mutex is refused (`bridge/src/app/scopes.rs`). A transferable `Reservation` enters
-a synchronous `ActiveReservation` on the worker doing the work. Converting
-a timed guard back to a reservation unlocks the mutex while preserving the
-keys through a save and publication. App guards and activation cannot cross
-an await. The bridge denies Clippy's
+The lock order in `bridge/src/app/scopes.rs` is reservation → review fences
+→ Git common directory (`SyncLock`) → state guards → SQLite. The relevant
+review fence, such as a merge lease or capture journal, comes before Git.
+Git waits happen after state guards are released. New reservations happen
+after any held `SyncLock` is released. Ordinary Git work completes and drops
+its lock before state settlement. Independent SQLite reads use their own pool.
+
+Deferred work carries claims and revalidates on return. Most Git, process
+and filesystem work starts after releasing the dispatch reservation. Some
+admission probes retain it, including the fallback that pins a launch
+directory. Converting a timed guard back to a `Reservation` unlocks the mutex
+while preserving the granted keys. The worker enters an `ActiveReservation`
+for its synchronous section and returns the guard and activation before an
+await. This also lets an owned write keep its grant through an off-lock save
+and its subsequent publication. The bridge denies Clippy's
 `await_holding_lock` and `await_holding_invalid_type` for these guards.
 
 Blocking waits stay off runtime workers. A task that
@@ -1031,12 +1102,10 @@ A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
 applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 `mcp.control.*` families.
 
-A spawn waiter gives up Device while the predicate is still protected,
-then waits on the condition variable. The implicit wake guard is immediately
-released, including on timeout. The `spawn_wait_ms` interval ends with that
-release. The waiter then reserves Device again, recording a fresh `scope_wait`.
-The next hold starts when the waiter acquires the reserved mutex. It rechecks
-the predicate against the original deadline.
+A spawn waiter gives back its reservation before waiting on the agent's
+completion. The `spawn_wait_ms` interval covers this wait, including a
+timeout. Fresh admission records its own `scope_wait` and app-mutex hold,
+and rechecks the spawn target before deciding whether to wait again.
 
 Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
@@ -2529,9 +2598,18 @@ cannot fix it asks the user on the task).
   an older schema refuse the newer store before startup writes.
   Task-summary initialization and its
   completion marker run during Store startup before the writer and read pool are
-  published. Concurrent normal daemon opens of the same store are unsupported;
-  there is no single-instance lock here that makes them impossible. Backup is a
-  separate supported open and must not run startup maintenance.
+  published. Before opening state, `serve` takes a nonblocking, exclusive
+  process-owned advisory lock on `bridge-instance.lock` at the channel state
+  root, the configured task-state root, and the resolved task store's parent
+  when it differs. The daemon opens the resolved store path. The files stay
+  in place and the kernel releases the locks when the process exits,
+  including after runtime shutdown. Deploy and rollback stop the old unit
+  before starting its replacement. Older binaries need the same
+  stop-before-start discipline.
+  `buildctl migrate` apply and rollback still require both units stopped, and
+  treat a leftover lock file as operational metadata. Live migration preview
+  and the online backup subcommand read through SQLite without taking the
+  daemon's lock or running startup maintenance.
 - **JSON files**: projects and settings in `~/.build/config.json`
   (`bridge/src/app/config/`), the device identity in `~/.build/identity.json`
   (`bridge/src/identity.rs`), workspace manifests `.build-workspace.json`
@@ -3135,8 +3213,10 @@ The workspace step checkpoints its immutable reservation and completed sources,
 then uses `WorkspaceCreateWork` unpublished with ownership-checked recovery.
 Existing Ready manifests are reused, including plain copies and later edits.
 Pending creation roots share the existing retry, reclaim, lock and writer fences;
-startup restores those reservations before serving requests. Cleanup uses its own
-reserved identity while ordinary writers remain excluded.
+startup restores those reservations before serving requests. Terminal settlement
+signals in-flight admissions for the same operation as it releases the claims.
+A replay with a stale journal record then leaves the claims released. Cleanup uses
+its own reserved identity while ordinary writers remain excluded.
 `environment.create` reserves a fresh opaque environment ID and prepares its
 sources inside the same journaled attempt before environment config is published.
 Environment IDs use `env-<operation_id>`, so concurrent same-ID admission
@@ -3845,8 +3925,12 @@ under such a narrow grant does not reconcile the device registry: it leaves
 the device lifecycle dirty for the next Device dispatch, which is either the
 next routed verb or the Device settle queued once that grant is released
 (by the routed verb, the MCP frame or the delivery sweep step).
-The Git and configuration probes run outside the reservation, and an inherited
-edit keeps the source-move fences for every member through that off-lock work.
+The Git and configuration probes run outside the reservation. The edit owns
+move claims on its project or on its environment and each member. A claim
+invalidates the owner's idle revision and lasts through settlement, including
+failed edits. Each cut group takes shared project grants for its source owners
+and applicable environment members at admission and revalidation. The captured
+idle revisions and filesystem leases cover the unlocked Git phase.
 The routed dispatch and its final settlement around these sections still take
 Device.
 
@@ -4289,7 +4373,9 @@ workspace lands (`noticed_at_ms` at or after its last activity), and
 Dropping build output (tier 1) is off unless the device's `workspace_prune`
 setting turns it on, or `BRIDGE_WORKSPACE_PRUNE` is set, which overrides it.
 When it is on and nothing holds an idle workspace, the sweep reserves the
-workspace under the lock (`reclaim_reserved`). While a workspace is reserved,
+workspace and its physical checkout paths. Its claim carries a generation
+that the Git probes and final checks can read without the app mutex. A late
+settlement can only release the generation it acquired. While a workspace is reserved,
 the delivery queue holds every turn for an agent inside it, and every bridge
 write inside it answers `busy`: `term.create`, the `git.*` verbs that change a
 tree or its refs, `fs.write`, `fs.mkdir`, attachments, `run.git_action`, Done,
@@ -4313,10 +4399,12 @@ until the last look passes. One that cannot be put back keeps it and is
 logged as staged for manual recovery; Build never deletes it. A copy also
 stays held when the bridge stops between the move and the last look. Every
 sweep counts the held entries and their allocated bytes onto the lifecycle
-record as `held_trash` (`{entries, bytes}`, absent when nothing is held;
-`bridge/src/reclaim/held.rs`), whether or not pruning is on, and logs the
-count whenever it changes, so an operator can recover or delete the copies
-by hand. A count that cannot finish keeps the last one. Writes into
+record as `held_trash` (absent when nothing is held), whether or not
+pruning is on, and logs changes so an operator can recover or delete the copies
+by hand. Once the top-level listing finishes, an incomplete size walk reports
+the new `entries` and the measured `bytes` with `bytes_partial: true`. If the
+listing cannot finish, the sweep keeps the previous report without logging a
+change. Writes into
 build output are not activity, before or during the prune. The last look
 also reads the holds, including every sharing workspace's linked tasks, and
 the conversation again under the lock with the reservation still held; a
@@ -5209,13 +5297,22 @@ the roster identities and thread generations again on return. Only a successful
 save replaces the live roster. Its snapshot uses the latest committed peers,
 so another record can publish while that save is in flight.
 
-Agent and terminal creation share one set of spawn claims and a condition
-variable. Claim checks, registration and notification use the app mutex. The
-claim remains in the registry while the process starts outside admission.
-Waiting releases the reservation with the predicate protected, then waits
-atomically on the mutex. The wake guard is discarded before fresh admission
-and the final check against the original deadline. Shell capacity and ID
-allocation stay together with claim insertion.
+An agent's spawn claim follows its agent ID and retains the physical checkout
+for path conflicts. A waiting caller gives back its admission grant and waits
+for that claim's completion, then revalidates the target under a fresh grant.
+Another wait uses the original deadline. A shell claim retains the project,
+workspace and launch paths until registration or retirement. Shell capacity and ID
+allocation stay together with claim insertion, and registration for a known
+workspace takes its checkout scope. Dropping a claim releases it even when a
+launch unwinds outside the app mutex.
+
+Lifecycle work reserves its entity, branch, checkout or task within its
+owning project. Delivery and shell admission look up the affected entity
+or updating checkout. The board keeps ordered display rows. A job owns its
+exact claim until apply finishes, and an environment source edit can share
+that claim with its configuration stage. The last owner releases it once on
+completion, cancellation or panic (#1790). Abandoning a job or result also
+retires its pending row and releases the drain's registry lease.
 
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:
@@ -5631,14 +5728,21 @@ IDs with the carried ones and refuses the reset if an agent joined or left the
 conversation in the unlocked interval; the held turns are then restored. An
 unrelated conversation proceeds throughout.
 
+A workspace removal can run its filesystem phase while its conversation
+members are still registered. A reset can be admitted in that window using
+the live roster. If removal retires the conversation or an alias before the
+reset commits, settlement refuses because the generation or members changed.
+If reset commits first, the removal can still retire the reset conversation.
+
 The retirement job claims a filesystem footprint of paths, not the device:
 the members' attachment homes, each harness's
 `conversation_artifact_roots` for the members' current and lineage providers
 (Claude `.claude/projects`, Codex `.codex/sessions`, Pi's sessions directory),
 and the parent directory of every artifact a retired tab names, because
 cleanup stages each artifact beside itself. An unrelated checkout removal
-proceeds while the reset holds those paths; an overlapping one waits. An empty
-footprint is correct only when the reset touches nothing outside the store.
+proceeds while the reset holds those paths. A new removal that overlaps the
+reset's footprint is refused as busy. An empty footprint is correct only when
+the reset touches nothing outside the store.
 
 The conversation fence is a `ResetFence` held by the reset request. Taking it
 marks the conversation resetting in the MCP read authority, which admission

@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::runtime::agents::scoped::agent_set;
 use crate::app::runtime::sessions::McpReadAuthority;
-use crate::app::scopes::Reservation;
+use crate::app::scopes::{observe_queued_scope, Reservation, ScopeSet};
 use crate::app::PeersSlot;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -24,7 +24,7 @@ struct PlanReset {
 impl PlanReset {
     /// A plan's agent beside an unrelated run. `linked` gives the plan a
     /// current implementation.
-    fn new(linked: bool) -> Self {
+    fn new(linked: bool, gate: Option<OffLockGate>) -> Self {
         let (dir, repo) = init_repo();
         let mut app = qa_state(&repo, dir.path());
         app.default_harness = AgentProvider::Claude;
@@ -43,6 +43,7 @@ impl PlanReset {
         let unrelated_agent = primary_agent_id(&app, &unrelated);
         app.delivery_queue.clear_queued();
         let params = reset_params(&app, &plan, &agent);
+        app.off_lock_gate = gate;
         app.initialize_read_context();
         let peers = app.peers_slot();
         let authority = app.session_registry.mcp_read_authority();
@@ -72,11 +73,12 @@ impl PlanReset {
         self.state.scopes().reserve("test.hold", set, None).unwrap()
     }
 
-    fn reset(&self) -> Receiver<Value> {
+    fn reset(&self, setup: impl FnOnce() + Send + 'static) -> Receiver<Value> {
         let (answered, answers) = std::sync::mpsc::channel();
         let (state, peers) = (Arc::clone(&self.state), Arc::clone(&self.peers));
         let params = self.params.clone();
         std::thread::spawn(move || {
+            setup();
             let sender = SessionSender::detached(RESET);
             let timer = FrameClock::new().frame(RESET);
             let _ = answered.send(dispatch_frame(
@@ -106,9 +108,9 @@ fn drafting_plan(app: &mut AppState, goal: &str) -> String {
 
 #[test]
 fn unlinked_plan_member_reset_never_waits_for_an_unrelated_conversation() {
-    let fixture = PlanReset::new(false);
+    let fixture = PlanReset::new(false, None);
     let held = fixture.hold_unrelated();
-    let reply = fixture.reset().recv_timeout(ANSWER);
+    let reply = fixture.reset(|| {}).recv_timeout(ANSWER);
     drop(held);
     let reply = reply.expect("a plan member's reset reserved the device");
     assert_eq!(reply["ok"], true, "{reply}");
@@ -120,9 +122,9 @@ fn unlinked_plan_member_reset_never_waits_for_an_unrelated_conversation() {
 
 #[test]
 fn linked_plan_member_reset_still_takes_the_device() {
-    let fixture = PlanReset::new(true);
+    let fixture = PlanReset::new(true, None);
     let held = fixture.hold_unrelated();
-    let reply = fixture.reset();
+    let reply = fixture.reset(|| {});
     assert!(
         reply.recv_timeout(Duration::from_millis(300)).is_err(),
         "a linked plan's reset ran beside an unrelated grant"
@@ -137,4 +139,44 @@ fn linked_plan_member_reset_still_takes_the_device() {
     drop(held);
     let reply = reply.recv_timeout(ANSWER).unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
+}
+
+#[test]
+fn plan_linked_during_reset_takes_the_device_at_settlement() {
+    let (gate, parked) = OffLockGate::new();
+    let fixture = PlanReset::new(false, Some(gate));
+    let (queued, waits) = std::sync::mpsc::channel();
+    let reply = fixture.reset(move || observe_queued_scope(queued));
+    parked.wait_for_arrival();
+
+    let plan = fixture.params["entity_id"].as_str().unwrap();
+    let conversation = fixture.params["conversation_id"].as_str().unwrap();
+    assert!(fixture.authority.load().is_resetting(conversation));
+    {
+        let mut app = fixture.state.lock().unwrap();
+        assert!(app.current_task_implementation(plan).is_none());
+        app.runs.get_mut(&fixture.unrelated).unwrap().run.plan_id =
+            Some(crate::plan::PlanId::new(plan));
+        assert_eq!(
+            app.current_task_implementation_id(plan).as_deref(),
+            Some(fixture.unrelated.as_str())
+        );
+    }
+
+    let held = fixture.hold_unrelated();
+    parked.release();
+    let waited = waits.recv_timeout(ANSWER);
+    assert!(fixture.authority.load().is_resetting(conversation));
+    drop(held);
+    assert_eq!(
+        *waited.expect("settlement queues after observing the link"),
+        ScopeSet::legacy_exclusive()
+    );
+    let reply = reply.recv_timeout(ANSWER).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_ne!(
+        reply["result"]["thread_id"],
+        fixture.params["expected_thread_id"]
+    );
+    assert!(!fixture.authority.load().is_resetting(conversation));
 }

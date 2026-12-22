@@ -1,7 +1,10 @@
 //! Every lifecycle producer loads SQL before acquiring its publication lock.
 use super::*;
 use crate::app::runtime::deferred::DeferredJob;
+use crate::app::snapshot_projection::WorkspaceReviewReader;
 use crate::app::AppMutex;
+use crate::reviews::sync::reconcile::SyncResult;
+use futures_util::FutureExt;
 
 fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<AppMutex>, Value) {
     let home = tempfile::tempdir().unwrap();
@@ -224,6 +227,823 @@ async fn background_observation_sql_finishes_while_app_mutex_is_held() {
     drop(service);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_background_review_observations_leave_the_newer_close_or_refresh_published() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    for (method, level) in [
+        ("tasks.review.close", ScopeLevel::Task),
+        ("tasks.review.refresh", ScopeLevel::Workspace),
+    ] {
+        let (_home, _repository, shared, opened) = fixture();
+        let task = opened["task"]["id"].as_str().unwrap();
+        let workspace = opened["review"]["workspace_id"].as_str().unwrap();
+        let working = std::path::Path::new(
+            opened["review"]["bindings"][0]["working_repository"]
+                .as_str()
+                .unwrap(),
+        );
+        let (project, store) = {
+            let mut app = shared.lock().unwrap();
+            review_call(&mut app, "tasks.watch", json!({"task_id":task}));
+            (
+                app.workspaces.get(workspace).unwrap().project_id.clone(),
+                app.store.clone().unwrap(),
+            )
+        };
+        let push = |name: &str| {
+            std::fs::write(working.join(name), "review content").unwrap();
+            git_in(working, &["add", name]);
+            git_in(working, &["commit", "-m", name]);
+            git_in(working, &["push"]);
+        };
+        push("background.txt");
+        let (before, loaded) = gates(&shared);
+        let mut service = AppState::spawn_review_sync(shared.clone()).await.unwrap();
+        before.wait_for_arrival();
+        before.release();
+        loaded.wait_for_arrival();
+        {
+            let mut app = shared.lock().unwrap();
+            app.off_lock_review_observation_gate = None;
+            app.off_lock_review_observation_loaded = None;
+        }
+        let committed = store.load_review(task).unwrap().unwrap();
+        assert_eq!(committed.version, 2);
+        if method == "tasks.review.refresh" {
+            push("explicit.txt");
+        }
+        let mut request = json!({"task_id":task, "expected_version":2});
+        if method == "tasks.review.close" {
+            request["description"] = json!("Close the PR");
+        }
+        let newer = defer(&shared, method, &request)
+            .expect("the newer review job runs off lock")
+            .run();
+        let finish = |done| {
+            shared
+                .lock()
+                .unwrap()
+                .apply_deferred(method, &request, done)
+                .unwrap();
+        };
+        let pending_refresh = if level == ScopeLevel::Workspace {
+            // Refresh has committed, with its publication still outstanding.
+            Some(newer)
+        } else {
+            finish(newer);
+            None
+        };
+        let owner = OwnerChain {
+            task: Some(task.to_owned()),
+            workspaces: (level == ScopeLevel::Workspace)
+                .then(|| workspace.to_owned())
+                .into_iter()
+                .collect(),
+            ..OwnerChain::project(project)
+        };
+        let hold = shared
+            .scopes()
+            .reserve(
+                "test.review_owner",
+                ScopeSet::builder().exclusive(&owner, level).build(),
+                None,
+            )
+            .unwrap();
+        let versions = || {
+            let root = shared.read_view().load();
+            let board = root.get("board.list", "").unwrap();
+            let watched = board["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["task_id"] == task)
+                .expect("the review task is watched");
+            let workspace = root.get("workspace.get", workspace).unwrap();
+            (
+                watched["review_summary"]["version"].clone(),
+                workspace["active_review"]["version"].clone(),
+            )
+        };
+        let accepted = versions();
+        let turn = service.wait_for_completed_turn();
+        tokio::pin!(turn);
+        assert!(futures_util::poll!(turn.as_mut()).is_pending());
+        loaded.release();
+        shared.scopes().wait_for_queue_len(1);
+        drop(hold);
+        tokio::time::timeout(Duration::from_secs(10), turn)
+            .await
+            .unwrap();
+        assert_eq!(versions(), accepted, "stale publication after {method}");
+        if let Some(done) = pending_refresh {
+            finish(done);
+        }
+        assert_eq!(versions(), (json!(3), json!(3)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_close_publishes_the_revision_saved_while_it_was_pending() {
+    assert_failed_lifecycle_publishes_saved_revision("tasks.review.close").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_refresh_publishes_the_revision_saved_while_it_was_pending() {
+    assert_failed_lifecycle_publishes_saved_revision("tasks.review.refresh").await;
+}
+
+#[test]
+fn pending_merge_keeps_maintenance_from_publishing_half_the_result() {
+    let probe = BackgroundPublication::new();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (gate, workspace_read) = OffLockGate::new();
+    let maintenance = {
+        let mut app = probe.state.lock().unwrap();
+        app.off_lock_review_observation_gate = Some(gate);
+        let inputs = app.capture_maintenance_inputs();
+        app.off_lock_review_observation_gate = None;
+        std::thread::spawn(move || inputs.load())
+    };
+    workspace_read.wait_for_arrival();
+    // Maintenance has read the old task. Let the merge commit before its
+    // workspace SQL read, then publish maintenance before settling the merge.
+    let done = job.run();
+    drop(workspace_read);
+    let results = maintenance.join().unwrap();
+    let projection = probe
+        .state
+        .lock()
+        .unwrap()
+        .install_maintenance_results(results)
+        .unwrap();
+    let candidate = projection.assemble();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(candidate);
+    let pending = published_statuses(&probe.state.lock().unwrap(), &probe.opened);
+    let mut app = probe.state.lock().unwrap();
+    let task = json!({"task_id":probe.opened["task"]["id"]});
+    review_call(&mut app, "tasks.unwatch", task.clone());
+    review_call(&mut app, "tasks.watch", task);
+    let title = "Title edited while merge settles";
+    review_call(
+        &mut app,
+        "tasks.update",
+        json!({"task_id":probe.opened["task"]["id"], "title":title}),
+    );
+    let rewatched = published_statuses(&app, &probe.opened);
+    probe.bus.flush();
+    app.apply_deferred(method, &request, done).unwrap();
+    assert_eq!(pending, (json!("open"), json!("open")));
+    assert_eq!(
+        rewatched,
+        (json!("open"), json!("open")),
+        "watching a task cannot expose the unsettled review revision"
+    );
+    assert_eq!(
+        published_statuses(&app, &probe.opened),
+        (json!("merged"), json!("merged"))
+    );
+    let view = app.read_view.load();
+    let board = view.get("board.list", "").unwrap();
+    let watched = board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == probe.opened["task"]["id"])
+        .unwrap();
+    assert_eq!(
+        watched["title"], title,
+        "settlement preserves a newer task edit"
+    );
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_merge_publishes_the_revision_saved_while_it_was_pending() {
+    let probe = BackgroundPublication::new();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    let pending = probe.versions();
+    probe.bus.flush();
+    let done = job.run();
+    let error = probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .expect_err("the saved revision superseded the pending merge");
+    assert!(error.contains("stale"), "{error}");
+    assert_eq!(pending, (json!(1), json!(1)));
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merge_retries_publication_after_its_task_observation_is_repaired() {
+    let probe = BackgroundPublication::new();
+    let task = probe.opened["task"]["id"].as_str().unwrap();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let mut queued = probe.capture_retry_requests();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
+    let (event_id, event): (String, String) = {
+        let writer = store.writer_for_test();
+        let saved = writer
+            .query_row(
+                "SELECT id, record FROM tracker_events WHERE task_id = ?1 ORDER BY id LIMIT 1",
+                [task],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        writer
+            .execute(
+                "UPDATE tracker_events SET record = '{}' WHERE id = ?1",
+                [&saved.0],
+            )
+            .unwrap();
+        saved
+    };
+    let done = job.run();
+    {
+        let mut app = probe.state.lock().unwrap();
+        app.apply_deferred(method, &request, done).unwrap();
+        assert_eq!(
+            published_statuses(&app, &probe.opened),
+            (json!("open"), json!("open"))
+        );
+    }
+    let receipt = queued.try_recv().expect("merge queues the durable result");
+    assert_eq!(receipt.task_id, task);
+    probe.bus.flush();
+    store
+        .writer_for_test()
+        .execute(
+            "UPDATE tracker_events SET record = ?1 WHERE id = ?2",
+            [event, event_id],
+        )
+        .unwrap();
+    let mut service = AppState::spawn_review_sync(probe.state.clone())
+        .await
+        .unwrap();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .request_review_publication_retry(receipt);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            service.wait_for_completed_turn().await;
+            if published_statuses(&probe.state.lock().unwrap(), &probe.opened)
+                == (json!("merged"), json!("merged"))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the retry publishes both views after repair");
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn merge_panic_retries_the_saved_review_publication() {
+    let probe = BackgroundPublication::new();
+    let mut requests = probe.capture_retry_requests();
+    let method = "tasks.review.merge";
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    let task = probe.opened["task"]["id"].as_str().unwrap().to_owned();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
+    WorkspaceReviewReader::before_next_load_for_test(move || {
+        let saved = store.load_review(&task).unwrap().unwrap();
+        assert_eq!(
+            saved.pull_request.unwrap().status,
+            crate::reviews::model::PullRequestStatus::Merged
+        );
+        panic!("injected panic after saving merge");
+    });
+    let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+    else {
+        panic!("the merge must panic after saving");
+    };
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"injected panic after saving merge")
+    );
+    probe
+        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, "merged")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_panic_retries_the_saved_review_publication() {
+    let method = "tasks.review.close";
+    let (probe, request) = BackgroundPublication::changing_action(method);
+    let reclaim = probe.state.lock().unwrap().reclaim_nudge.clone();
+    assert!(reclaim.notified().now_or_never().is_none());
+    assert_lifecycle_panic_retries_publication(&probe, method, &request, "closed").await;
+    assert!(
+        reclaim.notified().now_or_never().is_some(),
+        "closing a review linked to a workspace must still wake reclaim after a panic"
+    );
+    assert!(reclaim.notified().now_or_never().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopen_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.reopen").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.refresh").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn base_update_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.update").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_panic_retries_the_saved_review_publication() {
+    assert_action_panic_retries_publication("tasks.review.push").await;
+}
+
+async fn assert_action_panic_retries_publication(method: &str) {
+    let (probe, request) = BackgroundPublication::changing_action(method);
+    assert_lifecycle_panic_retries_publication(&probe, method, &request, "open").await;
+}
+
+async fn assert_lifecycle_panic_retries_publication(
+    probe: &BackgroundPublication,
+    method: &str,
+    request: &Value,
+    status: &str,
+) {
+    let mut requests = probe.capture_retry_requests();
+    let job = defer(&probe.state, method, request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    let version = before.0.as_u64().unwrap();
+    let task = probe.opened["task"]["id"].as_str().unwrap().to_owned();
+    let status_at_save = status.to_owned();
+    let store = probe.state.lock().unwrap().store.clone().unwrap();
+    WorkspaceReviewReader::before_next_load_for_test(move || {
+        let saved = store.load_review(&task).unwrap().unwrap();
+        assert!(saved.version > version);
+        assert_eq!(json!(saved.pull_request.unwrap().status), status_at_save);
+        panic!("injected panic after saving lifecycle action");
+    });
+    let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || job.run()))
+    else {
+        panic!("the review action must panic after saving");
+    };
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"injected panic after saving lifecycle action")
+    );
+    let receipt = requests.try_recv();
+    assert!(matches!(
+        requests.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    probe
+        .assert_retry_publishes_after_hold(receipt, hold, before, status)
+        .await;
+}
+
+#[test]
+fn successful_review_actions_publish_once_without_scheduling_a_retry() {
+    for method in [
+        "tasks.review.merge",
+        "tasks.review.close",
+        "tasks.review.reopen",
+        "tasks.review.refresh",
+        "tasks.review.update",
+        "tasks.review.push",
+    ] {
+        let (probe, request) = BackgroundPublication::changing_action(method);
+        let mut requests = probe.capture_retry_requests();
+        let before = probe.versions();
+        let done = defer(&probe.state, method, &request).unwrap().run();
+        let answer = probe
+            .state
+            .lock()
+            .unwrap()
+            .apply_deferred(method, &request, done)
+            .unwrap();
+        let version = &answer["review"]["version"];
+        assert_ne!(&before.0, version, "{method} must save a change");
+        assert_eq!(
+            probe.versions(),
+            (version.clone(), version.clone()),
+            "{method}"
+        );
+        probe.assert_notices();
+        assert!(
+            matches!(
+                requests.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+            ),
+            "{method} queued a retry after notifying successfully"
+        );
+        probe.assert_no_publication_hold();
+    }
+}
+
+#[test]
+fn dropping_an_unrun_push_or_base_update_releases_publication() {
+    for method in ["tasks.review.push", "tasks.review.update"] {
+        let (probe, request) = BackgroundPublication::changing_action(method);
+        let mut requests = probe.capture_retry_requests();
+        let job = defer(&probe.state, method, &request).unwrap();
+        let workspace = probe.opened["review"]["workspace_id"].as_str().unwrap();
+        assert!(probe
+            .state
+            .lock()
+            .unwrap()
+            .workspace_review_publication_pending(workspace));
+        drop(job);
+        probe.assert_no_publication_hold();
+        assert!(matches!(
+            requests.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.close", "closed").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.refresh", "open").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopen_retries_publication_after_workspace_read_failure() {
+    assert_lifecycle_retries_workspace_read("tasks.review.reopen", "open").await;
+}
+
+async fn assert_lifecycle_retries_workspace_read(method: &str, status: &str) {
+    let probe = BackgroundPublication::for_lifecycle(method);
+    let mut requests = probe.capture_retry_requests();
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let hold = probe.hold_publication();
+    let before = probe.versions();
+    WorkspaceReviewReader::before_next_load_for_test(|| {
+        Err("injected workspace review read failure".into())
+    });
+    let done = job.run();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .unwrap();
+    probe
+        .assert_retry_publishes_after_hold(requests.try_recv(), hold, before, status)
+        .await;
+}
+
+async fn assert_failed_lifecycle_publishes_saved_revision(method: &str) {
+    let probe = BackgroundPublication::new();
+    let request = params(method, &probe.opened);
+    let job = defer(&probe.state, method, &request).unwrap();
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    assert_eq!(probe.versions(), (json!(1), json!(1)));
+
+    let done = job.run();
+    let error = probe
+        .state
+        .lock()
+        .unwrap()
+        .apply_deferred(method, &request, done)
+        .expect_err("the newly saved revision superseded the pending request");
+    assert!(error.contains("stale_version"), "{error}");
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_sync_retries_after_a_pending_publication_is_dropped() {
+    let probe = BackgroundPublication::new();
+    let workspace = probe.opened["review"]["workspace_id"].as_str().unwrap();
+    let pending = {
+        let mut app = probe.state.lock().unwrap();
+        let project = app.workspaces.get(workspace).unwrap().project_id.clone();
+        app.hold_review_publication(&project, workspace)
+    };
+    let (mut service, loaded) = probe.park_sync().await;
+    finish_background_turn(&mut service, loaded).await;
+    assert_eq!(probe.versions(), (json!(1), json!(1)));
+
+    drop(pending);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            service.wait_for_completed_turn().await;
+            if probe.versions() == (json!(2), json!(2)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the saved revision is retried after the pending publication drops");
+    probe.assert_notices();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn maintenance_publishing_first_still_sends_review_sync_notices() {
+    let probe = BackgroundPublication::new();
+    let (mut service, loaded) = probe.park_sync().await;
+    let inputs = probe.state.lock().unwrap().capture_maintenance_inputs();
+    let results = inputs.load();
+    let projection = probe
+        .state
+        .lock()
+        .unwrap()
+        .install_maintenance_results(results)
+        .unwrap();
+    let candidate = projection.assemble();
+    probe
+        .state
+        .lock()
+        .unwrap()
+        .publish_prepared_snapshot_projection(candidate);
+    assert_eq!(probe.versions(), (json!(2), json!(2)));
+    assert_eq!(probe.bus.flush(), 0, "the sync has yet to notify");
+    finish_background_turn(&mut service, loaded).await;
+    probe.assert_notices();
+}
+
+struct BackgroundPublication {
+    _home: tempfile::TempDir,
+    _repository: tempfile::TempDir,
+    state: Arc<AppMutex>,
+    bus: Arc<crate::changes::ChangeBus>,
+    _sender: crate::carrier::SessionSender,
+    _receiver: tokio::sync::mpsc::UnboundedReceiver<crate::carrier::OutboundEnvelope>,
+    opened: Value,
+}
+
+impl BackgroundPublication {
+    fn changing_action(method: &str) -> (Self, Value) {
+        let probe = Self::for_lifecycle(method);
+        let binding = &probe.opened["review"]["bindings"][0];
+        let mut request = params(method, &probe.opened);
+        match method {
+            "tasks.review.update" => {
+                let source = std::path::Path::new(binding["source_repository"].as_str().unwrap());
+                git_in(source, &["branch", "review-target"]);
+                request["bases"][0]["branch"] = json!("review-target");
+            }
+            "tasks.review.push" => {
+                let working = std::path::Path::new(binding["working_repository"].as_str().unwrap());
+                Self::commit_revision(working);
+                let head = git2::Repository::open(working)
+                    .unwrap()
+                    .head()
+                    .unwrap()
+                    .target()
+                    .unwrap();
+                request["sources"][0]["expected_head"] = json!(head.to_string());
+            }
+            _ => (),
+        }
+        (probe, request)
+    }
+
+    fn for_lifecycle(method: &str) -> Self {
+        let mut probe = Self::new();
+        match method {
+            "tasks.review.reopen" => {
+                let closed = review_call(
+                    &mut probe.state.lock().unwrap(),
+                    "tasks.review.close",
+                    params("tasks.review.close", &probe.opened),
+                );
+                probe.opened["review"] = closed["review"].clone();
+            }
+            "tasks.review.refresh" => probe.push_revision(),
+            _ => (),
+        }
+        probe
+    }
+
+    fn new() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let (repository, mut app, project) = tracked(home.path());
+        let workspace = workspace(&mut app, &project, "review publication");
+        let opened = wire_actions::open(&mut app, &workspace);
+        review_call(
+            &mut app,
+            "tasks.watch",
+            json!({"task_id":opened["task"]["id"]}),
+        );
+        app.initialize_snapshot_projection();
+        let bus = crate::changes::ChangeBus::new(Duration::ZERO);
+        app.changes = bus.clone();
+        let (sender, receiver, _) = crate::carrier::SessionSender::observable("review-publication");
+        for (subscription, entity, kind) in [
+            ("tasks", project, "tasks"),
+            ("workspace", workspace, "state"),
+        ] {
+            bus.try_subscribe(
+                &sender,
+                serde_json::from_value(json!({
+                    "subscription_id":subscription, "scope":{"kind":"entity","id":entity},
+                    "kinds":[kind]
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        Self {
+            _home: home,
+            _repository: repository,
+            state: Arc::new(AppMutex::new(app)),
+            bus,
+            _sender: sender,
+            _receiver: receiver,
+            opened,
+        }
+    }
+
+    fn capture_retry_requests(&self) -> tokio::sync::mpsc::UnboundedReceiver<SyncResult> {
+        let (sender, requests) = tokio::sync::mpsc::unbounded_channel();
+        self.state
+            .lock()
+            .unwrap()
+            .snapshot_observations
+            .review_publication_retry
+            .attach(sender);
+        requests
+    }
+
+    fn hold_publication(&self) -> Arc<()> {
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        let mut app = self.state.lock().unwrap();
+        let project = app.workspaces.get(workspace).unwrap().project_id.clone();
+        app.hold_review_publication(&project, workspace)
+    }
+
+    fn assert_no_publication_hold(&self) {
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        assert!(!self
+            .state
+            .lock()
+            .unwrap()
+            .workspace_review_publication_pending(workspace));
+    }
+
+    async fn assert_retry_publishes_after_hold(
+        &self,
+        receipt: Result<SyncResult, tokio::sync::mpsc::error::TryRecvError>,
+        hold: Arc<()>,
+        before: (Value, Value),
+        status: &str,
+    ) {
+        let task = self.opened["task"]["id"].as_str().unwrap();
+        let store = self.state.lock().unwrap().store.clone().unwrap();
+        let saved = store.load_review(task).unwrap().unwrap();
+        assert_eq!(json!(saved.pull_request.unwrap().status), status);
+        let version = json!(saved.version);
+        assert_ne!(
+            before,
+            (version.clone(), version.clone()),
+            "the revision advanced durably"
+        );
+        assert_eq!(self.versions(), before);
+        self.bus.flush();
+
+        let receipt = receipt.expect("the saved review must be queued for publication");
+        assert_eq!(receipt.task_id, task);
+        let mut service = AppState::spawn_review_sync(self.state.clone())
+            .await
+            .unwrap();
+        self.state
+            .lock()
+            .unwrap()
+            .request_review_publication_retry(receipt);
+        // A turn may already be running when the receipt is sent.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            service.wait_for_completed_turn().await;
+            service.wait_for_completed_turn().await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(self.versions(), before);
+        assert_eq!(
+            self.bus.flush(),
+            0,
+            "the retry cannot notify while the old pair is held"
+        );
+
+        drop(hold);
+        let expected = (version.clone(), version);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                service.wait_for_completed_turn().await;
+                if self.versions() == expected {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the saved review publishes when the hold is released");
+        assert_eq!(
+            published_statuses(&self.state.lock().unwrap(), &self.opened),
+            (json!(status), json!(status))
+        );
+        self.assert_notices();
+    }
+
+    fn push_revision(&self) {
+        let working = std::path::Path::new(
+            self.opened["review"]["bindings"][0]["working_repository"]
+                .as_str()
+                .unwrap(),
+        );
+        Self::commit_revision(working);
+        git_in(working, &["push"]);
+    }
+
+    fn commit_revision(working: &std::path::Path) {
+        std::fs::write(working.join("saved.txt"), "review revision").unwrap();
+        git_in(working, &["add", "saved.txt"]);
+        git_in(working, &["commit", "-m", "Save a review revision"]);
+    }
+
+    async fn park_sync(&self) -> (crate::reviews::sync::ReviewSyncHandle, OffLockGateHandle) {
+        self.push_revision();
+        let (waiting, loaded) = gates(&self.state);
+        let service = AppState::spawn_review_sync(self.state.clone())
+            .await
+            .unwrap();
+        waiting.wait_for_arrival();
+        drop(waiting);
+        loaded.wait_for_arrival();
+        let mut app = self.state.lock().unwrap();
+        app.off_lock_review_observation_gate = None;
+        app.off_lock_review_observation_loaded = None;
+        (service, loaded)
+    }
+
+    fn versions(&self) -> (Value, Value) {
+        let task = &self.opened["task"]["id"];
+        let workspace = self.opened["review"]["workspace_id"].as_str().unwrap();
+        let view = self.state.read_view().load();
+        let board = view.get("board.list", "").unwrap();
+        let watched = board["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == *task)
+            .expect("the review task is watched");
+        let workspace = view.get("workspace.get", workspace).unwrap();
+        (
+            watched["review_summary"]["version"].clone(),
+            workspace["active_review"]["version"].clone(),
+        )
+    }
+
+    fn assert_notices(&self) {
+        assert_eq!(
+            self.bus.flush(),
+            2,
+            "the task and workspace subscribers must both be notified"
+        );
+    }
+}
+
+async fn finish_background_turn(
+    service: &mut crate::reviews::sync::ReviewSyncHandle,
+    loaded: OffLockGateHandle,
+) {
+    let turn = service.wait_for_completed_turn();
+    tokio::pin!(turn);
+    assert!(futures_util::poll!(turn.as_mut()).is_pending());
+    drop(loaded);
+    tokio::time::timeout(Duration::from_secs(10), turn)
+        .await
+        .unwrap();
+}
+
 mod delayed_lifecycle_observations_preserve_newer_close_and_replacement {
     use super::assert_delayed_observation_preserves_replacement;
 
@@ -358,7 +1178,6 @@ fn close_writer_rejects_review_version_changed_after_admission() {
             "opinion":{"snapshot_id":opened["review"]["snapshots"][0]["id"],"verdict":"approve"}
         }),
     );
-    let accepted = published_statuses(&shared.lock().unwrap(), &opened);
     let done = job.run();
     let mut app = shared.lock().unwrap();
     let error = app
@@ -378,7 +1197,10 @@ fn close_writer_rejects_review_version_changed_after_admission() {
         review.pull_request.unwrap().status,
         crate::reviews::model::PullRequestStatus::Approved
     );
-    assert_eq!(published_statuses(&app, &opened), accepted);
+    assert_eq!(
+        published_statuses(&app, &opened),
+        (json!("approved"), json!("approved"))
+    );
 }
 
 fn task_actions(app: &mut AppState, owner: &str, agent: &str) -> Vec<Value> {

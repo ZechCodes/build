@@ -49,7 +49,7 @@ fn failed_branch_dispatch_save_leaves_no_workspace_alias_after_an_unrelated_writ
     gate_handle.wait_for_arrival();
     let (owner, marker) = {
         let app = state.lock().unwrap();
-        let owner = app.pending_rows[0].entity_id.clone();
+        let owner = app.lifecycle_claims.pending_rows()[0].entity_id.clone();
         let marker = app.workspaces.root().join(".locks").join(&owner);
         std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
         std::fs::write(&marker, b"locked").unwrap();

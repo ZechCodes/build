@@ -12,10 +12,9 @@
 //!   device-wide registries under shared Device (#11 S9).
 //! - **Control.** When C is A's project, the creation waits for A.
 //! - **Fairness.** A later request on C queues behind the waiting creation.
-//! - **Conflict.** A removal in project D, whose source is a linked checkout
-//!   of C's repository, is in flight: the narrowed cut still sees it and
-//!   refuses. (A pending workspace deletion keeps A's ask save on Device, so
-//!   this case releases A before the creation runs.)
+//! - **Conflict.** Project D is removing a workspace whose source is a linked
+//!   checkout of C's repository. C reaches its activity while A's ask is
+//!   parked, then refuses the cut while D's removal is still in flight.
 //! - **Cut first.** The reverse order: while a cut of C's repository holds
 //!   its source-sync leases, deleting the workspace in project D refuses.
 
@@ -36,6 +35,33 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(5);
 
 #[test]
+fn global_fences_workspace_shell_admission_stays_scoped_during_creation_and_reclaim() {
+    use crate::app::runtime::terminals::Selector;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let workspace = super::super::project_agent::workspace(&mut app, &project, "Shell");
+    let other = crate::git_fixture::init_repo_named(home.path(), "reclaim-repository");
+    let other_project = added_project(&mut app, &other);
+    let reclaim = super::super::project_agent::workspace(&mut app, &other_project, "Reclaim");
+    let state = app.shared();
+    let mut app = state.lock().unwrap();
+    let selector = Selector::Workspace(workspace);
+    assert!(
+        app.shell_claim_scope(&selector).is_some(),
+        "warm shell scope"
+    );
+    app.track_creation_workspace(&json!({
+        "workspace": {"id": "new-workspace", "root": home.path().join("pending")}
+    }));
+    app.reserve_workspace_for_test(&reclaim);
+    assert!(
+        app.shell_claim_scope(&selector).is_some(),
+        "unrelated creation and reclaim must leave the shell on its workspace scope"
+    );
+}
+
+#[test]
 fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
     let probe = Probe::new(Placement::OtherProject);
     probe.wake_worker();
@@ -44,7 +70,9 @@ fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
     let moved_in_time = moved.wait(WAIT);
     probe.creation_gate.release();
     let finished = probe.creation_finishes();
-    let released = probe.project_c_is_free();
+    // The worker records the outcome before its final creation.release section.
+    // C must become free before the ask gate opens.
+    let released = poll(|| probe.project_c_is_free());
     let ask_still_parked = probe.ask_is_parked();
     probe.ask_gate.release();
     let (dismissal, move_reply) = probe.finish(moved);
@@ -99,15 +127,15 @@ fn creation_in_the_parked_asks_project_waits_and_later_requests_queue_behind_it(
 #[test]
 fn creation_beside_a_removal_of_its_shared_repository_refuses() {
     let probe = Probe::new(Placement::BesideSharedRepositoryRemoval);
-    // While a workspace deletion is pending, A's ask save holds Device, so
-    // the creation starts once A has finished.
-    probe.ask_gate.release();
     probe.wake_worker();
     let reached = probe.creation_reaches_its_activity();
+    let ask_still_parked = probe.ask_is_parked();
     probe.creation_gate.release();
+    // Failed creation still cleans up its resources under Device.
+    probe.ask_gate.release();
     let finished = probe.creation_finishes();
     let execution = probe.creation_execution();
-    let released = probe.project_c_is_free();
+    let released = poll(|| probe.project_c_is_free());
     let moved = probe.move_task_b();
     let (dismissal, move_reply) = probe.finish(moved);
 
@@ -119,11 +147,58 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
     );
     assert!(execution.contains(crate::reclaim::BUSY), "{execution}");
     assert!(
+        ask_still_parked,
+        "the cut reached its activity while A was parked"
+    );
+    assert!(
         released,
         "the refused creation must release C's reservation"
     );
     assert_eq!(move_reply["ok"], true, "{move_reply}");
     assert_eq!(dismissal["ok"], true, "{dismissal}");
+}
+
+#[test]
+fn disjoint_removal_reaches_git_beside_a_parked_ask_and_pending_removal() {
+    let home = tempfile::tempdir().unwrap();
+    let (repo, mut app, project) = tracker::tracked(home.path());
+    let other = crate::git_fixture::init_repo_named(repo.path(), "second-removal");
+    let other = added_project(&mut app, &std::fs::canonicalize(other).unwrap());
+    let first = super::super::project_agent::workspace(&mut app, &project, "First removal");
+    let second = super::super::project_agent::workspace(&mut app, &other, "Second removal");
+    let task = task_id(&tracker::filed(&mut app, &project, "Task with an ask"));
+    let store = app.tracker_store().unwrap().clone();
+    let ask = add_pending_ask(&store, &store.load_tracker_task(&task).unwrap().unwrap());
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let pending = start_removal(&state, &first);
+    let (gate, deleting) = OffLockGate::new();
+    state.lock().unwrap().off_lock_gate = Some(gate);
+    let (ask_gate, dismissing) = park_ask(&handler, &task, &ask);
+    let deletion = std::thread::spawn(move || {
+        handler.call(
+            SessionSender::detached("second-removal"),
+            req("workspace.delete", json!({"workspace_id":second})),
+        )
+    });
+    let reached = poll(|| deleting.has_pending_arrival());
+    let ask_still_pending = ask_pending(&store, &ask);
+    ask_gate.release();
+    if !reached {
+        deleting.wait_for_arrival();
+    }
+    deleting.release();
+    let dismissed = dismissing.join().unwrap();
+    let removed = deletion.join().unwrap();
+    let first = pending.finish();
+    assert!(
+        reached,
+        "the disjoint removal must reach Git while the ask is parked"
+    );
+    assert!(ask_still_pending);
+    for reply in [dismissed, removed, first] {
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
 }
 
 /// Cut first: a workspace cut of C's repository holds its source-sync

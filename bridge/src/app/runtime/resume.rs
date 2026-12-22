@@ -16,6 +16,7 @@ use crate::resume::{
     clear_opt_out_file, restart_notice, resume_is_wanted, LiveRoster, ResumeRoster, ResumingAgent,
 };
 use crate::store::now_rfc3339;
+use crate::timing::LoggedAppLock;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -70,7 +71,8 @@ impl AppState {
     /// a roster left on disk would resurrect the same agents at every boot
     /// from here on.
     pub fn resume_after_restart(state: &Arc<AppMutex>, dir: &Path, version: &str) -> Vec<String> {
-        let admission = state.lock().unwrap().update_admission();
+        let admission =
+            LoggedAppLock::lock_device_read(state, "bridge.resume.admission").update_admission();
         let _lease = match admission {
             Some(gate) => match gate.try_enter() {
                 Some(lease) => Some(lease),
@@ -80,7 +82,8 @@ impl AppState {
         };
         let wanted = resume_is_wanted(dir, |key| std::env::var(key).ok());
         clear_opt_out_file(dir);
-        let clock = Arc::clone(&state.lock().unwrap().frame_clock);
+        let clock =
+            Arc::clone(&LoggedAppLock::lock_device_read(state, "bridge.resume.clock").frame_clock);
         let timer = clock.frame(RESUME_METHOD);
         let mut roster = ResumeRoster::take(dir).unwrap_or_default();
         if !wanted {
@@ -92,6 +95,7 @@ impl AppState {
         }
         Self::drop_agents_whose_workspace_is_gone(state, &mut roster);
         let resumed = {
+            // Restart reconciles working clocks across every roster.
             let mut app = timer.lock(state);
             let resumed = app.resume_recorded_agents(&roster, version);
             app.reconcile_working_clocks();
@@ -150,7 +154,7 @@ impl AppState {
     /// it released: nothing here touches the filesystem while it is held.
     fn drop_agents_whose_workspace_is_gone(state: &Arc<AppMutex>, roster: &mut ResumeRoster) {
         let roots: Vec<_> = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(state, "bridge.resume.checkouts");
             roster
                 .agents
                 .iter()

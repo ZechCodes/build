@@ -1,6 +1,8 @@
 use crate::api::ApiError;
-use crate::app::runtime::lifecycle::{LifecycleOutcome, WorktreeLifecycleJob};
+use crate::app::device_lifecycle::RegistryJobLease;
+use crate::app::runtime::lifecycle::{LifecycleClaim, LifecycleOutcome, WorktreeLifecycleJob};
 use crate::app::scopes::ScopeSet;
+use crate::app::session_summaries::UserActivityWrite;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
@@ -65,6 +67,9 @@ pub(in crate::app) trait OffLockJob: Send + 'static {
     type Decided: Send + 'static;
     fn kind(&self) -> JobKind;
     fn claim(&mut self) -> Self::Claim;
+    #[cfg(test)]
+    fn observe_dispatch(&self) {}
+
     /// MUST run with the state lock released.
     fn decide(self) -> Self::Decided;
     /// Queued jobs may need to revalidate inputs after waiting for the
@@ -136,6 +141,7 @@ pub(in crate::app) struct DeferredJob {
     work: Result<DeferredWork, &'static str>,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    registry: Option<RegistryJobLease>,
     dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
@@ -149,6 +155,7 @@ impl DeferredJob {
             ),
             check: self.check,
             filesystem: self.filesystem,
+            registry: self.registry,
             dispatch_scope: self.dispatch_scope,
         }
     }
@@ -183,6 +190,7 @@ pub(in crate::app) struct DeferredDone {
     outcome: DeferredOutcome,
     check: Option<DeferredResultCheck>,
     filesystem: Option<FilesystemLease>,
+    registry: Option<RegistryJobLease>,
     dispatch_scope: Option<Arc<ScopeSet>>,
 }
 
@@ -833,6 +841,8 @@ pub(in crate::app) fn spawn_off_lock<J: OffLockJob>(state: Arc<AppMutex>, job: J
 
 fn spawn_on<J: OffLockJob>(runtime: tokio::runtime::Handle, state: Arc<AppMutex>, mut job: J) {
     #[cfg(test)]
+    job.observe_dispatch();
+    #[cfg(test)]
     crate::app::snapshot_projection::work_counts::install::charge("dispatch");
     runtime.spawn(async move {
         let kind = job.kind();
@@ -1000,17 +1010,14 @@ impl AppState {
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (Result<VerbReply, String>, Option<DeferredResultCheck>, bool) {
+    ) -> (
+        Result<VerbReply, String>,
+        Option<DeferredResultCheck>,
+        bool,
+        Option<UserActivityWrite>,
+    ) {
         drop(done.filesystem);
-        if match &done.outcome {
-            DeferredOutcome::Lifecycle(_) => true,
-            DeferredOutcome::Git { git, .. } => git.registry_change,
-            DeferredOutcome::Read(_)
-            | DeferredOutcome::TaskDelivery(_)
-            | DeferredOutcome::Watch(_) => false,
-        } {
-            self.active_device_registry_jobs -= 1;
-        }
+        drop(done.registry);
         self.device_lifecycle_holds += 1;
         let DeferredDone {
             outcome: done,
@@ -1041,10 +1048,12 @@ impl AppState {
                 None => reply,
             }
         });
+        let mut activity = None;
         match &applied {
             Ok(reply) => {
                 if !reply.is_deferred() {
-                    self.stamp_interaction_for(method, params);
+                    let observed = self.observe_interaction_for(method, params);
+                    activity = UserActivityWrite::capture(self.store.as_ref(), observed);
                 }
                 // HERE, not before the drain: the decide half only claimed the
                 // checkout, and a browser told to refetch then would have read
@@ -1070,7 +1079,7 @@ impl AppState {
         {
             self.settle_device_lifecycle();
         }
-        (applied, check, wake_delivery)
+        (applied, check, wake_delivery, activity)
     }
 
     fn settle_deferred_outcome(
@@ -1104,8 +1113,9 @@ impl AppState {
         params: &Value,
         done: DeferredDone,
     ) -> DeferredNext {
-        self.apply_deferred_stage_with_delivery(method, params, done)
-            .0
+        let (next, _, activity) = self.apply_deferred_stage_with_delivery(method, params, done);
+        UserActivityWrite::persist(activity);
+        next
     }
 
     pub(in crate::app) fn apply_deferred_stage_with_delivery(
@@ -1113,8 +1123,8 @@ impl AppState {
         method: &str,
         params: &Value,
         done: DeferredDone,
-    ) -> (DeferredNext, bool) {
-        let (applied, check, wake_delivery) =
+    ) -> (DeferredNext, bool, Option<UserActivityWrite>) {
+        let (applied, check, wake_delivery, activity) =
             self.apply_deferred_with_delivery(method, params, done);
         let next = match applied.map(VerbReply::into_parts) {
             // A refused write-back hands nothing on.
@@ -1132,7 +1142,7 @@ impl AppState {
                 DeferredNext::Answered(Self::checked_reply(method, check, Ok(value)))
             }
         };
-        (next, wake_delivery)
+        (next, wake_delivery, activity)
     }
 
     /// Hold a deferred reply to the result type its verb declares. Runs in
@@ -1163,19 +1173,20 @@ impl AppState {
         work: DeferredWork,
         check: Option<DeferredResultCheck>,
     ) -> DeferredJob {
-        let (work, filesystem) = match work.claim_filesystem(self) {
+        let (work, filesystem, registry) = match work.claim_filesystem(self) {
             Ok(filesystem) => {
-                if work.changes_device_registry() {
-                    self.active_device_registry_jobs += 1;
-                }
-                (Ok(work), filesystem)
+                let registry = work
+                    .changes_device_registry()
+                    .then(|| self.claim_device_registry_job());
+                (Ok(work), filesystem, registry)
             }
-            Err(refusal) => (Err(refusal), None),
+            Err(refusal) => (Err(refusal), None, None),
         };
         DeferredJob {
             work,
             check,
             filesystem,
+            registry,
             dispatch_scope: None,
         }
     }
@@ -1197,7 +1208,7 @@ impl AppState {
         &mut self,
         job: DeferredJob,
     ) -> Result<(Value, Option<DeferredJob>), String> {
-        let (applied, check, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
+        let (applied, check, _, _) = self.apply_deferred_with_delivery("", &Value::Null, job.run());
         let (value, work) = applied?.into_parts();
         Ok((value, work.map(|work| self.claim_deferred(work, check))))
     }
@@ -1293,50 +1304,34 @@ impl AppState {
 
     /// Put a placeholder on the board for a verb that is about to run git, and
     /// refuse a second verb claiming the same thing while it stands. The row is
-    /// visible to every reader from this acquisition until the epilogue
-    /// replaces it with the real record.
-    ///
-    /// Reached only through [`AppState::defer_lifecycle`], which is what makes
-    /// the row's release certain: only a job can release one, so a row is never
-    /// reserved without one.
+    /// visible to every reader from this acquisition until settlement.
     pub(in crate::app) fn reserve_row(
         &mut self,
         row: PendingRow,
-    ) -> Result<Arc<PendingRow>, String> {
-        if let Some(held) = self.row_claiming(&row) {
-            return Err(format!(
-                "{:?} is already {} — wait for that to finish",
-                held.title,
-                held.state.as_str()
-            ));
+    ) -> Result<LifecycleClaim, String> {
+        self.reserve_row_for_stage(row, None)
+    }
+
+    pub(in crate::app) fn reserve_row_for_stage(
+        &mut self,
+        row: PendingRow,
+        predecessor: Option<&LifecycleClaim>,
+    ) -> Result<LifecycleClaim, String> {
+        let claim =
+            self.lifecycle_claims
+                .reserve(row, predecessor, &self.read_view, &self.changes)?;
+        if claim.row().project_id.is_none() {
+            self.writer_revisions.reserve_row(&claim.row().entity_id);
         }
-        if row.project_id.is_none() {
-            self.writer_revisions.reserve_row(&row.entity_id);
-        }
-        let row = Arc::new(row);
-        self.pending_rows.push(Arc::clone(&row));
         self.note_board_changed();
-        Ok(row)
+        Ok(claim)
     }
 
     /// The standing row that already claims what `row` would: the same record,
     /// branch, checkout or task in the same project. One rule for what two
     /// lifecycle verbs collide on.
-    pub(in crate::app) fn row_claiming(&self, row: &PendingRow) -> Option<&Arc<PendingRow>> {
-        self.pending_rows.iter().find(|held| {
-            held.project_id == row.project_id
-                && (held.entity_id == row.entity_id
-                    || (held.branch.is_some() && held.branch == row.branch)
-                    || (held.checkout_id.is_some() && held.checkout_id == row.checkout_id)
-                    || (held.implements.is_some() && held.implements == row.implements))
-        })
-    }
-
-    /// Retire a placeholder, whichever way its verb went. The real record — or
-    /// nothing at all, on a failure — stands where it was.
-    pub(in crate::app) fn release_row(&mut self, entity_id: &str) {
-        self.pending_rows.retain(|row| row.entity_id != entity_id);
-        self.note_board_changed();
+    pub(in crate::app) fn row_claiming(&self, row: &PendingRow) -> Option<Arc<PendingRow>> {
+        self.lifecycle_claims.claiming(row)
     }
 
     /// The lifecycle verbs in flight, as rows the board shows beside the
@@ -1346,7 +1341,8 @@ impl AppState {
     /// it is reaching for, and a folder is not something the board lists, so
     /// nothing about it belongs in a list of cards.
     pub(in crate::app) fn pending_rows_json(&self) -> Vec<Value> {
-        self.pending_rows
+        self.lifecycle_claims
+            .pending_rows()
             .iter()
             .filter_map(|row| {
                 let project_id = row.project_id.as_ref()?;

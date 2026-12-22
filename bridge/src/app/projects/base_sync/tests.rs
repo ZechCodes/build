@@ -139,10 +139,9 @@ fn global_fences_cut_waits_only_for_its_source_owner() {
     let other_cut =
         std::thread::spawn(move || sent.send(sync_before_cut(&other_subjects, Some(&weak))));
     let unrelated = other.recv_timeout(Duration::from_secs(5));
-    let early = same.recv_timeout(Duration::from_millis(250));
+    state.scopes().wait_for_queue_len(1);
     drop(edit);
     assert!(unrelated.unwrap().is_ok());
-    assert!(matches!(early, Err(mpsc::RecvTimeoutError::Timeout)));
     assert!(same.recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
     cut.join().unwrap().unwrap();
     other_cut.join().unwrap().unwrap();

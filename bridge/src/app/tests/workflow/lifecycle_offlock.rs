@@ -8,9 +8,20 @@ pub(in crate::app::tests) fn frame_on_a_thread(
     method: &'static str,
     params: Value,
 ) -> std::sync::mpsc::Receiver<Value> {
+    frame_on_a_thread_with(state, session_id, method, params, || {})
+}
+
+pub(in crate::app::tests) fn frame_on_a_thread_with(
+    state: &Arc<AppMutex>,
+    session_id: &'static str,
+    method: &'static str,
+    params: Value,
+    before_dispatch: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Receiver<Value> {
     let (answered, answers) = std::sync::mpsc::channel();
     let state = Arc::clone(state);
     std::thread::spawn(move || {
+        before_dispatch();
         let peers = state.lock().unwrap().peers_slot();
         let response = dispatch_frame(
             &state,

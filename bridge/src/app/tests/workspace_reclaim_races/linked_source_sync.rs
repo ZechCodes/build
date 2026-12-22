@@ -1,4 +1,4 @@
-use super::super::workflow::lifecycle_offlock::frame_on_a_thread;
+use super::super::workflow::lifecycle_offlock::{frame_on_a_thread, frame_on_a_thread_with};
 use super::super::{project_agent, tracker};
 use super::*;
 use crate::app::{DeferredJob, SyncPass};
@@ -276,11 +276,17 @@ fn global_fences_unrelated_source_move_finishes_during_cut_and_linked_move_waits
         json!({"project_id": f.sync_project, "name": "Fetching cut", "isolation": "worktree"}),
     );
     let fetch = wait_for_cut_fetch(&listener);
-    let related = frame_on_a_thread(
+    let (waiting, waited) = mpsc::channel();
+    let related = frame_on_a_thread_with(
         &f.state,
         "linked-edit",
         "project.update_source",
         related_move,
+        move || {
+            crate::source_sync::install_test_sync_lock_wait_witness(move || {
+                let _ = waiting.send(());
+            });
+        },
     );
     let unrelated = frame_on_a_thread(
         &f.state,
@@ -288,16 +294,13 @@ fn global_fences_unrelated_source_move_finishes_during_cut_and_linked_move_waits
         "project.update_source",
         unrelated_move,
     );
+    let linked_waited = waited.recv_timeout(Duration::from_secs(5));
     let finished = unrelated.recv_timeout(Duration::from_secs(5));
-    let linked_early = related.recv_timeout(Duration::from_millis(250));
     drop(fetch);
     let created = creating.recv_timeout(Duration::from_secs(20)).unwrap();
     let moved = finished.expect("the unrelated move must finish while the cut holds Git");
     assert_eq!(moved["ok"], true, "{moved}");
-    assert!(
-        matches!(linked_early, Err(mpsc::RecvTimeoutError::Timeout)),
-        "a move of a linked repository must wait for the cut: {linked_early:?}"
-    );
+    linked_waited.expect("the linked source move reached the held repository lock");
     let moved = related.recv_timeout(Duration::from_secs(20)).unwrap();
     assert_eq!(moved["ok"], true, "{moved}");
     assert_eq!(created["ok"], true, "{created}");

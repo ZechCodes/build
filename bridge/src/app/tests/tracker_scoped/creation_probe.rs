@@ -43,7 +43,9 @@ fn creation_in_another_project_runs_while_an_ask_save_is_parked() {
     let moved_in_time = moved.wait(WAIT);
     probe.creation_gate.release();
     let finished = probe.creation_finishes();
-    let released = probe.project_c_is_free();
+    // The worker records the outcome before its final creation.release section.
+    // C must become free before the ask gate opens.
+    let released = poll(|| probe.project_c_is_free());
     let ask_still_parked = probe.ask_is_parked();
     probe.ask_gate.release();
     let (dismissal, move_reply) = probe.finish(moved);
@@ -106,7 +108,7 @@ fn creation_beside_a_removal_of_its_shared_repository_refuses() {
     probe.ask_gate.release();
     let finished = probe.creation_finishes();
     let execution = probe.creation_execution();
-    let released = probe.project_c_is_free();
+    let released = poll(|| probe.project_c_is_free());
     let moved = probe.move_task_b();
     let (dismissal, move_reply) = probe.finish(moved);
 

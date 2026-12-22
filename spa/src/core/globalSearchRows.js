@@ -21,24 +21,25 @@ function headingHtml({ label }) {
   return `<div class="global-search-heading" role="presentation">${esc(label)}</div>`;
 }
 
-function rowHtml({ key, row }) {
+function rowHtml({ key, row }, active) {
   const kind = KINDS[row.kind];
   const number = row.number == null ? "" : `<span class="global-search-number">#${esc(row.number)}</span> `;
   return `<a class="global-search-row${row.finished ? " is-finished" : ""}" role="option" tabindex="-1" id="${esc(optionId(key))}"
-      data-search-row aria-selected="false" href="${esc(row.hash)}" title="${esc(row.name)}">
+      data-search-row aria-selected="${active}" href="${esc(row.hash)}" title="${esc(row.name)}">
     <span class="global-search-icon" aria-hidden="true">${kind.icon || identityBadgeHtml(row.badge)}</span>
     <span class="global-search-text"><span class="global-search-name"><span class="sr-only">${kind.label}: </span>${number}${esc(row.name)}</span>
       <span class="global-search-context">${esc(row.context)}</span></span>
     ${unreadBadgeHtml(row.unreadCount, row.name)}<span class="global-search-status">${esc(row.status)}</span></a>`;
 }
 
-const moreHtml = ({ key, section }) => `<div class="global-search-row global-search-more" role="option"
-  id="${esc(optionId(key))}" data-search-more="${section.id}" aria-selected="false">Show all ${section.total} ${section.label.toLowerCase()}</div>`;
+const moreHtml = ({ key, section }, active) => `<div class="global-search-row global-search-more" role="option"
+  id="${esc(optionId(key))}" data-search-more="${section.id}" aria-selected="${active}">Show all ${section.total} ${section.label.toLowerCase()}</div>`;
 
 const emptyHtml = ({ text }) => `<div class="global-search-empty" role="presentation">${esc(text)}</div>`;
 
 const ENTRY_HTML = { heading: headingHtml, row: rowHtml, more: moreHtml, empty: emptyHtml };
-export const entryHtml = (entry) => ENTRY_HTML[entry.type](entry);
+/** `active` marks the entry the arrow keys stand on. */
+export const entryHtml = (entry, active = false) => ENTRY_HTML[entry.type](entry, active);
 
 /** A section as the entries of the flat list: heading, rows, and the way to
  *  the rows held back. */

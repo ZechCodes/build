@@ -11,12 +11,12 @@ import { createInboxPanel } from "./inboxPanel.js";
 import "../styles/inboxPanels.css";
 
 const FRAME = `<div class="inbox-filter-row">
-    <select data-inbox-group-by aria-label="Group by">
+    <select class="snug" data-inbox-group-by aria-label="Group by">
       <option value="projects">Project Grouped</option>
       <option value="inbox">Status Grouped</option>
     </select>
     <span data-inbox-filter="project"></span>
-    <select data-inbox-filter="kind" aria-label="Type">
+    <select class="snug" data-inbox-filter="kind" aria-label="Type">
       <option value="">Chats &amp; Tasks</option>
       <option value="chat">Chats only</option>
       <option value="task">Tasks only</option>
@@ -52,7 +52,7 @@ export function createInboxFilterPanel({ button, onChange, onReset, onGrouping }
   const kind = control("kind");
   const count = panel.element.querySelector("[data-inbox-filter-count]");
   const mountList = (name, label) => mountFilterMenu(control(name), {
-    name, label, multi: true, summary: "more", onChange: (chosen) => onChange(name, chosen),
+    name, label, multi: true, summary: "more", pressClass: "select-face snug", onChange: (chosen) => onChange(name, chosen),
   });
   const projectList = mountList("project", "Projects");
   const deviceList = mountList("device", "Devices");

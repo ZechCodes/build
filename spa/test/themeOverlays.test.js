@@ -12,7 +12,7 @@ const RAISED = {
   "src/styles/repoPicker.css": [".repo-picker-list"],
   "src/styles/surfaces.css": [".workspace-refmenu"],
   "src/styles/taskReview.css": [".task-review-more-body"],
-  "src/styles/filterMenu.css": [".fmenu-pop"],
+  "src/styles/filterMenu.css": [".filter-menu .fmenu-pop"],
   "src/styles/inboxPanels.css": [".inbox-panel"],
 };
 

@@ -36,6 +36,12 @@ const selectorRows = (page) => page.locator(".inbox-filter-row").evaluate((row) 
   }
   return [...rows.values()];
 });
+/** The distinct sizes of the four fields, and how many lines they stand on. */
+const selectorFit = (page) => page.locator(".inbox-filter-row").evaluate((row) => {
+  const fields = [...row.querySelectorAll(":scope > select, .fmenu-press")].map((field) => field.getBoundingClientRect());
+  const distinct = (side) => new Set(fields.map((field) => Math.round(field[side]))).size;
+  return { heights: distinct("height"), lines: distinct("top") };
+});
 /** Selectors whose words do not fit. */
 const clippedSelectors = (page) => page.locator(".inbox-filter-row").evaluate((row) => {
   const context = document.createElement("canvas").getContext("2d");
@@ -61,7 +67,8 @@ describe.each([
   it("covers the top of the list without moving it", async () => {
     await onInbox(async (page) => {
       // A short window, so that there is something to scroll.
-      await page.setViewportSize({ width, height: 420 });
+      await page.setViewportSize({ width, height: 300 });
+      await expect.poll(() => page.locator(scroller).evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(60);
       await page.locator(scroller).evaluate((node) => { node.scrollTop = 60; });
       const before = await listState(page);
       expect(before.top).toBeGreaterThan(0);
@@ -83,6 +90,7 @@ describe.each([
       await openInboxFilters(page);
       expect(await selectorRows(page)).toEqual(rows);
       expect(await clippedSelectors(page)).toEqual([]);
+      expect(await selectorFit(page)).toEqual({ heights: 1, lines: rows.length });
       expect(await panel(page).locator("label").count()).toBe(0);
       for (const [role, name] of [["combobox", "Group by"], ["combobox", "Type"], ["button", /^Projects/], ["button", /^Devices/]]) {
         expect(await panel(page).getByRole(role, { name }).count(), String(name)).toBe(1);
@@ -124,7 +132,7 @@ it("narrows by several projects, names them, and clears them all", async () => {
     await clearInboxFilter(page, "project");
     expect(await projects.innerText()).toBe("All Projects");
     await panel(page).getByRole("button", { name: "Reset" }).click();
-    expect(await inboxFilterPress(page, "device").innerText()).toBe("All Devices");
+    await expect.poll(() => inboxFilterPress(page, "device").innerText()).toBe("All Devices");
     expect(await count.innerText()).toBe("6 conversations");
     expect(await panel(page).isVisible()).toBe(true);
     await closeInboxFilters(page);
@@ -161,6 +169,7 @@ describe("a mouse", () => {
       await layoutButton.click();
       expect([await panel(page).isVisible(), await page.locator(".layout-menu").count()]).toEqual([false, 1]);
       await page.keyboard.press("Escape");
+      await page.locator("#inbox-list").hover({ position: { x: 100, y: 300 } });
       await layoutButton.hover();
       await page.locator(".layout-menu").waitFor({ timeout: 2500 });
       await addButton.hover();

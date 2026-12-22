@@ -62,12 +62,12 @@ describe("from the keyboard", () => {
       await page.keyboard.press("Escape");
       await gone(page);
       await page.evaluate(() => {
-        document.querySelector("#root").insertAdjacentHTML("beforeend", '<div class="xterm"><textarea id="shell"></textarea></div>');
-        document.querySelector("#shell").focus();
+        document.querySelector("#root").insertAdjacentHTML("beforeend", '<div class="xterm"><textarea id="terminal-input"></textarea></div>');
+        document.querySelector("#terminal-input").focus();
       });
       await page.keyboard.press("Control+k");
       expect(await searchDialog(page).count()).toBe(0);
-      expect(await isFocused(page.locator("#shell"))).toBe(true);
+      expect(await isFocused(page.locator("#terminal-input"))).toBe(true);
     });
   }, 40_000);
 

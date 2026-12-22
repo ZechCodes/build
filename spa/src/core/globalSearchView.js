@@ -49,19 +49,27 @@ export function createGlobalSearchView({ page = document, read, choose }) {
   let composing = false;
 
   const options = () => entries.filter(({ type }) => type === "row" || type === "more");
-  const optionElement = (key) => page.getElementById(optionId(key));
+  const optionElement = (key) => key && page.getElementById(optionId(key));
   const entryOf = (node) => {
     const key = node.closest?.('[role="option"]')?.dataset.key;
     return key && entries.find((entry) => entry.key === key);
   };
 
-  function activate(key, { scroll = false } = {}) {
-    activeKey = key;
-    for (const option of list.querySelectorAll('[role="option"]')) {
-      option.setAttribute("aria-selected", String(option.dataset.key === key));
+  /** Tell the box which option the arrow keys stand on. */
+  function nameActive() {
+    if (!activeKey) input.removeAttribute("aria-activedescendant");
+    else if (input.getAttribute("aria-activedescendant") !== optionId(activeKey)) {
+      input.setAttribute("aria-activedescendant", optionId(activeKey));
     }
-    if (key) input.setAttribute("aria-activedescendant", optionId(key));
-    else input.removeAttribute("aria-activedescendant");
+  }
+
+  function activate(key, { scroll = false } = {}) {
+    if (key !== activeKey) {
+      optionElement(activeKey)?.setAttribute("aria-selected", "false");
+      optionElement(key)?.setAttribute("aria-selected", "true");
+    }
+    activeKey = key;
+    nameActive();
     if (scroll && key) optionElement(key)?.scrollIntoView?.({ block: "nearest" });
   }
 
@@ -85,10 +93,11 @@ export function createGlobalSearchView({ page = document, read, choose }) {
     // Under one query the rows hold still while new facts arrive.
     const next = resultEntries(sections, { query, tab });
     entries = same ? moreLast(reconcilePickerOrder(entries, next)) : next;
-    patchList(list, entries, { keyOf: ({ key }) => key, render: entryHtml });
-    asked = signature;
     const kept = same && options().some(({ key }) => key === activeKey);
-    activate(kept ? activeKey : options()[0]?.key ?? null);
+    if (!kept) activeKey = options()[0]?.key ?? null;
+    patchList(list, entries, { keyOf: ({ key }) => key, render: (entry) => entryHtml(entry, entry.key === activeKey) });
+    nameActive();
+    asked = signature;
     if (!same) list.scrollTop = 0;
     setText(note, [cutText(sections, tab), coverage].filter(Boolean).join(" "));
     note.hidden = !note.textContent;

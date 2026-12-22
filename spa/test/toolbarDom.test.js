@@ -622,7 +622,7 @@ describe("the global search", () => {
   });
 
   it("opens a stored task and an unwatched agent as conversations, on their own device", async () => {
-    const away = { id: "p1", deviceId: "dev-2", projectKey: "dev-2/p1", name: "their relaydb", projectRoster: { agents: [
+    const away = { id: "p1", deviceId: "dev-2", projectKey: "dev-2/p1", entity_id: "away-run", name: "their relaydb", projectRoster: { agents: [
       { id: "a1", name: "Quiet worker", provider: "claude", state: "idle", watched: false },
     ] } };
     feed = { ...feed, projects: [...savedFeed.projects, away] };
@@ -1130,7 +1130,7 @@ describe("review regressions", () => {
   });
 
   it("holds open project results still while new activity lands, and leads with it next time", async () => {
-    await seed();
+    await seed(); await support(true);
     openSearch();
     const rows = foundRows("project");
     expect(foundKeys("project")).toEqual(["dev-1/p2", "dev-1/p1"]);

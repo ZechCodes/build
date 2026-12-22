@@ -12,7 +12,7 @@ const row = (key, over = {}) => ({
   key, kind: "chat", projectKey: "p1", unreadCount: 0, working: false, done: false,
   doneAtMs: null, lastMessageMs: null, ...over,
 });
-const opts = (over = {}) => ({ deviceId: null, projectKey: null, kind: null, expanded: ALL, activeKey: null, now: NOW, ...over });
+const opts = (over = {}) => ({ deviceIds: [], projectKeys: [], kinds: [], expanded: ALL, activeKey: null, now: NOW, ...over });
 const keys = (result) => Object.fromEntries(Object.entries(result.groups).map(([name, rows]) => [name, rows.map((r) => r.key)]));
 
 describe("classification", () => {
@@ -43,7 +43,7 @@ describe("classification", () => {
     const finished = row("finished", { kind, unreadCount: 3, done: true, doneAtMs: NOW });
     const old = { ...finished, key: "old", doneAtMs: NOW - DONE_VISIBLE_MS };
     const rows = [finished, old, row("open", { unreadCount: 2, projectKey: "p2" })];
-    const result = groups.project(rows, opts({ projectKey: "p1" }));
+    const result = groups.project(rows, opts({ projectKeys: ["p1"] }));
     expect(keys(result)).toEqual({ unread: [], working: [], idle: [], done: ["finished"], closed: [] });
     expect(result.totalUnread).toBe(2);
     expect(result.hiddenUnread).toBe(2);
@@ -116,20 +116,20 @@ describe("filters and counts", () => {
   ];
 
   it("filters by project", () => {
-    const result = createInboxGroups().project(rows, opts({ projectKey: "p2" }));
+    const result = createInboxGroups().project(rows, opts({ projectKeys: ["p2"] }));
     expect(keys(result)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [], closed: [] });
     expect(result.totalUnread).toBe(9);
     expect(result.hiddenUnread).toBe(5);
   });
 
   it("filters by kind", () => {
-    const result = createInboxGroups().project(rows, opts({ kind: "task" }));
+    const result = createInboxGroups().project(rows, opts({ kinds: ["task"] }));
     expect(keys(result).unread).toEqual(["p1task"]);
     expect(result.hiddenUnread).toBe(6);
   });
 
   it("combines project and kind", () => {
-    const result = createInboxGroups().project(rows, opts({ projectKey: "p1", kind: "chat" }));
+    const result = createInboxGroups().project(rows, opts({ projectKeys: ["p1"], kinds: ["chat"] }));
     expect(keys(result).unread).toEqual(["p1chat"]);
     expect(result.hiddenUnread).toBe(7);
   });
@@ -137,10 +137,10 @@ describe("filters and counts", () => {
   it("filters by device and combines it with project and kind", () => {
     const mixed = [...rows.map(one => ({ ...one, deviceId: "d1" })),
       row("d2chat", { deviceId: "d2", unreadCount: 1 }), row("d2task", { deviceId: "d2", kind: "task" })];
-    const onDevice = createInboxGroups().project(mixed, opts({ deviceId: "d2" }));
+    const onDevice = createInboxGroups().project(mixed, opts({ deviceIds: ["d2"] }));
     expect(keys(onDevice)).toEqual({ unread: ["d2chat"], working: [], idle: ["d2task"], done: [], closed: [] });
     expect(onDevice.hiddenUnread).toBe(9);
-    const combined = createInboxGroups().project(mixed, opts({ deviceId: "d1", projectKey: "p2", kind: "chat" }));
+    const combined = createInboxGroups().project(mixed, opts({ deviceIds: ["d1"], projectKeys: ["p2"], kinds: ["chat"] }));
     expect(keys(combined)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [], closed: [] });
   });
 
@@ -148,7 +148,7 @@ describe("filters and counts", () => {
     const aged = row("aged", { done: true, doneAtMs: NOW - DONE_VISIBLE_MS });
     const all = createInboxGroups().project([...rows, aged], opts({ expanded: new Set() }));
     expect(all.matchCount).toBe(4);
-    expect(createInboxGroups().project(rows, opts({ projectKey: "p2" })).matchCount).toBe(2);
+    expect(createInboxGroups().project(rows, opts({ projectKeys: ["p2"] })).matchCount).toBe(2);
   });
 
   it("has nothing hidden without filters", () => {
@@ -355,9 +355,9 @@ describe("active-row hold", () => {
     groups.project([working("a")], at(NOW));
     groups.project([row("a")], at(NOW + 1));
     const filter = (ms, over) => keys(groups.project([row("a")], at(NOW + ms, "a", over)));
-    expect(filter(2, { kind: "chat" }).working).toEqual(["a"]);
-    expect(filter(3, { kind: "chat", projectKey: "p1" }).working).toEqual(["a"]);
-    expect(filter(4, { projectKey: "p2" }).working).toEqual([]);
+    expect(filter(2, { kinds: ["chat"] }).working).toEqual(["a"]);
+    expect(filter(3, { kinds: ["chat"], projectKeys: ["p1"] }).working).toEqual(["a"]);
+    expect(filter(4, { projectKeys: ["p2"] }).working).toEqual([]);
     expect(filter(5, {}).idle).toEqual(["a"]);
   });
 

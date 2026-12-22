@@ -74,10 +74,13 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
   const filterButton = row.querySelector("[data-inbox-filter-open]");
   const badge = filterButton.querySelector(".inbox-filter-count");
   const filters = createInboxFilterPanel({ button: filterButton, onChange: onFilter, onReset, onGrouping });
-  const search = mountSearch?.(row.querySelector("[data-inbox-search]"));
+  const searchButton = row.querySelector("[data-inbox-search]");
+  const search = mountSearch?.(searchButton);
+  // Each panel follows its own button, so Tab goes from one into the other.
+  filterButton.after(filters.element);
+  if (search) searchButton.after(search.element);
   const addMenu = mountCreation(add, host, create);
   const paintCreation = host ? projectCreationAction(page, add) : null;
-  row.append(...[filters, search].filter(Boolean).map((panel) => panel.element));
   let shownCount = null;
 
   function paintCount(count) {

@@ -213,6 +213,7 @@ it("drops a late retry notice when filters change and uses the current rows on t
   toggleFilter("device", "server");
   const button = document.querySelector("[data-inbox-mark-read]");
   button.click();
+  toggleFilter("device", "server");
   toggleFilter("device", "laptop");
   pending.resolve({ marked: 0, failed: 0, unproven: 1 });
   await pending.promise;

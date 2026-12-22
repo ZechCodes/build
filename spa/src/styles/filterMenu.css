@@ -9,7 +9,7 @@
    nothing has to measure anything; under 760px it is a sheet at the bottom of
    the screen instead, where a thumb is. */
 
-.fmenu { position:relative; }
+.filter-menu { position:relative; }
 .fmenu-press {
   display:inline-flex; align-items:center; gap:5px;
   font:inherit; font-size:12px; color:var(--ink2);
@@ -26,7 +26,7 @@
 .fmenu-caret { width:12px; height:12px; flex:0 0 auto; opacity:.7; }
 .fmenu-press[aria-expanded="true"] .fmenu-caret { transform:rotate(180deg); }
 
-.fmenu-pop {
+.filter-menu .fmenu-pop {
   position:absolute; z-index:40; top:calc(100% + 5px); left:0; min-width:230px; max-width:320px;
   display:flex; flex-direction:column; gap:6px;
   padding:8px; border-radius:10px;
@@ -36,7 +36,7 @@
 /* `display` here has to say the shut state too: `hidden` is a rule of its own
    that any later `display` beats, and a popover laid out as a flex column is a
    popover that is never hidden. */
-.fmenu-pop[hidden] { display:none; }
+.filter-menu .fmenu-pop[hidden] { display:none; }
 .fmenu-rows { list-style:none; margin:0; padding:0; max-height:46vh; overflow:auto; }
 /* The workspace an agent stands on, as the assignee picker groups them. */
 .fmenu-group {
@@ -76,7 +76,7 @@
   /* A sheet at the bottom of the screen rather than a popover pinned to a
      press: on a phone the press is wherever the bar wrapped to, and a menu
      hanging off it is a menu under the thumb that opened it. */
-  .fmenu-pop {
+  .filter-menu .fmenu-pop {
     position:fixed; inset:auto 0 0 0; z-index:60;
     min-width:0; max-width:none;
     padding:12px 14px calc(14px + env(safe-area-inset-bottom));

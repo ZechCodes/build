@@ -16,10 +16,7 @@
 }
 .tbmenu .mi .mt { font-size:14px; }
 .tbmenu .mi .md { flex:0 1 auto; color:var(--dim); font-size:11px; }
-.tbmenu .mi[data-workspace] .mt { white-space:pre; }
-.tb-picker .tb-workspace-row .mt {
-  white-space:pre-wrap; overflow-wrap:anywhere;
-}
+.tbmenu .mi.tb-workspace-row .mt { white-space:pre-wrap; overflow-wrap:anywhere; }
 .tbmenu .mi.current .mt { font-weight:650; }
 .tbmenu .mi-line { display:flex; align-items:center; gap:8px; min-width:0; }
 .tbmenu .mi-line .badge { flex:none; }

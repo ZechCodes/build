@@ -28,7 +28,8 @@ async function useProductionStyles(page) {
   await page.addStyleTag({ content: css });
 }
 
-for (const width of [390, 1280]) {
+// A phone's Inbox offers no layouts (#236); the floating card above phone width does.
+for (const width of [560, 1280]) {
   it(`lays out the inbox choices in rows at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });

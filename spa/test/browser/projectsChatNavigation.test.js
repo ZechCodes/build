@@ -355,10 +355,12 @@ it.each([
       const idle = list.getByRole("button", { name: /^Idle/ });
       if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
     }
-    const listLayout = page.locator("#inbox-header [aria-label='Inbox layout']");
-    const icon = await listLayout.locator("svg").evaluate((svg) => svg.outerHTML);
-    const size = await listLayout.boundingBox();
-    expect(await listLayout.evaluate((button) => button.parentElement === button.closest(".inbox-head").lastElementChild)).toBe(true);
+    // The list ends its head as its chats do: with the X on a phone (#236).
+    const phone = width <= 520;
+    const listEnd = page.locator("#inbox-header").getByRole("button", { name: phone ? "Close Inbox" : "Inbox layout" });
+    const icon = await listEnd.locator("svg").evaluate((svg) => svg.outerHTML);
+    const size = await listEnd.boundingBox();
+    expect(await listEnd.evaluate((button) => button.parentElement === button.closest(".inbox-head").lastElementChild)).toBe(true);
     const capturePrefix = `controls-${width}-${view}-inset-${inset}`;
     await captureLayout(page, `${capturePrefix}-list.png`);
     if (view === "projects") await expandInboxGroup(projectGroup(page, "goblin/build"));
@@ -388,7 +390,6 @@ it.each([
       const split = preferred === "two";
       if (split) expect(await back.isVisible()).toBe(false);
       else await expectChevronBack(back);
-      const phone = width <= 520;
       const endLabel = phone ? "Close chat" : "Inbox layout";
       const layout = head.getByRole("button", { name: "Inbox layout" });
       const end = head.getByRole("button", { name: endLabel });
@@ -415,7 +416,7 @@ it.each([
       if (process.env.BUILD_LAYOUT_SCREENSHOTS) console.info(JSON.stringify({ width, view, inset, kind, ...measured }));
       expect(await layout.isVisible()).toBe(!phone && !split);
       if (!split) {
-        if (!phone) expect(await layout.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
+        expect(await end.locator("svg").evaluate((svg) => svg.outerHTML)).toBe(icon);
         const bounds = await end.boundingBox();
         expect([bounds.width, bounds.height]).toEqual([size.width, size.height]);
       }

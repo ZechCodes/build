@@ -248,7 +248,8 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
         await page.keyboard.press("Escape");
         expect(await trigger.evaluate((button) => document.activeElement === button)).toBe(true);
         if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
-          await page.locator("#inbox-open").click();
+          // A phone's open Inbox covers its opener, so its own X closes it (#236).
+          await page.locator(width <= 520 ? "#inbox-header [data-panel-close]" : "#inbox-open").click();
         }
       }
       expect(await isFocused(await openCenteredSearch(page))).toBe(true);
@@ -409,7 +410,7 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   });
 }, 30_000);
 
-it("P4 the local workspace switcher dismisses the floating phone panel", async () => {
+it("P4 the local workspace switcher dismisses the floating panel", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
     await page.locator("#inbox-open").click();
@@ -417,7 +418,7 @@ it("P4 the local workspace switcher dismisses the floating phone panel", async (
     await page.locator('[data-select="workspace"]').tap();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", false]);
     expect(await page.locator('.tb-picker .tb-filter').evaluate((field) => document.activeElement === field)).toBe(true);
-  }, { width: 390, height: 844, hasTouch: true });
+  }, { width: 760, height: 844, hasTouch: true });
 }, 30_000);
 
 it("marks where the reader stands and reviews the standing workspace", async () => {
@@ -561,16 +562,21 @@ for (const width of [320, 1280]) {
       await activate(create);
       await panel.waitFor({ state: "hidden" });
       expect(await create.getAttribute("aria-expanded")).toBe("true");
-      await activate(layout);
-      expect(await create.getAttribute("aria-expanded")).toBe("false");
-      await layoutMenu.waitFor();
-      expect(await layoutMenu.locator(".menu-group-title").count()).toBe(0);
-      await captureLayout(page, `inbox-layout-popover-${width}.png`);
-      await activate(layout);
-      await layoutMenu.waitFor({ state: "detached" });
+      // A phone's header closes the Inbox where wider ones offer layouts (#236).
+      expect(await layout.isVisible()).toBe(!hasTouch);
+      if (!hasTouch) {
+        await activate(layout);
+        expect(await create.getAttribute("aria-expanded")).toBe("false");
+        await layoutMenu.waitFor();
+        expect(await layoutMenu.locator(".menu-group-title").count()).toBe(0);
+        await captureLayout(page, `inbox-layout-popover-${width}.png`);
+        await activate(layout);
+        await layoutMenu.waitFor({ state: "detached" });
 
-      await activate(layout);
+        await activate(layout);
+      }
       await activate(search);
+      expect(await create.getAttribute("aria-expanded")).toBe("false");
       await layoutMenu.waitFor({ state: "detached" });
       await panel.waitFor();
       await activate(page.locator("#inbox-header").locator(".inbox-title"));

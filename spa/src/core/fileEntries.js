@@ -143,9 +143,12 @@ function pagesNotice(file, pages) {
 const bodyNoticeHtml = (file, body) => (body && body.pages ? pagesNotice(file, body.pages) : truncatedNoticeHtml(body));
 
 const foldedBodyHtml = (file, fold, body, options) =>
-  isAmbiguous(file, body)
-    ? fileNoticeHtml(AMBIGUOUS_LABEL)
-    : `${fileContentHtml(file, fold, options)}${bodyNoticeHtml(file, body)}`;
+  `${fileContentHtml(file, fold, options)}${bodyNoticeHtml(file, body)}`;
+
+/** A file that can only say why it has no diff. Its frame is never the capped
+ *  one, which offers to expand a diff and fades out over the last line. */
+const ambiguousFileHtml = (file, fold, options) =>
+  fileFrameHtml(file, { ...options, fold: fold === "shut" ? fold : "open" }, fileNoticeHtml(AMBIGUOUS_LABEL));
 
 /** One file's entry for the keyed list: its key, and the html of it in the fold
  *  it is in. The cached `{ content_key, patch, truncated, pages? }` is `options.body`
@@ -155,7 +158,10 @@ export function fileEntry(view, options = {}) {
   const body = cachedBody(view, options);
   const file = { ...view, rows: rowsOf(view, body) };
   const fold = fileFoldOf(file, options);
-  return { key: fileKey(file), html: fileFrameHtml(file, options, foldedBodyHtml(file, fold, body, options)) };
+  const html = isAmbiguous(file, body)
+    ? ambiguousFileHtml(file, fold, options)
+    : fileFrameHtml(file, options, foldedBodyHtml(file, fold, body, options));
+  return { key: fileKey(file), html };
 }
 
 const noBodies = () => undefined;

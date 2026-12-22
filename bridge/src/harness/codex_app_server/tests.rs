@@ -92,6 +92,7 @@ fn start_turn(input: &str) -> PendingOperation {
     PendingOperation::StartTurn {
         thread_id: THREAD_ID.to_string(),
         input: input.to_string(),
+        audio: Vec::new(),
         model: Some(SELECTED_MODEL.to_string()),
         effort: Some(SELECTED_EFFORT.to_string()),
     }
@@ -101,6 +102,7 @@ fn start_turn_with(input: &str, model: Option<&str>, effort: Option<&str>) -> Pe
     PendingOperation::StartTurn {
         thread_id: THREAD_ID.to_string(),
         input: input.to_string(),
+        audio: Vec::new(),
         model: model.map(str::to_string),
         effort: effort.map(str::to_string),
     }
@@ -123,6 +125,7 @@ fn steer_turn(input: &str) -> PendingOperation {
         thread_id: THREAD_ID.to_string(),
         turn_id: TURN_ID.to_string(),
         input: input.to_string(),
+        audio: Vec::new(),
     }
 }
 
@@ -1916,6 +1919,7 @@ fn failed_turn_recovery_survives_a_late_no_active_turn_steer_response() {
                     thread_id: THREAD_ID.into(),
                     turn_id: TURN_ID.into(),
                     input: "next".into(),
+                    audio: Vec::new(),
                 },
                 Err(RpcError::new(-32600, "no active turn")),
             ),
@@ -1985,6 +1989,7 @@ fn a_failed_turn_reports_the_latest_accepted_steering_operation() {
                         thread_id: THREAD_ID.into(),
                         turn_id: TURN_ID.into(),
                         input: "steer".into(),
+                        audio: Vec::new(),
                     },
                     Ok(json!({"turnId":TURN_ID})),
                 ),
@@ -2062,6 +2067,60 @@ fn steers_are_serialized_and_success_releases_input_in_order() {
         .unwrap();
     assert!(
         matches!(released.effects.as_slice(), [SessionEffect::Request(PendingOperation::SteerTurn { input, .. })] if input == "two")
+    );
+}
+
+fn request_input(effects: &[SessionEffect]) -> Value {
+    let [SessionEffect::Request(operation)] = effects else {
+        panic!("expected exactly one request, got {effects:?}");
+    };
+    let mut line = Vec::new();
+    operation.serialize_request(1, &mut line).unwrap();
+    serde_json::from_slice::<Value>(&line).unwrap()["params"]["input"].clone()
+}
+
+fn voice_turn(text: &str, path: &str) -> SessionEvent {
+    SessionEvent::SendChosenTurn(Turn::new(text).with_audio(vec![path.into()]))
+}
+
+/// A recording is its own input beside the text, whichever way the turn
+/// travels: starting a turn, steering one, or waiting behind another steer.
+#[test]
+fn recordings_travel_as_audio_input_on_every_route() {
+    let at = Duration::ZERO;
+    let expected = |text: &str, path: &str| json!([{"type":"text","text":text}, {"type":"localAudio","path":path}]);
+    let started = advance_to_waiting()
+        .transition(voice_turn("new", "/a/new.webm"), at, limits().state())
+        .unwrap();
+    assert_eq!(
+        request_input(&started.effects),
+        expected("new", "/a/new.webm")
+    );
+
+    let steered = working_state()
+        .transition(voice_turn("one", "/a/one.webm"), at, limits().state())
+        .unwrap();
+    assert_eq!(
+        request_input(&steered.effects),
+        expected("one", "/a/one.webm")
+    );
+
+    let queued = steered
+        .state
+        .transition(voice_turn("two", "/a/two.webm"), at, limits().state())
+        .unwrap();
+    assert!(queued.effects.is_empty());
+    let released = queued
+        .state
+        .transition(
+            correlated(steer_turn("one"), Ok(json!({"turnId":TURN_ID}))),
+            at,
+            limits().state(),
+        )
+        .unwrap();
+    assert_eq!(
+        request_input(&released.effects),
+        expected("two", "/a/two.webm")
     );
 }
 
@@ -3918,6 +3977,7 @@ fn fixture_operation(message: &Value) -> PendingOperation {
         "turn/start" => PendingOperation::StartTurn {
             thread_id: params["threadId"].as_str().unwrap().to_string(),
             input: params["input"][0]["text"].as_str().unwrap().to_string(),
+            audio: Vec::new(),
             model: optional("model"),
             effort: optional("effort"),
         },
@@ -3925,6 +3985,7 @@ fn fixture_operation(message: &Value) -> PendingOperation {
             thread_id: params["threadId"].as_str().unwrap().to_string(),
             turn_id: params["expectedTurnId"].as_str().unwrap().to_string(),
             input: params["input"][0]["text"].as_str().unwrap().to_string(),
+            audio: Vec::new(),
         },
         "turn/interrupt" => PendingOperation::InterruptTurn {
             thread_id: params["threadId"].as_str().unwrap().to_string(),

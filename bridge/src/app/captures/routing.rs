@@ -178,6 +178,7 @@ impl AppState {
                         BuildTool::AskUser,
                         BuildTool::PostThreadMessage,
                     ],
+                    ..Default::default()
                 },
                 kind: None,
                 cold: prompt.clone(),

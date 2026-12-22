@@ -1393,11 +1393,12 @@ impl AgentSession for CodexAppServerSession {
             }
         }
         let receipt_token = self.core.pending_receipts.lock().unwrap().register(turn);
-        let event = if turn.choice.is_some() || turn.operation_id.is_some() {
-            SessionEvent::SendChosenTurn(turn.clone())
-        } else {
-            SessionEvent::SendTurn(turn.text.clone())
-        };
+        let event =
+            if turn.choice.is_some() || turn.operation_id.is_some() || !turn.audio.is_empty() {
+                SessionEvent::SendChosenTurn(turn.clone())
+            } else {
+                SessionEvent::SendTurn(turn.text.clone())
+            };
         let result = self.core.apply_state(event);
         if result.is_err() {
             self.core
@@ -1926,6 +1927,7 @@ mod tests {
             ComposedMessage::new(MessageKind::Delivery, "fix the parser").with(TurnAttachments {
                 replies: vec![ReplyChannel::Thread],
                 tools: Vec::new(),
+                ..Default::default()
             });
         let framed = message.framed_for(&super::super::CodexAppServerHarness);
         assert_ne!(framed, message.body, "the attachment is in the text");
@@ -1973,6 +1975,7 @@ mod tests {
             ComposedMessage::new(MessageKind::Delivery, "also the lexer").with(TurnAttachments {
                 replies: vec![ReplyChannel::Thread],
                 tools: Vec::new(),
+                ..Default::default()
             });
         let steered = steer.framed_for(&super::super::CodexAppServerHarness);
         session
@@ -1985,6 +1988,7 @@ mod tests {
                     thread_id: THREAD_ID.to_string(),
                     turn_id: TURN_ID.to_string(),
                     input: steered.clone(),
+                    audio: Vec::new(),
                 },
                 result: Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {
@@ -2090,6 +2094,7 @@ mod tests {
                     thread_id: THREAD_ID.to_string(),
                     turn_id: TURN_ID.to_string(),
                     input: "steer".to_string(),
+                    audio: Vec::new(),
                 },
                 result: Ok(OperationResult::TurnSteered(
                     super::super::protocol::TurnSteerResult {

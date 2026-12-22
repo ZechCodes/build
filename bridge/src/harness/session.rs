@@ -53,6 +53,10 @@ pub struct Turn {
     /// What the agent is being asked. Whether it is framed as a paste, spoken
     /// over a protocol or written to a pipe is the session's business.
     pub text: String,
+    /// Recordings the agent is asked to listen to, as files on this machine.
+    /// Only a carrier whose protocol takes audio hands them over; the text
+    /// names every attachment either way.
+    pub audio: Vec<std::path::PathBuf>,
     /// The agent settings captured when this turn was accepted by Build.
     /// `None` is the compatibility shape for callers that have no addressed
     /// choice; new addressed delivery freezes both the value and its revision.
@@ -81,6 +85,7 @@ impl Turn {
     pub fn new(text: impl Into<String>) -> Turn {
         Turn {
             text: text.into(),
+            audio: Vec::new(),
             choice: None,
             operation_id: None,
         }
@@ -90,12 +95,18 @@ impl Turn {
     pub fn with_choice(text: impl Into<String>, model_choice: ModelChoice, revision: u64) -> Turn {
         Turn {
             text: text.into(),
+            audio: Vec::new(),
             choice: Some(FrozenTurnChoice {
                 model_choice,
                 revision,
             }),
             operation_id: None,
         }
+    }
+
+    pub fn with_audio(mut self, audio: Vec<std::path::PathBuf>) -> Turn {
+        self.audio = audio;
+        self
     }
 
     pub fn with_operation_id(mut self, operation_id: impl Into<String>) -> Turn {

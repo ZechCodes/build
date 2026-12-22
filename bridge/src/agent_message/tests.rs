@@ -14,6 +14,7 @@ fn with_reply_note(kind: MessageKind) -> ComposedMessage {
     ComposedMessage::new(kind, "fix the parser").with(TurnAttachments {
         replies: vec![ReplyChannel::Thread],
         tools: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -60,6 +61,7 @@ fn a_reply_names_the_task_or_agent_it_goes_back_to() {
             },
         ],
         tools: Vec::new(),
+        ..Default::default()
     });
     assert_eq!(
         message.framed_for(harness_for(AgentProvider::Pi)),
@@ -78,6 +80,7 @@ fn the_tool_hint_names_each_tool_once_reply_tools_first() {
             task_id: "task-42".to_string(),
         }],
         tools: vec![BuildTool::ReadComment, BuildTool::CommentTask],
+        ..Default::default()
     });
     assert_eq!(
         message.attachments.last(),

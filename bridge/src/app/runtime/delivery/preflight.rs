@@ -190,12 +190,24 @@ fn lock_writeback<'a>(
     (AgentWrite::reserved(state, timer, timer.lock(state)), true)
 }
 
+/// Everything the turn and any unread thread it reads ask for.
+fn turn_asks(
+    say: Option<&TurnText>,
+    payload: Option<&crate::operation::OperationPayload>,
+) -> crate::agent_message::TurnAttachments {
+    let mut asks = say.map(|say| say.attachments.clone()).unwrap_or_default();
+    if let Some(payload) = payload {
+        asks.merge(payload.turn_attachments());
+    }
+    asks
+}
+
 /// The exact text a turn of `kind` hands `provider`'s session: its own words
 /// with any unread thread it reads, the naming request, and every attachment
-/// the turn and the thread it reads ask for, framed by the harness.
+/// it asks for, framed by the harness.
 fn framed_turn(
     prompt: &str,
-    say: Option<&TurnText>,
+    mut asks: crate::agent_message::TurnAttachments,
     payload: Option<&crate::operation::OperationPayload>,
     (kind, names): (MessageKind, &NameRequests),
     provider: crate::models::AgentProvider,
@@ -207,13 +219,10 @@ fn framed_turn(
     if names.agent {
         text = format!("{}{text}", crate::operation::agent_name_note(provider));
     }
-    let mut asks = say.map(|say| say.attachments.clone()).unwrap_or_default();
-    if let Some(payload) = payload {
-        asks.merge(payload.turn_attachments());
-    }
     asks.merge(crate::agent_message::TurnAttachments {
         replies: Vec::new(),
         tools: names.tools(),
+        ..Default::default()
     });
     crate::agent_message::turn_text(crate::harness::harness_for(provider), text, kind, asks)
 }
@@ -517,7 +526,7 @@ pub(in crate::app) fn deliver(
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
     let mut guard = lock_handoff(state, timer, turn);
-    let (session, instance, legacy_payload, (kind, names), maintenance) = loop {
+    let (session, instance, legacy_payload, (kind, names), maintenance, cli_readings) = loop {
         let s = guard;
         if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
@@ -635,6 +644,7 @@ pub(in crate::app) fn deliver(
             legacy_payload,
             (kind, names),
             maintenance,
+            Arc::clone(&s.cli_readings),
         );
     };
     if *interrupt && spawned == Spawned::Warm {
@@ -643,14 +653,23 @@ pub(in crate::app) fn deliver(
         }
     }
     let reports_turn_boundaries = session.reports_turn_ends();
+    let asks = turn_asks(
+        say.as_ref(),
+        legacy_payload.as_ref().map(|frozen| &frozen.payload),
+    );
+    // Paths a checkout's messages carry are relative to it.
+    let recordings: Vec<_> = asks.recordings.iter().map(|path| root.join(path)).collect();
     let prompt = framed_turn(
         prompt.unwrap_or_default(),
-        say.as_ref(),
+        asks,
         legacy_payload.as_ref().map(|frozen| &frozen.payload),
         (kind, &names),
         model_choice.provider,
     );
     let mut native_turn = Turn::with_choice(prompt, model_choice.clone(), *choice_revision);
+    if !recordings.is_empty() && crate::harness::installed::listens(&cli_readings, model_choice) {
+        native_turn.audio = recordings;
+    }
     native_turn.operation_id = turn.operation_id.clone().or_else(|| {
         legacy_payload.as_ref().map(|payload| {
             let sequences = payload

@@ -402,11 +402,13 @@ impl CodexSessionState {
                     && steers_into(&turn, working) =>
             {
                 let input = turn.turn.text.clone();
+                let audio = turn.turn.audio.clone();
                 working.steer = Some(PendingSteer::Response { turn });
                 Ok(vec![SessionEffect::Request(PendingOperation::SteerTurn {
                     thread_id: thread_id.expect("an active turn has a thread"),
                     turn_id: working.id.clone(),
                     input,
+                    audio,
                 })])
             }
             Phase::Starting
@@ -720,6 +722,7 @@ impl CodexSessionState {
             PendingOperation::StartTurn {
                 thread_id,
                 input: turn.turn.text.clone(),
+                audio: turn.turn.audio.clone(),
                 model: turn.applied_choice.model.clone(),
                 effort: turn.applied_choice.effort.clone(),
             }
@@ -1192,6 +1195,7 @@ impl CodexSessionState {
             return Ok(Vec::new());
         };
         let input = turn.turn.text.clone();
+        let audio = turn.turn.audio.clone();
         let thread_id = self.thread_id.clone().expect("an active turn has a thread");
         let Phase::Working(working) = &mut self.phase else {
             return Err(StateError(
@@ -1208,6 +1212,7 @@ impl CodexSessionState {
             thread_id,
             turn_id: working.id.clone(),
             input,
+            audio,
         })])
     }
 

@@ -326,6 +326,7 @@ fn a_model_codex_does_not_list_is_refused() {
             label: "GPT-6-Sol".into(),
             hidden: false,
             efforts: vec!["high".into()],
+            audio_input: false,
         }]),
     };
 
@@ -765,6 +766,7 @@ fn codex_listing(model: &str) -> CliReading {
             label: model.into(),
             hidden: false,
             efforts: vec!["high".into()],
+            audio_input: false,
         }]),
     }
 }
@@ -1032,6 +1034,7 @@ fn claude_listing(model: &str) -> CliReading {
             label: model.into(),
             hidden: false,
             efforts: vec!["high".into()],
+            audio_input: false,
         }]),
     }
 }
@@ -1154,6 +1157,7 @@ fn sign_out_revokes_the_claude_alias_without_changing_a_pin() {
         label: "Latest Opus (Claude Opus 5.6)".into(),
         hidden: false,
         efforts: vec!["high".into()],
+        audio_input: false,
     });
     cli.set(signed_in);
     let provider = AgentProvider::ClaudeAdk;
@@ -1223,4 +1227,16 @@ fn claude_version_only_evidence_is_fresh_until_a_probe_fails() {
         model_offer_from(&readings, choice.provider).cli_version,
         Some(version("2.1.280"))
     );
+}
+
+#[test]
+fn only_a_model_its_cli_lists_with_audio_input_listens() {
+    let mut reading = codex_listing("gpt-6.3-astra");
+    let codex = |model| choice(AgentProvider::CodexAppServer, model);
+    assert!(!hears(Some(&reading), &codex(Some("gpt-6.3-astra"))));
+    reading.listed.as_mut().unwrap()[0].audio_input = true;
+    assert!(hears(Some(&reading), &codex(Some("gpt-6.3-astra"))));
+    assert!(!hears(Some(&reading), &codex(Some("another-model"))));
+    assert!(!hears(Some(&reading), &codex(None)));
+    assert!(!hears(None, &codex(Some("gpt-6.3-astra"))));
 }

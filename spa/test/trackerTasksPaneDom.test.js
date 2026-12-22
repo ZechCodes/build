@@ -107,7 +107,7 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
 
-const mount = async (over = {}) => {
+const mount = async (over = {}, ready = flush) => {
   pane = mountTasksPane(host, {
     projectId: "proj-1",
     projectName: "Build",
@@ -121,7 +121,7 @@ const mount = async (over = {}) => {
     navigate: vi.fn(),
     ...over,
   });
-  await flush();
+  await ready();
   return pane;
 };
 
@@ -1289,6 +1289,11 @@ describe("the board", () => {
 });
 
 describe("moving a card", () => {
+  const mountCard = async () => {
+    const selector = '.task-card[data-task="task-12"]';
+    await mount({ view: "board" }, () => painted((root) => root.querySelector(selector), host));
+    return host.querySelector(selector);
+  };
   const waitForMove = async (method = "tasks.update") => {
     await called(call, () => listed(method).length > 0);
     const moves = listed(method);
@@ -1307,7 +1312,7 @@ describe("moving a card", () => {
   };
 
   it("calls tasks.update with the new status, and only that", async () => {
-    await mount({ view: "board" });
+    await mountCard();
     call.mockClear();
     drop("task-12", "in_review");
     expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
@@ -1316,7 +1321,7 @@ describe("moving a card", () => {
   it.each([false, true])("moves a board card to Closed using the advertised protocol (%s)", async (canonical) => {
     const advertised = canonical ? [...columns(), { id: "closed", name: "Closed" }] : columns();
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: advertised });
-    await mount({ view: "board" });
+    await mountCard();
     call.mockClear();
     drop("task-12", "closed");
     const method = canonical ? "tasks.update" : "tasks.close";
@@ -1333,9 +1338,9 @@ describe("moving a card", () => {
       if (method === "tasks.list") return Promise.resolve(listAnswer);
       return new Promise((resolve) => { settle = resolve; });
     });
-    await mount({ view: "board" });
+    await mountCard();
     drop("task-12", "done");
-    await vi.waitFor(() => expect(cardsIn("done")).toEqual(["task-12"]));
+    await painted(holds(() => expect(cardsIn("done")).toEqual(["task-12"])), host);
     await waitForMove();
     settle({});
     const updateIndex = call.mock.calls.findIndex(([method]) => method === "tasks.update");
@@ -1349,7 +1354,7 @@ describe("moving a card", () => {
       if (method === "tasks.list") return listAnswer;
       throw new Error("task is closed");
     });
-    await mount({ view: "board" });
+    await mountCard();
     drop("task-12", "done");
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "task is closed"));
     // The refusal follows the rollback write; its subscribed repaint follows later.
@@ -1371,7 +1376,7 @@ describe("moving a card", () => {
       }
       return {};
     });
-    await mount({ view: "board" });
+    await mountCard();
     call.mockClear();
     drop(original.id, "in_progress");
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "Choose a different column"));
@@ -1389,9 +1394,8 @@ describe("moving a card", () => {
 
   // Dragging is one way to move a card; the arrow keys are the other.
   it("moves a focused card with the arrow keys", async () => {
-    await mount({ view: "board" });
+    const card = await mountCard();
     call.mockClear();
-    const card = await painted((root) => root.querySelector('.task-card[data-task="task-12"]'), host);
     card.focus();
     card.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
@@ -1400,9 +1404,9 @@ describe("moving a card", () => {
   it("stops at the ends rather than wrapping", async () => {
     const listAnswer = { tasks: [task({ number: 12, id: "task-12", status: "backlog" })] };
     call = vi.fn(async (method) => (method === "tasks.list" ? listAnswer : {}));
-    await mount({ view: "board" });
+    const card = await mountCard();
     call.mockClear();
-    host.querySelector(".task-card").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    card.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     await flush();
     expect(listed("tasks.update")).toEqual([]);
   });
@@ -1565,8 +1569,9 @@ describe("the two presses", () => {
   };
 
   it("puts the new row in the list without rebuilding the rows around it", async () => {
-    await mount();
-    const kept = await painted((root) => root.querySelector('[data-task="task-12"]'), host);
+    const row = '[data-task="task-12"]';
+    await mount({}, () => painted((root) => root.querySelector(row), host));
+    const kept = host.querySelector(row);
     await fileWithTheReadHeldOpen();
     expect(host.querySelector('[data-task-group="rest"] .task-title').textContent).toBe("Just filed");
     expect(host.querySelector('[data-task="task-12"]')).toBe(kept);

@@ -92,6 +92,35 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
         let (affected, selected) = self.select_workspace_snapshot_details(previous, owners);
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    /// A file save has already resolved all workspace IDs that share the
+    /// checkout, including workspaces without a conversation owner.
+    pub(in crate::app) fn prepare_workspace_snapshot_details_for_ids(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+    ) -> SnapshotDelta {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::workspace_details(false);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
+        let selected = affected
+            .iter()
+            .filter_map(|id| self.workspaces.get(id))
+            .collect();
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    fn render_workspace_snapshot_details(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+        selected: Vec<&Workspace>,
+    ) -> SnapshotDelta {
         let details = selected.into_iter().map(|workspace| {
             #[cfg(test)]
             detail_scans::base_render();

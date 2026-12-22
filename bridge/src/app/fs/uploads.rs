@@ -1,5 +1,5 @@
 //! Session-owned uploads. App owns admission; file services own staging I/O.
-use super::deferred::{FileTarget, PreparedFile};
+use super::deferred::{FilePublication, FileTarget, PreparedFile};
 use super::{AppState, FileScope};
 use crate::api::v1::git::{FsUploadBeginParams, FsUploadChunkParams, FsUploadIdParams};
 use crate::api::ApiError;
@@ -509,7 +509,7 @@ impl AppState {
                 // The publication claim already ordered finish before cancellation.
                 // Removing an absent entry cannot resurrect an ended opening.
                 self.uploads.remove(&id);
-                self.publish_file_mutation(target, root, reopened)?;
+                self.publish_file_mutation(target, root, reopened, FilePublication::Board)?;
                 Ok(json!({"path":path,"size":upload.size}).into())
             }
             Err((error, true)) => {

@@ -2,6 +2,7 @@
 //! are captured by lifecycle work; publication consumes only owned observations.
 
 mod configuration;
+mod file_publication;
 mod source_claims;
 mod source_publication;
 mod startup_retry;

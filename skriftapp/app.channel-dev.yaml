@@ -282,6 +282,8 @@ internal_api:
 #   media-src  blob:              — captured video playback
 #   connect-src data:             — ghostty-web instantiates its wasm from a data: URL
 security_headers:
+  # Voice messages record on this origin only; the browser still asks the person first.
+  permissions_policy: "camera=(), microphone=(self), geolocation=()"
   # OAuth consent may hand navigation back to the registered desktop client.
   csp_nonce: true
   # The preview shell gives file scripts their own policy and blocks child URL navigations.

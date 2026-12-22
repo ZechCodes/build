@@ -111,6 +111,19 @@ describe("a voice message in the conversation", () => {
     expect(recorder().state().phase).toBe("ready");
   });
 
+  it("says why the microphone is off, and records nothing when it is pressed", async () => {
+    await open(branchRow({ model: "sol" }));
+    const mic = document.querySelector("#rail-composer .composer-mic");
+    await vi.waitFor(() => expect(mic.title).toBe("Sol can’t listen to recordings."));
+    expect(mic.hidden).toBe(false);
+    expect(mic.getAttribute("aria-label")).toBe("Sol can’t listen to recordings.");
+    expect(mic.getAttribute("aria-disabled")).toBe("true");
+    mic.click();
+    expect(recorder().start).not.toHaveBeenCalled();
+    expect(notifyError).toHaveBeenCalledWith("Sol can’t listen to recordings.");
+    expect(posts()).toEqual([]);
+  });
+
   it("finds the recording again on coming back to the conversation", async () => {
     await open();
     const first = recorder();

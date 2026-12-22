@@ -12,9 +12,9 @@
 //!   device-wide registries under shared Device (#11 S9).
 //! - **Control.** When C is A's project, the creation waits for A.
 //! - **Fairness.** A later request on C queues behind the waiting creation.
-//! - **Conflict.** A removal in project D, whose source is a linked checkout
-//!   of C's repository, is in flight: the narrowed cut still sees it and
-//!   detects the conflict while A's ask stays parked.
+//! - **Conflict.** Project D is removing a workspace whose source is a linked
+//!   checkout of C's repository. C reaches its activity while A's ask is
+//!   parked, then refuses the cut while D's removal is still in flight.
 //! - **Cut first.** The reverse order: while a cut of C's repository holds
 //!   its source-sync leases, deleting the workspace in project D refuses.
 

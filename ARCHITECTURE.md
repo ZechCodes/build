@@ -900,6 +900,11 @@ conflicting waiter. Only bookkeeping holds the table mutex.
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
+A warm `entity.seen` that names an agent reserves the same records,
+conversations and agents as a plain run post, including its aliases. After
+admission it checks the current alias set, binding and thread generation.
+Whole-entry marks and unresolved scopes use exclusive Device and retain the
+full attention save and pruning.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
@@ -931,6 +936,12 @@ The bridge still uses exclusive Device in these sections.
   fallback. Deferred work without a valid settle grant can return through the
   same fallback.
 
+Scoped seen merges the seen clock and reported cursor into the addressed
+owner's SQLite row, with device-sync publication in the same transaction.
+Both seen paths hold the app mutex through commit and badge publication, so
+a full-map writer captures the new cursor. A failed save returns retryable
+`busy` and leaves the live cursor and badge at their previous values.
+
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
@@ -958,6 +969,12 @@ membership revision before it frees the slot, so a waiting writer's own
 revision begins cleanly.
 
 The tracker publishes task-to-project ownership after a committed task write.
+An inline agent task write stages the saved task rows and project counts for
+the snapshot that publishes the agent's own action message. If that edit
+cannot publish the snapshot, the tracker tries up to two rebuilds from
+committed state before sending notices. If both are rejected, it sends the
+notices and queues a fresh publication after releasing the app mutex. A
+person's task write publishes immediately.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through
@@ -1389,14 +1406,25 @@ workspace and project topology rather than rendering every inherited policy to
 check for changes. Workspace detail refresh batches affected owners and aliases
 through one registry and dependency scan. Fresh base rows and agent variants
 share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate. Active-owner and
-elapsed-time fields are still rendered afresh on each publication.
+composed or legacy rows without materializing an aggregate. Workspace list rows
+with the same layout and saved session timestamps keep their existing node.
 
 Each incremental refresh discovers current active owners once and builds one
-owner dependency index. Two independent closure walks compute dirty owners and
-the next active set. Previous active owners and explicit state/stat changes join
-the dirty set only; an idle owner receives its cleanup refresh without staying
-active. Each pending owner and its aliases carry a revision. Only an accepted
+owner dependency index. The active set identifies which native inputs to sample.
+The renderer and the input comparison share the session samples captured for
+the same candidate. The accepted root retains roster, canonical history,
+attention, run, and session inputs for reuse. Structural changes use the full
+producer, and an owner with an unknown input or a missing creation clock still
+gets rebuilt. Explicit, live, session-summary, state, and stat changes enter the
+dirty set and follow the conversation and checkout dependencies. An owner leaving
+the active set gets one cleanup refresh. Rows kept through an elapsed tick patch
+working seconds from the saved start times using the candidate's clock. The
+same update applies to board winners, workspace details, and the push states
+for both winning and losing runs.
+The opt-in test verifier renders the retained rows again and compares their
+wire fields except `working_time.seconds`, outside the publication work counts.
+
+Each pending owner and its aliases carry a revision. Only an accepted
 publication acknowledges its captured revisions. A second mark for the same
 owner, a new sibling mark, or a rejected candidate leaves work for the next
 flush. Aggregate candidates validate the cache and push facts they started
@@ -8166,7 +8194,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   and backs off refusals
   from one second to a thirty-second cap; later paint, scroll and return events
   drive retries. `entity.seen` emits the owner's updated `state` row after
-  storing the cursor. For older bridges, `inboxSeen.js` follows a successful
+  storing the cursor. A save refusal leaves the same position eligible for
+  retry and counts as a failed row in Mark all read. For older bridges,
+  `inboxSeen.js` follows a successful
   mark with `board.list` when that owner has a cached row, including owners in
   `runs` outside inbox `items`. It serializes refreshes per owner and merges only attention/unread fields
   into an unchanged row with the same roster generation, preserving Detail

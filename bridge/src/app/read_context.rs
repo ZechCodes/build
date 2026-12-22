@@ -72,6 +72,14 @@ impl ReadContext {
         self.scope_owners.workspace_owner(id)
     }
 
+    pub(in crate::app) fn conversation_target(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<IssuedCodingAddress> {
+        Some(self.addresses.resolve(owner, Some(agent)).ok()?.issued)
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(

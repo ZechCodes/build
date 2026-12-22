@@ -159,6 +159,9 @@ impl AppMutex {
         params: &Value,
         caller: Option<&McpConversationGeneration>,
     ) -> Result<LockedFor<'a, AppState>, &'static str> {
+        if verb == agents::scoped::SEEN && caller.is_none() {
+            return self.lock_seen(timer, params);
+        }
         self.reserve_published(timer, |context| {
             agents::scoped::scope(context, verb, params, caller)
                 .or_else(|| tracker::scoped::scope(context, verb, params, caller))

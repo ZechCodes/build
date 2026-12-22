@@ -1,7 +1,8 @@
 //! Owned inputs for the list cache, wire responses and matching push facts.
 //! Assembly never consults mutable application state.
-use super::cache::{agent_states, split_items, stat_versions, wrapped_rows};
+use super::cache::{agent_states, owner_sessions, split_items, stat_versions, wrapped_rows};
 use super::layout::Layout;
+use super::owner_inputs::ActiveOwnerInputs;
 use super::*;
 
 pub(super) struct ListInputs {
@@ -90,9 +91,14 @@ impl FullProjection {
 
 impl GlobalProjection {
     pub(super) fn empty(app: &AppState, layout: Option<Arc<Layout>>) -> Self {
-        let active_owners = layout
+        let (active_owners, owner_inputs) = layout
             .as_ref()
-            .map(|layout| layout.expand_owners(app, &BTreeSet::new()))
+            .map(|layout| {
+                layout.with_active_owners(app, |_, active| {
+                    let inputs = ActiveOwnerInputs::capture_all(app, &active);
+                    (active, inputs)
+                })
+            })
             .unwrap_or_default();
         Self {
             structure: layout
@@ -101,6 +107,8 @@ impl GlobalProjection {
                 .flatten(),
             layout,
             active_owners,
+            owner_inputs: Arc::new(owner_inputs),
+            owner_sessions: Arc::new(owner_sessions(app)),
             stat_versions: Arc::new(stat_versions(app)),
             agent_states: Arc::new(agent_states(app)),
             ..Default::default()

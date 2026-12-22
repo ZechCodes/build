@@ -61,6 +61,31 @@ impl WorkspaceDetails {
 }
 
 impl AppState {
+    pub(in crate::app) fn patch_workspace_working_times(
+        mut delta: SnapshotDelta,
+        previous: &ReadView,
+        owners: &BTreeSet<String>,
+        patch: &mut crate::app::read_view::shared_json::WorkingTimePatch,
+    ) -> SnapshotDelta {
+        if owners.is_empty() {
+            return delta;
+        }
+        for key in previous.keys().filter(|key| key.method == "workspace.get") {
+            let Some(row) = previous.get_shared(key.method, &key.owner) else {
+                continue;
+            };
+            let owner = Cursor::shared(row)
+                .field("entity_id")
+                .and_then(Cursor::as_str);
+            if owner.is_some_and(|id| owners.contains(id)) {
+                if let Some(updated) = patch.apply(row) {
+                    delta = delta.put_shared(key.method, key.owner.clone(), updated);
+                }
+            }
+        }
+        delta
+    }
+
     pub(in crate::app) fn prepare_workspace_snapshot_details(
         &self,
         delta: SnapshotDelta,
@@ -92,6 +117,35 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
         let (affected, selected) = self.select_workspace_snapshot_details(previous, owners);
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    /// A file save has already resolved all workspace IDs that share the
+    /// checkout, including workspaces without a conversation owner.
+    pub(in crate::app) fn prepare_workspace_snapshot_details_for_ids(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+    ) -> SnapshotDelta {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::workspace_details(false);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
+        let selected = affected
+            .iter()
+            .filter_map(|id| self.workspaces.get(id))
+            .collect();
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    fn render_workspace_snapshot_details(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+        selected: Vec<&Workspace>,
+    ) -> SnapshotDelta {
         let details = selected.into_iter().map(|workspace| {
             #[cfg(test)]
             detail_scans::base_render();
@@ -388,6 +442,9 @@ thread_local! {
 
 #[cfg(test)]
 fn pause_detail_render_for_test() {
+    if crate::app::snapshot_projection::incremental::verify::rendering() {
+        return;
+    }
     if let Some(gate) = DETAIL_GATE.take() {
         gate.arrive();
     }

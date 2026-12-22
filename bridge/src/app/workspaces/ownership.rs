@@ -14,6 +14,7 @@ pub(in crate::app) use structure::ProjectionStructure;
 
 pub(in crate::app) struct ProjectionOwnership {
     pub(in crate::app) rendering: super::projection_rendering::ProjectionRendering,
+    pub(in crate::app) elapsed_now: time::OffsetDateTime,
     structure: Arc<ProjectionStructure>,
 }
 
@@ -55,6 +56,13 @@ impl ProjectionOwnership {
 }
 
 impl AppState {
+    pub(in crate::app) fn snapshot_elapsed_now(&self) -> time::OffsetDateTime {
+        self.snapshot_ownership_context()
+            .map_or_else(crate::app::board::views::elapsed_now, |context| {
+                context.elapsed_now
+            })
+    }
+
     pub(in crate::app) fn capture_snapshot_ownership(&self) -> ProjectionOwnership {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.ownership_capture");
@@ -72,6 +80,7 @@ impl AppState {
             super::projection_rendering::ProjectionRendering::new(Arc::clone(&structure.indexes));
         ProjectionOwnership {
             rendering,
+            elapsed_now: crate::app::board::views::elapsed_now(),
             structure,
         }
     }

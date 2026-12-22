@@ -275,13 +275,16 @@ fn refill_claim(app: &mut AppState) -> RefreshClaim {
     app.claim_diff_refresh_for_test(DiffCacheKey::RunStat(REFILLED.into()))
 }
 
+fn refill_entry() -> DiffCacheEntry {
+    DiffCacheEntry::RunStat {
+        run_id: REFILLED.into(),
+        stat: json!({"files_changed": 2}),
+    }
+}
+
 fn apply_refill(state: &AppMutex, claim: RefreshClaim) -> detail_scans::Counts {
     detail_scans::measure(|| {
-        let entry = DiffCacheEntry::RunStat {
-            run_id: REFILLED.into(),
-            stat: json!({"files_changed": 2}),
-        };
-        DiffRefreshJob::apply_on_worker(state, "run_stat", claim, Some(entry));
+        DiffRefreshJob::apply_on_worker(state, "run_stat", claim, Some(refill_entry()));
     })
     .1
 }
@@ -327,6 +330,45 @@ fn assert_detail_renders(counts: detail_scans::Counts, base_count: usize, varian
         (base_count, variant_count),
         "{counts:?}"
     );
+}
+
+#[test]
+fn the_refill_counter_counts_only_full_snapshot_preparations() {
+    let (_root, app) = refill_fixture(true);
+    let state = AppMutex::new(app);
+    for (force_full, applies, full_snapshots) in [(false, "1", "0"), (true, "2", "1")] {
+        let claim = {
+            let mut app = state.lock().unwrap();
+            if force_full {
+                app.mark_snapshot_owner_pending(SIBLING);
+            }
+            refill_claim(&mut app)
+        };
+        let lines = crate::timing::capture_raw_holds_for_test(|| {
+            // Give this test its own bucket in the process-wide totals.
+            DiffRefreshJob::apply_on_worker(
+                &state,
+                "run_stat_full_counter_test",
+                claim,
+                Some(refill_entry()),
+            );
+        });
+        let line = apply_line(&lines);
+        assert_eq!(field(line, "apply_guard"), "install");
+        assert_eq!(field(line, "apply_outcome"), "inserted");
+        assert_eq!(field(line, "run_stat_fill"), "refill");
+        assert_eq!(field(line, "run_stat_insert_snapshot_runs"), "1");
+        assert_eq!(field(line, "apply_count_total"), applies);
+        assert_eq!(
+            field(line, "apply_insert_full_snapshots_total"),
+            full_snapshots,
+            "full snapshot total after refill {applies}"
+        );
+        assert_eq!(
+            field(line, "run_stat_insert_full_snapshot_runs"),
+            full_snapshots
+        );
+    }
 }
 
 #[test]

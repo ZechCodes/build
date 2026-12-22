@@ -76,6 +76,15 @@ const putOnShelf = (draft) => changeShelf((drafts) => {
   return drafts;
 });
 
+/** Whether `draft`, refused by the slot, would be lost without a shelf entry of
+ *  its own. An edit would. So would a draft back where it started, once this
+ *  form's edit has taken the place of the entry it was opened on. */
+function needsShelf(drafts, draft) {
+  const { form, base, from } = draft.stamp;
+  if (!holdsAgentDraft(draft)) return false;
+  return revisionOf(draft) !== base || Boolean(from && drafts[form] && !isAt(drafts, from));
+}
+
 /** Drop the shelf entry `form` unless it has changed since `revision`. */
 export const discardShelved = (entry) => changeShelf((drafts) => {
   if (isAt(drafts, entry)) delete drafts[entry.form];
@@ -86,7 +95,7 @@ const PLACES = Object.freeze({ slot: "slot", shelf: "shelf", none: "" });
 
 /**
  * Save a stamped draft: in the slot when it may replace what is there,
- * otherwise on the shelf if the form has changed it. Answers which, or "" when
+ * otherwise on the shelf if it would be lost. Answers which, or "" when
  * it was saved in neither. `accepts` can refuse what the slot holds, and then
  * nothing is saved.
  */
@@ -103,10 +112,11 @@ export async function saveDraft(address, draft, { active, accepts = () => true }
     await takeOffShelf(draft.stamp);
     return PLACES.slot;
   }
-  if (holdsAgentDraft(draft) && revisionOf(draft) !== draft.stamp.base) {
+  if (needsShelf(await readShelf(), draft)) {
     return await putOnShelf(draft) ? PLACES.shelf : PLACES.none;
   }
-  // Back to where it started: only this form's own entry is out of date.
+  // Blank, or still saved where it started: only this form's own entry is out
+  // of date.
   await takeOffShelf({ form: draft.stamp.form });
   return PLACES.none;
 }

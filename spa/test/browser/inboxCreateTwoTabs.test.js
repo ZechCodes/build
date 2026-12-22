@@ -95,3 +95,23 @@ it("keeps both when the stale tab reloads before its delayed write lands", async
     await expect.poll(() => others(newer)).toEqual(["Delayed edit"]);
   });
 }, 60_000);
+
+it("keeps a draft set aside through an edit, an undo and a reload", async () => {
+  await session.withPage(async ({ page: stale, basePath }) => {
+    const newer = await twoTabs(stale, basePath);
+    await name(stale).fill("Aside");
+    await expect.poll(() => others(newer)).toEqual(["Aside"]);
+    await reloadForm(stale, basePath);
+    await stale.locator("[data-other-show]").click();
+    await expect.poll(() => name(stale).inputValue()).toBe("Aside");
+    await name(stale).fill("Aside, edited");
+    await expect.poll(() => others(newer)).toEqual(["Aside, edited"]);
+    await name(stale).fill("Aside");
+    await settled(stale);
+    for (const page of [stale, newer]) {
+      await reloadForm(page, basePath);
+      expect(await name(page).inputValue()).toBe("Newer");
+      await expect.poll(() => others(page)).toEqual(["Aside"]);
+    }
+  });
+}, 60_000);

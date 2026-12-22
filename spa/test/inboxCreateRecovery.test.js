@@ -1186,6 +1186,72 @@ describe("typing in two tabs on one draft", () => {
     expect(otherNames().sort()).toEqual(["Aside one", "Aside two"]);
   });
 
+  /** "Newer" is in the slot, "Aside" is on the shelf, and this form shows it. */
+  const showingAside = async () => {
+    const stale = await behindNewer();
+    rename(stale.dialog, "Aside");
+    await saved();
+    await stale.modal.close();
+    await reload();
+    await open();
+    await press(here(), "show");
+    expect(nameIn(here())).toBe("Aside");
+  };
+  const renameAndSave = async (dialog, name) => {
+    rename(dialog, name);
+    await saved();
+  };
+  const expectAfterReload = async (names) => {
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Newer");
+    expect(otherNames().sort()).toEqual(names);
+  };
+
+  it("keeps a draft set aside when an edit to it is saved, then undone", async () => {
+    await showingAside();
+    await renameAndSave(here(), "Aside, edited");
+    await renameAndSave(here(), "Aside");
+    await expectAfterReload(["Aside"]);
+  });
+
+  it("keeps an undone draft when another tab has taken up the edit", async () => {
+    await showingAside();
+    await renameAndSave(here(), "Aside, edited");
+    const { form } = await openTab();
+    const first = form.closest(".inbox-create");
+    await open();
+    await press(here(), "show");
+    await renameAndSave(here(), "Aside, edited twice");
+    await renameAndSave(first, "Aside");
+    await expectAfterReload(["Aside", "Aside, edited twice"]);
+  });
+
+  it("leaves a draft set aside to the tab that edited it when this one changed nothing", async () => {
+    await showingAside();
+    const { form } = await openTab();
+    const first = form.closest(".inbox-create");
+    await open();
+    await press(here(), "show");
+    await renameAndSave(here(), "Aside, edited");
+    await renameAndSave(first, "Aside");
+    await expectAfterReload(["Aside, edited"]);
+  });
+
+  it("keeps an undone draft when a reload replays the undo", async () => {
+    await showingAside();
+    const { readShelf, revisionOf, saveDraft } = await import("../src/core/inboxDraftStore.js");
+    const address = page.uiAddress({ view: "inbox-create", kind: "draft", sub: "agent" });
+    const [[id, aside]] = Object.entries(await readShelf());
+    const base = revisionOf(aside);
+    const edit = (count, name) => ({ ...aside, agent: { ...aside.agent, name },
+      stamp: { form: "gone", edit: count, base, from: { form: id, revision: base } } });
+    expect(await saveDraft(address, edit(1, "Aside, edited"))).toBe("shelf");
+    // Stamped before the first write had answered, as a journal entry can be.
+    expect(await saveDraft(address, edit(2, "Aside"))).toBe("shelf");
+    await expectAfterReload(["Aside"]);
+  });
+
   it("discards the newer draft from the stale tab, which then saves its own", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");

@@ -7723,7 +7723,8 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
   that writes, for an autosave, a page-exit replay, a draft put back after a
   failed create, and a clear. A refused edit goes on a shelf record under its
-  form's id. The modal lists the drafts it is not showing
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
   (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
   changes the form on its own. Both edits keep the draft's creation id, so they
   still make one agent. A changed project alone is not a conflict. The slot

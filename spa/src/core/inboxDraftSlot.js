@@ -49,12 +49,20 @@ export function openDraftSlot(address, record) {
     return stamped();
   };
 
-  /** Save a stamped draft. One that reached the slot is what this form's next
-   *  edit starts from. */
+  /** What this form's next edit starts from, once `draft` is saved in a place.
+   *  An edit on the shelf has replaced the entry the form was opened on, so
+   *  that entry is no longer there to go back to. */
+  const startsFrom = {
+    slot: (draft) => ({ base: revisionOf(draft), from: undefined }),
+    shelf: () => (form.from ? { base: "", from: undefined } : {}),
+  };
+
+  /** Save a stamped draft, by where this form starts from now. */
   async function save(draft, options) {
     const isCurrent = () => draft.stamp.form === form.id;
-    const place = await saveDraft(address, isCurrent() ? { ...draft, stamp: { ...draft.stamp, base: form.base } } : draft, options);
-    if (place === "slot" && isCurrent()) Object.assign(form, { base: revisionOf(draft), from: undefined });
+    const { base, from } = form;
+    const place = await saveDraft(address, isCurrent() ? { ...draft, stamp: { ...draft.stamp, base, from } } : draft, options);
+    if (place && isCurrent()) Object.assign(form, startsFrom[place](draft));
     return place;
   }
 

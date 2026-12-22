@@ -34,8 +34,11 @@ export function parseDiff(patch) {
   return files;
 }
 
+/** What names a file in its stack. Files that display as one path are told
+ *  apart by `twin`, their ordinal, ahead of the colon `pathOf` reads after. */
 export function fileKey(file) {
-  return `${file.status}:${file.path}`;
+  const twin = file.twin ? `#${file.twin}` : "";
+  return `${file.status}${twin}:${file.path}`;
 }
 
 export function pathOf(key) {

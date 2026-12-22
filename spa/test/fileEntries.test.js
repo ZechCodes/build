@@ -11,9 +11,10 @@ import {
   fileStackEntries,
   fileViewFromParsedFile,
   fileViewFromStatus,
+  fileViewsFromStatus,
   openFilePaths,
 } from "../src/core/fileEntries.js";
-import { createFileFolds, fileKey, parseDiff } from "../src/core/diff.js";
+import { createFileFolds, fileKey, parseDiff, pathOf } from "../src/core/diff.js";
 import { hashFileRows } from "../src/core/reviewMemory.js";
 
 const lines = (count) => Array.from({ length: count }, (_unused, index) => `+line ${index}`).join("\n");
@@ -275,5 +276,51 @@ describe("openFilePaths", () => {
   it("counts a file the reader has approved as folded shut", () => {
     const views = [statusFile("src/a.js")].map(fileViewFromStatus);
     expect([...openFilePaths(views, { approved: new Set(["src/a.js"]) })]).toEqual([]);
+  });
+});
+
+describe("files whose names display alike", () => {
+  const CAFE = "caf\ufffd.txt";
+  const NOTICE = "More than one file displays as this name";
+  const AMBIGUOUS_BODY = { content_key: "", patch: "", truncated: false, ambiguous: true };
+
+  it("offers no diff to expand where there is none to show", () => {
+    const view = fileViewFromStatus(statusFile(CAFE));
+    expect(fileEntry(view, { body: AMBIGUOUS_BODY }).html).not.toContain('class="file capped"');
+    expect(fileEntry(view, {}).html).toContain('class="file capped"');
+    expect(fileEntry(view, { body: AMBIGUOUS_BODY, fold: "shut" }).html).toContain('class="file collapsed"');
+  });
+
+  it("keys every row apart, and still names each by its path", () => {
+    const views = fileViewsFromStatus([
+      statusFile(CAFE, { content_key: "key-1" }), statusFile(CAFE, { content_key: "key-2" }), statusFile("src/a.js"),
+    ]);
+    const keys = fileStackEntries(views).map((entry) => entry.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys.map(pathOf)).toEqual([CAFE, CAFE, "src/a.js"]);
+    expect(keys[2]).toBe("EDIT:src/a.js");
+  });
+
+  it("draws no cached patch on either row, even one whose key matches", () => {
+    const views = fileViewsFromStatus([statusFile(CAFE), statusFile(CAFE, { content_key: "key-2" })]);
+    for (const { html } of fileStackEntries(views, { bodyOf: (path) => bodyFor(path, 5) })) {
+      expect(rowCount(html)).toBe(0);
+      expect(html).toContain(NOTICE);
+    }
+  });
+
+  it.each(["open", "shut"])("says so on the one visible row of a collision the bridge reported, folded %s", (fold) => {
+    const [view] = fileViewsFromStatus([statusFile(CAFE)]);
+    const { html } = fileEntry(view, { fold, body: AMBIGUOUS_BODY });
+    expect(html).toContain(NOTICE);
+    expect(html).not.toMatch(/loading|expand to load/);
+  });
+
+  it("moves from loading to the notice to the diff as the answers land", () => {
+    const views = fileViewsFromStatus([statusFile(CAFE)]);
+    const drawn = (body) => fileStackEntries(views, { bodyOf: () => body })[0].html;
+    expect(drawn(undefined)).toContain("loading");
+    expect(drawn(AMBIGUOUS_BODY)).toContain(NOTICE);
+    expect(rowCount(drawn(bodyFor(CAFE, 5)))).toBe(8);
   });
 });

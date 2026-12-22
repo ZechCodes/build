@@ -124,12 +124,12 @@ async function roundTrip(page, row, heading, name, kind, before, split, { captur
     expect(await row.isVisible()).toBe(true);
     expect(await trigger.getAttribute("aria-current")).toBe("page");
   } else {
-    await expectChevronBack(back);
+    await expectIconBack(back);
     const button = await back.boundingBox();
     expect(button.y + button.height).toBeLessThanOrEqual(title.y);
     await expectCenteredHeaderIcon(close);
     await back.hover();
-    await expectCenteredHeaderIcon(back);
+    await expectIconBack(back);
   }
   if (capture) await captureLayout(page, `projects-${name}-${kind}-${split ? "two" : "narrow"}.png`);
   if (!split) {
@@ -379,7 +379,8 @@ it.each([
       list.locator(".conversation-row").filter({ hasText: "Coordinator for " }).locator("button[data-conversation-key]"),
       list.locator(`${taskKey} button[data-conversation-key]`),
     ];
-    const backLabel = "Back to Inbox";
+    // The seeded chats leave unread conversations, which Back counts (#303).
+    const backLabel = /^Back to Inbox(, \d+ unread conversations?)?$/;
     for (const [kind, row, header, title] of [
       ["agent", rows[0], ".rail-head", ".rail-who"],
       ["task", rows[1], ".task-chat-header", ".task-chat-heading"],
@@ -399,7 +400,7 @@ it.each([
       const back = head.getByRole("button", { name: backLabel });
       const split = preferred === "two";
       if (split) expect(await back.isVisible()).toBe(false);
-      else await expectChevronBack(back);
+      else await expectIconBack(back);
       const endLabel = phone ? "Close chat" : "Inbox layout";
       const layout = head.getByRole("button", { name: "Inbox layout" });
       const end = head.getByRole("button", { name: endLabel });
@@ -434,7 +435,7 @@ it.each([
       expect(labels.at(-1)).toBe(split ? (kind === "agent" ? "Conversation menu" : "Open in project") : endLabel);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
-        ...(split ? [] : [backLabel]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
+        ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
         "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {
@@ -520,10 +521,16 @@ it.each(["inbox", "projects"])("opens a long task chat from %s at its latest mes
   }, { width: 901, height: 760 });
 }, 60_000);
 
-async function expectChevronBack(back) {
+async function expectIconBack(back) {
   await back.waitFor();
-  expect((await back.textContent()).trim()).toBe("");
-  expect(await back.locator("svg.lucide-chevron-left").count()).toBe(1);
+  // No words: a chevron, or the number of unread conversations (#303).
+  expect((await back.textContent()).trim()).toMatch(/^\d{0,2}$/);
+  const offset = await back.evaluate((button) => {
+    const centre = (node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; };
+    const [own, badge] = [centre(button), centre(button.querySelector(".back-badge"))];
+    return Math.hypot(own[0] - badge[0], own[1] - badge[1]);
+  });
+  expect(offset).toBeLessThanOrEqual(0.5);
 }
 
 it.each([
@@ -556,7 +563,7 @@ it.each([
       const head = host.locator(selector);
       if (kind === "task") expect(await head.locator("h2").textContent()).toBe("");
       const inboxBack = head.getByRole("button", { name: "Back to Inbox" });
-      await expectChevronBack(inboxBack);
+      await expectIconBack(inboxBack);
       await captureLayout(page, `back-loading-${width}-${kind}-inbox.png`);
     }
   }, { width, height: 760 });

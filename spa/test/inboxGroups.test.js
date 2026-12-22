@@ -2,7 +2,7 @@
 // filtered by project and kind, with the active row held in place for 5 s
 // when it would vanish from an expanded group.
 import { describe, expect, it } from "vitest";
-import { DONE_VISIBLE_MS, HOLD_MS, createInboxGroups } from "../src/core/inboxGroups.js";
+import { DONE_VISIBLE_MS, HOLD_MS, createInboxGroups, projectInboxGroups } from "../src/core/inboxGroups.js";
 
 const HOUR = 3600 * 1000;
 const NOW = 1_000 * HOUR;
@@ -14,6 +14,30 @@ const row = (key, over = {}) => ({
 });
 const opts = (over = {}) => ({ deviceIds: [], projectKeys: [], kinds: [], expanded: ALL, activeKey: null, now: NOW, ...over });
 const keys = (result) => Object.fromEntries(Object.entries(result.groups).map(([name, rows]) => [name, rows.map((r) => r.key)]));
+
+describe("unread conversations (#303)", () => {
+  const mixed = [
+    row("agent-a", { unreadCount: 3 }),
+    row("agent-a", { unreadCount: 5, lastMessageMs: NOW }),
+    row("task-a", { kind: "task", unreadCount: 1, projectKey: "p2" }),
+    row("read", { unreadCount: 0 }),
+    row("done", { kind: "task", unreadCount: 9, done: true, doneAtMs: NOW }),
+    row("closed", { kind: "task", unreadCount: 9, closed: true, closedAtMs: NOW }),
+  ];
+
+  it("counts each unread agent and task once, however many messages wait", () => {
+    const result = createInboxGroups().project(mixed, opts());
+    expect(result.unreadConversations).toBe(2);
+    expect(result.totalUnread).toBe(6);
+  });
+
+  it("counts behind collapsed groups and filters, in both groupings", () => {
+    const options = opts({ expanded: new Set(), projectKeys: ["p1"], kinds: ["chat"] });
+    const result = createInboxGroups().project(mixed, options);
+    expect(result.unreadConversations).toBe(2);
+    expect(projectInboxGroups(result, [], options).unreadConversations).toBe(2);
+  });
+});
 
 describe("classification", () => {
   it("keeps a discarded task out of Done and Unread while retaining recent history", () => {

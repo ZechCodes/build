@@ -2,8 +2,8 @@
 //
 // Typing saves the newest edit, as any draft does. Clearing the slot or putting
 // a draft back is different: a tab that is behind would erase what another tab
-// has saved since. Those two compare the stored draft with the ones this modal
-// has read or saved, in the transaction that changes it, and leave any other.
+// has saved since. Those two compare the stored draft with the ones this modal's
+// form has held, in the transaction that changes it, and leave any other.
 
 import { updateUiState, watchUiState } from "./localUiState.js";
 import { emptyAgentDraft, isBlankAgentDraft } from "./inboxCreateModel.js";
@@ -26,6 +26,8 @@ export function openDraftSlot(address, record) {
   let paused = false;
   let unsaved = false;
 
+  /** The form holds `draft`, so this modal may replace it. A draft that was
+   *  only read is still another tab's. */
   const know = (draft) => {
     known.add(revisionOf(draft));
     return draft;
@@ -45,7 +47,10 @@ export function openDraftSlot(address, record) {
   }
 
   return {
-    ready: saved.ready.then((stored) => stored && know(stored)),
+    ready: saved.ready,
+
+    /** The form has taken up the draft now in the record. */
+    adopt() { know(record); },
 
     /** Save the record soon. While paused, only remember that it changed. */
     save() {
@@ -69,7 +74,8 @@ export function openDraftSlot(address, record) {
     },
 
     /** Clear this modal's draft, keeping the project. Answers the draft that
-     *  was left alone because it is not this modal's, or null. */
+     *  was left alone because it is not this modal's, or null. It stays not
+     *  this modal's until the form adopts it. */
     async clear() {
       const { projectKey } = know(record);
       let other = null;
@@ -77,7 +83,7 @@ export function openDraftSlot(address, record) {
         other = mayReplace(stored) ? null : stored;
         return other || { projectKey };
       }).catch(() => {});
-      return other && know(other);
+      return other;
     },
 
     putBack,

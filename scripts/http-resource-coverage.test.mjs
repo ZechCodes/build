@@ -469,7 +469,7 @@ const sourceFingerprintParts = {
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
-  "core/inboxCreate.js": ["f5ed0e63", "395a13a8", "63191b8e", "f52a6292", "4c05fe71", "fa37e409", "9048b122", "44f2ddb2"],
+  "core/inboxCreate.js": ["775593a0", "6f0cc5f9", "5dbf9ae8", "afd98f0e", "612599d2", "041e23f9", "81db1987", "b3527fa8"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   "core/inboxCreateAgent.js": ["8dfd4ece", "01ecd78f", "0146ca9d", "c86add7f", "77ec53e1", "de323cc4", "5ba9a957", "56c3d66a"],
   "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],

@@ -233,8 +233,14 @@ export function openInboxCreate(kind, options = {}) {
     const clearing = slot.clear();
     for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
     const other = await clearing;
-    if (other) Object.assign(record, await openingAgentRecord(other, lists));
+    if (other) take(await openingAgentRecord(other, lists));
     if (!state.done) showFresh();
+  }
+
+  /** Make `draft` the one the form edits. */
+  function take(draft) {
+    Object.assign(record, draft || {});
+    slot.adopt();
   }
 
   /** Mount the panel again on the record as it now is. */
@@ -309,7 +315,7 @@ export function openInboxCreate(kind, options = {}) {
 
   const ready = slot.ready.then((value) => spec.opening(value, lists)).then((value) => {
     if (state.done) return;
-    Object.assign(record, value || {});
+    take(value);
     const preferred = preferredProject();
     state.projectKey = "";
     choose(initialProjectKey(state.choices, preferred));

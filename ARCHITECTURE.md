@@ -8982,7 +8982,9 @@ under it stays. What a recording is to the bridge is under Recordings in
 microphone is off and says why, and a finished recording can be played or
 discarded but not sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
-holds it. `taskVoice.js` serves both task reply boxes. A recording is a comment
+holds it. `voiceMessage.js` holds what every composer shares: the microphone, the
+recording's delivery and the primary button. `taskVoice.js` adapts it to both
+task reply boxes. A recording is a comment
 of its own, with the tray's files; words and secrets in the box stay a draft. It
 is let go once the comment is taken or the write queue holds it. A refused one
 stays in the composer and is not restored to the tray as a file as well.

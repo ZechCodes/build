@@ -239,9 +239,9 @@ fn reclaiming_a_placed_workspace_claims_only_what_it_overlaps() {
     let (placed, _) = fixture.placed();
     let app = &mut fixture.app;
     app.initialize_snapshot_projection();
-    app.publish_read_metadata();
-    for workspace in [old, placed] {
+    app.initialize_read_context();
+    for (name, workspace) in [("old", old), ("placed", placed)] {
         let claims = app.current_reclaim_probe_claims(&workspace);
-        assert!(claims.is_some(), "{workspace}");
+        assert!(claims.is_some(), "{name}");
     }
 }

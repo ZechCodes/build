@@ -28,7 +28,8 @@ export async function mountComposer(page, basePath, surface, timeline = []) {
     const deviceId = "attach-menu-device";
     // Uploads land; every other read stays unanswered, so the page stands on its cache.
     const callRpc = (method, params) => (method === "tasks.attach"
-      ? Promise.resolve({ name: params.filename, path: `/store/${params.filename}`, mime: "image/png", size: 70 })
+      ? Promise.resolve({ name: params.filename, path: `/store/${params.filename}`,
+        mime: params.filename.endsWith(".png") ? "image/png" : "text/plain", size: 70 })
       : new Promise(() => {}));
     const scope = { deviceId, projectId, callRpc };
     const catalog = { providers: [] };

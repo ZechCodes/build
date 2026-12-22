@@ -214,6 +214,9 @@ impl StatusPump {
             if !still_pumping_instance(&app, &self.key, &session, instance) {
                 return false;
             }
+            if !app.session_registry.owns_execution(instance) {
+                return !matches!(snapshot.status, AgentStatus::Ended { .. });
+            }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
             if matches!(snapshot.status, AgentStatus::Working)
@@ -824,7 +827,9 @@ impl ActivityPump {
     }
 
     fn observe_background_work(&self, state: &mut AppState, running: bool) {
-        if self.background_work.swap(running, Ordering::Relaxed) != running {
+        if self.background_work.swap(running, Ordering::Relaxed) != running
+            && state.session_registry.owns_execution(&self.instance)
+        {
             state.record_agent_stall_activity_at(
                 &self.instance.entity_id,
                 &self.instance.agent_id,
@@ -888,6 +893,16 @@ impl ActivityPump {
         let mut s = AgentWrite::reserved(&state, timer, guard);
         if !still_pumping_instance(&s, &self.key, &session, instance) {
             return false;
+        }
+        // An older registered tab can still report its transcript activity.
+        // Its compaction and failure observations cannot settle the current turn.
+        if matches!(
+            report.activity,
+            crate::harness::AgentActivity::TurnFailed { .. }
+                | crate::harness::AgentActivity::Compaction { .. }
+        ) && !s.session_registry.owns_execution(instance)
+        {
+            return true;
         }
         // A newer turn can be consumed while this report waits for admission.
         // Reconcile its bounded receipt only after locking and session fencing.
@@ -962,7 +977,10 @@ impl ActivityPump {
                 NO_ANSWER_SESSION_ENDED,
             );
         }
-        if let Some(snapshot) = final_status.as_ref() {
+        if let Some(snapshot) = final_status
+            .as_ref()
+            .filter(|_| s.session_registry.owns_execution(instance))
+        {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
         self.observe_background_work(&mut s, false);

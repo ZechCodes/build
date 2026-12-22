@@ -294,12 +294,16 @@ impl AppState {
         instance: &SessionInstance,
     ) -> bool {
         let now = now_rfc3339();
+        let owns_execution = self.session_registry.owns_execution(instance);
+        let has_execution = self.session_registry.has_execution(agent_id);
         let mut ended_current = false;
         let publishes_owner = self
             .resolve_conversation_address(owner, Some(agent_id))
             .is_ok_and(|address| address.conversation_entity_id == owner);
         let saved = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            let was_current = thread.open_session_instance(agent_id).as_ref() == Some(instance);
+            let was_current = owns_execution
+                || (!has_execution
+                    && thread.open_session_instance(agent_id).as_ref() == Some(instance));
             ended_current = thread.finish_session_instance(instance, &now) && was_current;
             Ok(())
         });
@@ -307,6 +311,7 @@ impl AppState {
             eprintln!("record_agent_session_end {owner}: {error}");
         }
         let published_owner = publishes_owner && saved.is_ok();
+        self.session_registry.release_execution(instance);
         if !ended_current {
             return published_owner;
         }

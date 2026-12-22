@@ -1406,3 +1406,49 @@ fn delivery_regression_withdrawn_compaction_cannot_send_after_checkout_changes()
     ));
     assert!(fixture.log.turns().is_empty());
 }
+
+#[test]
+fn delivery_regression_redirected_tab_owns_clock_and_compaction() {
+    let fixture = CompactingAgent::new();
+    let old_key = fixture.turn(false).tab_key();
+    let (old_session, old_instance) = provider_and_instance(&fixture, &old_key);
+    let mut old = StatusPublicationProbe::new(&fixture.state, old_key, &old_session, old_instance);
+    assert!(old.observe(&SessionStatusSnapshot::new(AgentStatus::Working)));
+
+    let other = tempfile::tempdir().unwrap();
+    let next_log = SessionLog::default();
+    let next_key = {
+        let mut app = fixture.state.lock().unwrap();
+        app.runs.get_mut(RUN).unwrap().worktree.path = other.path().to_path_buf();
+        insert_agent_tab(
+            &mut app,
+            other.path(),
+            RUN,
+            &fixture.agent_id,
+            DictatedSession::reporting(AgentStatus::Waiting).recording_into(&next_log),
+        )
+    };
+    let mut turn = fixture.turn(false);
+    turn.root = next_key.root.clone();
+    fixture.state.lock().unwrap().delivery_queue.enqueue(turn);
+    deliver_pending_agent_turns(&fixture.state);
+    let (next_session, next_instance) = provider_and_instance(&fixture, &next_key);
+    let mut next =
+        StatusPublicationProbe::new(&fixture.state, next_key, &next_session, next_instance);
+    let working = SessionStatusSnapshot::new(AgentStatus::Working);
+    assert!(next.observe(&working));
+    let next_clock = fixture.agent().working_since.unwrap();
+    assert!(old.observe(&SessionStatusSnapshot::new(AgentStatus::Waiting)));
+    assert_eq!(
+        fixture.agent().working_since.as_deref(),
+        Some(next_clock.as_str())
+    );
+
+    assert!(next.observe(&SessionStatusSnapshot::new(AgentStatus::Waiting)));
+    let mut app = fixture.state.lock().unwrap();
+    app.compactions.request(RUN, &fixture.agent_id, "", false);
+    drop(app);
+    DeliveryRunner::drain(&fixture.state, &a_frame(&fixture.state));
+    assert_eq!(next_log.turns(), ["warm", "/compact"]);
+    assert!(fixture.log.turns().is_empty());
+}

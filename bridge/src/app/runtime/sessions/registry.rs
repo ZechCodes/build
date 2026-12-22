@@ -43,6 +43,9 @@ pub(in crate::app) fn constant_time_token_eq(actual: &str, expected: &str) -> bo
 /// The enclosing AppState mutex remains the only lock protecting this value.
 pub(in crate::app) struct SessionRegistry {
     tabs: Tabs,
+    /// The last admitted process for each agent. A redirect can keep the
+    /// prior registration alive without giving it the new turn's clock.
+    executions: HashMap<String, (TabKey, SessionInstance)>,
     shell_generation: u64,
     spawns: SpawnClaims,
     /// Accepted project attribution survives owner unbinding and tab removal.
@@ -400,6 +403,7 @@ impl SessionRegistry {
     pub(in crate::app) fn new() -> Self {
         Self {
             tabs: Tabs::new(),
+            executions: HashMap::new(),
             shell_generation: 0,
             spawns: SpawnClaims::default(),
             tab_projects: HashMap::new(),
@@ -1306,6 +1310,40 @@ impl SessionRegistry {
             .collect()
     }
 
+    pub(in crate::app) fn select_execution(&mut self, key: &TabKey, instance: &SessionInstance) {
+        if !self.owns_execution(instance) {
+            self.executions
+                .insert(instance.agent_id.clone(), (key.clone(), instance.clone()));
+        }
+    }
+
+    pub(in crate::app) fn owns_execution(&self, instance: &SessionInstance) -> bool {
+        self.executions
+            .get(&instance.agent_id)
+            .is_some_and(|(_, current)| current == instance)
+    }
+
+    pub(in crate::app) fn has_execution(&self, agent: &str) -> bool {
+        self.executions.contains_key(agent)
+    }
+
+    pub(in crate::app) fn release_execution(&mut self, instance: &SessionInstance) {
+        if self.owns_execution(instance) {
+            self.executions.remove(&instance.agent_id);
+        }
+    }
+
+    pub(in crate::app) fn live_execution(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<AgentSessionSnapshot> {
+        let (key, instance) = self.executions.get(agent)?;
+        self.agent_snapshot(key).filter(|tab| {
+            tab.live && instance.entity_id == owner && tab.instance.as_ref() == Some(instance)
+        })
+    }
+
     /// The caller polls this exact session after the send without holding
     /// state. EOF, replacement or a changed binding invalidates that poll.
     pub(in crate::app) fn mark_delivered_if_current(
@@ -1316,6 +1354,9 @@ impl SessionRegistry {
         status: AgentStatus,
         at: Instant,
     ) -> bool {
+        if !self.owns_execution(instance) {
+            return false;
+        }
         let Some(mut tab) = self.tabs.get_mut(key) else {
             return false;
         };
@@ -1512,6 +1553,9 @@ impl SessionRegistry {
         instance: Option<SessionInstance>,
         output: SessionOutput,
     ) -> TabPumps {
+        if let Some(instance) = instance.as_ref() {
+            self.select_execution(key, instance);
+        }
         let mut tab = self
             .tabs
             .get_mut(key)
@@ -1572,6 +1616,9 @@ impl SessionRegistry {
 
     #[cfg(test)]
     pub(in crate::app) fn test_insert_tab(&mut self, key: TabKey, tab: Tab) -> Option<Tab> {
+        if let Some(instance) = tab.session_instance.as_ref().filter(|_| tab.live) {
+            self.select_execution(&key, instance);
+        }
         self.insert_tab(key, tab)
     }
 

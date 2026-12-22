@@ -429,13 +429,14 @@ pub(in crate::app) fn send_compaction(
     let app = state.lock_spawn(timer, &send.key, &send.owner, &send.agent_id, |_| true);
     // Scoped admission already probed the physical root. Device fallback
     // must check it itself, including if the path changed during admission.
-    if device(&app)
-        && !app.agent_target_exists(
-            &send.owner,
-            &send.agent_id,
-            &send.instance.conversation_id,
-            &send.key.root,
-        )
+    if !app.session_registry.owns_execution(&send.instance)
+        || (device(&app)
+            && !app.agent_target_exists(
+                &send.owner,
+                &send.agent_id,
+                &send.instance.conversation_id,
+                &send.key.root,
+            ))
     {
         return false;
     }
@@ -474,7 +475,9 @@ fn send_admitted_compaction(
     let record_start =
         send.session.terminal().is_some() && !send.session.observes_compaction_start();
     let app = state.lock_agent(timer, &send.owner, &send.agent_id);
-    if !app.compaction_generation_is_current(send) {
+    if !app.session_registry.owns_execution(&send.instance)
+        || !app.compaction_generation_is_current(send)
+    {
         return false;
     }
     let context_after = early_reading.get().copied();

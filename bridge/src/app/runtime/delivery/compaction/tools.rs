@@ -128,13 +128,7 @@ impl AppState {
         agent_id: &str,
     ) -> Option<Arc<dyn AgentSession>> {
         self.session_registry
-            .live_agent_snapshots()
-            .into_iter()
-            .find(|tab| {
-                tab.instance.as_ref().is_some_and(|instance| {
-                    instance.entity_id == owner && instance.agent_id == agent_id
-                })
-            })
+            .live_execution(owner, agent_id)
             .map(|tab| tab.session)
     }
 
@@ -185,15 +179,7 @@ impl AppState {
             return None;
         }
         let instructions = self.compactions.withdraw(owner, agent_id)?;
-        let tab = self
-            .session_registry
-            .live_agent_snapshots()
-            .into_iter()
-            .find(|tab| {
-                tab.instance.as_ref().is_some_and(|instance| {
-                    instance.entity_id == owner && instance.agent_id == agent_id
-                })
-            })?;
+        let tab = self.session_registry.live_execution(owner, agent_id)?;
         let thread_id = self
             .agent_conversation(owner, Some(agent_id))
             .ok()?

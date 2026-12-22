@@ -526,13 +526,15 @@ pub(in crate::app) fn deliver(
             .session_registry
             .agent_snapshot(&key)
             .ok_or(TAB_CLOSED_UNDER_A_TURN)?;
-        if !exact_delivery_tab(
-            owner,
-            agent_id,
-            &turn.conversation_id,
-            &tab.role,
-            tab.instance.as_ref(),
-        ) {
+        if !tab.live
+            || !exact_delivery_tab(
+                owner,
+                agent_id,
+                &turn.conversation_id,
+                &tab.role,
+                tab.instance.as_ref(),
+            )
+        {
             return Ok(DeliveryOutcome::Delivered(None));
         }
         let device_wide = device(&s);
@@ -586,6 +588,9 @@ pub(in crate::app) fn deliver(
         if let Err(outcome) = submit_legacy_input(&mut s, turn, legacy_payload.as_ref()) {
             names.release(&mut s, owner, agent_id);
             return Ok(outcome);
+        }
+        if let Some(instance) = tab.instance.as_ref() {
+            s.session_registry.select_execution(&key, instance);
         }
         if let (true, Some(instance)) = (
             *interrupt && spawned == Spawned::Warm,

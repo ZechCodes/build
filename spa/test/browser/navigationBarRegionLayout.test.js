@@ -51,7 +51,7 @@ const barControls = (page) => page.evaluate(() => {
   const toolbar = document.querySelector("#toolbar").getBoundingClientRect();
   const name = (element) => {
     if (element.matches("[data-layout-menu]")) return "[data-layout-menu]";
-    if (element.matches("[data-inbox-jump]")) return "[data-inbox-jump]";
+    if (element.matches("[data-inbox-search]")) return "[data-inbox-search]";
     if (element.closest("#inbox-add")) return "#inbox-add button";
     return element.id ? `#${element.id}` : `.${element.classList[0]}`;
   };

@@ -4,7 +4,7 @@
 .global-search-field { position:relative; display:flex; flex:none; align-items:center; --field-icon-inset:34px; }
 .global-search-field > span { position:absolute; left:10px; display:flex; color:var(--dim); pointer-events:none; }
 .global-search-field svg { width:16px; height:16px; }
-.global-search-field .global-search-input { box-sizing:border-box; width:100%; min-height:40px; padding-inline:var(--field-icon-inset) 62px; }
+.global-search-field .global-search-input { box-sizing:border-box; width:100%; padding-inline:var(--field-icon-inset) 62px; }
 .global-search-field kbd { position:absolute; right:10px; padding:1px 6px; border:1px solid var(--line2, var(--line)); border-radius:5px;
   color:var(--dim); font:inherit; font-size:11px; pointer-events:none; }
 
@@ -42,7 +42,7 @@
 
 @media (pointer:coarse) {
   .global-search-field kbd { display:none; }
-  .global-search-field .global-search-input { min-height:44px; padding-inline-end:12px; }
+  .global-search-field .global-search-input { padding-inline-end:12px; }
   .global-search-tabs button { min-height:44px; }
   .global-search-row { min-height:48px; }
 }

@@ -166,11 +166,11 @@ it.each([
       expect(await beastFold.getAttribute("aria-expanded")).toBe(String(id === "beast"));
     }
 
-    await page.evaluate(() => window.__layoutModules.filter.rememberDeviceFilter("beast"));
+    await page.evaluate(() => window.__layoutModules.filter.rememberDeviceFilter(["beast"]));
     await block("goblin").waitFor({ state: "detached" });
     await roundTrip(page, block("beast").locator(".conversation-row[data-kind=chat]"),
       page.getByText("Message from the-beast", { exact: true }), "beast", "agent", before, preferred === "two", { capture: false });
-    expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toBe("beast");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.deviceFilter)).toEqual(["beast"]);
     expect(await block("goblin").count()).toBe(0);
     await captureLayout(page, `projects-filter-return-${preferred}.png`);
     const tools = block("beast").locator("[data-project-tools]");
@@ -198,7 +198,7 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     const filter = page.locator("[data-inbox-filter-open]");
     await filter.press("Enter");
     const groupBy = page.getByLabel("Group by");
-    expect(await groupBy.locator("option").allTextContents()).toEqual(["Status", "Project"]);
+    expect(await groupBy.locator("option").allTextContents()).toEqual(["Project Grouped", "Status Grouped"]);
     await captureLayout(page, `inbox-${width}-grouping-menu.png`);
     await groupBy.selectOption("projects");
     await page.keyboard.press("Escape");

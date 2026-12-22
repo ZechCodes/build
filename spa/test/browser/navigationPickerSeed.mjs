@@ -16,7 +16,7 @@ export async function mountNavigationPicker(page, basePath, options = {}) {
     const workspaces = [workspace("current", "build", "navigation-plan"), workspace("release", "docs", "Café 文 release-notes"),
       ...Array.from({ length: 12 }, (_, index) => workspace(`extra-${index}`, "docs", `Release ${String(index).padStart(2, "0")}`))];
     app.App.devices.push({ id: deviceId, name: "Laptop" });
-    app.App.deviceFilter = "nav-device";
+    app.App.deviceFilter = ["nav-device"];
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
     await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, projects);
     await cache.writeCached({ deviceId, entityId: "", kind: "workspaces" }, workspaces);

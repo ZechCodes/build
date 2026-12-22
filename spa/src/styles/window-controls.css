@@ -75,7 +75,7 @@
 :root[data-window-controls-overlay] :is(.toolbar, .inbox-head, .rail-head, .task-chat-header) {
   -webkit-app-region:drag;
 }
-/* Portalled menus live outside the bar. Mark the full popup and every child,
+/* Portalled menus, panels and dialogs live outside the bar. Mark the full popup and every child,
    plus every interactive target and descendant, so an SVG/text hit stays a
    click. This rule only applies while native window chrome overlays the SPA.
    The conversation host holds a tabindex only so focus can rest on it between
@@ -84,8 +84,8 @@
    weight where it was. */
 :root[data-window-controls-overlay] :is(button, a[href], input, select, textarea, summary,
     [role="button"], [role="menu"], [role="menuitem"], [tabindex]:where(:not(#conversation-host)),
-    [contenteditable="true"], .tbmenu, .splitmenu),
+    [contenteditable="true"], .tbmenu, .splitmenu, [role="dialog"]),
 :root[data-window-controls-overlay] :is(button, a[href], summary, [role="button"], [role="menu"],
-    [role="menuitem"], [tabindex]:where(:not(#conversation-host)), [contenteditable="true"], .tbmenu, .splitmenu) * {
+    [role="menuitem"], [tabindex]:where(:not(#conversation-host)), [contenteditable="true"], .tbmenu, .splitmenu, [role="dialog"]) * {
   -webkit-app-region:no-drag;
 }

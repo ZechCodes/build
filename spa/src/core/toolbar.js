@@ -534,16 +534,19 @@ function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus =
   paintMenu();
 }
 
+/** The query a saved menu was left with, if it stood in this project. Older
+ *  navbar records could hold a browsed one. */
+const savedQuery = (saved, projectKey) =>
+  saved.list === "workspaces" && saved.projectKey === projectKey && typeof saved.query === "string" ? saved.query : "";
+
 function applyMenuRecord(saved) {
   // The active gesture owns its dialog. A stale persistence echo cannot rescope it.
   // Older records could hold the global list, which is the search's now.
   if (open || !scopeReady || !saved?.open || saved.select !== "workspace") return;
   const anchor = visibleElement($("#toolbar")?.querySelector(WORKSPACE_SWITCHER));
   if (!anchor) return;
-  // Older navbar records could hold a browsed project.
   const projectKey = localScopeKey();
-  const sameScope = saved.list === "workspaces" && saved.projectKey === projectKey && typeof saved.query === "string";
-  openPicker(anchor, { query: sameScope ? saved.query : "", projectKey });
+  openPicker(anchor, { query: savedQuery(saved, projectKey), projectKey });
 }
 
 function saveOpenMenu() {

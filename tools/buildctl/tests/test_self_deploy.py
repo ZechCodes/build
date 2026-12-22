@@ -396,8 +396,15 @@ def test_unexpected_worker_failure_shows_only_redacted_stderr_tail(tmp_path, iso
     executable(tmp_path / "systemd-run", """
 import sys
 print("ignored stdout")
-for index in range(50):
+print('password="fixture-opening', file=sys.stderr)
+for index in range(12):
+    print(f"hidden-fragment {index}", file=sys.stderr)
+print('hidden-terminator"', file=sys.stderr)
+for index in range(30):
     print(f"frame {index}", file=sys.stderr)
+print("state: /tmp/fixture-state/private-value", file=sys.stderr)
+print("approve: https://bridge.example.invalid/app/#/pair/fixture-pairing-code", file=sys.stderr)
+sys.stderr.buffer.write(b"panic: bad byte \\xff\\n")
 print("password:", file=sys.stderr)
 print("hidden-value", file=sys.stderr)
 print("RuntimeError: worker crashed token=hidden-token", file=sys.stderr)
@@ -410,7 +417,8 @@ sys.exit(7)
     assert not result.stdout
     assert "exit 7" in result.stderr
     assert "worker crashed" in result.stderr
-    assert "frame 49" in result.stderr
-    assert "frame 0" not in result.stderr
+    assert "frame 29" in result.stderr
+    assert "panic: bad byte �" in result.stderr
     assert "hidden-" not in result.stderr
+    assert "fixture-" not in result.stderr
     assert "ignored stdout" not in result.stderr

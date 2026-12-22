@@ -47,6 +47,109 @@ DIAGNOSTIC_QUOTES = {quote: re.compile(rf"\\[\s\S]|{quote}") for quote in ('"', 
 DIAGNOSTIC_BEARER_VALUE = re.compile(rf"(?i)(?=({BEARER_PATTERN}))")
 
 
+# Match each maximal candidate run once, even if it contains word boundaries.
+URL_SCHEME_CHAR = r"[a-z0-9+.-]"
+LOCATION_URL_SCHEME = re.compile(rf"(?i)(?<!{URL_SCHEME_CHAR})({URL_SCHEME_CHAR}++)://")
+LOCATION_URL_START = re.compile(r"(?i)\b[a-z]")
+LOCATION_URL_BODY = re.compile(r'''[^\s<>"]++''')
+LOCATION_QUOTED_PATH_START = re.compile(r'''["'](?=(?:~?/|\.\.?/))''')
+LOCATION_PATH_QUOTES = {'"': re.compile(r'\\[\s\S]|"'), "'": re.compile("'")}
+LOCATION_UNQUOTED_PATH_PREFIX = re.compile(
+    r"(?<![\w/])(?:~?/|\.\.?/)|(?<![\w.-])([\w.-]++)(?=/)"
+)
+LOCATION_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
+CARGO_BUILD_PATH = re.compile(r"/\.buildctl-build-[^/\s]+/(?:source|target)(?=/)")
+
+
+def cargo_state_path_pattern(roots):
+    """Scope Cargo path redaction to the configured bridge state roots."""
+    home = Path.home()
+    paths = {str(root) for root in roots}
+    paths.update(f"~/{root.relative_to(home)}" for root in roots if root.is_relative_to(home))
+    if not paths:
+        return re.compile(r"(?!)")
+    alternatives = "|".join(map(re.escape, sorted(paths, key=len, reverse=True)))
+    return re.compile(rf"(?:{alternatives})(?![\w.-])")
+
+
+def diagnostic_path_span(text, start, end, root):
+    # Keep the source or generated file suffix in a Cargo compiler location.
+    build_path = CARGO_BUILD_PATH.match(text, root.end(), end) if root else None
+    return (root.start(), build_path.end()) if build_path else (start, end)
+
+
+def diagnostic_url_spans(text):
+    """Mask the authority, path, query and fragment of each complete URL."""
+    end = 0
+    for scheme in LOCATION_URL_SCHEME.finditer(text):
+        if scheme.start() < end:
+            continue
+        start = LOCATION_URL_START.search(text, scheme.start(), scheme.end(1))
+        if start is None:
+            continue
+        body = LOCATION_URL_BODY.match(text, scheme.end())
+        if body is not None:
+            end = body.end()
+            yield start.start(), end
+
+
+def diagnostic_path_quote_boundaries(text, quote):
+    # Double-quoted paths support escapes, except an escaped newline.
+    for match in LOCATION_PATH_QUOTES[quote].finditer(text):
+        if match[0] in (quote, "\\\n"):
+            yield match.start(), match[0] == quote
+
+
+def diagnostic_quoted_path_spans(text, state_path):
+    quotes = {quote: diagnostic_path_quote_boundaries(text, quote) for quote in LOCATION_PATH_QUOTES}
+    boundaries = dict.fromkeys(quotes, (-1, False))
+    for opener in LOCATION_QUOTED_PATH_START.finditer(text):
+        quote, start = opener[0], opener.start()
+        root = state_path.match(text, start + 1) if state_path else None
+        if state_path and root is None:
+            continue
+        while boundaries[quote][0] <= start:
+            boundaries[quote] = next(quotes[quote], (len(text), False))
+        close, valid = boundaries[quote]
+        if valid:
+            yield diagnostic_path_span(text, start, close + 1, root)
+
+
+def diagnostic_unquoted_path_spans(text, state_path):
+    """A path containing spaces has no reliable end before its line break."""
+    line_end = 0
+    for prefix in LOCATION_UNQUOTED_PATH_PREFIX.finditer(text):
+        start, end = prefix.span()
+        if prefix.start(1) != -1:
+            hidden_path = LOCATION_HIDDEN_PATH_START.search(text, start, end)
+            if hidden_path is None:
+                continue
+            start, end = hidden_path.start(), end + 1  # Include the slash.
+        root = state_path.match(text, start) if state_path else None
+        if state_path and root is None:
+            continue
+        if line_end <= start:
+            newline = text.find("\n", start)
+            line_end = len(text) if newline == -1 else newline
+        if end < line_end:
+            yield diagnostic_path_span(text, start, line_end, root)
+
+
+def diagnostic_location_spans(text, *, state_roots=None):
+    # Prefer the earliest location. For example, a slash inside a quoted path
+    # starts no separate unquoted path that would consume the diagnostic suffix.
+    end = 0
+    state_path = cargo_state_path_pattern(state_roots) if state_roots is not None else None
+    for start, stop in merge(
+        diagnostic_url_spans(text),
+        diagnostic_quoted_path_spans(text, state_path),
+        diagnostic_unquoted_path_spans(text, state_path),
+    ):
+        if start >= end:
+            end = stop
+            yield start, stop
+
+
 def sensitive_environment_values():
     for name, value in os.environ.items():
         # Only the bridge's recognized launch channel names are public metadata.
@@ -241,6 +344,10 @@ def decode_diagnostic_stderr(stderr: bytes):
     return text, spans
 
 
+def replace_undecodable(text):
+    return re.sub(r"[\udc80-\udcff]", "\ufffd", text)
+
+
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -255,22 +362,29 @@ class Runner:
         except OSError as error:
             raise BuildctlError(f"cannot execute {Path(args[0]).name}") from error
 
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, input_text=None):
-        result = self.capture(args, cwd=cwd, env=env, input_data=input_text)
+    def run(
+        self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=(),
+        input_text=None,
+    ):
+        input_data = input_text.encode() if diagnostics and input_text is not None else input_text
+        result = self.capture(args, cwd=cwd, env=env, input_data=input_data, text=not diagnostics)
         if check and result.returncode:
             message = f"{Path(args[0]).name} failed (exit {result.returncode})"
             detail = (
-                diagnostic_tail(result.stderr)
+                diagnostic_tail(result.stderr, state_roots=diagnostic_roots)
                 if diagnostics
                 else "diagnostics suppressed"
             )
             raise BuildctlError(message + "\n" + detail)
+        if diagnostics:
+            result.stdout = result.stdout.decode("utf-8", errors="replace")
+            result.stderr = result.stderr.decode("utf-8", errors="replace")
         return result
 
     def run_service(self, args):
         # systemd-run --pipe passes these descriptors to the unit. Anonymous
         # files have no reader to lose on shutdown and leave no paths behind.
-        with TemporaryFile("w+") as output, TemporaryFile("w+") as errors:
+        with TemporaryFile() as output, TemporaryFile() as errors:
             try:
                 result = subprocess.run(
                     args, stdin=subprocess.DEVNULL, stdout=output, stderr=errors
@@ -347,18 +461,16 @@ class LogRedactor:
         return redact(text.rstrip())
 
 
-def diagnostic_tail(stderr, lines=DIAGNOSTIC_LINES):
-    redactor = LogRedactor()
-    bounded_lines = (
-        line if len(line) <= DIAGNOSTIC_LINE_LIMIT else OVERSIZED_DIAGNOSTIC_LINE
-        for line in stderr.splitlines()
+def diagnostic_tail(stderr: bytes, *, state_roots=None):
+    text, inherited_spans = decode_diagnostic_stderr(stderr)
+    redacted = redact_diagnostic_spans(
+        text, diagnostic_location_spans(text, state_roots=state_roots), inherited_spans,
     )
-    redacted_lines = map(redactor.line, bounded_lines)
-    return "\n".join(deque((line for line in redacted_lines if line is not None), maxlen=lines))
+    return replace_undecodable(display_redacted_tail(text, redacted))
 
 
 def display_redacted_tail(original, redacted):
-    """Bound display only after detection on the complete installer capture."""
+    """Bound display only after detection on the complete capture."""
     original_tail = deque(original.splitlines(), maxlen=DIAGNOSTIC_LINES)
     redacted_tail = deque(redacted.splitlines(), maxlen=DIAGNOSTIC_LINES)
     return "\n".join(

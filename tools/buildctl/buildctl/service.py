@@ -54,10 +54,12 @@ class Systemd:
         if ref is not None:
             args.extend(["--", ref])
         result = self.runner.run_service(args)
-        if result.stderr.startswith("buildctl: "):
+        if result.stderr.startswith(b"buildctl: "):
+            # Expected worker messages passed their own public-output boundary.
+            stderr = result.stderr.decode("utf-8", errors="replace")
             if result.returncode:
-                raise BuildctlError(result.stderr.removeprefix("buildctl: ").rstrip())
-            print(redact(result.stderr), end="", file=sys.stderr)
+                raise BuildctlError(stderr.removeprefix("buildctl: ").rstrip())
+            print(redact(stderr), end="", file=sys.stderr)
         if result.returncode:
             detail = diagnostic_tail(result.stderr)
             message = (

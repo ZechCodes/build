@@ -70,8 +70,14 @@ a pairing candidate in `buildctl-candidate`, an unverified attempt marker in
 `buildctl.lock`. No identity contents are read or printed. Known secret fields
 and inherited credential values are redacted from public output. Failed Cargo
 builds, failed service installs, and unexpected deployment worker failures
-show up to 40 redacted lines of stderr. Other subprocess failure diagnostics
-are suppressed. Pairing emits only the expected public
+show up to 40 redacted lines of stderr. Buildctl checks the entire capture for
+credentials and private locations before choosing the tail. Installer and
+unexpected-worker diagnostics mask URLs and paths. Cargo masks URLs and
+paths within configured bridge state roots, including home-relative forms.
+For the temporary Cargo source and target directories, it masks the staging
+prefix and keeps the file suffix and line and column numbers. Compiler paths
+outside the bridge state roots stay readable. Other subprocess failure
+diagnostics are suppressed. Pairing emits only the expected public
 approve link while the bridge waits for approval. All inherited `BRIDGE_*`
 variables are removed from both Cargo build and bridge invocations; channel and origins are
 set from the registry. The parent shell's environment stays unchanged.
@@ -107,8 +113,7 @@ dev isolation fixes, builds in a temporary detached worktree with
 `nice -n 10 cargo build --release --locked --bin build-bridge`, stages the binary
 atomically, and removes the worktree. Successful builds stay quiet; failed builds
 show the last 40 sanitized stderr lines so compiler errors can be diagnosed.
-Individual lines over 4 KiB are omitted before redaction to keep huge generated
-source lines from stalling diagnostic handling.
+Individual lines over 4 KiB are omitted from the displayed tail.
 Staged binaries are immutable and reused for the same commit. The service
 installer runs quietly on success. On failure buildctl reports its exit code
 and redacted stderr. Undecodable bytes that remain after redaction appear as

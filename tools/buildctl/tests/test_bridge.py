@@ -47,7 +47,7 @@ class FakeRunner:
         result = self.run(args, env=env, check=False)
         return subprocess.CompletedProcess(args, result.returncode, b"", result.stderr.encode())
 
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False):
+    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=()):
         self.calls.append((args, cwd, env))
         output, code, stderr = "", 0, "secret stderr"
         if "rev-parse" in args:

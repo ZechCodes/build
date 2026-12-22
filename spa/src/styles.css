@@ -130,6 +130,12 @@
 }
 .connection-device-detail, .connection-device-limit { padding:0 6px 7px 0; font-size:11.5px; color:var(--dim); }
 .connection-device-limit { color:var(--amber); }
+.connection-no-devices { padding:10px 12px; }
+.connection-app-settings { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;
+  min-height:44px; padding:0 12px; border:0; border-top:1px solid var(--line); background:none;
+  color:var(--ink); font:inherit; font-size:13px; font-weight:550; text-align:left; cursor:pointer; }
+.connection-app-settings:hover { background:var(--accent-soft); }
+.connection-app-settings:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .connection-account-offline { padding:7px 12px; border-bottom:1px solid var(--line); }
 /* The row says the same thing the ring does, in the same colours. */
 .connection-menu .mi[data-status="connected"] .md { color:var(--green); }
@@ -2812,7 +2818,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .device-settings #device-label { flex:1 1 180px; min-width:0; width:auto; }
 .device-settings #device-label-form .projfolder { max-width:480px; }
 .settings-content code { white-space:normal; overflow-wrap:anywhere; }
-.settings-sidebar .settings-archive { margin-top:22px; }
+.settings-sidebar .settings-app { margin-top:22px; }
 @media (max-width:600px) {
   .settings-scrim { padding:8px; }
   .settings-modal { height:calc(100dvh - 16px); grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); }

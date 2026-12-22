@@ -15,14 +15,14 @@ function settingsButton(row) {
     aria-label="${esc(label)}" title="${esc(label)}"><span aria-hidden="true">${ICON_SETTINGS}</span>${dot}</button>`;
 }
 
-export function connectionRowHtml(row, device, terminalFallback) {
+export function connectionRowHtml(row, terminalFallback) {
   const limits = usageLimitsOf(row.id).map((limit) =>
     `<div class="connection-device-limit">${esc(usageLimitText(limit))}</div>`).join("");
   return `<div class="mi" data-device="${esc(row.id)}" data-status="${esc(row.status)}" tabindex="-1">
     <div class="connection-device-summary">
       <span class="mt" title="${esc(row.name)}">${esc(row.name)}</span>
       <span class="md" title="${esc(row.label)}">${esc(row.label)}</span>
-      ${settingsAvailable(device) ? settingsButton(row) : ""}
+      ${settingsButton(row)}
     </div>
     ${terminalFallback ? '<div class="connection-device-detail">Terminal over WebRTC</div>' : ""}
     ${limits}

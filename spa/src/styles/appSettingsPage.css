@@ -1,0 +1,172 @@
+.app-settings-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.app-settings-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem 1rem;
+  padding: .75rem var(--pane-gutter, 16px);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-settings-trail {
+  color: var(--ink2);
+}
+
+.app-settings-layout {
+  display: grid;
+  grid-template-columns: clamp(11rem, 24%, 16rem) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.app-settings-index,
+.app-settings-detail {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--pane-gutter, 16px);
+}
+
+.app-settings-index {
+  border-inline-end: 1px solid var(--line);
+}
+
+.app-settings-index label,
+.app-settings-index h2 {
+  display: block;
+  margin: 0 0 .35rem;
+  color: var(--ink2);
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.app-settings-index h2 {
+  margin-top: 1.5rem;
+}
+
+.app-settings-index input {
+  width: 100%;
+  margin-bottom: .75rem;
+}
+
+.app-settings-index nav:not([hidden]),
+.app-settings-index ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-settings-index :is(nav, li) a {
+  display: block;
+  padding: .6rem .75rem;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.app-settings-index small {
+  display: block;
+  color: var(--ink2);
+  font-size: .75rem;
+}
+
+.app-settings-index a:hover {
+  background: var(--panel2);
+}
+
+.app-settings-index a[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.app-settings-frame :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.app-settings-frame h1 {
+  margin: 0 0 .35rem;
+  font-size: 1.35rem;
+}
+
+.app-settings-scope {
+  margin: 0 0 1.25rem;
+  color: var(--ink2);
+  font-size: .85rem;
+}
+
+.app-settings-detail .settings-content {
+  max-width: 48rem;
+  padding: 0;
+  overflow: visible;
+}
+
+.app-settings-detail .panel h2 {
+  margin: 0 0 .75rem;
+  font-size: 1rem;
+}
+
+.app-settings-detail .field {
+  max-width: 22rem;
+}
+
+.app-settings-index h1,
+.app-settings-index-link {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-settings-index {
+    border: 0;
+  }
+
+  .app-settings-index h1 {
+    display: block;
+    margin-bottom: 1rem;
+  }
+
+  .app-settings-index-link {
+    display: inline-flex;
+  }
+
+  .app-settings-frame :is(.app-settings-breadcrumb a, .app-settings-index-link, .btn, select, input) {
+    min-height: 44px;
+  }
+
+  .app-settings-frame :is(.app-settings-breadcrumb a, .app-settings-index-link, a.btn) {
+    align-items: center;
+  }
+
+  .app-settings-breadcrumb a {
+    display: inline-flex;
+  }
+
+  .app-settings-index :is(nav, li) a {
+    min-height: 44px;
+  }
+
+  [data-settings-mode="index"] .app-settings-detail,
+  [data-settings-mode="detail"] .app-settings-index {
+    display: none;
+  }
+}
+
+/* On a phone the index is a page of its own, so no category is named there. */
+@media (max-width: 760px) {
+  .app-settings-frame:has([data-settings-mode="index"]) .app-settings-here {
+    display: none;
+  }
+}

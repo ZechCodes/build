@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeSettingsHistory,
+} from "../src/core/settingsHistory.js";
+import { hashFromRoute } from "../src/core/router.js";
+import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
+
+const INBOX = { name: "inbox" };
+const DEVICE = { name: "device", id: "d1" };
+const index = appSettingsRoute();
+const move = (from, to, options) => writeSettingsHistory(from, to, hashFromRoute(to), options);
+const visitOpening = () => history.state?.settings;
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  document.body.innerHTML = '<div id="root"><h1>Inbox</h1><button id="cog">Settings</button></div>';
+  history.replaceState(null, "", "#/inbox");
+});
+
+describe("the history a settings visit writes", () => {
+  it("adds one entry on the way in, and one step back leaves", () => {
+    const entries = history.length;
+    move(INBOX, index);
+    expect(history.length).toBe(entries + 1);
+    expect(location.hash).toBe("#/account/settings");
+    const back = vi.spyOn(history, "go").mockReturnValue();
+    expect(leaveAppSettings()).toBe(true);
+    expect(back).toHaveBeenCalledWith(-1);
+  });
+
+  it("puts one entry between the index and its categories, however many are read", () => {
+    move(INBOX, index);
+    const entries = history.length;
+    move(index, appSettingsRoute("devices"));
+    move(appSettingsRoute("devices"), appSettingsRoute("archive"));
+    expect(history.length).toBe(entries + 1);
+    const go = vi.spyOn(history, "go").mockReturnValue();
+    const back = vi.spyOn(history, "back").mockReturnValue();
+    leaveAppSettings();
+    expect(go).toHaveBeenCalledWith(-2);
+    expect(returnToCategoryIndex()).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it("closes a device back onto the App settings category under it", () => {
+    move(INBOX, index);
+    move(index, appSettingsRoute("devices"));
+    move(appSettingsRoute("devices"), DEVICE);
+    expect(visitOpening()).toMatchObject({ steps: 3, over: true });
+    const back = vi.spyOn(history, "back").mockReturnValue();
+    expect(leaveDeviceSettings()).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it("replaces the entry when one device's settings lead to another's, or to App settings", () => {
+    move(INBOX, DEVICE);
+    const entries = history.length;
+    move(DEVICE, { name: "device", id: "d2" });
+    expect(visitOpening()).toMatchObject({ steps: 1, over: true });
+    move({ name: "device", id: "d2" }, index);
+    expect(history.length).toBe(entries);
+    expect(visitOpening()).toMatchObject({ steps: 1, over: false });
+    expect(leaveDeviceSettings()).toBe(false);
+  });
+
+  it("has no entry to go back to on a cold link, so the caller names a page", () => {
+    history.replaceState(null, "", "#/account/settings/devices");
+    move(appSettingsRoute("devices"), appSettingsRoute("archive"));
+    expect(leaveAppSettings()).toBe(false);
+    expect(returnToCategoryIndex()).toBe(false);
+    expect(leaveDeviceSettings()).toBe(false);
+  });
+
+  it("does not count a cold entry it never opened", () => {
+    history.replaceState(null, "", "#/account/settings");
+    move(index, appSettingsRoute("devices"));
+    expect(leaveAppSettings()).toBe(false);
+    expect(returnToCategoryIndex()).toBe(true);
+  });
+
+  it("writes nothing when the link already stands", () => {
+    move(INBOX, index);
+    const entries = history.length;
+    move(index, index);
+    expect(history.length).toBe(entries);
+  });
+
+  it("keeps the visit when a settings surface restates its own link", () => {
+    move(INBOX, DEVICE);
+    expect(keptSettingsState(DEVICE)).toMatchObject({ settings: { steps: 1 } });
+    expect(keptSettingsState(INBOX)).toBeNull();
+    expect([DEVICE, index, INBOX].map(isSettingsEntry)).toEqual([true, true, false]);
+  });
+});
+
+describe("the focus a settings visit returns", () => {
+  const returnedBy = (trigger) => {
+    const replace = vi.spyOn(history, "replaceState");
+    move(INBOX, index, { trigger });
+    const [stamped] = replace.mock.calls[0];
+    replace.mockRestore();
+    history.replaceState(stamped, "", "#/inbox");
+  };
+
+  it("lands on the control that opened settings", () => {
+    returnedBy(document.querySelector("#cog"));
+    restoreSettingsTrigger();
+    expect(document.activeElement.id).toBe("cog");
+  });
+
+  it("lands on the page's heading until a control the page reads later appears", async () => {
+    returnedBy(document.querySelector("#cog"));
+    document.querySelector("#cog").remove();
+    restoreSettingsTrigger();
+    expect(document.activeElement).toBe(document.querySelector("h1"));
+    document.querySelector("#root").insertAdjacentHTML("beforeend", '<details><button id="cog">Settings</button></details>');
+    await vi.waitFor(() => expect(document.activeElement.id).toBe("cog"));
+    expect(document.querySelector("details").open).toBe(true);
+  });
+
+  it("leaves focus alone once the reader has moved it", async () => {
+    returnedBy(document.querySelector("#cog"));
+    document.querySelector("#cog").remove();
+    restoreSettingsTrigger();
+    document.querySelector("#root").insertAdjacentHTML("beforeend", '<input id="search">');
+    document.querySelector("#search").focus();
+    document.querySelector("#root").insertAdjacentHTML("beforeend", '<button id="cog">Settings</button>');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(document.activeElement.id).toBe("search");
+  });
+
+  it("moves nothing on a page settings was not opened from", () => {
+    restoreSettingsTrigger();
+    expect(document.activeElement).toBe(document.body);
+  });
+});

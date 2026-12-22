@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { mountAppSettingsCategory } from "./appSettingsMount.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 globalThis.indexedDB = new IDBFactory();
@@ -94,7 +95,7 @@ vi.mock("../src/sheets/addDevice.js", () => ({ openAddDevice: () => {} }));
 const flush = () => new Promise((done) => setTimeout(done, 0));
 const $ = (selector) => document.querySelector(selector);
 
-let renderSettings;
+const openCategory = (category) => mountAppSettingsCategory(App, category);
 let adoptDeviceSession;
 let contextFor;
 let resetDeviceContexts;
@@ -120,7 +121,6 @@ beforeEach(async () => {
   App.viewDispose = null;
   localStorage.clear();
   document.body.innerHTML = bodyHtml;
-  ({ renderSettings } = await import("../src/views/settings.js"));
   ({ adoptDeviceSession, contextFor, resetDeviceContexts, setContextOffline } = await import("../src/core/deviceContexts.js"));
   resetDeviceContexts();
 });
@@ -132,7 +132,7 @@ it("paints the cached notification state before the browser answers, then writes
   await writeUiRecord(address, { state: "enabled", permission: "granted", subscribed: true });
   let answer;
   pushReading = () => new Promise((resolve) => { answer = resolve; });
-  const rendering = renderSettings();
+  const rendering = openCategory("notifications");
   await vi.waitFor(() => expect($("#pushtoggle")?.textContent).toBe("Turn off notifications"));
   answer("denied");
   await rendering;
@@ -146,7 +146,7 @@ it("wires a cached enabled notification toggle while the fresh state is pending"
   await writeUiRecord(uiAddress({ view: "settings", kind: "push" }), { state: "enabled", permission: "granted", subscribed: true });
   const read = vi.fn(() => new Promise(() => {}));
   pushReading = read;
-  await renderSettings();
+  await openCategory("notifications");
   await vi.waitFor(() => expect($("#pushtoggle")?.textContent).toBe("Turn off notifications"));
   $("#pushtoggle").click();
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -155,7 +155,7 @@ it("wires a cached enabled notification toggle while the fresh state is pending"
 describe("Settings → Creation device", () => {
   it("offers the account's devices by name, with the one creation goes to shown", async () => {
     App.selectedDeviceId = "dev-2";
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     const select = $("#creationdev");
@@ -164,7 +164,7 @@ describe("Settings → Creation device", () => {
   });
 
   it("shows the device creation falls back to while nothing is picked", async () => {
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect($("#creationdev").value).toBe("dev-1");
@@ -177,7 +177,7 @@ describe("Settings → Creation device", () => {
   it("shows the machine the account picked even while that machine is away", async () => {
     devices[0].status = "offline"; // Laptop, the picked one
     App.selectedDeviceId = "dev-1";
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect($("#creationdev").value).toBe("dev-1");
@@ -187,7 +187,7 @@ describe("Settings → Creation device", () => {
 
   it("says nothing under the control while the machine picked is the one taking the work", async () => {
     App.selectedDeviceId = "dev-1";
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect($("#creationfallback").textContent).toBe("");
@@ -196,7 +196,7 @@ describe("Settings → Creation device", () => {
   it("says the work waits when the picked machine is away and no other is online", async () => {
     devices = devices.map((device) => ({ ...device, status: "offline" }));
     App.selectedDeviceId = "dev-2";
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect($("#creationdev").value).toBe("dev-2");
@@ -209,7 +209,7 @@ describe("Settings → Creation device", () => {
   it("says where the work is going about the machine just picked, not the one before it", async () => {
     devices[0].status = "offline"; // Laptop, the picked one
     App.selectedDeviceId = "dev-1";
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
     expect($("#creationfallback").textContent).toBe("Laptop is offline; new work goes to Studio until it returns.");
 
@@ -225,7 +225,7 @@ describe("Settings → Creation device", () => {
   it("says the machine picked has gone the moment it goes, and stops when it is back", async () => {
     App.selectedDeviceId = "dev-1";
     adoptDeviceSession({ deviceId: "dev-1", call, close: () => {} });
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
     expect($("#creationfallback").textContent).toBe("");
 
@@ -241,7 +241,7 @@ describe("Settings → Creation device", () => {
   it("stops listening when the page goes", async () => {
     App.selectedDeviceId = "dev-1";
     adoptDeviceSession({ deviceId: "dev-1", call, close: () => {} });
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     App.viewDispose();
@@ -253,7 +253,7 @@ describe("Settings → Creation device", () => {
   });
 
   it("writes the pick through the one function that owns it", async () => {
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     const select = $("#creationdev");
@@ -265,7 +265,7 @@ describe("Settings → Creation device", () => {
   });
 
   it("says what the choice is for, and what it is not for", async () => {
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     const panel = $("#creationdev").closest(".panel");
@@ -275,7 +275,7 @@ describe("Settings → Creation device", () => {
 
   it("says so plainly on an account with no devices yet", async () => {
     devices = [];
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect($("#creationdev").textContent).toContain("No devices yet");
@@ -289,7 +289,7 @@ describe("Settings → Creation device", () => {
 describe("Settings → agent defaults", () => {
   it("keeps the project agent off the browser's page", async () => {
     adoptDeviceSession({ deviceId: "dev-1", call, close: () => {} });
-    await renderSettings();
+    await openCategory("new-work");
     await flush();
 
     expect([...document.querySelectorAll("[data-harness-defaults]")].map((panel) => panel.dataset.harnessDefaults))
@@ -308,16 +308,19 @@ describe("Settings → what the account keeps", () => {
     cachedDevices = [{ id: "dev-cache", name: "Cached laptop", fingerprint: "AAAABBBBCCCCDDDD", status: "offline" }];
     pullDevices = () => new Promise(() => {});
 
-    await renderSettings();
+    await openCategory("devices");
     await flush();
 
     expect($("#devlist").textContent).toContain("Cached laptop");
+
+    await openCategory("new-work");
+    await flush();
     expect([...$("#creationdev").options].map((option) => option.textContent)).toEqual(["Cached laptop"]);
   });
 
-  it("asks the bridge nothing on the account page", async () => {
+  it.each(["account", "appearance", "notifications", "new-work", "devices", "downloads", "diagnostics"])("asks no bridge for its own settings in %s", async (category) => {
     adoptDeviceSession({ deviceId: "dev-1", call, close: () => {} });
-    await renderSettings();
+    await openCategory(category);
     await flush();
 
     const asked = call.mock.calls.map(([method]) => method);
@@ -329,7 +332,7 @@ describe("Settings → what the account keeps", () => {
   });
 
   it("links each paired device to its own settings page", async () => {
-    await renderSettings();
+    await openCategory("devices");
     await flush();
 
     const links = [...document.querySelectorAll("#devlist a.devsettings")];
@@ -346,7 +349,7 @@ describe("Settings → what the account keeps", () => {
     try {
       devices = devices.map((device) => ({ ...device, status: "offline" }));
       cachedDevices = devices;
-      await renderSettings();
+      await openCategory("devices");
       await vi.advanceTimersByTimeAsync(0);
       const rowStatus = (index) => [...document.querySelectorAll("#devlist .projrow")][index].querySelector(".dim");
 
@@ -373,15 +376,26 @@ describe("Settings → what the account keeps", () => {
   // which drops the connection it was riding and tells every surface over it
   // (connection.js retireDevice), rather than only forgetting it.
   it("lets a revoked device go through the connection layer", async () => {
-    await renderSettings();
+    await openCategory("devices");
     await flush();
 
     devices = devices.filter((device) => device.id !== "dev-1");
     document.querySelector("#devlist .revoke").click();
-    await flush();
+    expect(revokeDevice).not.toHaveBeenCalled();
+    document.querySelector("[data-confirm-ok]").click();
+    await vi.waitFor(() => expect(retireDevice).toHaveBeenCalled());
 
     expect(revokeDevice).toHaveBeenCalledWith("dev-1");
     expect(retireDevice).toHaveBeenCalledWith("dev-1");
+  });
+
+  it("revokes nothing when the confirmation is cancelled", async () => {
+    await openCategory("devices");
+    await flush();
+    document.querySelector("#devlist .revoke").click();
+    document.querySelector("[data-confirm-cancel]").click();
+    await flush();
+    expect(revokeDevice).not.toHaveBeenCalled();
   });
 });
 
@@ -391,7 +405,7 @@ describe("Settings → what the account keeps", () => {
 // happen. Settings reads the same history through the module.
 describe("Settings → Account", () => {
   it("offers Sign out through the existing server logout flow", async () => {
-    await renderSettings();
+    await openCategory("account");
     const signOut = document.querySelector('#root a[href="/auth/logout"]');
     expect(signOut).not.toBeNull();
     expect(signOut.textContent).toBe("Sign out");
@@ -408,7 +422,7 @@ describe("Settings → Diagnostics", () => {
     recordConnectionDiagnostic("dev-1:sess-1", "negotiating", { phase: "initial" });
     recordConnectionDiagnostic("dev-2:sess-2", "restart-failed", { reason: "timeout" });
 
-    await renderSettings();
+    await openCategory("diagnostics");
     await flush();
 
     const rows = [...document.querySelectorAll(".diagrow")];
@@ -424,7 +438,7 @@ describe("Settings → Diagnostics", () => {
     const armed = vi.spyOn(globalThis, "setInterval");
     const dropped = vi.spyOn(globalThis, "clearInterval");
 
-    await renderSettings();
+    await openCategory("diagnostics");
     await flush();
     const ticker = armed.mock.results.at(-1)?.value;
     App.viewDispose?.();
@@ -442,7 +456,7 @@ describe("Settings → Diagnostics", () => {
 // already standing — and on the night it mattered there was nowhere to look.
 describe("Settings → the build it is running", () => {
   it("shows the line under Diagnostics, with the whole version in its title", async () => {
-    await renderSettings();
+    await openCategory("diagnostics");
     await flush();
 
     const line = document.querySelector("#buildversion");
@@ -455,7 +469,7 @@ describe("Settings → the build it is running", () => {
   });
 
   it("says whether the local cache is answering, beside the build line (#169)", async () => {
-    await renderSettings();
+    await openCategory("diagnostics");
     await flush();
 
     const line = document.querySelector("#cachehealth");
@@ -471,7 +485,7 @@ describe("Settings → the build it is running", () => {
     const had = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
-    await renderSettings();
+    await openCategory("diagnostics");
     await flush();
     document.querySelector("#buildversioncopy").click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("dev"));

@@ -1,20 +1,26 @@
+// A device's settings, in an overlay over the page the reader was on.
 import { App, go, markRoute } from "../app.js";
 import { esc } from "../core/text.js";
+import { appSettingsRoute } from "../core/appSettingsRoute.js";
 import { onDeviceStateChanged } from "../core/deviceContexts.js";
-import { renderSettings } from "./settings.js";
+import { hashFromRoute } from "../core/router.js";
+import { leaveDeviceSettings } from "../core/settingsHistory.js";
 import { renderDeviceSettings } from "./deviceSettings.js";
-import { renderArchive } from "./archive.js";
-import { renderEnvironmentsSettings } from "./environmentsSettings.js";
-
 import { onDevicesChanged, readCachedDevices } from "../devices.js";
 import { bridgeUpdateNotifies, bridgeUpdateStatus, onBridgeUpdatesChanged } from "../core/bridgeUpdates.js";
 
-const ACCOUNT_PANELS = Object.assign(Object.create(null), { archive: renderArchive, environments: renderEnvironmentsSettings });
-const accountPanelOf = hash => hash.startsWith("#/account/") && ACCOUNT_PANELS[hash.slice(10)] ? hash.slice(10) : null;
-
 export function isSettingsRoute(route) {
-  return route.name === "device" || route.name === "account";
+  return route.name === "device";
 }
+
+function deviceEntryHtml(device, selected) {
+  const update = device.status === "online" && bridgeUpdateNotifies(bridgeUpdateStatus(device.id));
+  return `<button class="btn${update ? " has-bridge-update" : ""}" data-settings-device="${esc(device.id)}" ${selected === device.id ? 'aria-current="page"' : ""}>${esc(device.name)}<small>${esc(device.status)}${update ? '<span class="bridge-update-sidebar-note">Update available</span>' : ""}</small>${update ? '<span class="bridge-update-dot" aria-hidden="true"></span>' : ""}</button>`;
+}
+
+const sidebarEntriesHtml = (selected) => `<h3>Devices</h3>${App.devices.map((device) => deviceEntryHtml(device, selected)).join("")}
+      ${App.devices.length ? "" : '<p class="dim">No paired devices</p>'}
+      <a class="btn settings-app" data-settings-app href="${esc(hashFromRoute(appSettingsRoute()))}">App settings</a>`;
 
 /**
  * Settings owns an overlay; the page behind it stays mounted and running.
@@ -31,9 +37,9 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
   const wasInert = background.inert;
   const scrim = document.createElement("div");
   scrim.className = "settings-scrim";
-  scrim.innerHTML = `<section class="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
-    <header><h2>Settings</h2><button class="btn" data-settings-close aria-label="Close settings">✕</button></header>
-    <nav class="settings-sidebar" aria-label="Settings sections"></nav>
+  scrim.innerHTML = `<section class="settings-modal" role="dialog" aria-modal="true" aria-label="Device settings">
+    <header><h2>Device settings</h2><button class="btn" data-settings-close aria-label="Close settings">✕</button></header>
+    <nav class="settings-sidebar" aria-label="Settings"></nav>
     <div class="settings-content"></div>
   </section>`;
   document.body.appendChild(scrim);
@@ -41,65 +47,35 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
   document.body.classList.add("settings-open");
   let disposePanel = null;
   let generation = 0;
-  let selected = App.route.name === "device" ? App.route.id : ACCOUNT_PANELS[App.route.page] ? App.route.page : null;
+  let selected = App.route.id;
   const content = scrim.querySelector(".settings-content");
   const sidebar = scrim.querySelector("nav");
-  const close = () => go(returnRoute);
+  const close = () => { if (!leaveDeviceSettings()) go(returnRoute); };
   let sidebarHtml = null;
   const focusedSidebarEntry = () => {
-    if (!sidebar.contains(document.activeElement)) return null;
-    if (document.activeElement.matches("[data-local]")) return { kind: "local" };
-    if (document.activeElement.dataset.settingsAccount) return { kind: document.activeElement.dataset.settingsAccount };
-    return document.activeElement.dataset.settingsDevice
-      ? { kind: "device", id: document.activeElement.dataset.settingsDevice }
-      : null;
-  };
-  const restoreSidebarFocus = (entry) => {
-    if (entry?.kind === "local") sidebar.querySelector("[data-local]")?.focus();
-    if (ACCOUNT_PANELS[entry?.kind]) sidebar.querySelector(`[data-settings-account="${entry.kind}"]`)?.focus();
-    if (entry?.kind === "device") {
-      [...sidebar.querySelectorAll("[data-settings-device]")]
-        .find((button) => button.dataset.settingsDevice === entry.id)
-        ?.focus();
-    }
+    const { activeElement } = document;
+    if (!sidebar.contains(activeElement)) return () => null;
+    if (activeElement.matches("[data-settings-app]")) return () => sidebar.querySelector("[data-settings-app]");
+    const id = activeElement.dataset.settingsDevice;
+    return () => [...sidebar.querySelectorAll("[data-settings-device]")].find((button) => button.dataset.settingsDevice === id);
   };
   const paintSidebar = () => {
-    const html = `<button class="btn" data-local ${selected === null ? 'aria-current="page"' : ""}>Local settings</button>
-      <a class="btn settings-environments" data-settings-account="environments" href="#/account/environments" ${selected === "environments" ? 'aria-current="page"' : ""}>Environments</a>
-      <h3>Devices</h3>${App.devices.map((device) => {
-        const update = device.status === "online" && bridgeUpdateNotifies(bridgeUpdateStatus(device.id));
-        return `<button class="btn${update ? " has-bridge-update" : ""}" data-settings-device="${esc(device.id)}" ${selected === device.id ? 'aria-current="page"' : ""}>${esc(device.name)}<small>${esc(device.status)}${update ? '<span class="bridge-update-sidebar-note">Update available</span>' : ""}</small>${update ? '<span class="bridge-update-dot" aria-hidden="true"></span>' : ""}</button>`;
-      }).join("")}
-      ${App.devices.length ? "" : '<p class="dim">No paired devices</p>'}
-      <a class="btn settings-archive" data-settings-account="archive" href="#/account/archive" ${selected === "archive" ? 'aria-current="page"' : ""}>Archived work</a>`;
+    const html = sidebarEntriesHtml(selected);
     if (sidebarHtml === html) return;
-    const focusedEntry = focusedSidebarEntry();
+    const findFocused = focusedSidebarEntry();
     sidebarHtml = html;
     sidebar.innerHTML = html;
-    sidebar.querySelector("[data-local]").onclick = () => void select(null);
     sidebar.querySelectorAll("[data-settings-device]").forEach((button) => {
       button.onclick = () => void select(button.dataset.settingsDevice);
     });
-    restoreSidebarFocus(focusedEntry);
-  };
-  const renderSelectedPanel = async (deviceId, options, current) => {
-    if (deviceId === null) return renderSettings(options);
-    if (ACCOUNT_PANELS[deviceId]) return ACCOUNT_PANELS[deviceId](options);
-    await readCachedDevices();
-    if (generation !== current) return;
-    return renderDeviceSettings(options);
+    findFocused()?.focus();
   };
   const select = async (deviceId) => {
     const current = ++generation;
     disposePanel?.();
     disposePanel = null;
     selected = deviceId;
-    const route = deviceId === null
-      ? { name: "account", page: "settings" }
-      : ACCOUNT_PANELS[deviceId]
-        ? { name: "account", page: deviceId }
-        : { name: "device", id: deviceId };
-    markRoute(route);
+    markRoute({ name: "device", id: deviceId });
     paintSidebar();
     content.className = "settings-content";
     content.scrollTop = 0;
@@ -111,11 +87,12 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
       embedded: true,
       registerDispose: (dispose) => { if (generation === current) disposePanel = dispose; else dispose(); },
       isCurrent: () => generation === current,
-      onDevicesChanged: paintSidebar,
-      onDeviceDeactivated: () => void select(null),
+      onDeviceDeactivated: () => void go(appSettingsRoute("devices")),
     };
     try {
-      await renderSelectedPanel(deviceId, options, current);
+      await readCachedDevices();
+      if (generation !== current) return;
+      await renderDeviceSettings(options);
       if (generation === current) paintSidebar();
     } catch (error) {
       if (generation === current) content.innerHTML = `<p role="alert">${esc(error.message)}</p>`;
@@ -124,19 +101,6 @@ export function renderSettingsModal(returnRoute = { name: "inbox" }, { returnTri
   scrim.querySelector("[data-settings-close]").onclick = close;
   scrim.onclick = (event) => {
     if (event.target === scrim) close();
-    const link = event.target.closest("a[href]");
-    if (!link) return;
-    if (link.hash === "#/account/settings") {
-      event.preventDefault();
-      void select(null);
-    } else if (accountPanelOf(link.hash)) {
-      event.preventDefault();
-      void select(accountPanelOf(link.hash));
-    } else if (link.classList.contains("devsettings")) {
-      event.preventDefault();
-      const deviceId = decodeURIComponent(link.hash.split("/")[2]);
-      void select(deviceId);
-    }
   };
   const onKeydown = (event) => {
     const nested = [...document.querySelectorAll(".modal-scrim")].at(-1) || document.querySelector("#scrim.show");

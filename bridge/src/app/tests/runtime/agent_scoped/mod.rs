@@ -3,6 +3,7 @@ mod deferred_settlement;
 mod lineage;
 mod physical;
 mod reset;
+mod seen;
 mod sent;
 mod tracker_settlement;
 use super::*;

@@ -900,6 +900,11 @@ conflicting waiter. Only bookkeeping holds the table mutex.
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
+A warm `entity.seen` that names an agent reserves the same records,
+conversations and agents as a plain run post, including its aliases. After
+admission it checks the current alias set, binding and thread generation.
+Whole-entry marks and unresolved scopes use exclusive Device and retain the
+full attention save and pruning.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
@@ -930,6 +935,12 @@ The bridge still uses exclusive Device in these sections.
   may revive a parked project or retire another owner's tab use the legacy
   fallback. Deferred work without a valid settle grant can return through the
   same fallback.
+
+Scoped seen merges the seen clock and reported cursor into the addressed
+owner's SQLite row, with device-sync publication in the same transaction.
+Both seen paths hold the app mutex through commit and badge publication, so
+a full-map writer captures the new cursor. A failed save returns retryable
+`busy` and leaves the live cursor and badge at their previous values.
 
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
@@ -8148,7 +8159,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   and backs off refusals
   from one second to a thirty-second cap; later paint, scroll and return events
   drive retries. `entity.seen` emits the owner's updated `state` row after
-  storing the cursor. For older bridges, `inboxSeen.js` follows a successful
+  storing the cursor. A save refusal leaves the same position eligible for
+  retry and counts as a failed row in Mark all read. For older bridges,
+  `inboxSeen.js` follows a successful
   mark with `board.list` when that owner has a cached row, including owners in
   `runs` outside inbox `items`. It serializes refreshes per owner and merges only attention/unread fields
   into an unchanged row with the same roster generation, preserving Detail

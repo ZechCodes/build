@@ -15,7 +15,10 @@
 use super::TaskWrite;
 use crate::app::AppState;
 use crate::thread::TaskAction;
-use crate::tracker::{Actor, TaskEventKind};
+use crate::timing::LoggedAppLock;
+use crate::tracker::TaskEventKind;
+
+const TASK_PUBLICATION_REBUILDS: usize = 2;
 
 impl AppState {
     /// Post one message per write into the acting agent's own conversation.
@@ -28,16 +31,74 @@ impl AppState {
     ///
     /// Quiet about its own failure, for the reason every automatic write here
     /// is: the change landed and is durable before this runs.
-    pub(in crate::app) fn say_what_the_agent_did(&mut self, write: &TaskWrite) {
-        let Actor::Agent { agent_id } = &write.actor else {
+    pub(super) fn say_what_the_agent_did(&mut self, write: &TaskWrite) {
+        if let Some((agent, action)) = action_to_post(write) {
+            self.try_post_task_action(agent, action);
+        }
+    }
+
+    /// The owner finisher includes staged task rows in its snapshot. Its own
+    /// notices wait for the task fallback if the edit cannot publish them.
+    pub(super) fn publish_task_with_actor_message(
+        &mut self,
+        write: &TaskWrite,
+        counts_changed: bool,
+    ) {
+        let Some((agent, action)) = action_to_post(write) else {
+            self.publish_task_snapshot_projection();
             return;
         };
-        let agent_id = agent_id.clone();
-        let Some(action) = task_action(write) else {
+
+        self.with_delayed_mutation_notices(|app| {
+            let before = app.snapshot_observations.pending_owners.revision();
+            let saved = app.try_post_task_action(agent, action);
+            let pending = &app.snapshot_observations.pending_owners;
+            // Owner preparation marks a new revision, and only an accepted
+            // snapshot acknowledges those receipts.
+            if !saved || pending.revision() == before || !pending.is_empty() {
+                app.rebuild_task_snapshot(counts_changed);
+            }
+        });
+    }
+
+    fn rebuild_task_snapshot(&self, counts_changed: bool) {
+        for _ in 0..TASK_PUBLICATION_REBUILDS {
+            if !self.can_publish_snapshot_projection() || self.publish_task_snapshot_projection() {
+                return;
+            }
+        }
+
+        // Further contention must not keep the original writer in the mutex.
+        // The queued publication uses the installed task inputs and reads the
+        // latest owner receipts after this guard is released.
+        let (Some(state), Ok(runtime)) = (
+            self.self_handle.clone(),
+            tokio::runtime::Handle::try_current(),
+        ) else {
             return;
         };
-        if let Err(why) = self.post_task_action(&agent_id, action) {
-            eprintln!("say what {agent_id} did to #{}: {why}", write.task.number);
+        runtime.spawn_blocking(move || {
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let app = LoggedAppLock::lock_device_read(&state, "tracker.publication.retry");
+            if app.publish_task_snapshot_projection() {
+                app.changes.note_board_lists(crate::changes::BoardLists {
+                    projects: counts_changed,
+                    ..Default::default()
+                });
+            }
+        });
+    }
+
+    fn try_post_task_action(&mut self, agent_id: &str, action: TaskAction) -> bool {
+        let number = action.number;
+        match self.post_task_action(agent_id, action) {
+            Ok(()) => true,
+            Err(why) => {
+                eprintln!("say what {agent_id} did to #{number}: {why}");
+                false
+            }
         }
     }
 
@@ -60,6 +121,10 @@ impl AppState {
         // waking it to read its own sentence would be waking it to hear itself.
         Ok(())
     }
+}
+
+fn action_to_post(write: &TaskWrite) -> Option<(&str, TaskAction)> {
+    Some((write.actor.agent_id()?, task_action(write)?))
 }
 
 /// What one write says the agent did — one action for one write, however many
@@ -147,7 +212,7 @@ fn label(action: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tracker::{Task, TaskComment, TaskEvent};
+    use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
     use serde_json::json;
 
     fn write_with(events: Vec<TaskEventKind>, comment: bool) -> TaskWrite {

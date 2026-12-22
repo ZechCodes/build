@@ -244,9 +244,9 @@ impl AppState {
 
     /// A committed task observation changes the watched-task rows. Keep the
     /// usual publication barrier and fall back when other owners are pending.
-    pub(in crate::app) fn publish_task_snapshot_projection(&self) {
+    pub(in crate::app) fn publish_task_snapshot_projection(&self) -> bool {
         if !self.can_publish_snapshot_projection() {
-            return;
+            return false;
         }
         let receipts = self.snapshot_observations.pending_owners.snapshot();
         let _ownership = self.begin_snapshot_ownership();
@@ -260,7 +260,7 @@ impl AppState {
             )
         }
         .unwrap_or_else(|| self.prepare_fallback_snapshot_projection(&previous));
-        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
+        self.publish_projection_observed(&delta.with_owner_receipts(receipts), |_| {})
     }
 
     pub(in crate::app) fn publish_all_snapshot_projection(&self) {
@@ -415,6 +415,8 @@ impl AppState {
         delta: &SnapshotDelta,
         finished: impl FnMut(super::read_view::DeltaStep),
     ) -> bool {
+        #[cfg(test)]
+        super::transactions::save_probe::at_snapshot_install();
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);

@@ -12,6 +12,7 @@ pub(in crate::app) struct CommittedEntities {
     plans: HashMap<String, PersistedPlan>,
     runs: HashMap<String, PersistedRun>,
     notices: Vec<MutationNotice>,
+    pub(super) delay_notices: bool,
 }
 
 impl CommittedEntities {

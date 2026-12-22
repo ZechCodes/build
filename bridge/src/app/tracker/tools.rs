@@ -750,16 +750,13 @@ impl AppState {
                 .replay_agent_create(request)?
                 .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnavailable));
         };
-        self.publish_task_secret_claims(&scope.project_id, records);
-        self.note_observed_tasks_changed(&scope.project_id, &publication);
-        // A create does not pass through `commit_task_write` — the number is
-        // minted inside the insert's own transaction — so what that funnel does
-        // for an agent is done here by hand: the push when the filing asks the
-        // user to read it (#189, #191), and the agent's own account of it.
+        // The insert mints the number in its own transaction. Settle the
+        // created row and the agent's account before sending filing notices.
         let mut write = TaskWrite::by(scope.actor.clone(), publication.current.task.clone());
         write.events = events;
+        self.publish_observed_task_action(&scope.project_id, &write, &publication);
+        self.publish_task_secret_claims(&scope.project_id, records);
         self.push_task_news(&write);
-        self.say_what_the_agent_did(&write);
         let mut row = self.observed_task_json(&scope.project_id, &publication.current);
         if let Some(accepted) = acceptance {
             row["secrets"] = json!(accepted.secrets);

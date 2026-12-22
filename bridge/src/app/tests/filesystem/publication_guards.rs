@@ -197,11 +197,12 @@ fn project_file_save_falls_back_after_legacy_workspace_publication_with_an_unmap
     assert_eq!(app.snapshot_ownership_paths().get(&repo), Some(&repo));
     std::fs::write(repo.join("notes.txt"), "before\n").unwrap();
 
-    let (_, work) = crate::app::snapshot_projection::work_counts::measure(|| {
-        save_notes(
-            &mut app,
-            json!({"project_id": project, "source_id": "source-1"}),
-        )
-    });
-    assert_eq!(work.workspace_details_full, 1, "{work:?}");
+    // The guard is a precaution against stale path mappings. This test
+    // verifies the fallback notice and does not demonstrate stale data.
+    app.changes = ChangeBus::new(Duration::ZERO);
+    save_notes(
+        &mut app,
+        json!({"project_id": project, "source_id": "source-1"}),
+    );
+    assert_eq!(app.changes.board_revision(), 1, "expected a board notice");
 }

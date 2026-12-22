@@ -81,6 +81,22 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
     }, size);
   });
 
+  it.each([[0, ""], [7, "7"]])("goes back to the list when pressed at %i", async (count, number) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await openChat(page, basePath);
+      await settledAt(page, count);
+      const back = page.locator(BACK);
+      expect(await back.locator(".back-badge").getAttribute("data-digits")).toBe(String(number.length));
+      if (count) expect(await back.locator(".back-badge-number").textContent()).toBe(number);
+      expect(await page.evaluate(() => document.body.dataset.panelFace)).toBe("detail");
+      await back.click();
+      await page.waitForFunction(() => document.body.dataset.panelFace === "list"
+        && document.querySelector("#conversation-host").inert
+        && document.querySelector("#inbox-rail").contains(document.activeElement));
+      expect(await (await inboxChatRow(page)).isVisible()).toBe(true);
+    }, size);
+  });
+
   it("turns round from where it stands, and Back works half way", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath);

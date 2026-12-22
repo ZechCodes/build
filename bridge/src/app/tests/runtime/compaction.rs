@@ -1387,23 +1387,40 @@ fn delivery_regression_withdrawn_compaction_orders_later_requests_and_prompts() 
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn delivery_regression_withdrawn_compaction_cannot_send_after_checkout_changes() {
+    use crate::app::scopes::Reservation;
+    use std::os::unix::fs::symlink;
+
     let fixture = CompactingAgent::new().with_context(15_000);
     let other = tempfile::tempdir().unwrap();
+    let alias = other.path().join("checkout");
+    symlink(&fixture.root, &alias).unwrap();
     let send = {
         let mut app = fixture.state.lock().unwrap();
+        app.runs.get_mut(RUN).unwrap().worktree.path = alias.clone();
         app.compactions
             .request(RUN, &fixture.agent_id, "stale", false);
-        let send = app.take_ready_compactions().pop().unwrap();
-        app.runs.get_mut(RUN).unwrap().worktree.path = other.path().to_path_buf();
-        send
+        app.take_ready_compactions().pop().unwrap()
     };
-    assert!(!crate::app::runtime::delivery::compaction::send_compaction(
-        &fixture.state,
-        &a_frame(&fixture.state),
-        send
-    ));
+    let sent = std::thread::scope(|threads| {
+        let timer = a_frame(&fixture.state);
+        let grant = Reservation::from(fixture.state.lock_agent(&timer, RUN, &fixture.agent_id));
+        let worker = threads.spawn(|| {
+            crate::app::runtime::delivery::compaction::send_compaction(
+                &fixture.state,
+                &a_frame(&fixture.state),
+                send,
+            )
+        });
+        fixture.state.scopes().wait_for_queue_len(1);
+        std::fs::remove_file(&alias).unwrap();
+        symlink(other.path(), &alias).unwrap();
+        drop(grant);
+        worker.join().unwrap()
+    });
+    assert!(!sent);
     assert!(fixture.log.turns().is_empty());
 }
 

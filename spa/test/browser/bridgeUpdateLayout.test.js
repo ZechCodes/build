@@ -14,13 +14,14 @@ for (const { label, width, height, state } of [
 ]) {
   it(`fits the bridge update settings on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
-      await mountLayout(page, `<div class="settings-scrim"><section class="settings-modal" role="dialog" aria-label="Settings">
-        <header><h2>Settings</h2><button class="btn" data-settings-close aria-label="Close settings">✕</button></header>
+      await mountLayout(page, `<div class="settings-scrim"><section class="settings-modal" role="dialog" aria-label="Device settings">
+        <header><h2>Device settings</h2><button class="btn" data-settings-close aria-label="Close settings">✕</button></header>
         <nav class="settings-sidebar" aria-label="Settings sections">
-          <button class="btn" data-local>Local settings</button><h3>Devices</h3>
+          <h3>Devices</h3>
           <button class="btn has-bridge-update" data-settings-device="laptop" aria-current="page">Laptop
             <small>online<span class="bridge-update-sidebar-note">Update available</span></small>
             <span class="bridge-update-dot" aria-hidden="true"></span></button>
+          <a class="btn settings-app" data-settings-app href="#/account/settings">App settings</a>
         </nav>
         <div class="settings-content"><div class="device-settings">
           <div class="board-head"><div><h1>Laptop settings</h1><p>The projects this machine holds, and how agents run on it.</p></div></div>

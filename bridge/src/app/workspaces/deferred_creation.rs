@@ -29,6 +29,7 @@ impl AppState {
         Ok(DeferredGit {
             call: Box::new(WorkspaceCreateWork {
                 registry_root: self.workspaces.root().to_path_buf(),
+                storage_roots: self.workspaces.storage_roots(),
                 rift_root: self.project_worktrees_root(&workspace.project_id),
                 workspace_id: workspace.id.clone(),
                 workspace_name: workspace

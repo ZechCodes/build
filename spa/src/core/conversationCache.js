@@ -16,10 +16,11 @@ import { mergeCachedAtomically, mergeCachedTogether, readCached } from "./localC
 import {
   THREAD_RECORD_KIND,
   acknowledgeProvisionalItem,
-  isFailedUserPost,
   isProvisionalItem,
+  isUndeliveredPost,
   mergeThreadItems,
   provisionalThreadItem,
+  retryableLocalPost,
   withoutProvisionalItem,
 } from "./thread.js";
 import {
@@ -154,13 +155,33 @@ export async function deletePendingPost(address, operationId) {
   return result;
 }
 
+/** Turn an undelivered row back into a send that is just starting: the last
+ *  message in the conversation, at this moment, under the same operation. The
+ *  issue it carried is answered with, or null where the row is no longer one
+ *  that can be sent again. */
+export async function restartUndeliveredPost(address, operationId) {
+  let issue = null;
+  const committed = await mergeCachedAtomically(address, (held) => {
+    issue = null;
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    const row = held?.items?.find((item) => isProvisionalItem(item) && item.data.operation_id === operationId);
+    if (!row || row.data.sequence != null || !retryableLocalPost(row.data)) return null;
+    issue = row.data.delivery_status;
+    const { retryable: _retryable, resume: _resume, ...local_post } = row.data.local_post;
+    const data = { ...row.data, local_post, delivery_status: "sending", created_at: new Date().toISOString() };
+    return withItems(held, [...withoutProvisionalItem(held.items, operationId), { ...row, data }]);
+  }, { reportCommit: true });
+  if (!committed) throw new Error("Could not restart the message");
+  return issue;
+}
+
 export async function removeFailedPost(address, operationId) {
   let removed = false;
   const committed = await mergeCachedAtomically(address, (held) => {
     removed = false;
     if (!acceptsProvisionalWrite(address, held)) return null;
     removed = Boolean(held?.items?.some(({ data }) => data.operation_id === operationId
-      && data.provisional && data.sequence == null && isFailedUserPost(data)));
+      && data.provisional && data.sequence == null && isUndeliveredPost(data)));
     return removed ? withItems(held, withoutProvisionalItem(held.items, operationId)) : null;
   }, { reportCommit: true });
   if (!committed) throw new Error("Could not remove the failed message");

@@ -85,6 +85,7 @@ import {
 } from "./optimistic.js";
 import { EXITING_ATTRIBUTE, patchList, rekeyEntry } from "./patchList.js";
 import { patchInnerHtml } from "./domPatch.js";
+import { createAwaitedAgent } from "./awaitedAgent.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
@@ -1090,13 +1091,15 @@ const alongsideKind = (context) => context.alongside?.kind || "project";
  *  nothing has read yet — a rail standing up for the first time. */
 const seedPayload = (side) => side?.payload || null;
 
-/** Whose conversation this mount opens on: the bubble that asked to come back
- *  here, or the one this rail was last left on — unless the reader does not
- *  watch that one, whose bubble went when they left it (#105). With a payload
- *  already in hand the choice settles the way a read settles it — the
- *  remembered conversation while it still exists, else this side's first. */
+/** Whose conversation this mount opens on: the one a link or a bubble named,
+ *  even before the agents in hand include it (#245), or the one this rail was
+ *  last left on — unless the reader does not watch that one, whose bubble went
+ *  when they left it (#105). With a payload already in hand the remembered
+ *  choice settles the way a read settles it — while it still exists, else this
+ *  side's first. */
 const openingAgentId = (context, railView, agents) => {
-  const remembered = context.openAgentId || rememberedAgentId(agents, railView.selectedAgentId());
+  if (context.openAgentId) return context.openAgentId;
+  const remembered = rememberedAgentId(agents, railView.selectedAgentId());
   return agents.length ? selectAgentId(agents, remembered) : remembered;
 };
 
@@ -1662,11 +1665,25 @@ function mountRailOnContext(host, context, swap) {
    *  switch says, which moves under the press before the row does. */
   const stripAgents = () => visibleAgents().map((agent) => (agent.id === selectedId && watchState
     ? { ...agent, watched: watchState.watching } : agent));
-  /** The conversation a read settles on: the one open while it still exists,
-   *  else the first watched. One reopened from memory before the agents were
-   *  known is dropped here if the reader does not watch it. */
+  /** An agent chosen by name that the roster does not list yet (#245). */
+  const awaitedAgent = createAwaitedAgent({
+    onMissing: () => void requestRoster(),
+    onExpired: () => {
+      settleSelection();
+      paint();
+    },
+  });
+  awaitedAgent.expect(context.openAgentId, entity.agents);
+  /** A choice the reader made is awaited like a link. Any other ends the wait,
+   *  and an agent still being made has no id a roster could name. */
+  const awaitChosen = (agentId, chosenByReader) =>
+    awaitedAgent.expect(chosenByReader && !isProvisionalKey(agentId) ? agentId : null, entity.agents);
+  /** The conversation a read settles on: the one open while it still exists or
+   *  is still awaited, else the first watched. One reopened from memory before
+   *  the agents were known is dropped here if the reader does not watch it. */
   const settleSelection = () => {
     const agents = visibleAgents();
+    if (awaitedAgent.holds({ roster: entity.agents, shown: agents })) return;
     const wanted = selectionFromMemory ? rememberedAgentId(agents, selectedId) : selectedId;
     if (agents.length) selectionFromMemory = false;
     const target = agents.some((agent) => agent.id === wanted) ? wanted : entity.pinnedAgentId || wanted;
@@ -1690,6 +1707,7 @@ function mountRailOnContext(host, context, swap) {
     if (selectedId !== agentId) {
       leaveUnreadMarker();
       conversationOpening += 1;
+      awaitChosen(agentId, recordRoute);
     }
     selectedId = agentId;
     syncWatchFromAgent();
@@ -3871,9 +3889,8 @@ function mountRailOnContext(host, context, swap) {
 
   async function actOnQueuedPost(controller, { action, operationId, body, sequence }) {
     if (action === "retry") return controller.retryCachedPost(operationId);
-    if (action === "edit-failed" || action === "cancel-failed") {
-      return controller.resolveFailedPost({ operationId, sequence, edit: action === "edit-failed" });
-    }
+    if (action === "dismiss-failed") return controller.resolveFailedPost({ operationId, sequence, edit: false });
+    if (action === "edit-failed") return editFailedPost(controller, { operationId, sequence });
     if (action === "copy-edit") {
       if (!controller.copyLostPostEditToDraft(operationId)) throw new Error("Clear the composer draft before copying the edit.");
       repaintLostPostEdit(controller);
@@ -3889,6 +3906,18 @@ function mountRailOnContext(host, context, swap) {
       repaintLostPostEdit(controller);
     }
     return result.applied;
+  }
+
+  /// The words go back in the box and the caret after them. A reader who moved
+  /// to another conversation meanwhile keeps the focus they have.
+  async function editFailedPost(controller, { operationId, sequence }) {
+    const restored = await controller.resolveFailedPost({ operationId, sequence, edit: true });
+    if (!restored || controllerInFocus() !== controller) return restored;
+    syncComposerDraft();
+    const input = host.querySelector(`#${COMPOSER_IDS.input}`);
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+    return restored;
   }
 
   function repaintLostPostEdit(controller) {
@@ -4480,6 +4509,11 @@ function mountRailOnContext(host, context, swap) {
     ? syncProjectAgents({ deviceId: context.deviceId, entityId: entity.entityId,
       capabilities: () => bridgeCapabilities(context.deviceId), call: chatRepository.currentCall(), active: standing }).catch(() => null)
     : Promise.resolve();
+
+  /** Ask for the roster an awaited agent should be on. Its answer lands in the
+   *  cache, which is where the rail reads it. */
+  const requestRoster = () =>
+    Promise.all([refreshCompleteRoster(), refreshFeed(context.deviceId)]).catch(() => null);
 
   const createAgentWithMessage = (controller, submission, { retry = false } = {}) => {
     const provisionalAgentId = provisionalKey("agent");
@@ -5103,6 +5137,7 @@ function mountRailOnContext(host, context, swap) {
   const stopListening = () => {
     if (!listening) return;
     listening = false;
+    awaitedAgent.stop();
     bubbleTooltip.dispose();
     unregisterSyncThread();
     overview.close();

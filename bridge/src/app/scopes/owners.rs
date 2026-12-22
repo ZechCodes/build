@@ -3,9 +3,7 @@
 use super::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::observation_reads::{indexed_workspace_aliases, PublishedScopeRoots};
 use crate::app::AppState;
-use crate::reclaim::containment::StorageAnchor;
-use crate::workspace::Workspace;
-use crate::workspace::WorkspaceRows;
+use crate::workspace::{StorageRoots, Workspace, WorkspaceRows};
 use imbl::{OrdMap, OrdSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -54,7 +52,7 @@ struct WorkspaceIndex {
     canonical: OrdMap<String, PathBuf>,
     paths: OrdMap<PathBuf, PathBuf>,
     unobserved_projects: BTreeSet<String>,
-    storage: StorageAnchor,
+    storage: Arc<StorageRoots>,
 }
 
 pub(in crate::app) fn record_id(record: &ScopeKey) -> Result<&str, OwnerResolveError> {
@@ -165,7 +163,7 @@ impl WorkspaceIndex {
             by_root,
             canonical,
             unobserved_projects,
-            storage: app.workspaces.storage_anchor(),
+            storage: app.workspaces.storage_roots(),
         }
     }
 
@@ -196,7 +194,8 @@ impl WorkspaceIndex {
         if !workspace.managed {
             return None;
         }
-        let expected = self.storage.expected_workspace_root(&workspace.root)?;
+        let anchor = self.storage.anchor_for(&workspace.root);
+        let expected = anchor.expected_workspace_root(&workspace.root)?;
         (self.canonical.get(id)? == &expected).then_some(expected)
     }
 

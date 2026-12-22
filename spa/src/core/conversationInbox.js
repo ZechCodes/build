@@ -3,9 +3,10 @@
 // the same watched message totals for unfinished conversations, including
 // the rows a filter hides.
 import { visibleProjectRows } from "./archivedProjectModel.js";
+import { rowIdentityBadgeHtml } from "./environmentIdentity.js";
 import { publishInboxAttentionCount } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
-import { activeFilterCount, deviceChoices, keptFilters, noFilters, withFilter } from "./inboxFilters.js";
+import { accepts, activeFilterCount, deviceChoices, keptFilters, noFilters, onlyChosen, sameFilters, withFilter } from "./inboxFilters.js";
 import { createInboxGroups, projectInboxGroups } from "./inboxGroups.js";
 import { closeInboxRowMenu, renderInboxGroups } from "./inboxGroupView.js";
 import { createInboxHeader } from "./inboxHeader.js";
@@ -30,9 +31,9 @@ function namedRows(feed, projects) {
 
 /** Whether the cache holds no list from any device the filter leaves. An empty
  *  group then says nothing about what those devices hold. */
-function nothingListed(feed, devices, deviceId) {
+function nothingListed(feed, devices, deviceIds) {
   if (!feed.devices) return false;
-  const chosen = devices.filter((device) => deviceId == null || device.id === deviceId);
+  const chosen = devices.filter((device) => accepts(deviceIds, device.id));
   return chosen.length > 0 && !chosen.some((device) => feed.devices[device.id]?.boardListed);
 }
 
@@ -44,13 +45,13 @@ function nextChange(result, notice) {
 
 /**
  * `open(row)` shows a conversation; `create(choice, projectKey, anchor)` opens
- * an editor; `jump(anchor)` opens the shell's jump menu. A shell that owns the
- * device filter passes `onDeviceFilter` and hands the chosen device back on
+ * an editor; `mountSearch(button)` gives the shell's search panel. A shell that owns the
+ * device filter passes `onDeviceFilter` and hands the chosen devices back on
  * every `update`; without it the Inbox keeps the choice itself.
  * `refreshTaskDetail(row)` may warm a task whose read bound the cache has not
  * proven; `readPass` replaces the Mark all read pass whole.
  */
-export function createConversationInbox({ redraw, open, create, renderTask, jump = null, onDeviceFilter = null,
+export function createConversationInbox({ redraw, open, create, renderTask, mountSearch = null, onDeviceFilter = null,
   refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, onUnwatch }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
@@ -64,7 +65,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
   // Keep the same filter object on cache repaints. A response belongs
   // only to the selection that started the read.
   function setFilters(next) {
-    if (Object.keys(filters).every(key => filters[key] === next[key])) return;
+    if (sameFilters(filters, next)) return;
     filters = next;
     notice = null;
   }
@@ -74,18 +75,18 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     redraw();
   }
 
-  function onFilter(control, value) {
-    if (control === "device") onDeviceFilter?.(value);
-    refilter(withFilter(filters, control, value));
+  function onFilter(control, chosen) {
+    if (control === "device") onDeviceFilter?.(chosen);
+    refilter(withFilter(filters, control, chosen));
   }
 
   function onReset() {
-    if (filters.deviceId != null) onDeviceFilter?.(null);
+    if (filters.deviceIds.length) onDeviceFilter?.([]);
     refilter(noFilters());
   }
 
-  const header = createInboxHeader({ host: document.querySelector("#inbox-header"), jump, onFilter, onReset, onGrouping,
-    create: (choice, anchor) => create(choice, filters.projectKey, anchor) });
+  const header = createInboxHeader({ host: document.querySelector("#inbox-header"), mountSearch, onFilter, onReset, onGrouping,
+    create: (choice, anchor) => create(choice, onlyChosen(filters.projectKeys), anchor) });
 
   function onClear() {
     expanded.add("unread");
@@ -114,9 +115,9 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     redraw();
   }
 
-  /** A shell that owns the device choice is believed over the popover. */
+  /** A shell that owns the device choice is believed over the panel. */
   function settleFilters(shell, projects) {
-    const device = onDeviceFilter ? { deviceId: shell.deviceFilter ?? null } : null;
+    const device = onDeviceFilter ? { deviceIds: shell.deviceFilter ?? [] } : null;
     setFilters(keptFilters({ ...filters, ...device }, projects));
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
@@ -138,7 +139,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     const rows = namedRows(feed, projects);
     const activeKey = "activeKey" in shell ? shell.activeKey : activeConversationKey(rows, route, { selectedAgentId });
     const options = { expanded, ...filters, now: shell.now ?? Date.now(), activeKey,
-      unlisted: nothingListed(feed, devices, filters.deviceId) };
+      unlisted: nothingListed(feed, devices, filters.deviceIds) };
     const status = grouping.project(rows, options);
     const projection = face === "projects"
       ? projectProjection(status, feed.projects, projects, shell, options)
@@ -147,7 +148,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, jump
     if (result.revealUnread) expanded.add("unread");
     publishInboxAttentionCount(result.totalUnread);
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
-      menu: { devices: deviceChoices(projects, devices, filters.deviceId), projects, filters, matchCount: result.matchCount } });
+      menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
     const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
     return drawGroups(list, projection.options, result, metadata, openRows);
@@ -167,17 +168,21 @@ function projectGroupLabel(project, rows) {
   return [project.name, device].filter(Boolean).join(" · ");
 }
 
+/** The project header's own tile, from the cached row that carries its environment. */
+const projectTile = (row, project) => (row && project ? rowIdentityBadgeHtml({ ...row, name: project.name }, "project") : "");
+
 function projectProjection(status, catalog, projects, shell, options) {
   const listed = catalog.filter(project => project.archived_at == null);
   const result = projectInboxGroups(status, listed, options);
   const names = new Map(projects.map(project => [project.key, project]));
+  const cached = new Map(listed.map(project => [project.projectKey, project]));
   const metadata = new Map();
   const expanded = new Set();
   for (const [id, groupRows] of Object.entries(result.groups)) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, actions: Boolean(project) });
+    metadata.set(id, { projectKey, label, tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }
   return { result, metadata, options: { ...options, expanded } };

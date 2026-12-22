@@ -6,9 +6,11 @@ import { tasksAddress, readTasksRecord } from "./trackerCache.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { countsInTotals, taskUnreadTally } from "./taskUnread.js";
 
+const tasksOf = (record) => record?.tasks || [];
+
 function followProject(project, onChange) {
   const { deviceId, id: projectId } = project;
-  let tasks = [];
+  let record = null;
   let reads = 0;
   let disposed = false;
   const changed = () => { if (!disposed) onChange(); };
@@ -16,17 +18,19 @@ function followProject(project, onChange) {
 
   async function reread() {
     const read = ++reads;
-    const record = await readTasksRecord(deviceId, projectId);
+    const latest = await readTasksRecord(deviceId, projectId);
     if (disposed || read !== reads) return;
-    tasks = record?.tasks || [];
+    record = latest;
     changed();
-    await details.updateTasks(tasks.filter((task) => task.watched === true && countsInTotals(task)));
+    await details.updateTasks(tasksOf(record).filter((task) => task.watched === true && countsInTotals(task)));
   }
 
   const unsubscribe = subscribeCache(tasksAddress(deviceId, projectId), () => void reread());
   void reread();
   return {
-    source: () => ({ project, tasks, details: details.read() }),
+    source: () => ({ project, tasks: tasksOf(record), details: details.read() }),
+    /** `cached` says whether this browser has ever stored the project's list. */
+    list: () => ({ project, tasks: tasksOf(record), columns: record?.columns ?? null, cached: Boolean(record) }),
     dispose() {
       disposed = true;
       unsubscribe();
@@ -64,6 +68,8 @@ export function followNavigationTaskUnread({ onChange = () => {} } = {}) {
   return {
     follow,
     taskUnread: () => taskUnreadTally([...followed.values()].map((one) => one.source())),
+    /** Every followed project's stored task list, watched tasks or not. */
+    taskLists: () => [...followed.values()].map((one) => one.list()),
     dispose() {
       disposed = true;
       for (const key of followed.keys()) drop(key);

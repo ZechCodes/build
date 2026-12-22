@@ -75,6 +75,13 @@ fn github_repos_returns_its_gh_work() {
 }
 
 #[test]
+fn device_metrics_returns_its_drive_reads() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    assert_routed(&mut state, "device.metrics", json!({}), None);
+}
+
+#[test]
 fn a_diff_read_returns_its_read_work() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());

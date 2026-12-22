@@ -574,6 +574,7 @@ impl AppState {
             isolation,
             repo_location: self.recovery_repo_location(&record.project_path),
             project_owner: self.is_project_scratch(&record.project_path, &active.worktree.path),
+            checkout_away: self.workspaces.storage_away(&active.worktree.path),
         }
     }
 
@@ -930,6 +931,7 @@ impl AppState {
                     && active.run.state != RunState::Created
                     && matches!(active.worktree.path.try_exists(), Ok(false))
                     && !self.is_project_conversation_owner(run_id)
+                    && !self.workspaces.storage_away(&active.worktree.path)
             })
             .map(|(run_id, active)| self.vanished_query(run_id, active))
             .collect();
@@ -990,11 +992,10 @@ impl AppState {
             }
             // The checkout may have come back, or the run may have been
             // abandoned outright, while the sweep was asking git.
-            if self
-                .runs
-                .get(&run_id)
-                .is_none_or(|active| !matches!(active.worktree.path.try_exists(), Ok(false)))
-                || self.is_project_conversation_owner(&run_id)
+            if self.runs.get(&run_id).is_none_or(|active| {
+                !matches!(active.worktree.path.try_exists(), Ok(false))
+                    || self.workspaces.storage_away(&active.worktree.path)
+            }) || self.is_project_conversation_owner(&run_id)
             {
                 continue;
             }

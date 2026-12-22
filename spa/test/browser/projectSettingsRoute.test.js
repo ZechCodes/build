@@ -272,9 +272,9 @@ it.each([
   }, { width, height: 800, hasTouch: width < 760 });
 }, 30_000);
 
-const modalOrigins = [
-  { name: "Device Projects", hash: "#/device/flow-device/settings", row: "#projlist a.projsettings" },
-  { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]' },
+const callerOrigins = [
+  { name: "Device Projects", hash: "#/device/flow-device/settings", row: "#projlist a.projsettings", overlays: 1, close: "[data-settings-close]" },
+  { name: "Account Environments", hash: "#/account/environments", row: '[data-environments-device="flow-device"] [data-environment-project="p"]', overlays: 0, close: "[data-settings-return]" },
 ];
 const background = "#/device/other-device/project/p/changes?source=docs";
 
@@ -303,9 +303,9 @@ async function openCallerPanel(page, basePath, hash) {
   }, hash);
 }
 
-it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
+it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, width }))))(
   "opens the cached project from $name at $width px, retains its environment sheet, and restores the caller on Back",
-  async ({ hash, row, width }) => {
+  async ({ hash, row, width, overlays, close }) => {
     await session.withPage(async ({ page, basePath }) => {
       await openCallerPanel(page, basePath, hash);
       const trigger = page.locator(row);
@@ -352,10 +352,10 @@ it.each(modalOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, wi
       await page.goBack();
       await page.waitForFunction(hash => location.hash === hash, hash);
       expect(await page.locator("#scrim.show").count()).toBe(0);
-      expect(await page.locator(".settings-scrim").count()).toBe(1);
+      expect(await page.locator(".settings-scrim").count()).toBe(overlays);
       await trigger.waitFor();
       await expect.poll(() => trigger.evaluate(node => node === document.activeElement)).toBe(true);
-      await page.getByRole("button", { name: "Close settings" }).click();
+      await page.locator(close).click();
       await page.waitForFunction(hash => location.hash === hash, background);
       expect(await page.locator(".settings-scrim").count()).toBe(0);
       await page.locator('[data-directory="docs"]').waitFor();

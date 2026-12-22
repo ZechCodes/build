@@ -9,6 +9,10 @@
 // tracker's New task and this modal resume the same draft for the same
 // project.
 //
+// Pressing Create moves the agent draft into core/inboxAgentLedger.js until
+// the device has answered. One a reload interrupted comes back the next time
+// this modal would open blank.
+//
 // Making a project hides the modal while the sheet or wizard is open
 // (core/inboxCreateProject.js), then shows it again with the new project
 // chosen and the draft as it was.
@@ -16,23 +20,29 @@
 import "../styles/inboxCreate.css";
 import { openModal, modalDialogHtml } from "./modal.js";
 import { esc, messageOf } from "./text.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { uiAddress } from "./localUiState.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
+import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
+import { closeAgentCreate } from "./inboxAgentLedger.js";
+import { holdsAgentDraft, openDraftSlot } from "./inboxDraftSlot.js";
+import { openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
 
 const KINDS = Object.freeze({
-  agent: { title: "New agent", mount: mountAgentPanel },
-  task: { title: "New task", mount: mountTaskPanel },
+  agent: { title: "New agent", mount: mountAgentPanel, opening: openingAgentRecord },
+  task: { title: "New task", mount: mountTaskPanel, opening: (saved) => saved },
 });
 
 const TITLE_ID = "inbox-create-title";
 const NEW_PROJECT = "__new__";
+const START_OVER_UNSAVED = "Build couldn’t start over because it couldn’t save the change. Your draft is still here. Try again.";
+const OTHER_DRAFT_KEPT = "Started over. This newer draft was saved in another tab.";
 
 const draftAddress = (kind) => uiAddress({ view: "inbox-create", kind: "draft", sub: kind });
 
@@ -53,21 +63,80 @@ const dialogHtml = (title) => modalDialogHtml(`
     <p class="sub inbox-create-empty" hidden>No projects yet. Make one to start.</p>
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
+/** What an agent draft from an earlier create says about it. */
+function recoveryText({ closed, destination, recovered, workspaceRequest }) {
+  if (closed) return "This agent was already created or started over. Start over to make a new one.";
+  if (workspaceRequest) return "An earlier create didn’t finish and its workspace may already exist. Create agent checks on it without making another.";
+  return recovered || destination ? "An earlier create didn’t finish. Create agent continues it without making a second agent." : "";
+}
+
+const inWorkspace = (project, workspaceId) => `${project.key} workspace ${workspaceId}`;
+
+/** Where each placement sends the agent. A new workspace has no answer until
+ *  it is confirmed. */
+const DESTINATIONS = Object.freeze({
+  [AGENT_PLACEMENTS.project]: (project) => `${project.key} project`,
+  [AGENT_PLACEMENTS.workspace]: (project, draft) => inWorkspace(project, draft.workspaceId),
+  [AGENT_PLACEMENTS.newWorkspace]: () => "",
+});
+
+/** The create a press starts: saved, sent, then finished or given back. */
+function agentCreate(context) {
+  const { project, record } = context;
+  const hold = pendingAgentHold(context);
+  let asking = false;
+  return {
+    isHeld: hold.isHeld,
+    /** Answers the request to send for a new workspace. One an earlier press
+     *  sent is asked after, never sent again. */
+    async start() {
+      context.holdPicker(true);
+      const resumed = Boolean(record.workspaceRequest);
+      const asksWorkspace = record.agent.placement === AGENT_PLACEMENTS.newWorkspace;
+      const minted = asksWorkspace && !resumed ? { workspaceRequest: newWorkspaceRequest(project, record.agent) } : {};
+      await hold.claim({ ...minted, destination: DESTINATIONS[record.agent.placement](project, record.agent) });
+      asking = asksWorkspace;
+      return asking ? { request: record.workspaceRequest, resumed } : null;
+    },
+    keepWorkspace(workspace) {
+      asking = false;
+      const madeWorkspace = { id: workspace.id, projectKey: project.key, label: workspace.name || "The new workspace" };
+      return hold.settle({ workspaceRequest: undefined, madeWorkspace, destination: inWorkspace(project, workspace.id) });
+    },
+    refuse(error) {
+      context.holdPicker(false);
+      const certain = !error?.uncertain;
+      if (asking && certain) delete record.workspaceRequest;
+      asking = false;
+      hold.giveBack({ certain });
+    },
+    finish: hold.finish,
+  };
+}
+
 function mountAgentPanel(host, context) {
   const { project, record, options, finish } = context;
+  const create = agentCreate(context);
   record.agent ||= emptyAgentDraft();
   record.creationId ||= newCreationId();
   return mountAgentForm(host, {
     project,
-    workspaces: [...(options.workspaces || []), ...context.madeWorkspaces],
+    workspaces: [...(options.workspaces || []), ...context.madeWorkspaces, ...(record.madeWorkspace ? [record.madeWorkspace] : [])],
     draft: record.agent,
     call: creationCall(project.deviceId),
     capabilities: () => bridgeCapabilities(project.deviceId),
     creationId: () => record.creationId,
-    onChange: () => context.save(),
-    onCreated: ({ route }) => {
-      Object.assign(record, { agent: emptyAgentDraft(), creationId: "" });
-      void context.save({ now: true }).then(() => finish(route));
+    onChange: () => { if (!create.isHeld()) context.slot.save(); },
+    onSubmit: create.start,
+    onWorkspaceCreated: create.keepWorkspace,
+    onRefused: create.refuse,
+    isDismissed: context.isDismissed,
+    recovery: () => recoveryText(record),
+    workspaceRequested: () => Boolean(record.workspaceRequest),
+    onStartOver: context.startOver,
+    onCreated: ({ route, page }) => {
+      void create.finish();
+      finish(route, page);
     },
     onCancel: () => finish(null),
   });
@@ -110,19 +179,21 @@ export function openInboxCreate(kind, options = {}) {
   const picker = dialog.querySelector("[data-create-project]");
   const panelHost = dialog.querySelector("[data-create-panel]");
 
-  // The record is read once, at mount. Later readbacks are this modal's own
-  // writes, and adopting them would swap out the draft the form is editing.
-  const saved = watchUiState(draftAddress(kind), () => {}, { debounceMs: 180 });
-  const save = ({ now = false } = {}) => (now ? saved.write({ ...record }) : saved.schedule({ ...record }));
+  const slot = openDraftSlot(draftAddress(kind), record);
+  const holdPicker = (held) => { picker.disabled = held; };
 
-  function finish(route) {
+  /** Close, then go to `route`. A reader who already dismissed the modal, or
+   *  who left `page` since, stays where they are. */
+  function finish(route, page = location.hash) {
+    if (modal.isClosing()) return;
     state.done = true;
     void modal.close().then(() => {
-      if (route) navigate(route);
+      if (route && location.hash === page) navigate(route);
     });
   }
 
-  const panelContext = (project) => ({ project, record, options, finish, save, madeWorkspaces: state.madeWorkspaces });
+  const panelContext = (project) => ({ project, record, slot, options, finish, madeWorkspaces: state.madeWorkspaces,
+    startOver, isDismissed: modal.isClosing, holdPicker });
 
   function mountPanel() {
     state.panel?.dispose();
@@ -143,9 +214,44 @@ export function openInboxCreate(kind, options = {}) {
     dialog.querySelector("[data-project-error]").hidden = true;
     state.projectKey = projectKey;
     record.projectKey = projectKey;
-    void save();
+    slot.save();
     paintPicker();
     mountPanel();
+  }
+
+  /** Drop the agent draft and the earlier create it belongs to. Throws with
+   *  both kept when the create could not be closed. A draft another tab has
+   *  saved since is not this one's to drop, so the form goes on with it. */
+  async function startOver() {
+    holdPicker(true);
+    await slot.pause();
+    if (!await closeAgentCreate(record.creationId)) {
+      await slot.resume({ restore: true });
+      holdPicker(false);
+      throw new Error(START_OVER_UNSAVED);
+    }
+    const clearing = slot.clear();
+    for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
+    const other = await clearing;
+    if (other) take(await openingAgentRecord(other, lists));
+    if (!state.done) showFresh();
+  }
+
+  /** Make `draft` the one the form edits. */
+  function take(draft) {
+    Object.assign(record, draft || {});
+    slot.adopt();
+  }
+
+  /** Mount the panel again on the record as it now is. */
+  function showFresh() {
+    state.projectKey = initialProjectKey(state.choices, record.projectKey);
+    paintPicker();
+    mountPanel();
+    void slot.resume();
+    holdPicker(false);
+    if (holdsAgentDraft(record)) state.panel?.say(OTHER_DRAFT_KEPT);
+    picker.focus({ preventScroll: true });
   }
 
   function adoptMade(made) {
@@ -193,7 +299,7 @@ export function openInboxCreate(kind, options = {}) {
     state.done = true;
     state.away?.();
     state.panel?.dispose();
-    saved.dispose();
+    slot.dispose();
   }
 
   picker.addEventListener("change", () => {
@@ -201,10 +307,16 @@ export function openInboxCreate(kind, options = {}) {
     else choose(picker.value);
   });
 
-  const ready = saved.ready.then((value) => {
+  const lists = (projectKey) => state.choices.some((choice) => choice.key === projectKey);
+
+  /** An earlier create belongs to its own project, whatever the filter says. */
+  const preferredProject = () => (record.recovered || record.workspaceRequest
+    ? record.projectKey : options.projectKey || record.projectKey) || "";
+
+  const ready = slot.ready.then((value) => spec.opening(value, lists)).then((value) => {
     if (state.done) return;
-    Object.assign(record, value || {});
-    const preferred = options.projectKey || record.projectKey || "";
+    take(value);
+    const preferred = preferredProject();
     state.projectKey = "";
     choose(initialProjectKey(state.choices, preferred));
   });

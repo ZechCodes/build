@@ -1,6 +1,7 @@
 import { randomToken } from "./idbRecords.js";
 import { chatPlaceOf, hasChatPlace, hashWithChatPlace, routeFromHash } from "./router.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
+import { returnFocus } from "./returnFocus.js";
 
 export const sameProjectSettings = (a, b) => isProjectSettings(a) && isProjectSettings(b)
   && a.projectId === b.projectId && a.deviceId === b.deviceId;
@@ -53,7 +54,8 @@ function pushOpening(hash, trigger, backgroundHash) {
   const entryId = randomToken();
   const projectSettingsReturn = { id: trigger?.id, railCog: trigger?.matches(RAIL_COG), backgroundHash, entryId };
   returnRailChoice = null;
-  history.replaceState({ ...history.state, projectSettingsReturn }, "");
+  const { settingsReturn: _earlier, ...state } = history.state || {};
+  history.replaceState({ ...state, projectSettingsReturn }, "");
   history.pushState({ projectSettings: { origin, entryId } }, "", hash);
 }
 
@@ -105,21 +107,15 @@ export function restoreProjectSettingsTrigger() {
   const returned = projectSettingsReturn();
   if (!returned) return;
   const { id, railCog } = returned;
-  const target = (id && document.getElementById(id)) || (railCog && document.querySelector(RAIL_COG));
-  if (target) target.focus({ preventScroll: true });
-  else {
-    const header = document.querySelector("#root h1, #root h2");
-    if (header && !header.hasAttribute("tabindex")) header.tabIndex = -1;
-    header?.focus({ preventScroll: true });
-  }
+  returnFocus(() => (id && document.getElementById(id)) || (railCog && document.querySelector(RAIL_COG)));
 }
 
-export function focusProjectSettingsHeading() {
+export function focusSettingsHeading() {
   const headings = document.querySelectorAll("[data-settings-frame] h1");
   [...headings].find(heading => heading.getClientRects().length)?.focus({ preventScroll: true });
 }
 
-export function focusProjectSettingsSection(section) {
+export function focusSettingsSection(section) {
   const links = document.querySelectorAll("[data-settings-section]");
   [...links].find(link => link.dataset.settingsSection === section)?.focus({ preventScroll: true });
 }

@@ -798,6 +798,7 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "bridge.update_status"
             | "bridge.check_update"
             | "bridge.rift_install_status"
+            | "device.metrics"
             | "changes.subscribe"
             | "changes.unsubscribe"
             | "rtc.offer"

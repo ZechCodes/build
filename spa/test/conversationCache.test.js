@@ -397,7 +397,7 @@ describe("a message sent from this panel", () => {
 
     const result = controller.resolveFailedPost({ operationId: "legacy", edit: action !== "cancel" });
     if (["occupied", "context-only"].includes(action)) {
-      await expect(result).rejects.toThrow("Save or clear the current draft");
+      await expect(result).rejects.toThrow("Send or clear the current draft");
       expect(await sentItems()).toContainEqual({ type: "message", data });
     } else {
       await expect(result).resolves.toBe(true);

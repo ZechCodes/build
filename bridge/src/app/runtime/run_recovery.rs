@@ -11,6 +11,8 @@ pub(super) struct RunRecoveryWork {
     pub project_id: Option<String>,
     pub repo_location: String,
     pub project_owner: bool,
+    /// The checkout is on a drive that is not connected, not gone.
+    pub checkout_away: bool,
     pub worktrees: Option<WorktreeManager>,
     pub isolation: Isolation,
 }
@@ -38,8 +40,11 @@ impl RunRecoveryWork {
         let terminal = self.record.state.is_terminal() || merged;
         let scratch = (self.project_owner && !terminal)
             .then(|| crate::app::projects::recut_project_scratch(&self.worktree.path));
-        let missing = (!self.project_owner && !terminal && !self.worktree.path.exists())
-            .then(|| self.restore_checkout());
+        let missing = (!self.project_owner
+            && !terminal
+            && !self.checkout_away
+            && !self.worktree.path.exists())
+        .then(|| self.restore_checkout());
         let missing_publications = if missing.as_ref().is_some_and(Result::is_err)
             && !(self.record.plan_id.is_some() && self.project_id.is_some())
         {

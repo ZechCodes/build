@@ -96,7 +96,8 @@ use std::collections::BTreeSet;
 /// 3.56.0 adds inbox message and completion facts (#1611).
 /// 3.57.0 adds the confirmed Rift install for Work isolation.
 /// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
-pub const API_VERSION: &str = "3.58.0";
+/// 3.59.0 adds `device.metrics`: CPU, memory and drive readings (#241).
+pub const API_VERSION: &str = "3.59.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

@@ -45,7 +45,10 @@ async function toolbarFacts(page) {
 
 async function closePanel(page) {
   const covers = await page.evaluate(() => document.body.classList.contains("panel-open") && document.body.dataset.layout === "workspace");
-  if (covers) await page.locator("#inbox-open").click();
+  if (!covers) return;
+  // On a phone the panel fills the screen over its opener; its own X closes it.
+  const fills = await page.evaluate(() => document.body.hasAttribute("data-panel-fills"));
+  await page.locator(fills ? "#side-panel [data-panel-close]:visible" : "#inbox-open").click();
 }
 
 try {

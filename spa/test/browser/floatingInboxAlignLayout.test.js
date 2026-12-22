@@ -5,7 +5,8 @@ import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } fro
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 
 // The floating Inbox meets the viewport edge under the toolbar. The opener
-// keeps its alignment with the directory rail and its safe-area clearance.
+// keeps its alignment with the directory rail and its safe-area clearance. On a
+// phone it fills the screen instead (phoneInboxPanelLayout.test.js).
 
 const shellMarkup = readFileSync(resolve("index.html"), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
@@ -15,9 +16,9 @@ beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
 const layouts = [
-  { width: 390, directory: false },
+  { width: 560, directory: false },
   { width: 1280, directory: true },
-  { width: 390, directory: true },
+  { width: 560, directory: true },
   { width: 1280, directory: false },
 ];
 

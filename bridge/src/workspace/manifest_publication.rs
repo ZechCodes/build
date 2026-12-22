@@ -50,13 +50,13 @@ impl WorkspaceRegistry {
     }
 
     fn read_target_manifest(&self, root: &Path) -> Result<Option<Workspace>, String> {
-        if !self.root.exists() {
+        let storage = self.storage.owner(root);
+        if !storage.present()? {
             return Ok(None);
         }
-        let registry = self.resolve_registry_root()?;
+        let registry = storage.resolve()?;
         let project = root.parent().ok_or("workspace has no containing project")?;
-        if project.parent() != Some(self.root.as_path())
-            && project.parent() != Some(registry.as_path())
+        if project.parent() != Some(storage.path()) && project.parent() != Some(registry.as_path())
         {
             return Err(format!(
                 "workspace root {} is outside the registry",
@@ -66,20 +66,12 @@ impl WorkspaceRegistry {
         if !directory_without_symlink(project)? || !directory_without_symlink(root)? {
             return Ok(None);
         }
-        self.read_workspace_manifest(root, project, &registry)
-    }
-
-    pub(super) fn resolve_registry_root(&self) -> Result<PathBuf, String> {
-        fs::canonicalize(&self.root).map_err(|error| {
-            format!(
-                "resolve workspace registry {}: {error}",
-                self.root.display()
-            )
-        })
+        self.read_workspace_manifest(storage, root, project, &registry)
     }
 
     pub(super) fn read_workspace_manifest(
         &self,
+        storage: &storage::StorageRoot,
         root: &Path,
         project: &Path,
         registry: &Path,
@@ -89,7 +81,8 @@ impl WorkspaceRegistry {
             return Ok(None);
         };
         validate_loaded_workspace(&workspace, root, project, registry)?;
-        self.storage_anchor
+        storage
+            .anchor()
             .capture_workspace(&workspace.root)
             .map_err(|error| {
                 format!(

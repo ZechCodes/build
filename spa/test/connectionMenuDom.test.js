@@ -53,7 +53,7 @@ beforeEach(async () => {
   localStorage.clear();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
   document.body.innerHTML = '<div id="connection-status" hidden></div>';
-  Object.assign(App, { gated: false, deviceFilter: null, selectedDeviceId: "a", devices: [
+  Object.assign(App, { gated: false, deviceFilter: [], selectedDeviceId: "a", devices: [
     { id: "a", name: "Laptop", status: "online" }, { id: "b", name: "Desktop", status: "offline" },
   ] });
   resetDeviceContexts();
@@ -76,19 +76,21 @@ describe("device settings in the connection menu", () => {
     await initLayout();
     setPanelOpen(true);
     expect(document.body.classList.contains("panel-open")).toBe(true);
-    await rememberDeviceFilter("b");
+    await rememberDeviceFilter(["b"]);
     await press();
     cog("a").click();
     expect(go).toHaveBeenCalledWith({ name: "device", id: "a" });
     expect(document.body.classList.contains("panel-open")).toBe(false);
     await vi.waitFor(() => expect(menu().hidden).toBe(true));
-    expect(App.deviceFilter).toBe("b");
+    expect(App.deviceFilter).toEqual(["b"]);
     expect(App.selectedDeviceId).toBe("a");
   });
 
-  it("shows Offline without a cog for a device the account lists as offline", () => {
+  it("offers settings for a device the account lists as offline", async () => {
     expect(row("b").querySelector(".md").textContent).toBe("Offline");
-    expect(cog("b")).toBeNull();
+    await press();
+    cog("b").click();
+    expect(go).toHaveBeenCalledWith({ name: "device", id: "b" });
   });
 
   it("offers settings to an update-only bridge and to an online device without a session", () => {
@@ -100,41 +102,65 @@ describe("device settings in the connection menu", () => {
     expect(cog("a")).not.toBeNull();
   });
 
-  it("keeps focus on the device row if its settings cog disappears", async () => {
+  it("keeps focus on a cog when its device goes offline", async () => {
     deviceAnswering("a");
     await press();
     cog("a").focus();
     setContextOffline("a", { offline: true, blocked: "timeout" });
-    expect(menu().hidden).toBe(false);
-    expect(cog("a")).toBeNull();
     expect(row("a").querySelector(".md").textContent).toBe("Offline");
-    expect(document.activeElement).toBe(row("a"));
-    setContextOffline("a", { offline: false });
     expect(document.activeElement).toBe(cog("a"));
   });
+});
 
-  it("rechecks availability when a stale cog is activated", async () => {
+describe("App settings in the connection menu", () => {
+  const appSettings = () => menu().querySelector("[data-app-settings]");
+  const arrow = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+  it("is the last row, and opens App settings with the ring as the way back", async () => {
     await press();
-    App.devices[0].status = "offline";
-    cog("a").click();
-    expect(go).not.toHaveBeenCalled();
-    expect(cog("a")).toBeNull();
+    expect(menu().lastElementChild).toBe(appSettings());
+    appSettings().click();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings" });
+    expect(document.activeElement).toBe(icon());
+    expect(icon().id).not.toBe("");
+    await vi.waitFor(() => expect(menu().hidden).toBe(true));
+  });
+
+  it("opens with no devices at all", async () => {
+    App.devices = [];
+    mountConnectionStatus();
+    expect(document.querySelector("#connection-status").hidden).toBe(false);
+    await press();
+    expect(menu().textContent).toContain("No paired devices");
+    appSettings().click();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings" });
+  });
+
+  it("is reached with the arrow keys and keeps focus through a repaint", async () => {
+    await press();
+    icon().focus();
+    arrow("End");
+    await vi.waitFor(() => expect(document.activeElement).toBe(appSettings()));
+    deviceAnswering("a");
+    expect(document.activeElement).toBe(appSettings());
+    arrow("ArrowUp");
+    await vi.waitFor(() => expect(document.activeElement).toBe(cog("b")));
   });
 });
 
 it("remembers the filter independently and clears it if ownership is removed", async () => {
-  await rememberDeviceFilter("b");
+  await rememberDeviceFilter(["b"]);
   resetDeviceFilterCache();
-  App.deviceFilter = null;
+  App.deviceFilter = [];
   await mountDeviceFilterCache();
-  expect(App.deviceFilter).toBe("b");
+  expect(App.deviceFilter).toEqual(["b"]);
   expect(App.selectedDeviceId).toBe("a");
 
   const { fetchDevices } = await import("../src/api.js");
   fetchDevices.mockResolvedValue([{ id: "a", name: "Laptop", status: "online" }]);
   const { refreshDevices } = await import("../src/devices.js");
   await refreshDevices();
-  expect(App.deviceFilter).toBeNull();
+  expect(App.deviceFilter).toEqual([]);
 });
 
 it("shows when Build is displaying cached work and clears the notice when a device answers", () => {

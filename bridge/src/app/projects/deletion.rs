@@ -2,13 +2,15 @@ use crate::app::git::deferred::DeferredGitWork;
 use crate::app::scopes::ScopeKey;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{require_str, AppState, DeferredGit, DeferredWork, VerbReply};
-use crate::workspace::ManifestPublication;
+use crate::workspace::{ManifestPublication, StorageRoots};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 struct DeleteProjectFiles {
     project_id: String,
     roots: Vec<PathBuf>,
+    storage_roots: Arc<StorageRoots>,
     rift_root: PathBuf,
     retirements: Vec<crate::reaper::Retirement>,
     checkouts: Vec<(PathBuf, PathBuf)>,
@@ -29,10 +31,19 @@ impl DeferredGitWork for DeleteProjectFiles {
                 return Err("Workspace cleanup stopped because a process did not exit; workspace files were preserved. Retry project deletion".into());
             }
         }
+        let checkouts = self
+            .checkouts
+            .iter()
+            .map(|(source, path)| (source.as_path(), path.as_path()));
+        crate::isolation::location_lock::verify_all_removable(&self.storage_roots, checkouts)
+            .map_err(|error| {
+                format!("Workspace cleanup refused: {error}. Retry project deletion")
+            })?;
         for (source, path) in &self.checkouts {
             if path.exists() {
                 crate::worktree::WorktreeManager::new(source, path.parent().unwrap_or(path))
                     .with_rift_registry_root(&self.rift_root)
+                    .with_storage_roots(&self.storage_roots)
                     .remove_checkout(path)
                     .map_err(|error| {
                         format!(
@@ -113,6 +124,7 @@ impl AppState {
         if let Some(result) = self.retry_recorded_project_delete(&project_id, params)? {
             return Ok(result);
         }
+        self.workspaces.verify_project_storage(&project_id)?;
         if self.store.is_some() {
             return self.prepare_recorded_project_delete(&project_id, params["tasks"] == "delete");
         }
@@ -218,6 +230,7 @@ impl AppState {
                 call: Box::new(DeleteProjectFiles {
                     project_id: project_id.clone(),
                     roots,
+                    storage_roots: self.workspaces.storage_roots(),
                     rift_root: self.project_worktrees_root(&project_id),
                     retirements,
                     checkouts,

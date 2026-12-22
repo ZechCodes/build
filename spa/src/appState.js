@@ -20,6 +20,7 @@ export const App = {
   routeLeaveGuard: null, // async veto owned by the mounted view (for unsaved work)
 
   gated: true, // gate screens own #root until a session is live
+  gateScreen: null, // paints the gate's own screen, while App settings may stand in for it
   updateAvailable: false, // the served-version watcher found a newer bundle than this one
   devices: [], // committed GET /api/devices rows (devices.js)
   deviceTransportPolicy: null, // account metadata committed with those rows
@@ -27,7 +28,7 @@ export const App = {
   // Which machines the inbox, the projects face and the project menu list —
   // null for all of them. It narrows lists and nothing else: no route, no
   // session and no creation reads it.
-  deviceFilter: null,
+  deviceFilter: [],
 
   // One-shot: set right before navigating to a branch just cut from the
   // toolbar's create form, so the branch view knows to focus the rail's

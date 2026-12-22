@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { groupInboxBy, projectGroup } from "./inboxGrouping.mjs";
+import {
+  clearInboxFilter, closeInboxFilters, groupInboxBy, openInboxFilters, projectGroup, toggleInboxFilter,
+} from "./inboxGrouping.mjs";
 import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const modules = { app: "src/appState.js", feed: "src/core/taskFeed.js", cache: "src/core/localCache.js",
@@ -227,31 +229,31 @@ it.each([1280, 390])("keeps a menu opened as its button scrolls into view at %ip
 }, 30_000);
 
 async function chooseProject(page, key) {
-  await page.locator("[data-inbox-filter-open]").click();
-  await page.locator('[data-inbox-filter=project]').selectOption(key);
-  await page.locator("[data-inbox-filter-done]").click();
+  await openInboxFilters(page);
+  await toggleInboxFilter(page, "project", key);
+  await closeInboxFilters(page);
 }
 
 async function openAndCloseSearch(page, search) {
   await search.press("Enter");
-  const picker = page.getByRole("dialog", { name: "Jump to project or workspace" });
-  await picker.waitFor();
+  const panel = page.getByRole("dialog", { name: "Search" });
+  await panel.waitFor();
   await page.keyboard.press("Escape");
-  await picker.waitFor({ state: "hidden" });
+  await panel.waitFor({ state: "hidden" });
 }
 
 async function expectHeaderSpacing(head, controlGap) {
   const gaps = await head.evaluate(node => {
     const box = selector => node.querySelector(selector).getBoundingClientRect();
     const filter = box("[data-inbox-filter-open]");
-    const jump = box("[data-inbox-jump]");
+    const search = box("[data-inbox-search]");
     const add = box("#inbox-add button");
     return {
-      filterToJump: jump.left - filter.right,
-      jumpToAdd: add.left - jump.right,
+      filterToSearch: search.left - filter.right,
+      searchToAdd: add.left - search.right,
     };
   });
-  expect(gaps).toEqual({ filterToJump: controlGap, jumpToAdd: controlGap });
+  expect(gaps).toEqual({ filterToSearch: controlGap, searchToAdd: controlGap });
 }
 
 async function expectIconSizes(icons, count) {
@@ -269,7 +271,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
     const title = head.locator(".inbox-title");
-    const search = head.locator("[data-inbox-jump]");
+    const search = head.locator("[data-inbox-search]");
     const add = head.locator("#inbox-add button");
     const filter = head.locator("[data-inbox-filter-open]");
     const list = page.locator("#inbox-list");
@@ -296,7 +298,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const footerItems = dialog.locator(".inbox-filter-foot > *");
     const footer = await footerItems.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
     const dialogBox = await dialog.boundingBox();
-    expect(footer).toHaveLength(3);
+    expect(footer).toHaveLength(2);
     for (const [index, item] of footer.entries()) {
       expect(item.left).toBeGreaterThan(dialogBox.x);
       expect(item.right).toBeLessThan(footer[index + 1]?.left ?? dialogBox.x + dialogBox.width);
@@ -304,7 +306,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     }
     expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await grouping.inputValue()).toBe("inbox");
-    expect(await grouping.locator("option").allTextContents()).toEqual(["Status", "Project"]);
+    expect(await grouping.locator("option").allTextContents()).toEqual(["Project Grouped", "Status Grouped"]);
     if (captures) await rail.screenshot({ path: `${captures}/${width}-grouping.png` });
 
     await grouping.focus();
@@ -317,7 +319,8 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await dialog.getByRole("button", { name: "Reset" }).click();
     expect(await dialog.locator("[data-inbox-filter-count]").textContent()).toBe("7 conversations");
     expect(await grouping.inputValue()).toBe("projects");
-    await dialog.getByRole("button", { name: "Done" }).click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
     await expectHeaderSpacing(head, controlGap);
     if (captures) await rail.screenshot({ path: `${captures}/${width}-project.png` });
@@ -344,7 +347,7 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
 
     await filter.press("Space");
     expect(await head.getByRole("combobox", { name: "Type" }).isVisible()).toBe(true);
-    await head.getByRole("combobox", { name: "Project", exact: true }).selectOption("device/Build");
+    await toggleInboxFilter(page, "project", "device/Build");
     expect(await page.locator("[data-inbox-filter-count]").textContent()).toBe("4 conversations");
     expect(await filter.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Escape");
@@ -412,12 +415,12 @@ for (const width of [1280, 390]) {
       expect(parseFloat(duration) < 0.001).toBe(mobile);
       const filter = page.locator("[data-inbox-filter-open]");
       await filter.click();
-      const popover = page.locator(".inbox-filter-menu");
+      const popover = page.locator(".inbox-filter-panel");
       expect(await page.locator('[data-inbox-group-by]').evaluate(el => document.activeElement === el)).toBe(true);
       const box = await popover.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
-      await page.locator('[data-inbox-filter=project]').selectOption("device/Build");
+      await toggleInboxFilter(page, "project", "device/Build");
       await page.locator('[data-inbox-filter=kind]').selectOption("task");
       expect(await filter.locator(".inbox-filter-count").textContent()).toBe("2");
       expect(await popover.locator("[data-inbox-filter-count]").textContent()).toBe("1 conversation");
@@ -425,8 +428,8 @@ for (const width of [1280, 390]) {
       if (process.env.INBOX_SCREENSHOTS) {
         await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + width + "-filter.png", animations: "disabled" });
       }
-      await popover.getByText("Done").click();
-      expect(await popover.isVisible()).toBe(false);
+      await page.keyboard.press("Escape");
+      await popover.waitFor({ state: "hidden" });
       expect(await filter.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await list.locator(".conversation-banner").textContent()).toContain("3 unread messages are not shown");
       await list.getByText("Clear Filters").click();
@@ -668,9 +671,7 @@ it("keeps many folded projects and the last project's actions reachable on a pho
   const extra = Array.from({ length: 12 }, (_, index) => `Project ${index + 1}`);
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, true, extra);
-    await page.locator("[data-inbox-filter-open]").click();
-    await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
-    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await groupInboxBy(page, "projects");
     const headings = page.locator("#inbox-list .conversation-heading");
     await expect.poll(() => headings.count()).toBe(14);
     for (const heading of (await headings.all()).slice(1)) await heading.click();
@@ -693,6 +694,55 @@ it("keeps many folded projects and the last project's actions reachable on a pho
     expect(await headings.first().getAttribute("aria-expanded")).toBe("true");
   }, { width: 320, height: 620, hasTouch: true });
 });
+
+const LONG_PROJECT = "Customer relationship management platform migration";
+
+const headingGeometry = group => group.evaluate(node => {
+  const box = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
+  return { heading: box(".conversation-heading"), tile: box(".conversation-heading .identity-badge"), name: box(".conversation-heading b"),
+    chevron: box(".conversation-heading-label > svg"), tools: box("[data-project-tools]") };
+});
+
+// The project header's tile sits before each project's name (#247), upright
+// and whole whether the group is open or shut, and a press on it folds.
+it.each([1280, 390, 320])("shows each project's tile before its name at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile, [LONG_PROJECT]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const statusHeight = (await page.locator("[data-inbox-group=idle] .conversation-heading").boundingBox()).height;
+    expect(await page.locator(".conversation-heading .identity-badge").count()).toBe(0);
+    await groupInboxBy(page, "projects");
+    const hues = new Set();
+    for (const name of ["Build", "Notes", LONG_PROJECT]) {
+      const group = projectGroup(page, `device/${name}`);
+      const heading = group.locator(".conversation-heading");
+      const tile = heading.locator(".identity-badge");
+      hues.add(await tile.locator("rect").evaluate(node => getComputedStyle(node).fill));
+      expect(await tile.locator("[data-glyph]").getAttribute("data-glyph")).toBe(name.slice(0, 2).toUpperCase());
+      for (const expanded of ["true", "false"]) {
+        expect(await heading.getAttribute("aria-expanded")).toBe(expanded);
+        expect(await tile.evaluate(node => getComputedStyle(node).transform)).toBe("none");
+        const at = await headingGeometry(group);
+        expect([at.tile.width, at.tile.height]).toEqual([16, 16]);
+        expect(at.name.left - at.tile.right).toBeCloseTo(6, 0);
+        expect(Math.abs(at.tile.top + at.tile.bottom - at.name.top - at.name.bottom) / 2).toBeLessThanOrEqual(1);
+        expect(at.chevron.left).toBeGreaterThanOrEqual(at.name.right);
+        expect(at.chevron.right).toBeLessThanOrEqual(at.tools.left);
+        expect(at.heading.height).toBeCloseTo(statusHeight, 0);
+        await tile.click();
+      }
+      expect(await heading.getAttribute("aria-expanded")).toBe("true");
+    }
+    expect(hues.size).toBeGreaterThan(1);
+    const long = projectGroup(page, `device/${LONG_PROJECT}`);
+    await long.locator(".conversation-heading").click();
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.mouse.move(0, 0);
+      await page.locator("#inbox-rail").screenshot({ path: `${process.env.INBOX_SCREENSHOTS}/project-tiles-${width}.png` });
+    }
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
 
 async function writeBuildChatUnread(page, unread) {
   await page.evaluate(async (unread) => {
@@ -726,7 +776,7 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     const dot = heading.locator(".conversation-project-unread");
     const count = project.locator(".conversation-group-count");
     const controls = () => project.evaluate(node => [
-      ".conversation-heading b", ".conversation-heading svg", "[data-project-tools]", ".conversation-group-count",
+      ".conversation-heading b", ".conversation-heading-label > svg", "[data-project-tools]", ".conversation-group-count",
     ].map(selector => {
       const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
       return [x, y, width, height];
@@ -743,7 +793,7 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     const withDot = await controls();
     const geometry = await dot.evaluate(node => {
       const box = node.getBoundingClientRect();
-      const label = node.parentElement.querySelector("b").getBoundingClientRect();
+      const label = node.parentElement.querySelector(".conversation-project-tile").getBoundingClientRect();
       const scroller = node.closest(".inbox-scroll").getBoundingClientRect();
       return { width: box.width, height: box.height, gap: label.left - box.right,
         centerOffset: Math.abs((box.top + box.bottom - label.top - label.bottom) / 2),
@@ -822,7 +872,6 @@ it("shows the same agents and active tasks in both groupings without workspace o
     for (const id of ["working", "idle", "done", "closed"]) {
       await list.locator(`[data-inbox-group=${id}] .conversation-heading`).click();
     }
-    const filter = page.locator("[data-inbox-filter-open]");
     const rows = list.locator(".conversation-row");
     const keys = () => rows.evaluateAll(nodes => nodes.map(node => node.dataset.key).sort());
     const save = async (name) => {
@@ -831,13 +880,17 @@ it("shows the same agents and active tasks in both groupings without workspace o
       await list.locator(".inbox-scroll").evaluate(node => { node.scrollTop = 0; });
       await page.locator("#inbox-rail").screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + name + ".png" });
     };
-    const select = (name, value) => page.locator(`[data-inbox-filter=${name}]`).selectOption(value);
+    const choose = {
+      kind: (value) => page.locator("[data-inbox-filter=kind]").selectOption(value),
+      project: (value) => value ? toggleInboxFilter(page, "project", value) : clearInboxFilter(page, "project"),
+      device: (value) => value ? toggleInboxFilter(page, "device", value) : clearInboxFilter(page, "device"),
+    };
     const compare = async (filters = {}, capture = false) => {
-      await filter.click();
-      for (const [name, value] of Object.entries(filters)) await select(name, value);
+      await openInboxFilters(page);
+      for (const [name, value] of Object.entries(filters)) await choose[name](value);
       const count = page.locator("[data-inbox-filter-count]");
       const statusCount = await count.textContent();
-      await page.locator("[data-inbox-filter-done]").click();
+      await closeInboxFilters(page);
       const status = await keys();
       expect(parseInt(statusCount, 10)).toBe(status.length);
       expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
@@ -846,18 +899,18 @@ it("shows the same agents and active tasks in both groupings without workspace o
 
       // Grouped by project, only active tasks stay (#201): agents and open tasks match.
       const active = status.filter(key => !finishedKey(key));
-      await filter.click();
+      await openInboxFilters(page);
       await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
       await expect.poll(async () => parseInt(await count.textContent(), 10)).toBe(active.length);
-      await page.locator("[data-inbox-filter-done]").click();
+      await closeInboxFilters(page);
       expect(await keys()).toEqual(active);
       expect(await page.locator("#inbox-open").getAttribute("data-attention-count")).toBe("8");
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
 
-      await filter.click();
+      await openInboxFilters(page);
       await page.getByRole("combobox", { name: "Group by" }).selectOption("inbox");
-      await page.locator("[data-inbox-filter-done]").click();
+      await closeInboxFilters(page);
       return status;
     };
 

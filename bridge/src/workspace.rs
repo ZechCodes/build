@@ -26,6 +26,7 @@ pub(crate) fn take_workspace_listing_visits() -> usize {
 }
 mod changes;
 mod file_reopen;
+mod loading;
 mod manifest_publication;
 mod observations;
 pub(crate) use file_reopen::FileReopen;
@@ -36,6 +37,10 @@ mod naming;
 mod placement;
 pub(crate) use placement::{WorkspacePlacement, WorkspacePlacementRows, WorkspacePlacements};
 mod reservation;
+mod storage;
+pub(crate) use storage::{in_workspace_location, Placement, StorageRoots};
+#[cfg(test)]
+mod storage_tests;
 mod topology;
 pub(crate) use topology::{TopologyRegistration, TopologyRevision};
 
@@ -170,7 +175,7 @@ pub(crate) type WorkspaceRows = imbl::HashMap<String, Arc<Workspace>>;
 #[derive(Debug)]
 pub struct WorkspaceRegistry {
     root: PathBuf,
-    storage_anchor: crate::reclaim::containment::StorageAnchor,
+    storage: Arc<StorageRoots>,
     workspaces: WorkspaceRows,
     placements: WorkspacePlacements,
     topology: HashMap<String, TopologyRegistration>,
@@ -193,6 +198,10 @@ impl WorkspaceRegistry {
     /// Startup-only load. A provisioning record at process boot has no live
     /// worker behind it, so it becomes a retryable interrupted workspace.
     pub fn recover(root: impl Into<PathBuf>) -> Result<Self, String> {
+        let root = root.into();
+        // Only a bridge start adopts a changed setting. Every off-lock load
+        // then agrees with the registry this process is running on.
+        storage::activate_locations(&root);
         let mut registry = Self::load(root)?;
         registry.recover_interrupted()?;
         Ok(registry)
@@ -201,7 +210,7 @@ impl WorkspaceRegistry {
     pub fn empty(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self {
-            storage_anchor: crate::reclaim::containment::StorageAnchor::new(&root),
+            storage: Arc::new(StorageRoots::open(&root)),
             root,
             workspaces: WorkspaceRows::new(),
             placements: WorkspacePlacements::default(),
@@ -221,56 +230,6 @@ impl WorkspaceRegistry {
         let loaded = self.load_workspace_records()?;
         self.install_reloaded_workspaces(loaded);
         Ok(())
-    }
-
-    fn load_workspace_records(&self) -> Result<Option<HashMap<String, Workspace>>, String> {
-        if !self.root.exists() {
-            return Ok(None);
-        }
-        let mut loaded = HashMap::new();
-        let mut staged = HashMap::new();
-        let registry_root = self.resolve_registry_root()?;
-        for project_entry in read_dirs(&self.root)? {
-            if project_entry
-                .file_type()
-                .map(|kind| kind.is_symlink())
-                .unwrap_or(true)
-                || !project_entry.path().is_dir()
-            {
-                continue;
-            }
-            for workspace_entry in read_dirs(&project_entry.path())? {
-                if crate::reclaim::containment::is_cleanup_marker(&workspace_entry.file_name()) {
-                    if let Some(workspace) = self.read_staged_workspace_manifest(
-                        &workspace_entry.path(),
-                        &project_entry.path(),
-                        &registry_root,
-                    )? {
-                        staged.insert(workspace.id.clone(), workspace);
-                    }
-                    continue;
-                }
-                if workspace_entry
-                    .file_type()
-                    .map(|kind| !kind.is_dir())
-                    .unwrap_or(true)
-                {
-                    continue;
-                }
-                if let Some(workspace) = self.read_workspace_manifest(
-                    &workspace_entry.path(),
-                    &project_entry.path(),
-                    &registry_root,
-                )? {
-                    loaded.insert(workspace.id.clone(), workspace);
-                }
-            }
-        }
-        // A staged row wins over anything recreated at the original path. Its
-        // cleanup marker is the durable evidence that reclaim could not roll
-        // the original workspace back without overwriting that replacement.
-        loaded.extend(staged);
-        Ok(Some(loaded))
     }
 
     fn recover_interrupted(&mut self) -> Result<(), String> {
@@ -295,7 +254,14 @@ impl WorkspaceRegistry {
                     "creation was interrupted; retry the workspace".to_string()
                 });
             }
-            persist(workspace)?;
+            if let Err(error) = persist(workspace) {
+                // A project drive that went read-only must not take every
+                // other workspace down with it.
+                if self.storage.is_primary(&workspace.root) {
+                    return Err(error);
+                }
+                eprintln!("record interrupted workspace {}: {error}", workspace.id);
+            }
         }
         Ok(())
     }
@@ -446,8 +412,31 @@ impl WorkspaceRegistry {
         &self.root
     }
 
-    pub fn storage_anchor(&self) -> crate::reclaim::containment::StorageAnchor {
-        self.storage_anchor.clone()
+    /// The anchor of the storage root that owns `path`. A path no project
+    /// location owns is judged against the primary root, which refuses it.
+    pub fn storage_anchor_for(&self, path: &Path) -> crate::reclaim::containment::StorageAnchor {
+        self.storage.anchor_for(path)
+    }
+
+    /// The roots this registry loaded, for work that runs off its lock.
+    pub(crate) fn storage_roots(&self) -> Arc<StorageRoots> {
+        self.storage.clone()
+    }
+
+    /// Every configured project location, whether or not its drive is present.
+    pub(crate) fn location_paths(&self) -> impl Iterator<Item = &Path> {
+        self.storage.location_paths()
+    }
+
+    /// Refuse work that must see all of a project's workspaces, such as
+    /// deleting it, while a drive holding some of them is away.
+    pub(crate) fn verify_project_storage(&self, project_id: &str) -> Result<(), String> {
+        self.storage.verify_project(project_id)
+    }
+
+    /// Whether a checkout nobody can see may only be on a disconnected drive.
+    pub(crate) fn storage_away(&self, path: &Path) -> bool {
+        self.storage.away(path)
     }
 
     pub fn get(&self, id: &str) -> Option<&Workspace> {
@@ -643,18 +632,13 @@ impl WorkspaceRegistry {
                 return Err(format!("duplicate source mount: {:?}", source.mount));
             }
         }
-        let project_root = self.root.join(project_id);
-        fs::create_dir_all(&project_root).map_err(|error| {
-            format!(
-                "create workspace parent {}: {error}",
-                project_root.display()
-            )
-        })?;
-        self.storage_anchor.capture();
+        let storage = self.storage.for_new_workspace(project_id)?;
+        let project_root = storage.create_project_directory(project_id)?;
+        let anchor = storage.anchor();
         // The name is user-facing text.  It must survive byte-for-byte in the
         // record, while only a bounded, portable derivative reaches a path.
         let root = create_unique_dir(
-            &self.storage_anchor,
+            &anchor,
             &project_root,
             &crate::worktree::slugify(name),
             |path| fs::create_dir(path),
@@ -666,7 +650,7 @@ impl WorkspaceRegistry {
                 root.display()
             ));
         }
-        if let Err(error) = self.storage_anchor.register_workspace(&root) {
+        if let Err(error) = anchor.register_workspace(&root) {
             let _ = fs::remove_dir_all(&root);
             return Err(format!(
                 "remember new workspace root {}: {error}",

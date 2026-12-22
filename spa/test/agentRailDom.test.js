@@ -159,6 +159,7 @@ const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
 const pinnedAddress = uiAddress({ view: "agent-rail", kind: "fold", sub: "pinned" });
 const pinnedValue = async () => (await readUiRecord(pinnedAddress))?.value?.pinned;
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
+const { AWAITED_AGENT_MS } = await import("../src/core/awaitedAgent.js");
 const { visibleSyncThread, threadReaderIsHere, subscribeThreadReaders } = await import("../src/core/syncVisibleScopes.js");
 const { motionSettled } = await import("../src/core/motion.js");
 const { insertRecord, resetOptimistic, runOptimistic } = await import("../src/core/optimistic.js");
@@ -6911,7 +6912,9 @@ describe("sending to an agent that is already there", () => {
       expect(timeline().textContent).not.toContain("tighten the login flow");
       expect(composer().value).toBe("tighten the login flow");
       expect(railHost().querySelector('#railinputcontext [data-context-kind="task"]')?.textContent).toContain("#12");
+      expect(document.activeElement).toBe(composer());
     });
+    expect(composer().selectionStart).toBe("tighten the login flow".length);
     expect(callsTo("thread.post")).toHaveLength(0);
   });
 
@@ -9123,6 +9126,165 @@ describe("cached project worker rail", () => {
     await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "project-worker", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } });
     expect(workerBubble()).toBeNull();
     expect(railHost().querySelector('[data-agent="workspace-agent"]')).toBeTruthy();
+  });
+});
+
+describe("a link to an agent the cached roster does not hold yet", () => {
+  const NEW_AGENT = "ag-new";
+  const newAgent = (over = {}) => agent({ id: NEW_AGENT, conversation_id: "new-chat", name: "New agent", ordinal: 2, watched: true, ...over });
+  const openBubble = () => railHost().querySelector(".rail-strip > .active")?.dataset.agent ?? null;
+
+  const projectPin = () => agent({ id: "project-pin", conversation_id: "pin-chat", project_role: "coordinator", name: "Coordinator" });
+  const projectSide = {
+    fallback: "project-pin",
+    inHand: () => ({ kind: "project", entity_id: "run-project", project_id: "p1", pinned_agent_id: "project-pin", agents: [projectPin()] }),
+    async roster(agents = []) {
+      await writeCached({ deviceId: "dev-1", entityId: "run-project", kind: "project-agents" },
+        { entity_id: "run-project", pinned_agent_id: "project-pin", agents: [projectPin(), ...agents] });
+      await flush();
+    },
+    async mount(context) {
+      payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [projectPin()] };
+      await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
+      await this.roster();
+      await mount({ kind: "project", entityId: "run-project", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  const watchedAgent = () => agent({ id: "ag-watched", conversation_id: "watched-chat", name: "Watched agent", watched: true });
+  const workspaceRow = (agents) => ({ kind: "workspace", entity_id: "workspace-owner", project_id: "p1", agents: [watchedAgent(), ...agents] });
+  const workspaceSide = {
+    fallback: "ag-watched",
+    inHand: () => workspaceRow([]),
+    roster: (agents = []) => pushRow(workspaceRow(agents)),
+    async mount(context) {
+      payload = workspaceRow([]);
+      await writeRailBoard({ items: [payload], projects: [{ project_id: "p1", name: "Project" }],
+        workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }] });
+      await mount({ kind: "workspace", workspaceId: "ws", openAgentId: NEW_AGENT, ...context });
+    },
+  };
+
+  describe.each([["pinned project", projectSide], ["watched workspace", workspaceSide]])("%s", (_name, side) => {
+    it("selects the linked agent when a delayed roster names it", async () => {
+      const selection = createAgentSelection();
+      await side.mount({ selection });
+      await side.roster([newAgent({ project_role: "worker" })]);
+      await vi.waitFor(() => expect(railHost().querySelector(`[data-agent="${NEW_AGENT}"]`)).toBeTruthy());
+      expect({ selected: selection.get(), bubble: openBubble() }).toEqual({ selected: NEW_AGENT, bubble: NEW_AGENT });
+    });
+
+    /** Mount on the link, recording the place the rail last wrote to the URL. */
+    const follow = async (context = {}) => {
+      const selection = createAgentSelection();
+      const place = { agent: NEW_AGENT };
+      const route = { name: "project", deviceId: "dev-1", projectId: "p1" };
+      await side.mount({ selection, place: () => ({ ...route, ...place }),
+        replacePlace: (next) => { Object.assign(place, next); }, ...context });
+      return { open: () => ({ selected: selection.get(), bubble: openBubble(), url: place.agent }) };
+    };
+    const at = (id) => ({ selected: id, bubble: id, url: id });
+    const arrive = async () => {
+      await side.roster([newAgent({ project_role: "worker" })]);
+      await vi.waitFor(() => expect(railHost().querySelector(`[data-agent="${NEW_AGENT}"]`)).toBeTruthy());
+    };
+    const sendAttempt = () => {
+      const input = panel()?.querySelector("#railinput");
+      if (input) input.value = "for the new agent";
+      panel()?.querySelector("#railsend")?.click();
+    };
+
+    it("keeps the link when it mounts with a roster in hand that lacks the agent", async () => {
+      const link = await follow({ payload: side.inHand() });
+      expect(link.open().selected).toBe(NEW_AGENT);
+      await arrive();
+      expect(link.open()).toEqual(at(NEW_AGENT));
+    });
+
+    it("sends nothing to the fallback while the agent is missing, and keeps its draft", async () => {
+      const first = await follow();
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await flush();
+      const input = panel().querySelector("#railinput");
+      input.value = "half a thought";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await flush();
+      expect(first.open()).toEqual(at(side.fallback));
+      rail.dispose();
+
+      await follow({ panelOpen: true });
+      sendAttempt();
+      await flush();
+      expect(callsTo("thread.post")).toEqual([]);
+
+      await arrive();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput")).toBeTruthy());
+      expect(panel().querySelector("#railinput").value).toBe("");
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("half a thought"));
+      expect(callsTo("thread.post")).toEqual([]);
+    });
+
+    it("keeps the agent the reader picked before the roster arrived", async () => {
+      const link = await follow();
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await flush();
+      await arrive();
+      expect(link.open()).toEqual(at(side.fallback));
+    });
+
+    it("asks for the roster once, however many reads lack the agent", async () => {
+      await follow();
+      const asked = refreshFeed.mock.calls.length;
+      await side.roster();
+      await side.roster();
+      expect(asked).toBe(1);
+      expect(refreshFeed).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a stale link up for the fallback when the wait runs out", async () => {
+      const timers = vi.spyOn(globalThis, "setTimeout");
+      try {
+        const link = await follow();
+        const waits = timers.mock.calls.filter(([, delay]) => delay === AWAITED_AGENT_MS);
+        expect(waits).toHaveLength(1);
+        expect(link.open().selected).toBe(NEW_AGENT);
+        waits[0][0]();
+        await flush();
+        expect(link.open()).toMatchObject({ selected: side.fallback, bubble: side.fallback });
+      } finally { timers.mockRestore(); }
+    });
+
+    it("leaves a panel the reader closed closed when the agent arrives", async () => {
+      const link = await follow({ panelOpen: true });
+      rail.collapse();
+      await flush();
+      expect(panel().getAttribute("aria-hidden")).toBe("true");
+      await arrive();
+      expect(panel().getAttribute("aria-hidden")).toBe("true");
+      expect(link.open().selected).toBe(NEW_AGENT);
+    });
+  });
+
+  it("keeps the agent + made when the roster takes longer than its pending row", async () => {
+    const selection = createAgentSelection();
+    await mount({ selection });
+    railHost().querySelector('[data-bubble="add"]').click();
+    await flush();
+    pressSend("start here");
+    await waitForCall("thread.post");
+    await flush();
+    expect(selection.get()).toBe("ag-2");
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * AWAITED_AGENT_MS);
+    try {
+      await pushRow(branchRow({ agents: [agent({ unread_count: 1 })] }));
+      expect(railHost().querySelector('[data-agent="ag-2"]')).toBeNull();
+      expect(selection.get()).toBe("ag-2");
+      await pushRow(branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2 })] }));
+      expect({ selected: selection.get(), bubble: openBubble() }).toEqual({ selected: "ag-2", bubble: "ag-2" });
+      expect(callsTo("agent.add")).toHaveLength(1);
+    } finally { clock.mockRestore(); }
   });
 });
 

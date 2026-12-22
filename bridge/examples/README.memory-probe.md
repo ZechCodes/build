@@ -45,8 +45,9 @@ short smoke run.
 
 The main RSS sample is taken after a twelve-second idle period with workers and
 fixture still alive, with samples before idle and at three seconds. Those
-samples also sum the RSS of unnamed `rw-p` mappings from the probe's own
-`smaps`, excluding named mappings such as `[heap]`. A subsequent `malloc_trim(0)` samples what glibc can
+samples also sum the RSS and anonymous huge pages of unnamed `rw-p` mappings
+from the probe's own `smaps`, excluding named mappings such as `[heap]`.
+A subsequent `malloc_trim(0)` samples what glibc can
 return immediately without dropping the fixture. `malloc_info` provides arena
 count and allocator totals before and after trim. Rust layout sizes exclude
 native allocations and allocator overhead, and some allocated bytes may be

@@ -124,14 +124,23 @@ mod linux {
             .unwrap_or_else(|| panic!("missing /proc field {name}"))
     }
 
-    fn unnamed_writable_kib() -> u64 {
+    fn unnamed_writable_kib() -> (u64, u64) {
         let mut smaps = io::BufReader::new(std::fs::File::open("/proc/self/smaps").unwrap());
         let mut line = String::new();
         let mut unnamed = false;
-        let mut total = 0;
+        let mut resident = 0;
+        let mut huge = 0;
         while smaps.read_line(&mut line).unwrap() != 0 {
             if let Some(rss) = line.strip_prefix("Rss:").filter(|_| unnamed) {
-                total += rss
+                resident += rss
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+            }
+            if let Some(thp) = line.strip_prefix("AnonHugePages:").filter(|_| unnamed) {
+                huge += thp
                     .split_whitespace()
                     .next()
                     .unwrap()
@@ -146,7 +155,7 @@ mod linux {
             }
             line.clear();
         }
-        total
+        (resident, huge)
     }
 
     fn allocator_snapshot() -> Value {
@@ -215,7 +224,9 @@ mod linux {
             json!({"mode":mode,"phase":phase,"round":round,"seconds":seconds,
             "live_bytes":live,"rss_kib":field(&rollup,"Rss:"),
             "anonymous_kib":field(&rollup,"Anonymous:"),
-            "anon_huge_kib":field(&rollup,"AnonHugePages:"),"unnamed_rw_kib":unnamed,
+            "anon_huge_kib":field(&rollup,"AnonHugePages:"),
+            "unnamed_rw_kib":unnamed.map(|(rss, _)| rss),
+            "unnamed_rw_huge_kib":unnamed.map(|(_, huge)| huge),
             "threads":field(&status,"Threads:"),"thp_enabled":thp,
             "minor_faults":usage.ru_minflt,"major_faults":usage.ru_majflt,
             "peak_rss_kib":usage.ru_maxrss,"malloc":malloc})

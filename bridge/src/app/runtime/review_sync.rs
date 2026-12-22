@@ -4,7 +4,7 @@ use crate::app::snapshot_projection::{WorkspaceReviewObservation, WorkspaceRevie
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::changes::{BoardLists, Kind};
-use crate::reviews::sync::{self, reconcile::SyncResult, ReviewSyncHandle};
+use crate::reviews::sync::{self, reconcile::SyncResult, PublicationOutcome, ReviewSyncHandle};
 use crate::store::{Store, TrackerTaskPublication};
 use crate::timing::{FrameTimer, LoggedAppLock};
 use std::sync::{Arc, Weak};
@@ -44,46 +44,40 @@ impl AppState {
             store,
             Arc::new(move || alive.strong_count() > 0),
             Arc::new(move |result| {
-                let state = weak.upgrade()?;
+                let Some(state) = weak.upgrade() else {
+                    return PublicationOutcome::Complete;
+                };
                 // Reconciliation has returned and dropped its capture journal
                 // and receiver ref locks before publication reserves any keys.
                 let timer = clock.frame("review.sync.publish");
-                (!Self::apply_review_sync_result(
-                    &state,
-                    &timer,
-                    &publication_store,
-                    &reader,
-                    &result,
-                ))
-                .then_some(result)
+                Self::apply_review_sync_result(&state, &timer, &publication_store, &reader, result)
             }),
             admission,
         ))
     }
-    /// Returns false while a saved revision still needs publication.
     fn apply_review_sync_result(
         state: &AppMutex,
         timer: &FrameTimer,
         store: &Store,
         reader: &WorkspaceReviewReader,
         result: &SyncResult,
-    ) -> bool {
+    ) -> PublicationOutcome {
         let Some(observed) = reader.load(&result.workspace_id) else {
             // A failed SQL observation leaves the saved change queued.
-            return false;
+            return PublicationOutcome::SqlError;
         };
         let ancestors = match store.task_stall_ancestor_ids(&result.project_path, &result.task_id) {
             Ok(ancestors) => ancestors,
             Err(error) => {
                 eprintln!("review sync task ancestors {}: {error}", result.task_id);
-                return false;
+                return PublicationOutcome::SqlError;
             }
         };
         let (project, grant) =
             match Self::reserve_review_sync_publication(state, timer, result, &ancestors) {
                 PublicationClaim::Reserved(project, grant) => (project, grant),
-                PublicationClaim::Finished => return true,
-                PublicationClaim::Retry => return false,
+                PublicationClaim::Finished => return PublicationOutcome::Complete,
+                PublicationClaim::Retry => return PublicationOutcome::Retry,
             };
 
         // Keep Task/Workspace reserved while reading the committed task write off lock.
@@ -95,14 +89,14 @@ impl AppState {
             Ok(publication) => publication,
             Err(error) => {
                 eprintln!("review sync task observation {}: {error}", result.task_id);
-                return false;
+                return PublicationOutcome::SqlError;
             }
         };
         let mut app = timer.lock_reserved(state, grant);
         let Some(publication) = publication else {
             // The task was removed or moved. Its old owner still needs invalidation.
             app.note_review_sync_invalidations(&project, result, &ancestors);
-            return true;
+            return PublicationOutcome::Complete;
         };
         app.install_review_sync_result(&project, result, observed, &publication)
     }
@@ -113,7 +107,7 @@ impl AppState {
         result: &SyncResult,
         observed: WorkspaceReviewObservation,
         publication: &TrackerTaskPublication,
-    ) -> bool {
+    ) -> PublicationOutcome {
         let workspace = &result.workspace_id;
         if self.workspaces.get(workspace).is_some() {
             let matches_task = |observation: &WorkspaceReviewObservation| {
@@ -131,7 +125,7 @@ impl AppState {
                     .is_some_and(matches_task)
             {
                 // Close or refresh committed between the SQL reads. Read both again.
-                return false;
+                return PublicationOutcome::Retry;
             }
             if self
                 .workspace_review_observation(workspace)
@@ -141,14 +135,14 @@ impl AppState {
             {
                 // A newer observation won installation, or the workspace's
                 // replacement is still settling. Retry without changing that row.
-                return false;
+                return PublicationOutcome::Retry;
             }
         }
         // A retained task can outlive its workspace or link to a historical review.
         // Maintenance may already have installed both rows. Subscribers still need notices.
         self.publish_review_sync_tasks(project, publication);
         self.note_review_sync_workspace(workspace);
-        true
+        PublicationOutcome::Complete
     }
 
     fn note_review_sync_invalidations(
@@ -349,9 +343,10 @@ mod tests {
         let state = AppMutex::new(app);
         let timer = clock.frame("review.sync.publish");
         let before = bus.board_revision();
-        assert!(AppState::apply_review_sync_result(
-            &state, &timer, &store, &reader, &result
-        ));
+        assert_eq!(
+            AppState::apply_review_sync_result(&state, &timer, &store, &reader, &result),
+            PublicationOutcome::Complete
+        );
         assert!(
             bus.board_revision() > before,
             "UUID-keyed review sync must publish board invalidation"

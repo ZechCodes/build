@@ -39,8 +39,14 @@ impl Drop for ReviewSyncHandle {
 
 pub(crate) type SyncAdmission = Arc<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
-/// Returns the saved result when its publication still needs to be retried.
-pub(crate) type SyncPublication = Arc<dyn Fn(SyncResult) -> Option<SyncResult> + Send + Sync>;
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PublicationOutcome {
+    Complete,
+    Retry,
+    SqlError,
+}
+
+pub(crate) type SyncPublication = Arc<dyn Fn(&SyncResult) -> PublicationOutcome + Send + Sync>;
 
 pub(crate) fn spawn_admitted(
     store: Store,

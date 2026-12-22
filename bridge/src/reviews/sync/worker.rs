@@ -1,5 +1,6 @@
 use super::reconcile::{reconcile_background, SyncResult};
-use super::scheduler::Scheduler;
+use super::scheduler::{retry_delay, Scheduler};
+use super::PublicationOutcome;
 use crate::store::Store;
 use crate::watch::metadata::{metadata_roots, MetadataCallback, MetadataWatchers};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -27,7 +28,17 @@ pub(super) struct Worker {
     scanning: Option<Scan>,
     poll_after: Instant,
     publish: super::SyncPublication,
-    pending_publications: VecDeque<SyncResult>,
+    pending_publications: VecDeque<PendingPublication>,
+}
+
+struct PendingPublication {
+    result: SyncResult,
+    sql_retry: Option<SqlRetry>,
+}
+
+struct SqlRetry {
+    after: Instant,
+    failures: u32,
 }
 #[derive(Default)]
 struct Scan {
@@ -50,8 +61,8 @@ impl Worker {
         Self::new_admitted(
             store,
             Arc::new(move |result| {
-                invalidate(result);
-                None
+                invalidate(result.clone());
+                PublicationOutcome::Complete
             }),
             Arc::new(|_| Some(Box::new(()))),
         )
@@ -82,7 +93,7 @@ impl Worker {
         self.turn_at(stopped, Instant::now());
     }
     fn turn_at(&mut self, stopped: &AtomicBool, now: Instant) {
-        self.retry_publications(stopped);
+        self.retry_publications(stopped, Instant::now);
         if self.scanning.is_none() && now >= self.poll_after {
             self.scanning = Some(Scan::default());
         }
@@ -99,12 +110,7 @@ impl Worker {
                 Ok(result) => {
                     let retry = result.retry;
                     if result.persisted {
-                        self.pending_publications.retain(|pending| {
-                            pending.task_id != result.task_id
-                                || pending.project_path != result.project_path
-                                || pending.workspace_id != result.workspace_id
-                        });
-                        self.publish_or_retry(result);
+                        self.publish_reconciled(result, Instant::now);
                     }
                     retry
                 }
@@ -116,26 +122,64 @@ impl Worker {
             self.scheduler.settle(&task, Instant::now(), retry);
         }
     }
+    fn publish_reconciled(&mut self, result: SyncResult, now: impl FnOnce() -> Instant) {
+        // A newer save gets a fresh attempt, including when its older result was delayed.
+        self.pending_publications.retain(|pending| {
+            pending.result.task_id != result.task_id
+                || pending.result.project_path != result.project_path
+                || pending.result.workspace_id != result.workspace_id
+        });
+        self.publish_or_retry(
+            PendingPublication {
+                result,
+                sql_retry: None,
+            },
+            now,
+        );
+    }
+
     // A later reconciliation can be a no-op, and closing can remove a
     // task from discovery. Retry the publication directly in either case.
-    fn retry_publications(&mut self, stopped: &AtomicBool) {
-        let limit = self.pending_publications.len().min(WORK_PER_TURN);
-        for _ in 0..limit {
-            if stopped.load(Ordering::Acquire) {
+    fn retry_publications(&mut self, stopped: &AtomicBool, clock: impl Fn() -> Instant) {
+        let now = clock();
+        let mut remaining = WORK_PER_TURN;
+        for _ in 0..self.pending_publications.len() {
+            if remaining == 0 || stopped.load(Ordering::Acquire) {
                 break;
             }
-            let result = self
+            let pending = self
                 .pending_publications
                 .pop_front()
                 .expect("queued publication");
-            self.publish_or_retry(result);
+            if pending
+                .sql_retry
+                .as_ref()
+                .is_some_and(|retry| now < retry.after)
+            {
+                // Sleeping entries do not consume an attempt from this turn.
+                self.pending_publications.push_back(pending);
+                continue;
+            }
+            remaining -= 1;
+            self.publish_or_retry(pending, &clock);
         }
     }
 
-    fn publish_or_retry(&mut self, result: SyncResult) {
-        if let Some(pending) = (self.publish)(result) {
-            self.pending_publications.push_back(pending);
-        }
+    fn publish_or_retry(&mut self, mut pending: PendingPublication, now: impl FnOnce() -> Instant) {
+        pending.sql_retry = match (self.publish)(&pending.result) {
+            PublicationOutcome::Complete => return,
+            PublicationOutcome::Retry => None,
+            PublicationOutcome::SqlError => {
+                let failures = pending
+                    .sql_retry
+                    .map_or(1, |retry| retry.failures.saturating_add(1));
+                Some(SqlRetry {
+                    after: now() + retry_delay(failures),
+                    failures,
+                })
+            }
+        };
+        self.pending_publications.push_back(pending);
     }
 
     fn scan_page(&mut self, now: Instant) {
@@ -361,3 +405,7 @@ mod tests {
 #[cfg(test)]
 #[path = "worker/registration_tests.rs"]
 mod registration_tests;
+
+#[cfg(test)]
+#[path = "worker/publication_tests.rs"]
+mod publication_tests;

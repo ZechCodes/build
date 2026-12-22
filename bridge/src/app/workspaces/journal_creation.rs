@@ -4,15 +4,21 @@ use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
-    static PREPARATION_FAILURE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static PREPARATION_FAILURE: std::cell::RefCell<Option<Box<dyn FnOnce() -> String>>> = const { std::cell::RefCell::new(None) };
 }
 #[cfg(test)]
 pub(in crate::app) fn fail_next_preparation_for_test(error: &str) {
-    PREPARATION_FAILURE.with_borrow_mut(|saved| *saved = Some(error.into()));
+    let error = error.to_string();
+    fail_next_preparation_with_for_test(move || error);
+}
+#[cfg(test)]
+pub(in crate::app) fn fail_next_preparation_with_for_test(fail: impl FnOnce() -> String + 'static) {
+    PREPARATION_FAILURE.with_borrow_mut(|saved| *saved = Some(Box::new(fail)));
 }
 #[cfg(test)]
 pub(super) fn take_preparation_failure() -> Option<String> {
-    PREPARATION_FAILURE.with_borrow_mut(Option::take)
+    let fail = PREPARATION_FAILURE.with_borrow_mut(Option::take)?;
+    Some(fail())
 }
 
 pub(in crate::app) enum WorkspaceCreationEvent {

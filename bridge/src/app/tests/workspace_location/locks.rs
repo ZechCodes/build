@@ -4,6 +4,7 @@ use super::super::tracker::filed;
 use super::*;
 
 mod failed_creation;
+mod lost_marker;
 
 const SENTINEL: &str = "sentinel.txt";
 
@@ -134,6 +135,15 @@ impl Placed {
         }
     }
 
+    /// Reclaim asks for a finished task.
+    fn finish_linked_task(&mut self) {
+        let app = &mut self.fixture.app;
+        let task = filed(app, &self.fixture.project, "Finished work")["id"].clone();
+        let linked = link_task(app, json!({"task_id":task,"workspace_id":self.id}));
+        assert_eq!(linked["ok"], true, "{linked}");
+        call(app, "tasks.update", json!({"task_id":task,"status":"done"}));
+    }
+
     fn id_params(&self) -> Value {
         json!({"workspace_id":self.id})
     }
@@ -198,11 +208,7 @@ fn done_stops_at_a_users_lock_before_recording_anything() {
 fn reclaim_stops_at_a_users_lock() {
     let mut placed = Placed::new();
     let params = placed.id_params();
-    let app = &mut placed.fixture.app;
-    let task = filed(app, &placed.fixture.project, "Finished work")["id"].clone();
-    let linked = link_task(app, json!({"task_id":task,"workspace_id":placed.id}));
-    assert_eq!(linked["ok"], true, "{linked}");
-    call(app, "tasks.update", json!({"task_id":task,"status":"done"}));
+    placed.finish_linked_task();
     placed.relock(1, &["--reason", "mine"]);
     placed.refuses_intact("workspace.reclaim", &params);
     placed.git(1, &["unlock"]);

@@ -3,7 +3,8 @@
 //! Each test reaches its own cleanup path without relying on another's refusal.
 use super::*;
 use crate::app::workspaces::journal_creation::{
-    fail_next_preparation_for_test, WorkspaceCreationEvent, WorkspaceCreationObserver,
+    fail_next_preparation_for_test, fail_next_preparation_with_for_test, WorkspaceCreationEvent,
+    WorkspaceCreationObserver,
 };
 use crate::workspace::{DirectoryStatus, Workspace};
 use std::sync::{Arc, Mutex};
@@ -132,4 +133,52 @@ fn rolling_back_without_a_journal_stops_at_a_users_lock() {
         work.run()
     });
     assert_eq!(rolled_back.unwrap_err(), "creation stopped");
+}
+
+/// The marker goes with the user's lock already on, so only what Build knew
+/// about the location when it started can stop the rollback.
+#[test]
+fn rolling_back_a_journaled_creation_stops_when_the_marker_is_lost() {
+    let (placed, _, result) = create(|workspace| {
+        let locked = &workspace.directories[REACHED_LAST];
+        let path = locked.path.to_str().unwrap();
+        let git = |arguments: &[&str]| git_in(&locked.source_path, arguments);
+        git(&["worktree", "unlock", path]);
+        git(&["worktree", "lock", "--reason", "mine", path]);
+        let location = workspace.root.ancestors().nth(2).unwrap();
+        std::fs::remove_file(location.join(".build-workspace-location")).unwrap();
+        Err("creation stopped".into())
+    });
+    placed.assert_kept();
+    let error = result.unwrap_err();
+    assert!(error.contains("creation stopped"), "{error}");
+    assert!(error.contains("is unavailable"), "{error}");
+}
+
+#[test]
+fn settling_a_failed_creation_stops_when_the_marker_is_lost() {
+    let (mut placed, made) = locked();
+    placed.refuses_without_marker(|app| {
+        let work = app.prepare_creation_cleanup(&made).unwrap();
+        work.run()
+    });
+}
+
+/// Claiming the reservation proves the location, so the marker goes after that.
+#[test]
+fn rolling_back_without_a_journal_stops_when_the_marker_is_lost() {
+    let (mut placed, made) = locked();
+    let before = placed.contents();
+    let marker = placed.marker();
+    fail_next_preparation_with_for_test(move || {
+        std::fs::remove_file(marker).unwrap();
+        "creation stopped".into()
+    });
+    let app = &mut placed.fixture.app;
+    let work = app.prepare_creation_workspace(&made, None, true).unwrap();
+    let result = work.run();
+    drop(work);
+    placed.assert_untouched(&before);
+    let error = result.unwrap_err();
+    assert!(error.contains("is unavailable"), "{error}");
 }

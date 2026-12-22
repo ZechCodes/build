@@ -321,6 +321,29 @@ describe("a new workspace on a bridge that cannot say what became of it", () => 
     await open();
     expect(recovery()?.hidden ?? true).toBe(true);
   });
+
+  it("drops only the create it is pressed on, and asks the device for nothing", async () => {
+    await submitLost(never);
+    await opened.close();
+    await flush();
+    answers["agent.add"] = never;
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project", "Other");
+    await pressCreate();
+    await page.writeUiRecord(page.uiAddress({ view: "inbox-create", kind: "draft", sub: "task" }), { projectKey: "dev-1/proj-2", title: "Keep" });
+    await reload();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Other");
+    field("[data-create-start-over]").click();
+    await flush();
+    await opened.close();
+    await flush();
+    expect(asked).toEqual([]);
+    expect((await page.readUiRecord(page.uiAddress({ view: "inbox-create", kind: "draft", sub: "task" }))).value.title).toBe("Keep");
+    await open();
+    expect(field("[name=workspace-label]").value).toBe("fresh");
+    expect(recovery().hidden).toBe(false);
+  });
 });
 
 describe("what is saved", () => {

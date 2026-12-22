@@ -22,7 +22,12 @@ mode=all
 case $# in
   0) ;;
   1) [[ $1 == --cargo-env ]] || usage; mode=cargo-env ;;
-  2) [[ $1 == --one ]] && known_mechanism "$2" || usage; mode=one ;;
+  2)
+    if [[ $1 != --one ]] || ! known_mechanism "$2"; then
+      usage
+    fi
+    mode=one
+    ;;
   *) usage ;;
 esac
 

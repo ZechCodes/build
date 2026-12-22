@@ -96,8 +96,9 @@ require_on_policy_drive() {
     rp_resolved=$(realpath -e -- "$1")
     rp_layers=$(findmnt -n -P -o UUID -T "$rp_resolved" 2>/dev/null || true)
     rp_foreign=$(printf '%s\n' "$rp_layers" | grep -vxF "UUID=\"$HEAVY_FS_UUID\"" || true)
-    [ -n "$rp_layers" ] && [ -z "$rp_foreign" ] ||
+    if [ -z "$rp_layers" ] || [ -n "$rp_foreign" ]; then
         refuse "$EX_CONFIG" "$(diagnostic_path "$rp_resolved") is not on the policy drive (mounted there: $(printf '%s' "$rp_layers" | tr '\n' ' '); want UUID \"$HEAVY_FS_UUID\")"
+    fi
 }
 
 verify_drive() {
@@ -145,9 +146,10 @@ require_valid_checkout_key() {
         . | .. | ./* | ../* | */. | */..) rk_valid=no ;;
         *) rk_valid=yes ;;
     esac
-    [ "$rk_valid" = yes ] &&
-        printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY" | grep -qxE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+' ||
+    if [ "$rk_valid" != yes ] ||
+        ! printf '%s\n' "$BUILD_HEAVY_CHECKOUT_KEY" | grep -qxE '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+'; then
         refuse "$EX_CONFIG" "BUILD_HEAVY_CHECKOUT_KEY '$BUILD_HEAVY_CHECKOUT_KEY' must be <group>/<name> of letters, digits, '.', '_' or '-'"
+    fi
 }
 
 output_paths() {

@@ -784,7 +784,7 @@ impl SessionCore {
                         ("success", json!(result.is_ok())),
                         (
                             "error_code",
-                            json!(result.as_ref().err().map(|error| error.code)),
+                            json!((*result).as_ref().err().map(|error| error.code)),
                         ),
                     ],
                 );

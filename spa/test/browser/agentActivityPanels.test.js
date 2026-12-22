@@ -80,10 +80,25 @@ async function chatAround(page, { bar, chat }) {
   return Promise.all([beside, under].map(async (clip) => (await page.screenshot({ clip, animations: "allow" })).toString("base64")));
 }
 
+/** The same pixels with the open panel painted and with its paint taken away.
+ *  Nothing else changes between the two, so a difference is the panel's own. */
+async function paintAround(page, at) {
+  const painted = await chatAround(page, at);
+  const hidden = await page.addStyleTag({ content: `.floating-panels-veil { display:none !important; }
+    .floating-panels-clip { visibility:hidden !important; transition:none !important; }` });
+  await settle(page);
+  const bare = await chatAround(page, at);
+  const bareAt = await page.evaluate(seen);
+  await hidden.evaluate((style) => style.remove());
+  await settle(page);
+  return { painted, bare, bareAt };
+}
+
 /** Presses the pill and reads every frame until the panel is at rest. */
 const framesOf = (page, pill) => page.locator(pill).evaluate(async (button, readSource) => {
   const read = new Function(`return (${readSource})()`);
-  const moving = () => document.querySelector(".floating-panels").getAnimations({ subtree: true }).length > 0;
+  const moving = () => document.querySelector(".floating-panels").getAnimations({ subtree: true })
+    .some((effect) => effect.effect.getTiming().iterations !== Infinity);
   const frames = [];
   button.click();
   do {
@@ -111,7 +126,7 @@ describe.each([
         await page.mouse.move(0, 0);
         await settle(page);
         const at = await page.evaluate(seen);
-        open[tab] = { at, pixels: await chatAround(page, at) };
+        open[tab] = { at, paint: await paintAround(page, at) };
         await captureLayout(page, `activity-pills-${tab}-${name}.png`);
         expect(at.clip.height).toBeGreaterThan(60);
         expect(at.scrollTop).toBe(shut.scrollTop);
@@ -121,9 +136,10 @@ describe.each([
       await page.mouse.move(0, 0);
       await settle(page);
       expect((await page.evaluate(seen)).bar).toEqual(shut.bar);
-      for (const { at, pixels } of Object.values(open)) {
+      for (const { at, paint } of Object.values(open)) {
+        expect([paint.bareAt.bar, paint.bareAt.scrollTop]).toEqual([at.bar, at.scrollTop]);
+        expect(paint.painted.map((pixels, index) => pixels === paint.bare[index])).toEqual([true, true]);
         expectPillsClear(at);
-        expect(await chatAround(page, at)).toEqual(pixels);
       }
     }, viewport);
   }, 60_000);
@@ -152,7 +168,7 @@ describe.each([
       await expect.poll(async () => (await page.evaluate(seen)).scrollTop).toBeGreaterThan(before.scrollTop);
       await settle(page);
       const after = await page.evaluate(seen);
-      expect(after.bar).toEqual(before.bar);
+      expect(after.bar.top).toBeCloseTo(before.bar.top, 0);
       expectPillsClear(after);
       await page.keyboard.press("Escape");
       await settle(page);

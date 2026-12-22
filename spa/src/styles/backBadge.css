@@ -4,13 +4,13 @@
    icon's box, so the button and the header around it keep their size. */
 .back-badge { position:relative; flex:none; display:block; width:16px; height:16px;
   --badge-ease:var(--motion-slow) var(--motion-ease); }
-.back-badge > i { position:absolute; top:50%; left:50%; width:6.99px; height:1.334px;
+.back-badge > .back-badge-arm { position:absolute; top:50%; left:50%; width:6.99px; height:1.334px;
   border-radius:9px; background:currentColor; transform:translate(-50%, calc(-50% + 2px)) rotate(45deg);
   transition:width var(--badge-ease), height var(--badge-ease), transform var(--badge-ease), background-color var(--badge-ease); }
-.back-badge > i:first-child { transform:translate(-50%, calc(-50% - 2px)) rotate(-45deg); }
-.back-badge:not([data-digits="0"]) > i { width:18px; height:18px; background:var(--accent-fill);
+.back-badge > .back-badge-arm:first-child { transform:translate(-50%, calc(-50% - 2px)) rotate(-45deg); }
+.back-badge:not([data-digits="0"]) > .back-badge-arm { width:18px; height:18px; background:var(--accent-fill);
   transform:translate(-50%, calc(-50% + 0px)) rotate(0deg); }
-.back-badge[data-digits="2"] > i { width:22px; }
+.back-badge[data-digits="2"] > .back-badge-arm { width:22px; }
 
 /* The number arrives once the bubble can hold it and leaves before it closes. */
 .back-badge-number { position:absolute; top:50%; left:50%; transform:translate(-50%, -50%) scale(.5); opacity:0;
@@ -22,6 +22,6 @@
 /* Forced colours drop backgrounds, which are all the shape there is. */
 @media (forced-colors:active) {
   .back-badge { forced-color-adjust:none; color:ButtonText; }
-  .back-badge:not([data-digits="0"]) > i { background:ButtonText; }
+  .back-badge:not([data-digits="0"]) > .back-badge-arm { background:ButtonText; }
   .back-badge-number { color:ButtonFace; }
 }

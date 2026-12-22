@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { SIDE_PANEL_DEVICE, inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { SIDE_PANEL_DEVICE, inboxChatRow, mountSidePanel, openInboxChat, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const modules = { attention: "src/core/inboxAttention.js" };
 let session;
@@ -19,7 +19,7 @@ function installBadgeProbe(selector) {
   const button = () => document.querySelector(selector);
   const box = (node) => { const { x, y, width, height } = node.getBoundingClientRect(); return { x, y, width, height }; };
   const effects = () => button().getAnimations({ subtree: true });
-  const arm = () => button().querySelector(".back-badge > i");
+  const arm = () => button().querySelector(".back-badge-arm");
   window.__badge = {
     publish: (count) => window.__layoutModules.attention.publishUnreadConversations(count),
     read: () => ({ arm: { width: parseFloat(getComputedStyle(arm()).width), height: parseFloat(getComputedStyle(arm()).height) },
@@ -34,7 +34,7 @@ function installBadgeProbe(selector) {
 
 async function openChat(page, basePath, options = {}) {
   await mountSidePanel(page, basePath, { preferred: "one", modules, ...options });
-  await (await inboxChatRow(page)).click();
+  await openInboxChat(page);
   await page.locator(`${BACK} .back-badge`).waitFor({ state: "visible" });
   await page.evaluate(() => Promise.all(document.getAnimations().map((effect) => effect.finished.catch(() => {}))));
   await page.evaluate(installBadgeProbe, BACK);

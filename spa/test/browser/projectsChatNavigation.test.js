@@ -379,7 +379,8 @@ it.each([
       list.locator(".conversation-row").filter({ hasText: "Coordinator for " }).locator("button[data-conversation-key]"),
       list.locator(`${taskKey} button[data-conversation-key]`),
     ];
-    const backLabel = "Back to Inbox";
+    // The seeded chats leave unread conversations, which Back counts (#303).
+    const backLabel = /^Back to Inbox(, \d+ unread conversations?)?$/;
     for (const [kind, row, header, title] of [
       ["agent", rows[0], ".rail-head", ".rail-who"],
       ["task", rows[1], ".task-chat-header", ".task-chat-heading"],
@@ -434,7 +435,7 @@ it.each([
       expect(labels.at(-1)).toBe(split ? (kind === "agent" ? "Conversation menu" : "Open in project") : endLabel);
       expect(measured.controls.at(-1).right).toBeLessThanOrEqual(measured.header.right - measured.endPadding + 0.5);
       if (kind === "agent") expect(labels).toEqual([
-        ...(split ? [] : [backLabel]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
+        ...(split ? [] : [expect.stringMatching(backLabel)]), expect.stringMatching(/^Go to project /), "TUI", expect.stringContaining("Remove "),
         "Conversation menu", ...(split ? [] : [endLabel]),
       ]);
       for (const [index, control] of measured.controls.entries()) {

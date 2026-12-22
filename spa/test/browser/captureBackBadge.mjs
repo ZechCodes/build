@@ -4,7 +4,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { mountSidePanel, openInboxChat, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const directory = process.argv[2] || "/tmp/build-back-badge-303";
 const modules = { attention: "src/core/inboxAttention.js" };
@@ -38,7 +38,7 @@ async function capture(session, name, size, theme) {
   await session.withPage(async ({ page, basePath }) => {
     await mountSidePanel(page, basePath, { preferred: "one", modules });
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
-    await (await inboxChatRow(page)).click();
+    await openInboxChat(page);
     await page.locator(`${BACK} .back-badge`).waitFor({ state: "visible" });
     await page.evaluate(() => Promise.all(document.getAnimations().map((effect) => effect.finished.catch(() => {}))));
     for (const count of [0, 5, 100]) {

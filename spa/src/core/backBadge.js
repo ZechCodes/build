@@ -12,6 +12,7 @@ import { subscribeUnreadConversations, unreadConversations } from "./inboxAttent
 
 const LARGEST_SHOWN = 99;
 const BADGE = "back-badge";
+const ARM = "back-badge-arm";
 const NUMBER = "back-badge-number";
 
 const shownNumber = (count) => (count > 0 ? String(Math.min(count, LARGEST_SHOWN)) : "");
@@ -23,7 +24,7 @@ export function backButtonHtml(className, attributes) {
   const count = unreadConversations();
   const label = backLabel(count);
   const number = shownNumber(count);
-  return `<button type="button" class="${className}" ${attributes} aria-label="${label}" title="${label}"><span class="${BADGE}" data-digits="${number.length}" aria-hidden="true"><i></i><i></i><span class="${NUMBER}">${number}</span></span></button>`;
+  return `<button type="button" class="${className}" ${attributes} aria-label="${label}" title="${label}"><span class="${BADGE}" data-digits="${number.length}" aria-hidden="true"><span class="${ARM}"></span><span class="${ARM}"></span><span class="${NUMBER}">${number}</span></span></button>`;
 }
 
 function paintBadge(badge, count) {

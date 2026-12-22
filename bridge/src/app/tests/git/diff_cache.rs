@@ -36,28 +36,40 @@ async fn poll_board(handler: &FrameHandler) {
         .expect("the poll does not panic");
 }
 
-/// Invoke the lifecycle/background producer explicitly. Snapshot polls never
-/// start cache work; this is the same maintenance tick the daemon schedules.
+/// A producer could run a gated compute inline. Bound the join so unwinding
+/// drops the caller's gate and releases the blocking thread in that case.
+async fn run_diff_producer<T: Send + 'static>(
+    label: &str,
+    produce: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::task::spawn_blocking(produce),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("{label} did not return within 30s"))
+    .unwrap_or_else(|err| panic!("{label} failed: {err}"))
+}
+
+/// Invoke the direct board producer. Snapshot polls never start cache work.
 async fn produce_board_observations(state: &Arc<AppMutex>) {
     let state = Arc::clone(state);
-    tokio::task::spawn_blocking(move || {
+    run_diff_producer("board observation producer", move || {
         let mut app = state.lock().unwrap();
         app.board_list();
         app.publish_snapshot_projection();
     })
-    .await
-    .expect("board observation producer does not panic");
+    .await;
 }
 
 async fn refresh_external_observations(state: &Arc<AppMutex>) {
     let state = Arc::clone(state);
-    tokio::task::spawn_blocking(move || {
+    run_diff_producer("external observation producer", move || {
         let mut app = state.lock().unwrap();
         let project = app.project_at(0).id.clone();
         app.rescan_external_worktrees(&project);
     })
-    .await
-    .expect("external observation producer does not panic");
+    .await;
 }
 
 async fn board_with_branch(handler: &FrameHandler, branch: &str) -> Value {
@@ -274,8 +286,8 @@ async fn a_refresh_overtaken_by_a_mutation_publishes_nothing() {
     );
 }
 
-/// A maintenance pass must dispatch with the app guard released, and the
-/// worker must enter Git without an app guard of its own.
+/// Maintenance dispatches after releasing the app guard. Both maintenance
+/// and the direct board producer must compute with no app guard of their own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_diff_is_computed_while_the_app_mutex_is_held() {
     let (dir, repo) = init_repo();
@@ -307,7 +319,7 @@ async fn no_diff_is_computed_while_the_app_mutex_is_held() {
         .collect::<Vec<_>>()
     };
 
-    assert_maintenance_diff_jobs(&state, &keys).await;
+    assert_diff_jobs(&state, &keys, DiffProducer::Maintenance).await;
     let stat = seeded_run_stat(&handler, &run).await;
     assert!(
         stat["uncommitted"]["files_changed"]
@@ -316,8 +328,14 @@ async fn no_diff_is_computed_while_the_app_mutex_is_held() {
         "the first refresh counted the new file: {stat}"
     );
     state.lock().unwrap().force_stale_diff_caches = true;
-    assert_maintenance_diff_jobs(&state, &keys).await;
+    assert_diff_jobs(&state, &keys, DiffProducer::Maintenance).await;
+    assert_diff_jobs(&state, &keys, DiffProducer::BoardList).await;
     poll_board(&handler).await;
+}
+
+enum DiffProducer {
+    Maintenance,
+    BoardList,
 }
 
 type DiffObservation = (DiffCacheKey, DiffJobPhase, bool);
@@ -342,32 +360,39 @@ fn assert_diff_off_lock((key, phase, held): DiffObservation) -> (DiffCacheKey, D
     (key, phase)
 }
 
-async fn assert_maintenance_diff_jobs(state: &Arc<AppMutex>, keys: &[DiffCacheKey]) {
+async fn assert_diff_jobs(state: &Arc<AppMutex>, keys: &[DiffCacheKey], producer: DiffProducer) {
     let (observer, mut observations) = observe_diff_guard();
     state.lock().unwrap().diff_compute_observer = Some(observer);
+    let phases: &[_] = match producer {
+        DiffProducer::Maintenance => {
+            let worker = Arc::clone(state);
+            run_diff_producer("maintenance producer", move || {
+                AppState::republish_isolation(&worker)
+            })
+            .await
+            .unwrap();
+            &[DiffJobPhase::Dispatch, DiffJobPhase::Compute]
+        }
+        DiffProducer::BoardList => {
+            produce_board_observations(state).await;
+            // board_list may schedule jobs under the guard.
+            &[DiffJobPhase::Compute]
+        }
+    };
     let mut expected = keys
         .iter()
-        .cloned()
-        .flat_map(|key| {
-            [
-                (key.clone(), DiffJobPhase::Dispatch),
-                (key, DiffJobPhase::Compute),
-            ]
-        })
+        .flat_map(|key| phases.iter().map(|&phase| (key.clone(), phase)))
         .collect::<HashSet<_>>();
 
-    let worker = Arc::clone(state);
-    tokio::task::spawn_blocking(move || AppState::republish_isolation(&worker))
-        .await
-        .unwrap()
-        .unwrap();
     tokio::time::timeout(Duration::from_secs(30), async {
         while !expected.is_empty() {
             let next = observations
                 .recv()
                 .await
                 .expect("diff observer is installed");
-            expected.remove(&assert_diff_off_lock(next));
+            if phases.contains(&next.1) {
+                expected.remove(&assert_diff_off_lock(next));
+            }
         }
         // The next pass must get new claims for the same entries.
         while {
@@ -377,11 +402,13 @@ async fn assert_maintenance_diff_jobs(state: &Arc<AppMutex>, keys: &[DiffCacheKe
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         while let Ok(next) = observations.try_recv() {
-            assert_diff_off_lock(next);
+            if phases.contains(&next.1) {
+                assert_diff_off_lock(next);
+            }
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("maintenance did not settle its diffs, missing {expected:?}"));
+    .unwrap_or_else(|_| panic!("diff producer did not settle its jobs, missing {expected:?}"));
 }
 
 #[test]
@@ -646,11 +673,16 @@ async fn an_out_of_band_worktree_id_is_refused_and_claims_one_scan() {
     let worktree_id = crate::worktree::external_worktree_id(&canonical);
     let gate = gate_scan_computes(&state);
 
-    let refused = state
-        .lock()
-        .unwrap()
-        .resolve_external_worktree(&project_id, &worktree_id)
-        .expect_err("the cache cannot know about a worktree made behind Build's back");
+    let worker = Arc::clone(&state);
+    let (project, worktree) = (project_id.clone(), worktree_id.clone());
+    let refused = run_diff_producer("external worktree resolution", move || {
+        worker
+            .lock()
+            .unwrap()
+            .resolve_external_worktree(&project, &worktree)
+    })
+    .await
+    .expect_err("the cache cannot know about a worktree made behind Build's back");
     assert!(
         refused.contains(&worktree_id) && refused.contains("scan now running"),
         "the refusal names the id and what will resolve it: {refused}"

@@ -1,6 +1,6 @@
 name: Bridge timing tests
 
-# Opt-in timing tests the default run ignores (#280, #289, #709, #738, #741, #751, #771, #890, #902, #1239):
+# Opt-in timing checks (#280, #289, #709, #738, #741, #751, #771, #890, #902, #1239, #1779):
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
@@ -21,8 +21,10 @@ name: Bridge timing tests
 # the four owner-commit native snapshot scale rows at 16 and 32 agents per run,
 # stalled_stream_leaves_push_latency_p50_p95
 # (src/http/runtime/tests/subscriptions/stream_bounds.rs), term.list with both
-# AppState and the screen mutex held, term.list before and after closing a
-# shell with an unrelated plan borrowed, and the terminal witnesses in
+# AppState and the screen mutex held, term.list after creating a shell and
+# before and after closing one with an unrelated plan borrowed, native reads
+# with the app mutex held, cached diffstat and board replies during refresh,
+# and the terminal witnesses in
 # src/http/runtime/terminal/tests/snapshot_slots.rs:
 # mounted_tls_lost_close_stops_spa_ticket_requests,
 # mounted_tls_trickling_readers_recover_both_snapshot_slots,
@@ -33,10 +35,11 @@ name: Bridge timing tests
 # and mounted_tls_real_browser_recovers_maximal_snapshot remain manual.
 # They compare wall-clock times against
 # fixed ceilings, which a machine running other suites breaks with nothing wrong in
-# the bridge, so they are out of `cargo test` and run here instead, alone on a
-# fresh runner. The git, PTY flood, maintenance guard and terminal witnesses use the debug profile; the busy lock-hold,
-# MCP read, terminal roster, SSE push latency and task-carrier regressions use the release profile
-# the local shipping build uses. Stream order and delivery beside a stalled client
+# the bridge, so the ceilings are checked here, alone on a fresh runner.
+# The git, PTY flood, maintenance guard and terminal witnesses use the debug profile.
+# Busy lock holds, MCP and native reads, terminal roster and cached board replies,
+# SSE push latency and task-carrier checks use the local shipping release profile.
+# Stream order and delivery beside a stalled client
 # stay in default tests. The carrier's content/protocol/reporting/byte checks still run in
 # default tests through the same twelve-scenario fixture.
 # Owner-commit correctness still runs at one and four agents per run in both conversation shapes.

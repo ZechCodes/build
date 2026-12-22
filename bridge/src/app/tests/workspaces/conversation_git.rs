@@ -174,6 +174,31 @@ fn task_identity_publication_reuses_observed_paths() {
     }
 }
 
+/// Every agent row renders its configured compaction threshold. Resolving the
+/// owner's workspace for it must read observed paths, never the disk.
+#[test]
+fn agent_digests_reuse_observed_paths() {
+    for shared_root in [false, true] {
+        let (_tmp, mut state, owners) = ownership_fixture(16, shared_root);
+        add_tip_agents(&mut state, 4);
+        state.initialize_snapshot_projection();
+        let (digests, canonicalizations) =
+            crate::app::workspaces::count_path_canonicalizations(|| {
+                owners
+                    .iter()
+                    .flat_map(|(owner, _)| {
+                        state.agent_digests(owner, crate::app::DigestScope::List)
+                    })
+                    .collect::<Vec<_>>()
+            });
+        assert_eq!(digests.len(), 4 * owners.len());
+        assert_eq!(
+            canonicalizations, 0,
+            "agent digests probed warmed paths (shared_root={shared_root})"
+        );
+    }
+}
+
 /// Ownership work belongs to the publication producer, while the immutable
 /// reader must do none. Bound the complete producer at both #672 sizes and
 /// retain the once-per-entity bound when the roster grows from one to four.

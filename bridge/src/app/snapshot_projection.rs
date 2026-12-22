@@ -212,19 +212,42 @@ impl AppState {
     pub(in crate::app) fn publish_snapshot_projection_observed(
         &self,
         timing: &mut BoardNoticeTiming,
-    ) {
+        refill: Option<&str>,
+    ) -> bool {
+        let incremental = refill.and_then(|run_id| {
+            timing.measure(BoardNoticePhase::SnapshotPrepare, || {
+                self.prepare_run_stat_refill_snapshot(run_id)
+            })
+        });
+        if let Some((delta, base)) = incremental {
+            if self.commit_snapshot_projection_timed(timing, delta, base) {
+                return true;
+            }
+        }
         let prepared = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
             self.prepare_snapshot_projection()
         });
-        if let Some((delta, base)) = prepared {
-            timing.snapshot_runs += 1;
-            timing.full_snapshot_runs += 1;
-            timing.measure(BoardNoticePhase::SnapshotCommit, || {
-                self.publish_prepared_snapshot_projection(delta);
-                // Retain the capture's root through the commit, as before.
-                drop(base);
-            });
-        }
+        let Some((delta, base)) = prepared else {
+            return false;
+        };
+        timing.full_snapshot_runs += 1;
+        self.commit_snapshot_projection_timed(timing, delta, base)
+    }
+
+    fn commit_snapshot_projection_timed(
+        &self,
+        timing: &mut BoardNoticeTiming,
+        delta: SnapshotDelta,
+        base: Arc<ReadView>,
+    ) -> bool {
+        timing.snapshot_runs += 1;
+        timing.measure(BoardNoticePhase::SnapshotCommit, || {
+            let accepted = self.publish_projection_observed(&delta, |_| {});
+            drop(delta);
+            // Keep the capture's root through the commit.
+            drop(base);
+            accepted
+        })
     }
 
     fn prepare_snapshot_projection(&self) -> Option<(SnapshotDelta, Arc<ReadView>)> {

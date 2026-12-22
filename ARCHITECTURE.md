@@ -3869,11 +3869,18 @@ and provisioning retry check that hold before modifying the manifest.
 Workspace deletion captures the owning project at admission and retains the
 removed conversation's message timestamps for that project's inbox at settlement.
 
-Diff refresh publishes changed run stats from a snapshot assembled outside
-the app guard. A newer snapshot can invalidate the assembled update. Two
-rejected attempts lead to one synchronous publication from current state so
-Git subscribers still receive the committed refresh. That fallback logs
-`fallback=sync` with its attempt count under the diff refresh label.
+A first run-stat fill uses the full board publisher. Refilling an invalidated
+stat for a published run can refresh just that owner and its dependencies
+while holding the install guard. A changed layout or pending broader
+publication uses the full path. The board notice follows installation of the
+read and push rows. If the refill cannot publish yet, the next accepted full
+snapshot carries the deferred board notice.
+
+When a refresh replaces a cached run stat, it publishes from a snapshot
+assembled outside the app guard. A newer snapshot can invalidate the assembled
+update. Two rejected attempts lead to one synchronous publication from current
+state so Git subscribers still receive the committed refresh. That fallback
+logs `fallback=sync` with its attempt count under the diff refresh label.
 
 Run stats, checkout scans and workspace summaries all count a dirty checkout
 against a base tree, and `bridge/src/diff/counts.rs` keeps the last count of each

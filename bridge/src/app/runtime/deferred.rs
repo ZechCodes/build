@@ -1399,7 +1399,11 @@ impl AppState {
     }
 
     /// A run-stat insert changes the board without settling an entity edit.
-    pub(in crate::app) fn note_run_stat_insert_observed(&self, timing: &mut BoardNoticeTiming) {
+    pub(in crate::app) fn note_run_stat_insert_observed(
+        &self,
+        timing: &mut BoardNoticeTiming,
+        refill: Option<&str>,
+    ) {
         timing.board_calls += 1;
         let mut ran_registry = false;
         timing.measure(BoardNoticePhase::RegistryReconcile, || {
@@ -1411,9 +1415,15 @@ impl AppState {
             self.defer_maintenance_notice(lists)
         });
         if !deferred {
-            self.publish_read_metadata_observed(timing);
+            let published = self.publish_read_metadata_observed(timing, refill);
             timing.measure(BoardNoticePhase::NoticeWatchers, || {
-                self.changes.note_board_lists(lists);
+                if published || refill.is_none() {
+                    self.changes.note_board_lists(lists);
+                } else {
+                    // The cache is fresh. Hold the refill's notice until the
+                    // next accepted full snapshot exposes it to readers.
+                    self.defer_board_notice_until_snapshot(lists);
+                }
             });
         }
         timing.measure(BoardNoticePhase::WatcherRoots, || {
@@ -1500,7 +1510,7 @@ impl AppState {
             self.defer_maintenance_notice(lists)
         });
         if !deferred {
-            self.publish_read_metadata_observed(timing);
+            self.publish_read_metadata_observed(timing, None);
         }
         timing.measure(BoardNoticePhase::NoticeWatchers, || {
             if !deferred {

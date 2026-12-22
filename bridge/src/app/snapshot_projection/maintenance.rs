@@ -78,16 +78,20 @@ impl MaintenanceInstall<'_> {
 }
 
 impl AppState {
-    pub(in crate::app) fn defer_maintenance_notice(&self, mut lists: BoardLists) -> bool {
+    pub(in crate::app) fn defer_maintenance_notice(&self, lists: BoardLists) -> bool {
         if !self.installing_maintenance {
             return false;
         }
+        self.defer_board_notice_until_snapshot(lists);
+        true
+    }
+
+    pub(in crate::app) fn defer_board_notice_until_snapshot(&self, mut lists: BoardLists) {
         let pending = &self.maintenance_notice;
         if let Some((_, previous)) = pending.get() {
             lists.merge(previous);
         }
         pending.set(Some((self.read_view.next_version(), lists)));
-        true
     }
 
     /// Rejected or superseded projections leave the notice for the next

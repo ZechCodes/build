@@ -882,7 +882,8 @@ impl AppState {
         let insert = if let InstalledRefresh::RunStatInserted { run_id, fill } = &installed {
             debug_assert!(self.board.diff().run_stat(run_id).is_some());
             let mut notice = BoardNoticeTiming::default();
-            self.note_run_stat_insert_observed(&mut notice);
+            let refill = (*fill == RunStatFill::Refill).then_some(run_id.as_str());
+            self.note_run_stat_insert_observed(&mut notice, refill);
             Some(RunStatInsertTiming {
                 fill: *fill,
                 notice,

@@ -30,14 +30,22 @@ impl AppState {
         })))
     }
 
+    /// Keep past readings beside the bridge's other state.
+    pub fn with_device_metric_history(mut self) -> Self {
+        let metrics = DeviceMetricsService::this_machine().with_history_in(&self.state_root);
+        self.device_metrics = Arc::new(metrics);
+        self
+    }
+
     /// Keep CPU and memory sampled for as long as the app lives, so the first
-    /// request after a quiet spell already has a CPU value.
+    /// request after a quiet spell already has a CPU value and history has no
+    /// gap. Writing history may block, so each sample has a blocking thread.
     pub fn spawn_device_metrics_sampler(state: &Arc<AppMutex>) {
         let metrics = Arc::downgrade(&state.lock().unwrap().device_metrics);
         tokio::spawn(async move {
             while let Some(metrics) = metrics.upgrade() {
-                metrics.sample();
-                drop(metrics);
+                // A sample that panicked costs its own reading, not the rest.
+                let _ = tokio::task::spawn_blocking(move || metrics.sample()).await;
                 tokio::time::sleep(SAMPLE_INTERVAL).await;
             }
         });

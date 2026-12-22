@@ -359,6 +359,13 @@ const pushRow = async (row = payload) => {
   await flush();
 };
 
+/** The box is there to write in, and nothing can leave it: no agent the rail
+ *  has read is behind it yet. */
+const expectHeldComposer = () => {
+  expect(railHost().querySelector("#railinput")).not.toBeNull();
+  expect(railHost().querySelector("#railsend").disabled).toBe(true);
+};
+
 beforeEach(async () => {
   lazy.enabled = false;
   conversationReadReceipts.enabled = false;
@@ -1464,7 +1471,7 @@ describe("the rail over a machine that is asked nothing", () => {
 
     const body = railHost().querySelector("#rail-body");
     expect(body.textContent).toContain("remembered cached words");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expectHeldComposer();
 
     deliverRoster({
       task_id: "plan-1",
@@ -1494,7 +1501,7 @@ describe("the rail over a machine that is asked nothing", () => {
     await flush();
     const body = railHost().querySelector("#rail-body");
     expect(body.textContent).toContain("workspace words before roster");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expectHeldComposer();
 
     await writeRailWorkItem(branchRow({ agents: [agent({ id: "ag-first", ordinal: 1 })] }));
     await flush();
@@ -2281,8 +2288,8 @@ describe("the rail over a machine that is asked nothing", () => {
     await writeRailThread("run-3", "ag-1", { items: [said(1, "Already cached words")] });
     rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", projectId: "p1", workspaceId: "ws-unwatched" }));
     await flush();
-    expect(headWho()).toBe("New agent");
-    expect(railHost().querySelector("#railinput")).toBeNull();
+    expect(headWho()).toBe("Agent");
+    expectHeldComposer();
 
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "feed" }, {
       items: [], runs: [{ run_id: "run-3", project_id: "p1", agents: [agent({ watched: false })] }],
@@ -9219,6 +9226,24 @@ describe("a link to an agent the cached roster does not hold yet", () => {
       railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
       await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("half a thought"));
       expect(callsTo("thread.post")).toEqual([]);
+    });
+
+    it("keeps what was written for the missing agent, for that agent alone", async () => {
+      await follow({ panelOpen: true });
+      expectHeldComposer();
+      const input = panel().querySelector("#railinput");
+      input.value = "written while waiting";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+
+      railHost().querySelector(`[data-agent="${side.fallback}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railsend").title).toBe("Send message"));
+      expect(panel().querySelector("#railinput").value).toBe("");
+
+      await arrive();
+      railHost().querySelector(`[data-agent="${NEW_AGENT}"]`).click();
+      await vi.waitFor(() => expect(panel().querySelector("#railinput").value).toBe("written while waiting"));
+      expect(callsTo("thread.post")).toEqual([]);
+      expect(callsTo("agent.add")).toEqual([]);
     });
 
     it("keeps the agent the reader picked before the roster arrived", async () => {

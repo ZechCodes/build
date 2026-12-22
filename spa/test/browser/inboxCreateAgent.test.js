@@ -40,13 +40,17 @@ async function seed() {
     await write("row", row, owner);
     if (owner === "project-run") await write("project-agents", row, owner);
   };
-  window.__roster = (owner) => writeRoster(owner, [agent("ag-new", "New agent", { ordinal: 2, project_role: "worker", topic: "Fresh work" })]);
+  const made = (over) => agent("ag-new", "New agent", { ordinal: 2, project_role: "worker", conversation_id: "chat-new",
+    thread_id: "thread-new", thread_generation_revision: 1, ...over });
+  window.__roster = (owner) => writeRoster(owner, [made({ topic: "Fresh work" })]);
+  // A roster read before the agent was made, landing after it.
+  window.__staleRoster = (owner) => writeRoster(owner);
 
   window.__asked = [];
   const answers = {
     "project.ensure_conversation": { entity_id: "project-run" },
     "workspace.ensure_conversation": { entity_id: "workspace-run" },
-    "agent.add": { agent: { id: "ag-new" } },
+    "agent.add": { created: true, agent: made() },
     "thread.post": { posted_sequence: 1 },
   };
   const call = (method, params) => {
@@ -91,40 +95,119 @@ const asked = (page, method) => page.evaluate((name) => window.__asked.filter((o
 const settled = (page) => page.evaluate(() => new Promise((done) => setTimeout(done, 400)));
 const place = (page) => page.evaluate(() => location.hash);
 const composer = (page) => page.locator("#agent-rail #railinput");
+const sendButton = (page) => page.locator("#agent-rail #railsend");
 
-it.each(Object.keys(PLACEMENTS).flatMap((placement) => [
-  { placement, form: "desktop", width: 1440, height: 840 },
-  { placement, form: "phone", width: 390, height: 760 },
-]))("opens the new $placement agent on $form when its roster is late", async ({ placement, form, width, height }) => {
+/** How late the roster is in these tests. Controls that wait for it cannot be
+ *  on screen sooner. */
+const ROSTER_DELAY_MS = 5000;
+
+/** Runs in the page: note when the open chat first offers its composer, and
+ *  deliver the roster late. */
+function startClock({ owner, delay }) {
+  const started = performance.now();
+  window.__composerAfter = null;
+  const look = () => {
+    const input = document.querySelector("#agent-rail #railinput");
+    if (input?.getBoundingClientRect().height && location.hash.includes("ag-new")) window.__composerAfter = Math.round(performance.now() - started);
+    else requestAnimationFrame(look);
+  };
+  look();
+  if (delay) setTimeout(() => window.__roster(owner), delay);
+}
+
+async function openInbox(page, basePath) {
+  page.setDefaultTimeout(8000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+  await loadChatOverviewModules(page, basePath, modules);
+  await page.evaluate(seed);
+}
+
+const FORMS = [
+  { form: "desktop", width: 1440, height: 840 },
+  { form: "phone", width: 390, height: 760 },
+];
+const CASES = Object.keys(PLACEMENTS).flatMap((placement) => FORMS.map((form) => ({ placement, ...form })));
+
+it.each(CASES)("offers the new $placement agent's composer on $form before its late roster", async ({ placement, form, width, height }) => {
   const { owner, hash } = PLACEMENTS[placement];
   await session.withPage(async ({ page, basePath }) => {
-    page.setDefaultTimeout(8000);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
-    await loadChatOverviewModules(page, basePath, modules);
-    await page.evaluate(seed);
+    await openInbox(page, basePath);
+    await page.evaluate(startClock, { owner, delay: ROSTER_DELAY_MS });
     await createAgent(page, placement);
-
     await expect.poll(() => place(page)).toBe(hash);
     await settled(page);
-    expect(await composer(page).count()).toBe(0);
     await captureLayout(page, `inbox-create-${placement}-${form}-waiting.png`);
+    await expect.poll(() => page.evaluate(() => window.__composerAfter), { timeout: 8000 }).not.toBeNull();
+    const after = await page.evaluate(() => window.__composerAfter);
+    console.info(`composer after ${after} ms (${placement}, ${form}, roster at ${ROSTER_DELAY_MS} ms)`);
+    expect(after).toBeLessThan(ROSTER_DELAY_MS / 2);
+  }, { width, height });
+}, 60_000);
 
-    await page.evaluate((name) => window.__roster(name), owner);
-    await composer(page).waitFor({ state: "attached" });
+it.each(CASES)("writes to the new $placement agent on $form while its roster is late", async ({ placement, form, width, height }) => {
+  const { owner, hash } = PLACEMENTS[placement];
+  await session.withPage(async ({ page, basePath }) => {
+    await openInbox(page, basePath);
+    await createAgent(page, placement);
+    await expect.poll(() => place(page)).toBe(hash);
+    await composer(page).fill("for the new agent");
+    // The list it is not on yet is read again, and does not move the reader.
+    await page.evaluate((name) => window.__staleRoster(name), owner);
     await settled(page);
     expect(await place(page)).toBe(hash);
-    expect(await page.locator("#agent-rail .chat-head-title").textContent()).toBe("Fresh work");
+    expect(await composer(page).inputValue()).toBe("for the new agent");
+
+    await page.evaluate((name) => window.__roster(name), owner);
+    await expect.poll(() => page.locator("#agent-rail .chat-head-title").textContent()).toBe("Fresh work");
+    await settled(page);
+    expect(await place(page)).toBe(hash);
+    expect(await composer(page).inputValue()).toBe("for the new agent");
     await captureLayout(page, `inbox-create-${placement}-${form}-arrived.png`);
 
-    await composer(page).evaluate((input) => {
-      input.value = "for the new agent";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      document.querySelector("#agent-rail #railsend").click();
-    });
+    await sendButton(page).click();
     await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
     expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
     expect(await asked(page, "agent.add")).toHaveLength(1);
+  }, { width, height });
+}, 60_000);
+
+it.each(CASES)("sends to the new $placement agent on $form before any roster names it", async ({ placement, width, height }) => {
+  const { owner } = PLACEMENTS[placement];
+  await session.withPage(async ({ page, basePath }) => {
+    await openInbox(page, basePath);
+    await createAgent(page, placement);
+    await composer(page).fill("sent at once");
+    await sendButton(page).click();
+    await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
+    expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
+    expect(await asked(page, "agent.add")).toHaveLength(1);
+  }, { width, height });
+}, 60_000);
+
+/** A link this device knows nothing about: the id alone confirms no one. */
+it.each(CASES)("holds the message for a linked $placement agent on $form until the roster names it", async ({ placement, form, width, height }) => {
+  const { owner, hash } = PLACEMENTS[placement];
+  await session.withPage(async ({ page, basePath }) => {
+    await openInbox(page, basePath);
+    await page.evaluate((link) => { location.hash = link; }, hash);
+    await composer(page).fill("words for the linked agent");
+    await settled(page);
+    expect(await sendButton(page).isDisabled()).toBe(true);
+    await composer(page).press("Control+Enter");
+    await captureLayout(page, `linked-agent-${placement}-${form}-waiting.png`);
+    expect(await asked(page, "thread.post")).toEqual([]);
+    expect(await asked(page, "agent.add")).toEqual([]);
+
+    await page.evaluate((name) => window.__roster(name), owner);
+    await expect.poll(() => sendButton(page).isDisabled()).toBe(false);
+    expect(await composer(page).inputValue()).toBe("words for the linked agent");
+    expect(await composer(page).evaluate((input) => document.activeElement === input)).toBe(true);
+    expect(await page.locator("#agent-rail .rail-chat-loading").count()).toBe(0);
+    await sendButton(page).click();
+    await expect.poll(() => asked(page, "thread.post")).toHaveLength(1);
+    expect((await asked(page, "thread.post"))[0]).toMatchObject({ entity_id: owner, agent_id: "ag-new" });
+    expect(await asked(page, "agent.add")).toEqual([]);
   }, { width, height });
 }, 60_000);
 

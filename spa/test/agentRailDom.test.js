@@ -3313,9 +3313,11 @@ describe("the strip's watched agents (#105)", () => {
 
     it("leaves an unwatched project agent off the strip until it is opened, and takes it away on leaving", async () => {
       await mountWorkspace(false);
-      await waitForRailPaint(() => expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy());
-      expect(projectBubble()).toBeNull();
-      expect(railHost().querySelector('.rail-sep')).toBeNull();
+      await waitForRailPaint(() => {
+        expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy();
+        expect(projectBubble()).toBeNull();
+        expect(railHost().querySelector('.rail-sep')).toBeNull();
+      });
 
       railHost().querySelector(".rail-overview-toggle").click();
       await vi.waitFor(() => expect(overviewRow("ag-project")).toBeTruthy());

@@ -122,7 +122,7 @@ export async function assertEdgeInput(page, switcher, input, panel = "open") {
     expect.soft(events.map(({ switcher, railHead }) => ({ switcher, railHead })), edge)
       .toEqual(Array(3).fill({ switcher: true, railHead: false }));
     expect.soft(expanded, edge).toBe("true");
-    expect.soft(await page.locator('.tb-picker[data-list="workspaces"]').count(), edge).toBe(1);
+    expect.soft(await page.locator('.tb-picker').count(), edge).toBe(1);
     expect.soft(panelOpen, edge).toBe(false);
     expect.soft(filters.length, edge).toBeLessThanOrEqual(1);
     expect.soft(filters.includes(true), edge).toBe(true);

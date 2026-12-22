@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { searchRowSelector } from "./globalSearchPage.mjs";
 import { captureLayout, loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
 import { mountNavigationBreadcrumbs, navigationAppShim, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 let session;
@@ -43,11 +44,10 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
     expect(measured.bar).toBe(44);
     expect(measured.scrollWidth).toBeLessThanOrEqual(width);
     await (await showPanelSearch(page)).click();
-    const projectRow = page.locator('[data-project="nav-device/build"]');
+    const projectRow = page.locator(searchRowSelector("project", "nav-device/build"));
     expect(await projectRow.locator("[data-kind]").getAttribute("aria-hidden")).toBe("true");
     expect(await projectRow.textContent()).toContain("Workshop");
     expect(await projectRow.ariaSnapshot()).toContain("Build");
-    expect(await page.locator('[data-navigation-browse-project="nav-device/build"]').getAttribute("aria-label")).toContain("Workshop");
     const geometry = await page.evaluate(() => {
       const badges = [...document.querySelectorAll('.identity-badge')].filter(node => node.getBoundingClientRect().width);
       const measure = () => badges.map(node => {

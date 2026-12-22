@@ -96,5 +96,14 @@ export function openModal({
       document.addEventListener("keydown", onKeydown, { capture: true });
     }
   };
-  return { body: dialog, close, setVisible, isClosing: () => closing !== null };
+  // A reveal starts a beat after it is asked for, and a hidden field cannot be
+  // focused. This lets one take the keyboard inside the opening gesture.
+  const admitFocus = () => {
+    for (const element of [scrim, dialog]) {
+      if (!element.hidden) continue;
+      element.style.opacity = "0"; // the reveal's own property: it gives it back
+      element.hidden = false;
+    }
+  };
+  return { body: dialog, close, setVisible, admitFocus, isClosing: () => closing !== null };
 }

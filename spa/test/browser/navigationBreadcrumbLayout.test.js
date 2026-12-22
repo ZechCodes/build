@@ -1,3 +1,4 @@
+import { searchInputSelector, searchRowSelector } from "./globalSearchPage.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim, mountNavigationBreadcrumbs, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
@@ -34,9 +35,10 @@ it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_
     for (const selector of [panelSearchSelector, '[data-select="workspace"]']) {
       await activate(page, selector, method);
       expect(await page.evaluate(() => window.__navigationHarness.focusInGesture)).toBe(true);
-      expect(await page.locator(".tb-filter").evaluate((field) => document.activeElement === field)).toBe(true);
+      const [field, panel] = selector === panelSearchSelector ? [searchInputSelector, ".inbox-search-panel"] : [".tb-filter", ".tbmenu"];
+      expect(await page.locator(field).evaluate((element) => document.activeElement === element)).toBe(true);
       await page.keyboard.press("Escape");
-      await page.waitForSelector(".tbmenu", { state: "detached" });
+      await page.waitForSelector(panel, { state: "hidden" });
       expect(await page.locator(selector).evaluate((button) => document.activeElement === button)).toBe(true);
       if (selector === panelSearchSelector && await page.locator("#inbox-open").isVisible()) {
         // A phone's open Inbox covers its opener, so its own X closes it (#236).
@@ -143,7 +145,7 @@ it("B4 duplicate project names expose their cached device qualifier", async () =
     expect(await project.getAttribute("aria-label")).toContain("Workshop");
     expect(await project.textContent()).toContain("Workshop");
     await (await showPanelSearch(page)).tap();
-    expect(await page.locator('[data-project="second-device/build"]').textContent()).toContain("Laptop");
+    expect(await page.locator(searchRowSelector("project", "second-device/build")).textContent()).toContain("Laptop");
   }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);
 

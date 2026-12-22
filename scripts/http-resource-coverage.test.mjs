@@ -365,7 +365,8 @@ const sourceFingerprintParts = {
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
   "app.js": ["0d2958c2", "748264ff", "c4c26b6d", "56365270", "79e8f664", "b258f2dd", "45afb456", "08243449"],
-  "appState.js": ["43f33c11", "d7043bc4", "31680db8", "3727675e", "eab33e8b", "9bb601fa", "b52d96e6", "2f4be9c4"],
+  // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
+  "appState.js": ["54d92e4a", "fe086be1", "882747f2", "eb93952a", "854ca457", "b036483b", "c7fbb267", "b85c639b"],
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
@@ -485,13 +486,16 @@ const sourceFingerprintParts = {
   // #1310: redraw from the device cache readback with the existing RPC call sites.
   // #206: the project menu hands its choice back as a DOM event to the same four actions; RPC call sites and assignment edges are unchanged.
   // #254: read an omitted watched in the unwatch reply as off; RPC call sites and params are unchanged.
-  "core/inboxView.js": ["3c0ef05d", "8831ac75", "dac87c8d", "5af42fab", "500286a0", "962070cc", "9dd13206", "2a4fdcf3"],
+  // #234: the device filter is a list. creationDevice() names a creation target only when one device is chosen, as the same string or null the editors took before.
+  // #234: mountInboxSearch replaces openJumpFrom. Search reads cached rows and opens results through openConversation or navigation; tasks.unwatch, entity.dismiss and branch.finish call sites are unchanged.
+  "core/inboxView.js": ["2fd14d1e", "38d4339b", "6027be37", "a83bdbcf", "c90b6593", "618fe55e", "cdcb61f2", "0e493fa7"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
   "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
-  "core/navigationVisits.js": ["f8d32f7a", "6bf64af6", "81866475", "02ebd8fc", "3a0be61c", "c9f0d9f3", "e1cc0c06", "dd4dc05a"],
+  // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
+  "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],
   "core/pathProbe.js": ["1518fd69", "692eec10", "f8018014", "c81c6ee1", "4edda84e", "efee05d6", "472437de", "73c96fea"],
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],

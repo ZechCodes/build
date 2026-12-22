@@ -150,6 +150,12 @@ describe("what the press says", () => {
       .toBe("tasks-spa · Agent 1 +1");
   });
 
+  it("says how many more are chosen in words", () => {
+    const chosen = ["agent:a1", "user", "agent:a2"];
+    expect(menuPressLabel({ name: "Assignee", options: ASSIGNEES, chosen, summary: "more" }))
+      .toBe("tasks-spa · Agent 1 & 2 more");
+  });
+
   it("falls back to the value when nothing on offer names it", () => {
     expect(menuPressLabel({ name: "Labels", options: LABELS, chosen: ["gone"] })).toBe("gone");
   });

@@ -21,11 +21,10 @@ try {
         for (const select of ["workspace", "project"]) {
           const control = select === "project" ? await showPanelSearch(page) : page.locator('[data-select="workspace"]');
           if (width < 900) await control.tap(); else await control.click();
-          await page.locator(".tb-filter").waitFor();
-          await page.waitForFunction(() => document.activeElement?.matches(".tb-filter"));
+          await page.waitForFunction(() => document.activeElement?.matches(".tb-filter, .global-search-input"));
           await page.screenshot({ animations: "disabled", caret: "initial", path: `${output}/${stem}-${select}-switcher-search-focused.png` });
           manifest.push({ phase, width, theme, longNames, switcher: select, focused: true, synchronousFocus: await page.evaluate(() => window.__navigationHarness.focusInGesture) });
-          await page.keyboard.press("Escape"); await page.locator(".tbmenu").waitFor({ state: "detached" });
+          await page.keyboard.press("Escape"); await page.locator(select === "project" ? ".inbox-search-panel" : ".tbmenu").waitFor({ state: "hidden" });
         }
       }, viewport);
     }

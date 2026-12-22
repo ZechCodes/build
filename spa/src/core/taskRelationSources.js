@@ -9,11 +9,12 @@
 //                       that name them; `more` reads further ones, or null
 //     dispose()
 import { ICON_HOURGLASS, ICON_LIST_TREE, ICON_LOCK } from "./icons.js";
+import { subscribeCache } from "./localCache.js";
 import { createTaskBlocksFeed } from "./taskBlocksFeed.js";
 import { isDoneSubtask, subtaskLists } from "./taskSubtaskSectionRender.js";
 import { createTaskWaitingOnActions } from "./taskWaitingOnActions.js";
 import { waitingOnEdges } from "./taskWaitingOnModel.js";
-import { readTaskWaitingOnSupport } from "./taskWaitingOnSupport.js";
+import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
 import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
 
 const listing = (rows, { note = "", more = null } = {}) => ({ rows, note, more });
@@ -61,17 +62,21 @@ const blocked = Object.freeze({
     const feed = createTaskBlocksFeed({ ...place, onChange });
     const actions = createTaskWaitingOnActions(place);
     let supported = false, disposed = false;
-    void readTaskWaitingOnSupport(place.deviceId).then((value) => {
+    async function readSupport() {
+      const value = await readTaskWaitingOnSupport(place.deviceId);
+      if (disposed) return;
       supported = value;
-      if (!disposed) onChange();
-    });
+      onChange();
+    }
+    const stopSupport = subscribeCache(taskWaitingOnSupportAddress(place.deviceId), readSupport);
+    void readSupport();
     return {
       read(task) {
         feed.take(task);
         const cursor = supported && feed.nextCursor();
         return listing(edgeRows(feed.edges()), { more: cursor ? () => actions.blocks({ cursor }) : null });
       },
-      dispose() { disposed = true; feed.dispose(); },
+      dispose() { disposed = true; stopSupport(); feed.dispose(); },
     };
   },
 });

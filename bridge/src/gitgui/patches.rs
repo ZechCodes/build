@@ -1,9 +1,9 @@
 use super::history::{open_repo, truncate_at_utf8_boundary, GIT_SHOW_MAX_PATCH_BYTES};
-use super::status::ContentKeys;
+use super::status::{changed_files_options, native_entry_path, ContentKeys};
 use crate::body_page::{text_page, BodyRange};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const GIT_DIFF_MAX_PATHS: usize = 50;
 
@@ -44,8 +44,9 @@ pub fn file_patch_page(
         return Err("git.diff takes one path with a range".to_string());
     };
     let repo = open_repo(repo_path)?;
-    let keys = content_keys_for_paths(&repo, paths)?;
-    let patch = crate::diff::patch_for_paths(repo_path, paths)
+    let native_paths = native_paths_of(&repo, paths)?;
+    let keys = content_keys_for_paths(&repo, paths, &native_paths)?;
+    let patch = crate::diff::patch_for_paths(repo_path, &native_paths)
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|file| &file.path == path)
@@ -71,8 +72,9 @@ pub(super) fn file_patches_capped(
 ) -> Result<Value, String> {
     reject_unreadable_paths(paths)?;
     let repo = open_repo(repo_path)?;
-    let keys = content_keys_for_paths(&repo, paths)?;
-    let rendered: HashMap<String, String> = crate::diff::patch_for_paths(repo_path, paths)
+    let native_paths = native_paths_of(&repo, paths)?;
+    let keys = content_keys_for_paths(&repo, paths, &native_paths)?;
+    let rendered: HashMap<String, String> = crate::diff::patch_for_paths(repo_path, &native_paths)
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|file| (file.path, file.patch))
@@ -117,33 +119,62 @@ fn reject_unreadable_paths(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The content key of each of `paths`, from a status walk restricted to them.
-/// A path the walk does not report is unchanged, and keys off its file on disk.
+/// The path git holds for each of `paths`, which are readable paths a status
+/// row showed. The two differ only where bytes that are not UTF-8 were
+/// replaced, so only a path holding a replacement character costs a walk. When
+/// several files read the same, the first row's is meant.
+fn native_paths_of(repo: &git2::Repository, paths: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut native_paths: HashMap<String, PathBuf> = HashMap::new();
+    if paths
+        .iter()
+        .any(|path| path.contains(char::REPLACEMENT_CHARACTER))
+    {
+        let statuses = repo
+            .statuses(Some(&mut changed_files_options()))
+            .map_err(|e| e.to_string())?;
+        for entry in statuses.iter() {
+            native_paths
+                .entry(String::from_utf8_lossy(entry.path_bytes()).into_owned())
+                .or_insert_with(|| native_entry_path(&entry));
+        }
+    }
+    Ok(paths
+        .iter()
+        .map(|path| {
+            native_paths
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from(path))
+        })
+        .collect())
+}
+
+/// The content key of each of `paths`, from a status walk restricted to the
+/// `native_paths` git holds for them. A path the walk does not report is
+/// unchanged, and keys off its file on disk.
 fn content_keys_for_paths(
     repo: &git2::Repository,
     paths: &[String],
+    native_paths: &[PathBuf],
 ) -> Result<HashMap<String, String>, String> {
     let keys = ContentKeys::of(repo);
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .disable_pathspec_match(true);
-    for path in paths {
-        opts.pathspec(path);
+    let mut opts = changed_files_options();
+    opts.disable_pathspec_match(true);
+    for native_path in native_paths {
+        opts.pathspec(native_path.as_path());
     }
     let statuses = repo.statuses(Some(&mut opts)).map_err(|e| e.to_string())?;
     let mut found: HashMap<String, String> = statuses
         .iter()
         .map(|entry| {
             let path = String::from_utf8_lossy(entry.path_bytes()).into_owned();
-            let key = keys.key_for(&path, &entry);
-            (path, key)
+            (path, keys.key_for(&native_entry_path(&entry), &entry))
         })
         .collect();
-    for path in paths {
+    for (path, native_path) in paths.iter().zip(native_paths) {
         found
             .entry(path.clone())
-            .or_insert_with(|| keys.key_off_disk(path));
+            .or_insert_with(|| keys.key_off_disk(native_path));
     }
     Ok(found)
 }

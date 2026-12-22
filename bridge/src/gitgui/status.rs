@@ -1,7 +1,7 @@
 use super::history::{current_branch, head_commit_id, open_repo, GIT_STATUS_MAX_FILES};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn has_index_change(status: git2::Status) -> bool {
     status.intersects(
@@ -104,10 +104,12 @@ pub fn status_payload_unless(
     repo_path: &Path,
     if_status_key: Option<&str>,
 ) -> Result<Value, String> {
-    let (shape, key) = status_shape(repo_path, GIT_STATUS_MAX_FILES)?;
+    let shape = status_shape(repo_path, GIT_STATUS_MAX_FILES)?;
     match if_status_key {
-        Some(held) if held == key => Ok(json!({ "unchanged": true, "status_key": key })),
-        _ => counted_status(shape, key, repo_path),
+        Some(held) if held == shape.key => {
+            Ok(json!({ "unchanged": true, "status_key": shape.key }))
+        }
+        _ => counted_status(shape, repo_path),
     }
 }
 
@@ -202,12 +204,29 @@ fn count_stashes(repo: &mut git2::Repository) -> Result<u64, String> {
     Ok(count)
 }
 
+/// The path of a status entry as git holds it, to find the file by. The
+/// readable path a row shows replaces any bytes that are not UTF-8.
+pub(super) fn native_entry_path(entry: &git2::StatusEntry<'_>) -> PathBuf {
+    entry
+        .head_to_index()
+        .or_else(|| entry.index_to_workdir())
+        .and_then(|delta| crate::diff::native_delta_path(&delta).map(Path::to_path_buf))
+        .unwrap_or_default()
+}
+
+/// The walk every changed path is read from, untracked files included.
+pub(super) fn changed_files_options() -> git2::StatusOptions {
+    let mut opts = git2::StatusOptions::new();
+    opts.include_untracked(true).recurse_untracked_dirs(true);
+    opts
+}
+
 /// A stable name for a file's current WORKING-TREE content, which is what a
 /// cached body must be keyed by. The index is not usable here: a tracked file
 /// that is staged and then edited again keeps its index entry, so two
 /// successive edits would share one key and a stale body would read as current.
 pub(super) struct ContentKeys {
-    worktree_root: std::path::PathBuf,
+    worktree_root: PathBuf,
 }
 
 impl ContentKeys {
@@ -220,18 +239,18 @@ impl ContentKeys {
 
     /// libgit2's own working-tree object id when the status walk computed one,
     /// and the file's size and modification time hashed when it did not.
-    pub(super) fn key_for(&self, path: &str, entry: &git2::StatusEntry<'_>) -> String {
+    pub(super) fn key_for(&self, native_path: &Path, entry: &git2::StatusEntry<'_>) -> String {
         entry
             .index_to_workdir()
             .map(|delta| delta.new_file().id())
             .filter(|oid| !oid.is_zero())
-            .map_or_else(|| self.key_off_disk(path), |oid| oid.to_string())
+            .map_or_else(|| self.key_off_disk(native_path), |oid| oid.to_string())
     }
 
     /// A path with nothing on disk is `deleted` — the one key that names an
     /// absence rather than a content.
-    pub(super) fn key_off_disk(&self, path: &str) -> String {
-        let Ok(metadata) = std::fs::symlink_metadata(self.worktree_root.join(path)) else {
+    pub(super) fn key_off_disk(&self, native_path: &Path) -> String {
+        let Ok(metadata) = std::fs::symlink_metadata(self.worktree_root.join(native_path)) else {
             return "deleted".to_string();
         };
         let modified_nanos = metadata
@@ -285,18 +304,27 @@ fn status_key(shape: &Value) -> String {
     crate::diff::fnv1a64_hex(&material)
 }
 
+/// What a status walk found, before any line is counted.
+struct StatusShape {
+    payload: Value,
+    key: String,
+    /// The path git holds for each of the payload's `files`, in their order.
+    native_paths: Vec<PathBuf>,
+}
+
 /// The status walk alone — the repository's state, its changed paths, and each
 /// path's content key — with the key that names all of it. No line is counted
 /// and no patch is rendered here.
-pub(crate) fn status_shape(repo_path: &Path, max_files: usize) -> Result<(Value, String), String> {
+fn status_shape(repo_path: &Path, max_files: usize) -> Result<StatusShape, String> {
     let mut repo = open_repo(repo_path)?;
     let branch = current_branch(&repo)?;
     let head = head_commit_id(&repo)?.map(|oid| oid.to_string());
     let repo_state = repo_state_label(&repo)?;
     let (upstream, ahead, behind) = upstream_status(&repo);
-    let (files, files_truncated) = status_files(&repo, max_files)?;
+    let (changed, files_truncated) = status_files(&repo, max_files)?;
+    let (native_paths, files): (Vec<PathBuf>, Vec<Value>) = changed.into_iter().unzip();
     let stash_count = count_stashes(&mut repo)?;
-    let shape = json!({
+    let payload = json!({
         "branch": branch,
         "path": repo_path.display().to_string(),
         "head": head,
@@ -308,26 +336,34 @@ pub(crate) fn status_shape(repo_path: &Path, max_files: usize) -> Result<(Value,
         "files": files,
         "files_truncated": files_truncated,
     });
-    let key = status_key(&shape);
-    Ok((shape, key))
+    let key = status_key(&payload);
+    Ok(StatusShape {
+        payload,
+        key,
+        native_paths,
+    })
 }
 
-/// Every changed path, by path, each carrying its staging tri-state and its
-/// content key; `max_files` is injectable so tests exercise the truncation
-/// path without a 2 000-file fixture.
+/// Every changed file, by readable path, each carrying its staging tri-state
+/// and its content key, beside the path git holds for it; `max_files` is
+/// injectable so tests exercise the truncation path without a 2 000-file
+/// fixture.
 ///
 /// Rename detection stays OFF: a staged rename decomposes into a plain
 /// D (old path) + A (new path) pair, matching the patch (which has no
 /// rename detection) and keeping stage/unstage per-path symmetric. With
 /// renames on, git2 reports one "R" entry under the OLD path only — the
 /// new path never surfaces and unstaging the row half-unstages the rename.
-fn status_files(repo: &git2::Repository, max_files: usize) -> Result<(Vec<Value>, bool), String> {
+fn status_files(
+    repo: &git2::Repository,
+    max_files: usize,
+) -> Result<(Vec<(PathBuf, Value)>, bool), String> {
     let keys = ContentKeys::of(repo);
     let worktree_root = repo.workdir().unwrap_or_else(|| repo.path());
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true).recurse_untracked_dirs(true);
-    let statuses = repo.statuses(Some(&mut opts)).map_err(|e| e.to_string())?;
-    let mut files: Vec<Value> = statuses
+    let statuses = repo
+        .statuses(Some(&mut changed_files_options()))
+        .map_err(|e| e.to_string())?;
+    let mut files: Vec<(PathBuf, Value)> = statuses
         .iter()
         .filter_map(|entry| {
             let path = String::from_utf8_lossy(entry.path_bytes()).into_owned();
@@ -335,14 +371,15 @@ fn status_files(repo: &git2::Repository, max_files: usize) -> Result<(Vec<Value>
                 return None;
             }
             let mut file = file_status_json(&path, entry.status())?;
-            file["content_key"] = json!(keys.key_for(&path, &entry));
-            if let Some(edited_at) = crate::diff::file_edited_at(worktree_root, &path) {
+            let native_path = native_entry_path(&entry);
+            file["content_key"] = json!(keys.key_for(&native_path, &entry));
+            if let Some(edited_at) = crate::diff::file_edited_at(worktree_root, &native_path) {
                 file["edited_at"] = json!(edited_at);
             }
-            Some(file)
+            Some((native_path, file))
         })
         .collect();
-    files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    files.sort_by(|(_, a), (_, b)| a["path"].as_str().cmp(&b["path"].as_str()));
     let files_truncated = files.len() > max_files;
     files.truncate(max_files);
     Ok((files, files_truncated))
@@ -358,30 +395,32 @@ pub(crate) fn counted_status_shape(
     repo_path: &Path,
     max_files: usize,
 ) -> Result<(Value, String), String> {
-    let (shape, key) = status_shape(repo_path, max_files)?;
+    let shape = status_shape(repo_path, max_files)?;
+    let key = shape.key.clone();
     let counted = match crate::diff::uncommitted_file_deltas(repo_path) {
-        Ok(deltas) => with_line_counts(shape, &deltas, key.clone()),
-        Err(_) => shape,
+        Ok(deltas) => with_line_counts(shape, &deltas),
+        Err(_) => shape.payload,
     };
     Ok((counted, key))
 }
 
 /// The shape with the working tree's line census joined in.
-fn counted_status(shape: Value, status_key: String, repo_path: &Path) -> Result<Value, String> {
+fn counted_status(shape: StatusShape, repo_path: &Path) -> Result<Value, String> {
     let deltas = crate::diff::uncommitted_file_deltas(repo_path).map_err(|e| e.to_string())?;
-    Ok(with_line_counts(shape, &deltas, status_key))
+    Ok(with_line_counts(shape, &deltas))
 }
 
 /// Each file's added/deleted/binary, and the `stat` totals those files sum to
-/// — one census, joined onto the shape it describes.
-fn with_line_counts(shape: Value, deltas: &[crate::diff::FileDelta], status_key: String) -> Value {
-    let counted: HashMap<&str, &crate::diff::FileDelta> = deltas
+/// — one census, joined onto the shape it describes by the path git holds.
+fn with_line_counts(shape: StatusShape, deltas: &[crate::diff::FileDelta]) -> Value {
+    let counted: HashMap<&Path, &crate::diff::FileDelta> = deltas
         .iter()
-        .map(|delta| (delta.path.as_str(), delta))
+        .map(|delta| (delta.native_path.as_path(), delta))
         .collect();
-    let mut payload = shape;
-    for file in payload["files"].as_array_mut().into_iter().flatten() {
-        let delta = file["path"].as_str().and_then(|path| counted.get(path));
+    let mut payload = shape.payload;
+    let files = payload["files"].as_array_mut().into_iter().flatten();
+    for (file, native_path) in files.zip(&shape.native_paths) {
+        let delta = counted.get(native_path.as_path());
         file["added"] = json!(delta.map_or(0, |delta| delta.added));
         file["deleted"] = json!(delta.map_or(0, |delta| delta.deleted));
         file["binary"] = json!(delta.is_some_and(|delta| delta.binary));
@@ -392,7 +431,7 @@ fn with_line_counts(shape: Value, deltas: &[crate::diff::FileDelta], status_key:
         deletions: deltas.iter().map(|delta| delta.deleted).sum(),
     }
     .to_json();
-    payload["status_key"] = json!(status_key);
+    payload["status_key"] = json!(shape.key);
     payload
 }
 
@@ -403,6 +442,5 @@ pub(super) fn status_payload_with_file_cap(
     repo_path: &Path,
     max_files: usize,
 ) -> Result<Value, String> {
-    let (shape, key) = status_shape(repo_path, max_files)?;
-    counted_status(shape, key, repo_path)
+    counted_status(status_shape(repo_path, max_files)?, repo_path)
 }

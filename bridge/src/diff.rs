@@ -35,7 +35,7 @@ pub const LARGE_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A worktree path's filesystem modification time as Unix milliseconds.
 /// Missing paths (most commonly deletions) have no honest edit time to report.
-pub(crate) fn file_edited_at(worktree_root: &Path, path: &str) -> Option<u64> {
+pub(crate) fn file_edited_at(worktree_root: &Path, path: impl AsRef<Path>) -> Option<u64> {
     std::fs::symlink_metadata(worktree_root.join(path))
         .ok()?
         .modified()
@@ -294,7 +294,7 @@ fn delta_path(delta: &git2::DiffDelta) -> String {
 
 /// The path as git holds it, to find the file by. [`delta_path`] is for
 /// reading: it replaces any bytes that are not UTF-8.
-fn native_delta_path<'a>(delta: &git2::DiffDelta<'a>) -> Option<&'a Path> {
+pub(crate) fn native_delta_path<'a>(delta: &git2::DiffDelta<'a>) -> Option<&'a Path> {
     delta.new_file().path().or_else(|| delta.old_file().path())
 }
 
@@ -746,6 +746,9 @@ pub fn stat_uncommitted(repo_path: &Path) -> Result<DiffStat, DiffError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDelta {
     pub path: String,
+    /// The path as git holds it. Two files can share a readable `path`, never
+    /// this one.
+    pub native_path: PathBuf,
     pub added: usize,
     pub deleted: usize,
     pub binary: bool,
@@ -774,25 +777,40 @@ pub fn uncommitted_file_deltas(repo_path: &Path) -> Result<Vec<FileDelta>, DiffE
         if is_mcp_config(&path) {
             continue;
         }
-        deltas.push(if delta.status() == git2::Delta::Untracked {
-            untracked_file_delta(workdir_file(&repo, &delta), path)
+        let lines = if delta.status() == git2::Delta::Untracked {
+            untracked_line_counts(workdir_file(&repo, &delta))
         } else {
-            tracked_file_delta(&diff, index, path)?
+            tracked_line_counts(&diff, index)?
+        };
+        deltas.push(FileDelta {
+            path,
+            native_path: native_delta_path(&delta)
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+            added: lines.added,
+            deleted: lines.deleted,
+            binary: lines.binary,
         });
     }
     Ok(deltas)
 }
 
+/// What one delta's lines come to.
+struct LineCounts {
+    added: usize,
+    deleted: usize,
+    binary: bool,
+}
+
 /// An untracked file's lines, counted off disk because its content was never
 /// loaded into the diff. A file with bytes but no countable line is what
 /// libgit2 would print as `Binary files … differ`.
-fn untracked_file_delta(file: Option<PathBuf>, path: String) -> FileDelta {
+fn untracked_line_counts(file: Option<PathBuf>) -> LineCounts {
     let added = file.as_deref().map(added_lines).unwrap_or(0);
     let bytes = file
         .and_then(|file| std::fs::symlink_metadata(file).ok())
         .map_or(0, |metadata| metadata.len());
-    FileDelta {
-        path,
+    LineCounts {
         added,
         deleted: 0,
         binary: added == 0 && bytes > 0,
@@ -801,22 +819,16 @@ fn untracked_file_delta(file: Option<PathBuf>, path: String) -> FileDelta {
 
 /// A tracked path's lines, from libgit2's own count for that delta. A delta
 /// libgit2 will not hand over line by line is binary.
-fn tracked_file_delta(
-    diff: &git2::Diff<'_>,
-    index: usize,
-    path: String,
-) -> Result<FileDelta, DiffError> {
+fn tracked_line_counts(diff: &git2::Diff<'_>, index: usize) -> Result<LineCounts, DiffError> {
     let Some(patch) = git2::Patch::from_diff(diff, index)? else {
-        return Ok(FileDelta {
-            path,
+        return Ok(LineCounts {
             added: 0,
             deleted: 0,
             binary: true,
         });
     };
     let (_context, added, deleted) = patch.line_stats()?;
-    Ok(FileDelta {
-        path,
+    Ok(LineCounts {
         added,
         deleted,
         binary: patch.delta().flags().is_binary(),
@@ -829,14 +841,18 @@ fn tracked_file_delta(
 /// and the machine-local MCP config prints not at all. Paths match literally,
 /// never as globs, so a path holding `*` means the file with that name. A path
 /// with no uncommitted change — and a binary one, which has no lines to print
-/// — is absent from the answer.
-pub fn patch_for_paths(repo_path: &Path, paths: &[String]) -> Result<Vec<FilePatch>, DiffError> {
+/// — is absent from the answer. `paths` are as git holds them; each patch is
+/// answered under its readable path.
+pub fn patch_for_paths(
+    repo_path: &Path,
+    paths: &[impl AsRef<Path>],
+) -> Result<Vec<FilePatch>, DiffError> {
     let repo = git2::Repository::open(repo_path)?;
     let head_tree = head_tree_if_born(&repo)?;
     let mut opts = dirty_workdir_options(true);
     opts.disable_pathspec_match(true);
     for path in paths {
-        opts.pathspec(path);
+        opts.pathspec(path.as_ref());
     }
     let diff = repo.diff_tree_to_workdir_with_index(head_tree.as_ref(), Some(&mut opts))?;
     let mut rendered = Vec::new();

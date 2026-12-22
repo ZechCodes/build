@@ -176,6 +176,7 @@ fn a_listed_model_keeps_the_catalog_s_words_where_it_has_them() {
             supports_effort: true,
             efforts: vec!["low", "high"],
             context_window: Some(272_000),
+            audio_input: false,
         }
     );
     assert_eq!(
@@ -186,6 +187,7 @@ fn a_listed_model_keeps_the_catalog_s_words_where_it_has_them() {
             supports_effort: true,
             efforts: vec!["low", "max"],
             context_window: None,
+            audio_input: false,
         },
         "a new model arrives with the CLI's label, and only efforts Build can pass"
     );

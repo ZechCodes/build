@@ -664,7 +664,12 @@ pub fn model_offer(provider: AgentProvider) -> ModelOffer {
 pub fn model_offer_from(readings: &Arc<Readings>, provider: AgentProvider) -> ModelOffer {
     let harness = harness_for(provider);
     let reading = readings.reading(harness.binary(), harness.cli_probe());
-    harness.offer(reading.as_deref())
+    let mut offer = harness.offer(reading.as_deref());
+    for model in &mut offer.models {
+        model.audio_input =
+            hears_on_verified_route(readings, provider, &model.id, || reading.clone());
+    }
+    offer
 }
 
 /// Refuse a session on a model the installed CLI cannot run correctly, before
@@ -710,24 +715,32 @@ fn refusal(
 /// and the installed CLI lists it with audio input. False for a choice that
 /// names no model, and before the CLI has answered.
 pub fn listens(readings: &Arc<Readings>, choice: &ModelChoice) -> bool {
-    let verified = readings.audio_routes.iter().any(|(provider, model)| {
-        *provider == choice.provider && choice.model.as_deref() == Some(*model)
-    });
-    if !verified {
-        return false;
-    }
-    let harness = harness_for(choice.provider);
-    let reading = readings.reading(harness.binary(), harness.cli_probe());
-    hears(reading.as_deref(), choice)
+    choice.model.as_deref().is_some_and(|model| {
+        hears_on_verified_route(readings, choice.provider, model, || {
+            let harness = harness_for(choice.provider);
+            readings.reading(harness.binary(), harness.cli_probe())
+        })
+    })
 }
 
-fn hears(reading: Option<&CliReading>, choice: &ModelChoice) -> bool {
+/// The CLI's answer is asked for only on a verified route.
+fn hears_on_verified_route(
+    readings: &Readings,
+    provider: AgentProvider,
+    model: &str,
+    reading: impl FnOnce() -> Option<Arc<CliReading>>,
+) -> bool {
+    let verified = readings
+        .audio_routes
+        .iter()
+        .any(|route| *route == (provider, model));
+    verified && hears(reading().as_deref(), model)
+}
+
+fn hears(reading: Option<&CliReading>, chosen: &str) -> bool {
     let listed = reading.and_then(|reading| reading.listed.as_ref());
-    choice.model.as_deref().is_some_and(|chosen| {
-        listed.into_iter().flatten().any(|model| {
-            model.audio_input
-                && (model.id == chosen || model.resolved_id.as_deref() == Some(chosen))
-        })
+    listed.into_iter().flatten().any(|model| {
+        model.audio_input && (model.id == chosen || model.resolved_id.as_deref() == Some(chosen))
     })
 }
 

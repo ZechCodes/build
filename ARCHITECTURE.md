@@ -1754,7 +1754,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.59.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.60.0 adds the `models.audioInput` capability: `models.list` puts
+  `audio_input: true` on a model that a recording reaches as sound (#261). It is
+  the answer delivery itself uses, and is absent on every other model.
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. The opening lists all

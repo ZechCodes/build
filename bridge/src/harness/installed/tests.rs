@@ -1232,11 +1232,39 @@ fn claude_version_only_evidence_is_fresh_until_a_probe_fails() {
 #[test]
 fn only_a_model_its_cli_lists_with_audio_input_listens() {
     let mut reading = codex_listing("gpt-6.3-astra");
-    let codex = |model| choice(AgentProvider::CodexAppServer, model);
-    assert!(!hears(Some(&reading), &codex(Some("gpt-6.3-astra"))));
+    assert!(!hears(Some(&reading), "gpt-6.3-astra"));
     reading.listed.as_mut().unwrap()[0].audio_input = true;
-    assert!(hears(Some(&reading), &codex(Some("gpt-6.3-astra"))));
-    assert!(!hears(Some(&reading), &codex(Some("another-model"))));
-    assert!(!hears(Some(&reading), &codex(None)));
-    assert!(!hears(None, &codex(Some("gpt-6.3-astra"))));
+    assert!(hears(Some(&reading), "gpt-6.3-astra"));
+    assert!(!hears(Some(&reading), "another-model"));
+    assert!(!hears(None, "gpt-6.3-astra"));
+}
+
+/// What the picker says of a model and what delivery does with a recording for
+/// it are one answer: a verified route, on a CLI that lists the model with it.
+#[test]
+fn the_offer_marks_exactly_the_models_that_listen() {
+    const ROUTE: &[AudioRoute] = &[(AgentProvider::CodexAppServer, "gpt-6.3-astra")];
+    for (routes, audio_input, expected) in [
+        (ROUTE, true, true),
+        (ROUTE, false, false),
+        (&[], true, false),
+    ] {
+        let cli = ListedCli::leaked();
+        let mut reading = codex_listing("gpt-6.3-astra");
+        reading.listed.as_mut().unwrap()[0].audio_input = audio_input;
+        cli.set(reading);
+        let readings = inline_standing_in(HandClock::leaked(), cli).hearing_on(routes);
+        let provider = AgentProvider::CodexAppServer;
+        readings.warm();
+        let offer = model_offer_from(&readings, provider);
+        assert_eq!(offer.models[0].id, "gpt-6.3-astra");
+        assert_eq!(offer.models[0].audio_input, expected);
+        assert_eq!(
+            listens(&readings, &choice(provider, Some("gpt-6.3-astra"))),
+            expected
+        );
+        assert!(!listens(&readings, &choice(provider, None)));
+        let wire = serde_json::to_value(&offer.models[0]).unwrap();
+        assert_eq!(wire.get("audio_input").is_some(), expected);
+    }
 }

@@ -7,7 +7,7 @@
 // A newer draft never shares a record with it.
 
 import { isBlankAgentDraft } from "./inboxCreateModel.js";
-import { holdsAgentDraft } from "./inboxDraftSlot.js";
+import { holdsAgentDraft } from "./inboxDraftStore.js";
 import { claimCreate, claimedCreates } from "./inboxCreateClaims.js";
 import { claimAgentCreate, closeAgentCreate, forgetReturnedCreate, readAgentLedger, releaseAgentCreate } from "./inboxAgentLedger.js";
 
@@ -32,6 +32,9 @@ function knownDraft(draft, { creates, closed }) {
   const { workspaceRequest, destination } = creates[draft.creationId] || {};
   return { ...draft, ...(workspaceRequest && { workspaceRequest }), ...(destination && { destination }) };
 }
+
+/** A draft another form saved, ready to go on with here. */
+export const continuedDraft = async (draft) => knownDraft(draft, await readAgentLedger());
 
 /** An unfinished create as the draft that continues it. */
 function recoveredDraft({ senders: _senders, heldAt: _heldAt, ...entry }) {
@@ -63,8 +66,8 @@ export async function openingAgentRecord(saved, lists) {
  * It then clears the draft from its slot (core/inboxDraftSlot.js), so a modal
  * opened meanwhile starts blank under its own creation id. `settle` fixes the
  * destination once a new workspace gives it one, and throws if another tab
- * chose first. `giveBack` returns the draft to the slot unless something newer
- * is there. `finish` closes the create for every tab.
+ * chose first. `giveBack` returns the draft to the slot, or sets it aside when
+ * something newer is there. `finish` closes the create for every tab.
  */
 export function pendingAgentHold({ record, slot }) {
   let held = false;

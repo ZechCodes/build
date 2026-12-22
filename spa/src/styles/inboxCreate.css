@@ -81,7 +81,15 @@
 
 .inbox-create-recovery p { margin: 0; }
 
+.inbox-create-recovery p { min-width: 0; overflow-wrap: anywhere; }
+
 .inbox-create-recovery .btn { flex: none; }
+
+.inbox-create-other-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
 
 .inbox-create-row {
   display: flex;

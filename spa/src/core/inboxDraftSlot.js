@@ -1,62 +1,98 @@
 // The saved draft of the inbox's create modal, one slot shared by every tab.
 //
-// Typing saves the newest edit, as any draft does. Clearing the slot or putting
-// a draft back is different: a tab that is behind would erase what another tab
-// has saved since. Those two compare the stored draft with the ones this modal's
-// form has held, in the transaction that changes it, and leave any other.
+// A tab whose form is behind the slot must not put its own text over what
+// another tab has saved since: not by typing, not when a reload replays a
+// write, and not by clearing the slot or putting a draft back. Every one of
+// those goes through core/inboxDraftStore.js, which compares the two drafts in
+// the transaction that writes and sets this form's edit aside instead.
 
+import { readUiRecord } from "./localUiStore.js";
 import { updateUiState, watchUiState } from "./localUiState.js";
-import { emptyAgentDraft, isBlankAgentDraft } from "./inboxCreateModel.js";
+import {
+  discardShelved, holdsAgentDraft, mayReplace, readShelf, revisionOf, saveDraft, takeOffShelf, withoutStamp,
+} from "./inboxDraftStore.js";
 
-/** Whether `record` holds something a reader would lose: a draft, or a create
- *  whose outcome is still open. */
-export const holdsAgentDraft = (record) =>
-  Boolean(record && (record.recovered || record.workspaceRequest || !isBlankAgentDraft(record.agent)));
+const SAVE_DELAY_MS = 180;
 
-/** One revision of one draft: its creation id and everything in its form. */
-const revisionOf = ({ creationId = "", agent }) =>
-  JSON.stringify([creationId, ...Object.entries(emptyAgentDraft()).map(([field, blank]) => agent?.[field] || blank)]);
+/** Saved drafts a form is not showing, each listed once. */
+function draftsBeside(mine, slot, shelf) {
+  const { form, from } = mine.stamp;
+  const inSlot = slot && !mayReplace(slot, mine) ? [{ draft: withoutStamp(slot), revision: revisionOf(slot) }] : [];
+  const onShelf = Object.entries(shelf)
+    .filter(([id]) => id !== form)
+    .sort(([, left], [, right]) => right.shelvedAt - left.shelvedAt)
+    .map(([id, { shelvedAt: _shelvedAt, ...entry }]) => {
+      const revision = revisionOf(entry);
+      return { draft: withoutStamp(entry), revision, shelved: { form: id, revision } };
+    })
+    .filter(({ shelved }) => shelved.form !== from?.form || shelved.revision !== from.revision);
+  const seen = new Set([revisionOf(mine)]);
+  return [...inSlot, ...onShelf].filter(({ revision }) => !seen.has(revision) && seen.add(revision));
+}
 
 /** The slot at `address`, for the modal editing `record`. */
 export function openDraftSlot(address, record) {
-  // The slot is read once, at mount. Later readbacks are this modal's own
-  // writes, and adopting them would swap out the draft the form is editing.
-  const saved = watchUiState(address, () => {}, { debounceMs: 180 });
-  const known = new Set();
+  let form;
+  let edits = 0;
   let paused = false;
   let unsaved = false;
 
-  /** The form holds `draft`, so this modal may replace it. A draft that was
-   *  only read is still another tab's. */
-  const know = (draft) => {
-    known.add(revisionOf(draft));
-    return draft;
-  };
-  const mayReplace = (stored) => !holdsAgentDraft(stored) || known.has(revisionOf(stored));
+  /** The record is a form of its own from here, edited from what it now holds. */
+  function adopt(from) {
+    form = { id: globalThis.crypto.randomUUID(), base: revisionOf(record), from };
+  }
+  adopt();
 
-  /** Put the record back in the slot, unless another draft is there or
-   *  `accepts` refuses what is. Answers whether it is back. */
-  async function putBack(accepts = () => true) {
-    const draft = know(structuredClone(record));
-    let isBack = false;
-    await updateUiState(address, (stored) => {
-      isBack = mayReplace(stored) && accepts(stored);
-      return isBack ? draft : stored;
-    });
-    return isBack;
+  const stamped = () => ({ ...structuredClone(record), stamp: { form: form.id, edit: edits, base: form.base, from: form.from } });
+  const nextEdit = () => {
+    edits += 1;
+    return stamped();
+  };
+
+  /** What this form's next edit starts from, once `draft` is saved in a place.
+   *  An edit on the shelf has replaced the entry the form was opened on, so
+   *  that entry is no longer there to go back to. */
+  const startsFrom = {
+    slot: (draft) => ({ base: revisionOf(draft), from: undefined }),
+    shelf: () => (form.from ? { base: "", from: undefined } : {}),
+  };
+
+  /** Save a stamped draft, by where this form starts from now. */
+  async function save(draft, options) {
+    const isCurrent = () => draft.stamp.form === form.id;
+    const { base, from } = form;
+    const place = await saveDraft(address, isCurrent() ? { ...draft, stamp: { ...draft.stamp, base, from } } : draft, options);
+    if (place && isCurrent()) Object.assign(form, startsFrom[place](draft));
+    return place;
   }
 
-  return {
-    ready: saved.ready,
+  // The slot is read once, at mount. Later readbacks are never adopted: that
+  // would swap out the draft the form is editing.
+  const saved = watchUiState(address, () => {}, {
+    debounceMs: SAVE_DELAY_MS,
+    store: {
+      write: (_address, draft, { active }) => save(draft, { active }),
+      // An entry journaled before drafts were stamped has an unknown start.
+      replay: (_address, draft, { active, source }) =>
+        save({ ...draft, stamp: draft.stamp || { form: source, edit: 0, base: "" } }, { active }),
+    },
+  });
 
-    /** The form has taken up the draft now in the record. */
-    adopt() { know(record); },
+  return {
+    ready: saved.ready.then(withoutStamp),
+
+    /** The form has taken up the draft now in the record. `from` names the
+     *  shelf entry it came from, if it did. */
+    adopt,
 
     /** Save the record soon. While paused, only remember that it changed. */
     save() {
       if (paused) unsaved = true;
-      else saved.schedule(know(structuredClone(record)));
+      else saved.schedule(nextEdit());
     },
+
+    /** Save an edit that is still waiting, now. */
+    flush: saved.flush,
 
     /** Stop saving, and drop an edit that is still waiting to be saved: it
      *  must not land on top of what happens next. */
@@ -65,28 +101,44 @@ export function openDraftSlot(address, record) {
       unsaved = await saved.cancel() || unsaved;
     },
 
-    /** Save again. `restore` first puts back what the pause kept unsaved. */
+    /** Save again. `restore` first saves what the pause kept unsaved. */
     async resume({ restore = false } = {}) {
       const isBehind = unsaved;
       paused = false;
       unsaved = false;
-      if (restore && isBehind) await putBack().catch(() => {});
+      if (restore && isBehind) await saved.write(nextEdit()).catch(() => {});
     },
 
     /** Clear this modal's draft, keeping the project. Answers the draft that
-     *  was left alone because it is not this modal's, or null. It stays not
-     *  this modal's until the form adopts it. */
+     *  was left alone because it is not this modal's, or null. */
     async clear() {
-      const { projectKey } = know(record);
+      const mine = stamped();
       let other = null;
       await updateUiState(address, (stored) => {
-        other = mayReplace(stored) ? null : stored;
-        return other || { projectKey };
+        other = mayReplace(stored, mine) ? null : stored;
+        return other || { projectKey: mine.projectKey };
       }).catch(() => {});
-      return other;
+      await takeOffShelf(mine.stamp).catch(() => {});
+      return withoutStamp(other);
     },
 
-    putBack,
+    /** Save the record at once, unless `accepts` refuses what the slot holds.
+     *  Answers whether it was saved. */
+    putBack: async (accepts) => Boolean(await save(nextEdit(), { accepts })),
+
+    /** The saved drafts this form is not showing. */
+    async others() {
+      const [slot, shelf] = await Promise.all([readUiRecord(address).catch(() => null), readShelf()]);
+      return draftsBeside(stamped(), slot?.value, shelf);
+    },
+
+    /** Drop one of `others`, unless it has changed since it was listed. */
+    discard({ revision, shelved }) {
+      if (shelved) return discardShelved(shelved);
+      return updateUiState(address, (stored) => (holdsAgentDraft(stored) && revisionOf(stored) === revision
+        ? { projectKey: stored.projectKey } : stored));
+    },
+
     dispose: saved.dispose,
   };
 }

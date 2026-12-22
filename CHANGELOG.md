@@ -17,6 +17,8 @@ protocol versions; see
 - `project.activity` and `project.activity_commits` answer a project's commits
   over time. `project.measure_disk` measures what a project occupies, and
   `project.disk` answers the result (#277, wire 3.61.0).
+- Claude agents, headless and terminal, start with Claude Code's artifact tools
+  turned on. Your Claude settings and managed policy still apply (#308).
 - `models.list` says which models listen to recordings, `audio_input`. None do
   yet: a route is marked only once a recording was heard on it (#261, wire
   3.60.0).

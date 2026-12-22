@@ -5392,6 +5392,13 @@ retires its pending row and releases the drain's registry lease.
 | `CodexAppServer` | `bridge/src/harness/codex_app_server/` | Codex's app-server JSON protocol |
 | `Pi` | `bridge/src/harness/pi.rs` | Pi, with the `build-tools.ts` extension |
 
+Both Claude providers set `CLAUDE_CODE_ARTIFACT=1` on the agent process
+(`ARTIFACTS_ON` in `claude.rs`), on new and resumed launches in every scope.
+Claude Code then adds its own artifacts MCP server beside Build's and the
+user's. Build changes no setting or permission for it, so the user's Claude
+settings and managed policy still apply. Other providers, the model-list probe
+and the user's terminals do not get the variable from Build.
+
 The provider command table distinguishes native app-server commands from text
 sent to a terminal or stream-json harness. For Codex app-server, `/compact` keeps
 its existing routing; other command-shaped input in standalone human submissions
@@ -7782,6 +7789,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   keeps `ui-*` records until they are carried. Both databases share the
   connection handling in `spa/src/core/idbDatabase.js` and the key, stamp and
   announcement helpers in `spa/src/core/idbRecords.js`.
+- **Create agent drafts in two tabs** (#283). Every tab's create modal opens on
+  one saved draft, the slot. A form that is behind it never writes over it:
+  `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
+  that writes, for an autosave, a page-exit replay, a draft put back after a
+  failed create, and a clear. A refused edit goes on a shelf record under its
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
+  (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
+  changes the form on its own. Both edits keep the draft's creation id, so they
+  still make one agent. A changed project alone is not a conflict. The slot
+  passes its own `store` to `watchUiState`; other records keep newest-wins.
 - **Draft ownership cleanup** (#209). `spa/src/core/uiDraftLifetime.js`
   runs after an ordinary sync pass or push delivery finishes writing,
   detached from the path that paints the cache. Each list's write transaction
@@ -8889,7 +8907,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
-| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |

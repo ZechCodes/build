@@ -154,12 +154,20 @@ export const uiAddress = ({ deviceId = "", entityId = "", view, kind, sub = "" }
 
 export const updateUiState = (address, update, active) => updateUiRecord(address, update, active);
 
+/** How a watched record is saved: a commit, and the replay of one that a page
+ * exit left in the journal. */
+const NEWEST_WINS = Object.freeze({
+  write: (...edit) => writeUiRecord(...edit),
+  replay: (...edit) => writeUiRecordIfNewer(...edit),
+});
+
 /** Watch one local record. `ready` is the mount's cache read; `write` waits for
  * the committed write and its announced readback. Drafts use `schedule`, then
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
- * changes, without altering the persisted address. */
-export function watchUiState(address, paint, { debounceMs = 0, active = () => true } = {}) {
+ * changes, without altering the persisted address. `store` replaces the way
+ * values are saved, for a record that must not simply take the newest one. */
+export function watchUiState(address, paint, { debounceMs = 0, active = () => true, store = NEWEST_WINS } = {}) {
   const source = uiWriterId();
   let disposed = false;
   let discarded = false;
@@ -195,7 +203,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
     const committedRevision = revision;
     const next = writes.then(async () => {
       if (!writerActive()) return;
-      await writeUiRecord(address, value, { source, sequence: committedRevision, active: writerActive });
+      await store.write(address, value, { source, sequence: committedRevision, active: writerActive });
       if (!writerActive()) return;
       await reads;
       // Announcements from earlier writes can arrive after a newer local edit.
@@ -294,7 +302,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
       return undefined;
     }
     if (journaled !== undefined && !discarded && active()) {
-      await writeUiRecordIfNewer(address, journaled.value, { ...journaled, active: writerActive });
+      await store.replay(address, journaled.value, { ...journaled, active: writerActive });
       releasePending(address);
     }
     return discarded ? undefined : read();

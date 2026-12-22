@@ -85,9 +85,15 @@ async function startDurableBridge({ journal = "journal", operations = [], onCrea
       ack_confirm_methods: ["workspace.create"] } });
 }
 
+/** The device has cut a workspace. */
+function madeWorkspace(id, name) {
+  bridge.workspaces.push(id);
+  return { id, workspace_id: id, project_id: "proj-1", name };
+}
+
 const confirm = (over = {}) => mocks.service.handleFrame({ type: "writes.confirmed", bridge_epoch: "epoch",
   operation_id: bridge.creates[0], state: "succeeded", revision: 2,
-  result: { id: "ws-new", workspace_id: "ws-new", project_id: "proj-1", name: "fresh" }, ...over });
+  result: over.state === "failed" ? undefined : madeWorkspace("ws-new", "fresh"), ...over });
 
 /** What `context.rpc` does with a creation call: the write service takes the
  *  methods the bridge confirms, and everything else is asked directly. */
@@ -146,6 +152,15 @@ const fill = (placement, name = "Rail") => {
   type("[name=agent-label]", name);
 };
 
+/** The form still shows what `fill(placement)` put in it. */
+function expectDraft(placement) {
+  expect(field("form").closest("[hidden]")).toBe(null);
+  expect(field("[name=inbox-create-placement]:checked").value).toBe(placement);
+  expect(field("[name=agent-label]").value).toBe("Rail");
+  if (placement === "workspace") expect(field("[name=workspace]").value).toBe("ws-1");
+  if (placement === "new_workspace") expect(field("[name=workspace-label]").value).toBe("fresh");
+}
+
 function endOpenPages() {
   for (const channel of channels) channel.onmessage = null;
   channels = [];
@@ -190,12 +205,12 @@ beforeEach(async () => {
     }
   });
   asked = [];
-  bridge = { creates: [], cache: null, agents: new Map() };
+  bridge = { creates: [], cache: null, agents: new Map(), workspaces: [] };
   Object.defineProperty(navigator, "locks", { configurable: true, value: lockManager() });
   answers = {
     "project.ensure_conversation": () => ({ entity_id: "run-p" }),
     "workspace.ensure_conversation": ({ workspace_id }) => ({ entity_id: `run-${workspace_id}` }),
-    "workspace.create": () => ({ id: "ws-new", name: "fresh" }),
+    "workspace.create": ({ name }) => madeWorkspace(`ws-new-${bridge.workspaces.length + 1}`, name),
     "agent.add": addAgent,
   };
   history.replaceState(null, "", "#/inbox");
@@ -233,7 +248,7 @@ describe("a reload while the agent is being added", () => {
     await pressCreate();
     expect(paramsOf("agent.add")).toEqual([first]);
     expect(methods()).not.toContain("workspace.create");
-    if (placement === "new_workspace") expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-new" }]);
+    if (placement === "new_workspace") expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-new-1" }]);
     expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: "agent-9" }));
 
     await flush();
@@ -442,18 +457,42 @@ describe("what is saved", () => {
     expect(field("[name=workspace-label]").value).toBe("fresh");
   });
 
-  it.each(["project", "workspace"])("adds no agent in a %s when the create could not be written", async (placement) => {
-    const put = IDBObjectStore.prototype.put;
-    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
-      if (!String(key).includes("ui-pending")) return put.call(this, record, key);
-      throw new DOMException("The disk is full.", "QuotaExceededError");
+  it.each(Object.keys(FILL).flatMap((placement) => [[placement, "with"], [placement, "without"]]))(
+    "keeps the %s draft in view and says why when its create could not be saved, %s browser locks", async (placement, locks) => {
+      if (locks === "without") delete navigator.locks;
+      const put = IDBObjectStore.prototype.put;
+      const disk = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
+        if (!String(key).includes("ui-pending")) return put.call(this, record, key);
+        throw new DOMException("The disk is full.", "QuotaExceededError");
+      });
+      await open({ projectKey: "dev-1/proj-1" });
+      fill(placement);
+      await pressCreate();
+      await vi.waitFor(() => expect(error()).toBe("Build couldn’t save this create, so nothing was sent. Try again."), { timeout: 5000 });
+      expect(field(".inbox-create-error").hidden).toBe(false);
+      expect(asked).toEqual([]);
+      expect([bridge.workspaces.length, bridge.agents.size]).toEqual([0, 0]);
+      expectDraft(placement);
+      expect(field("[data-create-agent]").disabled).toBe(false);
+
+      await opened.close();
+      await flush();
+      await open();
+      expectDraft(placement);
+      disk.mockRestore();
+      await pressCreate();
+      await vi.waitFor(() => expect(bridge.agents.size).toBe(1), { timeout: 5000 });
+      expect(bridge.workspaces).toHaveLength(placement === "new_workspace" ? 1 : 0);
     });
+
+  it("keeps only the id and the time of a finished create", async () => {
     await open({ projectKey: "dev-1/proj-1" });
-    fill(placement);
+    fill("new_workspace");
     await pressCreate();
-    await vi.waitFor(() => expect(error()).toContain("nothing was sent"), { timeout: 5000 });
-    expect(asked).toEqual([]);
-    expect(field("[name=agent-label]").value).toBe("Rail");
+    await flush();
+    const [{ creation_id }] = paramsOf("agent.add");
+    expect((await page.readUiRecord(page.uiAddress({ view: "inbox-create", kind: "pending", sub: "agents" }))).value)
+      .toEqual({ creates: {}, closed: { [creation_id]: expect.any(Number) } });
   });
 
   it("shows a newer draft first and keeps the interrupted create behind it", async () => {
@@ -552,7 +591,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
   };
   const submit = (form) => form.dispatchEvent(new Event("submit", { cancelable: true }));
   const errorIn = (form) => form.querySelector(".inbox-create-error").textContent;
-  const STALE_MOVES = { workspace: ["workspace", "ws-1"], new_workspace: ["new_workspace"] };
+  const STALE_MOVES = { project: ["project"], workspace: ["workspace", "ws-1"], new_workspace: ["new_workspace"] };
 
   /** Two tabs on one unsent draft, so both forms hold the same creation id. */
   const sameDraftTwice = async () => {
@@ -565,7 +604,7 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     return form;
   };
 
-  it.each(Object.keys(STALE_MOVES))("sends nothing when a stale tab submits a finished create to a %s", async (placement) => {
+  it.each(Object.keys(STALE_MOVES))("sends nothing when a stale tab submits a finished create again, to a %s", async (placement) => {
     const stale = await sameDraftTwice();
     await pressCreate();
     await flush();
@@ -576,10 +615,33 @@ describe.each([["with", true], ["without", false]])("one create offered twice, %
     submit(stale);
     await flush();
     expect(asked.slice(before)).toEqual([]);
-    expect(bridge.agents.size).toBe(1);
+    expect([bridge.workspaces.length, bridge.agents.size]).toEqual([0, 1]);
     expect(errorIn(stale)).toContain("already");
+    expect(stale.querySelector(".inbox-create-error").hidden).toBe(false);
+    expect(stale.querySelector("[name=inbox-create-placement]:checked").value).toBe(placement);
     expect(stale.querySelector("[name=agent-label]").value).toBe("Rail");
     expect(stale.querySelector("[data-create-recovery]").hidden).toBe(false);
+  });
+
+  it.each(Object.keys(STALE_MOVES))("cuts one workspace when a stale tab submits to a %s while the request is in flight", async (placement) => {
+    let answer;
+    answers["workspace.create"] = ({ name }) => new Promise((done) => { answer = () => done(madeWorkspace("ws-new", name)); });
+    const stale = await sameDraftTwice();
+    fill("new_workspace");
+    await pressCreate();
+    expect(methods()).toEqual(["workspace.create"]);
+
+    place(stale, ...STALE_MOVES[placement]);
+    submit(stale);
+    await flush();
+    expect(methods()).toEqual(["workspace.create"]);
+    expect(errorIn(stale)).toMatch(/Another tab|another tab/);
+    expect(stale.querySelector("[name=agent-label]").value).toBe("Rail");
+
+    answer();
+    await flush();
+    expect(bridge.workspaces).toEqual(["ws-new"]);
+    expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-new ")]);
   });
 
   it("sends nothing for a create another tab started over", async () => {
@@ -677,6 +739,7 @@ it("stops a tab whose workspace is confirmed after another tab sent the create e
   await confirm();
   await flush(60);
   expect(bridge.creates).toHaveLength(1);
+  expect(bridge.workspaces).toEqual(["ws-new"]);
   expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-1 ")]);
   expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-1" }]);
   expect(waiting.form.querySelector(".inbox-create-error").textContent).toContain("nothing was sent");

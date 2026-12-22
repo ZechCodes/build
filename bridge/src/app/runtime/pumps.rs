@@ -214,8 +214,14 @@ impl StatusPump {
             if !still_pumping_instance(&app, &self.key, &session, instance) {
                 return false;
             }
-            if !app.session_registry.owns_execution(instance) {
-                return !matches!(snapshot.status, AgentStatus::Ended { .. });
+            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
+            // EOF can release this session first. Its terminal snapshot
+            // still has provider observations to publish unless a different
+            // instance has already taken over the execution.
+            if !app.session_registry.owns_execution(instance)
+                && (!ended || app.session_registry.has_execution(&instance.agent_id))
+            {
+                return !ended;
             }
             // The stream can close while an observed Working snapshot waits
             // for the app mutex. The retained tab still matches the instance.
@@ -273,7 +279,6 @@ impl StatusPump {
                 snapshot,
                 &mut self.recorded_limit,
             );
-            let ended = matches!(snapshot.status, AgentStatus::Ended { .. });
             if let Some(reason) = ended.then(|| session.start_refused()).flatten() {
                 app.record_agent_start_refused(owner, &instance.agent_id, &reason);
             }

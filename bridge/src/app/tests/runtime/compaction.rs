@@ -1469,3 +1469,62 @@ fn delivery_regression_redirected_tab_owns_clock_and_compaction() {
     assert_eq!(next_log.turns(), ["warm", "/compact"]);
     assert!(fixture.log.turns().is_empty());
 }
+
+#[test]
+fn review_regression_final_status_survives_the_activity_stream_closing_first() {
+    use crate::harness::usage_limit::UsageLimited;
+
+    let fixture = CompactingAgent::new();
+    let key = fixture.turn(false).tab_key();
+    let reason = "provider refused to start the model";
+    insert_agent_tab(
+        &mut fixture.state.lock().unwrap(),
+        &key.root,
+        RUN,
+        &fixture.agent_id,
+        DictatedSession::reporting(AgentStatus::Working).refusing_start(reason),
+    );
+    let (session, instance) = provider_and_instance(&fixture, &key);
+    let mut pump =
+        StatusPublicationProbe::new(&fixture.state, key.clone(), &session, instance.clone());
+    let mut queued = fixture.turn(false);
+    // This work is still queued in memory, but no longer needs a provider write.
+    // Draining it must leave the refusal from the final status visible.
+    queued.operation_id = Some("already-discarded-operation".into());
+    {
+        let mut app = fixture.state.lock().unwrap();
+        assert!(app
+            .session_registry
+            .end_agent_stream_if_current(&key, &session, &instance)
+            .is_some());
+        app.record_agent_session_end(RUN, &fixture.agent_id, &instance);
+        app.delivery_queue.enqueue(queued);
+        assert!(app.usage_limits.is_empty());
+    }
+
+    let snapshot =
+        SessionStatusSnapshot::new(AgentStatus::Ended { code: Some(1) }).limited(UsageLimited {
+            said: "provider usage limit".into(),
+            resets_at: None,
+        });
+    assert!(!pump.observe(&snapshot));
+
+    let app = fixture.state.lock().unwrap();
+    assert!(
+        !app.usage_limits.is_empty(),
+        "the terminal snapshot must record the limit"
+    );
+    assert_eq!(
+        app.runs[RUN]
+            .agents
+            .by_id(&fixture.agent_id)
+            .unwrap()
+            .start_error
+            .as_deref(),
+        Some(reason)
+    );
+    assert!(
+        app.delivery_queue.fixture_is_drained(),
+        "the terminal snapshot must wake delivery"
+    );
+}

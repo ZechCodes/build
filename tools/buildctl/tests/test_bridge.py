@@ -49,7 +49,10 @@ class FakeRunner:
         result = self.run(args, env=env, check=False)
         return subprocess.CompletedProcess(args, result.returncode, b"", result.stderr.encode())
 
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=()):
+    def run(
+        self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=(),
+        diagnostic_heavy_roots=(),
+    ):
         self.calls.append((args, cwd, env))
         output, code, stderr = "", 0, "secret stderr"
         if "rev-parse" in args:
@@ -972,6 +975,111 @@ exit 101
     assert "Permission denied (os error 13)" in output
     assert str(heavy_root) not in output
     assert str(configured_root) not in output
+
+
+@pytest.fixture
+def gated_build_stderr(setup, monkeypatch):
+    bridge, _, env = setup
+    policy = install_policy(env.home / ".config/build/heavy-build.conf")
+    gate = install_trusted_gate(bridge)
+    env.state_root.mkdir(parents=True)
+
+    def render(root, stderr):
+        policy.write_bytes(b"HEAVY_ROOT=" + root.encode() + b"\n")
+
+        def capture(args, **kwargs):
+            if args[:2] == ["sh", str(gate)]:
+                stderr_bytes = stderr.replace("{policy}", str(policy)).encode()
+                return subprocess.CompletedProcess(args, 101, b"", stderr_bytes)
+            assert "worktree" in args
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        runner = Runner()
+        monkeypatch.setattr(runner, "capture", capture)
+        monkeypatch.setattr(bridge, "runner", runner)
+        with pytest.raises(BuildctlError, match=r"sh failed \(exit 101\)") as caught:
+            bridge.build(A)
+        return str(caught.value).split("\n", 1)[1]
+
+    return render
+
+
+@pytest.mark.parametrize(("root", "stderr"), [
+    ("/data", "--> src/app/data/mod.rs:7:3"),
+    ("/src", "--> crates/build/src/data.rs:3:4"),
+    ("/build", "couldn't read `src/build/x.rs`: No such file"),
+    ("/", "let x = a / b;"),
+    ("/data", "--> /checkout/data/mod.rs:7:3"),
+    ("/data", "--> ./data/mod.rs:7:3"),
+    ("/data", "--> src/-L/data/mod.rs:7:3"),
+])
+def test_short_heavy_roots_keep_compiler_locations(gated_build_stderr, root, stderr):
+    assert gated_build_stderr(root, stderr) == stderr
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("", ""),
+    ("note: ", ""),
+    ('note: "', '": rejected'),
+    ("note: [", "]"),
+    ("note: (", ")"),
+    ("target=", ""),
+    ("target:", ""),
+    ("\x1b[1;31m", ""),
+    ("-L", ""),
+    ("\x1b[1m-I", ""),
+    ("-L\x1b[1m", ""),
+])
+def test_short_heavy_root_is_masked_at_path_starts(gated_build_stderr, left, right):
+    private_path = "/data/cargo-target/buildctl/dev"
+    output = gated_build_stderr("/data", f"{left}{private_path}{right}")
+
+    expected_left = left[:-1] if left.endswith('"') else left
+    assert output.startswith(f"{expected_left}[redacted]")
+    assert private_path not in output
+
+
+def test_short_heavy_root_keeps_linker_lock_and_mkdir_reasons(gated_build_stderr):
+    stderr = "\n".join([
+        "  = note: /usr/bin/ld: cannot find -L/data/target/deps",
+        "          undefined reference to `fixture_symbol'",
+        "error: failed to open: /data/target/.cargo-build-lock",
+        "Caused by:",
+        "  Permission denied (os error 13)",
+        "mkdir: cannot create directory ‘/data/cargo-target/buildctl’: Permission denied",
+    ])
+    output = gated_build_stderr("/data", stderr)
+
+    assert output == stderr.replace(
+        "/data/target/deps", "[redacted]"
+    ).replace(
+        "/data/target/.cargo-build-lock", "[redacted]"
+    ).replace(
+        "‘/data/cargo-target/buildctl’", "[redacted]"
+    )
+
+
+@pytest.mark.parametrize("resolved", ["/src", "/"])
+def test_resolved_heavy_root_also_requires_a_path_start(gated_build_stderr, monkeypatch, resolved):
+    resolve = Path.resolve
+
+    def resolve_fixture_root(path, *args, **kwargs):
+        return Path(resolved) if path == Path("/data") else resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve_fixture_root)
+    source = "--> crates/build/src/mod.rs:7:3\nlet x = a / b;"
+    stderr = f"{source}\n-L/data/private"
+    expected = f"{source}\n-L[redacted]"
+    if resolved != "/":
+        stderr += f"\n-L{resolved}/private"
+        expected += "\n-L[redacted]"
+    assert gated_build_stderr("/data", stderr) == expected
+
+
+def test_nul_in_heavy_root_falls_back_to_masking_policy_path(gated_build_stderr):
+    assert gated_build_stderr(
+        "/data\x00/target", "error: failed to read {policy}\nCaused by: invalid path"
+    ) == "error: failed to read [redacted]\nCaused by: invalid path"
 
 
 def test_policy_without_trusted_gate_refuses_before_any_build(setup):

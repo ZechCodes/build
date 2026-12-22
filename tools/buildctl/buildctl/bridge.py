@@ -49,23 +49,23 @@ def heavy_build_policy(home, environ):
     return Path(config) / "build/heavy-build.conf"
 
 
-def heavy_build_diagnostic_paths(policy):
+def heavy_build_diagnostic_roots(policy):
     """Read the gate's last literal HEAVY_ROOT entry for stderr masking."""
-    paths = (policy,)
     try:
         if not policy.is_file():
-            return paths
+            return ()
         roots = re.findall(rb"(?m)^[ \t\v\f\r]*HEAVY_ROOT=(.*)$", policy.read_bytes())
     except OSError:
-        return paths
-    if not roots or not roots[-1].startswith(b"/"):
-        return paths
-    root = os.fsdecode(roots[-1]).rstrip("/") or "/"
-    paths += (root,)
+        return ()
+    root = roots[-1].rstrip(b"/") if roots else b""
+    if not root.startswith(b"/") or b"\0" in root:
+        return ()
+    root = os.fsdecode(root)
     try:
-        return (*paths, Path(root).resolve(strict=True))
+        resolved = Path(root).resolve(strict=True)
     except (OSError, RuntimeError):
-        return paths
+        return (root,)
+    return (root,) if resolved == Path("/") else (root, resolved)
 
 
 # Bridge install-gate reasons for which pairing or approval can help.
@@ -294,8 +294,11 @@ class Bridge:
             binary = root / "target/release/build-bridge"
             command, child_env = self.cargo_command(binary)
             diagnostic_roots = (self.env.state_root, *self.env.other_roots)
+            diagnostic_heavy_roots = ()
             if policy := child_env.get("BUILD_HEAVY_POLICY"):
-                diagnostic_roots += heavy_build_diagnostic_paths(Path(policy))
+                policy = Path(policy)
+                diagnostic_roots += (policy,)
+                diagnostic_heavy_roots = heavy_build_diagnostic_roots(policy)
             try:
                 self.runner.run(
                     [
@@ -315,6 +318,7 @@ class Bridge:
                     env=child_env,
                     diagnostics=True,
                     diagnostic_roots=diagnostic_roots,
+                    diagnostic_heavy_roots=diagnostic_heavy_roots,
                 )
                 self.stage(binary, destination)
             finally:

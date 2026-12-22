@@ -65,29 +65,36 @@ LOCATION_UNQUOTED_PATH_PREFIX = re.compile(
 )
 LOCATION_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
 CARGO_BUILD_PATH = re.compile(r"/\.buildctl-build-[^/\s]+/(?:source|target)(?=/)")
+PATH_START_BOUNDARY = r"""(?<![^\s"'‘’“”\x60\[\](){}<>:=])"""
+ANSI_COLOR = r"\x1b\[[0-9;:]*m"
+# A joined compiler flag must also start at a token boundary.
+HEAVY_ROOT_PATH_START = (
+    rf"(?:{PATH_START_BOUNDARY}|(?:{PATH_START_BOUNDARY}|{ANSI_COLOR})-[A-Za-z]|{ANSI_COLOR})"
+)
 HEAVY_BUILD_DIAGNOSTIC_LINE = re.compile(
     r"(?m)^(?:heavy-build|[^:\n]*heavy-build\.sh|"
     r"cp|df|dirname|findmnt|flock|mkdir|nice|realpath|sed|sh):[^\n]*"
 )
 
 
-def diagnostic_state_path_pattern(roots):
-    """Find configured state roots even inside flags or after color codes."""
+def diagnostic_root_pattern(roots, *, path_start_only=False):
+    """Match configured paths, optionally at a path boundary."""
     home = Path.home()
-    paths = {str(root) for root in roots}
-    for root in map(Path, roots):
+    paths = {str(root) for root in roots if str(root).strip("/")}
+    for root in map(Path, tuple(paths)):
         if root.is_relative_to(home):
             paths.add(f"~/{root.relative_to(home)}")
     if not paths:
         return re.compile(r"(?!)")
     alternatives = "|".join(map(re.escape, sorted(paths, key=len, reverse=True)))
-    return re.compile(rf"(?:{alternatives})(?![\w.-])")
+    prefix = HEAVY_ROOT_PATH_START if path_start_only else ""
+    return re.compile(rf"{prefix}(?P<path>{alternatives})(?![\w.-])")
 
 
 def diagnostic_path_span(text, start, end, root):
     # Keep the source or generated file suffix in a Cargo compiler location.
     build_path = CARGO_BUILD_PATH.match(text, root.end(), end) if root else None
-    return (root.start(), build_path.end()) if build_path else (start, end)
+    return (root.start("path"), build_path.end()) if build_path else (start, end)
 
 
 def diagnostic_url_spans(text):
@@ -112,13 +119,16 @@ def diagnostic_path_quote_boundaries(text, quote):
             yield match.start(), bool(match[1])
 
 
-def diagnostic_quoted_path_spans(text, state_path):
+def diagnostic_quoted_path_spans(text, root_patterns=()):
     quotes = {quote: diagnostic_path_quote_boundaries(text, quote) for quote in LOCATION_PATH_QUOTES}
     boundaries = dict.fromkeys(quotes, (-1, False))
     for opener in LOCATION_QUOTED_PATH_START.finditer(text):
         quote, start = opener[0], opener.start()
-        root = state_path.match(text, start + 1) if state_path else None
-        if state_path and root is None:
+        root = next(
+            (match for pattern in root_patterns if (match := pattern.match(text, start + 1))),
+            None,
+        )
+        if root_patterns and root is None:
             continue
         while boundaries[quote][0] <= start:
             boundaries[quote] = next(quotes[quote], (len(text), False))
@@ -144,13 +154,14 @@ def diagnostic_unquoted_path_spans(text):
             yield start, line_end
 
 
-def diagnostic_state_path_spans(text, state_path, *, cargo):
+def diagnostic_root_path_spans(text, pattern, *, cargo):
     line_end = 0
-    for root in state_path.finditer(text):
-        if line_end <= root.start():
+    for root in pattern.finditer(text):
+        start = root.start("path")
+        if line_end <= start:
             newline = text.find("\n", root.end())
             line_end = len(text) if newline == -1 else newline
-        yield diagnostic_path_span(text, root.start(), line_end, root if cargo else None)
+        yield diagnostic_path_span(text, start, line_end, root if cargo else None)
 
 
 def heavy_build_path_spans(text):
@@ -160,7 +171,7 @@ def heavy_build_path_spans(text):
     if line is None:
         return
     for start, stop in merge(
-        diagnostic_quoted_path_spans(text, None), diagnostic_unquoted_path_spans(text),
+        diagnostic_quoted_path_spans(text), diagnostic_unquoted_path_spans(text),
     ):
         while line is not None and start >= line.end():
             line = next(lines, None)
@@ -170,16 +181,18 @@ def heavy_build_path_spans(text):
             yield start, stop
 
 
-def diagnostic_location_spans(text, *, state_roots=(), cargo=False):
+def diagnostic_location_spans(text, *, state_roots=(), heavy_roots=(), cargo=False):
     # Prefer the earliest location. For example, a slash inside a quoted path
     # starts no separate unquoted path that would consume the diagnostic suffix.
     end = 0
-    state_path = diagnostic_state_path_pattern(state_roots)
+    root_patterns = [diagnostic_root_pattern(state_roots)]
+    if heavy_roots:
+        root_patterns.append(diagnostic_root_pattern(heavy_roots, path_start_only=True))
     for start, stop in merge(
         diagnostic_url_spans(text),
-        diagnostic_quoted_path_spans(text, state_path if cargo else None),
-        diagnostic_state_path_spans(text, state_path, cargo=cargo),
+        diagnostic_quoted_path_spans(text, root_patterns if cargo else ()),
         heavy_build_path_spans(text) if cargo else diagnostic_unquoted_path_spans(text),
+        *(diagnostic_root_path_spans(text, pattern, cargo=cargo) for pattern in root_patterns),
     ):
         if start >= end:
             end = stop
@@ -400,14 +413,17 @@ class Runner:
 
     def run(
         self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=(),
-        input_text=None,
+        diagnostic_heavy_roots=(), input_text=None,
     ):
         input_data = input_text.encode() if diagnostics and input_text is not None else input_text
         result = self.capture(args, cwd=cwd, env=env, input_data=input_data, text=not diagnostics)
         if check and result.returncode:
             message = f"{Path(args[0]).name} failed (exit {result.returncode})"
             detail = (
-                diagnostic_tail(result.stderr, state_roots=diagnostic_roots, cargo=True)
+                diagnostic_tail(
+                    result.stderr, state_roots=diagnostic_roots,
+                    heavy_roots=diagnostic_heavy_roots, cargo=True,
+                )
                 if diagnostics
                 else "diagnostics suppressed"
             )
@@ -497,10 +513,13 @@ class LogRedactor:
         return redact(text.rstrip())
 
 
-def diagnostic_tail(stderr: bytes, *, state_roots=(), cargo=False):
+def diagnostic_tail(stderr: bytes, *, state_roots=(), heavy_roots=(), cargo=False):
     text, inherited_spans = decode_diagnostic_stderr(stderr)
+    locations = diagnostic_location_spans(
+        text, state_roots=state_roots, heavy_roots=heavy_roots, cargo=cargo,
+    )
     redacted = redact_diagnostic_spans(
-        text, diagnostic_location_spans(text, state_roots=state_roots, cargo=cargo), inherited_spans,
+        text, locations, inherited_spans,
     )
     return replace_undecodable(display_redacted_tail(text, redacted))
 

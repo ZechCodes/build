@@ -7225,8 +7225,10 @@ checked against the bridge but cannot be replayed automatically.
 An uncertain or failed post is headed by an alert icon and its delivery issue
 in place of the avatar, name and time (`core/undeliveredPost.js`). It offers
 Edit and Dismiss, and Retry when its saved intent can be sent again. Retry
-first rewrites the cached row as a fresh `sending` message at the end of the
-conversation, then joins the ordered send queue under the same operation ID.
+takes its place in the ordered send queue on the press, under the same
+operation ID, and rewrites the cached row as a fresh `sending` message at the
+end of the conversation. The queued send waits for that write, so a message
+sent meanwhile follows it; a write that fails gives up the place.
 Repeat presses join nothing, and another failure returns to the same row. Edit
 first saves the message text, attachment descriptors and viewing context in an
 empty composer draft, then removes the row and focuses the composer. An
@@ -8652,7 +8654,8 @@ open as a modal (`spa/src/views/settingsModal.js`).
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
+| Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | Workspace navigation | linked project ancestry, the local workspace selector and global Jump picker in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`, `pickerGridFocus.js` for picker arrow keys); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
@@ -8756,6 +8759,11 @@ current page. `layoutController.js` stores the preferred layout locally.
 Workspace floats the panel. One column (the default) docks it from 901 px.
 Two columns shows list and detail together from 1280 px. Narrowing falls
 back to the nearest layout that fits without overwriting the preference.
+On a phone (up to 520 px) the Inbox list and an open conversation each fill
+the screen, clear of the safe areas, with the page and its controls inert
+underneath. Their heads show an X in place of the layout button
+(`panelEndHtml` in `hostedChatHead.js`). Only the empty conversation pane
+keeps the floating card.
 Choosing One column or Workspace from Two columns keeps an open conversation
 visible. If the Inbox list had focus, the conversation panel takes focus.
 The outgoing face becomes inert immediately and stops reporting reads.
@@ -8858,7 +8866,10 @@ workspace and Hide in the same kind of menu (`inboxProjectMenu.js`); both Inbox
 menus hang from their button through `anchoredMenu.js`. Because the menu is
 outside the list, the choice comes back to the list as an
 `inbox-project-action` event, which `inboxView.js` routes to the project's
-handlers. Compose keeps queued captures and expires its settled capture
+handlers. The same heading shows the project header's identity tile before the
+name (#247): `conversationInbox.js` builds it with `rowIdentityBadgeHtml` from
+the cached project row. It is decorative, status headings have none, and a
+project missing from the cache shows only its name. Compose keeps queued captures and expires its settled capture
 subscriptions after the routing linger period, independently of the Inbox.
 Compose exposes an Unresolved captures disclosure from the account's cached
 device feeds. It opens the existing capture decision page

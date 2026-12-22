@@ -15,6 +15,8 @@ import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
+import { statusChipHtml } from "./trackerChips.js";
+import { taskStatus } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
@@ -56,9 +58,11 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
   })}
 </form>`;
 
-/** The frame, mounted once: the header, the scrolling transcript, and the
- *  reply box as the last child so the host's own column anchors it. */
+/** The frame, mounted once: the header, the related tasks that float under it
+ *  (core/taskChatRelations.js), the scrolling transcript, and the reply box as
+ *  the last child so the host's own column anchors it. */
 export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
+<div data-task-chat-panels hidden></div>
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-loading role="status" hidden>Loading task discussion…</p>
   <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
@@ -77,15 +81,22 @@ export const taskChatCrumbHtml = (task, context) => {
   return `${project}<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
 };
 
+const statusHtml = (task, context) => {
+  const status = taskStatus(task);
+  return status ? statusChipHtml(context.columns, status) : "";
+};
 const assigneeHtml = (assignee, context) => (assignee
-  ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>` : "");
-const branchHtml = (branch, separated) => (branch
-  ? `<span class="task-chat-identity-branch">${separated ? '<span class="task-chat-identity-dot" aria-hidden="true">·</span>' : ""}${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
+  ? `<span class="task-chat-identity-agent">${taskAvatarHtml(assignee, context)}<span>${esc(actorName(assignee, context))}</span></span>`
+  : '<span class="task-chat-identity-nobody">Unassigned</span>');
+const branchHtml = (branch) => (branch
+  ? `<span class="task-chat-identity-branch"><span class="task-chat-identity-dot" aria-hidden="true">·</span>${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
-/** Who the task is with and the branch its work is on, as far as the task
- *  itself says. Empty when it says neither. */
-export const taskChatIdentityHtml = (task, context) =>
-  assigneeHtml(task.assignee, context) + branchHtml(task.links?.branches?.[0], Boolean(task.assignee));
+/** Where the task stands, who it is with and the branch its work is on. The
+ *  preview a chat can open on does not say who holds it, which is not the
+ *  same as nobody. */
+export const taskChatIdentityHtml = (task, context) => statusHtml(task, context)
+  + (task.assignee === undefined ? "" : assigneeHtml(task.assignee, context))
+  + branchHtml(task.links?.branches?.[0]);
 
 const clock = (at) => {
   const date = new Date(at || "");

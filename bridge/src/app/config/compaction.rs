@@ -279,13 +279,14 @@ impl AppState {
 
     /// The Build threshold an agent's digest reports; `None` under the harness
     /// default. A record whose conversation address does not resolve still
-    /// answers from its own override, then the device policy.
+    /// answers from its own override, then the device policy. Every agent row
+    /// asks, so this reads the publication's shared ownership.
     pub(in crate::app) fn configured_compact_at_tokens(
         &self,
         owner: &str,
         agent: &crate::agent::Agent,
     ) -> Option<u64> {
-        match self.resolve_compaction_policy(owner, &agent.id) {
+        match self.resolve_snapshot_compaction_policy(owner, &agent.id, true) {
             Ok(policy) => policy.tokens(),
             Err(_) => agent
                 .compaction_override()

@@ -2798,7 +2798,12 @@ export function wireThreadPostActions(root, perform, onError) {
     const editor = group.querySelector(".thread-post-editor");
     if (editor) wireLocalPostEditor(editor, operationId, perform, onError);
     group.querySelectorAll("button[data-thread-post-action]").forEach((button) => {
-      button.onclick = () => actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      button.onclick = (event) => {
+        // The first press can move another message under the pointer, and the
+        // second press of a double click is not meant for that one.
+        if (event.detail > 1) return;
+        actOnLocalPost(button, perform, { action: button.dataset.threadPostAction, ...identity }, onError);
+      };
     });
   });
 }

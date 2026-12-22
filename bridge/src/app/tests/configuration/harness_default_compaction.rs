@@ -368,3 +368,54 @@ fn an_unresolved_digest_prefers_the_agents_override_to_the_device() {
         }
     }
 }
+
+/// Digests read the publication's shared ownership; their thresholds must
+/// still answer what the live resolver does, at every scope that can win.
+#[test]
+fn digests_report_the_live_threshold_before_during_and_after_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = mixed_device(dir.path());
+    let (project, _) = plain_project(&mut state, dir.path(), "source");
+    let workspace = named_workspace(&mut state, &project, "working");
+    let owner = workspace_owner(&mut state, &workspace);
+    call(
+        &mut state,
+        "project.set_compaction",
+        json!({"project_id": project, "compaction_thresholds": {"codex": 175_000}}),
+    );
+    call(
+        &mut state,
+        "workspace.set_compaction",
+        json!({"workspace_id": workspace, "compaction_thresholds": {"claude": 150_000}}),
+    );
+    let expected = [
+        (AgentProvider::Claude, Value::Null, json!(150_000)),
+        (AgentProvider::Codex, Value::Null, json!(175_000)),
+        (AgentProvider::Pi, Value::Null, json!(120_000)),
+        (AgentProvider::Claude, json!(90_000), json!(90_000)),
+        (AgentProvider::Claude, json!("harness_default"), Value::Null),
+    ]
+    .map(|(provider, limit, tokens)| {
+        let agent = policy_agent(&mut state, &owner, provider);
+        call(
+            &mut state,
+            "conversation.settings",
+            json!({"entity_id": owner, "agent_id": agent, "max_context_tokens": limit}),
+        );
+        (agent, tokens)
+    });
+    let assert_digests = |state: &AppState, stage: &str| {
+        let digests = state.agent_digests(&owner, crate::app::DigestScope::List);
+        for (agent, tokens) in &expected {
+            let digest = digests.iter().find(|digest| digest["id"] == **agent);
+            let live = state.resolve_compaction_policy(&owner, agent).unwrap();
+            assert_eq!(json!(live.tokens()), *tokens, "{stage}");
+            assert_eq!(digest.unwrap()["compact_at_tokens"], *tokens, "{stage}");
+        }
+    };
+    assert_digests(&state, "before the projection is ready");
+    state.initialize_snapshot_projection();
+    assert_digests(&state, "from observed paths");
+    let _ownership = state.begin_snapshot_ownership();
+    assert_digests(&state, "from shared ownership");
+}

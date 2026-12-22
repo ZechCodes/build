@@ -694,6 +694,55 @@ it("keeps many folded projects and the last project's actions reachable on a pho
   }, { width: 320, height: 620, hasTouch: true });
 });
 
+const LONG_PROJECT = "Customer relationship management platform migration";
+
+const headingGeometry = group => group.evaluate(node => {
+  const box = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
+  return { heading: box(".conversation-heading"), tile: box(".conversation-heading .identity-badge"), name: box(".conversation-heading b"),
+    chevron: box(".conversation-heading-label > svg"), tools: box("[data-project-tools]") };
+});
+
+// The project header's tile sits before each project's name (#247), upright
+// and whole whether the group is open or shut, and a press on it folds.
+it.each([1280, 390, 320])("shows each project's tile before its name at %ipx", async (width) => {
+  const mobile = width < 900;
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath, mobile, [LONG_PROJECT]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const statusHeight = (await page.locator("[data-inbox-group=idle] .conversation-heading").boundingBox()).height;
+    expect(await page.locator(".conversation-heading .identity-badge").count()).toBe(0);
+    await groupInboxBy(page, "projects");
+    const hues = new Set();
+    for (const name of ["Build", "Notes", LONG_PROJECT]) {
+      const group = projectGroup(page, `device/${name}`);
+      const heading = group.locator(".conversation-heading");
+      const tile = heading.locator(".identity-badge");
+      hues.add(await tile.locator("rect").evaluate(node => getComputedStyle(node).fill));
+      expect(await tile.locator("[data-glyph]").getAttribute("data-glyph")).toBe(name.slice(0, 2).toUpperCase());
+      for (const expanded of ["true", "false"]) {
+        expect(await heading.getAttribute("aria-expanded")).toBe(expanded);
+        expect(await tile.evaluate(node => getComputedStyle(node).transform)).toBe("none");
+        const at = await headingGeometry(group);
+        expect([at.tile.width, at.tile.height]).toEqual([16, 16]);
+        expect(at.name.left - at.tile.right).toBeCloseTo(6, 0);
+        expect(Math.abs(at.tile.top + at.tile.bottom - at.name.top - at.name.bottom) / 2).toBeLessThanOrEqual(1);
+        expect(at.chevron.left).toBeGreaterThanOrEqual(at.name.right);
+        expect(at.chevron.right).toBeLessThanOrEqual(at.tools.left);
+        expect(at.heading.height).toBeCloseTo(statusHeight, 0);
+        await tile.click();
+      }
+      expect(await heading.getAttribute("aria-expanded")).toBe("true");
+    }
+    expect(hues.size).toBeGreaterThan(1);
+    const long = projectGroup(page, `device/${LONG_PROJECT}`);
+    await long.locator(".conversation-heading").click();
+    if (process.env.INBOX_SCREENSHOTS) {
+      await page.mouse.move(0, 0);
+      await page.locator("#inbox-rail").screenshot({ path: `${process.env.INBOX_SCREENSHOTS}/project-tiles-${width}.png` });
+    }
+  }, { width, height: 800, hasTouch: mobile });
+}, 30_000);
+
 async function writeBuildChatUnread(page, unread) {
   await page.evaluate(async (unread) => {
     const { cache } = window.__layoutModules;
@@ -726,7 +775,7 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     const dot = heading.locator(".conversation-project-unread");
     const count = project.locator(".conversation-group-count");
     const controls = () => project.evaluate(node => [
-      ".conversation-heading b", ".conversation-heading svg", "[data-project-tools]", ".conversation-group-count",
+      ".conversation-heading b", ".conversation-heading-label > svg", "[data-project-tools]", ".conversation-group-count",
     ].map(selector => {
       const { x, y, width, height } = node.querySelector(selector).getBoundingClientRect();
       return [x, y, width, height];
@@ -743,7 +792,7 @@ it.each([1280, 320])("shows unnumbered unread activity in the collapsed project 
     const withDot = await controls();
     const geometry = await dot.evaluate(node => {
       const box = node.getBoundingClientRect();
-      const label = node.parentElement.querySelector("b").getBoundingClientRect();
+      const label = node.parentElement.querySelector(".conversation-project-tile").getBoundingClientRect();
       const scroller = node.closest(".inbox-scroll").getBoundingClientRect();
       return { width: box.width, height: box.height, gap: label.left - box.right,
         centerOffset: Math.abs((box.top + box.bottom - label.top - label.bottom) / 2),

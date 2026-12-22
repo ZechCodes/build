@@ -427,19 +427,33 @@ describe("what is saved", () => {
     const refused = [];
     vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
       if (!String(key).includes("ui-pending")) return put.call(this, record, key);
-      refused.push(Object.values(record.value.creates)[0]?.workspaceRequest.params.name);
+      refused.push(Object.values(record.value.creates)[0]?.agent.workspaceName);
       throw new DOMException("The disk is full.", "QuotaExceededError");
     });
     if (kind === "durable") await startDurableBridge();
     await open({ projectKey: "dev-1/proj-1" });
     fill("new_workspace");
     await pressCreate();
-    await vi.waitFor(() => expect(error()).toContain("no workspace was created"), { timeout: 5000 });
+    await vi.waitFor(() => expect(error()).toContain("nothing was sent"), { timeout: 5000 });
     expect(refused[0]).toBe("fresh");
     expect(await pending()).toEqual([]);
     expect(asked).toEqual([]);
     expect(bridge.creates).toEqual([]);
     expect(field("[name=workspace-label]").value).toBe("fresh");
+  });
+
+  it.each(["project", "workspace"])("adds no agent in a %s when the create could not be written", async (placement) => {
+    const put = IDBObjectStore.prototype.put;
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function refusePending(record, key) {
+      if (!String(key).includes("ui-pending")) return put.call(this, record, key);
+      throw new DOMException("The disk is full.", "QuotaExceededError");
+    });
+    await open({ projectKey: "dev-1/proj-1" });
+    fill(placement);
+    await pressCreate();
+    await vi.waitFor(() => expect(error()).toContain("nothing was sent"), { timeout: 5000 });
+    expect(asked).toEqual([]);
+    expect(field("[name=agent-label]").value).toBe("Rail");
   });
 
   it("shows a newer draft first and keeps the interrupted create behind it", async () => {
@@ -518,10 +532,152 @@ describe("two live tabs", () => {
     await pressCreate();
     await confirm();
     await flush();
-    const added = paramsOf("agent.add");
-    expect(added).toHaveLength(2);
-    expect(added[1]).toEqual(added[0]);
+    expect(new Set(paramsOf("agent.add").map((params) => JSON.stringify(params))).size).toBe(1);
     expect(bridge.creates).toHaveLength(1);
     expect(bridge.agents.size).toBe(1);
   });
+});
+
+// The saved create decides, with or without a browser lock: one transaction
+// reads its state and fixes its destination before anything is sent.
+describe.each([["with", true], ["without", false]])("one create offered twice, %s browser locks", (_name, locks) => {
+  beforeEach(() => { if (!locks) delete navigator.locks; });
+
+  const saved = () => new Promise((done) => setTimeout(done, 250));
+  const place = (form, placement, workspaceId = "") => {
+    form.querySelector(`[name=inbox-create-placement][value=${placement}]`).checked = true;
+    form.querySelector("[name=workspace]").value = workspaceId;
+    if (placement === "new_workspace") form.querySelector("[name=workspace-label]").value = "stale";
+    form.dispatchEvent(new Event("change"));
+  };
+  const submit = (form) => form.dispatchEvent(new Event("submit", { cancelable: true }));
+  const errorIn = (form) => form.querySelector(".inbox-create-error").textContent;
+  const STALE_MOVES = { workspace: ["workspace", "ws-1"], new_workspace: ["new_workspace"] };
+
+  /** Two tabs on one unsent draft, so both forms hold the same creation id. */
+  const sameDraftTwice = async () => {
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await saved();
+    const { form } = await openTab();
+    await open();
+    expect(field("[name=agent-label]").value).toBe("Rail");
+    return form;
+  };
+
+  it.each(Object.keys(STALE_MOVES))("sends nothing when a stale tab submits a finished create to a %s", async (placement) => {
+    const stale = await sameDraftTwice();
+    await pressCreate();
+    await flush();
+    expect(bridge.agents.size).toBe(1);
+    const before = asked.length;
+
+    place(stale, ...STALE_MOVES[placement]);
+    submit(stale);
+    await flush();
+    expect(asked.slice(before)).toEqual([]);
+    expect(bridge.agents.size).toBe(1);
+    expect(errorIn(stale)).toContain("already");
+    expect(stale.querySelector("[name=agent-label]").value).toBe("Rail");
+    expect(stale.querySelector("[data-create-recovery]").hidden).toBe(false);
+  });
+
+  it("sends nothing for a create another tab started over", async () => {
+    await sameDraftTwice().then(async (stale) => {
+      answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+      await pressCreate();
+      field("[data-create-start-over]").click();
+      await flush();
+      const before = asked.length;
+      submit(stale);
+      await flush();
+      expect(asked.slice(before)).toEqual([]);
+      expect(errorIn(stale)).toContain("already");
+    });
+  });
+
+  it("lets one of two simultaneous submissions choose the destination", async () => {
+    const other = await sameDraftTwice();
+    place(other, "workspace", "ws-1");
+    submit(other);
+    submit(field("form"));
+    await flush(60);
+    expect(bridge.agents.size).toBe(1);
+    expect(paramsOf("agent.add")).toHaveLength(1);
+    expect(methods().filter((method) => method.endsWith("ensure_conversation"))).toHaveLength(1);
+  });
+
+  it("keeps the destination of a create whose page went away while sending", async () => {
+    answers["agent.add"] = (params) => { addAgent(params); return never(); };
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await pressCreate();
+    const [first] = paramsOf("agent.add");
+    await reload();
+    answers["agent.add"] = addAgent;
+    await open();
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    expect(asked).toEqual([]);
+    expect(error()).toContain("nothing was sent");
+    expect(field("[name=agent-label]").value).toBe("Rail");
+
+    placeIn("project");
+    await pressCreate();
+    expect(paramsOf("agent.add")).toEqual([first]);
+    expect(bridge.agents.size).toBe(1);
+  });
+
+  it("keeps the destination after a lost reply in the open form, until it is started over", async () => {
+    answers["agent.add"] = (params) => {
+      addAgent(params);
+      return Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
+    };
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await pressCreate();
+    const before = asked.length;
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    expect(asked.slice(before)).toEqual([]);
+    expect(bridge.agents.size).toBe(1);
+
+    answers["agent.add"] = addAgent;
+    field("[data-create-start-over]").click();
+    await flush();
+    fill("workspace", "Second");
+    await pressCreate();
+    const [first, second] = paramsOf("agent.add");
+    expect(second.creation_id).not.toBe(first.creation_id);
+  });
+
+  it("lets a refused agent be made somewhere else", async () => {
+    answers["agent.add"] = () => Promise.reject(new Error("The device is busy."));
+    await open({ projectKey: "dev-1/proj-1" });
+    fill("project");
+    await pressCreate();
+    expect(error()).toBe("The device is busy.");
+    answers["agent.add"] = addAgent;
+    chooseWorkspace("ws-1");
+    await pressCreate();
+    expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-1 ")]);
+  });
+});
+
+it("stops a tab whose workspace is confirmed after another tab sent the create elsewhere", async () => {
+  delete navigator.locks;
+  await startDurableBridge();
+  await open({ projectKey: "dev-1/proj-1" });
+  fill("new_workspace");
+  await pressCreate();
+  const waiting = await openTab({ durable: true });
+  await open();
+  chooseWorkspace("ws-1");
+  await pressCreate();
+  await confirm();
+  await flush(60);
+  expect(bridge.creates).toHaveLength(1);
+  expect([...bridge.agents.keys()]).toEqual([expect.stringContaining("run-ws-1 ")]);
+  expect(paramsOf("workspace.ensure_conversation")).toEqual([{ workspace_id: "ws-1" }]);
+  expect(waiting.form.querySelector(".inbox-create-error").textContent).toContain("nothing was sent");
 });

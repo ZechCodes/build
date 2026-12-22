@@ -9,7 +9,7 @@
 // tracker's New task and this modal resume the same draft for the same
 // project.
 //
-// Pressing Create moves the agent draft into core/inboxPendingAgents.js until
+// Pressing Create moves the agent draft into core/inboxAgentLedger.js until
 // the device has answered. One a reload interrupted comes back the next time
 // this modal would open blank.
 //
@@ -28,7 +28,8 @@ import { deviceKey } from "./deviceKey.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
-import { forgetPendingAgent, openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
+import { closeAgentCreate } from "./inboxAgentLedger.js";
+import { openingAgentRecord, pendingAgentHold } from "./inboxPendingAgents.js";
 import { mountTaskPanel } from "./inboxCreateTaskPanel.js";
 import { startNewProject } from "./inboxCreateProject.js";
 
@@ -60,46 +61,51 @@ const dialogHtml = (title) => modalDialogHtml(`
     <div class="inbox-create-panel" data-create-panel></div>`, { className: "inbox-create", labelledBy: TITLE_ID });
 
 /** What an agent draft from an earlier create says about it. */
-function recoveryText({ recovered, workspaceRequest }) {
+function recoveryText({ closed, destination, recovered, workspaceRequest }) {
+  if (closed) return "This agent was already created or started over. Start over to make a new one.";
   if (workspaceRequest) return "An earlier create didn’t finish and its workspace may already exist. Create agent checks on it without making another.";
-  return recovered ? "An earlier create didn’t finish. Create agent continues it without making a second agent." : "";
+  return recovered || destination ? "An earlier create didn’t finish. Create agent continues it without making a second agent." : "";
 }
 
-/** The request a press sends for its new workspace. One an earlier press sent
- *  is asked after, never sent again. */
-function claimWorkspaceRequest(record, project) {
-  if (record.agent.placement !== AGENT_PLACEMENTS.newWorkspace) return null;
-  const resumed = Boolean(record.workspaceRequest);
-  record.workspaceRequest ||= newWorkspaceRequest(project, record.agent);
-  return { request: record.workspaceRequest, resumed };
-}
+const inWorkspace = (project, workspaceId) => `${project.key} workspace ${workspaceId}`;
+
+/** Where each placement sends the agent. A new workspace has no answer until
+ *  it is confirmed. */
+const DESTINATIONS = Object.freeze({
+  [AGENT_PLACEMENTS.project]: (project) => `${project.key} project`,
+  [AGENT_PLACEMENTS.workspace]: (project, draft) => inWorkspace(project, draft.workspaceId),
+  [AGENT_PLACEMENTS.newWorkspace]: () => "",
+});
 
 /** The create a press starts: saved, sent, then finished or given back. */
 function agentCreate(context) {
   const { project, record } = context;
   const hold = pendingAgentHold(context);
-  let claimed = null;
+  let asking = false;
   return {
     isHeld: hold.isHeld,
+    /** Answers the request to send for a new workspace. One an earlier press
+     *  sent is asked after, never sent again. */
     async start() {
       context.holdPicker(true);
-      await hold.claim();
-      claimed = claimWorkspaceRequest(record, project);
-      const saved = await hold.begin();
-      if (claimed && !claimed.resumed && !saved) throw new Error("Build couldn’t save this request, so no workspace was created. Try again.");
-      return claimed;
+      const resumed = Boolean(record.workspaceRequest);
+      const asksWorkspace = record.agent.placement === AGENT_PLACEMENTS.newWorkspace;
+      const minted = asksWorkspace && !resumed ? { workspaceRequest: newWorkspaceRequest(project, record.agent) } : {};
+      await hold.claim({ ...minted, destination: DESTINATIONS[record.agent.placement](project, record.agent) });
+      asking = asksWorkspace;
+      return asking ? { request: record.workspaceRequest, resumed } : null;
     },
     keepWorkspace(workspace) {
-      claimed = null;
-      delete record.workspaceRequest;
-      record.madeWorkspace = { id: workspace.id, projectKey: project.key, label: workspace.name || "The new workspace" };
-      return hold.update();
+      asking = false;
+      const madeWorkspace = { id: workspace.id, projectKey: project.key, label: workspace.name || "The new workspace" };
+      return hold.settle({ workspaceRequest: undefined, madeWorkspace, destination: inWorkspace(project, workspace.id) });
     },
     refuse(error) {
       context.holdPicker(false);
-      if (claimed && !error?.uncertain) delete record.workspaceRequest;
-      claimed = null;
-      hold.giveBack();
+      const certain = !error?.uncertain;
+      if (asking && certain) delete record.workspaceRequest;
+      asking = false;
+      hold.giveBack({ certain });
     },
     finish: hold.finish,
   };
@@ -215,7 +221,7 @@ export function openInboxCreate(kind, options = {}) {
 
   /** Drop the agent draft and the earlier create it belongs to. */
   function startOver() {
-    void forgetPendingAgent(record.creationId);
+    void closeAgentCreate(record.creationId);
     for (const field of Object.keys(record)) if (field !== "projectKey") delete record[field];
     mountPanel();
     void save({ now: true });

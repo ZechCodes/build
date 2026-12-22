@@ -66,7 +66,7 @@ export async function createInboxAgent({ call, project, draft, capabilities, cre
     ...(name ? { name } : null),
   });
   const agent = added?.agent;
-  if (!agent?.id) throw new Error("agent.add did not return the created agent");
+  if (!agent?.id) throw Object.assign(new Error("agent.add did not return the created agent"), { uncertain: true });
   const route = conversationRoute({
     kind: owner.kind, projectId: project.projectId, deviceId: project.deviceId,
     workspaceId: owner.workspaceId, agentId: agent.id,

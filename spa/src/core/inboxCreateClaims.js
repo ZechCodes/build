@@ -1,12 +1,10 @@
-// One tab at a time finishes an agent create.
+// Which agent creates a tab is running now.
 //
-// Every tab reads the same saved creates, and a tab that is still waiting looks
+// Every tab reads the same saved creates, and one that is still waiting looks
 // the same in storage as one that went away. A browser lock tells them apart:
-// the browser drops it when its page ends. The bridge knows a repeated creation
-// id only within one roster, so two tabs finishing one create in different
-// places would make two agents.
-//
-// A browser without locks keeps the creation id's protection alone.
+// the browser drops it when its page ends. It keeps a running create out of
+// another tab's form. What may be sent is decided by the ledger
+// (core/inboxAgentLedger.js), so a browser without locks is as safe.
 
 const LOCK_PREFIX = "build:inbox-create:";
 

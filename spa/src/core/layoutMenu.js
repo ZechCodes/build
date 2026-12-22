@@ -14,9 +14,9 @@ import { layoutState, setLayoutPreference } from "./layoutController.js";
 import { effectiveLayout } from "./layoutModel.js";
 
 const BUTTONS = "[data-layout-menu]";
-/** The heads whose context menu this is. A chat filling a phone offers no
- *  layouts (core/layoutModel.js `phonePanel`): its head closes the panel instead. */
-const HEADS = ".inbox-head, body:not([data-phone-panel]) #conversation-host .rail-head, [data-layout-context]";
+/** The heads whose context menu this is. A phone's panel offers no layouts
+ *  (core/layoutModel.js `phonePanel`): its heads close it instead. */
+const HEADS = "body:not([data-phone-panel]) :is(.inbox-head, #conversation-host .rail-head), [data-layout-context]";
 /** What keeps its own context menu inside a head. */
 const KEEPS_NATIVE_MENU = "a[href], input, textarea, select";
 const ROWS = '[role="menuitemradio"]';

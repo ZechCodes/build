@@ -13,7 +13,8 @@ import { ICON_CHAT_OVERVIEW, ICON_SETTINGS } from "./icons.js";
 import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./bridgeUpdates.js";
 import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
-import { layoutMenuButtonHtml, mountLayoutMenu } from "./layoutMenu.js";
+import { panelEndHtml } from "./hostedChatHead.js";
+import { mountLayoutMenu } from "./layoutMenu.js";
 import { mountPushPrompt } from "./pushPrompt.js";
 import { openChatRoute, shellPartsForRoute } from "./shell.js";
 import "../styles/shell.css";
@@ -94,10 +95,17 @@ function keepLayoutSlotsFilled() {
   const head = $("#inbox-header");
   const fill = () => {
     const slot = head.querySelector("[data-inbox-layout-slot]");
-    if (slot && !slot.firstElementChild) slot.innerHTML = layoutMenuButtonHtml();
+    if (slot && !slot.firstElementChild) slot.innerHTML = panelEndHtml("Close Inbox");
   };
   fill();
   new MutationObserver(fill).observe(head, { childList: true, subtree: true });
+}
+
+/** On a phone the Inbox covers its opener, so its own header closes it. */
+function wireInboxClose() {
+  $("#inbox-header").addEventListener("click", (event) => {
+    if (event.target.closest("[data-panel-close]")) setPanelOpen(false, { restoreFocus: true });
+  });
 }
 
 /* The page's own agents: everyone working where the page stands, opened in the
@@ -139,6 +147,7 @@ export function initInboxRail() {
   watchGrouping();
   mountInboxList({ onGrouping: chooseView });
   keepLayoutSlotsFilled();
+  wireInboxClose();
   mountPushPrompt($("#push-prompt"));
   inboxRouteChanged();
   railReady = Promise.all([layoutReady, viewRecord.ready]);

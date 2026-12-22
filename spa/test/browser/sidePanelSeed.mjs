@@ -58,12 +58,12 @@ async function startSidePanel({ deviceId, projectId, agentIds, preferred, hash }
  * Mount the page and wait for the inbox's chat rows. `motion` is the reader's
  * motion preference; `preferred` the saved layout (none: the default).
  */
-export async function mountSidePanel(page, basePath, { motion = "no-preference", preferred = null, hash = "#/inbox", modules = {} } = {}) {
+export async function mountSidePanel(page, basePath, { motion = "no-preference", preferred = null, hash = "#/inbox", modules = {}, agentIds = SIDE_PANEL_AGENTS } = {}) {
   await page.emulateMedia({ reducedMotion: motion });
   await mountLayout(page, body, { basePath });
   await loadChatOverviewModules(page, basePath, { ...sidePanelModules, ...modules });
   await page.evaluate(startSidePanel, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT,
-    agentIds: SIDE_PANEL_AGENTS, preferred, hash });
+    agentIds, preferred, hash });
   await page.locator("body[data-layout]").waitFor({ state: "attached" });
 }
 

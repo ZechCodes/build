@@ -9,7 +9,7 @@ import pytest
 
 from buildctl.bridge import Bridge
 from buildctl.registry import load_registry
-from buildctl.runtime import BuildctlError
+from buildctl.runtime import BuildctlError, Runner
 from buildctl.service import Systemd
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
@@ -49,7 +49,10 @@ class FakeRunner:
         result = self.run(args, env=env, check=False)
         return subprocess.CompletedProcess(args, result.returncode, b"", result.stderr.encode())
 
-    def run(self, args, *, cwd=None, env=None, check=True, diagnostics=False):
+    def run(
+        self, args, *, cwd=None, env=None, check=True, diagnostics=False, diagnostic_roots=(),
+        diagnostic_heavy_roots=(),
+    ):
         self.calls.append((args, cwd, env))
         output, code, stderr = "", 0, "secret stderr"
         if "rev-parse" in args:
@@ -830,11 +833,262 @@ def test_gate_refusal_stops_before_installation(setup):
     assert not runner.worktree_path.exists()
 
 
+def test_gated_build_failures_redact_stderr_before_taking_the_tail(setup, monkeypatch):
+    bridge, _, env = setup
+    policy = install_policy(env.home / ".config/build/heavy-build.conf")
+    gate = install_trusted_gate(bridge)
+    heavy_target = env.home / "private heavy drive" / "target"
+    private_state = env.state_root / "private-state-file"
+    stderr = "\n".join([
+        'password="fixture-opening',
+        'fixture-continuation"',
+        *(f"compiler note {index}" for index in range(35)),
+        f"heavy-build: refused: target {heavy_target} is off the policy drive",
+        f"cp: cannot stat '{heavy_target / 'release/build-bridge'}'",
+        f"error: cannot open -I{private_state}",
+        " --> /opt/rust/registry/crate/src/lib.rs:12:9",
+    ])
+    calls = []
+
+    def capture(args, *, cwd=None, env=None, input_data=None, text=True):
+        calls.append(args)
+        if args[:2] == ["sh", str(gate)]:
+            assert not text
+            assert env["BUILD_HEAVY_POLICY"] == str(policy)
+            return subprocess.CompletedProcess(args, 78, b"private stdout", stderr.encode())
+        assert "worktree" in args
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    runner = Runner()
+    monkeypatch.setattr(runner, "capture", capture)
+    monkeypatch.setattr(bridge, "runner", runner)
+    env.state_root.mkdir(parents=True)
+
+    with pytest.raises(BuildctlError) as caught:
+        bridge.build(A)
+
+    summary, *detail = str(caught.value).splitlines()
+    assert summary == "sh failed (exit 78)"
+    assert len(detail) == 40
+    assert detail[0] == "[redacted]"
+    assert "heavy-build: refused: target [redacted]" in detail
+    assert "cp: cannot stat [redacted]" in detail
+    assert "error: cannot open -I[redacted]" in detail
+    assert detail[-1] == " --> /opt/rust/registry/crate/src/lib.rs:12:9"
+    assert "private stdout" not in str(caught.value)
+    assert calls[-1][3:5] == ["worktree", "remove"]
+
+
+def write_gate_tool(path, body):
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o700)
+
+
+@pytest.fixture
+def real_gate_build(setup, monkeypatch):
+    bridge, fake_runner, env = setup
+    heavy_root = env.home / 'private heavy "drive"'
+    heavy_root.mkdir()
+    configured_root = env.home / "configured drive"
+    configured_root.symlink_to(heavy_root, target_is_directory=True)
+    policy = install_policy(env.home / "test-policy.conf")
+    policy.write_text(
+        f"HEAVY_ROOT=/first-setting\n  HEAVY_ROOT={configured_root}\n"
+        "HEAVY_FS_UUID=fixture-drive\nHEAVY_MIN_FREE_GIB=20\n"
+        "SOURCE_MIN_FREE_GIB=2\nHEAVY_LOCK_WAIT_SECONDS=1\n"
+    )
+    tools = env.home / "tools"
+    tools.mkdir()
+    write_gate_tool(tools / "findmnt", "printf '%s\\n' 'UUID=\"fixture-drive\"'")
+    write_gate_tool(tools / "df", "printf 'header\\nfixture 9999999 0 104857600 1%% /\\n'")
+    write_gate_tool(tools / "cargo", "printf 'unexpected Cargo execution\\n' >&2\nexit 19")
+    gate = bridge.repo / "scripts/heavy-build.sh"
+    gate.parent.mkdir(parents=True)
+    gate.symlink_to(Path(__file__).resolve().parents[3] / "scripts/heavy-build.sh")
+    monkeypatch.setenv("BUILD_HEAVY_POLICY", str(policy))
+    monkeypatch.setenv("HOME", str(env.home))
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    env.state_root.mkdir(parents=True)
+
+    runner = Runner()
+    capture_command = runner.capture
+
+    def capture(args, **kwargs):
+        if args[0] == "git":
+            assert "worktree" in args
+            fake_runner.worktree(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        assert args[:2] == ["sh", str(gate)]
+        return capture_command(args, **kwargs)
+
+    monkeypatch.setattr(runner, "capture", capture)
+    monkeypatch.setattr(bridge, "runner", runner)
+    return bridge, heavy_root, configured_root, tools
+
+
+@pytest.mark.parametrize(("failure", "status", "reason"), [
+    ("wrong-drive", 78, "[redacted] is not on the policy drive"),
+    ("missing-drive", 78, "HEAVY_ROOT [redacted] does not exist (is the drive mounted?)"),
+    ("low-space", 75, "only 1 GiB free on the heavy drive ([redacted]), policy needs 20 GiB"),
+    ("mkdir", 1, "mkdir: cannot create directory [redacted]: Not a directory"),
+    ("dangling-link", 78, "[redacted] is a dangling link"),
+])
+def test_real_gate_keeps_refusal_reason_without_path(real_gate_build, failure, status, reason):
+    bridge, heavy_root, configured_root, tools = real_gate_build
+    if failure == "wrong-drive":
+        write_gate_tool(tools / "findmnt", "printf '%s\\n' 'UUID=\"foreign-drive\"'")
+    elif failure == "missing-drive":
+        heavy_root.rmdir()
+    elif failure == "low-space":
+        write_gate_tool(tools / "df", "printf 'header\\nfixture 9999999 0 1048576 1%% /\\n'")
+    elif failure == "mkdir":
+        (heavy_root / "cargo-target").touch()
+    else:
+        (heavy_root / "cargo-target").symlink_to(heavy_root / "missing")
+
+    with pytest.raises(BuildctlError, match=rf"sh failed \(exit {status}\)") as caught:
+        bridge.build(A)
+
+    output = str(caught.value)
+    assert reason in output
+    assert str(heavy_root) not in output
+    assert str(configured_root) not in output
+
+
+def test_gated_cargo_lock_error_masks_both_heavy_root_spellings(real_gate_build, monkeypatch):
+    bridge, heavy_root, configured_root, tools = real_gate_build
+    monkeypatch.setenv("FIXTURE_HEAVY_ROOT", str(configured_root))
+    write_gate_tool(tools / "cargo", """
+printf 'error: failed to open: %s/.cargo-build-lock\\n' "$CARGO_TARGET_DIR" >&2
+printf 'note: configured drive %s/cargo-target\\n' "$FIXTURE_HEAVY_ROOT" >&2
+printf '\\nCaused by:\\n  Permission denied (os error 13)\\n' >&2
+exit 101
+""")
+
+    with pytest.raises(BuildctlError, match=r"sh failed \(exit 101\)") as caught:
+        bridge.build(A)
+
+    output = str(caught.value)
+    assert "error: failed to open: [redacted]" in output
+    assert "note: configured drive [redacted]" in output
+    assert "Permission denied (os error 13)" in output
+    assert str(heavy_root) not in output
+    assert str(configured_root) not in output
+
+
+@pytest.fixture
+def gated_build_stderr(setup, monkeypatch):
+    bridge, _, env = setup
+    policy = install_policy(env.home / ".config/build/heavy-build.conf")
+    gate = install_trusted_gate(bridge)
+    env.state_root.mkdir(parents=True)
+
+    def render(root, stderr):
+        policy.write_bytes(b"HEAVY_ROOT=" + root.encode() + b"\n")
+
+        def capture(args, **kwargs):
+            if args[:2] == ["sh", str(gate)]:
+                stderr_bytes = stderr.replace("{policy}", str(policy)).encode()
+                return subprocess.CompletedProcess(args, 101, b"", stderr_bytes)
+            assert "worktree" in args
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        runner = Runner()
+        monkeypatch.setattr(runner, "capture", capture)
+        monkeypatch.setattr(bridge, "runner", runner)
+        with pytest.raises(BuildctlError, match=r"sh failed \(exit 101\)") as caught:
+            bridge.build(A)
+        return str(caught.value).split("\n", 1)[1]
+
+    return render
+
+
+@pytest.mark.parametrize(("root", "stderr"), [
+    ("/data", "--> src/app/data/mod.rs:7:3"),
+    ("/src", "--> crates/build/src/data.rs:3:4"),
+    ("/build", "couldn't read `src/build/x.rs`: No such file"),
+    ("/", "let x = a / b;"),
+    ("/data", "--> /checkout/data/mod.rs:7:3"),
+    ("/data", "--> ./data/mod.rs:7:3"),
+    ("/data", "--> src/-L/data/mod.rs:7:3"),
+])
+def test_short_heavy_roots_keep_compiler_locations(gated_build_stderr, root, stderr):
+    assert gated_build_stderr(root, stderr) == stderr
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("", ""),
+    ("note: ", ""),
+    ('note: "', '": rejected'),
+    ("note: [", "]"),
+    ("note: (", ")"),
+    ("target=", ""),
+    ("target:", ""),
+    ("\x1b[1;31m", ""),
+    ("-L", ""),
+    ("\x1b[1m-I", ""),
+    ("-L\x1b[1m", ""),
+])
+def test_short_heavy_root_is_masked_at_path_starts(gated_build_stderr, left, right):
+    private_path = "/data/cargo-target/buildctl/dev"
+    output = gated_build_stderr("/data", f"{left}{private_path}{right}")
+
+    expected_left = left[:-1] if left.endswith('"') else left
+    assert output.startswith(f"{expected_left}[redacted]")
+    assert private_path not in output
+
+
+def test_short_heavy_root_keeps_linker_lock_and_mkdir_reasons(gated_build_stderr):
+    stderr = "\n".join([
+        "  = note: /usr/bin/ld: cannot find -L/data/target/deps",
+        "          undefined reference to `fixture_symbol'",
+        "error: failed to open: /data/target/.cargo-build-lock",
+        "Caused by:",
+        "  Permission denied (os error 13)",
+        "mkdir: cannot create directory ‘/data/cargo-target/buildctl’: Permission denied",
+    ])
+    output = gated_build_stderr("/data", stderr)
+
+    assert output == stderr.replace(
+        "/data/target/deps", "[redacted]"
+    ).replace(
+        "/data/target/.cargo-build-lock", "[redacted]"
+    ).replace(
+        "‘/data/cargo-target/buildctl’", "[redacted]"
+    )
+
+
+@pytest.mark.parametrize("resolved", ["/src", "/"])
+def test_resolved_heavy_root_also_requires_a_path_start(gated_build_stderr, monkeypatch, resolved):
+    resolve = Path.resolve
+
+    def resolve_fixture_root(path, *args, **kwargs):
+        return Path(resolved) if path == Path("/data") else resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve_fixture_root)
+    source = "--> crates/build/src/mod.rs:7:3\nlet x = a / b;"
+    stderr = f"{source}\n-L/data/private"
+    expected = f"{source}\n-L[redacted]"
+    if resolved != "/":
+        stderr += f"\n-L{resolved}/private"
+        expected += "\n-L[redacted]"
+    assert gated_build_stderr("/data", stderr) == expected
+
+
+def test_nul_in_heavy_root_falls_back_to_masking_policy_path(gated_build_stderr):
+    assert gated_build_stderr(
+        "/data\x00/target", "error: failed to read {policy}\nCaused by: invalid path"
+    ) == "error: failed to read [redacted]\nCaused by: invalid path"
+
+
 def test_policy_without_trusted_gate_refuses_before_any_build(setup):
     bridge, runner, env = setup
     install_policy(env.home / ".config/build/heavy-build.conf")
-    with pytest.raises(BuildctlError, match="heavy-build policy"):
+    with pytest.raises(BuildctlError, match="heavy-build policy") as caught:
         bridge.deploy()
+    assert str(env.home) not in str(caught.value)
+    assert str(bridge.repo) not in str(caught.value)
     assert not any("worktree" in args for args, _, _ in runner.calls)
     assert runner.gate_calls == []
     assert runner.installed is None

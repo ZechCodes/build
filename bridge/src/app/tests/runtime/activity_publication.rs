@@ -18,17 +18,17 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_session(
+            DictatedSession::reporting(AgentStatus::Working).named("activity-provider-session"),
+        )
+    }
+
+    fn with_session(session: DictatedSession) -> Self {
         let (directory, repo) = init_repo();
         let mut app = qa_state_before_admission(&repo, directory.path());
         let root = insert_run(&mut app, &repo, directory.path(), OWNER, RunState::Building);
         let agent = crate::agent::derived_agent_id(OWNER);
-        let key = insert_agent_tab(
-            &mut app,
-            &root,
-            OWNER,
-            &agent,
-            DictatedSession::reporting(AgentStatus::Working).named("activity-provider-session"),
-        );
+        let key = insert_agent_tab(&mut app, &root, OWNER, &agent, session);
         app.delivery_queue.clear_queued();
         app.initialize_snapshot_projection();
         app.initialize_read_context();
@@ -56,6 +56,132 @@ impl Fixture {
                 summary: summary.into(),
             }))
     }
+
+    fn end_after_redirect(&self) {
+        let root = self._directory.path().join("redirected");
+        std::fs::create_dir(&root).unwrap();
+        let (key, tab, instance) = {
+            let mut app = self.state.lock().unwrap();
+            app.runs.get_mut(OWNER).unwrap().worktree.path = root.clone();
+            let key = insert_agent_tab(
+                &mut app,
+                &root,
+                OWNER,
+                &self.agent,
+                DictatedSession::reporting(AgentStatus::Waiting).named("selected-conversation"),
+            );
+            let tab = app.session_registry.agent_snapshot(&key).unwrap();
+            let instance = tab.instance.clone().unwrap();
+            assert!(app.session_registry.owns_execution(&instance));
+            app.note_self_report(
+                OWNER,
+                &self.agent,
+                &instance,
+                SelfReport {
+                    named: Some("selected-conversation".into()),
+                    model: Some("selected-model".into()),
+                    effort: Some("high".into()),
+                },
+            );
+            (key, tab, instance)
+        };
+        ActivityProbe::new(&self.state, key, &tab.session, instance).close();
+        let app = self.state.lock().unwrap();
+        assert!(app.session_registry.agent_stream_is_open(&self.key));
+        assert!(!app.session_registry.has_execution(&self.agent));
+    }
+
+    fn durable_agent(&self) -> crate::agent::Agent {
+        self.state
+            .lock()
+            .unwrap()
+            .store
+            .as_ref()
+            .unwrap()
+            .load_all_run_rosters()
+            .unwrap()
+            .into_iter()
+            .find(|run| run.id == OWNER)
+            .unwrap()
+            .agents
+            .into_iter()
+            .find(|agent| agent.id == self.agent)
+            .unwrap()
+    }
+}
+
+#[test]
+fn older_tab_without_a_name_cannot_clear_the_selected_sessions_resume_id() {
+    let fixture = Fixture::with_session(DictatedSession::reporting(AgentStatus::Working));
+    fixture.end_after_redirect();
+    fixture.pump.close();
+
+    assert_eq!(
+        fixture.durable_agent().resume_session_id.as_deref(),
+        Some("selected-conversation")
+    );
+}
+
+#[test]
+fn older_tab_named_at_eof_cannot_overwrite_the_selected_sessions_details() {
+    let fixture = Fixture::with_session(
+        DictatedSession::reporting(AgentStatus::Working)
+            .named("older-conversation")
+            .announcing_model("older-model"),
+    );
+    fixture.end_after_redirect();
+    fixture.pump.close();
+
+    let agent = fixture.durable_agent();
+    assert_eq!(
+        (
+            agent.resume_session_id.as_deref(),
+            agent.active_model.as_deref(),
+            agent.active_effort.as_deref(),
+        ),
+        (
+            Some("selected-conversation"),
+            Some("selected-model"),
+            Some("high")
+        )
+    );
+    let app = fixture.state.lock().unwrap();
+    let instance = app.session_registry.session_instance(&fixture.key).unwrap();
+    assert!(app
+        .agent_conversation(OWNER, Some(&fixture.agent))
+        .unwrap()
+        .session_instance_is_named(&instance, "older-conversation"));
+}
+
+#[test]
+fn the_last_selected_tab_can_save_its_own_details_after_its_execution_is_released() {
+    let fixture = Fixture::with_session(
+        DictatedSession::reporting(AgentStatus::Working)
+            .named("final-conversation")
+            .announcing_model("final-model"),
+    );
+    {
+        let mut app = fixture.state.lock().unwrap();
+        let instance = app.session_registry.session_instance(&fixture.key).unwrap();
+        app.session_registry
+            .end_agent_stream_if_current(
+                &fixture.key,
+                &fixture.session,
+                &instance,
+                crate::app::runtime::sessions::SessionEndReason::Unknown,
+            )
+            .unwrap();
+        app.record_agent_session_end(OWNER, &fixture.agent, &instance);
+        assert!(!app.session_registry.has_execution(&fixture.agent));
+    }
+    fixture.pump.close();
+
+    let agent = fixture.durable_agent();
+    assert_eq!(
+        agent.resume_session_id.as_deref(),
+        Some("final-conversation")
+    );
+    assert_eq!(agent.active_model.as_deref(), Some("final-model"));
 }
 
 #[test]

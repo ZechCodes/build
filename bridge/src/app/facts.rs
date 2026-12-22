@@ -708,11 +708,11 @@ mod snapshot_tests {
             .post_user("committed words", None, "2026-01-01T00:00:00Z");
         app.finish_run_mutation(owner.clone(), active).unwrap();
         let state = app.shared();
+        let held = state.lock().unwrap();
         let mut writer = store.writer_for_test();
         let transaction = writer
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .unwrap();
-        let held = state.lock().unwrap();
         let handle = Arc::clone(&held.facts_handle);
         let (sent, received) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || {
@@ -736,9 +736,9 @@ mod snapshot_tests {
             .unwrap();
         });
         let answer = received.recv_timeout(Duration::from_millis(100));
-        drop(held);
         drop(transaction);
         drop(writer);
+        drop(held);
         reader.join().unwrap();
         let facts = answer.expect("push facts waited for the app or store writer mutex");
         assert!(!facts[0].threads.is_empty());

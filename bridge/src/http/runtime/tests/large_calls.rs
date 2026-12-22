@@ -82,18 +82,14 @@ async fn let_admission_run(second: &InFlight) {
     }
 }
 
-async fn both_upload(first_call: (&'static str, &'static str), same_session: bool) {
+#[tokio::test]
+async fn two_images_attached_at_once_in_one_session_both_upload() {
     let mut bridge = bridge_with_one_call_held();
-    let first_session = open_session(&bridge.app).await;
-    let second_session = if same_session {
-        first_session.clone()
-    } else {
-        open_session(&bridge.app).await
-    };
-    let first = send_large(&bridge.app, &first_session, first_call);
+    let session = open_session(&bridge.app).await;
+    let first = send_large(&bridge.app, &session, ATTACH);
     bridge.entered.recv().await.unwrap();
 
-    let second = send_large(&bridge.app, &second_session, ATTACH);
+    let second = send_large(&bridge.app, &session, ATTACH);
     let_admission_run(&second).await;
     assert_eq!(
         bridge.calls.load(Ordering::SeqCst),
@@ -114,18 +110,32 @@ async fn both_upload(first_call: (&'static str, &'static str), same_session: boo
 }
 
 #[tokio::test]
-async fn two_images_attached_at_once_in_one_session_both_upload() {
-    both_upload(ATTACH, true).await;
+async fn another_sessions_attachment_can_finish_while_the_first_is_running() {
+    attachment_finishes_beside(ATTACH).await;
 }
 
 #[tokio::test]
-async fn an_attach_waits_for_another_sessions_attach() {
-    both_upload(ATTACH, false).await;
+async fn another_sessions_attachment_can_finish_while_a_file_write_is_running() {
+    attachment_finishes_beside(WRITE).await;
 }
 
-#[tokio::test]
-async fn an_attach_waits_for_another_sessions_file_write() {
-    both_upload(WRITE, false).await;
+async fn attachment_finishes_beside(first_call: (&'static str, &'static str)) {
+    let mut bridge = bridge_whose_large_calls_wait(Duration::from_millis(250));
+    let first_session = open_session(&bridge.app).await;
+    let second_session = open_session(&bridge.app).await;
+    let first = send_large(&bridge.app, &first_session, first_call);
+    bridge.entered.recv().await.unwrap();
+
+    let (status, reply) = send_large(&bridge.app, &second_session, ATTACH)
+        .await
+        .unwrap();
+    let first_was_running = !first.is_finished();
+    bridge.release.send(()).unwrap();
+    assert_eq!(first.await.unwrap().0, StatusCode::OK);
+
+    assert!(first_was_running);
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(bridge.calls.load(Ordering::SeqCst), 2);
 }
 
 const SHORT_WAIT: Duration = Duration::from_millis(50);
@@ -168,6 +178,17 @@ async fn a_refusal_for_another_sessions_call_names_the_bridge_limit() {
     let second_session = open_session(&bridge.app).await;
     let first = send_large(&bridge.app, &first_session, ATTACH);
     bridge.entered.recv().await.unwrap();
+    let route = crate::http::routes::operation(ATTACH.0, ATTACH.1, None).unwrap();
+    let _second_reservation = bridge
+        .runtime
+        .state
+        .buffers
+        .reserve(
+            route.request_max_bytes,
+            route.response_max_bytes,
+            &crate::http::limits::OpeningBudget::default(),
+        )
+        .unwrap();
 
     let (status, _) = send_large(&bridge.app, &second_session, ATTACH)
         .await
@@ -177,8 +198,9 @@ async fn a_refusal_for_another_sessions_call_names_the_bridge_limit() {
     let logged = bridge.refusals_logged();
     assert_eq!(logged.len(), 1, "{logged:?}");
     assert!(
-        logged[0]
-            .starts_with("http_admission_refused method=thread.attach limit=bulk_bytes waited_ms="),
+        logged[0].starts_with(
+            "http_admission_refused method=thread.attach limit=bridge_large_calls waited_ms="
+        ),
         "{logged:?}"
     );
     for private in [

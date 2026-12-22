@@ -10,8 +10,9 @@ mod worker;
 use crate::store::Store;
 use reconcile::SyncResult;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Dropping the daemon's handle stops admission of further reconciliation work.
 pub struct ReviewSyncHandle {
@@ -39,18 +40,45 @@ impl Drop for ReviewSyncHandle {
 
 pub(crate) type SyncAdmission = Arc<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PublicationOutcome {
+    Complete,
+    Retry,
+    SqlError,
+}
+
+pub(crate) type SyncPublication = Arc<dyn Fn(&SyncResult) -> PublicationOutcome + Send + Sync>;
+
+/// A handle to the daemon's retry input that can be used without app state.
+#[derive(Clone, Default)]
+pub(crate) struct PublicationRetries(Arc<Mutex<Option<UnboundedSender<SyncResult>>>>);
+
+impl PublicationRetries {
+    pub(crate) fn attach(&self, sender: UnboundedSender<SyncResult>) {
+        *self.0.lock().unwrap() = Some(sender);
+    }
+
+    /// Retry a publication left unfinished by explicit review work.
+    pub(crate) fn request(&self, result: SyncResult) {
+        if let Some(sender) = self.0.lock().unwrap().as_ref() {
+            let _ = sender.send(result);
+        }
+    }
+}
+
 pub(crate) fn spawn_admitted(
     store: Store,
     alive: Arc<dyn Fn() -> bool + Send + Sync>,
-    invalidate: Arc<dyn Fn(SyncResult) + Send + Sync>,
+    publish: SyncPublication,
     admission: SyncAdmission,
+    mut retry_requests: tokio::sync::mpsc::UnboundedReceiver<SyncResult>,
 ) -> ReviewSyncHandle {
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = stopped.clone();
     #[cfg(test)]
     let (turn_finished, completed_turn) = tokio::sync::watch::channel(());
     tokio::spawn(async move {
-        let mut worker = worker::Worker::new_admitted(store, invalidate, admission);
+        let mut worker = worker::Worker::new_admitted(store, publish, admission);
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -60,13 +88,14 @@ pub(crate) fn spawn_admitted(
             }
             let stopping = stop.clone();
             let result = tokio::task::spawn_blocking(move || {
-                worker.turn(&stopping);
-                worker
+                worker.turn(&stopping, &mut retry_requests);
+                (worker, retry_requests)
             })
             .await;
             match result {
-                Ok(returned) => {
+                Ok((returned, requests)) => {
                     worker = returned;
+                    retry_requests = requests;
                     #[cfg(test)]
                     turn_finished.send_replace(());
                 }

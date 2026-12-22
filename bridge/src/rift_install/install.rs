@@ -205,7 +205,7 @@ fn write_executable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Held for the whole placement, across bridges sharing this home.
-struct InstallLock(#[allow(dead_code)] fs::File);
+struct InstallLock(fs::File);
 
 impl InstallLock {
     fn take(bin_dir: &Path) -> Result<Self, InstallError> {
@@ -219,6 +219,16 @@ impl InstallLock {
         rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
             .map_err(|_| InstallError::Busy)?;
         Ok(Self(file))
+    }
+}
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        // A forked child can retain the file description until it execs.
+        // Explicitly release the flock when this attempt finishes placement.
+        while rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock)
+            == Err(rustix::io::Errno::INTR)
+        {}
     }
 }
 
@@ -253,4 +263,26 @@ fn remove_abandoned_staging(bin_dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::{InstallError, InstallLock};
+
+    #[test]
+    fn releasing_the_install_lock_allows_retry_with_a_retained_descriptor() {
+        let bin = tempfile::tempdir().unwrap();
+        let held = InstallLock::take(bin.path()).unwrap();
+        // Like a child suspended before exec, the duplicate retains the open
+        // file description even after the owning attempt closes its handle.
+        let retained = held.0.try_clone().unwrap();
+        assert!(matches!(
+            InstallLock::take(bin.path()),
+            Err(InstallError::Busy)
+        ));
+        drop(held);
+        let next = InstallLock::take(bin.path());
+        drop(retained);
+        next.expect("the previous install has finished");
+    }
 }

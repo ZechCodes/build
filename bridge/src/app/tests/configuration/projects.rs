@@ -540,7 +540,12 @@ fn a_project_verb_reserves_its_directory_without_a_row_on_the_board() {
         .expect("the clone answers once its git is done");
     assert_eq!(cloned["ok"], true, "{cloned:?}");
     assert!(
-        state.lock().unwrap().pending_rows.is_empty(),
+        state
+            .lock()
+            .unwrap()
+            .lifecycle_claims
+            .pending_rows()
+            .is_empty(),
         "the reservation outlived the verb that took it"
     );
 }

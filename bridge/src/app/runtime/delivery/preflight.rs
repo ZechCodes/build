@@ -34,10 +34,13 @@ fn record_command_activity(
         return;
     }
     let app = state.lock_agent(timer, &turn.owner, &turn.agent_id);
-    if !app
-        .session_registry
-        .agent_snapshot(&turn.tab_key())
-        .is_some_and(|tab| Arc::ptr_eq(&tab.session, session) && tab.instance.as_ref() == instance)
+    if !instance.is_some_and(|instance| app.session_registry.owns_execution(instance))
+        || !app
+            .session_registry
+            .agent_snapshot(&turn.tab_key())
+            .is_some_and(|tab| {
+                Arc::ptr_eq(&tab.session, session) && tab.instance.as_ref() == instance
+            })
     {
         return;
     }
@@ -495,7 +498,7 @@ pub(in crate::app) fn deliver(
         },
         timer,
     );
-    let Some((wire_id, spawned)) = (match opened {
+    let Some((ensured, spawned)) = (match opened {
         Ok(opened) => opened,
         Err(StartFailure::Deferred(_)) => return Ok(DeliveryOutcome::Deferred),
         Err(StartFailure::Refused(why)) => return Ok(DeliveryOutcome::Refused(why)),
@@ -503,6 +506,7 @@ pub(in crate::app) fn deliver(
     }) else {
         return Ok(DeliveryOutcome::Delivered(None));
     };
+    let wire_id = ensured.wire_id;
     let prompt = say.as_ref().map(|say| match spawned {
         Spawned::Fresh => say.cold.as_str(),
         Spawned::Warm => say.warm.as_str(),
@@ -517,22 +521,34 @@ pub(in crate::app) fn deliver(
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
     let mut guard = lock_handoff(state, timer, turn);
-    let (session, instance, legacy_payload, (kind, names), maintenance) = loop {
+    let (session, instance, legacy_payload, (kind, names), maintenance, clock_stops) = loop {
         let s = guard;
         if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
         }
-        let tab = s
-            .session_registry
-            .agent_snapshot(&key)
-            .ok_or(TAB_CLOSED_UNDER_A_TURN)?;
-        if !exact_delivery_tab(
-            owner,
-            agent_id,
-            &turn.conversation_id,
-            &tab.role,
-            tab.instance.as_ref(),
-        ) {
+        let tab = s.session_registry.agent_snapshot(&key);
+        if turn.operation_id.is_some() && tab.as_ref().is_none_or(|tab| !tab.live) {
+            // The frozen target still exists, and no provider input was
+            // attempted. Let the next admission reopen the session.
+            return Ok(DeliveryOutcome::RetryBeforeHandoff {
+                session_end: Some(
+                    ensured
+                        .end
+                        .reason()
+                        .unwrap_or(crate::app::runtime::sessions::SessionEndReason::Unknown),
+                ),
+            });
+        }
+        let tab = tab.ok_or(TAB_CLOSED_UNDER_A_TURN)?;
+        if !tab.live
+            || !exact_delivery_tab(
+                owner,
+                agent_id,
+                &turn.conversation_id,
+                &tab.role,
+                tab.instance.as_ref(),
+            )
+        {
             return Ok(DeliveryOutcome::Delivered(None));
         }
         let device_wide = device(&s);
@@ -570,17 +586,6 @@ pub(in crate::app) fn deliver(
         if say.is_none() && names.is_empty() {
             return Ok(DeliveryOutcome::Delivered(Some((wire_id, spawned))));
         }
-        if let Some(payload) = legacy_payload.as_ref() {
-            if let Err(error) = s.record_legacy_delivery_status(
-                owner,
-                agent_id,
-                payload,
-                crate::thread::MessageDeliveryStatus::Submitted,
-            ) {
-                names.release(&mut s, owner, agent_id);
-                return Err(error);
-            }
-        }
         if (names.agent || turn.reads_unread_thread())
             && s.store.is_some()
             && !handoff_still_current(
@@ -592,17 +597,14 @@ pub(in crate::app) fn deliver(
             )
         {
             names.release(&mut s, owner, agent_id);
-            if let Some(payload) = legacy_payload.as_ref() {
-                // No provider write was attempted. Make precisely the frozen
-                // messages eligible for the next delivery, including old rows.
-                s.record_legacy_delivery_status(
-                    owner,
-                    agent_id,
-                    payload,
-                    crate::thread::MessageDeliveryStatus::Queued,
-                )?;
-            }
             return Ok(DeliveryOutcome::Delivered(None));
+        }
+        if let Err(outcome) = submit_legacy_input(&mut s, turn, legacy_payload.as_ref()) {
+            names.release(&mut s, owner, agent_id);
+            return Ok(outcome);
+        }
+        if let Some(instance) = tab.instance.as_ref() {
+            s.session_registry.select_execution(&key, instance);
         }
         if let (true, Some(instance)) = (
             *interrupt && spawned == Spawned::Warm,
@@ -635,6 +637,7 @@ pub(in crate::app) fn deliver(
             legacy_payload,
             (kind, names),
             maintenance,
+            s.delivery_queue.clock_stops(&key),
         );
     };
     if *interrupt && spawned == Spawned::Warm {
@@ -731,9 +734,9 @@ pub(in crate::app) fn deliver(
     if let Some(instance) = instance.as_ref() {
         // A process can exit during receipt SQL while EOF is still queued.
         // Poll outside admission, then fence both the binding and the exact
-        // session before restarting the clock. A completion can also arrive
-        // on that same agent without changing either binding or session.
-        let stops = app.delivery_queue.clock_stops(&key);
+        // session before restarting the clock. Keep the pre-handoff
+        // counter across the send, receipt and poll to catch a final report
+        // even if neither the binding nor the session changed.
         drop(app);
         let status = session.status();
         let (mut app, _) = lock_writeback(state, timer, turn, None);
@@ -746,7 +749,7 @@ pub(in crate::app) fn deliver(
                 status,
                 std::time::Instant::now(),
             )
-            || app.delivery_queue.clock_stops(&key) != stops
+            || app.delivery_queue.clock_stops(&key) != clock_stops
         {
             return Ok(delivered);
         }
@@ -762,6 +765,34 @@ pub(in crate::app) fn deliver(
         );
     }
     Ok(delivered)
+}
+
+/// Submit only once the exact binding and live tab have been checked. The
+/// same reservation protects them while SQLite checks the physical checkout.
+fn submit_legacy_input(
+    app: &mut AgentWrite<'_>,
+    turn: &PendingAgentTurn,
+    payload: Option<&FrozenLegacyDelivery>,
+) -> Result<(), DeliveryOutcome> {
+    let Some(payload) = payload else {
+        return Ok(());
+    };
+    let raw = app.stored_checkout(&turn.owner);
+    match app.submit_legacy_delivery(&turn.owner, &turn.agent_id, payload, || {
+        #[cfg(test)]
+        crate::app::transactions::save_probe::at_save_boundary();
+        raw.is_some_and(|raw| AppState::canonical_root(&raw) == turn.root)
+    }) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(DeliveryOutcome::Delivered(None)),
+        Err(error) => {
+            eprintln!(
+                "submit legacy delivery {}/{}: {error}",
+                turn.owner, turn.agent_id
+            );
+            Err(DeliveryOutcome::RetryBeforeHandoff { session_end: None })
+        }
+    }
 }
 
 /// Update the clock under the same grant that checked for a concurrent completion.

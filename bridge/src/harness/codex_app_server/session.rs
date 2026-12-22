@@ -1271,6 +1271,14 @@ impl SessionCore {
             return;
         }
         self.reconciliation_timer.stop();
+        // Stdout can reach EOF while the child is still becoming reapable.
+        // Give that exit a chance to settle before Build closes stdin or kills.
+        let grace = if origin == "stdout_eof" {
+            crate::orchestrator::PROMPT_WRITE_EXIT_GRACE
+        } else {
+            Duration::ZERO
+        };
+        self.process.finish_observing_provider_exit(grace);
         if let Err(error) = self.connection.close() {
             self.record_terminal_error(error.to_string());
         }
@@ -1466,6 +1474,13 @@ impl AgentSession for CodexAppServerSession {
 
     fn exited_within(&self, timeout: Duration) -> bool {
         self.core.process.exited_within(timeout)
+    }
+
+    fn confirmed_provider_exit(&self) -> bool {
+        !matches!(
+            *self.core.shutdown_origin.lock().unwrap(),
+            Some("explicit_end" | "session_drop")
+        ) && self.core.process.confirmed_provider_exit()
     }
 
     fn end(&self) {
@@ -2887,6 +2902,7 @@ mod tests {
             *session.core.shutdown_origin.lock().unwrap(),
             Some("stdout_eof")
         );
+        assert!(!session.confirmed_provider_exit());
         assert!(session.core.diagnostics.captured().iter().any(|event| {
             event["event"] == "shutdown_trigger" && event["origin"] == "stdout_eof"
         }));

@@ -9,6 +9,7 @@
 //! noted changed, so every subscribed client is sent the size. A walk that
 //! ran out of budget writes nothing, and the last size stands.
 
+use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
 use crate::app::{AppMutex, AppState};
 use crate::changes::BoardLists;
 use crate::reclaim::containment::WorkspaceBoundary;
@@ -54,7 +55,7 @@ impl AppState {
             .spawn(move || {
                 crate::priority::lower_this_thread(crate::priority::CHILD_NICE);
                 let (requests, stop) = {
-                    let app = state.lock().unwrap();
+                    let app = LoggedAppLock::lock_device_read(&state, "workspace.size.start");
                     (
                         Arc::clone(&app.size_requests),
                         Arc::clone(&app.reclaim_stop),
@@ -75,7 +76,7 @@ impl AppState {
     /// measured. `false` when nothing was queued.
     pub(in crate::app) fn measure_next_workspace_size(state: &Arc<AppMutex>, now_ms: i64) -> bool {
         let (requests, workspace_id, walk) = {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(state, "workspace.size.walk");
             let requests = Arc::clone(&app.size_requests);
             let Some(workspace_id) = requests.next() else {
                 return false;
@@ -85,11 +86,19 @@ impl AppState {
         };
         let size = walk.and_then(|(boundary, budget)| size_within(&boundary, &budget()));
         if let Some(size) = size {
-            LoggedAppLock::lock(state, "workspace.size.settle").settle_workspace_size(
-                &workspace_id,
-                size,
-                now_ms,
-            );
+            let mut app = LoggedAppLock::lock_planned(state, "workspace.size.settle", |app| {
+                let workspace = app.workspaces.get(&workspace_id)?;
+                let owner = OwnerChain {
+                    workspaces: vec![workspace_id.clone()],
+                    ..OwnerChain::project(&workspace.project_id)
+                };
+                Some(
+                    ScopeSet::builder()
+                        .exclusive(&owner, ScopeLevel::Workspace)
+                        .build(),
+                )
+            });
+            app.settle_workspace_size(&workspace_id, size, now_ms);
         }
         requests.done(&workspace_id);
         true
@@ -121,6 +130,7 @@ impl AppState {
         record.size_bytes = Some(size);
         record.size_measured_at_ms = Some(now_ms);
         self.persist_workspace_lifecycle();
-        self.note_board_lists_changed(BoardLists::WORKSPACES);
+        // Size lives in the lifecycle map, outside the synced workspace registry.
+        self.note_board_lists_while_reconciling(BoardLists::WORKSPACES);
     }
 }

@@ -13,6 +13,7 @@ use super::{canonical_source_path, resolve_source_move, ProjectSource, ResolvedP
 use crate::app::{require_str, AppMutex, AppState};
 use crate::lifecycle::{PendingState, SourceUpdated, UpdateSource, WorkspaceCheckout};
 use crate::remote_url::usable_remote_url;
+use crate::timing::LoggedAppLock;
 use crate::workspace::TopologyRevision;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -184,34 +185,25 @@ impl AppState {
             configuration_probe: Some((prospective, self.read_view.clone())),
             origin_clock,
         };
-        let project_id = address.project_id.clone();
-        let deferred = self
-            .defer_project(
-                source.path,
-                title,
-                PendingState::Updating,
-                mutation,
-                move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
-                    if let Some(environments) = environments {
-                        environments.install(state);
-                    }
-                    if moves {
-                        state.source_moves.end(&address.project_id);
-                    }
-                    let ObservedSourceUpdate {
-                        updated,
-                        configuration_observed,
-                    } = result?;
-                    state.settle_source_update(address, updated, configuration_observed)
-                },
-            )?
-            .with_filesystem_paths(filesystem_paths);
-        // Admission and this hold are acquired under the same app mutex.
-        // A rejected request owns no hold; only this move's settlement ends it.
-        if moves {
-            self.source_moves.begin(&project_id);
-        }
-        Ok(deferred)
+        let deferred =
+            self.defer_project_holding(source.path, title, PendingState::Updating, |app| {
+                let hold =
+                    moves.then(|| app.projects.claim_project_source_move(&address.project_id));
+                let settle =
+                    move |state: &mut AppState, result: Result<ObservedSourceUpdate, String>| {
+                        if let Some(environments) = environments {
+                            environments.install(state);
+                        }
+                        drop(hold);
+                        let ObservedSourceUpdate {
+                            updated,
+                            configuration_observed,
+                        } = result?;
+                        state.settle_source_update(address, updated, configuration_observed)
+                    };
+                (mutation, settle)
+            })?;
+        Ok(deferred.with_filesystem_paths(filesystem_paths))
     }
 
     fn checked_edit(
@@ -464,7 +456,7 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
     fn perform(self) -> Result<crate::lifecycle::Performed<Self::Output>, String> {
         use crate::source_sync::{SyncLock, SERVICE_FETCH_DEADLINE};
         if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
-            let app = state.lock().unwrap();
+            let app = LoggedAppLock::lock_device_read(&state, "source.update.validate");
             self.captured
                 .validate(&app, self.mutation.new_path.as_deref())?;
         }
@@ -504,7 +496,8 @@ impl crate::lifecycle::WorktreeMutation for SerializedSourceUpdate {
         drop(held);
         if let Some(refresh) = &self.environments {
             if let Some(state) = self.state.as_ref().and_then(std::sync::Weak::upgrade) {
-                refresh.recapture(&state.lock().unwrap());
+                let app = LoggedAppLock::lock_device_read(&state, "source.update.recapture");
+                refresh.recapture(&app);
             }
             refresh.observe(&paths);
         }

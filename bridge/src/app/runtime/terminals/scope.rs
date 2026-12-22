@@ -4,7 +4,6 @@
 use crate::app::git::optional_scope_id;
 use crate::app::AppState;
 use crate::changes::ProjectSourceScope;
-use crate::lifecycle::PendingState;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -201,11 +200,7 @@ impl AppState {
     /// Updating reservation lasts through off-lock work and its settlement.
     pub(in crate::app) fn refuse_source_shell_start_at(&self, root: &Path) -> Result<(), String> {
         let checkout_id = crate::worktree::external_worktree_id(root);
-        if self
-            .pending_rows
-            .iter()
-            .any(|row| row.entity_id == checkout_id && row.state == PendingState::Updating)
-        {
+        if self.lifecycle_claims.updating_entity(&checkout_id) {
             return Err(SOURCE_TERMINAL_BUSY.into());
         }
         Ok(())

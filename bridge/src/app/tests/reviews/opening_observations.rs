@@ -180,10 +180,10 @@ fn opening_observation_sql_finishes_while_app_mutex_is_held() {
     let (sent, completed) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || sent.send(job.run()).unwrap());
     paused.wait_for_arrival();
-    let writer = store.writer_for_test();
     let app_guard = shared
         .try_lock()
         .expect("observation does not hold app mutex");
+    let writer = store.writer_for_test();
     paused.release();
     assert!(matches!(
         completed.try_recv(),
@@ -385,7 +385,7 @@ fn opening_revalidates_a_source_move_already_admitted_with_git_free() {
         SessionSender::detached("review-source-moving"),
         req("tasks.review.open", open_params(&workspace)),
     );
-    shared.lock().unwrap().release_row(&row.entity_id);
+    drop(row);
 
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(

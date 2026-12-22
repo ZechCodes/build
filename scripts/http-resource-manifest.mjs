@@ -9,11 +9,13 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 const json = (path) => JSON.parse(read(path));
 const bytes = (n) => 4 * Math.ceil(n / 3) + 65536;
-const overrides = new Map([
+const requestOverrides = new Map([
   ["secrets.create", 65536], ["secrets.edit", 65536], ["secrets.inventory", 8192], ["tasks.secretDetail", 8192],
   ["tasks.attach", bytes(5 * 1048576)], ["thread.attach", bytes(5 * 1048576)],
   ["fs.uploadChunk", bytes(4 * 1048576)], ["fs.write", bytes(1048576)],
 ]);
+// Attachment metadata and upload progress have small replies without file bytes.
+const smallReplies = new Set(["tasks.attach", "thread.attach", "fs.uploadChunk"]);
 const eventMethods = new Set([
   "session.hello", "changes.subscribe", "changes.unsubscribe", "writes.subscribe",
   "fs.uploadBegin", "fs.uploadChunk", "fs.uploadFinish", "fs.uploadAbort",
@@ -59,7 +61,8 @@ const operations = read("bridge/src/http/routes/resources.tsv").split("\n")
     return {
       method, operationId: method.replaceAll(".", "_"), verb, path, pathParams,
       queryParams: [], body: "remaining", scope: "existing typed method authorization and source selectors",
-      requestMaxBytes: overrides.get(method) || 1048576, responseMaxBytes: 8388608,
+      requestMaxBytes: requestOverrides.get(method) ?? 1048576,
+      responseMaxBytes: smallReplies.has(method) ? 65536 : 8388608,
       requires_events: eventMethods.has(method),
       contract: examples ? { ...contract, fixture: fixturePath(method), examples } : contract,
     };

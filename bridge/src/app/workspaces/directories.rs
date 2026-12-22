@@ -367,8 +367,8 @@ impl AppState {
             return Ok(Vec::new());
         };
         let idle = self
-            .source_moves
-            .idle_revision(&source.project_id)
+            .projects
+            .project_source_move_revision(&source.project_id)
             .ok_or_else(|| crate::app::projects::MOVED_GIT_SOURCE.to_string())?;
         Ok(self
             .projects

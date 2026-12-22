@@ -1335,16 +1335,33 @@ impl Thread {
         event.updated_sequence = bumped;
         true
     }
+    pub(crate) fn compaction_row_after(
+        &self,
+        sent_after: u64,
+        session_id: Option<&str>,
+    ) -> Option<usize> {
+        self.items.iter().rposition(|item| {
+            matches!(item, ThreadItem::Event(event)
+                if event.event == ThreadEventKind::Compaction && event.sequence > sent_after
+                    && session_id.is_none_or(|id| event.session_id.as_deref() == Some(id)))
+        })
+    }
+
     /// Write what Build knows about the compaction it sent after
     /// `sent_after` onto the newest `Compaction` row minted since, and say
     /// whether there was one. The row's sequence is bumped so cursored clients
     /// re-ship it.
     pub fn stamp_compaction(&mut self, sent_after: u64, detail: &CompactionDetail) -> bool {
-        let found = self.items.iter().rposition(|item| {
-            matches!(item, ThreadItem::Event(event)
-                if event.event == ThreadEventKind::Compaction && event.sequence > sent_after)
-        });
-        let Some(index) = found else {
+        self.stamp_compaction_for(sent_after, None, detail)
+    }
+
+    pub(crate) fn stamp_compaction_for(
+        &mut self,
+        sent_after: u64,
+        session_id: Option<&str>,
+        detail: &CompactionDetail,
+    ) -> bool {
+        let Some(index) = self.compaction_row_after(sent_after, session_id) else {
             return false;
         };
         let bumped = self.next();

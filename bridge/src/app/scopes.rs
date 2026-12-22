@@ -18,6 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use keys::{OwnerChain, ScopeKey, ScopeLevel, ScopeMode, ScopeSet, ScopeSetBuilder};
+#[cfg(test)]
+pub(crate) use table::observe_queued_scope;
 pub(crate) use table::{Reservation, ScopeTable};
 
 fn report_wait(family: &'static str, waited: Duration) {
@@ -58,6 +60,11 @@ fn assert_can_reserve() {
 
 pub(crate) fn is_entered() -> bool {
     ENTERED.with_borrow(|entered| entered.current.is_some())
+}
+
+#[cfg(test)]
+pub(in crate::app) fn state_guard_held() -> bool {
+    STATE_GUARDS.get() != 0
 }
 
 /// Lock classes, outermost first: reservation, review fences, Git common

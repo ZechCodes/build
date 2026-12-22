@@ -228,6 +228,7 @@ async fn a_concurrent_install_is_refused_and_abandoned_staging_is_cleared() {
     assert_eq!(installer.run(|_| {}).await, Err(InstallError::Busy));
     assert_eq!(visible_files(&bin), [".staging-old"]);
 
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).unwrap();
     drop(held);
     installer.run(|_| {}).await.unwrap();
     assert_eq!(visible_files(&bin), ["rift"]);

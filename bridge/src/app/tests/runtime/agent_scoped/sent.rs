@@ -297,3 +297,59 @@ fn sent_poll_preserves_the_same_agents_reply_from_another_checkout() {
         Some(final_reply(&mut app, agent))
     });
 }
+
+struct CompletionDuringSend(OffLockGate);
+
+impl AgentSession for CompletionDuringSend {
+    fn send_turn(&self, _: &Turn) -> Result<(), HarnessError> {
+        self.0.arrive();
+        Ok(())
+    }
+
+    fn status(&self) -> AgentStatus {
+        AgentStatus::Waiting
+    }
+    fn quiet_for(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn exited_within(&self, _: Duration) -> bool {
+        false
+    }
+    fn end(&self) {}
+    fn backdate_last_output(&self, _: Duration) {}
+}
+
+#[test]
+fn delivery_regression_completion_during_send_keeps_sent_and_stopped_clock() {
+    for initially_working in [false, true] {
+        let fixture = Fixture::new();
+        let state = &fixture.state;
+        let agent = crate::agent::derived_agent_id(A);
+        let (send, paused) = OffLockGate::new();
+        {
+            let mut app = state.lock().unwrap();
+            insert_agent_tab(
+                &mut app,
+                &fixture.keys[0].root,
+                A,
+                &agent,
+                CompletionDuringSend(send),
+            );
+            if initially_working {
+                app.record_agent_working_since(A, &agent, Some(now_rfc3339()));
+            }
+            assert_eq!(app.entity_agents_working(A), initially_working);
+        }
+        scoped_post(state, OPERATION).unwrap();
+        let report = std::thread::scope(|threads| {
+            let paused = paused;
+            threads
+                .spawn(|| DeliveryRunner::drain(state, &FrameClock::new().frame("agent.deliver")));
+            paused.wait_for_arrival();
+            let report = final_reply(&mut state.lock().unwrap(), &agent);
+            paused.release();
+            report
+        });
+        assert_reloaded(&state.lock().unwrap(), &agent, Some(&report));
+    }
+}

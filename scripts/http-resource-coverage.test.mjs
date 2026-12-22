@@ -386,9 +386,11 @@ const sourceFingerprintParts = {
   // #1471: The rail stages thread posts and preserves editor text in the cache and composer.
   // #1586: Repaint a refused option reply from the thread cache using the existing post route.
   // #205: Compact at menus read the harness-default capability; RPC dispatch is unchanged.
+  // #1793: Repaint chat headers from the cached project list without changing RPC dispatch.
   // #260: Failed-message actions call the chat controller and focus the composer; no new RPC method.
   // #245: A named agent is awaited through the existing roster and feed refreshes; no new RPC method.
-  "core/agentRail.js": ["39745a48", "960cdb80", "f0bfc185", "192cd23e", "d3f1110a", "55fea0e8", "06b873e8", "4ec66ed2"],
+  // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
+  "core/agentRail.js": ["fd997be8", "450d85c7", "1f522eac", "957a193d", "8f141bf4", "68a8cdbf", "bc8f698e", "76e31407"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   "core/agentSurfacesModel.js": ["03ae54e8", "4107dd87", "8a45f913", "4c0be818", "750cd1df", "fb8078cf", "ea983f16", "47f9e979"],

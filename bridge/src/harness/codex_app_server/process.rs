@@ -70,6 +70,9 @@ struct ProcessSlot {
 struct ProcessState {
     child: Option<Box<dyn ChildControl>>,
     exit_code: Option<i32>,
+    // An exit observed before Build closes the connection. Freeze the
+    // result before any teardown can make the child exit on its own.
+    provider_exit: Option<bool>,
     reaped: bool,
     kill_sent: bool,
     poll_failed: bool,
@@ -165,6 +168,7 @@ impl AppServerProcess {
                 state: Mutex::new(ProcessState {
                     child: Some(child),
                     exit_code: None,
+                    provider_exit: None,
                     reaped: false,
                     kill_sent: false,
                     poll_failed: false,
@@ -211,6 +215,23 @@ impl AppServerProcess {
             .wait_timeout_while(state, timeout, |state| !state.reaped)
             .unwrap();
         state.reaped
+    }
+
+    pub fn confirmed_provider_exit(&self) -> bool {
+        self.slot.state.lock().unwrap().provider_exit == Some(true)
+    }
+
+    pub fn finish_observing_provider_exit(&self, grace: Duration) {
+        if poll_settlement(&self.slot).is_none() && !grace.is_zero() {
+            self.exited_within(grace);
+            let _ = poll_settlement(&self.slot);
+        }
+        self.slot
+            .state
+            .lock()
+            .unwrap()
+            .provider_exit
+            .get_or_insert(false);
     }
 
     pub fn shutdown(&self) -> Result<(), HarnessError> {
@@ -276,6 +297,7 @@ fn poll_settlement(slot: &ProcessSlot) -> Option<TerminalSourceEvent> {
     match state.child.as_mut().map(|child| child.try_wait()) {
         Some(Ok(None)) => None,
         Some(Ok(Some(status))) => {
+            state.provider_exit.get_or_insert(true);
             state.exit_code = Some(observed_code(status));
             state.reaped = true;
             state.child = None;

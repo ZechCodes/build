@@ -71,8 +71,8 @@ impl GitCallScope for GitScope {
         let project_revision = project.and_then(|id| app.projects.project_topology_revision(id));
         let source_move = project
             .map(|id| {
-                app.source_moves
-                    .idle_revision(id)
+                app.projects
+                    .project_source_move_revision(id)
                     .ok_or_else(|| crate::app::projects::MOVED_GIT_SOURCE.to_string())
             })
             .transpose()?;

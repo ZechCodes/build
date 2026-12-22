@@ -370,6 +370,34 @@ pub async fn fetch_status(
         .map_err(|(error, _)| error)
 }
 
+const INSTALL_STATUS_RETRY_DELAY: Duration = Duration::from_millis(250);
+const INSTALL_STATUS_MAX_RETRY_AFTER: Duration = Duration::from_secs(2);
+
+/// Retry a transient read failure once before the installer touches the unit.
+/// Every decoded status is authoritative, including a device awaiting approval.
+pub async fn fetch_install_status(
+    client: &reqwest::Client,
+    api_url: &str,
+    device_id: &str,
+) -> Result<StatusResponse> {
+    let (error, unanswered) = match ask_status(client, api_url, device_id).await {
+        Ok(status) => return Ok(status),
+        Err(failure) => failure,
+    };
+    let delay = match unanswered {
+        Unanswered::Unreachable => INSTALL_STATUS_RETRY_DELAY,
+        Unanswered::Refused { retry_after } => retry_after
+            .unwrap_or_default()
+            .max(INSTALL_STATUS_RETRY_DELAY),
+        Unanswered::Final => return Err(error),
+    };
+    if delay > INSTALL_STATUS_MAX_RETRY_AFTER {
+        return Err(error);
+    }
+    tokio::time::sleep(delay).await;
+    fetch_status(client, api_url, device_id).await
+}
+
 /// [`fetch_status`], saying of a status call that got no answer whether
 /// asking again could get one.
 async fn ask_status(

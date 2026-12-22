@@ -130,7 +130,7 @@ async fn alias_delivery_ticket_refuses_reset_then_reset_fences_the_retry() {
     {
         let mut app = state.lock().unwrap();
         assert!(app.queued_agent_target_exists(&turn));
-        app.delivery_queue.requeue(turn);
+        app.delivery_queue.requeue(turn, Default::default());
         mark.settle(&mut app);
     }
 
@@ -142,7 +142,7 @@ async fn alias_delivery_ticket_refuses_reset_then_reset_fences_the_retry() {
         let old = app.operation_receipt("old-delivery").unwrap().unwrap();
         let retry = PendingAgentTurn::for_delivery_operation(&old).unwrap();
         assert!(!app.queued_agent_target_exists(&retry));
-        app.delivery_queue.requeue(retry);
+        app.delivery_queue.requeue(retry, Default::default());
     }
     let blocked = drain_alias(&state);
     assert!(blocked.is_empty());

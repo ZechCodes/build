@@ -361,7 +361,7 @@ fn device_fix_round_refused_registry_handoff_does_not_strand_its_fence() {
         app.apply_deferred_stage("registry.fixture", &json!({}), job.run()),
         DeferredNext::Answered(Err(_))
     ));
-    assert_eq!(app.active_device_registry_jobs, 0);
+    assert_eq!(app.device_registry_job_count(), 0);
     assert_eq!(app.filesystem_job_count(), 0);
     assert_registry_ready(&store);
 }
@@ -1465,6 +1465,6 @@ fn terminal_adoption_projects_the_selected_workspace() {
         .unwrap()
         .is_none());
     let app = state.lock().unwrap();
-    assert_eq!(app.active_device_registry_jobs, 0);
+    assert_eq!(app.device_registry_job_count(), 0);
     assert!(!app.device_lifecycle_dirty.get());
 }

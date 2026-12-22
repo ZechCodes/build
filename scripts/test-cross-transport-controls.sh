@@ -21,7 +21,10 @@ case "$WORK" in
     "$TMP_ROOT"/cross-transport-controls-test.??????) ;;
     *) printf 'unexpected scratch root %s\n' "${WORK:-<empty>}" >&2; exit 2 ;;
 esac
-[ -d "$WORK" ] && [ ! -L "$WORK" ] || { printf 'scratch root %s is not a directory\n' "$WORK" >&2; exit 2; }
+if [ ! -d "$WORK" ] || [ -L "$WORK" ]; then
+    printf 'scratch root %s is not a directory\n' "$WORK" >&2
+    exit 2
+fi
 # Removes only paths strictly inside WORK.
 remove_in_work() {
     for target in "$@"; do
@@ -119,6 +122,7 @@ untouched() { [ ! -e "$CALLS" ] && [ ! -e "$SCRATCH" ] && [ "$(tree_digest)" = "
 
 # The cap itself, with a fake that only re-runs itself: it must stop at the
 # cap within seconds, well before the backup timeout.
+# shellcheck disable=SC2016 # The generated script expands TMPDIR and $0 when it runs.
 printf '%s\n' 'printf "depth\n" >> "$TMPDIR/recursions"' 'bash "$0"' > "$WORK/recurse.sh"
 started=$(date +%s)
 run_controls bash "$WORK/recurse.sh"
@@ -213,6 +217,7 @@ fi
 # through to the full controls. The fixture must catch that, and it must hit
 # only fakes and fixture files.
 MUTANT="$FIXTURE/scripts/controls-without-validation.sh"
+# shellcheck disable=SC2016 # sed must match and emit the literal $1 in the fixture.
 sed 's/^  1) \[\[ \$1 == --cargo-env \]\] || usage; mode=cargo-env ;;$/  1) [[ $1 == --cargo-env ]] \&\& mode=cargo-env ;;/' \
     "$CONTROLS" > "$MUTANT"
 if cmp -s "$CONTROLS" "$MUTANT"; then

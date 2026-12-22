@@ -3,7 +3,7 @@ use super::super::StoredAnswer;
 use crate::app::VerbReply;
 mod closing;
 
-use super::observation::ReviewInvalidation;
+use super::observation::{ReviewInvalidation, ReviewPublicationGuard};
 use super::placement::PlacementRevision;
 use super::projection;
 use crate::api::v1::reviews::{errors, ReviewVersionParams};
@@ -48,6 +48,7 @@ enum SyncOperation {
 }
 
 struct SyncJob {
+    publication: ReviewPublicationGuard,
     store: Store,
     project_id: String,
     workspace_id: String,
@@ -101,6 +102,7 @@ impl SyncJob {
 
 impl DeferredGitWork for SyncJob {
     fn run(&self, _: &Value) -> Result<Value, String> {
+        self.publication.start();
         let result = self.synchronize().and_then(|review| projection::result(&self.store, review))
             .map_err(|message| errors::service(message, json!({
                 "task_id":self.task_id(),"workspace_id":self.workspace_id,
@@ -111,8 +113,12 @@ impl DeferredGitWork for SyncJob {
     }
 
     fn invalidate(&self, app: &mut AppState) {
-        self.observation
-            .invalidate(app, &self.project_id, self.task_id());
+        if self
+            .observation
+            .invalidate(app, &self.project_id, self.task_id())
+        {
+            self.publication.finish();
+        }
     }
 
     fn invalidates_on_error(&self) -> bool {
@@ -270,8 +276,10 @@ impl AppState {
                 })
                 .collect(),
         };
-        Ok(self.defer_review_sync(SyncJob {
-            observation: ReviewInvalidation::new(self, &review, &task),
+        let observation = ReviewInvalidation::new(self, &review, &task);
+        Ok(Self::defer_review_sync(SyncJob {
+            publication: observation.hold_publication(self, &project_id),
+            observation,
             store: self.tracker_store()?.clone(),
             project_id,
             workspace_id: review.workspace_id,
@@ -288,8 +296,10 @@ impl AppState {
         params.validate()?;
         let (project_id, task, review) = self.pull_request(&params.task_id)?;
         version(&review, params.expected_version)?;
-        Ok(self.defer_review_sync(SyncJob {
-            observation: ReviewInvalidation::new(self, &review, &task),
+        let observation = ReviewInvalidation::new(self, &review, &task);
+        Ok(Self::defer_review_sync(SyncJob {
+            publication: observation.hold_publication(self, &project_id),
+            observation,
             store: self.tracker_store()?.clone(),
             project_id,
             workspace_id: review.workspace_id,
@@ -302,7 +312,7 @@ impl AppState {
         }))
     }
 
-    fn defer_review_sync(&mut self, job: SyncJob) -> VerbReply {
+    fn defer_review_sync(job: SyncJob) -> VerbReply {
         VerbReply::deferred(DeferredWork::Git(Box::new(DeferredGit {
             call: Box::new(job),
             params: Value::Null,

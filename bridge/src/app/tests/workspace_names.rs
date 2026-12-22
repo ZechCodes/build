@@ -472,10 +472,10 @@ fn a_failure_before_the_send_keeps_the_workspace_name_ask() {
     };
     let connection = rusqlite::Connection::open(database).unwrap();
     connection.execute_batch("CREATE TRIGGER refuse_workspace_delivery BEFORE UPDATE ON thread_items WHEN json_extract(NEW.item, '$.data.delivery_status') = 'submitted' BEGIN SELECT RAISE(ABORT, 'injected pre-send failure'); END;").unwrap();
-    let error = crate::app::deliver(&f.state, &turn, &timer)
-        .err()
-        .expect("the injected pre-send bookkeeping failure is returned");
-    assert!(error.contains("injected pre-send failure"), "{error}");
+    assert!(matches!(
+        crate::app::deliver(&f.state, &turn, &timer).unwrap(),
+        DeliveryOutcome::RetryBeforeHandoff { session_end: None }
+    ));
     assert!(f.log.turns().is_empty());
     assert_eq!(f.record()["waiting_for_name"], true);
     connection

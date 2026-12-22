@@ -4,6 +4,16 @@ use super::*;
 use crate::app::read_view::ReadViewSlot;
 use crate::store::Store;
 
+#[cfg(test)]
+type ReviewReadHook = Box<dyn FnOnce() -> Result<(), String>>;
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_REVIEW_READ: std::cell::RefCell<Option<ReviewReadHook>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
 pub(in crate::app) struct WorkspaceReviewObservation {
     version: u64,
     /// A task-link write can update this field without refreshing SQL status.
@@ -13,6 +23,10 @@ pub(in crate::app) struct WorkspaceReviewObservation {
 }
 
 impl WorkspaceReviewObservation {
+    pub(in crate::app) fn generation(&self) -> u64 {
+        self.version
+    }
+
     pub(in crate::app) fn add_fields(observed: &Value, row: &mut Value) {
         for field in ["active_review", "legacy_review"] {
             if let Some(value) = observed.get(field) {
@@ -64,6 +78,10 @@ impl WorkspaceReviewObservation {
         store: Option<&Store>,
         workspace: &str,
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        if let Some(before) = NEXT_REVIEW_READ.with(std::cell::RefCell::take) {
+            before()?;
+        }
         let version = read_view.next_version();
         let mut value = json!({});
         if let Some(summary) = store
@@ -128,6 +146,19 @@ impl AppState {
         id: &str,
     ) -> Option<&WorkspaceReviewObservation> {
         self.snapshot_observations.workspace_reviews.get(id)
+    }
+
+    pub(in crate::app) fn held_workspace_review_summary(
+        &self,
+        summary: &crate::reviews::records::ReviewSummary,
+    ) -> Option<&Value> {
+        if !self.workspace_review_publication_pending(&summary.workspace_id) {
+            return None;
+        }
+        let accepted = self.workspace_review_observation(&summary.workspace_id)?;
+        accepted
+            .names_task(&summary.task_id)
+            .then(|| &accepted.value["active_review"])
     }
 
     pub(in crate::app) fn install_workspace_review_observation(
@@ -277,6 +308,15 @@ pub(in crate::app) struct WorkspaceReviewReader {
 }
 
 impl WorkspaceReviewReader {
+    #[cfg(test)]
+    pub(in crate::app) fn before_next_load_for_test(
+        before: impl FnOnce() -> Result<(), String> + 'static,
+    ) {
+        assert!(NEXT_REVIEW_READ
+            .with(|hook| hook.replace(Some(Box::new(before))))
+            .is_none());
+    }
+
     pub(in crate::app) fn load(&self, workspace: &str) -> Option<WorkspaceReviewObservation> {
         #[cfg(test)]
         if let Some(gate) = &self.before {

@@ -19,8 +19,14 @@ impl AppState {
     /// Explicit daemon startup; constructing an AppState never starts Git work.
     pub async fn spawn_review_sync(state: Arc<AppMutex>) -> Option<ReviewSyncHandle> {
         let weak = Arc::downgrade(&state);
+        let (request_retry, retry_requests) = tokio::sync::mpsc::unbounded_channel();
         let (store, reader, clock) = off_the_workers(move || {
             let app = LoggedAppLock::lock_device_read(&state, "review.sync.start");
+            if app.store.is_some() {
+                app.snapshot_observations
+                    .review_publication_retry
+                    .attach(request_retry);
+            }
             (
                 app.store.clone(),
                 app.workspace_review_reader(),
@@ -53,8 +59,16 @@ impl AppState {
                 Self::apply_review_sync_result(&state, &timer, &publication_store, &reader, result)
             }),
             admission,
+            retry_requests,
         ))
     }
+
+    pub(in crate::app) fn request_review_publication_retry(&self, result: SyncResult) {
+        self.snapshot_observations
+            .review_publication_retry
+            .request(result);
+    }
+
     fn apply_review_sync_result(
         state: &AppMutex,
         timer: &FrameTimer,
@@ -98,17 +112,17 @@ impl AppState {
             app.note_review_sync_invalidations(&project, result, &ancestors);
             return PublicationOutcome::Complete;
         };
-        app.install_review_sync_result(&project, result, observed, &publication)
+        app.install_review_publication(&project, &result.workspace_id, observed, &publication)
     }
 
-    fn install_review_sync_result(
+    pub(in crate::app) fn install_review_publication(
         &mut self,
         project: &str,
-        result: &SyncResult,
+        workspace: &str,
         observed: WorkspaceReviewObservation,
         publication: &TrackerTaskPublication,
     ) -> PublicationOutcome {
-        let workspace = &result.workspace_id;
+        let task = &publication.current.task.id;
         if self.workspaces.get(workspace).is_some() {
             let matches_task = |observation: &WorkspaceReviewObservation| {
                 publication
@@ -119,7 +133,7 @@ impl AppState {
             };
             if matches_task(&observed) {
                 self.install_workspace_review_observation(workspace, observed);
-            } else if observed.names_task(&result.task_id)
+            } else if observed.names_task(task)
                 && !self
                     .workspace_review_observation(workspace)
                     .is_some_and(matches_task)
@@ -129,9 +143,7 @@ impl AppState {
             }
             if self
                 .workspace_review_observation(workspace)
-                .is_some_and(|current| {
-                    current.names_task(&result.task_id) && !matches_task(current)
-                })
+                .is_some_and(|current| current.names_task(task) && !matches_task(current))
             {
                 // A newer observation won installation, or the workspace's
                 // replacement is still settling. Retry without changing that row.

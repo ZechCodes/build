@@ -44,6 +44,7 @@ pub(in crate::app) struct SnapshotObservations {
     device_isolation: device_isolation::DeviceIsolation,
     workspace_reviews: BTreeMap<String, WorkspaceReviewObservation>,
     pending_review_publications: BTreeMap<(String, String), std::sync::Weak<()>>,
+    pub(in crate::app) review_publication_retry: crate::reviews::sync::PublicationRetries,
 }
 
 #[derive(Clone, Default)]

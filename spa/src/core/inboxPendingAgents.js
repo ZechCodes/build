@@ -9,6 +9,7 @@
 import { readUiRecord } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 import { isBlankAgentDraft } from "./inboxCreateModel.js";
+import { claimCreate, claimedCreates } from "./inboxCreateClaims.js";
 
 const PENDING_ADDRESS = uiAddress({ view: "inbox-create", kind: "pending", sub: "agents" });
 
@@ -50,18 +51,21 @@ export const forgetPendingAgent = (creationId) =>
 
 /**
  * The record a create modal opens on: the saved draft when it holds one,
- * otherwise the latest create that an earlier page never saw finish. `lists`
+ * otherwise the latest create that an earlier page never saw finish. A create
+ * this page or another tab is still running is left to it. `lists`
  * says whether a project can be chosen here.
  */
 export async function openingAgentRecord(saved, lists) {
+  const claimed = await claimedCreates();
+  const isRunning = (creationId) => inFlight.has(creationId) || claimed.has(creationId);
   const creates = createsOf((await readUiRecord(PENDING_ADDRESS).catch(() => null))?.value);
-  const draft = inFlight.has(saved?.creationId) ? { projectKey: saved.projectKey } : saved;
+  const draft = isRunning(saved?.creationId) ? { projectKey: saved.projectKey } : saved;
   if (holdsAgentDraft(draft)) {
     const { workspaceRequest } = creates[draft.creationId] || {};
     return { ...(workspaceRequest && { workspaceRequest }), ...draft };
   }
   const [latest] = Object.values(creates)
-    .filter((entry) => !inFlight.has(entry.creationId) && lists(entry.projectKey))
+    .filter((entry) => !isRunning(entry.creationId) && lists(entry.projectKey))
     .sort((left, right) => right.heldAt - left.heldAt);
   return latest ? { ...latest, recovered: true } : draft;
 }
@@ -69,6 +73,7 @@ export async function openingAgentRecord(saved, lists) {
 /**
  * Holds one modal's draft while its create runs.
  *
+ * `claim` takes the create for this form and refuses while another tab has it.
  * `begin` saves the entry, then empties the form's record, so a modal opened
  * meanwhile starts blank under its own creation id. `giveBack` returns the
  * draft to the form's record unless something newer is there. The entry stays
@@ -77,7 +82,13 @@ export async function openingAgentRecord(saved, lists) {
  */
 export function pendingAgentHold({ record, address, save }) {
   let held = false;
+  let release = null;
   let emptied = Promise.resolve();
+
+  function letGo() {
+    release?.();
+    release = null;
+  }
 
   async function returnDraft() {
     const draft = structuredClone(record);
@@ -94,13 +105,20 @@ export function pendingAgentHold({ record, address, save }) {
     if (held) return;
     inFlight.delete(draft.creationId);
     if (returned && !draft.workspaceRequest) await forgetPendingAgent(draft.creationId);
+    if (!held) letGo();
   }
 
   return {
     isHeld: () => held,
+    async claim() {
+      held = true;
+      release ||= await claimCreate(record.creationId).catch(() => null);
+      if (release) return;
+      held = false;
+      throw new Error("Another tab is already creating this agent.");
+    },
     /** Answers whether the entry was saved. */
     async begin() {
-      held = true;
       inFlight.add(record.creationId);
       const saved = await saveEntry(record);
       emptied = save({ now: true, value: { projectKey: record.projectKey } }).catch(() => {});
@@ -108,11 +126,14 @@ export function pendingAgentHold({ record, address, save }) {
     },
     update: () => refreshEntry(record),
     giveBack() {
+      if (!held) return;
       held = false;
       void returnDraft().catch(() => {});
     },
     async finish() {
-      if (await forgetPendingAgent(record.creationId)) inFlight.delete(record.creationId);
+      if (!await forgetPendingAgent(record.creationId)) return;
+      inFlight.delete(record.creationId);
+      letGo();
     },
   };
 }

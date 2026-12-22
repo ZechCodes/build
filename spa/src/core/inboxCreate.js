@@ -83,6 +83,7 @@ function agentCreate(context) {
     isHeld: hold.isHeld,
     async start() {
       context.holdPicker(true);
+      await hold.claim();
       claimed = claimWorkspaceRequest(record, project);
       const saved = await hold.begin();
       if (claimed && !claimed.resumed && !saved) throw new Error("Build couldn’t save this request, so no workspace was created. Try again.");

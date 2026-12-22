@@ -232,28 +232,6 @@ impl Drop for InstallLock {
     }
 }
 
-#[cfg(test)]
-mod lock_tests {
-    use super::{InstallError, InstallLock};
-
-    #[test]
-    fn releasing_the_install_lock_allows_retry_with_a_retained_descriptor() {
-        let bin = tempfile::tempdir().unwrap();
-        let held = InstallLock::take(bin.path()).unwrap();
-        // Like a child suspended before exec, the duplicate retains the open
-        // file description even after the owning attempt closes its handle.
-        let retained = held.0.try_clone().unwrap();
-        assert!(matches!(
-            InstallLock::take(bin.path()),
-            Err(InstallError::Busy)
-        ));
-        drop(held);
-        let next = InstallLock::take(bin.path());
-        drop(retained);
-        next.expect("the previous install has finished");
-    }
-}
-
 /// A private folder beside the destination, removed however the attempt ends.
 struct Staging(PathBuf);
 
@@ -285,4 +263,26 @@ fn remove_abandoned_staging(bin_dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::{InstallError, InstallLock};
+
+    #[test]
+    fn releasing_the_install_lock_allows_retry_with_a_retained_descriptor() {
+        let bin = tempfile::tempdir().unwrap();
+        let held = InstallLock::take(bin.path()).unwrap();
+        // Like a child suspended before exec, the duplicate retains the open
+        // file description even after the owning attempt closes its handle.
+        let retained = held.0.try_clone().unwrap();
+        assert!(matches!(
+            InstallLock::take(bin.path()),
+            Err(InstallError::Busy)
+        ));
+        drop(held);
+        let next = InstallLock::take(bin.path());
+        drop(retained);
+        next.expect("the previous install has finished");
+    }
 }

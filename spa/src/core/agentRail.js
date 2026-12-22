@@ -2065,6 +2065,7 @@ function mountRailOnContext(host, context, swap) {
     if (rosterRead) return;
     rosterWasRead();
     paintChat();
+    if (panelOut()) syncChatSecretGrants();
   };
 
   /// The rail's own work item, read again. Called on mount, whenever the record
@@ -2887,7 +2888,7 @@ function mountRailOnContext(host, context, swap) {
   const syncChatSecretGrants = () => {
     if (!context.secretManagementCache) return;
     chatSecretGrants.sync(host.querySelector("#rail-panel"), {
-      recipient: shownGrantsRecipient(),
+      recipient: shownGrantsRecipient() ?? (rosterRead ? null : undefined),
       open: grantsChatShown() && grantsAreShown(),
       current: grantsAreShown,
     });

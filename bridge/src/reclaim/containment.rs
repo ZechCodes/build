@@ -79,14 +79,20 @@ pub struct StorageAnchor {
 
 impl StorageAnchor {
     pub fn new(root: &Path) -> Self {
-        let anchor = Self {
+        let anchor = Self::unverified(root);
+        anchor.capture();
+        anchor
+    }
+
+    /// An anchor for a directory whose identity is still to be proven. It
+    /// refuses every destructive walk until the caller captures it.
+    pub(crate) fn unverified(root: &Path) -> Self {
+        Self {
             raw: root.to_path_buf(),
             canonical: crate::worktree::canonical_planned_path(root),
             identity: Arc::new(OnceLock::new()),
             workspace_identities: Arc::new(Mutex::new(HashMap::new())),
-        };
-        anchor.capture();
-        anchor
+        }
     }
 
     pub fn capture(&self) {

@@ -1,6 +1,7 @@
 use crate::isolation::{
     Isolation, IsolationAvailability, IsolationBackend, RiftBackend, WorktreeBackend, WorktreeError,
 };
+use crate::workspace::StorageRoots;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 /// The one seam the orchestrator and the app talk to about materializing,
@@ -30,7 +31,7 @@ impl WorktreeManager {
             repo_path: repo_path.into(),
             rift: RiftBackend::new(&worktrees_root),
             worktrees_root,
-            worktree: WorktreeBackend,
+            worktree: WorktreeBackend::default(),
             creation_lock: Arc::new(Mutex::new(())),
         }
     }
@@ -46,6 +47,13 @@ impl WorktreeManager {
 
     pub(crate) fn with_rift_registry_root(mut self, registry_root: impl Into<PathBuf>) -> Self {
         self.rift = RiftBackend::with_registry_root(&self.worktrees_root, registry_root);
+        self
+    }
+
+    /// Every removal of a workspace's checkout passes the roots the bridge
+    /// loaded: a location whose drive went away must still refuse.
+    pub(crate) fn with_storage_roots(mut self, roots: &Arc<StorageRoots>) -> Self {
+        self.worktree = WorktreeBackend::with_storage_roots(roots.clone());
         self
     }
 

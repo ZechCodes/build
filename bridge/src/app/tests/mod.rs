@@ -353,6 +353,7 @@ mod tracker_query_choice_roundtrip;
 mod secret_lifecycle_e5;
 mod secret_session_authority;
 
+mod workspace_location;
 mod workspace_names;
 
 mod deletion_authority;

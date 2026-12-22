@@ -41,5 +41,8 @@ fn retained_workspace(review: &Review) -> Result<bool, String> {
                 })
             }));
     }
-    Ok(false)
+    // No manifest: the workspace is gone, unless its drive is only away.
+    Ok(review.bindings.iter().any(|binding| {
+        crate::isolation::is_away(&binding.source_repository, &binding.working_repository)
+    }))
 }

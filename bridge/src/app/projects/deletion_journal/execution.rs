@@ -14,6 +14,7 @@ pub(super) struct DeleteRecordedProject {
     deletion: ProjectDeletion,
     operation: DeletionOperation,
     sources: Vec<PathBuf>,
+    storage_roots: Arc<StorageRoots>,
     failure: DeletionFailure,
     completed: Mutex<CompletedDeletion>,
     handed_on: HandedOn,
@@ -31,6 +32,7 @@ impl DeleteRecordedProject {
             deletion,
             operation,
             sources: app.deletion_sources(),
+            storage_roots: app.workspaces.storage_roots(),
             failure: DeletionFailure::capture(app),
             completed: Mutex::new(CompletedDeletion::default()),
             handed_on: HandedOn::default(),
@@ -57,7 +59,7 @@ impl DeleteRecordedProject {
                 gate.arrive();
             }
             self.failure.check("checkout")?;
-            remove_files(&deletion.plan)?;
+            remove_files(&self.storage_roots, &deletion.plan)?;
             deletion.phase = "files_removed".into();
             self.checkpoint(&deletion)?;
         }
@@ -173,11 +175,24 @@ fn finish_stored_project(store: &Store, plan: &ProjectDeletionPlan) -> Result<()
         .clear_retained_project_messages(&plan.project_id)
         .map_err(|e| e.to_string())
 }
-fn remove_files(plan: &ProjectDeletionPlan) -> Result<(), String> {
+fn remove_files(
+    storage_roots: &Arc<StorageRoots>,
+    plan: &ProjectDeletionPlan,
+) -> Result<(), String> {
+    for checkout in &plan.checkouts {
+        crate::isolation::location_lock::verify_removable(
+            storage_roots,
+            &checkout.source,
+            &checkout.path,
+            &checkout.registered_name,
+        )
+        .map_err(|e| format!("Project deletion-pending: {e}; retry project.delete"))?;
+    }
     for checkout in &plan.checkouts {
         let path = &checkout.path;
         crate::worktree::WorktreeManager::new(&checkout.source, path.parent().unwrap_or(path))
             .with_rift_registry_root(&checkout.registry_root)
+            .with_storage_roots(storage_roots)
             .remove_recorded_checkout(path, &checkout.registered_name, checkout.isolation)
             .map_err(|e| {
                 format!(

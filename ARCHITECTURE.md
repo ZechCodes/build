@@ -3633,6 +3633,48 @@ under worktree isolation. Under Rift isolation it makes a Rift snapshot, and it
 falls back to a plain copy, recorded as a downgrade, when Rift is unavailable
 or fails before writing anything.
 
+**Where workspaces are stored.** The primary root is `<worktrees>/workspaces`:
+one directory per project, plus the sidecar records (`.locks`, `.legacy`,
+`.delivery-reservations`, `.creation-reservations`), which always stay there. A
+project can also have locations on another drive, each laid out as
+`<location>/<project>/<workspace>`. `bridge/src/workspace/storage.rs` owns that
+choice (`StorageRoots`).
+
+- The setting picks the root for new workspaces only. An existing workspace
+  never moves, so every location a project has used stays listed and is loaded
+  beside the primary root. With no setting everything uses the primary root.
+- `buildctl --env dev bridge workspace-location` writes
+  `.workspace-locations.json` in the primary root and an id marker in the
+  location. `WorkspaceRegistry::recover`, which only a bridge start calls, copies
+  the settings to `.workspace-locations.active.json`; every registry opened
+  while that bridge runs reads the copy, so they all agree.
+- The bridge never creates a location. A path without its marker is a missing
+  drive: new workspaces, resumed reservations and deletion of that project are
+  refused, with no fallback to the primary root. Other workspaces keep loading.
+  Rows already in memory stay; after a start without the drive, its workspaces
+  are absent until the bridge starts again with it.
+- A checkout on a missing drive is away, not deleted. Boot recovery and the
+  vanished-run sweep leave its conversations alone
+  (`WorkspaceRegistry::storage_away`). Git worktrees made in a location are
+  locked (`git worktree lock`), so no prune drops their registration, and
+  receiver maintenance keeps a closed review whose locked checkout is out of
+  sight. Build's locks carry their own reason (`isolation/location_lock.rs`).
+  Before a removal takes any file or record in a location, it checks every
+  checkout's lock: one a user made, or one that cannot be read, refuses and
+  leaves everything in place. The roots the bridge loaded decide what is in a
+  location (`StorageRoots::placement`), so one that loses its marker while the
+  bridge runs refuses too. Where checkouts go one at a time, each is checked
+  the same way again just before its files. Unregistering checks the reason
+  again. Ordinary workspaces keep the older order, where Git refuses after the
+  files are gone.
+  A Rift copy needs its source and the location on one filesystem.
+- Each root has its own `StorageAnchor`. Callers ask for
+  `storage_anchor_for(path)`, so creation, retry, reclaim and deletion are
+  contained in the root that owns the workspace. A location serves only the
+  projects configured for it.
+- Unreadable settings refuse every new workspace; an invalid entry refuses only
+  its own project. Existing workspaces in the primary root load either way.
+
 **Environments, projects and sources.** An environment owns source references
 and their monotonic source-ID counter. A project is a line of work under one
 environment, with its own task board, agents and workspaces. Its effective

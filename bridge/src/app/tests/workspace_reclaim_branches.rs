@@ -447,7 +447,7 @@ fn reclaim_restores_both_checkouts_when_the_second_is_dirty() {
     assert_eq!(app.workspaces.get(&ws).unwrap().root, root);
     assert!(!app
         .workspaces
-        .storage_anchor()
+        .storage_anchor_for(&root)
         .checkout_cleanup_started(&root)
         .unwrap());
 }

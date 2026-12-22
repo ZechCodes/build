@@ -84,3 +84,42 @@ fn pushed_review_survives_source_gc_then_closes_and_reclaims_its_receiver() {
     worker.turn_after_grace().unwrap();
     assert!(!receiver.exists());
 }
+
+#[test]
+fn a_closed_review_keeps_its_commits_while_its_drive_is_away() {
+    let fixture = Fixture::new();
+    let head = git2::Oid::from_str(&fixture.commit("workflow.txt")).unwrap();
+    fixture.push();
+    fixture.sync();
+    let review = fixture.review();
+    let binding = &review.bindings[0];
+    let receiver = binding.receiving_repository.clone();
+    let retained = || {
+        git2::Repository::open_bare(&receiver).is_ok_and(|store| store.find_commit(head).is_ok())
+    };
+    fixture
+        .store
+        .finish_review(fixture.task_id(), review.version, &Actor::User, "Closed")
+        .unwrap();
+    // Checkouts in a workspace location are locked when they are made.
+    let checkout = binding.working_repository.to_str().unwrap();
+    git_in(&binding.source_repository, &["worktree", "lock", checkout]);
+    let root = &fixture.request.workspace.root;
+    let away = root.with_extension("away");
+    std::fs::rename(root, &away).unwrap();
+    let mut worker = Worker::new(fixture.store.clone(), fixture.request.receiver_root.clone());
+    worker.turn_after_grace().unwrap();
+    assert!(retained(), "the drive is away, not deleted");
+
+    std::fs::rename(&away, root).unwrap();
+    worker.turn_after_grace().unwrap();
+    assert!(retained(), "the drive came back");
+
+    std::fs::remove_dir_all(root).unwrap();
+    git_in(
+        &binding.source_repository,
+        &["worktree", "unlock", checkout],
+    );
+    worker.turn_after_grace().unwrap();
+    assert!(!receiver.exists(), "a deleted workspace releases it");
+}

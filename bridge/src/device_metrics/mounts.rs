@@ -5,7 +5,8 @@
 //! The filesystem UUID can, and failing that the mounted source.
 
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const LONGEST_LABEL: usize = 64;
@@ -64,6 +65,8 @@ impl DriveKey {
 #[derive(Clone, Debug)]
 pub(crate) struct Mount {
     pub id: u64,
+    /// The mount this one is on, if this process can see it.
+    parent: Option<u64>,
     pub point: PathBuf,
     pub drive: DriveKey,
     pub label: Option<String>,
@@ -76,37 +79,64 @@ pub(crate) struct MountTable(Vec<Mount>);
 impl MountTable {
     /// Parse `/proc/self/mountinfo`; see `proc_pid_mountinfo(5)`.
     pub fn parse(mountinfo: &str, names: &DeviceNames) -> Self {
-        Self(
-            mountinfo
-                .lines()
-                .filter_map(|line| parse_mount(line, names))
-                .collect(),
-        )
+        let mut mounts: Vec<Mount> = mountinfo
+            .lines()
+            .filter_map(|line| parse_mount(line, names))
+            .collect();
+        let ids: HashSet<u64> = mounts.iter().map(|mount| mount.id).collect();
+        for mount in &mut mounts {
+            let id = mount.id;
+            mount.parent = mount.parent.filter(|on| *on != id && ids.contains(on));
+        }
+        Self(mounts)
     }
 
-    /// The deepest mount holding `path`; of mounts stacked on one directory,
-    /// the latest hides the others.
+    /// The mount a lookup of `path` ends on.
     pub fn holding(&self, path: &Path) -> Option<&Mount> {
-        self.0
-            .iter()
-            .filter(|mount| path.starts_with(&mount.point))
-            .max_by_key(|mount| mount.point.components().count())
-            .filter(|mount| !mount.placeholder)
+        self.reached(path).filter(|mount| !mount.placeholder)
     }
 
-    /// Where to read a drive's sizes: any of its mounts gives the same answer.
+    /// Follow `path` from mount to mount as the kernel does. The deepest mount
+    /// point is not enough: a later mount hides whatever was mounted on or
+    /// below its directory before it.
+    fn reached(&self, path: &Path) -> Option<&Mount> {
+        let mut reached = None;
+        // Parents never form a loop, but the table is only text.
+        for _ in &self.0 {
+            match self.next_on(path, reached) {
+                Some(next) => reached = Some(next),
+                None => break,
+            }
+        }
+        reached
+    }
+
+    /// The first mount that `path` meets on `current`; of several at one
+    /// mount point, the latest. IDs are reused, so only the order tells.
+    fn next_on(&self, path: &Path, current: Option<&Mount>) -> Option<&Mount> {
+        let parent = current.map(|mount| mount.id);
+        self.0
+            .iter()
+            .filter(|mount| mount.parent == parent && path.starts_with(&mount.point))
+            .max_by_key(|mount| Reverse(mount.point.components().count()))
+    }
+
+    /// Where to read a drive's sizes: any mount of it that no other hides.
     pub fn mount_of(&self, drive: &DriveKey) -> Option<&Mount> {
-        self.0.iter().find(|mount| mount.drive == *drive)
-    }
-
-    pub fn has_drive(&self, drive: &DriveKey) -> bool {
-        self.mount_of(drive).is_some()
-    }
-
-    pub fn has_mount(&self, wanted: &Mount) -> bool {
         self.0
             .iter()
-            .any(|mount| mount.id == wanted.id && mount.drive == wanted.drive)
+            .find(|mount| mount.drive == *drive && self.shows(mount))
+    }
+
+    /// Whether the drive is mounted at all, even if hidden everywhere.
+    pub fn has_drive(&self, drive: &DriveKey) -> bool {
+        self.0.iter().any(|mount| mount.drive == *drive)
+    }
+
+    /// Whether looking up `wanted`'s mount point leads to it, not to one over it.
+    pub fn shows(&self, wanted: &Mount) -> bool {
+        self.holding(&wanted.point)
+            .is_some_and(|mount| mount.id == wanted.id && mount.drive == wanted.drive)
     }
 
     pub fn is_system(&self, drive: &DriveKey) -> bool {
@@ -133,13 +163,15 @@ fn parse_mount(line: &str, names: &DeviceNames) -> Option<Mount> {
     let (mount, filesystem) = line.split_once(" - ")?;
     let mut mount = mount.split(' ');
     let id = mount.next()?.parse().ok()?;
-    let device_number = mount.nth(1)?;
+    let parent = mount.next()?.parse().ok();
+    let device_number = mount.next()?;
     let point = unescape(mount.nth(1)?, "\\", 3, 8);
     let mut filesystem = filesystem.split(' ');
     let kind = filesystem.next()?;
     let source = mounted_source(filesystem.next()?);
     Some(Mount {
         id,
+        parent,
         point: point.into(),
         drive: DriveKey::of(&source, device_number, names),
         label: names

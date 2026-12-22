@@ -49,7 +49,7 @@ struct State {
 enum Resolved {
     At(PathBuf),
     Missing,
-    /// It could not be told, so the path as written has to do.
+    /// It could not be told, so any link in it is unknown.
     Unclear,
 }
 
@@ -211,11 +211,11 @@ impl Shared {
         }
     }
 
-    /// The sizes, unless the drive was unmounted meanwhile: its mount point
-    /// would then answer for the drive underneath.
+    /// The sizes, unless the drive was unmounted or covered meanwhile: its
+    /// mount point would then answer for another drive.
     fn space(&self, mount: &Mount) -> Option<Space> {
         let space = self.machine.space(&mount.point).ok()?;
-        self.machine.mounts()?.has_mount(mount).then_some(space)
+        self.machine.mounts()?.shows(mount).then_some(space)
     }
 }
 
@@ -265,12 +265,18 @@ impl State {
             .collect()
     }
 
+    /// The drive a root is on. The list becomes partial if that is a guess.
     fn home(&mut self, path: &Path, table: &MountTable) -> Option<Home> {
         let known = self.homes.get(path);
         let found = match self.paths.get(path) {
             Some(Resolved::At(real)) => home_at(real, table),
             Some(Resolved::Missing) => return known.cloned(),
-            Some(Resolved::Unclear) | None => return known.cloned().or(home_at(path, table)),
+            Some(Resolved::Unclear) | None if known.is_some() => return known.cloned(),
+            Some(Resolved::Unclear) | None => {
+                // Through a link the storage may be on a drive not listed.
+                self.partial = true;
+                return home_at(path, table);
+            }
         };
         // With its drive unplugged, a mount point is a plain directory on the
         // drive underneath. The storage did not move there.

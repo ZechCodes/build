@@ -22,7 +22,9 @@ function standUp(page, status) {
     const names = { laptop: "Laptop", studio: "Studio Mac" };
     const devices = Object.entries(names).map(([id, name]) => ({ id, name, status: "online", fingerprint: "fixture-key" }));
     app.App.devices = devices;
-    app.App.route = { name: "device", id: "laptop", section: "isolation" };
+    app.App.gated = false;
+    history.replaceState(null, "", "#/device/laptop/settings/isolation");
+    app.initRouter();
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
     const greeting = { api_version: "3.57.0", capabilities: ["rift.install"], bridge_epoch: "fixture" };
     window.__bridges = {};

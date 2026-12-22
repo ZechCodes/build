@@ -40,6 +40,14 @@ describe("the projects on a device", () => {
     expect(list().querySelector("a.projsettings").getAttribute("href")).toBe("#/device/laptop/project/p1/settings");
   });
 
+  it("names on every row what that project will actually do", async () => {
+    const relay = { ...PROJECT, project_id: "p2", name: "relay", isolation_effective: "worktree" };
+    await mount({ callRpc: async () => ({ projects: [PROJECT, relay] }) });
+    const rows = [...list().querySelectorAll(".projrow")].map((row) => row.textContent);
+    expect(rows[0]).toContain("Rift (copy-on-write)");
+    expect(rows[1]).toContain("Git worktree");
+  });
+
   it("names the projects its cached work is on when the list was never read, and reads it once the device is back", async () => {
     let retry;
     const callRpc = vi.fn(away);

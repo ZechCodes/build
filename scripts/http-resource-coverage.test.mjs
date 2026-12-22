@@ -662,7 +662,7 @@ const sourceFingerprintParts = {
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
-  "views/deviceDashboard/page.js": ["317673cd", "68500b68", "76c1d158", "e6bb9d1a", "216ef91c", "9f11d401", "9b993711", "76bc18f7"],
+  "views/deviceDashboard/page.js": ["a331db34", "a1a7f2cb", "03cae097", "fb9cba8f", "db8def88", "9ac4a8a4", "c46e8339", "9bde7653"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
   "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],

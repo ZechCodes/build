@@ -24,6 +24,8 @@ const { App, openSession, openBrowser, openNewRepo, refreshModelCatalog, context
     confirmAction: vi.fn(),
   }));
 vi.mock("../src/app.js", () => ({ App, render: () => {} }));
+// The connection menu reads the devices from the state itself.
+vi.mock("../src/appState.js", async (original) => ({ ...await original(), App }));
 vi.mock("../src/connection.js", () => ({
   chooseDeviceTransport: async () => null,
   syncDeviceRecoveryPresence: () => {},
@@ -666,7 +668,7 @@ describe("device settings", () => {
     await options.onChoose("/next");
     expect(session.call).toHaveBeenLastCalledWith("settings.set", { projects_dir: "/next" });
     expect(document.querySelector("#device-projects-path").textContent).toBe("/next");
-    expect(document.querySelector("#device-settings-status").textContent).toContain("Saved");
+    expect(document.querySelector("#device-projects-status").textContent).toContain("Saved");
   });
   it("does not connect to an offline or unknown device", async () => {
     App.devices[0].status = "offline";
@@ -751,7 +753,7 @@ it.each(["resolve", "reject"])("ignores a stale save that %ss after reconnect, w
   else rejectSave(new Error("Old connection error"));
   await staleSave;
   expect(document.querySelector("#device-projects-path").textContent).toBe("/latest");
-  expect(document.querySelector("#device-settings-status").textContent).toBe("Saved. New projects will use this folder.");
+  expect(document.querySelector("#device-projects-status").textContent).toBe("Saved. New projects will use this folder.");
 });
 
 

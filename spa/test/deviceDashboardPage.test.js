@@ -209,4 +209,14 @@ describe("a device's dashboard", () => {
     await settled();
     expect(metric.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it("draws nothing once the reader has left, though the devices were still being read", async () => {
+    const { renderDeviceDashboard } = await import("../src/views/deviceDashboard/page.js");
+    App.route = { ...overview(), id: "gone" };
+    renderDeviceDashboard(null, features);
+    const unpaired = root().querySelector("[data-dashboard-unpaired]");
+    App.viewDispose();
+    await settled();
+    expect(unpaired.hidden).toBe(true);
+  });
 });

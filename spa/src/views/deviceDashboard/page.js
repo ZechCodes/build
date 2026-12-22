@@ -48,17 +48,20 @@ function standPage(nav, deviceId) {
   root.innerHTML = frameHtml(nav);
   const stops = [];
   let listed = false;
+  let standing = true;
   const showPresence = () => {
     const unpaired = listed && !deviceFor(deviceId);
     root.querySelector("[data-dashboard-unpaired]").hidden = !unpaired;
     for (const part of root.querySelectorAll(".device-dashboard-nav, [data-dashboard-body]")) part.hidden = unpaired;
   };
   void readCachedDevices().then(() => {
+    if (!standing) return;
     listed = true;
     showPresence();
   });
   stops.push(onDevicesChanged(showPresence));
   App.viewDispose = () => {
+    standing = false;
     for (const stop of stops.splice(0).reverse()) stop?.();
   };
   return {

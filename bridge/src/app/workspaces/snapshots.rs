@@ -399,7 +399,7 @@ fn render_detail(
     let (value, owner) = fields.render(workspace);
     let run = render_run(owner.as_deref());
     #[cfg(test)]
-    pause_detail_render_for_test();
+    observe_detail_render_for_test(&workspace.id);
     let (run, agents, thread) = match run {
         Value::Object(mut run) => {
             let agents = SharedJson::value(run.remove("agents").unwrap_or_else(|| json!([])));
@@ -438,13 +438,36 @@ fn render_detail(
 thread_local! {
     static DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
     static GUARDED_DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
+    static DETAIL_RENDERS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-fn pause_detail_render_for_test() {
+impl AppState {
+    pub(in crate::app) fn pause_next_workspace_detail_render_for_test(
+        gate: crate::app::OffLockGate,
+    ) {
+        DETAIL_GATE.set(Some(gate));
+    }
+
+    pub(in crate::app) fn record_workspace_detail_renders_for_test<T>(
+        work: impl FnOnce() -> T,
+    ) -> (T, Vec<String>) {
+        let previous = DETAIL_RENDERS.replace(Some(Vec::new()));
+        let result = work();
+        (result, DETAIL_RENDERS.replace(previous).unwrap())
+    }
+}
+
+#[cfg(test)]
+fn observe_detail_render_for_test(workspace: &str) {
     if crate::app::snapshot_projection::incremental::verify::rendering() {
         return;
     }
+    DETAIL_RENDERS.with_borrow_mut(|recorded| {
+        if let Some(recorded) = recorded {
+            recorded.push(workspace.into());
+        }
+    });
     if let Some(gate) = DETAIL_GATE.take() {
         gate.arrive();
     }

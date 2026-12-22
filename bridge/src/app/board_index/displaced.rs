@@ -10,7 +10,7 @@ use super::cache::{CachePublication, DiffCacheEntry};
 use crate::worktree::ExternalWorktree;
 
 /// How one refresh settled, for the apply's timing line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum RefreshOutcome {
     /// The claim was no longer in flight, so nothing was stored.
     MissingClaim,

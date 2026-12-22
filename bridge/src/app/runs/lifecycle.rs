@@ -511,8 +511,7 @@ impl AppState {
     /// Forget every trace of a run whose record has been deleted. The map entry
     /// itself went in the decide phase; this is the bookkeeping beside it.
     pub(in crate::app) fn forget_run(&mut self, run_id: &str) {
-        self.board.diff_mut().remove_run_files_changed_at(run_id);
-        self.invalidate_run_stat(run_id);
+        self.board.diff_mut().forget_run_stat(run_id);
         self.retire_record(ScopeKey::Run(run_id.into()));
         self.retire_entity_hooks(run_id);
     }

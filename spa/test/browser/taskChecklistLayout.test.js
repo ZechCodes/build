@@ -1,15 +1,20 @@
 import { expect, it } from "vitest";
-import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+
+const modules = {
+  support: "src/core/taskChecklistSupport.js",
+  cache: "src/core/trackerCache.js",
+  taskPage: "src/core/trackerTaskPage.js",
+};
+const session = await useLayoutSession([deviceShim], [Object.values(modules)]);
 
 for (const theme of ["light", "dark"]) {
   it(`saves a task checkbox with Space and keeps keyboard focus on a phone, ${theme}`, async () => {
-    await withLayoutPage(async ({ page, basePath }) => {
+    await session.withPage(async ({ page, basePath }) => {
       await mountLayout(page, `<link rel="stylesheet" href="${basePath}src/styles/tasks.css"><div id="pane"></div>`,
         { basePath, styles: "body { padding:16px; }" });
-      await loadBrowserModules(page, {
-        support: "src/core/taskChecklistSupport.js", cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js",
-      }, basePath);
+      await loadBrowserModules(page, modules, basePath);
       await page.evaluate(async (theme) => {
         document.documentElement.dataset.theme = theme;
         const { cache, taskPage, support } = window.__layoutModules;
@@ -85,22 +90,15 @@ for (const theme of ["light", "dark"]) {
         document.querySelector('.task-page-body input[data-task-index="0"]').checked);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       expect(await first.evaluate((input) => input === document.activeElement)).toBe(true);
-    }, { width: 390, height: 844, plugins: [deviceShim] });
+    }, { width: 390, height: 844 });
   });
 }
 
 it("holds another tab's read until a pending checklist save settles", async () => {
-  await withLayoutPage(async ({ page: initialPage, basePath }) => {
-    const context = await initialPage.context().browser().newContext();
-    await context.route(`${new URL(initialPage.url()).origin}/**`, async (route) => {
-      const response = await route.fetch({ maxRetries: 0 });
-      await route.fulfill({ response });
-    });
-    const page = await context.newPage();
-    await page.goto(initialPage.url());
+  await session.withPage(async ({ page, basePath }) => {
     const mount = async (tab, seed) => {
       await mountLayout(tab, '<div id="pane"></div>', { basePath });
-      await loadBrowserModules(tab, { support: "src/core/taskChecklistSupport.js", cache: "src/core/trackerCache.js", taskPage: "src/core/trackerTaskPage.js" }, basePath);
+      await loadBrowserModules(tab, modules, basePath);
       await tab.evaluate(async (seed) => {
         const { cache, taskPage, support } = window.__layoutModules;
         window.__tabTask = { id: "task-tabs", number: 347, title: "Release", body: "- [ ] Verify\n- [ ] Publish",
@@ -125,7 +123,7 @@ it("holds another tab's read until a pending checklist save settles", async () =
     await page.waitForFunction(() => window.__tabReads === 1);
     await page.locator('.task-page-body input[data-task-index="0"]').click();
     await page.waitForFunction(() => window.__finishTab);
-    const other = await context.newPage();
+    const other = await page.context().newPage();
     await other.goto(page.url());
     await mount(other, false);
     const secondBox = other.locator('.task-page-body input[data-task-index="0"]');
@@ -138,5 +136,5 @@ it("holds another tab's read until a pending checklist save settles", async () =
     expect(await secondBox.isChecked()).toBe(true);
     expect(await other.evaluate(async () => (await window.__layoutModules.cache.readTaskRecord("device", "project", "task-tabs")).task.body))
       .toBe("- [x] Verify\n- [ ] Publish");
-  }, { plugins: [deviceShim] });
+  });
 });

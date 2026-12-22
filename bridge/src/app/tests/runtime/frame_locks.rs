@@ -41,6 +41,58 @@ fn state_and_handler_timed_by(
     (state, handler)
 }
 
+#[test]
+fn reservation_trace_links_dispatch_action_and_delivery() {
+    use crate::app::scopes::{ScopeTraceContext, ScopeTracePhase};
+
+    let (dir, repo) = init_repo();
+    let clock = FrameClock::new();
+    let (state, handler) = state_and_handler_timed_by(Arc::clone(&clock), &repo, dir.path());
+    let owner = "run-reservation-trace";
+    insert_run_without_agent(&state, &repo, dir.path().join("side"), owner);
+    let dispatch_ids = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&dispatch_ids);
+    clock.observe_requests(Arc::new(move |frame, phase, _| {
+        if phase == "worker_start" {
+            observed
+                .lock()
+                .unwrap()
+                .push(crate::timing::reservation_request_id(frame));
+        }
+    }));
+    state.scopes().start_trace();
+    let sender = SessionSender::detached("s-reservation-trace");
+    let mut frame = req("entity.seen", json!({"entity_id": owner}));
+    let first_id = crate::timing::reservation_request_id(&frame);
+    let first_reply = handler.call(sender.clone(), frame.clone());
+    frame.message_id = "next-transport-message".into();
+    let second_id = crate::timing::reservation_request_id(&frame);
+    let second_reply = handler.call(sender, frame);
+    assert_eq!(first_reply["ok"], true, "{first_reply}");
+    assert_eq!(second_reply["ok"], true, "{second_reply}");
+    assert_ne!(first_id, second_id);
+    assert_eq!(*dispatch_ids.lock().unwrap(), [first_id, second_id]);
+    assert_eq!(ScopeTraceContext::current(), None);
+
+    let trace = state.scopes().take_trace();
+    for request_id in [first_id, second_id] {
+        let by_phase = |phase| {
+            trace.iter().filter(move |record| {
+                record.context == Some(ScopeTraceContext { request_id, phase })
+            })
+        };
+        let last_action_release = by_phase(ScopeTracePhase::Action)
+            .map(|record| record.released_us.expect("action released"))
+            .max()
+            .expect("action recorded");
+        let first_delivery_attempt = by_phase(ScopeTracePhase::Delivery)
+            .map(|record| record.attempted_us)
+            .min()
+            .expect("delivery recorded");
+        assert!(last_action_release <= first_delivery_attempt);
+    }
+}
+
 /// The verb that says what the daemon is doing must not wait on the daemon
 /// doing it. `bridge.stats` reads the frame clock and never the state, so
 /// the moment it is needed — a frame parked on the app mutex — is the

@@ -414,9 +414,15 @@ export function followNotificationLink(markedHash) {
 
 export function initRouter() {
   App.route = readRoute();
-  onDeviceStateChanged(restandOverLandedMachine);
+  const stopDeviceWatch = onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
   window.addEventListener("hashchange", acceptHashChange);
+  return () => {
+    routeAttempt += 1;
+    stopDeviceWatch();
+    document.removeEventListener("click", followRouteLink);
+    window.removeEventListener("hashchange", acceptHashChange);
+  };
 }
 
 async function acceptHashChange() {

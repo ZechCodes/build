@@ -3974,11 +3974,18 @@ and provisioning retry check that hold before modifying the manifest.
 Workspace deletion captures the owning project at admission and retains the
 removed conversation's message timestamps for that project's inbox at settlement.
 
-Diff refresh publishes changed run stats from a snapshot assembled outside
-the app guard. A newer snapshot can invalidate the assembled update. Two
-rejected attempts lead to one synchronous publication from current state so
-Git subscribers still receive the committed refresh. That fallback logs
-`fallback=sync` with its attempt count under the diff refresh label.
+A first run-stat fill uses the full board publisher. Refilling an invalidated
+stat for a published run can refresh just that owner and its dependencies
+while holding the install guard. A changed layout or pending broader
+publication uses the full path. The board notice follows installation of the
+read and push rows. If the refill cannot publish yet, the next accepted full
+snapshot carries the deferred board notice.
+
+When a refresh replaces a cached run stat, it publishes from a snapshot
+assembled outside the app guard. A newer snapshot can invalidate the assembled
+update. Two rejected attempts lead to one synchronous publication from current
+state so Git subscribers still receive the committed refresh. That fallback
+logs `fallback=sync` with its attempt count under the diff refresh label.
 
 Run stats, checkout scans and workspace summaries all count a dirty checkout
 against a base tree, and `bridge/src/diff/counts.rs` keeps the last count of each
@@ -4935,8 +4942,17 @@ the app mutex. A monotonic observation generation prevents a delayed load
 from replacing a newer lifecycle observation, even when another review task
 now owns the workspace; installation also rejects a removed workspace.
 A failed observation load preserves the accepted summary for maintenance to
-refresh. Periodic maintenance captures the workspace IDs and an owned review
-reader in its existing capture section, loads review summaries alongside the
+refresh. A panicking sync turn releases its leases and retries interrupted
+claims and publications. It rereads durable review state and backs off the
+interrupted item when identified, or the whole turn for an unclassified panic.
+A panic in a metadata work item leaves the scan cursor intact and gives the
+item another attempt on the next normal poll. A panic fetching a discovery
+page backs off that scan while events, known reviews and publications
+continue. A poisoned app mutex stops review sync and logs that the bridge
+needs a restart. The panic diagnostic omits the panic message and paths.
+
+Periodic maintenance captures the workspace IDs and an owned review reader
+in its existing capture section, loads review summaries alongside the
 off-lock project refresh, and installs them through the same generation fence
 in its existing apply section. Physical workspace refreshes do not query review
 SQL; startup warms review summaries before shared admission.
@@ -6897,6 +6913,28 @@ queued deliveries must finish before assertions. The five-second maximum
 applies to all frame and caller totals, alongside the hold percentile and
 maximum gates. Status timing covers observation work, not watch-notification
 delivery latency.
+
+The nightly timing workflow also runs 40 writers with status observations,
+encrypted client requests, and a reconnect on the same execution service.
+It compares one `entity.seen` with eight of those calls in a 40-request burst
+across five methods. It reports writer permit, client queue, reservation,
+AppState mutex, and client reply waits separately. The `entity.seen` comparison
+uses the shared foreground dispatch queue. `user.present` uses its own
+presence queue, and `session.hello` and `changes.subscribe` use the session
+control queue. `sync.snapshot` uses the SQL read path. Each method reports
+phase totals and the largest part of a frame outside the measured top-level
+phases.
+The test sums all AppState mutex holds, including internal service guards,
+and reports the longest individual acquisition per frame method.
+Diff-refresh settlement has a separate count, total and longest hold.
+The trial limits live with the workload so the report and checks use the
+same values.
+
+An opt-in test trace joins dispatcher timestamps with reservation tickets by
+an opaque request ID. Action and delivery admission have separate phases,
+and the delivery worker carries the ID of the request that started its
+drain. Each conflict names the holder or older waiter by ticket, family, and
+opaque scope key. Grant and release times share the dispatcher clock's epoch.
 
 Four MCP timing cases reuse that fixture's 200 saved conversations, 190 Git
 worktrees, 700 initial tasks and 12 simulated running agents. They cover the

@@ -156,6 +156,8 @@ fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
             "accepted-history",
             Run("/agents/0/unread_count"),
             |app, _| {
+                // This artificial removal stands in for a change to accepted
+                // history while every other owner input stays fixed.
                 let agent = &app.runs[OWNER].agents.sole().id;
                 let delta = SnapshotDelta::new(app.read_view.next_version()).remove_history(agent);
                 assert!(app.read_view.publish_delta(delta));

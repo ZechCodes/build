@@ -1,6 +1,12 @@
+#[cfg(test)]
+use super::trace::{ScopeTraceCapture, ScopeTraceOutcome, ScopeTraceRecord};
 use super::{assert_can_reserve, report_wait, ScopeKey, ScopeMode, ScopeSet};
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
+#[cfg(test)]
+use std::num::NonZeroU32;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -28,12 +34,16 @@ struct Table {
     changed: Condvar,
     #[cfg(test)]
     queued: Condvar,
+    #[cfg(test)]
+    trace_enabled: AtomicBool,
 }
 
 struct State {
     next_ticket: u64,
     held: HashMap<ScopeKey, Held>,
     queue: VecDeque<Request>,
+    #[cfg(test)]
+    trace: Option<ScopeTraceCapture>,
 }
 
 impl Default for Table {
@@ -46,10 +56,14 @@ impl Default for Table {
                 next_ticket: 0,
                 held: HashMap::with_capacity(1),
                 queue: VecDeque::new(),
+                #[cfg(test)]
+                trace: None,
             }),
             changed: Condvar::new(),
             #[cfg(test)]
             queued: Condvar::new(),
+            #[cfg(test)]
+            trace_enabled: AtomicBool::new(false),
         }
     }
 }
@@ -63,6 +77,8 @@ struct Request {
     ticket: u64,
     set: Arc<ScopeSet>,
     deadline: Option<Instant>,
+    #[cfg(test)]
+    trace_ticket: Option<NonZeroU32>,
 }
 
 #[derive(Debug)]
@@ -75,6 +91,8 @@ pub(crate) struct Reservation {
     family: &'static str,
     waited: Duration,
     charged: bool,
+    #[cfg(test)]
+    trace_ticket: Option<NonZeroU32>,
 }
 
 impl ScopeTable {
@@ -101,12 +119,31 @@ impl ScopeTable {
         assert_can_reserve();
         assert_valid(&set);
         let started = Instant::now();
-        let outcome = self.acquire(&set, deadline);
+        #[cfg(test)]
+        let mut trace_ticket = None;
+        let outcome = self.acquire(
+            &set,
+            deadline,
+            #[cfg(test)]
+            family,
+            #[cfg(test)]
+            started,
+            #[cfg(test)]
+            &mut trace_ticket,
+        );
         let waited = started.elapsed();
         if outcome.is_err() {
             report_wait(family, waited);
         }
-        outcome.map(|()| self.reservation(family, set, waited))
+        outcome.map(|()| {
+            self.reservation(
+                family,
+                set,
+                waited,
+                #[cfg(test)]
+                trace_ticket,
+            )
+        })
     }
 
     pub(crate) fn try_reserve(&self, family: &'static str, set: ScopeSet) -> Option<Reservation> {
@@ -115,27 +152,54 @@ impl ScopeTable {
         let started = Instant::now();
         let set = Arc::new(set);
         let mut state = self.inner.state.try_lock().ok()?;
-        let granted = state.can_grant(&set, None, Instant::now());
+        #[cfg(test)]
+        let trace_ticket = state.trace_begin(family, started);
+        let now = Instant::now();
+        let granted = state.can_grant(&set, None, now);
         if granted {
             state.grant(&set);
+            #[cfg(test)]
+            state.trace_grant(trace_ticket, &set);
+        }
+        #[cfg(test)]
+        if !granted {
+            state.trace_blockers(trace_ticket, &set, None, now);
+            state.trace_reject(trace_ticket, ScopeTraceOutcome::ProbeRejected);
         }
         drop(state);
         let waited = started.elapsed();
         if !granted {
             report_wait(family, waited);
         }
-        granted.then(|| self.reservation(family, set, waited))
+        granted.then(|| {
+            self.reservation(
+                family,
+                set,
+                waited,
+                #[cfg(test)]
+                trace_ticket,
+            )
+        })
     }
 
     fn acquire(
         &self,
         set: &Arc<ScopeSet>,
         deadline: Option<Instant>,
+        #[cfg(test)] family: &'static str,
+        #[cfg(test)] started: Instant,
+        #[cfg(test)] trace_ticket: &mut Option<NonZeroU32>,
     ) -> Result<(), ScopeWaitExpired> {
         let mut state = self.inner.state.lock().unwrap();
+        #[cfg(test)]
+        {
+            *trace_ticket = state.trace_begin(family, started);
+        }
         let now = Instant::now();
         if state.can_grant(set, None, now) && !expired(deadline, Instant::now()) {
             state.grant(set);
+            #[cfg(test)]
+            state.trace_grant(*trace_ticket, set);
             return Ok(());
         }
         let ticket = state.next_ticket;
@@ -144,9 +208,14 @@ impl ScopeTable {
             ticket,
             set: Arc::clone(set),
             deadline,
+            #[cfg(test)]
+            trace_ticket: *trace_ticket,
         });
         #[cfg(test)]
         {
+            if let Some((trace, trace_ticket)) = state.trace_for(*trace_ticket) {
+                trace.queue(trace_ticket, ticket);
+            }
             self.inner.queued.notify_all();
             crate::timing::witness_scope_wait();
             if let Some(signal) = QUEUED_SCOPE_WITNESS.with_borrow_mut(Option::take) {
@@ -159,7 +228,10 @@ impl ScopeTable {
             if expired(deadline, Instant::now()) {
                 state.remove_waiter(ticket);
                 #[cfg(test)]
-                self.inner.queued.notify_all();
+                {
+                    state.trace_reject(*trace_ticket, ScopeTraceOutcome::Expired);
+                    self.inner.queued.notify_all();
+                }
                 drop(state);
                 self.inner.changed.notify_all();
                 return Err(ScopeWaitExpired);
@@ -168,11 +240,51 @@ impl ScopeTable {
                 state.remove_waiter(ticket);
                 state.grant(set);
                 #[cfg(test)]
-                self.inner.queued.notify_all();
+                {
+                    state.trace_grant(*trace_ticket, set);
+                    self.inner.queued.notify_all();
+                }
                 return Ok(());
             }
+            #[cfg(test)]
+            state.trace_blockers(*trace_ticket, set, Some(ticket), now);
             state = self.inner.wait(state, deadline);
         }
+    }
+
+    /// Start with an idle table so the trace can identify every holder.
+    #[cfg(test)]
+    pub(crate) fn start_trace(&self) -> Instant {
+        let mut state = self.inner.state.lock().unwrap();
+        assert!(state.trace.is_none(), "scope trace already started");
+        assert!(
+            state.held.is_empty() && state.queue.is_empty(),
+            "start a scope trace on an idle table"
+        );
+        let started = Instant::now();
+        state.trace = Some(ScopeTraceCapture::new(started));
+        self.inner
+            .trace_enabled
+            .store(true, AtomicOrdering::Release);
+        started
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trace_enabled(&self) -> bool {
+        self.inner.trace_enabled.load(AtomicOrdering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_trace(&self) -> Vec<ScopeTraceRecord> {
+        let mut state = self.inner.state.lock().unwrap();
+        self.inner
+            .trace_enabled
+            .store(false, AtomicOrdering::Release);
+        state
+            .trace
+            .take()
+            .expect("scope trace must be started")
+            .records
     }
 
     /// Whether any grant holds `key`, ignoring queued requests.
@@ -201,6 +313,7 @@ impl ScopeTable {
         family: &'static str,
         set: Arc<ScopeSet>,
         waited: Duration,
+        #[cfg(test)] trace_ticket: Option<NonZeroU32>,
     ) -> Reservation {
         Reservation {
             table: self.clone(),
@@ -208,6 +321,8 @@ impl ScopeTable {
             family,
             waited,
             charged: false,
+            #[cfg(test)]
+            trace_ticket,
         }
     }
 }
@@ -229,6 +344,60 @@ impl Table {
 }
 
 impl State {
+    #[cfg(test)]
+    fn trace_for(
+        &mut self,
+        trace_ticket: Option<NonZeroU32>,
+    ) -> Option<(&mut ScopeTraceCapture, usize)> {
+        self.trace.as_mut().zip(trace_ticket.map(trace_index))
+    }
+
+    #[cfg(test)]
+    fn trace_begin(&mut self, family: &'static str, started: Instant) -> Option<NonZeroU32> {
+        self.trace.as_mut().map(|trace| {
+            let ticket =
+                u32::try_from(trace.begin(family, started) + 1).expect("scope trace ticket");
+            NonZeroU32::new(ticket).unwrap()
+        })
+    }
+
+    #[cfg(test)]
+    fn trace_grant(&mut self, ticket: Option<NonZeroU32>, set: &Arc<ScopeSet>) {
+        if let Some((trace, ticket)) = self.trace_for(ticket) {
+            trace.grant(ticket, set);
+        }
+    }
+
+    #[cfg(test)]
+    fn trace_reject(&mut self, ticket: Option<NonZeroU32>, outcome: ScopeTraceOutcome) {
+        if let Some((trace, ticket)) = self.trace_for(ticket) {
+            trace.reject(ticket, outcome);
+        }
+    }
+
+    #[cfg(test)]
+    fn trace_blockers(
+        &mut self,
+        ticket: Option<NonZeroU32>,
+        set: &ScopeSet,
+        queue_ticket: Option<u64>,
+        now: Instant,
+    ) {
+        if let Some((trace, ticket)) = self.trace.as_mut().zip(ticket.map(trace_index)) {
+            let queued = self
+                .queue
+                .iter()
+                .take_while(|request| Some(request.ticket) != queue_ticket)
+                .filter(|request| !expired(request.deadline, now))
+                .filter_map(|request| {
+                    request
+                        .trace_ticket
+                        .map(|ticket| (trace_index(ticket), request.set.as_ref()))
+                });
+            trace.observe_blockers(ticket, set, queued, now);
+        }
+    }
+
     // Older waiters order overlapping requests. Disjoint requests can pass
     // them, while an older writer prevents later readers from extending its wait.
     fn can_grant(&self, set: &ScopeSet, ticket: Option<u64>, now: Instant) -> bool {
@@ -270,6 +439,12 @@ impl State {
             .expect("scope request must be queued");
         self.queue.remove(position);
     }
+}
+
+// The guard's compact, one-based ticket uses zero for the uncaptured case.
+#[cfg(test)]
+fn trace_index(ticket: NonZeroU32) -> usize {
+    (ticket.get() - 1) as usize
 }
 
 impl Held {
@@ -349,6 +524,10 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         let mut state = self.table.inner.state.lock().unwrap();
         state.release(self.set());
+        #[cfg(test)]
+        if let Some((trace, ticket)) = state.trace_for(self.trace_ticket) {
+            trace.release(ticket);
+        }
         drop(state);
         self.table.inner.changed.notify_all();
         report_wait(self.family, self.waited);

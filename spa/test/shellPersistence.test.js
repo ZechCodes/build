@@ -346,8 +346,7 @@ describe("the places that are not a conversation", () => {
 });
 
 describe("a modal over a page", () => {
-  // Settings, the account and a device's settings are configuration, not a
-  // place to stand: they open OVER the page the reader was on and close back
+  // A device's settings are configuration, not a place to stand: they open OVER the page the reader was on and close back
   // to it. "Over" has to mean it — a modal that tore the page down would lose
   // the rail's scroll, the console's sessions and every read the page holds,
   // and closing would pay for all of them again.
@@ -358,7 +357,7 @@ describe("a modal over a page", () => {
     expect(page).toBeTruthy();
     expect(held).toBeTruthy();
 
-    await visit({ name: "account", page: "settings" });
+    await visit({ name: "device", id: "dev-1" });
     expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     expect(document.querySelector("#root").firstElementChild).toBe(page);
     expect(strip()).toBe(held);
@@ -381,7 +380,7 @@ describe("a modal over a page", () => {
   // page under it yet, so the shell stands the reader's landing page up first:
   // closing has somewhere to land, and the frame behind the scrim is never bare.
   it("stands a page up under a settings deep link so closing lands somewhere", async () => {
-    await visit({ name: "account", page: "settings" });
+    await visit({ name: "device", id: "dev-1" });
     expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     expect(document.querySelector("#root").children.length).toBeGreaterThan(0);
   });
@@ -400,7 +399,7 @@ describe("what the reader is looking at, while a modal is over the page", () => 
     App.viewingContext.set({ version: 1, items: [{ kind: "task", task_id: "i-1", title: "Rebuild", number: 3 }] });
     expect(App.viewingContext.snapshot()).toBeTruthy();
 
-    await visit({ name: "account", page: "settings" });
+    await visit({ name: "device", id: "dev-1" });
     expect(App.viewingContext.snapshot()).toBeTruthy();
 
     await visit(PLACES["task (tracker)"]);
@@ -427,7 +426,7 @@ describe("what the reader is looking at, while a modal is over the page", () => 
     const named = { version: 1, items: [{ kind: "task", task_id: "i-1", title: "Rebuild", number: 3 }] };
 
     App.viewingContext.set(named);
-    go({ name: "account", page: "settings" }); // the modal going up
+    go({ name: "device", id: "dev-1" }); // the modal going up
     expect(App.viewingContext.snapshot()).toBeTruthy();
 
     go(PLACES["task (tracker)"]); // …and closing back onto the page under it

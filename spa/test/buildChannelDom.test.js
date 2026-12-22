@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 vi.mock("../src/app.js", () => ({ App: {}, initRouter: vi.fn(), go: vi.fn(), followNotificationLink: vi.fn() }));
 vi.mock("../src/devices.js", () => ({ onDevicesChanged: () => () => {} }));
 vi.mock("../src/push.js", () => ({ installPushOpenListener: vi.fn(), registerPushWorker: vi.fn() }));
+vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: vi.fn() }));
 vi.mock("../src/core/pushKeySync.js", () => ({ startPushKeySync: vi.fn() }));
 vi.mock("../src/core/version.js", () => ({ createVersionWatcher: vi.fn(), fetchServedVersion: vi.fn() }));
 vi.mock("../src/core/sheetDismiss.js", () => ({ requestSheetDismiss: vi.fn() }));

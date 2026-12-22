@@ -25,7 +25,7 @@ const rowsFor = (deviceId, payload) =>
 export function renderArchive(options = {}) {
   const root = options.root || $("#root");
   root.innerHTML = `
-    <div class="board-head"><div><h1>Archive</h1><p>Work you marked done, across every project.</p></div></div>
+    <div class="board-head"><div>${options.embedded ? "" : "<h1>Archive</h1>"}<p>Work you marked done, across every project.</p></div></div>
     <div id="archive-list"><div class="empty">Loading the archive…</div></div>`;
 
   let disposed = false;

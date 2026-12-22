@@ -357,7 +357,7 @@ it("stands the route's rail up again while another machine stays live", async ()
 it("stands the route's rail up again when Settings closes over a machine retired under it", async () => {
   wire.listed = [online, otherOnline];
   const standing = await standWithFirstReadHeld();
-  const openSettings = () => navigate("#/account/settings");
+  const openSettings = () => navigate("#/device/dev-2/settings");
   const closeSettings = () => navigate(ROUTE_HASH);
 
   // Settings opened and closed over the page is not a navigation: the rail

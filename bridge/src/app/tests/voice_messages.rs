@@ -259,6 +259,17 @@ impl Conversation {
         heard(&self.log)
     }
 
+    /// The turn names the upload, and nothing is handed over as sound.
+    async fn is_handed_the_upload_by_name(&self) {
+        wait_for(Duration::from_secs(10), || {
+            let turns = self.log.turns();
+            turns.iter().any(|turn| turn.contains(UPLOAD)).then_some(())
+        })
+        .await
+        .unwrap_or_else(|| panic!("the upload never arrived: {:?}", self.log.turns()));
+        assert!(self.heard().is_empty());
+    }
+
     pub(super) async fn hears_exactly(&self, recording: Vec<u8>) {
         wait_for(Duration::from_secs(10), || {
             (!self.heard().is_empty()).then_some(())
@@ -301,7 +312,11 @@ pub(super) fn recording(sound: &str) -> Vec<u8> {
     [b"\x1aE\xdf\xa3 A_OPUS ".as_slice(), sound.as_bytes()].concat()
 }
 
-pub(super) const VOICE: &str = "voice-message.webm";
+/// Named as the SPA's recorder names its files.
+pub(super) const VOICE: &str = "voice-message-2026-12-22-10-00-00.webm";
+
+/// A file the user attached, named much like a recording.
+const UPLOAD: &str = "voice-message-notes.mp3";
 
 pub(super) fn picture() -> (&'static str, Vec<u8>) {
     ("shot.png", b"\x89PNG\r\n\x1a\nshot".to_vec())
@@ -423,6 +438,70 @@ async fn an_audio_file_that_is_not_a_voice_message_still_goes_by_name() {
     .expect("the message is delivered");
     assert!(chat.log.turns()[0].contains("interview.webm"));
     assert_eq!(chat.heard(), Vec::<Vec<u8>>::new());
+}
+
+#[tokio::test]
+async fn an_upload_named_like_a_recording_goes_by_name_in_chat() {
+    let chat = unable_to_listen(codex(TEXT_ONLY));
+    let answer = chat.ask(
+        "thread.post",
+        chat.post_params("Convert this", &[(UPLOAD, b"ID3 notes".to_vec())]),
+    );
+    assert!(answer["operation_error"].is_null(), "{answer}");
+    chat.is_handed_the_upload_by_name().await;
+}
+
+#[tokio::test]
+async fn an_upload_named_like_a_recording_goes_by_name_in_a_task_comment() {
+    let chat = unable_to_listen(codex(TEXT_ONLY));
+    let task_id = chat.held_task();
+    let params = chat.comment_params(&task_id, "Convert this", &[(UPLOAD, b"ID3 notes".to_vec())]);
+    let answer = chat.try_ask("tasks.comment", params);
+    assert_eq!(answer["ok"], true, "{answer}");
+    let task = chat.ask("tasks.get", json!({ "task_id": task_id }));
+    assert!(task.to_string().contains(UPLOAD), "{task}");
+    chat.is_handed_the_upload_by_name().await;
+}
+
+/// Accepted without delivering: the terminal route would start a real CLI.
+#[tokio::test]
+async fn an_upload_named_like_a_recording_is_accepted_on_every_text_only_route() {
+    for choice in deaf_choices() {
+        let chat = unable_to_listen(choice);
+        let task_id = chat.held_task();
+        let upload = [(UPLOAD, b"ID3 notes".to_vec())];
+        chat.accept(
+            "tasks.comment",
+            chat.comment_params(&task_id, "Convert this", &upload),
+        );
+        let params = chat.post_params("Convert this", &upload);
+        let answer = chat
+            .state
+            .lock()
+            .unwrap()
+            .handle(req("thread.post", params));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let refusal = &answer["result"]["operation_error"];
+        assert!(refusal.is_null(), "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_recording_in_any_recorder_format_is_refused_where_it_cannot_be_heard() {
+    for extension in ["webm", "m4a", "ogg"] {
+        let chat = unable_to_listen(codex(TEXT_ONLY));
+        let name = format!("voice-message-2026-12-22-10-00-00.{extension}");
+        let files = [(name.as_str(), recording(extension))];
+        let mut params = chat.post_params("Look", &files);
+        params["operation_id"] = json!("refused-format");
+        let answer = chat.ask("thread.post", params);
+        says_what_the_connection_cannot_do(&answer["operation_error"]);
+
+        let task_id = chat.held_task();
+        let params = chat.comment_params(&task_id, "Look", &files);
+        let answer = chat.try_ask("tasks.comment", params);
+        assert_eq!(answer["ok"], false, "{answer}");
+    }
 }
 
 #[tokio::test]

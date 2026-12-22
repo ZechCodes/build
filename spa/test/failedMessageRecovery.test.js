@@ -313,6 +313,7 @@ describe("Copy to draft, for a recording the agent may already have", () => {
   it.each([
     ["a confirmed recording", { delivery_status: "seen" }],
     ["an unconfirmed message without one", { attachments: [attachment] }],
+    ["an unconfirmed upload named like one", { attachments: [{ ...recording, name: "voice-message-notes.mp3", mime: "audio/mpeg" }] }],
   ])("does nothing for %s", async (_name, over) => {
     await hold(row(over));
     const { controller } = open();

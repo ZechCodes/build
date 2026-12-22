@@ -62,3 +62,42 @@ fn is_the_users(message: &ThreadMessage) -> bool {
             .as_deref()
             .is_some_and(|notice| notice.actor.who == Actor::User)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shared with `spa/test/voiceRecorder.test.js`, so both sides agree.
+    fn files(kind: &str) -> Vec<MessageAttachment> {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/voice/recorder-files.json")).unwrap();
+        let text = |file: &serde_json::Value, field: &str| file[field].as_str().unwrap().to_owned();
+        fixture[kind]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| MessageAttachment {
+                name: text(file, "name"),
+                path: "/store/file".into(),
+                mime: text(file, "mime"),
+                size: 5,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_file_the_recorder_makes_is_a_voice_message() {
+        for file in files("recorded") {
+            assert!(is_voice_message(&file), "{file:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_only_resembles_a_recording_is_not_a_voice_message() {
+        let mistaken: Vec<_> = files("ordinary")
+            .into_iter()
+            .filter(is_voice_message)
+            .collect();
+        assert!(mistaken.is_empty(), "{mistaken:#?}");
+    }
+}

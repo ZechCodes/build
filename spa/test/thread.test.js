@@ -401,7 +401,7 @@ describe("local thread post actions", () => {
   });
 
   it("warns before a possibly delivered recording is copied, and offers nothing else on it", () => {
-    const voice = { path: "v", name: "voice-message-1.webm", mime: "audio/webm", size: 5 };
+    const voice = { path: "v", name: "voice-message-2026-12-22-10-00-00.webm", mime: "audio/webm", size: 5 };
     const row = (over) => threadHtml({ items: [{ type: "message", data: {
       sequence: 9, role: "user", body: "", attachments: [voice], delivery_status: "uncertain", ...over,
     } }] }, {});
@@ -414,7 +414,8 @@ describe("local thread post actions", () => {
     group.querySelector("button").click();
     expect(perform).toHaveBeenCalledExactlyOnceWith({ action: "edit-failed", operationId: "", sequence: 9 });
 
-    for (const over of [{ delivery_status: "seen" }, { attachments: [] }, { attachments: [{ ...voice, name: "interview.webm" }] }]) {
+    for (const over of [{ delivery_status: "seen" }, { attachments: [] }, { attachments: [{ ...voice, name: "interview.webm" }] },
+      { attachments: [{ ...voice, name: "voice-message-notes.mp3", mime: "audio/mpeg" }] }]) {
       document.body.innerHTML = row(over);
       expect(document.querySelector(".thread-post-actions")).toBeNull();
     }

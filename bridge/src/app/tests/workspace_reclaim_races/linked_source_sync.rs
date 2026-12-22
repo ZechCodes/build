@@ -1,4 +1,4 @@
-use super::super::workflow::lifecycle_offlock::frame_on_a_thread;
+use super::super::workflow::lifecycle_offlock::{frame_on_a_thread, frame_on_a_thread_with};
 use super::super::{project_agent, tracker};
 use super::*;
 use crate::app::{DeferredJob, SyncPass};
@@ -226,6 +226,15 @@ fn sync_waits_for_removal_from_a_distinct_linked_git_source() {
 
 #[test]
 fn linked_source_cut_blocks_workspace_deletion_while_fetching() {
+    cut_blocks_linked_removal_while_fetching("workspace.delete");
+}
+
+#[test]
+fn global_fences_linked_source_cut_blocks_reclaim_while_fetching() {
+    cut_blocks_linked_removal_while_fetching("workspace.reclaim");
+}
+
+fn cut_blocks_linked_removal_while_fetching(method: &str) {
     let f = Fixture::new();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://{}/cut", listener.local_addr().unwrap());
@@ -238,16 +247,79 @@ fn linked_source_cut_blocks_workspace_deletion_while_fetching() {
     );
     let fetch = wait_for_cut_fetch(&listener);
     let git_is_busy = SyncLock::acquire(&f.sync_path, Duration::ZERO).is_none();
-    let (refused, pending) = f.dispatch_removal("workspace.delete");
+    let (refused, pending) = f.dispatch_removal(method);
     drop(fetch);
     let created = creating.recv_timeout(Duration::from_secs(20)).unwrap();
     assert_eq!(created["ok"], true, "{created}");
     assert!(git_is_busy, "the cut must own the common Git directory");
     assert!(
         pending.is_none(),
-        "deletion raced the common Git registration"
+        "{method} raced the common Git registration"
     );
     assert_eq!(refused.unwrap_err().code(), "busy");
+}
+
+#[test]
+fn global_fences_unrelated_source_move_finishes_during_cut_and_linked_move_waits() {
+    let f = Fixture::new();
+    let old_source = f.temp.path().join("linked-source");
+    let unrelated_source = crate::git_fixture::init_repo_named(f.temp.path(), "edit-unrelated");
+    let related_move = source_move_params(&f, &old_source, "move-linked");
+    let unrelated_move = source_move_params(&f, &unrelated_source, "move-unrelated");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("git://{}/cut", listener.local_addr().unwrap());
+    git_in(&f.sync_path, &["remote", "set-url", "origin", &url]);
+    let creating = frame_on_a_thread(
+        &f.state,
+        "cut",
+        "workspace.create",
+        json!({"project_id": f.sync_project, "name": "Fetching cut", "isolation": "worktree"}),
+    );
+    let fetch = wait_for_cut_fetch(&listener);
+    let (waiting, waited) = mpsc::channel();
+    let related = frame_on_a_thread_with(
+        &f.state,
+        "linked-edit",
+        "project.update_source",
+        related_move,
+        move || {
+            crate::source_sync::install_test_sync_lock_wait_witness(move || {
+                let _ = waiting.send(());
+            });
+        },
+    );
+    let unrelated = frame_on_a_thread(
+        &f.state,
+        "unrelated-edit",
+        "project.update_source",
+        unrelated_move,
+    );
+    let linked_waited = waited.recv_timeout(Duration::from_secs(5));
+    let finished = unrelated.recv_timeout(Duration::from_secs(5));
+    drop(fetch);
+    let created = creating.recv_timeout(Duration::from_secs(20)).unwrap();
+    let moved = finished.expect("the unrelated move must finish while the cut holds Git");
+    assert_eq!(moved["ok"], true, "{moved}");
+    linked_waited.expect("the linked source move reached the held repository lock");
+    let moved = related.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(created["ok"], true, "{created}");
+}
+
+fn source_move_params(f: &Fixture, source: &Path, destination: &str) -> Value {
+    let name = format!("{destination}-home");
+    let home = crate::git_fixture::init_repo_named(f.temp.path(), &name);
+    let destination = crate::git_fixture::init_repo_named(f.temp.path(), destination);
+    let created = frame_on_a_thread(
+        &f.state,
+        "source-move-fixture",
+        "project.create",
+        json!({"name": name, "sources": [{"path": home}, {"path": source}]}),
+    )
+    .recv_timeout(Duration::from_secs(20))
+    .unwrap();
+    assert_eq!(created["ok"], true, "{created}");
+    json!({"project_id": created["result"]["project_id"], "source_id": "source-2", "path": destination})
 }
 
 fn wait_for_cut_fetch(listener: &TcpListener) -> TcpStream {
@@ -270,6 +342,15 @@ fn wait_for_cut_fetch(listener: &TcpListener) -> TcpStream {
 
 #[test]
 fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proceeds() {
+    cut_refuses_linked_removal_while_independent_cut_proceeds("workspace.delete");
+}
+
+#[test]
+fn global_fences_creation_proceeds_beside_unrelated_reclaim_and_refuses_shared_git() {
+    cut_refuses_linked_removal_while_independent_cut_proceeds("workspace.reclaim");
+}
+
+fn cut_refuses_linked_removal_while_independent_cut_proceeds(method: &str) {
     let f = Fixture::new();
     let (independent, _) = independent_source(&f);
     let before = remote_main(&f.sync_path);
@@ -277,7 +358,7 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
     assert_ne!(before, advanced);
     assert_eq!(remote_main(&f.sync_path), before);
     let retry = json!({"workspace_id": failed_cut(&f)});
-    let (admitted, removal) = f.dispatch_removal("workspace.delete");
+    let (admitted, removal) = f.dispatch_removal(method);
     assert!(admitted.is_ok(), "{admitted:?}");
     // The shared drain reenters app state to claim the common Git directory.
     let workspace_rpc = |method, params| {
@@ -319,7 +400,7 @@ fn linked_source_cut_and_retry_refuse_pending_removal_while_independent_cut_proc
     let checkout = PathBuf::from(other["result"]["directories"][0]["path"].as_str().unwrap());
     assert!(checkout.join("published.txt").is_file());
 
-    f.finish_removal("workspace.delete", removal.unwrap());
+    f.finish_removal(method, removal.unwrap());
     let recovered = workspace_rpc("workspace.retry", retry);
     assert_eq!(recovered["ok"], true, "{recovered}");
     assert_eq!(remote_main(&f.sync_path), advanced);

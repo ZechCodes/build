@@ -74,7 +74,12 @@ fn workspace_reclaim_and_prune_refuse_a_source_move_already_in_progress() {
     let f = Fixture::new();
     // Isolate the source fence so the legacy filesystem exclusion cannot
     // hide a missing admission check in either reclaim path.
-    f.state.lock().unwrap().source_moves.begin(&f.project);
+    let held = f
+        .state
+        .lock()
+        .unwrap()
+        .projects
+        .claim_project_source_move(&f.project);
     let refused = call(&f.state, "workspace.reclaim", f.reclaim_params());
     assert_eq!(refused["error_code"], "busy", "{refused:?}");
     AppState::sweep_workspaces_racing(&f.state, &pruning(), now_ms(), &|phase| {
@@ -82,7 +87,7 @@ fn workspace_reclaim_and_prune_refuse_a_source_move_already_in_progress() {
     });
     assert!(f.output.exists());
 
-    f.state.lock().unwrap().source_moves.end(&f.project);
+    drop(held);
     AppState::sweep_workspaces(&f.state, &pruning(), now_ms());
     assert!(
         !f.output.exists(),

@@ -156,6 +156,31 @@ fn claim_take_and_settle_are_infallible() {
 }
 
 #[test]
+fn global_fences_agent_spawn_claim_follows_agent_across_checkout_changes() {
+    let mut registry = SessionRegistry::new();
+    let original = TabKey::agent(Path::new("/original"), "agent-a");
+    let moved = TabKey::agent(Path::new("/moved"), "agent-a");
+    let unrelated = TabKey::agent(Path::new("/original"), "agent-b");
+    let claim = registry.take_spawn_claim(original);
+    assert!(matches!(
+        registry.spawn_availability(&moved, "owner", "agent-a", false),
+        SpawnAvailability::Claimed(_)
+    ));
+    assert!(!registry.claim_is_held(&moved));
+    assert!(matches!(
+        registry.spawn_availability(&unrelated, "owner", "agent-b", false),
+        SpawnAvailability::Available
+    ));
+    assert!(registry.pending_agent_within(Path::new("/original")));
+    assert!(!registry.pending_agent_within(Path::new("/moved")));
+    registry.settle_spawn_claim(claim);
+    assert!(matches!(
+        registry.spawn_availability(&moved, "owner", "agent-a", false),
+        SpawnAvailability::Available
+    ));
+}
+
+#[test]
 fn conditional_token_revoke_preserves_a_newer_rotation() {
     let mut registry = SessionRegistry::new();
     let issuer = super::McpIssuer::Coding(crate::app::read_context::IssuedCodingAddress {

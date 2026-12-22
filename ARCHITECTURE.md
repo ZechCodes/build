@@ -1040,12 +1040,10 @@ A scope wait over 100 ms emits `scope_wait=<family>/<ms>`. Off-lock job
 applies and MCP frames use bounded `app.off_lock_job.apply.*` and
 `mcp.control.*` families.
 
-A spawn waiter gives up Device while the predicate is still protected,
-then waits on the condition variable. The implicit wake guard is immediately
-released, including on timeout. The `spawn_wait_ms` interval ends with that
-release. The waiter then reserves Device again, recording a fresh `scope_wait`.
-The next hold starts when the waiter acquires the reserved mutex. It rechecks
-the predicate against the original deadline.
+A spawn waiter gives back its reservation before waiting on the agent's
+completion. The `spawn_wait_ms` interval covers this wait, including a
+timeout. Fresh admission records its own `scope_wait` and app-mutex hold,
+and rechecks the spawn target before deciding whether to wait again.
 
 Queue time starts at carrier intake and includes per-wire
 admission, dispatch and blocking-pool scheduling. Delivery batches measure
@@ -3140,8 +3138,10 @@ The workspace step checkpoints its immutable reservation and completed sources,
 then uses `WorkspaceCreateWork` unpublished with ownership-checked recovery.
 Existing Ready manifests are reused, including plain copies and later edits.
 Pending creation roots share the existing retry, reclaim, lock and writer fences;
-startup restores those reservations before serving requests. Cleanup uses its own
-reserved identity while ordinary writers remain excluded.
+startup restores those reservations before serving requests. Terminal settlement
+signals in-flight admissions for the same operation as it releases the claims.
+A replay with a stale journal record then leaves the claims released. Cleanup uses
+its own reserved identity while ordinary writers remain excluded.
 `environment.create` reserves a fresh opaque environment ID and prepares its
 sources inside the same journaled attempt before environment config is published.
 Environment IDs use `env-<operation_id>`, so concurrent same-ID admission
@@ -3769,8 +3769,12 @@ under such a narrow grant does not reconcile the device registry: it leaves
 the device lifecycle dirty for the next Device dispatch, which is either the
 next routed verb or the Device settle queued once that grant is released
 (by the routed verb, the MCP frame or the delivery sweep step).
-The Git and configuration probes run outside the reservation, and an inherited
-edit keeps the source-move fences for every member through that off-lock work.
+The Git and configuration probes run outside the reservation. The edit owns
+move claims on its project or on its environment and each member. A claim
+invalidates the owner's idle revision and lasts through settlement, including
+failed edits. Each cut group takes shared project grants for its source owners
+and applicable environment members at admission and revalidation. The captured
+idle revisions and filesystem leases cover the unlocked Git phase.
 The routed dispatch and its final settlement around these sections still take
 Device.
 
@@ -4213,7 +4217,9 @@ workspace lands (`noticed_at_ms` at or after its last activity), and
 Dropping build output (tier 1) is off unless the device's `workspace_prune`
 setting turns it on, or `BRIDGE_WORKSPACE_PRUNE` is set, which overrides it.
 When it is on and nothing holds an idle workspace, the sweep reserves the
-workspace under the lock (`reclaim_reserved`). While a workspace is reserved,
+workspace and its physical checkout paths. Its claim carries a generation
+that the Git probes and final checks can read without the app mutex. A late
+settlement can only release the generation it acquired. While a workspace is reserved,
 the delivery queue holds every turn for an agent inside it, and every bridge
 write inside it answers `busy`: `term.create`, the `git.*` verbs that change a
 tree or its refs, `fs.write`, `fs.mkdir`, attachments, `run.git_action`, Done,
@@ -5133,13 +5139,19 @@ the roster identities and thread generations again on return. Only a successful
 save replaces the live roster. Its snapshot uses the latest committed peers,
 so another record can publish while that save is in flight.
 
-Agent and terminal creation share one set of spawn claims and a condition
-variable. Claim checks, registration and notification use the app mutex. The
-claim remains in the registry while the process starts outside admission.
-Waiting releases the reservation with the predicate protected, then waits
-atomically on the mutex. The wake guard is discarded before fresh admission
-and the final check against the original deadline. Shell capacity and ID
-allocation stay together with claim insertion.
+An agent's spawn claim follows its agent ID and retains the physical checkout
+for path conflicts. A waiting caller gives back its admission grant and waits
+for that claim's completion, then revalidates the target under a fresh grant.
+Another wait uses the original deadline. A shell claim retains the project,
+workspace and launch paths until registration or retirement. Shell capacity and ID
+allocation stay together with claim insertion, and registration for a known
+workspace takes its checkout scope. Dropping a claim releases it even when a
+launch unwinds outside the app mutex.
+
+Lifecycle work reserves its entity, branch, checkout or task within its
+owning project. Delivery and shell admission look up the affected entity
+or updating checkout. The board keeps ordered display rows. Settlement
+releases the exact claim and removes its display row.
 
 `harness_for()` in `bridge/src/harness/mod.rs` is the one place a provider
 (`AgentProvider` in `bridge/src/models.rs`) is turned into a `Harness`:

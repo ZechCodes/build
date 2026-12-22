@@ -11,59 +11,48 @@ use crate::app::scopes::{self, ScopeKey};
 use crate::app::{AppState, TabKey};
 use crate::project_roster::ProjectRole;
 use crate::workspace::{TopologyRegistration, TopologyRevision, Workspace};
-use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-/// Each successfully admitted source move holds its project until its own
-/// settlement. Overlapping moves release one hold each, never each other's.
-#[derive(Debug, Default)]
-pub(in crate::app) struct SourceMoves {
-    projects: SourceMoveHolds,
-    environments: SourceMoveHolds,
+/// Runtime state of one registered project or environment. A source edit
+/// invalidates the previous idle revision even if it fails or moves back.
+#[derive(Default)]
+pub(in crate::app) struct SourceMoveOwner(Arc<Mutex<SourceMoveState>>);
+
+#[derive(Default)]
+struct SourceMoveState {
+    active: usize,
+    idle: Option<TopologyRegistration>,
 }
 
-#[derive(Debug, Default)]
-struct SourceMoveHolds {
-    active: HashMap<String, usize>,
-    idle: HashMap<String, TopologyRegistration>,
+/// An admitted edit keeps its owners busy through its last settlement. If a
+/// deferred stage is discarded or unwinds, only that edit's hold is released.
+pub(in crate::app) struct SourceMoveClaim(Arc<Mutex<SourceMoveState>>);
+
+impl SourceMoveOwner {
+    pub(super) fn claim(&self) -> SourceMoveClaim {
+        let mut state = self.0.lock().unwrap();
+        state.idle = None;
+        state.active += 1;
+        SourceMoveClaim(Arc::clone(&self.0))
+    }
+
+    fn moving(&self) -> bool {
+        self.0.lock().unwrap().active != 0
+    }
+
+    pub(super) fn idle_revision(&self) -> Option<TopologyRevision> {
+        let mut state = self.0.lock().unwrap();
+        (state.active == 0).then(|| state.idle.get_or_insert_with(Default::default).revision())
+    }
 }
 
-impl SourceMoves {
-    pub(in crate::app) fn begin(&mut self, project_id: &str) {
-        assert_source_project_scope(project_id);
-        self.projects.begin(project_id);
-    }
-
-    pub(in crate::app) fn end(&mut self, project_id: &str) {
-        assert_source_project_scope(project_id);
-        self.projects.end(project_id);
-    }
-
-    pub(in crate::app) fn begin_environment(&mut self, environment_id: &str) {
-        self.environments.begin(environment_id);
-    }
-
-    pub(in crate::app) fn end_environment(&mut self, environment_id: &str) {
-        self.environments.end(environment_id);
-    }
-
-    pub(in crate::app) fn idle_revision(&mut self, project_id: &str) -> Option<TopologyRevision> {
-        self.projects.idle_revision(project_id)
-    }
-
-    pub(in crate::app) fn environment_idle_revision(
-        &mut self,
-        environment_id: &str,
-    ) -> Option<TopologyRevision> {
-        self.environments.idle_revision(environment_id)
-    }
-
-    fn moving(&self, project_id: &str) -> bool {
-        self.projects.moving(project_id)
-    }
-
-    fn environment_moving(&self, environment_id: &str) -> bool {
-        self.environments.moving(environment_id)
+impl Drop for SourceMoveClaim {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active -= 1;
     }
 }
 
@@ -73,47 +62,15 @@ pub(in crate::app) fn assert_source_project_scope(project_id: &str) {
     }
 }
 
-impl SourceMoveHolds {
-    fn begin(&mut self, id: &str) {
-        self.idle.remove(id);
-        *self.active.entry(id.to_owned()).or_default() += 1;
-    }
-
-    fn end(&mut self, id: &str) {
-        let Some(remaining) = self.active.get_mut(id) else {
-            return;
-        };
-        *remaining -= 1;
-        if *remaining == 0 {
-            self.active.remove(id);
-        }
-    }
-
-    fn moving(&self, id: &str) -> bool {
-        self.active.contains_key(id)
-    }
-
-    /// Check after waiting for Git without reacquiring app state. Finishing a
-    /// move cannot make a pre-move capture current again.
-    fn idle_revision(&mut self, id: &str) -> Option<TopologyRevision> {
-        if self.moving(id) {
-            return None;
-        }
-        if let Some(registration) = self.idle.get(id) {
-            return Some(registration.revision());
-        }
-        self.idle
-            .retain(|_, registration| registration.has_observers());
-        Some(self.idle.entry(id.to_owned()).or_default().revision())
-    }
-}
-
 impl AppState {
     fn project_has_moving_source(&self, project_id: &str) -> bool {
-        self.source_moves.moving(project_id)
+        self.projects
+            .project_source_move_owner(project_id)
+            .is_some_and(SourceMoveOwner::moving)
             || self.projects.get(project_id).is_some_and(|project| {
-                self.source_moves
-                    .environment_moving(&project.environment_id)
+                self.projects
+                    .environment_source_move_owner(&project.environment_id)
+                    .is_some_and(SourceMoveOwner::moving)
             })
     }
 

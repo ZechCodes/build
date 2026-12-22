@@ -1133,8 +1133,8 @@ async fn failed_shell_spawn_releases_its_capacity_and_filesystem_hold() {
     assert_eq!(app.shell_tab_count(), 0);
     assert!(app.refuse_source_shells_at(&repo).is_ok());
     let phases = samples.snapshot();
-    assert_eq!(
-        phases["term.create"]["term.create.cancel"]["count"], 1,
+    assert!(
+        phases["term.create"].get("term.create.cancel").is_none(),
         "{phases}"
     );
 }

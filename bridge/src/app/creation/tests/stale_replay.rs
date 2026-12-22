@@ -2,6 +2,68 @@ use super::admission_recovery::{register_legacy, SimulatedCrash};
 use super::*;
 use crate::workspace::Workspace;
 
+#[test]
+fn dispatch_replay_after_worker_release_does_not_reinsert_creation_claim() {
+    let f = Fixture::new();
+    let id = operation(153);
+    let params = json!({"project_id":"proj-1","name":"replayed workspace"});
+    let metadata = WriteMetadata {
+        operation_id: id.clone(),
+        after: None,
+    };
+    let record = admit(
+        &f.state,
+        "workspace.create",
+        params.clone(),
+        metadata.clone(),
+    )
+    .unwrap();
+    let (wakeup, _parked) = std::sync::mpsc::sync_channel(1);
+    f.state.lock().unwrap().creation_wakeup = Some(wakeup);
+
+    let (pause, worker_ready) = crate::test_support::off_lock::OffLockGate::new();
+    let state = Arc::clone(&f.state);
+    let worker = std::thread::spawn(move || {
+        let _observer = observe_boundary(move |boundary| {
+            if boundary == Boundary::WorkspaceProvisioned {
+                pause.arrive();
+            }
+        });
+        execute(&state, record).unwrap();
+    });
+    worker_ready.wait_for_arrival();
+    let checkpoint = f.record(&id);
+    assert_eq!(checkpoint.state, "executing");
+    let workspace = checkpoint.execution["workspace"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(f.state.lock().unwrap().workspace_reserved(&workspace));
+
+    let state = Arc::clone(&f.state);
+    let released = workspace.clone();
+    let mut worker = Some(worker);
+    let _observer = observe_boundary(move |boundary| {
+        if boundary == Boundary::DispatchAdmitted {
+            worker_ready.release();
+            worker.take().unwrap().join().unwrap();
+            assert!(!state.lock().unwrap().workspace_reserved(&released));
+        }
+    });
+    let reply = super::super::service::dispatch(
+        &f.state,
+        &crate::execution::CallContext::detached("stale-creation"),
+        json!("replay"),
+        "workspace.create",
+        params,
+        json!(metadata),
+    );
+
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(f.record(&id).state, "succeeded");
+    assert!(!f.state.lock().unwrap().workspace_reserved(&workspace));
+}
+
 enum InterruptedStep {
     OwnedRoot,
     Published,

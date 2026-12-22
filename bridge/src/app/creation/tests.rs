@@ -23,6 +23,7 @@ pub(super) use admission_recovery::SimulatedCrash;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Boundary {
     AdmissionPrepared,
+    DispatchAdmitted,
     EnvironmentPersisted,
     SourceStarted,
     SourcePrepared,

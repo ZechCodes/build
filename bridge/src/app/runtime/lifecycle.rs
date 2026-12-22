@@ -1,4 +1,6 @@
 mod app_api;
+mod claims;
+pub(in crate::app) use claims::LifecycleClaims;
 mod compat;
 mod continuations;
 mod runner;

@@ -335,8 +335,6 @@ pub struct AppState {
     deletion_reconciliation_failed: std::cell::Cell<bool>,
     secret_membership_dirty: std::cell::Cell<bool>,
     secret_membership_revision: secret_storage::MembershipRevision,
-    /// Projects one of whose sources is moving; their workers wait (#533).
-    source_moves: projects::SourceMoves,
     source_directory_claims: projects::SourceDirectoryClaims,
     /// Revisions fenced review checks hold against new writer reservations.
     writer_revisions: workspaces::writer_revisions::WriterRevisions,
@@ -507,13 +505,10 @@ pub struct AppState {
     /// Parks the next creation once its activity is claimed, off the lock.
     #[cfg(test)]
     pub(in crate::app) creation_activity_pause: Option<crate::test_support::off_lock::OffLockGate>,
-    creation_roots: std::collections::HashMap<String, std::path::PathBuf>,
-    /// Rows a lifecycle verb has claimed and not yet settled: the board's
-    /// carrier for a checkout being cut or discarded right now, and the claim
-    /// that keeps a second verb off the same name, branch or checkout while its
-    /// git runs. Never persisted — everything one leaves behind on a crash is
-    /// re-derived by the scan (see `Bridge Concurrency Primitives.md` §5).
+    workspace_claims: workspaces::lifecycle_claims::WorkspaceLifecycleClaims,
+    /// Ordered board rows for lifecycle work in flight.
     pending_rows: Vec<Arc<crate::lifecycle::PendingRow>>,
+    lifecycle_claims: runtime::lifecycle::LifecycleClaims,
     /// Where who is working goes, so a death that runs no shutdown still
     /// leaves a roster to resume from. `None` outside the daemon.
     live_roster: Option<crate::resume::LiveRoster>,
@@ -618,10 +613,6 @@ pub struct AppState {
     /// The device's own idle threshold and prune switch (#167), over
     /// `reclaim_policy` wherever the environment did not set them.
     reclaim_settings: crate::reclaim::ReclaimSettings,
-    /// Workspaces the reclaim service or `workspace.reclaim` is between
-    /// measuring and removing. While one is here, no agent turn is delivered
-    /// in it, and nothing Build does writes in it or removes it.
-    reclaim_reserved: HashMap<String, workspaces::ReclaimReservation>,
     /// Set when the daemon is going down: a sweep still walking stops at its
     /// next entry.
     reclaim_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -909,7 +900,6 @@ impl AppState {
             deletion_reconciliation_failed: std::cell::Cell::new(false),
             secret_membership_dirty: std::cell::Cell::new(false),
             secret_membership_revision: Default::default(),
-            source_moves: projects::SourceMoves::default(),
             source_directory_claims: projects::SourceDirectoryClaims::default(),
             writer_revisions: Default::default(),
             active_deferred_filesystem_jobs: Default::default(),
@@ -1007,8 +997,9 @@ impl AppState {
             creation_sweep_witness: None,
             #[cfg(test)]
             creation_activity_pause: None,
-            creation_roots: Default::default(),
+            workspace_claims: Default::default(),
             pending_rows: Vec::new(),
+            lifecycle_claims: Default::default(),
             live_roster: None,
             #[cfg(test)]
             force_stale_diff_caches: false,
@@ -1037,7 +1028,6 @@ impl AppState {
             source_sync_git_inputs: Default::default(),
             source_sync_nudge: Default::default(),
             source_sync_stop: Default::default(),
-            reclaim_reserved: HashMap::new(),
             reclaim_policy: Default::default(),
             reclaim_settings: Default::default(),
             reclaim_stop: Default::default(),

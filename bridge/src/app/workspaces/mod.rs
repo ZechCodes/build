@@ -23,6 +23,7 @@ mod discovery;
 pub(in crate::app) mod filesystem_claims;
 pub(in crate::app) mod git_initialization;
 pub(in crate::app) mod journal_creation;
+pub(in crate::app) mod lifecycle_claims;
 mod lock;
 mod maintenance;
 mod naming;
@@ -51,7 +52,6 @@ pub(in crate::app) use projection_rendering::AgentDigestKey;
 pub(in crate::app) use reclaim::probe_reclaim_stop_for_test;
 #[cfg(test)]
 pub(in crate::app) use reclaim::PrunePhase;
-pub(in crate::app) use reclaim::{reserved_holds, ReclaimReservation};
 
 struct WorkspaceCreateWork {
     registry_root: PathBuf,

@@ -15,14 +15,12 @@
 //! time went.
 
 use std::collections::{HashMap, HashSet};
-use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use time::OffsetDateTime;
 
 use crate::api::clients::ClientRegistry;
 use crate::logline::Throttle;
@@ -45,12 +43,11 @@ mod scoped_mutex;
 mod usage;
 use crate::app::scopes::Reservation;
 pub(crate) use app_lock::LoggedAppLock;
-use app_lock::{app_lock_now, report_app_lock_hold, LONG_APP_HOLD};
+use app_lock::{app_lock_now, report_app_lock_hold};
 #[cfg(test)]
 pub(crate) use app_lock::{capture_raw_holds_for_test, TestLockClock};
 use scoped_mutex::ReservedGuard;
 pub use scoped_mutex::{AppGuard, ScopedMutex};
-use usage::Hold;
 
 mod publication;
 pub(crate) use publication::PublicationPhase;
@@ -623,6 +620,17 @@ impl FrameTimer {
         self.lock_reserved(state, grant)
     }
 
+    pub(crate) fn measure_spawn_wait<T>(&self, wait: impl FnOnce() -> T) -> T {
+        crate::app::scopes::assert_no_reserved_wait("spawn completion");
+        let started = app_lock_now();
+        let answer = wait();
+        let elapsed = app_lock_now().duration_since(started);
+        self.spawn_wait_micros
+            .fetch_add(micros(elapsed), Ordering::Relaxed);
+        self.spawn_wait_recorded.store(true, Ordering::Relaxed);
+        answer
+    }
+
     pub(crate) fn family(&self) -> &'static str {
         self.method.method
     }
@@ -648,7 +656,6 @@ impl FrameTimer {
         #[cfg(test)]
         self.mark_request("app_hold_start");
         LockedFor {
-            state,
             guard: Some(guard),
             timer: self,
             acquired_at,
@@ -725,7 +732,6 @@ impl Drop for FrameTimer {
 /// claim would be wiped by this one's release), capture the hold duration,
 /// drop the guard, and only then write the cached hold time down.
 pub struct LockedFor<'a, T> {
-    state: &'a ScopedMutex<T>,
     guard: Option<ReservedGuard<'a, T>>,
     timer: &'a FrameTimer,
     acquired_at: ClockSample,
@@ -736,82 +742,6 @@ pub struct LockedFor<'a, T> {
 impl<'a, T> LockedFor<'a, T> {
     pub(crate) fn reservation(&self) -> &Reservation {
         self.guard.as_ref().expect("live app guard").reservation()
-    }
-
-    /// Release the mutex, wait for `condvar` until `ready` holds or `timeout`
-    /// expires, and take it again.
-    ///
-    /// Close the hold before sleeping. A wake can be spurious or arrive
-    /// after timeout. Recheck under a fresh reservation in either case.
-    pub(crate) fn wait_until(
-        mut self,
-        condvar: &Condvar,
-        timeout: Duration,
-        log: &mut SpawnWaitLog<'_>,
-        mut ready: impl FnMut(&mut T) -> bool,
-    ) -> LockedFor<'a, T> {
-        let started = Instant::now();
-        let mut expired = false;
-        while !ready(&mut self) && !expired {
-            let (guard, timed_out) = self.wait_once(
-                condvar,
-                timeout.saturating_sub(started.elapsed()),
-                log,
-                OffsetDateTime::now_utc,
-            );
-            self = guard;
-            expired = timed_out || started.elapsed() >= timeout;
-        }
-        self
-    }
-
-    fn wait_once(
-        mut self,
-        condvar: &Condvar,
-        timeout: Duration,
-        log: &mut SpawnWaitLog<'_>,
-        stamp_release: impl FnOnce() -> OffsetDateTime,
-    ) -> (Self, bool) {
-        #[cfg(test)]
-        self.phase_sample.take();
-        let guard = self.guard.take().expect("held until drop");
-        self.timer.clock.hold_ended();
-        // The predicate remains protected until the condvar handoff. Close
-        // and timestamp this hold before starting the separate spawn wait.
-        let (held, guard) = guard.finish_hold(self.acquired_at, std::convert::identity);
-        if held.elapsed.wall > LONG_APP_HOLD {
-            log.record(stamp_release(), held);
-        }
-        self.record_hold(held.elapsed.wall);
-        // Sample after closing the old hold, including any release timestamp.
-        let wait_start = app_lock_now();
-        let (wake, result) = condvar
-            .wait_timeout(guard.release_for_wait(), timeout)
-            .expect("the app mutex is never poisoned by a waiter");
-        // Condvar implicitly reacquires the raw mutex. It is release-only:
-        // a queued writer may already have Device and be waiting for it.
-        drop(wake);
-        let waited = app_lock_now().duration_since(wait_start);
-        self.timer
-            .spawn_wait_micros
-            .fetch_add(micros(waited), Ordering::Relaxed);
-        self.timer
-            .spawn_wait_recorded
-            .store(true, Ordering::Relaxed);
-        let mut grant = self.state.scopes().legacy(self.timer.family());
-        self.timer
-            .record_scope_wait(grant.take_frame_wait().expect("fresh wake admission"));
-        let mut guard = self.state.lock_reserved(grant).unwrap();
-        self.acquired_at = guard.begin_hold();
-        self.timer
-            .clock
-            .hold_began(&self.timer.method, self.acquired_at.wall);
-        self.guard = Some(guard);
-        #[cfg(test)]
-        {
-            self.phase_sample = phase_samples::LockSample::begin(self.timer);
-        }
-        (self, result.timed_out())
     }
 
     fn record_hold(&self, held: Duration) {
@@ -869,58 +799,6 @@ impl<T> From<LockedFor<'_, T>> for Reservation {
 impl<T> Drop for LockedFor<'_, T> {
     fn drop(&mut self) {
         self.end_hold(drop);
-    }
-}
-
-/// Deferred release samples for one contended spawn claim. The caller owns
-/// the buffer on its slow-path stack and drops it after unlocking AppState.
-pub(crate) struct SpawnWaitLog<'a> {
-    timer: &'a FrameTimer,
-    releases: &'a mut [MaybeUninit<(OffsetDateTime, Hold)>],
-    count: usize,
-}
-
-impl<'a> SpawnWaitLog<'a> {
-    /// Each logged hold consumed over 100 ms of the claim deadline.
-    pub(crate) const fn slots_for(timeout: Duration) -> usize {
-        1 + (timeout.as_millis() / LONG_APP_HOLD.as_millis()) as usize
-    }
-
-    pub(crate) fn new<const N: usize>(
-        timer: &'a FrameTimer,
-        scratch: &'a mut MaybeUninit<[(OffsetDateTime, Hold); N]>,
-    ) -> Self {
-        // SAFETY: The array and the N MaybeUninit slots have the same layout.
-        // The exclusive borrow keeps the scratch storage alive and unaliased.
-        let releases = unsafe { std::slice::from_raw_parts_mut(scratch.as_mut_ptr().cast(), N) };
-        Self {
-            timer,
-            releases,
-            count: 0,
-        }
-    }
-
-    fn record(&mut self, released_at: OffsetDateTime, held: Hold) {
-        if let Some(slot) = self.releases.get_mut(self.count) {
-            slot.write((released_at, held));
-            self.count += 1;
-        }
-    }
-}
-
-impl Drop for SpawnWaitLog<'_> {
-    fn drop(&mut self) {
-        let sink = &self.timer.clock.sink;
-        for slot in &self.releases[..self.count] {
-            // SAFETY: record advances count only after writing the slot.
-            let (released_at, held) = unsafe { *slot.assume_init_ref() };
-            report_app_lock_hold(
-                self.timer.method.method,
-                held,
-                Some(released_at),
-                sink.as_ref(),
-            );
-        }
     }
 }
 
@@ -1397,21 +1275,7 @@ mod tests {
         assert_eq!(timer.spent().held, Duration::from_millis(250));
         drop(reservation);
 
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let guard = timer.lock(&state);
-        time.advance_ms(100);
-        elapsed::DELAY_CPU_READ.set(Some(Arc::clone(&time)));
-        let (guard, _) = guard.wait_once(
-            &Condvar::new(),
-            Duration::ZERO,
-            &mut log,
-            OffsetDateTime::now_utc,
-        );
-        drop(guard);
-        drop(log);
-        assert_eq!(timer.spent().held, Duration::from_millis(375));
-        assert_eq!(lines.lock().unwrap().len(), 3);
+        assert_eq!(lines.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -1518,56 +1382,6 @@ mod tests {
     }
 
     #[test]
-    fn condvar_release_splits_lock_holds_without_adding_an_acquisition_sample() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(false));
-        let timer = clock.frame("agent.deliver");
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let held =
-            timer
-                .lock(&state)
-                .wait_until(&Condvar::new(), Duration::ZERO, &mut log, |ready| *ready);
-        let live = clock.stats();
-        assert_eq!(
-            live["methods"]["agent.deliver"]["lock_acquisition_wait"]["count"],
-            1
-        );
-        assert_eq!(live["methods"]["agent.deliver"]["lock_hold"]["count"], 1);
-        drop(held);
-        assert_eq!(
-            clock.stats()["methods"]["agent.deliver"]["lock_hold"]["count"],
-            2
-        );
-    }
-
-    #[test]
-    fn ready_condvar_keeps_one_continuous_lock_hold() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(true));
-        let timer = clock.frame("agent.deliver");
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let held =
-            timer
-                .lock(&state)
-                .wait_until(&Condvar::new(), Duration::ZERO, &mut log, |ready| *ready);
-        assert_eq!(
-            clock.stats()["methods"]["agent.deliver"]["lock_acquisition_wait"]["count"],
-            1
-        );
-        assert_eq!(
-            clock.stats()["methods"]["agent.deliver"]["lock_hold"]["count"],
-            0
-        );
-        drop(held);
-        assert_eq!(
-            clock.stats()["methods"]["agent.deliver"]["lock_hold"]["count"],
-            1
-        );
-    }
-
-    #[test]
     fn a_frames_lock_time_is_summed_across_its_acquisitions() {
         let (clock, _) = recording_clock();
         let state = Arc::new(ScopedMutex::new(0u32));
@@ -1587,130 +1401,36 @@ mod tests {
     }
 
     #[test]
-    fn waking_guard_is_released_before_rejoining_the_device_queue() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(false));
-        let timer = clock.frame("agent.deliver");
-        let signal = Condvar::new();
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let waiter = timer.lock(&state);
-        std::thread::scope(|threads| {
-            let publisher = threads.spawn(|| {
-                let mut app = state.lock().unwrap();
-                *app = true;
-                signal.notify_all();
-            });
-            state.scopes().wait_for_queue_len(1);
-            let third = threads.spawn(|| {
-                let grant = state.scopes().legacy("third");
-                // The awakened waiter has enqueued again. Its raw wake
-                // guard must already have been discarded at that point.
-                state.scopes().wait_for_queue_len(1);
-                let guard = state.try_reserved(grant).expect("wake guard still held");
-                assert!(*guard);
-            });
-            state.scopes().wait_for_queue_len(2);
-            let (app, timed_out) = waiter.wait_once(
-                &signal,
-                Duration::from_secs(5),
-                &mut log,
-                OffsetDateTime::now_utc,
-            );
-            assert!(
-                !timed_out,
-                "the publisher must wake the waiter before timeout"
-            );
-            assert!(*app);
-            drop(app);
-            publisher.join().unwrap();
-            third.join().unwrap();
-        });
-    }
-
-    #[test]
-    fn timed_out_wake_still_rechecks_the_predicate_after_reserving() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(false));
-        let timer = clock.frame("agent.deliver");
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let mut checks = 0;
-        drop(
-            timer
-                .lock(&state)
-                .wait_until(&Condvar::new(), Duration::ZERO, &mut log, |_| {
-                    checks += 1;
-                    false
-                }),
-        );
-        assert_eq!(checks, 2);
-    }
-
-    #[test]
-    fn a_frame_waiting_on_a_condvar_holds_nothing_and_reports_spawn_wait() {
+    fn a_frame_waiting_for_a_spawn_holds_nothing_and_reports_spawn_wait() {
         let (clock, lines) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(false));
-        let woken = Condvar::new();
+        let state = ScopedMutex::new(false);
         let time = TestLockClock::start();
         let timer = clock.frame("agent.deliver");
-        let timeout = Duration::from_secs(5);
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
         let held = timer.lock(&state);
-        let before_wait = timer.spent().lock_wait;
         time.advance_ms(125);
+        drop(held);
 
-        std::thread::scope(|scope| {
-            let publisher = scope.spawn(|| {
-                let mut guard = state.lock().unwrap();
-                assert!(clock.stats()["lock_holder"].is_null());
-                time.advance_ms(300);
-                *guard = true;
-                woken.notify_all();
-            });
-            let held = held.wait_until(&woken, timeout, &mut log, |ready| *ready);
-            assert!(*held, "the waiter woke on the condition");
-            assert!(
-                lines.lock().unwrap().is_empty(),
-                "the waiter still has AppState"
-            );
-            drop(held);
-            publisher.join().unwrap();
+        timer.measure_spawn_wait(|| {
+            assert!(clock.stats()["lock_holder"].is_null());
+            *state
+                .try_lock()
+                .expect("the spawn waiter owns no app or Device guard") = true;
+            time.advance_ms(300);
         });
-
-        drop(log);
+        assert!(
+            *timer.lock(&state),
+            "the waiter revalidates under a fresh guard"
+        );
         let spent = timer.spent();
-        assert_eq!(spent.lock_wait, before_wait);
         assert_eq!(spent.held, Duration::from_millis(125));
         assert_eq!(spent.spawn_wait, Some(Duration::from_millis(300)));
         let line = slow_frame_line("agent.deliver", &spent, 0);
         assert!(line.contains(" spawn_wait_ms=300.0"), "{line}");
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0 released_at="));
+        assert!(lines[0].starts_with("app_lock_hold=agent.deliver/125.0"));
         assert!(lines[0].contains(" cpu_ms="));
         assert!(lines[0].contains(" nvcsw="), "{}", lines[0]);
-    }
-
-    #[test]
-    fn spawn_wait_starts_after_stamping_the_hold() {
-        let (clock, _) = recording_clock();
-        let state = Arc::new(ScopedMutex::new(()));
-        let time = TestLockClock::start();
-        let timer = clock.frame("agent.deliver");
-        let mut releases = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut releases);
-        let guard = timer.lock(&state);
-        time.advance_ms(125);
-
-        let (guard, timed_out) = guard.wait_once(&Condvar::new(), Duration::ZERO, &mut log, || {
-            time.advance_ms(25);
-            OffsetDateTime::now_utc()
-        });
-        assert!(timed_out);
-        drop(guard);
-        assert_eq!(timer.spent().spawn_wait, Some(Duration::ZERO));
     }
 
     #[test]

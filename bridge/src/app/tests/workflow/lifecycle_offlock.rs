@@ -8,9 +8,20 @@ pub(in crate::app::tests) fn frame_on_a_thread(
     method: &'static str,
     params: Value,
 ) -> std::sync::mpsc::Receiver<Value> {
+    frame_on_a_thread_with(state, session_id, method, params, || {})
+}
+
+pub(in crate::app::tests) fn frame_on_a_thread_with(
+    state: &Arc<AppMutex>,
+    session_id: &'static str,
+    method: &'static str,
+    params: Value,
+    before_dispatch: impl FnOnce() + Send + 'static,
+) -> std::sync::mpsc::Receiver<Value> {
     let (answered, answers) = std::sync::mpsc::channel();
     let state = Arc::clone(state);
     std::thread::spawn(move || {
+        before_dispatch();
         let peers = state.lock().unwrap().peers_slot();
         let response = dispatch_frame(
             &state,
@@ -30,6 +41,32 @@ pub(in crate::app::tests) fn pending_on_the_board(board: &Value) -> Vec<Value> {
         .as_array()
         .unwrap_or_else(|| panic!("the board ships its pending rows: {board:?}"))
         .clone()
+}
+
+#[test]
+fn global_fences_lifecycle_settlement_releases_only_its_project_claim() {
+    use crate::lifecycle::{PendingRow, PendingState};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = AppState::new_unrooted(dir.path().join("trees"), "main", true, "unused");
+    let row = |project: &str| {
+        let mut row =
+            PendingRow::on_directory("same".into(), project.into(), PendingState::Updating);
+        row.project_id = Some(project.into());
+        row
+    };
+    let first = app.reserve_row(row("project-one")).unwrap();
+    let second = app.reserve_row(row("project-two")).unwrap();
+
+    app.release_row(&first);
+
+    assert!(app.row_claiming(&first).is_none());
+    assert_eq!(
+        app.row_claiming(&second)
+            .map(|row| row.project_id.as_deref()),
+        Some(Some("project-two"))
+    );
+    assert_eq!(app.pending_rows.len(), 1, "the other project keeps its row");
 }
 
 /// Two dispatches of the same words name the same branch, and the branch is

@@ -3,7 +3,6 @@
 from collections import deque
 from contextlib import contextmanager
 import fcntl
-from heapq import merge
 import json
 import os
 from pathlib import Path
@@ -18,16 +17,20 @@ from .registry import clean_environment, full_sha
 from .runtime import (
     BuildctlError,
     LogRedactor,
+    RUNTIME_LAUNCHER_WARNING,
     decode_diagnostic_stderr,
+    diagnostic_location_spans,
     digest,
     display_redacted_tail,
     redact,
     redact_diagnostic_spans,
+    replace_undecodable,
 )
 from .service import service_manager
 
 
 CANDIDATE_FILE = "buildctl-candidate"
+PENDING_FILE = "buildctl-pending"
 BRIDGE_CARGO_BUILD = ["cargo", "build", "--release", "--locked", "--bin", "build-bridge"]
 # Runs under the heavy-build lock: build in the gated target, then copy the
 # binary out before the lock is released.
@@ -44,7 +47,26 @@ def heavy_build_policy(home, environ):
         return Path(environ["BUILD_HEAVY_POLICY"])
     config = environ.get("XDG_CONFIG_HOME") or str(home / ".config")
     return Path(config) / "build/heavy-build.conf"
-PENDING_FILE = "buildctl-pending"
+
+
+def heavy_build_diagnostic_roots(policy):
+    """Read the gate's last literal HEAVY_ROOT entry for stderr masking."""
+    try:
+        if not policy.is_file():
+            return ()
+        roots = re.findall(rb"(?m)^[ \t\v\f\r]*HEAVY_ROOT=(.*)$", policy.read_bytes())
+    except OSError:
+        return ()
+    root = roots[-1].rstrip(b"/") if roots else b""
+    if not root.startswith(b"/") or b"\0" in root:
+        return ()
+    root = os.fsdecode(root)
+    try:
+        resolved = Path(root).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return (root,)
+    return (root,) if resolved == Path("/") else (root, resolved)
+
 
 # Bridge install-gate reasons for which pairing or approval can help.
 PAIRING_INSTALL_REFUSALS = (
@@ -66,82 +88,6 @@ RECOVERABLE_INSTALL_REASONS = (
     *PAIRING_INSTALL_REFUSALS,
 )
 
-# Match each maximal candidate run once, even if it contains word boundaries.
-URL_SCHEME_CHAR = r"[a-z0-9+.-]"
-INSTALL_URL_SCHEME = re.compile(rf"(?i)(?<!{URL_SCHEME_CHAR})({URL_SCHEME_CHAR}++)://")
-INSTALL_URL_START = re.compile(r"(?i)\b[a-z]")
-INSTALL_URL_BODY = re.compile(r'''[^\s<>"]++''')
-INSTALL_QUOTED_PATH_START = re.compile(r'''["'](?=(?:~?/|\.\.?/))''')
-INSTALL_PATH_QUOTES = {'"': re.compile(r'\\[\s\S]|"'), "'": re.compile("'")}
-INSTALL_UNQUOTED_PATH_PREFIX = re.compile(
-    r"(?<![\w/])(?:~?/|\.\.?/)|(?<![\w.-])([\w.-]++)(?=/)"
-)
-INSTALL_HIDDEN_PATH_START = re.compile(r"(?<![\w/])\.")
-
-
-def install_url_spans(text):
-    """Mask the authority, path, query and fragment of each complete URL."""
-    end = 0
-    for scheme in INSTALL_URL_SCHEME.finditer(text):
-        if scheme.start() < end:
-            continue
-        start = INSTALL_URL_START.search(text, scheme.start(), scheme.end(1))
-        if start is None:
-            continue
-        body = INSTALL_URL_BODY.match(text, scheme.end())
-        if body is not None:
-            end = body.end()
-            yield start.start(), end
-
-
-def install_path_quote_boundaries(text, quote):
-    # Double-quoted paths support escapes, except an escaped newline.
-    for match in INSTALL_PATH_QUOTES[quote].finditer(text):
-        if match[0] in (quote, "\\\n"):
-            yield match.start(), match[0] == quote
-
-
-def install_quoted_path_spans(text):
-    quotes = {quote: install_path_quote_boundaries(text, quote) for quote in INSTALL_PATH_QUOTES}
-    boundaries = dict.fromkeys(quotes, (-1, False))
-    for opener in INSTALL_QUOTED_PATH_START.finditer(text):
-        quote, start = opener[0], opener.start()
-        while boundaries[quote][0] <= start:
-            boundaries[quote] = next(quotes[quote], (len(text), False))
-        close, valid = boundaries[quote]
-        if valid:
-            yield start, close + 1
-
-
-def install_unquoted_path_spans(text):
-    """A path containing spaces has no reliable end before its line break."""
-    line_end = 0
-    for prefix in INSTALL_UNQUOTED_PATH_PREFIX.finditer(text):
-        start, end = prefix.span()
-        if prefix.start(1) != -1:
-            hidden_path = INSTALL_HIDDEN_PATH_START.search(text, start, end)
-            if hidden_path is None:
-                continue
-            start, end = hidden_path.start(), end + 1  # Include the slash.
-        if line_end <= start:
-            newline = text.find("\n", start)
-            line_end = len(text) if newline == -1 else newline
-        if end < line_end:
-            yield start, line_end
-
-
-def install_location_spans(text):
-    # Prefer the earliest location. For example, a slash inside a quoted path
-    # starts no separate unquoted path that would consume the diagnostic suffix.
-    end = 0
-    for start, stop in merge(
-        install_url_spans(text), install_quoted_path_spans(text), install_unquoted_path_spans(text),
-    ):
-        if start >= end:
-            end = stop
-            yield start, stop
-
-
 def recoverable_install_reason_span(stderr):
     """Identify fixed failure text in the final nonblank line."""
     trimmed = stderr.rstrip()
@@ -155,7 +101,7 @@ def recoverable_install_reason_span(stderr):
     return len(stderr), len(stderr)
 
 
-def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
+def install_diagnostics(stderr: bytes, *, state_roots=()) -> tuple[str, bool]:
     text, inherited_spans = decode_diagnostic_stderr(stderr)
     # The last installer failure determines the hint, even outside the display tail.
     reason = next(
@@ -163,11 +109,11 @@ def install_diagnostics(stderr: bytes) -> tuple[str, bool]:
         "",
     )
     redacted = redact_diagnostic_spans(
-        text, install_location_spans(text), inherited_spans,
+        text, diagnostic_location_spans(text, state_roots=state_roots), inherited_spans,
         recoverable_reason=recoverable_install_reason_span(text),
     )
     detail = display_redacted_tail(text, redacted)
-    return re.sub(r"[\udc80-\udcff]", "\ufffd", detail), reason.startswith(PAIRING_INSTALL_REFUSALS)
+    return replace_undecodable(detail), reason.startswith(PAIRING_INSTALL_REFUSALS)
 
 
 @contextmanager
@@ -347,6 +293,12 @@ class Bridge:
             source = root / "source"
             binary = root / "target/release/build-bridge"
             command, child_env = self.cargo_command(binary)
+            diagnostic_roots = (self.env.state_root, *self.env.other_roots)
+            diagnostic_heavy_roots = ()
+            if policy := child_env.get("BUILD_HEAVY_POLICY"):
+                policy = Path(policy)
+                diagnostic_roots += (policy,)
+                diagnostic_heavy_roots = heavy_build_diagnostic_roots(policy)
             try:
                 self.runner.run(
                     [
@@ -361,7 +313,12 @@ class Bridge:
                     ]
                 )
                 self.runner.run(
-                    command, cwd=source / "bridge", env=child_env, diagnostics=True
+                    command,
+                    cwd=source / "bridge",
+                    env=child_env,
+                    diagnostics=True,
+                    diagnostic_roots=diagnostic_roots,
+                    diagnostic_heavy_roots=diagnostic_heavy_roots,
                 )
                 self.stage(binary, destination)
             finally:
@@ -392,8 +349,8 @@ class Bridge:
         gate = self.repo / "scripts/heavy-build.sh"
         if not gate.is_file():
             raise BuildctlError(
-                f"this machine has a heavy-build policy ({policy}) but {gate} is missing; "
-                "deploy from a checkout that has the gate"
+                "this machine has a heavy-build policy but scripts/heavy-build.sh is missing. "
+                "Deploy from a checkout that has the gate."
             )
         child_env.pop("CARGO_TARGET_DIR", None)
         child_env["BUILD_HEAVY_POLICY"] = str(policy)
@@ -450,7 +407,9 @@ class Bridge:
         if not result.returncode:
             return
 
-        detail, needs_pairing = install_diagnostics(result.stderr)
+        detail, needs_pairing = install_diagnostics(
+            result.stderr, state_roots=(self.env.state_root, *self.env.other_roots)
+        )
         message = [f"install failed (exit {result.returncode})"]
         if detail.strip():
             message.append(detail)
@@ -467,9 +426,8 @@ class Bridge:
         )
         if result.returncode and not unsupported:
             raise BuildctlError("runtime launcher installation failed")
-        warning = "runtime launcher destination is occupied; skipping"
-        if not result.returncode and result.stderr.splitlines()[:1] == [warning]:
-            print("buildctl: " + warning, file=sys.stderr)
+        if not result.returncode and result.stderr.splitlines()[:1] == [RUNTIME_LAUNCHER_WARNING]:
+            print("buildctl: " + RUNTIME_LAUNCHER_WARNING, file=sys.stderr)
 
     def verify(self, expected, cursor):
         deadline = time.monotonic() + self.verify_timeout

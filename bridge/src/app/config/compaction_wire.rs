@@ -146,19 +146,26 @@ impl AppState {
         applied: Option<&AppliedCompactionPolicy>,
         admitted_between_turn: Option<&AppliedCompactionPolicy>,
     ) -> Value {
-        self.capture_agent_compaction(owner, agent, applied.cloned(), admitted_between_turn)()
+        let configured = self
+            .resolve_snapshot_compaction_policy(owner, agent, true)
+            .ok();
+        self.capture_agent_compaction(
+            owner,
+            agent,
+            configured,
+            applied.cloned(),
+            admitted_between_turn,
+        )()
     }
 
     pub(in crate::app) fn capture_agent_compaction(
         &self,
         owner: &str,
         agent: &str,
+        configured: Option<ResolvedCompactionPolicy>,
         applied: Option<AppliedCompactionPolicy>,
         admitted_between_turn: Option<&AppliedCompactionPolicy>,
     ) -> impl FnOnce() -> Value + Send + 'static {
-        let configured = self
-            .resolve_snapshot_compaction_policy(owner, agent, true)
-            .ok();
         let inherited = self
             .resolve_snapshot_compaction_policy(owner, agent, false)
             .ok();

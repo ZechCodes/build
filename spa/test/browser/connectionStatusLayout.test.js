@@ -5,9 +5,9 @@ import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } fro
 const connectionFixture = {
   name: "ring-connection-fixture", enforce: "pre",
   resolveId(source, importer) {
-    if (!importer?.endsWith("/src/connectionStatus.js")) return null;
-    if (source === "./connection.js") return "\0ring-recovery";
-    if (source === "./core/deviceContexts.js") return "\0ring-contexts";
+    if (!/\/src\/(?:connectionStatus|core\/(?:deviceConnections|connectionMenuRows))\.js$/.test(importer || "")) return null;
+    if (/\/connection\.js$/.test(source)) return "\0ring-recovery";
+    if (/\/deviceContexts\.js$/.test(source)) return "\0ring-contexts";
     return null;
   },
   load(id) {
@@ -16,6 +16,9 @@ const connectionFixture = {
       export const onDeviceRecoveryChanged = () => () => {};`;
     if (id === "\0ring-contexts") return `
       export const liveContexts = () => window.ringContexts;
+      export const knownDeviceContext = () => null;
+      export const canAnswer = () => false;
+      export const deviceContextIdentity = () => "";
       export const openedContext = (id) => window.ringContexts.find((context) => context.deviceId === id);
       export const onDeviceStateChanged = (paint) => {
         window.repaintConnectionMenu = paint;
@@ -173,6 +176,8 @@ it("replaces the active hostname with Tunnel and WebRTC while keeping keyboard f
     const menu = page.getByRole("group", { name: "Devices" });
     const cog = menu.getByRole("button", { name: "Settings for Development laptop" });
     await button.focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await menu.locator('[data-device-overview="dev"]').evaluate((element) => document.activeElement === element)).toBe(true);
     await page.keyboard.press("ArrowDown");
     expect(await cog.evaluate((element) => document.activeElement === element)).toBe(true);
     await captureLayout(page, "connection-ring-keyboard.png");

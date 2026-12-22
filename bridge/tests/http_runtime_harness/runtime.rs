@@ -258,6 +258,9 @@ fn deleted_stream_tombstone_requires_exact_predecessor() {
     );
 }
 
+// The limits tests check the route manifest through `crate::http`.
+use build_bridge::http;
+
 #[allow(dead_code)]
 #[path = "../../src/http/limits.rs"]
 mod limits;

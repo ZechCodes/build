@@ -250,7 +250,28 @@ fn launch_checks_the_provenance_the_job_was_confirmed_for() {
 
 #[test]
 fn swap_success_keeps_recoverable_original_and_updates_marker() {
+    const CHILD_MARKER: &str = "BUILD_UPDATE_SWAP_TEST_MARKER";
     let dir = tempfile::tempdir().unwrap();
+    let Some(marker) = std::env::var_os(CHILD_MARKER) else {
+        // The real updater runs in a detached helper. Other libtest cases
+        // can fork and retain a writable launcher descriptor past the probe.
+        let marker = dir.path().join("swap-complete");
+        let thread = std::thread::current();
+        let name = thread.name().expect("a named test thread");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name])
+            .env(CHILD_MARKER, &marker)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && marker.is_file(),
+            "isolated installer swap: {}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    };
     let job = fixture(dir.path());
     let mut actions = Vec::new();
     install_with(
@@ -289,6 +310,7 @@ fn swap_success_keeps_recoverable_original_and_updates_marker() {
             .unwrap()
             .contains(&super::super::provenance::binary_digest(&job.installed_binary).unwrap())
     );
+    fs::write(marker, b"").unwrap();
 }
 
 #[test]

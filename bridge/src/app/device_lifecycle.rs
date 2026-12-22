@@ -17,6 +17,11 @@ pub(in crate::app) use adoption_sync::{AdoptionObserver, AdoptionPhase};
 #[derive(Clone, Default)]
 pub(in crate::app) struct DirtyFlag(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
+/// One reference per owned job, released even when its work never settles.
+pub(in crate::app) struct RegistryJobLease {
+    _active: Arc<()>,
+}
+
 impl DirtyFlag {
     pub(in crate::app) fn get(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::SeqCst)
@@ -28,6 +33,17 @@ impl DirtyFlag {
 }
 
 impl AppState {
+    pub(in crate::app) fn claim_device_registry_job(&self) -> RegistryJobLease {
+        RegistryJobLease {
+            _active: Arc::clone(&self.leased_device_registry_jobs),
+        }
+    }
+
+    pub(in crate::app) fn device_registry_job_count(&self) -> usize {
+        let leased = Arc::strong_count(&self.leased_device_registry_jobs) - 1;
+        self.active_device_registry_jobs + leased
+    }
+
     pub(in crate::app) fn mark_device_lifecycle_dirty(&self) -> Result<(), String> {
         self.deletion_reconciliation_failed.set(false);
         if let Some(store) = &self.store {
@@ -50,7 +66,7 @@ impl AppState {
         self.device_lifecycle_dirty.get()
             && !self.deletion_reconciliation_failed.get()
             && self.device_lifecycle_holds == 0
-            && self.active_device_registry_jobs == own_jobs
+            && self.device_registry_job_count() == own_jobs
             && !self.project_deletion_in_progress
             && self.project_deletion_operations.is_empty()
     }

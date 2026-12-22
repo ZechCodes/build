@@ -75,6 +75,129 @@ fn waiting_on_reconciliation_runs_while_an_ask_save_is_parked() {
     assert_eq!(dismissal["ok"], true, "{dismissal}");
 }
 
+#[test]
+fn retention_and_size_finish_in_another_project_while_an_ask_save_is_parked() {
+    let home = tempfile::tempdir().unwrap();
+    let (repo, mut app, project) = tracker::tracked(home.path());
+    let other_repo = crate::git_fixture::init_repo_named(repo.path(), "runtime-services");
+    let other = added_project(&mut app, &std::fs::canonicalize(other_repo).unwrap());
+    let (owner, agent) = project_agent(&mut app, &other);
+    let workspace = super::super::project_agent::workspace(&mut app, &other, "Measured workspace");
+    let task = task_id(&tracker::filed(&mut app, &project, "Task with an ask"));
+    let store = app.tracker_store().unwrap().clone();
+    let ask = add_pending_ask(&store, &store.load_tracker_task(&task).unwrap().unwrap());
+    let thread = &app.runs[&owner].agents.by_id(&agent).unwrap().thread;
+    let boundary = crate::store::RetentionBoundary {
+        thread_id: thread.id.clone(),
+        history_start_sequence: 2,
+        high_watermark: 2,
+    };
+    let requested = std::slice::from_ref(&workspace);
+    assert_eq!(
+        app.workspace_measure_sizes(Some(requested), None),
+        requested
+    );
+    let state = app.shared();
+    let handler = scoped_tracker_handler(&state);
+    let (ask_gate, dismissing) = park_ask(&handler, &task, &ask);
+    let (retained, retention_done) = mpsc::channel();
+    let publishing = std::thread::spawn({
+        let state = state.clone();
+        let agent = agent.clone();
+        move || {
+            AppState::publish_pruned_boundary(&state, &agent, boundary, 1);
+            retained.send(()).unwrap();
+        }
+    });
+    let (sized, size_done) = mpsc::channel();
+    let measuring = std::thread::spawn({
+        let state = state.clone();
+        move || {
+            sized
+                .send(AppState::measure_next_workspace_size(&state, 123))
+                .unwrap()
+        }
+    });
+    let retained_early = retention_done.recv_timeout(WAIT).is_ok();
+    let measured_early = size_done.recv_timeout(WAIT) == Ok(true);
+    let pending = ask_pending(&store, &ask);
+    ask_gate.release();
+    publishing.join().unwrap();
+    measuring.join().unwrap();
+    let dismissed = dismissing.join().unwrap();
+    let app = state.lock().unwrap();
+    assert!(retained_early && measured_early, "retention finished={retained_early}, size finished={measured_early} while the ask was parked");
+    assert!(pending);
+    assert_eq!(dismissed["ok"], true, "{dismissed}");
+    assert_eq!(
+        app.thread_tips(&owner, &[])[0].history_start_sequence,
+        Some(2)
+    );
+    assert_eq!(
+        app.workspace_lifecycle[&workspace].size_measured_at_ms,
+        Some(123)
+    );
+}
+
+#[test]
+fn retention_and_size_wait_for_their_own_record_and_workspace() {
+    use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracker::tracked(home.path());
+    let (owner, agent) = project_agent(&mut app, &project);
+    let workspace =
+        super::super::project_agent::workspace(&mut app, &project, "Measured workspace");
+    let boundary = crate::store::RetentionBoundary {
+        thread_id: app.runs[&owner]
+            .agents
+            .by_id(&agent)
+            .unwrap()
+            .thread
+            .id
+            .clone(),
+        history_start_sequence: 2,
+        high_watermark: 2,
+    };
+    assert_eq!(
+        app.workspace_measure_sizes(Some(std::slice::from_ref(&workspace)), None)
+            .len(),
+        1
+    );
+    let state = app.shared();
+    let _handler = scoped_tracker_handler(&state);
+    let record = OwnerChain {
+        record: Some(ScopeKey::Run(owner)),
+        ..OwnerChain::project(&project)
+    };
+    let workspace = OwnerChain {
+        workspaces: vec![workspace],
+        ..OwnerChain::project(project)
+    };
+    let claims = ScopeSet::builder()
+        .shared(&record, ScopeLevel::Record)
+        .shared(&workspace, ScopeLevel::Workspace)
+        .build();
+    let held = state
+        .scopes()
+        .reserve("test.runtime_owners", claims, None)
+        .unwrap();
+    let publishing = std::thread::spawn({
+        let state = state.clone();
+        move || AppState::publish_pruned_boundary(&state, &agent, boundary, 1)
+    });
+    let measuring = std::thread::spawn({
+        let state = state.clone();
+        move || AppState::measure_next_workspace_size(&state, 123)
+    });
+    state.scopes().wait_for_queue_len(2);
+    assert!(!publishing.is_finished());
+    assert!(!measuring.is_finished());
+    drop(held);
+    publishing.join().unwrap();
+    assert!(measuring.join().unwrap());
+}
+
 /// The report's narrow claims stand only for the owner its delivery will
 /// write. An owner the project has not bound would be bound (a device write)
 /// by `project_ensure_conversation`, so it takes the whole device instead.

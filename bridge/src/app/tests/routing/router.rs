@@ -1025,7 +1025,7 @@ fn a_capture_cancelled_while_its_dispatch_cuts_the_branch_refuses_before_the_run
         "the refused dispatch left a turn queued for a run that does not exist"
     );
     assert!(
-        state.pending_rows.is_empty(),
+        state.lifecycle_claims.pending_rows().is_empty(),
         "the refused dispatch left its row on the board"
     );
     assert!(

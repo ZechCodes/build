@@ -107,9 +107,13 @@ pub(in crate::app) fn record_activity_in(
         AgentActivity::Compaction { completed: true } => {
             assert_agent(agent_id);
             state.clear_managed_compaction_failure(owner, agent_id);
+            let execution = state
+                .session_registry
+                .execution_instance(owner, agent_id)
+                .map(|instance| instance.id.clone());
             let landed = state
                 .edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-                    let session_id = open_session_id(thread, agent_id);
+                    let session_id = execution.or_else(|| open_session_id(thread, agent_id));
                     Ok(thread.resolve_compaction(session_id.as_deref()))
                 })
                 .unwrap_or(false);
@@ -294,12 +298,16 @@ impl AppState {
         instance: &SessionInstance,
     ) -> bool {
         let now = now_rfc3339();
+        let owns_execution = self.session_registry.owns_execution(instance);
+        let has_execution = self.session_registry.has_execution(agent_id);
         let mut ended_current = false;
         let publishes_owner = self
             .resolve_conversation_address(owner, Some(agent_id))
             .is_ok_and(|address| address.conversation_entity_id == owner);
         let saved = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            let was_current = thread.open_session_instance(agent_id).as_ref() == Some(instance);
+            let was_current = owns_execution
+                || (!has_execution
+                    && thread.open_session_instance(agent_id).as_ref() == Some(instance));
             ended_current = thread.finish_session_instance(instance, &now) && was_current;
             Ok(())
         });
@@ -307,6 +315,8 @@ impl AppState {
             eprintln!("record_agent_session_end {owner}: {error}");
         }
         let published_owner = publishes_owner && saved.is_ok();
+        self.session_registry.release_execution(instance);
+        self.compactions.end_session(instance);
         if !ended_current {
             return published_owner;
         }
@@ -636,6 +646,20 @@ impl AgentWrite<'_> {
         eprintln!("agent start_refused: agent={agent_id} owner={owner} {reason}");
         self.edit_agent_record("record_agent_start_refused", owner, agent_id, |agent| {
             agent.start_error = Some(reason.to_string());
+        });
+    }
+
+    pub(in crate::app) fn record_agent_start_paused(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        reason: &str,
+    ) {
+        self.edit_agent_record("record_agent_start_paused", owner, agent_id, |agent| {
+            agent.start_error = Some(match agent.start_error.take() {
+                Some(previous) => format!("{previous} {reason}"),
+                None => reason.to_string(),
+            });
         });
     }
 
@@ -978,9 +1002,16 @@ impl AgentWrite<'_> {
         owner: &str,
         agent_id: &str,
         context: crate::harness::TurnContext,
+        instance: Option<&SessionInstance>,
     ) {
         assert_agent(agent_id);
-        self.stamp_sent_compaction(owner, agent_id, context.context_tokens);
+        if let Some(instance) = instance.filter(|instance| {
+            !self
+                .compactions
+                .observe_sending(instance, context.context_tokens)
+        }) {
+            self.stamp_sent_compaction(instance, context.context_tokens);
+        }
         let unchanged = self
             .entity_agents(owner)
             .ok()
@@ -1127,13 +1158,23 @@ impl AgentWrite<'_> {
         activity: &crate::harness::AgentActivity,
         parent_sequence: Option<u64>,
     ) -> Option<u64> {
-        self.record_activity_row(
+        let instance = self
+            .session_registry
+            .execution_instance(owner, agent_id)
+            .filter(|_| matches!(activity, crate::harness::AgentActivity::Compaction { .. }))
+            .cloned();
+        let sequence = self.record_activity_row_in(
             owner,
             agent_id,
             activity_event_kind(activity),
             activity.summary().to_string(),
             parent_sequence,
-        )
+            instance.as_ref().map(|instance| instance.id.clone()),
+        );
+        if let (Some(_), Some(instance)) = (sequence, instance.as_ref()) {
+            self.publish_compaction_measurement(instance);
+        }
+        sequence
     }
 
     /// Mint one activity row, and hand back the counter value it was minted at
@@ -1147,9 +1188,21 @@ impl AgentWrite<'_> {
         summary: String,
         parent_sequence: Option<u64>,
     ) -> Option<u64> {
+        self.record_activity_row_in(owner, agent_id, event, summary, parent_sequence, None)
+    }
+
+    fn record_activity_row_in(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        event: crate::thread::ThreadEventKind,
+        summary: String,
+        parent_sequence: Option<u64>,
+        session_id: Option<String>,
+    ) -> Option<u64> {
         let now = now_rfc3339();
         self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            let session_id = open_session_id(thread, agent_id);
+            let session_id = session_id.or_else(|| open_session_id(thread, agent_id));
             Ok(thread.push_drafted_event(
                 crate::thread::ThreadEventDraft {
                     event,
@@ -1448,7 +1501,16 @@ impl AppState {
         agent_id: &str,
         context: crate::harness::TurnContext,
     ) {
-        AgentWrite::inline(self).record_agent_turn_context(owner, agent_id, context)
+        let instance = self
+            .session_registry
+            .execution_instance(owner, agent_id)
+            .cloned();
+        AgentWrite::inline(self).record_agent_turn_context(
+            owner,
+            agent_id,
+            context,
+            instance.as_ref(),
+        )
     }
 
     #[cfg(test)]

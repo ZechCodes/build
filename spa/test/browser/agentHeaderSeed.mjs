@@ -42,9 +42,18 @@ export async function standHeaderChat(page, basePath, kind = "project") {
         watched: true, working: false, unread_count: 0, has_terminal: false,
       }],
     });
+    // A workspace chat learns its project's name from the cached project list,
+    // which finds the row by `project_id`, as the bridge's own rows carry it.
+    if (kind === "workspace") {
+      const projectList = { deviceId: "nav-device", entityId: "", kind: "projects" };
+      const projects = (await cache.readCached(projectList)).value;
+      await cache.writeCached(projectList, projects.map((project) => ({ ...project, project_id: project.id })));
+    }
     contexts.knownDeviceContext("nav-device");
     shell.standShell({ ...app.App.route, agent: "header-agent" });
   }, kind);
   await page.waitForSelector('#conversation-host[data-conversation="agent"] .rail-head [data-harness-icon="claude_adk"]');
   await page.waitForFunction(() => document.querySelector(".rail-who-work")?.textContent === "Bridge roll and #564");
+  // The bar names the project once the cached list has been read.
+  await page.waitForSelector("#conversation-host .rail-head .chat-head-project", { state: "attached" });
 }

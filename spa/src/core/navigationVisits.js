@@ -1,5 +1,5 @@
 import { navigationDestinationOf } from "./navigationRoutes.js";
-import { destinationIdentity, byVisitTime } from "./navigationPickerModel.js";
+import { destinationIdentity, byVisitTime } from "./navigationVisitModel.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
 
 export const navigationVisitAddress = uiAddress({ view: "navigation", kind: "history", sub: "visits" });

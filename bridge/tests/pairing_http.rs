@@ -79,6 +79,117 @@ async fn fetch_status_parses_response() {
     assert_eq!(status.owner_user_id.as_deref(), Some("u1"));
 }
 
+#[cfg(target_os = "linux")]
+async fn run_install_with_status_responses(
+    responses: Vec<ResponseTemplate>,
+) -> (bool, String, usize) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let id = identity::generate("installer-fixture");
+    identity::save(
+        &home.path().join(".local/state/build-dev/identity.json"),
+        &id,
+    )
+    .unwrap();
+    for (command, script) in [
+        ("id", "printf '1000\\n'"),
+        (
+            "systemctl",
+            "printf '%s\\n' \"$*\" >> \"$HOME/systemctl-calls\"",
+        ),
+    ] {
+        let path = home.path().join(command);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let server = MockServer::start().await;
+    let endpoint = format!("/api/devices/{}/status", id.device_id);
+    for response in responses {
+        Mock::given(method("GET"))
+            .and(path(endpoint.as_str()))
+            .respond_with(response)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_build-bridge"))
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .env("BRIDGE_CHANNEL", "dev")
+        .env("BRIDGE_API_URL", server.uri())
+        .arg("install-service")
+        .output()
+        .await
+        .unwrap();
+    let calls = std::fs::read_to_string(home.path().join("systemctl-calls")).unwrap_or_default();
+    let enables = calls
+        .lines()
+        .filter(|line| *line == "--user enable --now build-bridge-dev.service")
+        .count();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        home.path()
+            .join(".config/systemd/user/build-bridge-dev.service")
+            .exists(),
+        output.status.success(),
+        "{stderr}",
+    );
+    if !output.status.success() {
+        assert!(calls.is_empty(), "{calls}");
+    }
+    server.verify().await;
+    (output.status.success(), stderr, enables)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installer_retries_unavailable_status_before_activating_once() {
+    let (success, stderr, enables) = run_install_with_status_responses(vec![
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"approved": true, "owner_user_id": "owner-9"})),
+    ])
+    .await;
+    assert!(success, "{stderr}");
+    assert_eq!(enables, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installer_reports_last_status_after_one_retry() {
+    let (success, stderr, _) = run_install_with_status_responses(vec![
+        ResponseTemplate::new(503),
+        ResponseTemplate::new(502),
+    ])
+    .await;
+    assert!(!success);
+    assert!(stderr.contains("502 Bad Gateway"), "{stderr}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installer_does_not_retry_a_definitive_status_or_long_rate_limit() {
+    for (response, reason) in [
+        (
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"approved": false, "state": "unknown"})),
+            "waiting for approval",
+        ),
+        (ResponseTemplate::new(403), "403 Forbidden"),
+        (
+            ResponseTemplate::new(429).insert_header("Retry-After", "60"),
+            "429 Too Many Requests",
+        ),
+    ] {
+        let (success, stderr, _) = run_install_with_status_responses(vec![response]).await;
+        assert!(!success);
+        assert!(stderr.contains(reason), "{stderr}");
+    }
+}
+
 #[tokio::test]
 async fn poll_until_approved_waits_then_returns_owner() {
     let server = MockServer::start().await;

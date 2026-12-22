@@ -300,6 +300,7 @@ pub(in crate::app::tests) fn tab_running(role: TabRole, session: DictatedSession
         // reality.
         screen: None,
         live: true,
+        end: Default::default(),
         call_sequences: HashMap::new(),
         last_delivered_at: None,
     }
@@ -373,6 +374,7 @@ pub(in crate::app::tests) fn dictated_agent_tab(
         }),
         screen: None,
         live: true,
+        end: Default::default(),
         call_sequences: HashMap::new(),
         last_delivered_at: None,
     }

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 const mocks = vi.hoisted(() => ({
-  call: vi.fn(), navigate: vi.fn(), newRepo: vi.fn(), wizard: vi.fn(), capabilities: { agents: { projectWorkers: true } },
+  call: vi.fn(), navigate: vi.fn(), newRepo: vi.fn(), wizard: vi.fn(), notifyError: vi.fn(), draftWrite: null, capabilities: { agents: { projectWorkers: true } },
 }));
 vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: mocks.newRepo }));
@@ -15,6 +15,15 @@ vi.mock("../src/core/inboxDevices.js", () => ({ creationCall: () => mocks.call }
 vi.mock("../src/core/changeEvents.js", async (original) => ({
   ...await original(), bridgeCapabilities: () => mocks.capabilities,
 }));
+vi.mock("../src/core/notify.js", async (original) => ({ ...await original(), notifyError: mocks.notifyError }));
+// `draftWrite`, when a test sets it, answers the modal's immediate draft write.
+vi.mock("../src/core/localUiState.js", async (original) => {
+  const actual = await original();
+  return { ...actual, watchUiState: (...args) => {
+    const watched = actual.watchUiState(...args);
+    return { ...watched, write: (value) => (mocks.draftWrite ? mocks.draftWrite(value) : watched.write(value)) };
+  } };
+});
 vi.mock("../src/core/motion.js", async (original) => ({ ...await original(),
   reveal: async (el) => { el.hidden = false; }, hide: async (el) => { el.hidden = true; }, settleHidden: (el) => { el.hidden = true; },
 }));
@@ -76,6 +85,8 @@ beforeEach(async () => {
   document.body.innerHTML = '<button id="opener">New</button><div id="scrim"></div><div id="sheet"></div>';
   document.querySelector("#opener").focus();
   vi.clearAllMocks();
+  mocks.draftWrite = null;
+  history.replaceState(null, "", "#/inbox");
   mocks.capabilities = { agents: { projectWorkers: true } };
   mocks.call.mockImplementation(async (method) => answers[method]);
   mocks.wizard.mockReturnValue({ ready: Promise.resolve(), close: vi.fn() });
@@ -127,6 +138,167 @@ describe("making an agent", () => {
     expect(dialog()).toBeNull();
   });
 
+  describe("while the device is still answering", () => {
+    /** Submit with `agent.add` held; the returned handle settles it. */
+    const submitHeld = async (name = "") => {
+      const held = {};
+      mocks.call.mockImplementation((method) => (method === "agent.add"
+        ? new Promise((resolve, reject) => { Object.assign(held, { resolve: () => resolve(answers[method]), reject }); })
+        : Promise.resolve(answers[method])));
+      await open("agent", { projectKey: "dev-1/proj-1" });
+      if (name) type("[name=agent-label]", name);
+      field("form").requestSubmit();
+      await flush();
+      return held;
+    };
+    const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    const added = () => methods().filter((method) => method === "agent.add");
+
+    it("leaves a reader who dismissed the modal where they are", async () => {
+      const held = await submitHeld();
+      escape();
+      await flush();
+      held.resolve();
+      await flush();
+      expect(dialog()).toBeNull();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it("leaves a reader who went to another page there", async () => {
+      const held = await submitHeld();
+      history.replaceState(null, "", "#/device/dev-1/project/proj-2");
+      held.resolve();
+      await flush();
+      expect(dialog()).toBeNull();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it("reports a refusal that comes back after the modal was dismissed", async () => {
+      const held = await submitHeld();
+      escape();
+      await flush();
+      held.reject(new Error("The device refused."));
+      await flush();
+      expect(mocks.notifyError).toHaveBeenCalledExactlyOnceWith("Could not create the agent", "The device refused.");
+    });
+
+    describe("and the reader has dismissed the modal and opened another", () => {
+      const reopen = async () => {
+        escape();
+        await flush(20);
+        await open("agent");
+      };
+      const dismissAndReopen = async () => {
+        escape();
+        await new Promise((done) => setTimeout(done, 220));
+        await flush(20);
+        await open("agent");
+      };
+      const creationIds = () => mocks.call.mock.calls.filter(([method]) => method === "agent.add").map(([, params]) => params.creation_id);
+
+      it("keeps the newer draft when the first agent is made, and makes it as its own agent", async () => {
+        const held = await submitHeld();
+        await reopen();
+        type("[name=agent-label]", "Second");
+        held.resolve();
+        await flush(20);
+        expect(field("[name=agent-label]").value).toBe("Second");
+        await dismissAndReopen();
+        expect(field("[name=agent-label]").value).toBe("Second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(added()).toHaveLength(1);
+
+        field("form").requestSubmit();
+        await flush();
+        expect(new Set(creationIds()).size).toBe(2);
+      });
+
+      it("keeps the newer draft when it was saved before the first agent was made", async () => {
+        const held = await submitHeld();
+        await reopen();
+        type("[name=agent-label]", "Second");
+        escape();
+        await flush(20);
+        held.resolve();
+        await flush(20);
+        await open("agent");
+        expect(field("[name=agent-label]").value).toBe("Second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(added()).toHaveLength(1);
+      });
+
+      it("keeps the newer draft when the first agent's workspace is cut late", async () => {
+        const held = {};
+        mocks.call.mockImplementation((method) => (method === "workspace.create"
+          ? new Promise((resolve) => { held.resolve = () => resolve(answers[method]); }) : Promise.resolve(answers[method])));
+        await open("agent", { projectKey: "dev-1/proj-1" });
+        choosePlacement("new_workspace");
+        type("[name=workspace-label]", "first");
+        field("form").requestSubmit();
+        await flush();
+        await reopen();
+        choosePlacement("new_workspace");
+        type("[name=workspace-label]", "second");
+        escape();
+        await flush(20);
+        held.resolve();
+        await new Promise((done) => setTimeout(done, 220));
+        await flush(20);
+        await open("agent");
+        expect(field("[name=inbox-create-placement]:checked").value).toBe("new_workspace");
+        expect(field("[name=workspace-label]").value).toBe("second");
+        expect(mocks.navigate).not.toHaveBeenCalled();
+        expect(methods().filter((method) => method === "workspace.create")).toHaveLength(1);
+      });
+
+      it.each([
+        ["gives the refused draft back when nothing newer was typed", "", "First"],
+        ["keeps the newer draft when the first agent is refused", "Second", "Second"],
+      ])("%s", async (_name, typed, kept) => {
+        const held = await submitHeld("First");
+        await reopen();
+        if (typed) type("[name=agent-label]", typed);
+        escape();
+        await flush(20);
+        held.reject(new Error("The device refused."));
+        await flush(20);
+        await open("agent");
+        expect(field("[name=agent-label]").value).toBe(kept);
+      });
+    });
+
+    it("shows a refusal in the open form and lets the reader retry", async () => {
+      const held = await submitHeld();
+      held.reject(new Error("The device refused."));
+      await flush();
+      expect(field(".inbox-create-error").textContent).toBe("The device refused.");
+      expect(mocks.notifyError).not.toHaveBeenCalled();
+      expect([picker().disabled, field("[data-create-agent]").disabled]).toEqual([false, false]);
+    });
+
+    it("makes one agent however often Create is pressed, and holds the project", async () => {
+      const held = await submitHeld();
+      field("form").requestSubmit();
+      await flush();
+      expect(picker().disabled).toBe(true);
+      held.resolve();
+      await flush();
+      expect(added()).toHaveLength(1);
+      expect(mocks.navigate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each([
+    ["never finishes", () => new Promise(() => {})],
+    ["fails", () => Promise.reject(new Error("disk"))],
+  ])("opens the new agent when clearing its draft %s", async (_name, write) => {
+    await open("agent", { projectKey: "dev-1/proj-1" });
+    mocks.draftWrite = write;
+    field("form").requestSubmit();
+    await flush();
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agent: "agent-9" }));
+  });
+
   it("joins an existing workspace", async () => {
     await open("agent", { projectKey: "dev-1/proj-1" });
     choosePlacement("workspace");
@@ -151,7 +323,7 @@ describe("making an agent", () => {
     type("[name=workspace-label]", "fresh");
     field("form").requestSubmit();
     await flush();
-    expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }]);
+    expect(mocks.call.mock.calls[0]).toEqual(["workspace.create", { project_id: "proj-1", name: "fresh" }, { operationId: expect.any(String) }]);
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: "ws-new" }));
   });
 

@@ -71,6 +71,7 @@ fn held_tab(key: &TabKey, role: crate::app::TabRole) -> (crate::app::Tab, EndCon
             session_instance: None,
             screen: None,
             live: true,
+            end: Default::default(),
             call_sequences: std::collections::HashMap::new(),
             last_delivered_at: None,
         },

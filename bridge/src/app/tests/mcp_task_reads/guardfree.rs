@@ -10,7 +10,7 @@ fn legacy_request(fixture: &Fixture, action: BridgeAction) -> held::Request {
 }
 
 async fn successful_group(fixture: &Fixture, requests: Vec<held::Request>) {
-    successful_group_with_budget(fixture, requests, held::READ_BUDGET).await;
+    successful_group_with_budget(fixture, requests, held::read_budget()).await;
 }
 
 async fn successful_group_with_budget(
@@ -26,7 +26,7 @@ async fn successful_group_with_budget(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_sql_reads_complete_with_app_and_both_writer_turns_held() {
-    sql_reads(WATCHDOG).await;
+    sql_reads(held::DEFAULT_READ_BUDGET).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -60,7 +60,7 @@ async fn sql_reads(budget: Duration) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_catalog_rosters_complete_with_app_and_both_writer_turns_held() {
-    catalog_roster_reads(WATCHDOG).await;
+    catalog_roster_reads(held::DEFAULT_READ_BUDGET).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -164,7 +164,7 @@ async fn mcp_guardfree_history_reads_complete_with_app_and_both_writer_turns_hel
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_guardfree_review_reads_complete_with_app_and_both_writer_turns_held() {
-    review_reads(WATCHDOG).await;
+    review_reads(held::DEFAULT_READ_BUDGET).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

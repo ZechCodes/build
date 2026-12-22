@@ -66,7 +66,7 @@ it("keeps the panel search reachable on a phone and returns focus after dismissa
       return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     })).toBe(true);
     await search.tap();
-    await page.locator(".tb-filter").waitFor();
+    await page.locator(".global-search-input").waitFor();
     expect(await search.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Escape");
     expect(await search.evaluate((element) => document.activeElement === element)).toBe(true);

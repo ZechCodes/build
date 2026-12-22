@@ -63,8 +63,9 @@ impl Store {
         generation_revision: u64,
         messages: &[ThreadMessage],
         status: MessageDeliveryStatus,
+        target_is_current: impl FnOnce() -> bool,
     ) -> Result<Option<CommittedThreadItems>, StoreError> {
-        self.in_transaction(|tx| {
+        match self.in_transaction(|tx| {
             let mut agent = read_agent(tx, conversation_id)?;
             if agent.thread.id != thread_id
                 || agent.thread.generation_revision != generation_revision
@@ -78,8 +79,17 @@ impl Store {
             // Only the validated point selections are resident here. One pass
             // stamps that exact set in its captured order, including gaps.
             agent.thread.set_legacy_delivery_status(0, u64::MAX, status);
-            write_status(tx, conversation_id, agent).map(Some)
-        })
+            let committed = write_status(tx, conversation_id, agent)?;
+            // Probe after the writes, while the caller retains the target
+            // reservation and SQLite can still roll the whole submission back.
+            if !target_is_current() {
+                return Err(StoreError::LegacyDeliveryTargetChanged);
+            }
+            Ok(Some(committed))
+        }) {
+            Err(StoreError::LegacyDeliveryTargetChanged) => Ok(None),
+            result => result,
+        }
     }
 }
 

@@ -32,12 +32,10 @@ it.each([true, false])("renders navigation and inbox from a device snapshot, wit
   const { readEnvironmentNavigation } = await import("../src/core/environmentNavigation.js");
   const context = await readEnvironmentNavigation([{ id: deviceId, name: "Snapshot device" }]);
   const { navigationCatalog } = await import("../src/core/navigationModel.js");
-  const { globalNavigationPicker } = await import("../src/core/navigationPickerModel.js");
-  const { globalPickerEntries } = await import("../src/core/navigationPickerRender.js");
-  const picker = globalNavigationPicker(navigationCatalog(feed), context);
-  expect(picker.groups.map(group => group.key)).toEqual([`${deviceId}/env-1`]);
-  expect(picker.groups[0].destinations.map(row => row.key)).toEqual([`${deviceId}/proj-2`, `${deviceId}/proj-1`]);
-  expect(globalPickerEntries(picker).map(row => row.html).join("")).not.toContain("folders");
+  const { globalDestinations } = await import("../src/core/navigationPickerModel.js");
+  const { projects } = globalDestinations(navigationCatalog(feed), context);
+  expect(projects.map(row => row.key).sort()).toEqual([`${deviceId}/proj-1`, `${deviceId}/proj-2`]);
+  expect(projects.map(row => row.addedFolders)).toEqual(explicitAdded ? [0, 0] : [null, null]);
   const { toolbarIdentity, workspaceMenuModel } = await import("../src/core/toolbarModel.js");
   const { projectEnvironmentIdentity } = await import("../src/core/environmentIdentity.js");
   const { toolbarHtml } = await import("../src/core/toolbarRender.js");

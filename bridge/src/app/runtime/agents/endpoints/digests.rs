@@ -208,11 +208,18 @@ impl AppState {
         let max_context_tokens = self
             .canonical_compaction_override(entity_id, &agent.id)
             .unwrap_or(None);
-        let compact_at_tokens = self.configured_compact_at_tokens(entity_id, agent);
+        let configured = self
+            .resolve_snapshot_compaction_policy(entity_id, &agent.id, true)
+            .ok();
+        let compact_at_tokens = configured.as_ref().map_or_else(
+            || self.fallback_compact_at_tokens(agent),
+            |policy| policy.tokens(),
+        );
         let working = tab.as_ref().is_some_and(|tab| tab.working);
         let compaction = self.capture_agent_compaction(
             entity_id,
             &agent.id,
+            configured,
             tab.as_mut().and_then(|tab| tab.compaction.take()),
             tab.as_ref()
                 .and_then(|tab| tab.admitted_between_turn_compaction.as_ref()),

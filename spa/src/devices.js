@@ -146,10 +146,11 @@ export const cacheRevokedDevice = (deviceId) => changeCachedDevices((devices) =>
 
 /** A rail filtered to a device the account no longer lists would show nothing
  *  at all, with nothing on screen to say why. The account is what the picker is
- *  a filter over, so a device leaving it takes the filter with it. */
+ *  a filter over, so a device leaving it leaves the filter too, and only it. */
 function forgetFilterOnMissingDevice() {
-  if (App.deviceFilter && !deviceFor(App.deviceFilter)) return rememberDeviceFilter(null);
-  return Promise.resolve();
+  const chosen = App.deviceFilter || [];
+  const listed = chosen.filter(deviceFor);
+  return listed.length === chosen.length ? Promise.resolve() : rememberDeviceFilter(listed);
 }
 
 /** The account's entry for one device, as the list last saw it. */

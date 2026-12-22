@@ -314,7 +314,7 @@ fn inherited_edit_waits_for(blocker: &'static str, section: HeldThrough) -> bool
     let (witness, waits) = mpsc::channel();
     let (finished, done) = mpsc::channel();
     let (waited, outcome) = std::thread::scope(|scope| {
-        let held = matches!(section, HeldThrough::Admission).then(&reserve);
+        let held = matches!(section, HeldThrough::Admission).then(reserve);
         let worker = scope.spawn(move || {
             crate::timing::install_test_lock_witness(witness);
             let outcome = work.run();
@@ -381,6 +381,46 @@ fn inherited_source_edit_admission_and_settlement_wait_for_every_member_project(
             );
         }
     }
+}
+
+#[test]
+fn environment_home_source_edit_hands_its_claim_to_configuration() {
+    use crate::lifecycle::{PendingRow, PendingState};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut app = fixture(root.path());
+    let home = root.path().join("home").canonicalize().unwrap();
+    let row = || {
+        PendingRow::on_directory(
+            crate::worktree::external_worktree_id(&home),
+            "Home source".into(),
+            PendingState::Updating,
+        )
+    };
+    let method = "environment.update_source";
+    let params = json!({"environment_id":"env-1","source_id":"source-1","path":home,"name":"New home label"});
+    let (answer, job) = app.dispatch_deferring(method, &params);
+    assert!(answer.is_ok(), "{answer:?}");
+    let original = app.row_claiming(&row()).unwrap();
+    let DeferredNext::Again(configuration) =
+        app.apply_deferred_stage(method, &params, job.unwrap().run())
+    else {
+        panic!("updating the home source must defer configuration");
+    };
+    assert!(Arc::ptr_eq(&original, &app.row_claiming(&row()).unwrap()));
+    assert!(
+        app.reserve_row(row()).is_err(),
+        "a separate edit must wait for configuration"
+    );
+
+    let result = app
+        .apply_deferred(method, &params, configuration.run())
+        .unwrap();
+    assert_eq!(result["sources"][0]["name"], "New home label");
+    assert!(
+        app.row_claiming(&row()).is_none(),
+        "observing a row cannot keep its claim live"
+    );
 }
 
 #[test]

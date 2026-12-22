@@ -180,46 +180,41 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timing::{recording_clock, ScopedMutex, SpawnWaitLog, TestLockClock};
-    use std::mem::MaybeUninit;
-    use std::sync::Condvar;
+    use crate::timing::{recording_clock, ScopedMutex, TestLockClock};
     use std::time::Duration;
 
     #[test]
-    fn app_lock_usage_is_per_acquisition_even_when_logged_after_wake() {
+    fn app_lock_usage_is_per_acquisition_on_either_side_of_spawn_wait() {
         let (clock, lines) = recording_clock();
         let timer = clock.frame("agent.deliver");
         let time = TestLockClock::start();
         let state = ScopedMutex::new(());
-        let mut scratch = MaybeUninit::<[_; 1]>::uninit();
-        let mut log = SpawnWaitLog::new(&timer, &mut scratch);
 
-        // Counters advance sharply while the condition variable has the mutex.
+        // Counters advance sharply while the spawn wait owns no mutex.
         SAMPLES.set(&[
             Some([10, 20, 30, 40]),
             Some([11, 22, 33, 44]),
             Some([100, 200, 300, 400]),
             Some([105, 206, 307, 408]),
         ]);
+        SUBTRACTIONS.set(0);
         let guard = timer.lock(&state);
         time.advance_ms(125);
-        SUBTRACTIONS.set(0);
-        let guard = guard.wait_until(&Condvar::new(), Duration::ZERO, &mut log, |_| false);
-        assert_eq!(SUBTRACTIONS.get(), 0, "buffer both endpoints until unlock");
+        drop(guard);
+        assert_eq!(SUBTRACTIONS.get(), 1);
+        timer.measure_spawn_wait(|| time.advance_ms(300));
+        let guard = timer.lock(&state);
         time.advance_ms(150);
         drop(guard);
-        assert_eq!(SUBTRACTIONS.get(), 1, "only the new guard has logged");
-        drop(log);
-        assert_eq!(SUBTRACTIONS.get(), 2, "the pre-wait log flushed");
+        assert_eq!(SUBTRACTIONS.get(), 2);
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 2);
         assert!(
-            lines[0].ends_with(" nvcsw=5 nivcsw=6 minflt=7 majflt=8"),
+            lines[0].ends_with(" nvcsw=1 nivcsw=2 minflt=3 majflt=4"),
             "{lines:?}"
         );
-        assert!(lines[1].contains(" released_at="));
         assert!(
-            lines[1].ends_with(" nvcsw=1 nivcsw=2 minflt=3 majflt=4"),
+            lines[1].ends_with(" nvcsw=5 nivcsw=6 minflt=7 majflt=8"),
             "{lines:?}"
         );
         assert!(SAMPLES.get().is_empty());

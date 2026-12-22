@@ -57,16 +57,24 @@ beforeEach(() => {
   localStorage.clear();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
-  App.deviceFilter = null;
+  App.deviceFilter = [];
 });
 
-describe("filtering the merge to one machine", () => {
+describe("filtering the merge to chosen machines", () => {
   it("answers the same snapshot for no filter", () => {
     expect(filterByDevice(merged, null)).toBe(merged);
+    expect(filterByDevice(merged, [])).toBe(merged);
+  });
+
+  it("keeps every chosen device's rows, and its entry under devices", () => {
+    const extra = { ...merged, items: [...merged.items, row("dev-c", "c-item")], devices: { ...merged.devices, "dev-c": viewFor("dev-c") } };
+    const shown = filterByDevice(extra, ["dev-a", "dev-c"]);
+    expect(shown.items.map((entry) => entry.deviceId)).toEqual(["dev-a", "dev-c"]);
+    expect(Object.keys(shown.devices)).toEqual(["dev-a", "dev-c"]);
   });
 
   it("keeps only one device's rows in every collection, and only its entry under devices", () => {
-    const shown = filterByDevice(merged, "dev-b");
+    const shown = filterByDevice(merged, ["dev-b"]);
 
     for (const field of COLLECTIONS) {
       expect(shown[field].map((entry) => entry.deviceId), field).toEqual(["dev-b"]);
@@ -82,14 +90,14 @@ describe("filtering the merge to one machine", () => {
   // device to be kept by, and emptying it would be a device filter deciding
   // something that is about no device.
   it("carries an array that is not a collection of rows over whole", () => {
-    const shown = filterByDevice({ ...merged, deviceOrder: ["dev-a", "dev-b"] }, "dev-b");
+    const shown = filterByDevice({ ...merged, deviceOrder: ["dev-a", "dev-b"] }, ["dev-b"]);
 
     expect(shown.deviceOrder).toEqual(["dev-a", "dev-b"]);
   });
 
   it("carries cached over", () => {
-    expect(filterByDevice(merge(true), "dev-a").cached).toBe(true);
-    expect(filterByDevice(merge(false), "dev-a").cached).toBe(false);
+    expect(filterByDevice(merge(true), ["dev-a"]).cached).toBe(true);
+    expect(filterByDevice(merge(false), ["dev-a"]).cached).toBe(false);
   });
 });
 
@@ -98,16 +106,27 @@ describe("remembering which machines the inbox shows", () => {
     const painted = [];
     subscribers.add((snapshot) => painted.push(snapshot));
 
-    await rememberDeviceFilter("dev-b");
+    await rememberDeviceFilter(["dev-b", "dev-a"]);
 
-    expect(App.deviceFilter).toBe("dev-b");
-    expect((await uiStore.readUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:device" })).value.deviceId).toBe("dev-b");
+    expect(App.deviceFilter).toEqual(["dev-b", "dev-a"]);
+    expect((await uiStore.readUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:device" })).value.deviceIds).toEqual(["dev-b", "dev-a"]);
     expect(painted).toHaveLength(1);
 
-    await rememberDeviceFilter(null);
+    await rememberDeviceFilter([]);
 
-    expect(App.deviceFilter).toBe(null);
-    expect((await uiStore.readUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:device" })).value.deviceId).toBe(null);
+    expect(App.deviceFilter).toEqual([]);
+    expect((await uiStore.readUiRecord({ deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:device" })).value.deviceIds).toEqual([]);
     expect(painted).toHaveLength(2);
+  });
+
+  it("reads the one device a record from before multi-select names", async () => {
+    const { mountDeviceFilterCache, resetDeviceFilterCache } = await import("../src/core/deviceFilter.js");
+    const address = { deviceId: "", entityId: "", kind: "ui-filter", sub: "inbox:device" };
+    for (const [saved, expected] of [["dev-b", ["dev-b"]], [null, []]]) {
+      resetDeviceFilterCache();
+      await uiStore.writeUiRecord(address, { deviceId: saved });
+      await mountDeviceFilterCache();
+      expect(App.deviceFilter).toEqual(expected);
+    }
   });
 });

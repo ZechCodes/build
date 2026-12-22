@@ -173,7 +173,7 @@ impl<T, S: Fn(&str)> LoggedAppLock<'_, T, S> {
         let guard = self.guard.take().expect("held until unlock");
         let (held, ()) = guard.finish_hold(self.acquired_at, drop);
         after_release();
-        report_app_lock_hold(self.callsite, held, None, &self.sink);
+        report_app_lock_hold(self.callsite, held, &self.sink);
         held.elapsed
     }
 }
@@ -186,18 +186,10 @@ impl<T, S: Fn(&str)> Drop for LoggedAppLock<'_, T, S> {
     }
 }
 
-pub(super) fn report_app_lock_hold(
-    callsite: &str,
-    held: Hold,
-    released_at: Option<time::OffsetDateTime>,
-    sink: impl FnOnce(&str),
-) {
+pub(super) fn report_app_lock_hold(callsite: &str, held: Hold, sink: impl FnOnce(&str)) {
     if held.elapsed.wall > LONG_APP_HOLD {
         use std::fmt::Write;
         let mut line = format!("app_lock_hold={callsite}/{:.1}", held.elapsed.wall_ms());
-        if let Some(at) = released_at {
-            write!(line, " released_at={}", crate::logline::stamp_at(at)).unwrap();
-        }
         write!(line, " cpu_ms={}", held.elapsed.cpu_ms()).unwrap();
         held.append_usage(&mut line);
         sink(&line);

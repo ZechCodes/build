@@ -11,18 +11,20 @@ const LAYOUT = "Rift requires the project to be a standalone Git repository, not
 const SIZES = [{ label: "desktop", width: 1280, height: 820 }, { label: "phone", width: 390, height: 760 }];
 const MODULES = {
   app: "src/app.js", contexts: "src/core/deviceContexts.js",
-  cache: "src/core/localCache.js", modal: "src/views/settingsModal.js",
+  cache: "src/core/localCache.js", page: "src/views/deviceSettingsPage.js",
   events: "src/core/changeEvents.js",
 };
 
 /** Two machines, each a script of install answers the test can move along. */
 function standUp(page, status) {
   return page.evaluate(async (first) => {
-    const { app, contexts, cache, modal, events } = window.__layoutModules;
+    const { app, contexts, cache, page, events } = window.__layoutModules;
     const names = { laptop: "Laptop", studio: "Studio Mac" };
     const devices = Object.entries(names).map(([id, name]) => ({ id, name, status: "online", fingerprint: "fixture-key" }));
     app.App.devices = devices;
-    app.App.route = { name: "device", id: "laptop" };
+    app.App.gated = false;
+    history.replaceState(null, "", "#/device/laptop/settings/isolation");
+    app.initRouter();
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
     const greeting = { api_version: "3.57.0", capabilities: ["rift.install"], bridge_epoch: "fixture" };
     window.__bridges = {};
@@ -54,7 +56,7 @@ function standUp(page, status) {
         },
       });
     }
-    modal.renderSettingsModal();
+    void page.renderDeviceSettingsPage();
     // The page is already open when the machines say what they can do.
     for (const { id } of devices) await events.greetBridge(async () => greeting, { deviceId: id });
   }, status);
@@ -203,7 +205,7 @@ for (const { outcome, change } of [
       await page.locator("[data-rift=action]", { hasText: "Check again" }).click();
       await page.waitForFunction(() => window.__bridges.laptop.calls.some(([method]) => method === "bridge.install_rift"));
 
-      await page.locator('[data-settings-device="studio"]').click();
+      await page.locator('a[data-settings-device="studio"]').click();
       await says(page, "Rift was not installed.");
       await page.waitForFunction(() => document.querySelector("[data-isolation=select]").value === "worktree");
       const before = await shown(page);

@@ -19,7 +19,7 @@ export const SELECT_SOURCES = {
   "core/httpTransportControls.js": "device settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
   "core/inboxCreateAgentForm.js": "groupedInbox.test.js / workspace picker",
-  "core/inboxFilterMenu.js": "groupedInbox.test.js / device, project and type filters",
+  "core/inboxFilterPanel.js": "groupedInbox.test.js / grouping and type filters",
   "core/isolation.js": "device settings / project settings",
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",
@@ -134,8 +134,8 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     m.defaults.mountHarnessDefaults(root, { catalog });
   }
   if (name === "device settings") {
-    root.innerHTML = '<div id="device-projects-panel"></div><div id="device-bridge-panels"></div>';
-    disposers.push(m.panels.standUpDevicePanels({ projectsHost: root.firstElementChild, bridgeHost: root.lastElementChild, callRpc, device }));
+    root.innerHTML = `<div id="device-bridge-panels">${m.panels.devicePanelHostsHtml()}</div>`;
+    disposers.push(m.panels.standUpDevicePanels({ bridgeHost: root.firstElementChild, callRpc, device }));
     const transportHost = document.createElement("section");
     root.append(transportHost);
     disposers.push(m.httpControls.mountHttpTransportControls(transportHost, device.id));

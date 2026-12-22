@@ -109,16 +109,20 @@ function listedAgents({ projects, workspaces, items, runs }) {
   return [...inWorkspaces, ...inProjects];
 }
 
-function chatRows(input) {
+function chatRows(input, isListed) {
   const projectNames = new Map(input.projects.map((project) => [project.projectKey, projectNameOf(project)]));
   const rows = new Map();
   for (const listed of listedAgents(input)) {
-    if (!listed.agent?.id || !conversationIsWatched(listed.agent)) continue;
+    if (!listed.agent?.id || !isListed(listed.agent)) continue;
     const row = chatRow(listed, projectNames);
     if (!rows.has(row.key)) rows.set(row.key, row);
   }
   return [...rows.values()];
 }
+
+/** Every agent the cached rosters name, watched or not, as a chat row each. */
+export const everyAgentRow = ({ projects = [], workspaces = [], items = [], runs = [] } = {}) =>
+  chatRows({ projects, workspaces, items, runs }, () => true);
 
 export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
 const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
@@ -129,7 +133,7 @@ const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK
  * `tasks` are the caller's watched task rows, finished ones included.
  */
 export function inboxConversations({ projects = [], workspaces = [], items = [], runs = [], tasks = [] } = {}) {
-  return [...chatRows({ projects, workspaces, items, runs }), ...tasks.map(taskRow)];
+  return [...chatRows({ projects, workspaces, items, runs }, conversationIsWatched), ...tasks.map(taskRow)];
 }
 
 const sameDevice = (row, route) => row.deviceId === route.deviceId;

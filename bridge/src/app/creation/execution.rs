@@ -81,8 +81,9 @@ fn execute_claimed(
         .map_err(string)?
     {
         if matches!(record.state.as_str(), "succeeded" | "failed") {
-            claims::lock(state, "creation.release", &record.execution)
-                .release_creation_workspace(&record.execution);
+            let mut app = claims::lock(state, "creation.release", &record.execution);
+            state.creation_dispatches.settle(&record.operation_id);
+            app.release_creation_workspace(&record.execution);
         }
     }
     Ok(())

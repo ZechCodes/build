@@ -23,6 +23,7 @@ pub(super) use admission_recovery::SimulatedCrash;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Boundary {
     AdmissionPrepared,
+    DispatchAdmitted,
     EnvironmentPersisted,
     SourceStarted,
     SourcePrepared,
@@ -103,7 +104,7 @@ impl Fixture {
             state,
             store,
         } = self;
-        drop(state);
+        close_state(state);
         drop(store);
         let context =
             HarnessContext::resolved(_root.path().join("mcp.sock"), _root.path().to_path_buf())
@@ -150,6 +151,19 @@ impl Fixture {
     }
     fn run(&self, id: &str) {
         execute(&self.state, self.record(id)).unwrap();
+    }
+}
+/// A deferred Device settle owns the state on its own thread and may still be
+/// writing, so the database is only free once no other owner is left.
+fn close_state(mut state: Arc<AppMutex>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while let Err(shared) = Arc::try_unwrap(state) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background work still owns the closed app"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        state = shared;
     }
 }
 fn operation(n: u128) -> String {

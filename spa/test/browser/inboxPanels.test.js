@@ -51,9 +51,15 @@ const clippedSelectors = (page) => page.locator(".inbox-filter-row").evaluate((r
     return context.measureText(select.selectedOptions[0].text).width
       > select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
   }).map((select) => select.selectedOptions[0].text);
-  const presses = [...row.querySelectorAll(".fmenu-press-label")].filter((label) => label.scrollWidth > label.clientWidth)
+  const presses = [...row.querySelectorAll(".fmenu-press-label > *")].filter((label) => label.scrollWidth > label.clientWidth)
     .map((label) => label.textContent);
   return [...selects, ...presses];
+});
+
+/** How a selector's field is drawn, apart from its border. */
+const fieldFace = (locator) => locator.evaluate((element) => {
+  const { backgroundColor, backgroundImage } = getComputedStyle(element);
+  return { backgroundColor, backgroundImage };
 });
 
 const TWO_ROWS = [["group", "project"], ["kind", "device"]];
@@ -117,11 +123,18 @@ it("narrows by several projects, names them, and clears them all", async () => {
     await openInboxFilters(page);
     expect(await count.innerText()).toBe("6 conversations");
     expect(await projects.innerText()).toBe("All Projects");
+    const atRest = await fieldFace(projects);
+    expect(atRest.backgroundImage).toContain("gradient");
+    await projects.hover();
+    expect(await fieldFace(projects)).toEqual(atRest);
     await toggleInboxFilter(page, "project", projectKey("live-project"));
     expect(await projects.innerText()).toBe("Build");
     expect(await count.innerText()).toBe("3 conversations");
     await toggleInboxFilter(page, "project", projectKey("quiet-project"));
-    expect(await projects.innerText()).toBe("Build & 1 more");
+    expect(await projects.textContent().then((text) => text.trim())).toBe("Build & 1 more");
+    const more = projects.locator(".fmenu-press-more");
+    expect((await box(more)).right).toBeLessThanOrEqual((await box(projects.locator(".fmenu-press-label"))).right + 0.5);
+    expect((await box(projects.locator(".fmenu-press-name"))).width).toBeGreaterThan(12);
     expect(await count.innerText()).toBe("6 conversations");
     await panel(page).getByRole("combobox", { name: "Type" }).selectOption("task");
     expect(await count.innerText()).toBe("2 conversations");

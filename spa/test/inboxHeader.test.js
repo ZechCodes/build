@@ -29,8 +29,8 @@ function hosted(extra, firstPaint) {
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-title", "inbox-tool", "inbox-tool", "inbox-add", "inbox-divider", "inboxLayoutSlot",
-      "inbox-panel inbox-filter-panel", "inbox-panel search-stub"]);
+    .toEqual(["inbox-title", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
+      "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
   expect(host.querySelector(".inbox-title").textContent.trim()).toBe("Inbox");
   const search = host.querySelector("[data-inbox-search]");
   expect(search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");

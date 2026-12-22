@@ -35,7 +35,7 @@ it.each([true, false])("renders navigation and inbox from a device snapshot, wit
   const { globalDestinations } = await import("../src/core/navigationPickerModel.js");
   const { projects } = globalDestinations(navigationCatalog(feed), context);
   expect(projects.map(row => row.key).sort()).toEqual([`${deviceId}/proj-1`, `${deviceId}/proj-2`]);
-  expect(projects.map(row => row.addedFolders)).toEqual([null, null]);
+  expect(projects.map(row => row.addedFolders)).toEqual(explicitAdded ? [0, 0] : [null, null]);
   const { toolbarIdentity, workspaceMenuModel } = await import("../src/core/toolbarModel.js");
   const { projectEnvironmentIdentity } = await import("../src/core/environmentIdentity.js");
   const { toolbarHtml } = await import("../src/core/toolbarRender.js");

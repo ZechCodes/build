@@ -151,7 +151,13 @@ fn connect(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let transaction = connection.transaction()?;
     match transaction.pragma_query_value(None, "user_version", |row| row.get(0))? {
         0 => transaction.execute_batch(SCHEMA)?,
-        SCHEMA_VERSION => {}
+        // Unreleased builds kept minutes, which nothing reads or tidies now.
+        SCHEMA_VERSION => {
+            transaction.execute(
+                "DELETE FROM buckets WHERE width NOT IN (?1, ?2)",
+                params![FINE_SECONDS, COARSE_SECONDS],
+            )?;
+        }
         // Written by a newer bridge, which may still want it.
         _ => return Err(rusqlite::Error::InvalidQuery),
     }

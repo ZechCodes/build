@@ -263,6 +263,84 @@ fn old_buckets_go_and_the_file_stays_bounded() {
 }
 
 #[test]
+fn seconds_are_kept_for_two_days_of_steady_readings() {
+    let mut device = Device::new();
+    for _ in 0..50 * 60 {
+        device.pass(MINUTE);
+        device.cpu(10.0);
+        device.history.maintain(device.now);
+    }
+    let (rows, oldest): (i64, i64) = rusqlite::Connection::open(device.path())
+        .unwrap()
+        .query_row(
+            "SELECT count(*), min(start) FROM buckets WHERE width = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    // Tidied hourly, so up to an hour more than two days is there.
+    assert!(oldest >= device.now.wall - 49 * HOUR, "{oldest}");
+    assert!((48 * 60..=49 * 60 + 1).contains(&rows), "{rows}");
+    let day: u64 = device
+        .points(HistoryRange::Day)
+        .iter()
+        .map(|point| point.samples)
+        .sum();
+    assert_eq!(day, 24 * 60 + 1);
+}
+
+#[test]
+fn long_ranges_count_each_reading_once_while_now_is_worked_out_again() {
+    let mut device = Device::new();
+    let mut readings = 0;
+    for _ in 0..187 {
+        device.pass(MINUTE);
+        device.cpu(10.0);
+        device.history.maintain(device.now);
+        readings += 1;
+    }
+    let counted = |device: &Device| {
+        [HistoryRange::Week, HistoryRange::Month].map(|range| {
+            let points = device.points(range);
+            assert!(points.iter().all(|point| point.maximum == 10.0));
+            points.iter().map(|point| point.samples).sum::<u64>()
+        })
+    };
+    assert_eq!(counted(&device), [readings; 2]);
+    // Ahead by less than the 15 minutes, so it lands in the bucket holding now.
+    device.now.wall += 5 * MINUTE;
+    device.cpu(99.0);
+    device.read(HistoryRange::Hour);
+    device.now.wall -= 5 * MINUTE;
+    assert_eq!(counted(&device), [readings; 2]);
+}
+
+#[test]
+fn minutes_kept_by_an_unreleased_build_are_dropped() {
+    let mut device = Device::new();
+    device.cpu(10.0);
+    device.history.maintain(device.now);
+    let connection = rusqlite::Connection::open(device.path()).unwrap();
+    connection
+        .execute(
+            "INSERT INTO buckets VALUES ('cpu', 60, ?1, 4, 396, 99, ?1, ?1, NULL)",
+            [NOON],
+        )
+        .unwrap();
+    device.restart();
+    for range in [HistoryRange::Hour, HistoryRange::Month] {
+        let points = device.points(range);
+        assert_eq!((points[0].samples, points[0].maximum), (1, 10.0));
+    }
+    let left: i64 = connection
+        .query_row("SELECT count(*) FROM buckets WHERE width = 60", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn a_clock_that_jumps_ahead_and_back_deletes_nothing() {
     let mut device = Device::new();
     device.cpu(10.0);
@@ -428,8 +506,10 @@ fn recording_does_not_wait_for_the_file() {
 #[test]
 fn a_long_outage_keeps_a_bounded_number_of_readings() {
     let mut device = Device::new();
+    std::fs::write(device.path(), "this is not a database ".repeat(100)).unwrap();
     for _ in 0..4200 {
         device.cpu(10.0);
+        device.history.maintain(device.now);
         device.pass(MINUTE);
     }
     let batch = device.history.pending.lock().unwrap().take();

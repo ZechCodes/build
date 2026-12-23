@@ -356,7 +356,7 @@ it("offers App alone, and says so, when no device is paired", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, { devices: [], hash: "#/account/settings" });
     await choice(page).click();
-    await page.getByText("No paired devices").waitFor();
+    await page.locator("[data-settings-scopes]").getByText("No paired devices").waitFor();
     expect(await page.locator("[data-settings-scopes] a").count()).toBe(1);
     await captureLayout(page, "settings-switch-no-devices-390.png");
     await page.keyboard.press("Tab");

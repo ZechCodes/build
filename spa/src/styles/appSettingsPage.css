@@ -84,6 +84,11 @@
   margin-bottom: .75rem;
 }
 
+/* The narrow column cannot always hold "Search <device> settings". */
+.app-settings-index input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
 .app-settings-index nav:not([hidden]),
 .app-settings-index ul {
   display: grid;

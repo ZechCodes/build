@@ -1,9 +1,9 @@
 // The view area's toolbar: where you are standing, how to go somewhere else,
 // and what the work you are standing in is doing.
 //
-// Project ancestry stays tied to the active route. The workspace control opens
-// a picker of the standing project's workspaces, focused inside the activating
-// gesture, with persistence following the interaction.
+// Project ancestry stays tied to the active route. The Agents control opens a
+// menu of the standing project's agents and workspaces, focused inside the
+// activating gesture, with persistence following the interaction.
 //
 // It also owns the global search (core/globalSearch.js), which looks through
 // the same snapshot: the Inbox borrows it for its Search button, and Ctrl+K or
@@ -25,13 +25,12 @@
 // a tick it has nothing new to say.
 
 import { $ } from "../dom.js";
-import { esc } from "./text.js";
 import { App, go } from "../app.js";
 import { subscribeFeed } from "./taskFeed.js";
 import { notifyError } from "./notify.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets } from "./createWorkspaceTargets.js";
-import { toolbarIdentity, toolbarDestinationModel, workspaceMenuModel } from "./toolbarModel.js";
+import { toolbarIdentity, toolbarDestinationModel } from "./toolbarModel.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { filterByDevice } from "./deviceFilter.js";
 import { deviceKey, routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
@@ -40,7 +39,9 @@ import { uiAddress, watchUiState } from "./localUiState.js";
 import { patchList } from "./patchList.js";
 import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
 import { navigationCatalog } from "./navigationModel.js";
-import { reconcilePickerOrder } from "./navigationPickerModel.js";
+import { agentMenuModel, createHeldOrder } from "./agentMenuModel.js";
+import { agentMenuEntries, agentMenuShellHtml, agentSearchLabel, createLabel } from "./agentMenuView.js";
+import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
 import { isSearchShortcut } from "./searchShortcut.js";
@@ -58,7 +59,6 @@ import "../styles/shell.css";
 import { workspaceLockState, paintWorkspaceLock } from "./workspaceLock.js";
 import { watchWorkspaceLockSupport } from "./workspaceLockSupport.js";
 import "../styles/workspace-lock.css";
-import { fieldTraits } from "./fieldTraits.js";
 import { subscribeCache } from "./localCache.js";
 import { NO_REVIEW_SUPPORT, readReviewSupport, reviewSupportAddress } from "./taskReviewSupport.js";
 
@@ -67,12 +67,10 @@ import { projectEnvironmentIdentity } from "./environmentIdentity.js";
 
 import { closeWorkspaceActions, paintWorkspaceActions } from "./toolbarWorkspaceActions.js";
 import { positionToolbarPopup, watchToolbarPopup } from "./toolbarPopup.js";
-import { ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH } from "./icons.js";
-import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 
 const SCOPE_ADDRESS = uiAddress({ view: "toolbar", kind: "filter", sub: "project" });
 const MENU_ADDRESS = uiAddress({ view: "toolbar", kind: "menu", sub: "jump" });
-const WORKSPACE_SWITCHER = '[data-select="workspace"]';
+const AGENTS_CONTROL = '[data-select="agents"]';
 
 // Every machine's rows: where you are standing, and what the project menu lists.
 let feed = { items: [], projects: [] };
@@ -359,8 +357,8 @@ const standingProject = () => ({ id: App.route.projectId, deviceId: App.route.de
 const plainActivation = (event) => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0;
 
 function wireToolbar(host) {
-  const control = host.querySelector(WORKSPACE_SWITCHER);
-  if (control) wireWorkspaceSwitcher(control);
+  const control = host.querySelector(AGENTS_CONTROL);
+  if (control) wireAgentsControl(control);
   const project = host.querySelector("[data-project-return]");
   if (project) project.onclick = (event) => {
     if (!plainActivation(event)) return;
@@ -372,14 +370,14 @@ function wireToolbar(host) {
   };
 }
 
-function wireWorkspaceSwitcher(control) {
+function wireAgentsControl(control) {
   if (open) {
     open.trigger = control;
     control.setAttribute("aria-expanded", "true");
   }
   control.onclick = (event) => {
     event.stopPropagation();
-    // A switcher on the page puts the floating panel away.
+    // A menu on the page puts the floating panel away.
     setPanelOpen(false);
     togglePicker(control);
   };
@@ -490,7 +488,7 @@ function menuShell() {
   element.className = "tbmenu tb-picker";
   element.setAttribute("role", "dialog");
   element.setAttribute("aria-modal", "true");
-  element.setAttribute("aria-label", "Switch workspace");
+  element.setAttribute("aria-label", "Agents");
   document.body.append(element);
   return element;
 }
@@ -525,7 +523,8 @@ const localScopeKey = () => routeProjectKey(App.route) || scopedProject()?.proje
 
 function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus = false }) {
   const element = menuShell();
-  open = { element, trigger, query, projectKey, previousFocus: document.activeElement };
+  open = { element, trigger, query, projectKey, previousFocus: document.activeElement,
+    order: createHeldOrder(), showBackground: false };
   open.dismiss = watchToolbarPopup(element, pickerAnchor,
     (restoreFocus) => closeMenu({ restoreFocus }), { trigger: () => open?.trigger });
   trigger?.setAttribute("aria-expanded", "true");
@@ -534,16 +533,21 @@ function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus =
   paintMenu();
 }
 
+// Records written before the Agents menu name the workspace menu it replaced.
+const SAVED_MENUS = ["agents", "workspace"];
+
 /** The query a saved menu was left with, if it stood in this project. Older
  *  navbar records could hold a browsed one. */
-const savedQuery = (saved, projectKey) =>
-  saved.list === "workspaces" && saved.projectKey === projectKey && typeof saved.query === "string" ? saved.query : "";
+function savedQuery(saved, projectKey) {
+  const local = saved.select === "agents" || saved.list === "workspaces";
+  return local && saved.projectKey === projectKey && typeof saved.query === "string" ? saved.query : "";
+}
 
 function applyMenuRecord(saved) {
   // The active gesture owns its dialog. A stale persistence echo cannot rescope it.
   // Older records could hold the global list, which is the search's now.
-  if (open || !scopeReady || !saved?.open || saved.select !== "workspace") return;
-  const anchor = visibleElement($("#toolbar")?.querySelector(WORKSPACE_SWITCHER));
+  if (open || !scopeReady || !saved?.open || !SAVED_MENUS.includes(saved.select)) return;
+  const anchor = visibleElement($("#toolbar")?.querySelector(AGENTS_CONTROL));
   if (!anchor) return;
   const projectKey = localScopeKey();
   openPicker(anchor, { query: savedQuery(saved, projectKey), projectKey });
@@ -551,26 +555,30 @@ function applyMenuRecord(saved) {
 
 function saveOpenMenu() {
   const { query, projectKey } = open;
-  persistMenu({ open: true, select: "workspace", list: "workspaces", query, projectKey });
+  persistMenu({ open: true, select: "agents", query, projectKey });
 }
 
-/// The open menu's workspaces. Repainted in place as the query
-/// changes and as the feed moves, so a menu left open does not go stale.
+/// The open menu's agents and workspaces. Repainted in place as the query
+/// changes and as the feed moves, so a menu left open does not go stale, and
+/// kept in the order it opened with (core/agentMenuModel.js).
 ///
 /// The frame is built once, and only the rows are reconciled — matched by the
-/// workspace each one names. So the box
+/// agent or workspace each one names. So the box
 /// being typed into is never replaced, the caret in it never moves, and a feed
 /// tick under an open menu redraws only the rows that actually changed.
 function paintMenu() {
   if (!open) return;
   const group = scopedGroup();
-  const signature = JSON.stringify([open.query, open.projectKey, open.finishedOpen]);
-  const next = workspaceMenuEntries(group);
-  const entries = open.query.trim() && signature === open.orderSignature ? reconcilePickerOrder(open.entries, next) : next;
-  open.orderSignature = signature;
-  open.entries = entries;
-  reconcileMenuRows(entries);
-  updateWorkspaceDetails(group);
+  const { query, order, showBackground, finishedOpen } = open;
+  const model = agentMenuModel({
+    workspaces: group?.workspaces, agents: menuAgents(), currentKey: routeWorkspaceKey(App.route),
+    visits, order, query, showBackground,
+  });
+  open.bestMatch = model.bestMatch;
+  reconcileMenuRows(agentMenuEntries(model, {
+    searching: Boolean(query.trim()), finishedOpen: Boolean(finishedOpen), listed: group?.roster.present,
+  }));
+  updateMenuFrame(group);
   positionToolbarPopup(open.element, pickerAnchor());
 }
 
@@ -589,7 +597,7 @@ function reconcileMenuRows(entries) {
   list.scrollTop = scroll;
 }
 
-function updateWorkspaceDetails(group) {
+function updateMenuFrame(group) {
   open.element.querySelector("[data-manage-workspaces]").hidden = !group;
   updateScopedSearchLabel(group);
   const label = open.element.querySelector('[data-create="workspace"] .mt');
@@ -599,13 +607,17 @@ function updateWorkspaceDetails(group) {
 
 function mountMenuShell(group) {
   const { element } = open;
-  element.innerHTML = workspaceMenuShellHtml(group);
+  element.innerHTML = agentMenuShellHtml(group, open.query);
   element.onclick = onMenuClick;
   element.onkeydown = onMenuKeydown;
   element.querySelector(".tb-filter").oninput = (event) => {
     open.query = event.target.value;
     paintMenu();
     saveOpenMenu();
+  };
+  element.querySelector("[data-background-agents]").onchange = (event) => {
+    open.showBackground = event.target.checked;
+    paintMenu();
   };
 }
 
@@ -616,16 +628,26 @@ async function navigateToSelection(selected) {
   if (App.route === route && !target.current) await navigateDestination(target.route, selected);
 }
 
+/** Open an agent's conversation beside the page, which stays where it is. */
+function pickAgent(element) {
+  const row = menuAgents().find((agent) => agent.key === element.dataset.agent);
+  closeMenu({ restoreFocus: true });
+  if (!row) {
+    notifyError("Agent is no longer available.", "Open Agents again to see who is working.");
+    return;
+  }
+  const host = openSearchedConversation({ target: row });
+  if (host && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
+}
+
 function pickWorkspace(element) {
-  if (!element) return false;
   const selected = scopedGroup()?.workspaces.find((candidate) => candidate.key === element.dataset.workspace);
   closeMenu({ restoreFocus: true });
   if (!selected) {
     notifyError("Workspace is no longer available.", "Use the project breadcrumb to return to the project.");
-    return true;
+    return;
   }
   void navigateToSelection(selected);
-  return true;
 }
 
 function destinationStillAvailable(destination) {
@@ -675,11 +697,17 @@ function movePickerFocus(event) {
   rows.at(next % rows.length)?.focus();
 }
 
+/** What Enter in the search opens: the row the words name best, else the first. */
+function searchedRow() {
+  const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
+  return rows.find(({ dataset }) => (dataset.agent || dataset.workspace) === open.bestMatch) || rows[0];
+}
+
 function onMenuKeydown(event) {
   if (event.key === "Tab") return cycleMenuTab(event);
   if (event.key === "Enter" && document.activeElement.matches(".tb-filter")) {
     event.preventDefault();
-    pickerRows(open.element.querySelector(".tbmenu-list"))[0]?.click();
+    searchedRow()?.click();
     return;
   }
   movePickerFocus(event);
@@ -695,6 +723,8 @@ const MENU_ACTIONS = [
   ["[data-manage-workspaces]", manageWorkspaces],
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ["[data-create]", () => openCreate()],
+  ["[data-agent]", pickAgent],
+  ["[data-workspace]", pickWorkspace],
 ];
 
 function onMenuClick(event) {
@@ -702,8 +732,7 @@ function onMenuClick(event) {
   if (target.closest("a") && !plainActivation(event)) return;
   if (target.closest("a")) event.preventDefault();
   const action = MENU_ACTIONS.find(([selector]) => target.closest(selector));
-  if (action) return action[1](target.closest(action[0]));
-  pickWorkspace(target.closest("[data-workspace]"));
+  action?.[1](target.closest(action[0]));
 }
 
 /** The local footer presets its project. The global keyboard shortcut opens
@@ -733,75 +762,14 @@ const globalCatalog = (includeFinished = false) => navigationCatalog(feed, {
 });
 const scopedGroup = () => globalCatalog(true).projects.find((group) => group.key === open?.projectKey);
 const localProject = () => projectFor(open?.projectKey) || scopedGroup()?.destination.project;
-
-function workspaceMenuEntries(group) {
-  const workspaces = group?.workspaces || [];
-  const destinations = new Map(workspaces.map((row) => [row.key, row]));
-  const rows = workspaceMenuModel({
-    workspaces: workspaces.map((row) => row.workspace), projectKey: open.projectKey, workspaceKey: routeWorkspaceKey(App.route),
-    query: open.query, visits, environmentsSupported: true,
-  });
-  if (!rows.length) return [noWorkspacesEntry(group)];
-  const finished = rows.filter((row) => row.status === "finished" && !row.current);
-  const active = rows.filter((row) => row.status !== "finished" || row.current);
-  return [
-    { key: "workspace-heading", html: '<div class="tb-group tb-workspace-heading"><strong>Workspaces</strong><span>Most recent first</span></div>' },
-    ...active.map((row) => workspaceEntry(row, destinations.get(row.workspaceKey), "active")),
-    ...finishedWorkspaceEntries(finished, destinations),
-  ];
-}
-
-function noWorkspacesEntry(group) {
-  const empty = open.query.trim() ? "No workspace by that name." : group?.roster.present ? "No workspaces in this project" : "No cached workspaces yet";
-  return { key: "none", html: `<div class="tb-none dim">${empty}</div>` };
-}
-
-function finishedWorkspaceEntries(finished, destinations) {
-  if (!finished.length) return [];
-  const expanded = !!open.finishedOpen || !!open.query.trim();
-  const heading = { key: "finished", groupKey: "finished", html: `<button class="mi tb-finished-fold" data-finished-fold type="button" aria-expanded="${expanded}">
-    <span aria-hidden="true">${ICON_CHEVRON_LEFT}</span> Finished (${finished.length})</button>` };
-  return [heading, ...(expanded ? finished.map((row) => workspaceEntry(row, destinations.get(row.workspaceKey), "finished")) : [])];
-}
-
-function workspaceEntry(workspace, destination, groupKey) {
-  const current = workspace.current ? ' aria-current="page"' : "";
-  const state = workspace.current ? `Current <span aria-hidden="true">${ICON_CHECK}</span>` : esc(destination.statusText);
-  return { key: `workspace:${destination.key}`, groupKey,
-    html: `<a class="mi tb-workspace-row${workspace.current ? " current" : ""}" data-workspace="${esc(destination.key)}"
-      href="${esc(destination.hash)}" title="${esc(workspace.name)}"${current}>
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="mt">${esc(workspace.name)}</span></span>
-      <span class="md">${state}</span></a>` };
-}
-
-const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
-const createButton = (label) => `<button class="mi" data-create="workspace" type="button"><span aria-hidden="true">${ICON_PLUS}</span><span class="mt">${esc(label)}</span></button>`;
-
-function workspaceSearchLabel(group) {
-  return `Search workspaces in ${group?.name || "this project"}`;
-}
+const menuAgents = () => everyAgentRow(feed).filter((agent) => agent.projectKey === open.projectKey);
 
 function updateScopedSearchLabel(group) {
   const filter = open.element.querySelector(".tb-filter");
-  const label = workspaceSearchLabel(group);
+  const label = agentSearchLabel(group);
   if (filter.placeholder === label) return;
   filter.placeholder = label;
   filter.setAttribute("aria-label", label);
-}
-
-function searchField(label) {
-  return `<label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
-    <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(open.query)}"
-      aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>`;
-}
-
-function workspaceMenuShellHtml(group) {
-  return `${searchField(workspaceSearchLabel(group))}
-    <div class="tbmenu-list"></div>
-    <div class="tbmenu-foot">
-      ${createButton(createLabel(group))}
-      <button class="mi" data-manage-workspaces type="button">Manage</button>
-    </div>`;
 }
 
 // ---- mounting ----------------------------------------------------------------

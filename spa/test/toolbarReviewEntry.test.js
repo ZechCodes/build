@@ -295,7 +295,7 @@ describe("current breadcrumb and picker destinations", () => {
     await initToolbar();
     openPicker();
     const current = menu().querySelector('[data-workspace="device/workspace"]');
-    expect(current.classList.contains("current")).toBe(true);
+    expect(current.getAttribute("aria-current")).toBe("page");
     current.click();
     await vi.waitFor(() => expect(menu()).toBeNull());
     expect(state.go).not.toHaveBeenCalled();

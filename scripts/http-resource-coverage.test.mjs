@@ -559,6 +559,10 @@ const sourceFingerprintParts = {
   "core/projectAgentSetting.js": ["cf7d410a", "f3bc1eb4", "1b4e7833", "9dc4cf50", "23b01280", "01636e27", "72e8edb1", "e4a7e379"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
+  // #277: calls the reading function its view hands it; names no method.
+  "core/projectDetails/keepFresh.js": ["ab4d2a37", "430879a4", "a940d8c3", "8205efc3", "fef75f14", "f4c5528c", "36f018e7", "5a2ca9b8"],
+  // #277: every ask() names its method literally and passes it unchanged to one context.rpc. The support check before it sends nothing.
+  "core/projectDetails/records.js": ["64b3cc6e", "fa8fd2e5", "d2a7724f", "f9f8232e", "28acd452", "0a4b98f5", "cc7aca81", "d75423f1"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
   "core/pushKeySync.js": ["9c4a13ad", "28d06984", "f41e9569", "4d10c2a2", "3bc8bdc9", "e7abf450", "dccba048", "c536464d"],
@@ -724,9 +728,13 @@ const sourceFingerprintParts = {
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
+  // #277: names project.activity only to look up support; reads go through core/projectDetails/records.js.
+  "views/deviceDashboard/activityCalendar.js": ["de414d16", "e7ba9074", "be2167bc", "d5c0c56b", "d3e2c43c", "504ebb89", "01a09024", "64d2bee7"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
   // #324: drawn in the dialog's own host; no RPC edge changed.
   "views/deviceDashboard/page.js": ["e7a0c547", "19e7a0e5", "669a3f7f", "251baf3c", "08d4892d", "d8c7edd4", "7dc8531f", "807635e4"],
+  // #277: names project.measure_disk only to look up support; the walk starts from the reader's press, through core/projectDetails/records.js.
+  "views/deviceDashboard/projectDisk.js": ["877119aa", "b69bef74", "2d7d5ea7", "5873c1d6", "1fa3c439", "b8f3df49", "1aa922ca", "892885b8"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
   "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
@@ -963,6 +971,18 @@ const dynamicSites = {
   "core/projectConsole.js": [
     "mutate ( held )",
     "mutate ( held ?. tabs || [ ] )"
+  ],
+  // #277: ask() sends the literal its caller names: project.activity, project.activity_commits (three
+  // callers), git.show, project.disk and project.measure_disk.
+  "core/projectDetails/records.js": [
+    "ask ( place )",
+    "ask ( place )",
+    "ask ( place )",
+    "ask ( place )",
+    "ask ( place )",
+    "ask ( place )",
+    "ask ( place )",
+    "context . rpc ( method )"
   ],
   "core/projectFilesRpc.js": [
     "context . rpc ( method )",

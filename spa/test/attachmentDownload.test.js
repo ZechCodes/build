@@ -149,7 +149,11 @@ describe("Download in a posted attachment's preview", () => {
   describe("while the preview is still animating away", () => {
     let animations;
     beforeEach(() => { animations = recordAnimations(); });
-    afterEach(stopRecordingAnimations);
+    // A case that fails halfway leaves its exit in the shared motion queue.
+    afterEach(async () => {
+      await settleMotion();
+      stopRecordingAnimations();
+    });
 
     const dismissals = [
       ["Close", () => lightbox().querySelector(".thread-lightbox-close").click()],
@@ -230,6 +234,19 @@ describe("a file that has no preview", () => {
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(await savedFiles()).toEqual([{ name: "memo.m4a", type: "audio/mp4", text: "three" }]);
     expect(lightbox()).toBeNull();
+  });
+
+  it("scrolls into view for the keyboard, and stays under a finger or pointer", () => {
+    const button = chip(mountList());
+    button.scrollIntoView = vi.fn();
+    const focusShown = vi.spyOn(button, "matches").mockReturnValue(false);
+    button.focus();
+    expect(button.scrollIntoView).not.toHaveBeenCalled();
+    button.blur();
+    focusShown.mockReturnValue(true);
+    button.focus();
+    expect(focusShown).toHaveBeenCalledWith(":focus-visible");
+    expect(button.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest", inline: "nearest" });
   });
 
   it("saves once while its bytes are on the way", async () => {

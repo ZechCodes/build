@@ -4,6 +4,7 @@ import { boundedJson } from "../httpFetch.js";
 import { voiceOpeningSupport, voiceWebSocketUrl } from "./descriptor.js";
 
 const canonicalTicket = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
+const validTakeover = (value) => value == null || typeof value === "string" && canonicalTicket.test(value);
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
 const ticketErrors = new Map([
   [401, "authentication"], [403, "voice_forbidden"], [429, "busy"], [503, "busy"],
@@ -71,7 +72,7 @@ export function createBrowserVoiceAccess({
   async function dial(held, { takeover, onEnd, tools, ...events }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
-    if (takeover != null && (typeof takeover !== "string" || !canonicalTicket.test(takeover))) {
+    if (!validTakeover(takeover)) {
       throw httpFailure("takeover_stale");
     }
     const { session_id, opening_generation } = held;

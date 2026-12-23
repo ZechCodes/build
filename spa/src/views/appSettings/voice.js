@@ -80,12 +80,16 @@ function showProvider({ device, model, note }, selected, support) {
   selectOptions(device, providerDevices(id, support), id);
   const available = support.get(id)?.model;
   const chosen = selected?.model || "";
-  const options = [{ value: "", text: "Choose a model" }];
+  selectOptions(model, modelOptions(chosen, available), chosen || available || "");
+  model.disabled = !available;
+  note.textContent = providerNote(id, chosen, available);
+}
+
+function modelOptions(chosen, available) {
+  const options = [];
   if (available) options.push({ value: available, text: available });
   if (chosen && chosen !== available) options.push({ value: chosen, text: `${chosen} (unavailable)` });
-  selectOptions(model, options, chosen);
-  model.disabled = options.length === 1;
-  note.textContent = providerNote(id, chosen, available);
+  return options.length ? options : [{ value: "", text: "No voice model" }];
 }
 
 function providerNote(id, chosen, available) {
@@ -125,19 +129,21 @@ function settingsForm(root, { active, read, save }) {
     for (const row of controls.rows) row.select.value = permissionOf(row);
   }
 
-  async function write(key, value, edit = { [key]: value }) {
+  async function settleWrite(key, token, success) {
+    const latest = await read().catch(() => null);
+    if (!active() || pending.get(key) !== token) return;
+    if (latest && latest.revision >= (saved?.revision ?? 0)) saved = latest;
+    pending.delete(key);
+    if (!success) controls.status.textContent = "This change could not be saved.";
+    paint();
+  }
+
+  function write(key, value, edit = { [key]: value }) {
     if (!active() || !saved) return;
     const token = { value };
     pending.set(key, token);
     controls.status.textContent = "";
-    const success = await save(edit).catch(() => false);
-    if (!active() || pending.get(key) !== token) return;
-    const latest = success ? await read().catch(() => null) : null;
-    if (!active() || pending.get(key) !== token) return;
-    if (latest && latest.revision >= saved?.revision) saved = latest;
-    pending.delete(key);
-    if (!success) controls.status.textContent = "This change could not be saved.";
-    paint();
+    void save(edit).catch(() => false).then((success) => settleWrite(key, token, success));
   }
 
   controls.enabled.onchange = () => { void write("enabled", controls.enabled.checked); };

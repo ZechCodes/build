@@ -8,7 +8,7 @@ import { sidePanelAtRest } from "./hostedChatShell.mjs";
 const modules = {
   ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
-  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/legacyPreference.js",
+  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
   http: "src/core/httpConnections.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
@@ -248,14 +248,16 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture(accountId) {
+async function mountRuntimeFixture() {
   const { app, cache, controller, contexts, http, preference, runtime, toolbar, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
   const listing = app.App.devices.map((device) => device.id === deviceId ? { ...device, transport } : device);
   app.App.devices = listing;
+  app.App.selectedDeviceId = "other-device";
   await cache.writeCached(cache.DEVICES_ADDRESS, listing);
   const support = { adapter: "edgeinstant", model: "Fixture voice", controls: 2 };
+  await cache.writeCached({ deviceId, entityId: "", kind: "voice-provider" }, support);
   const stats = { grants: 0, openings: 0, closed: 0, pcm: 0, rejected: 0 };
   let syntheticAudio;
   let track;
@@ -296,10 +298,11 @@ async function mountRuntimeFixture(accountId) {
   toolbar.initToolbar();
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
-  await preference.saveLegacyVoiceFlag(accountId, true, () => true);
+  const account = preference.captureVoiceSettingsAccount();
+  await preference.saveVoiceSettings(account, { enabled: true, provider: { deviceId, model: support.model } });
   window.__voiceRuntimeEvidence = {
     stats, trackState: () => track?.readyState, state: controller.voiceController.state,
-    disable: () => preference.saveLegacyVoiceFlag(accountId, false, () => true),
+    disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -312,7 +315,7 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
     await clearFlowPage(page);
-    await page.evaluate(mountRuntimeFixture, ACCOUNT);
+    await page.evaluate(mountRuntimeFixture);
     const phone = width === 375;
     if (phone) await page.locator(".voice-strip").click();
     const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
@@ -321,7 +324,7 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
     await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().error || window.__voiceRuntimeEvidence.stats.pcm >= 2);
     const started = await page.evaluate(() => ({ state: window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats }));
-    expect(started, JSON.stringify(started)).toMatchObject({ state: { connection: "live" }, stats: { grants: 1, openings: 1 } });
+    expect(started, JSON.stringify(started)).toMatchObject({ state: { connection: "live", destination: { deviceId: "flow-device", model: "Fixture voice" } }, stats: { grants: 1, openings: 1 } });
     await controls.getByRole("button", { name: "Mute microphone" }).click();
     const gated = await page.evaluate(() => window.__voiceRuntimeEvidence.stats.pcm);
     await page.waitForTimeout(140);
@@ -338,8 +341,9 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
     await page.evaluate(() => window.__voiceRuntimeEvidence.hide());
     if (!phone) {
       expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state().connection)).toBe("live");
-      await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
     }
+    await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+    await controls.waitFor({ state: "hidden" });
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.trackState())).toBe("ended");
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats)).toMatchObject({
       grants: 1, openings: 1, closed: 1, rejected: 0,

@@ -12,12 +12,14 @@ const reasons = new Set(["cancelled", "expired"]);
 export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind;
 const isId = (value) => typeof value === "string" && id.test(value);
 
+const validArgs = (args) => args && typeof args === "object" && !Array.isArray(args)
+  && bytes(JSON.stringify(args)) <= MAX_PAYLOAD;
+
 function callOf(frame, offered) {
   if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
-  const args = frame.arguments;
-  if (!args || typeof args !== "object" || Array.isArray(args) || bytes(JSON.stringify(args)) > MAX_PAYLOAD) invalid();
+  if (!validArgs(frame.arguments)) invalid();
   if (!Number.isInteger(frame.remaining_ms) || frame.remaining_ms < 1 || frame.remaining_ms > MAX_DEADLINE_MS) invalid();
-  return { id: frame.call_id, name: frame.name, arguments: args, remainingMs: frame.remaining_ms };
+  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms };
 }
 
 function outputOf(value) {

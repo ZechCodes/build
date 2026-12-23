@@ -1,14 +1,13 @@
 import { App } from "../../appState.js";
 import { voiceProofBrowser } from "../../config.js";
 import { onDevicesChanged } from "../../devices.js";
-import { authenticatedAccountId } from "../accountIdentity.js";
 import { onBridgeGreeted } from "../changeEvents.js";
 import { captureDeviceGreeting, knownDeviceContext, onDeviceStateChanged } from "../deviceContexts.js";
-import { creationDeviceId, deviceNameOf } from "../devicePolicy.js";
+import { deviceNameOf } from "../devicePolicy.js";
 import { deviceTransportFor, onHttpPreferencesChanged } from "../httpConnections.js";
 import { subscribeCache } from "../localCache.js";
 import { installVoiceSession, voiceController } from "./controller.js";
-import { watchLegacyVoiceFlag } from "./legacyPreference.js";
+import { captureVoiceSettingsAccount, watchVoiceSettings } from "./settings.js";
 import { mountVoiceLifecycle } from "./lifecycle.js";
 import { captureVoiceAuthority } from "./authority.js";
 import { connectVoiceSession } from "./session.js";
@@ -24,19 +23,23 @@ export function resetVoiceRuntime() {
 
 export function mountVoiceRuntime() {
   resetVoiceRuntime();
-  const accountId = authenticatedAccountId();
-  if (!accountId || !voiceProofBrowser()) return;
-  const epoch = App.accountEpoch;
+  const account = captureVoiceSettingsAccount();
+  if (!account || !voiceProofBrowser()) return;
   let active = true;
-  const current = () => active && epoch === App.accountEpoch && authenticatedAccountId() === accountId;
+  const current = () => active && account.current();
   let disposeSession;
-  const unsubscribe = watchLegacyVoiceFlag(accountId, (enabled) => {
-    if (enabled) disposeSession ||= mountAccountVoice(current);
-    else {
+  let provider;
+  const unsubscribe = watchVoiceSettings(account, (settings) => {
+    if (!current()) return;
+    const enabled = settings?.enabled === true;
+    const chosen = enabled ? settings.provider : null;
+    if (!enabled || !sameProvider(provider, chosen)) {
       disposeSession?.();
       disposeSession = null;
     }
-  }, current);
+    provider = chosen;
+    if (enabled && !disposeSession) disposeSession = mountAccountVoice(current, provider);
+  });
   disposeRuntime = () => {
     active = false;
     unsubscribe();
@@ -44,7 +47,9 @@ export function mountVoiceRuntime() {
   };
 }
 
-function mountAccountVoice(accountCurrent) {
+const sameProvider = (first, next) => first?.deviceId === next?.deviceId && first?.model === next?.model;
+
+function mountAccountVoice(accountCurrent, provider) {
   let disposed = false;
   let authority;
   const current = () => !disposed && accountCurrent();
@@ -61,7 +66,7 @@ function mountAccountVoice(accountCurrent) {
     if (authority && (!current() || !authority.current())) voiceController.interrupt("scope_ended");
   };
   const stopLifecycle = mountVoiceLifecycle(voiceController);
-  const stopProvider = followProvider(current, retireLostAuthority);
+  const stopProvider = followProvider(current, retireLostAuthority, provider);
   const stopDeviceState = onDeviceStateChanged(retireLostAuthority);
   return () => {
     disposed = true;
@@ -73,59 +78,41 @@ function mountAccountVoice(accountCurrent) {
   };
 }
 
-function followProvider(current, recheck) {
-  let provider;
-  let stopCache;
+function followProvider(current, recheck, provider) {
+  const device = provider?.deviceId ?? null;
   let generation = 0;
 
   async function paint() {
     const reading = ++generation;
-    const device = provider;
     const model = device && await readVoiceControls(device);
     if (!current() || reading !== generation) return;
-    const destination = destinationFor(device, model);
+    const destination = model && model === provider.model ? destinationFor(device, model) : null;
     const prior = voiceController.state().destination;
     voiceController.configure({ enabled: true, providerDeviceId: device, canStart: Boolean(destination),
       destination: sameDestination(prior, destination) ? prior : destination });
   }
 
-  function remember(device) {
+  function remember() {
     const context = knownDeviceContext(device);
     const greeting = captureDeviceGreeting(context);
-    if (!greeting) return;
-    const session = context.session;
-    void rememberVoiceControls(device, session?.voiceSupport?.(), () => current() && greeting.current());
+    if (!greeting || context.session?.transport !== "http") return;
+    void rememberVoiceControls(device, context.session.voiceSupport?.(), () => current() && greeting.current());
   }
 
   function follow() {
     recheck();
-    const device = App.selectedDeviceId || creationDeviceId(App.devices);
-    // The legacy default can move with device presence after the user stops.
-    // A live session keeps its own exact authenticated Opening.
-    if (provider !== device && !isEngaged()) {
-      stopCache?.();
-      provider = device;
-      stopCache = device && subscribeCache(voiceControlsAddress(device), () => void paint());
-      if (device) remember(device);
-    }
     void paint();
   }
 
   const stopDevices = onDevicesChanged(follow);
   const stopHttp = onHttpPreferencesChanged(follow);
-  const stopGreeting = onBridgeGreeted((device) => { if (device === provider) remember(device); });
-  const stopController = voiceController.subscribe((state) => {
-    if (state.connection === "off") {
-      const next = App.selectedDeviceId || creationDeviceId(App.devices);
-      if (next !== provider) follow();
-    }
-  });
+  const stopGreeting = onBridgeGreeted((id) => { if (id === device) remember(); });
+  const stopCache = device && subscribeCache(voiceControlsAddress(device), follow);
+  if (device) remember();
   follow();
 
-  return () => { stopController(); stopHttp(); stopDevices(); stopGreeting(); stopCache?.(); };
+  return () => { stopHttp(); stopDevices(); stopGreeting(); stopCache?.(); };
 }
-
-const isEngaged = () => ["opening", "live"].includes(voiceController.state().connection);
 
 function destinationFor(deviceId, model) {
   if (!deviceId || !model) return null;

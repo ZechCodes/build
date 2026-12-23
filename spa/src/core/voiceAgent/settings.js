@@ -58,8 +58,9 @@ export function watchVoiceSettings(account, listener) {
     const value = await readVoiceSettings(account).catch(() => null);
     if (wanted === generation) { last = value; listener(last); }
   };
-  const disablingHere = (id) => {
+  const disablingHere = (id, finished) => {
     if (id !== account.id || !account.current()) return;
+    if (finished) { void refresh(); return; }
     generation += 1;
     listener(last ? { ...last, enabled: false } : null);
   };
@@ -69,13 +70,23 @@ export function watchVoiceSettings(account, listener) {
   return () => { generation += 1; unsubscribe(); disableListeners.delete(disablingHere); };
 }
 
+function beginDisable(accountId) {
+  disabling.set(accountId, (disabling.get(accountId) ?? 0) + 1);
+  for (const listener of disableListeners) listener(accountId);
+  return () => {
+    const remaining = disabling.get(accountId) - 1;
+    if (remaining) {
+      disabling.set(accountId, remaining);
+      return;
+    }
+    disabling.delete(accountId);
+    for (const listener of disableListeners) listener(accountId, true);
+  };
+}
+
 export async function saveVoiceSettings(account, edit, { useInitialPermissions = false } = {}) {
   if (!account?.current()) return false;
-  const disablingHere = edit.enabled === false;
-  if (disablingHere) {
-    disabling.set(account.id, (disabling.get(account.id) ?? 0) + 1);
-    for (const listener of disableListeners) listener(account.id);
-  }
+  const finishDisable = edit.enabled === false ? beginDisable(account.id) : null;
   try {
     return await updateUiState(voiceSettingsAddress(account.id), (value) => {
       const held = settingsFrom(value);
@@ -84,10 +95,6 @@ export async function saveVoiceSettings(account, edit, { useInitialPermissions =
         permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
     }, account.current);
   } finally {
-    if (disablingHere) {
-      const remaining = disabling.get(account.id) - 1;
-      if (remaining) disabling.set(account.id, remaining);
-      else disabling.delete(account.id);
-    }
+    finishDisable?.();
   }
 }

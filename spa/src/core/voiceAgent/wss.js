@@ -4,7 +4,7 @@ const FRAME_BYTES = 16 * 1024;
 const SEND_BYTES = 12 * 1024;
 const MEDIA_SEND_BYTES = 10 * 1024;
 const BLOCK_SAMPLES = 960;
-const WORKLET_BLOCKS = 3;
+const WORKLET_BLOCKS = 11;
 const LEASE_MS = 6000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -73,7 +73,8 @@ function wireState({ onAudio, onCut, finish, controls }) {
       if (turn <= serverRetiredTurn) badFrame();
       if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
       if (turn <= retiredTurn) return;
-      if (pending.length >= WORKLET_BLOCKS) return finish("slow_peer");
+      // Sequence the full reply even if the local playback queue is full.
+      if (pending.length >= WORKLET_BLOCKS) return;
       pending.push({ block, turn, start, end: output.end });
       const accepted = controls ? onAudio(pcm, block, { turn, start }) : onAudio(pcm, block);
       if (accepted !== true) finish("slow_peer");

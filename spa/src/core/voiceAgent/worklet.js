@@ -1,6 +1,7 @@
 const PCM_RATE = 24_000;
 const BLOCK_SAMPLES = 960;
-const QUEUE_BLOCKS = 3;
+const CAPTURE_BLOCKS = 3;
+const PLAYBACK_BLOCKS = 11;
 const CAPTURE_STALL_SECONDS = 1;
 const SAMPLE_BYTES = 2;
 const METER_INTERVAL = Math.round(sampleRate / 100);
@@ -67,7 +68,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   block = null;
   lastBlockAt = 0;
   resampler = new CaptureResampler();
-  free = Array.from({ length: QUEUE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
+  free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
 
   constructor() {
     super();
@@ -154,7 +155,7 @@ class VoicePlayback extends AudioWorkletProcessor {
   }
 
   enqueue({ id, buffer }) {
-    if (this.queued.length === QUEUE_BLOCKS) {
+    if (this.queued.length === PLAYBACK_BLOCKS) {
       this.port.postMessage({ kind: "stalled", generation: this.generation });
       return;
     }

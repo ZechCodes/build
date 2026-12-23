@@ -3,7 +3,7 @@ import { createPlaybackClock } from "./audioClock.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
-const PLAYBACK_BLOCKS = 3;
+const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
 const CAPTURE_STALL_SECONDS = 1;
 const MIC_CONSTRAINTS = {

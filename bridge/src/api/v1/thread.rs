@@ -93,6 +93,24 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             ConversationWatch
         ),
         v1_method!(
+            "conversation.snooze",
+            conversation_snooze,
+            ConversationSnoozeParams,
+            ConversationSnoozed
+        ),
+        v1_method!(
+            "conversation.unsnooze",
+            conversation_unsnooze,
+            AgentRemoveParams,
+            ConversationSnoozed
+        ),
+        v1_method!(
+            "conversation.complete",
+            conversation_complete,
+            AgentRemoveParams,
+            ConversationCompleted
+        ),
+        v1_method!(
             "conversation.reset",
             conversation_reset,
             ConversationResetParams,
@@ -403,6 +421,18 @@ pub struct AgentRemoveParams {
     pub thread_id: Option<String>,
 }
 
+/// `conversation.snooze`, since 3.62.0. `until` must be named: a future
+/// RFC3339 time, or `null` to stay quiet until the user says otherwise.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationSnoozeParams {
+    pub entity_id: String,
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub until: Option<String>,
+}
+
 /// `conversation.settings`. `max_context_tokens` must be named: a positive
 /// safe integer of tokens, `"harness_default"` (since 3.58.0, announced as
 /// `compaction.harnessDefault`) to defer to the harness's own compaction, or
@@ -678,7 +708,8 @@ pub struct AgentDigest {
     pub last_message_at: Option<String>,
     /// Since 3.56.0 (`inbox.messageFacts`): when the agent's Complete was
     /// sent, while it is the newest sent message and no turn is working.
-    /// Absent otherwise; a later message or a resumed turn clears it.
+    /// Absent otherwise; a later message or a resumed turn clears it. Since
+    /// 3.62.0 the user's own `conversation.complete` ends a chat as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
     /// What to CALL this conversation in a list: the agent's own topic, or —
@@ -726,6 +757,10 @@ pub struct AgentDigest {
     /// every other owner's agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_role: Option<String>,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Watch or not; over once its `until` has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
 }
 
 /// One conversation's bounded message sessions on a workspace or project
@@ -740,6 +775,21 @@ pub struct ConversationActivity {
 pub struct ConversationWatch {
     pub agent_id: String,
     pub watched: bool,
+}
+
+/// The snooze one conversation now has; absent when it has none.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationSnoozed {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
+}
+
+/// `conversation.complete`: when the chat ended, RFC3339.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ConversationCompleted {
+    pub agent_id: String,
+    pub ended_at: String,
 }
 
 /// `conversation.settings`: the context size one conversation compacts at.
@@ -978,6 +1028,35 @@ fn conversation_unwatch(
 ) -> Result<Answer<ConversationWatch>, ApiError> {
     guard_conversation_mutation(app, &params.entity_id, &params)?;
     answer(app.set_conversation_watched(&params.entity_id, &params.agent_id, false)).map_err(refine)
+}
+
+fn conversation_snooze(
+    app: &mut AppState,
+    params: ConversationSnoozeParams,
+) -> Result<Answer<ConversationSnoozed>, ApiError> {
+    guard_conversation_mutation(app, &params.entity_id, &params)?;
+    let snooze = app.requested_snooze(params.until.as_deref())?;
+    answer(app.set_conversation_snooze(&params.entity_id, &params.agent_id, Some(snooze)))
+        .map_err(refine)
+}
+
+fn conversation_unsnooze(
+    app: &mut AppState,
+    params: AgentRemoveParams,
+) -> Result<Answer<ConversationSnoozed>, ApiError> {
+    guard_conversation_mutation(app, &params.entity_id, &params)?;
+    answer(app.set_conversation_snooze(&params.entity_id, &params.agent_id, None)).map_err(refine)
+}
+
+fn conversation_complete(
+    app: &mut AppState,
+    params: AgentRemoveParams,
+) -> Result<Answer<ConversationCompleted>, ApiError> {
+    guard_conversation_mutation(app, &params.entity_id, &params)?;
+    if app.agent_has_turn_in_flight(&params.entity_id, &params.agent_id) {
+        return Err(ApiError::conflict("the agent is working", None));
+    }
+    answer(app.complete_conversation(&params.entity_id, &params.agent_id)).map_err(refine)
 }
 
 fn conversation_settings(

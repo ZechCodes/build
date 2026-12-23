@@ -378,10 +378,12 @@ describe("opening a task's discussion", () => {
     host.openConversation(taskRow("t-7"));
     const locked = sendButton();
     await vi.waitFor(() => expect(locked.disabled).toBe(true));
+    expect(taskChats.at(-1).options.readOnly()).toBe(true);
     host.openConversation({ ...taskRow("t-8"), projectId: "p-2", projectKey: "dev-1/p-2" });
     const send = sendButton();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(send.disabled).toBe(false);
+    expect(taskChats.at(-1).options.readOnly()).toBe(false);
   });
 
   it("opens the task's page instead where no task chat is built in", async () => {

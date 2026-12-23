@@ -258,6 +258,7 @@ function mountTask(row, context, projectOrigin) {
     header: mounted.header,
     hosted: true,
     shown: detailShown,
+    readOnly: lock.readOnly,
     onBack: closeConversation,
     onOpenInProject: openInProject,
   });

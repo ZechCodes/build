@@ -156,7 +156,7 @@ the cross-ingress leak sweep belong to #1290.
 
 ### Task secret composer and recovery evidence (#1288)
 
-**Slice score: 100/100 (5/5 composer controls).** The SPA tests use synthetic
+**Slice score: 100/100 (6/6 composer controls).** The SPA tests use synthetic
 grants and fixture bridge replies. #1290 owns qualification through the
 enabled bridge entry points.
 
@@ -167,6 +167,7 @@ enabled bridge entry points.
 | Conflict-safe body and set changes | `taskSecretComposers.test.js` checks the original UTF-8 hash, ordered old IDs, attachment-only removal confirmation, and rebasing a changed set with identical text. `trackerTaskChecklistDom.test.js` covers bridge changes while typing and checks normalized placeholder bytes. |
 | Exact replay and downgrade | `taskSecretComposers.test.js` remounts an uncertain create and comment, compares the complete original RPC payload including its UUID, and checks recovery after a fresh greeting and across a downgrade. An offline submission stays pending until a capable greeting. `taskSecretSupport.test.js` checks actual dispatch and both transport capability gates. |
 | Mixed files, secret-only comments and discard | `taskSecretComposers.test.js` keeps an ordinary file on a secret-bearing create, sends an empty-body comment carrying a secret, and revokes the staged secret on explicit discard after refusal. `taskSecretDrafts.test.js` keeps early empty stage lookups from releasing a queued upload and verifies exact staged revocation recovery. |
+| Task chat replies (#367) | The chat mounts the page's comment controls through `taskCommentSecrets.js`. `taskChatSecrets.test.js` checks the capability gate, a secret-only reply, exact replay and refusal across both surfaces, that a staged secret stays on its own task when the chat changes task, that leaving wipes an open modal, and that an archived project cannot stage. `browser/taskChatSecrets.test.js` seals a synthetic value in Chromium and finds it in no RPC argument, storage or markup. |
 
 ## Wire 3.46 release qualification (#1290)
 

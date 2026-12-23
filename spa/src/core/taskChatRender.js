@@ -21,6 +21,7 @@ import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
+import { taskCommentSecretsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
 import {
   ICON_SEND, ICON_AT_SIGN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_EXTERNAL_LINK, ICON_GIT_BRANCH, ICON_TERMINAL,
@@ -48,13 +49,15 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
   <p class="sub" id="${esc(inputId)}-terminal" data-task-comment-terminal role="status" hidden></p>
   <label class="sr-only" for="${esc(inputId)}">Reply to this task</label>
   ${composerPreviewsHtml(inputId)}
+  ${taskSecretFormStatusHtml}
   ${composerControlHtml({
     inputId, value: "", readOnly: false, placeholder: REPLY_PLACEHOLDER, attachable: true, glassy: true, voice: true,
     beforeAttach: `<div class="task-chat-mention">
         <button type="button" class="btn mini ghost task-chat-mention-press" data-task-chat-mention aria-label="Mention someone" title="Mention someone" aria-haspopup="menu" aria-expanded="false">${ICON_AT_SIGN}</button>
         <div class="task-chat-mention-menu" data-task-chat-mention-menu role="menu" hidden></div>
       </div>`,
-    right: `<button type="submit" class="composer-send task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
+    right: `<button class="btn mini" type="button" data-task-comment-discard hidden>Discard</button>
+      <button type="submit" class="composer-send task-chat-send" data-task-chat-send aria-label="Send reply" title="Send reply" disabled>${ICON_SEND}</button>`,
   })}
 </form>`;
 
@@ -130,7 +133,7 @@ const bodyHtml = (row, context) =>
   `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
     place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
     taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
-  })}</div>${attachmentListHtml(row.attachments, { className: "task-chat-attachments" })}`;
+  })}</div>${attachmentListHtml(row.attachments, { className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
 
 const questionHtml = (row, context) => `<div class="task-chat-question">
     <p class="task-chat-question-label">Question for you</p>
@@ -139,7 +142,7 @@ const questionHtml = (row, context) => `<div class="task-chat-question">
   </div>`;
 
 const messageHtml = (item, context) =>
-  `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}>
+  `<li class="task-chat-item task-chat-message${item.head ? " has-head" : ""}${item.question ? " is-question" : ""}" id="${esc(context.domId)}-${esc(item.key)}"${rowsAttribute(item)}${item.row.pending ? " data-pending-task-comment" : ""}>
   <div class="task-comment-card${item.actor?.kind === "user" ? " task-chat-user-body" : ""}">
     ${commentHeadHtml(item, context)}
     ${item.question ? questionHtml(item.row, context) : bodyHtml(item.row, context)}

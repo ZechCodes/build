@@ -820,6 +820,10 @@ pub struct FeedItemRow {
 pub struct TrackerTaskRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Watch or not; over once its `until` has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     /// Always `tracker_task`. Not `task`, which the feed already spends on
     /// the multi-stage kind and routes to another page.
     pub kind: String,

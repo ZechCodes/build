@@ -24,7 +24,7 @@ function mutationControl(node) {
 
 /** A page stood without the shell has no conversation surface. The rail mounts
  *  nothing there, and there is as little for the lock to hold. */
-const NOTHING_LOCKED = Object.freeze({ dispose() {} });
+const NOTHING_LOCKED = Object.freeze({ readOnly: () => false, dispose() {} });
 
 /** The lock without the notice, for a surface that stands apart from the
  *  project's page (#1661's conversation host): its mutation controls refuse

@@ -57,6 +57,7 @@ impl DigestCaptures {
 struct AgentDigest {
     id: String,
     watched: bool,
+    snooze: Option<crate::snooze::Snooze>,
     conversation_id: String,
     thread_id: String,
     thread_generation_revision: u64,
@@ -258,6 +259,7 @@ impl AppState {
         AgentDigest {
             id: agent.id.clone(),
             watched: agent.watched,
+            snooze: agent.snooze.clone(),
             conversation_id: agent.conversation_id().to_owned(),
             thread_id: thread.id.clone(),
             thread_generation_revision: thread.generation_revision,
@@ -362,6 +364,9 @@ impl AgentDigest {
         if let Some(role) = self.project_role {
             digest["project_role"] = json!(role);
         }
+        if let Some(snooze) = self.snooze {
+            digest["snooze"] = json!(snooze);
+        }
         digest
     }
 }
@@ -376,7 +381,7 @@ impl InboxMessageFacts {
     fn capture(thread: &Thread, working: bool) -> Self {
         Self {
             last_message_at: thread.last_message_at(),
-            // A Complete ends the chat only while no turn is working on it.
+            // An ending holds only while no turn is working on it.
             ended_at: (!working).then(|| thread.completed_at()).flatten(),
         }
     }

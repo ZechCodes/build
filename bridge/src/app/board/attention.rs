@@ -27,12 +27,14 @@ pub(in crate::app) struct ConversationNews {
 }
 
 /// One agent's [`ConversationNews`], and whether the user watches that agent:
-/// an unwatched agent's unread is on no badge, so it pushes nothing.
+/// an unwatched agent's unread is on no badge, so it pushes nothing. A snoozed
+/// agent's unread still counts, and pushes nothing either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) struct AgentNews {
     pub(in crate::app) agent_id: String,
     pub(in crate::app) news: ConversationNews,
     pub(in crate::app) watched: bool,
+    pub(in crate::app) snoozed: bool,
 }
 
 /// The creation sequence of the newest attention-class item after `seen`:
@@ -190,6 +192,7 @@ impl AppState {
     /// watched agents' unread ([`unread_for`](Self::unread_for)), so a second
     /// agent speaking adds to it as surely as the first.
     pub(in crate::app) fn roster_news(&self, roster: &crate::agent::AgentRoster) -> Vec<AgentNews> {
+        let snoozes = self.device_signals.snoozes();
         roster
             .iter()
             .filter_map(|agent| {
@@ -198,6 +201,7 @@ impl AppState {
                     agent_id: agent.id.clone(),
                     news: self.conversation_news(thread),
                     watched: agent.watched,
+                    snoozed: snoozes.silences(agent.snooze.as_ref()),
                 })
             })
             .collect()
@@ -208,7 +212,8 @@ impl AppState {
     ///
     /// Event-driven, not state-driven. The watermark moves whether or not the
     /// push goes out, so one piece of news notifies once even when two agents
-    /// or two entities share the conversation.
+    /// or two entities share the conversation, and news that lands during a
+    /// snooze is never pushed when the snooze ends.
     ///
     /// Called with the entity back in its map: the content names the
     /// workspace or project the entity belongs to, which is read from there.
@@ -217,19 +222,26 @@ impl AppState {
             agent_id,
             news,
             watched,
+            snoozed,
         } in roster
         {
             let first_look = self
                 .board
                 .attention_mut()
                 .advance_conversation(news.thread_id, news.sequence);
-            if first_look || !watched {
+            if first_look || !watched || snoozed {
                 continue;
             }
             if self.agent_news_pushes(entity_id, news.attention_reason) {
                 let content =
                     self.agent_push_content(entity_id, &agent_id, news.attention_sequence);
-                self.spawn_notify(entity_id.to_string(), crate::notify::AGENT_KIND, content);
+                let departure = self.device_signals.snoozes().departure(&agent_id);
+                self.spawn_notify(
+                    entity_id.to_string(),
+                    crate::notify::AGENT_KIND,
+                    departure,
+                    content,
+                );
             }
         }
     }
@@ -264,6 +276,7 @@ impl AppState {
         &mut self,
         entity_id: String,
         kind: &'static str,
+        departure: crate::snooze::Departure,
         content: Option<crate::notify::content::PendingContent>,
     ) {
         #[cfg(test)]
@@ -283,6 +296,7 @@ impl AppState {
             entity_id,
             kind,
             content,
+            departure,
         };
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {

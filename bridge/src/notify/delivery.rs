@@ -13,6 +13,7 @@ use std::time::Duration;
 use super::content::{PendingContent, PushContent};
 use super::seal::{self, Binding};
 use super::{unix_seconds, Notifier, SealedEntry};
+use crate::snooze::Departure;
 use crate::store::push_keys::PushKey;
 use crate::store::Store;
 
@@ -27,23 +28,30 @@ pub struct Delivery {
     /// The words to seal; `None`, or content that resolves to nothing, sends
     /// the #191 generic notify.
     pub content: Option<PendingContent>,
+    /// Whether the item was snoozed while this was being prepared.
+    pub departure: Departure,
 }
 
 impl Notifier {
     /// Seal `delivery`'s content to every key in `keys`, send the notify, and
     /// forget the keys the api reports unknown. Fails only when the notify
-    /// itself does.
+    /// itself does. An item snoozed since the push was queued sends nothing,
+    /// now or later.
     pub async fn deliver(&self, delivery: Delivery, keys: Option<Store>) -> Result<(), String> {
         let Delivery {
             entity_id,
             kind,
             content,
+            departure,
         } = delivery;
         let sealed = sealed_within_budget(keys.clone(), &entity_id, kind, content).await;
         let sealed_to: HashSet<String> = sealed
             .iter()
             .map(|entry| entry.subscription_id.clone())
             .collect();
+        if departure.is_silenced() {
+            return Ok(());
+        }
         let reply = self.notify(&entity_id, kind, sealed).await?;
         let unknown: Vec<String> = reply
             .unknown_subscriptions

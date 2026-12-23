@@ -1900,11 +1900,18 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
+  `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
+  on task records, task summaries, Inbox rows and agent digests. It also adds
+  `inbox.completeChat`: `conversation.complete` sets a chat's `ended_at` for
+  the user (#344), and `tasks.counts` gains `snoozed_unread`. Clients keep the five operations optional, because older
+  bridges have none; the opening lists all
+  195. See [Snoozes](#snoozes-344).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,
-  because older bridges have none. The opening lists all 190 operations. See
+  because older bridges have none. The 3.61.0 opening listed 190 operations. See
   [Machine history](#machine-history) and
   [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
@@ -2583,6 +2590,48 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Snoozes (#344)
+
+A snooze stops one task or one agent from alerting the user. It changes nothing
+else: messages, unread records, read marks, Watch and the agent's work go on.
+
+- **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
+  or agent record, so it survives restarts and reaches every paired client
+  through the usual rows and pushes. `null` lasts until the user ends it.
+  Absent means not snoozed. It is present whether or not the item is watched,
+  so a client can list every snoozed item. An agent's snooze sits on the same
+  owner and agent record as its Watch. Done, Close, unwatching and a
+  conversation reset all keep it.
+- **The verbs.** `until` must be named: leaving it out is refused, so a client's
+  slip cannot silence an item for good. A malformed time, or one that isn't in
+  the future on the bridge's clock, is `invalid_params`. Snoozing again
+  replaces the end, and ending a snooze that isn't there succeeds.
+- **The end.** A snooze is over at `until` itself. No timer runs: the bridge
+  compares clocks when there is news, nothing is pushed at the deadline, and
+  the expired value can stay on the record. Clients compare `until` with their
+  own clock and refresh at the deadline and on resume.
+- **Suppression.** The bridge sends the web pushes, so it withholds them there
+  and a closed browser stays quiet too. `bridge/src/app/board/attention.rs`
+  (agents) and `bridge/src/app/tracker/push.rs` (tasks, mentions included) ask
+  before a push starts. `bridge/src/notify/delivery.rs` asks `SnoozeGate`
+  (`bridge/src/snooze.rs`) again just before the POST, so a push already being
+  prepared stops when the user snoozes its item. A withheld push is dropped and
+  never queued, so nothing is replayed when the snooze ends. Alerts a client
+  raises itself are the client's to withhold.
+- **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
+  `snoozed_unread` beside it (project level only, always present) says how much
+  of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
+  Clients subtract the entries still ahead on their own clock. Past 256 finite
+  ends, the latest share one entry under the earliest of them, so a badge can
+  show news early but never hide it too long. Snoozing advances the task query
+  basis like any task write.
+
+`conversation.complete` records the user's own ending of a chat beside the
+agent's Complete (`user_completion` in `bridge/src/thread/conversation.rs`). It
+returns the chat's `ended_at`, and an already ended chat keeps the one it has.
+It answers `conflict` while the agent is working. The next sent message or a
+reset clears it; Build's own notices do not.
 
 ### Task custody
 
@@ -3526,6 +3575,20 @@ partial when a workspace location is away, since that drive's workspaces are
 missing from the list. Results live in memory; after a restart the app keeps
 painting its cached, dated measurement until a new one replaces it. Build
 output outside the workspaces is not attributed to any project.
+
+In the app, `views/deviceDashboard/projectActivity.js` is the project page at
+`#/device/<id>/projects/<project>`, with an open day in `?day=`. It holds the
+work now (`projectWork.js`), the calendar (`activityCalendar.js` and
+`activityDay.js`) and disk usage (`projectDisk.js`). `core/projectDetails/`
+asks the bridge and writes every answer to the cache; the page paints only
+from there. `days.js` steps local days by the calendar, so days of 23 and 25
+hours count right. A day the reading does not cover is drawn and named as
+unread, never as zero commits. The history's revision names branch tips and
+not how much was read, so a refresh of a partial day at the same revision
+still replaces it when it has more commits or is whole. A refresh makes one
+read of at most 200 commits, so the end of a longer partial day offers "Check
+for more commits", which reads the day again from its start. `diskReading.js`
+keeps a place's last dated size when a new measurement has none for it.
 
 #### Compaction policy configuration
 
@@ -7640,7 +7703,11 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display.
+gate attachment display. `attachmentDownload.js` saves them: a chip in one
+press, and a posted picture or video from the lightbox's Download, which always
+means the item showing and drops a press the reader has moved on from. The
+lightbox offers Download only where its opener passes `downloadable`; a
+composer's draft preview passes `onRemove` instead.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.
@@ -7715,6 +7782,13 @@ its captured original body hash and ordered secret IDs. After a timeout or
 reload the form replays its exact task receipt UUID and parameters under a
 capable greeting. An exact stage lookup on the original opening can recover
 metadata. Releasing an empty stage reservation waits for a later greeting.
+
+`taskCommentSecrets.js` joins that form to a comment box: the attach option, the
+chips, status and Discard, the pending row and the send. The task page and the
+task chat both mount it, so a secret staged in one is on the draft in the other,
+and each is addressed by its own task. The chat closes an open secret modal when
+it leaves the screen or its task changes, which wipes a value still being typed.
+Words written beside a staged secret are never sent without it.
 
 **How it is built:**
 
@@ -8350,6 +8424,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   the same walk once per visit, until it fills the panel (#327). One walk
   runs at a time per rail: an opening that finds another under way, even the
   previous conversation's, waits for its end and has not spent its fill.
+  With nothing above, `core/historyStart.js` reads the record for why the chat
+  starts there. A start at sequence 1 draws nothing. A start at the bridge's
+  retained floor says older messages were removed. Any later start nothing
+  explains offers a check: the same walk, made only on a press and never on
+  open or scroll. An empty answer with `has_more: false` is kept as
+  `historyCheckedFrom` for that floor and generation, so the offer is not
+  repeated; without a retained floor it says only that none are stored (#368).
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any
@@ -9127,7 +9208,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
@@ -9139,6 +9220,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
 | Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
 | Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit

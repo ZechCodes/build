@@ -102,3 +102,20 @@ The affected gates passed: 64 MCP tests, local and stable all-target Clippy and
 formatting, pinned SPA lint, both attachment browser tests and all three capture
 checks. The full bridge total above corrects the original log's counting basis;
 the full bridge and SPA suites were not rerun for this wording/capture follow-up.
+
+### Any regular file — #380, 2026-12-23
+
+Agent files are no longer limited to images, videos and text. Controls 3–5
+above describe the new rule. Checked on `2340153b9`, based on `641e758a0`:
+
+- Against the old bridge source, the chat tests for arbitrary files, paged reads
+  and the tool description failed as expected (exit 101). That run's filter did
+  not select the task comment tests, so they were only seen passing.
+- Focused bridge library tests: exit 0, 1,693 passed and 18 existing ignores.
+  They read names and bytes back on chat, agent messages, task creation and task
+  comments, with paged reads on chat and comments.
+- `cargo build`, all-target Clippy with `-D warnings`, formatting, diff-check and
+  Gitleaks over the branch: exit 0.
+
+The full bridge suite, the SPA suite and a live bridge were not run. No SPA file
+changed, so Semgrep was not run either.

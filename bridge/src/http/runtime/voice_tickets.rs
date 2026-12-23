@@ -635,21 +635,39 @@ enum IssuedStatus {
     Handoff,
 }
 
+struct WaitingHandoff<'a> {
+    tickets: &'a VoiceTickets,
+    digest: Option<DigestBytes>,
+}
+
+impl Drop for WaitingHandoff<'_> {
+    fn drop(&mut self) {
+        if let Some(digest) = self.digest {
+            self.tickets.registry.lock().unwrap().remove(&digest);
+        }
+    }
+}
+
 async fn wait_for_handoff(
     tickets: &VoiceTickets,
     output: &OutputAuthority,
     issued: &IssuedTicket,
     idle: impl Future<Output = ()>,
 ) -> HttpResult<()> {
+    let mut waiting = WaitingHandoff {
+        tickets,
+        digest: Some(issued.digest),
+    };
     let deadline = issued.expires.min(Instant::now() + HANDOFF_WAIT);
     tokio::select! {
         biased;
-        _ = output.peer_closed() => {},
-        _ = tokio::time::sleep_until(deadline) => {},
-        _ = idle => return Ok(()),
+        _ = output.peer_closed() => Err(busy()),
+        _ = tokio::time::sleep_until(deadline) => Err(busy()),
+        _ = idle => {
+            waiting.digest = None;
+            Ok(())
+        }
     }
-    tickets.registry.lock().unwrap().remove(&issued.digest);
-    Err(busy())
 }
 
 fn mint(

@@ -3608,11 +3608,14 @@ messages between agents, task-action lines, plan-stage announcements and failure
 reports Build writes on an agent's side count toward neither the window nor N.
 `post_thread_message` records `thread_post: true` on the message. Agent messages
 from before that marker count only when they carry no outcome, completion source,
-link, recipient or task action; an ambiguous one is not counted, which only keeps
-more history. `CHAT_TURN_SQL` in `store/schema.rs` is the whole rule, and two
-partial indexes repeat it, so a cycle never reads the notices between turns.
-Startup rebuilds those indexes when their definition changes. Paging has its own
-message index and never uses this rule.
+link, recipient or task action. An old Complete looks like a failure Build
+reported, so it is not counted; while N is below the maximum, one from the last
+seven days still holds the floor (`UNCLEAR_AGENT_POST_SQL`). Every other producer
+of an agent message leaves its own mark, which a test on the callers enforces.
+`CHAT_TURN_SQL` in `store/schema.rs` is the counting rule. Partial indexes repeat
+both predicates, so planning never reads the notices between turns, and startup
+rebuilds an index when its definition changes. Paging has its own message index
+and never uses these rules.
 
 Invalid explicit config refuses startup rather than enabling a guessed policy.
 Changes to this config take effect after restart.

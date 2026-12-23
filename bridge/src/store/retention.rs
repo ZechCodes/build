@@ -2,7 +2,7 @@
 use super::conversations::{newer_sent_message, pruned_sent_message_facts};
 use super::schema::{
     CHAT_TURN_SQL, RETENTION_BATCH_SENT_MESSAGE_SQL, RETENTION_MESSAGE_TIME_SQL,
-    RETENTION_PENDING_ITEM_SQL, THREAD_PRUNED_SENT_MESSAGE_SQL,
+    RETENTION_PENDING_ITEM_SQL, THREAD_PRUNED_SENT_MESSAGE_SQL, UNCLEAR_AGENT_POST_SQL,
 };
 use super::{ReadTransaction, Store, StoreError};
 use crate::thread::SentMessageFacts;
@@ -61,16 +61,22 @@ pub(super) fn upgrade_thread_retention_indexes(conn: &Connection) -> Result<(), 
     Ok(())
 }
 
-/// Index the chat turns by sequence and by time, so neither the floor nor the
-/// window count reads the notices between them. Rebuilt only when the stored
-/// definition differs from this bridge's.
+/// Index the chat turns by sequence and by time, and unclear agent posts by
+/// time, so planning never reads the notices between them. Rebuilt only when
+/// the stored definition differs from this bridge's.
 pub(super) fn ensure_chat_turn_indexes(conn: &Connection) -> Result<(), StoreError> {
-    for (name, key) in [
-        ("thread_items_chat_turns", "sequence"),
-        ("thread_items_chat_turn_time", RETENTION_MESSAGE_TIME_SQL),
+    let time = RETENTION_MESSAGE_TIME_SQL;
+    for (name, key, rows) in [
+        ("thread_items_chat_turns", "sequence", CHAT_TURN_SQL),
+        ("thread_items_chat_turn_time", time, CHAT_TURN_SQL),
+        (
+            "thread_items_unclear_post_time",
+            time,
+            UNCLEAR_AGENT_POST_SQL,
+        ),
     ] {
         let definition =
-            format!("CREATE INDEX {name} ON thread_items(agent_id, {key}) WHERE {CHAT_TURN_SQL}");
+            format!("CREATE INDEX {name} ON thread_items(agent_id, {key}) WHERE {rows}");
         if index_definition(conn, name)?.as_deref() != Some(definition.as_str()) {
             replace_index(conn, name, &definition)?;
         }
@@ -275,6 +281,21 @@ fn chat_turn_floor(
     Ok(floor.map_or(after_everything, |sequence| sequence as u64))
 }
 
+/// The oldest agent post of unclear origin inside the window. It may be the
+/// agent's own Complete, so the window keeps it without counting it.
+fn recent_unclear_post(
+    conn: &Connection,
+    id: &str,
+    cutoff: &str,
+) -> Result<Option<u64>, StoreError> {
+    let oldest: Option<i64> = conn.query_row(
+        &format!("SELECT MIN(sequence) FROM thread_items INDEXED BY thread_items_unclear_post_time WHERE agent_id = ?1 AND {UNCLEAR_AGENT_POST_SQL} AND {RETENTION_MESSAGE_TIME_SQL} >= julianday(?2)"),
+        [id, cutoff],
+        |row| row.get(0),
+    )?;
+    Ok(oldest.map(|sequence| sequence as u64))
+}
+
 fn plan(
     conn: &Connection,
     id: &str,
@@ -309,7 +330,11 @@ fn plan(
     let keep = recent
         .saturating_add(pruned_recent as usize)
         .clamp(policy.min_messages, policy.max_messages);
-    let floor = chat_turn_floor(conn, id, keep, high_watermark)?;
+    let mut floor = chat_turn_floor(conn, id, keep, high_watermark)?;
+    // At the cap the newest turns alone decide, however recent the rest are.
+    if keep < policy.max_messages {
+        floor = recent_unclear_post(conn, id, cutoff)?.map_or(floor, |post| floor.min(post));
+    }
     let pending_start = pending_start_sequence(conn, id)?;
     let floor = pending_start.map_or(floor, |pending| floor.min(pending));
     Ok(RetentionPlan {

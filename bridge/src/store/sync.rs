@@ -293,6 +293,8 @@ mod device_producer_tests;
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]
+pub(in crate::store) mod producer_guard;
+#[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
 mod task_producer_tests;

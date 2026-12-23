@@ -5,8 +5,8 @@ pub(super) const RETENTION_MESSAGE_TIME_SQL: &str = "CASE WHEN json_valid(item) 
 /// to its thread with `post_thread_message`. Paging counts every message; this
 /// is a separate rule, and paging must not use it.
 ///
-/// A row whose writer is unclear is not counted, because counting fewer
-/// messages only moves the floor back. `thread_post` marks an agent's post.
+/// A row whose writer is unclear is not counted. `thread_post` marks an agent's
+/// post, and every other agent-side writer leaves its own mark on the row.
 /// Rows older than that marker count when nothing suggests another writer: an
 /// outcome may be a failure Build reported for the agent, and links may be a
 /// plan stage Build announced. Every index and query repeats this predicate verbatim.
@@ -25,6 +25,22 @@ pub(super) const CHAT_TURN_SQL: &str = "message = 1 AND CASE \
                 AND COALESCE(json_extract(item, '$.data.done'), 0) = 0 \
                 AND COALESCE(json_extract(item, '$.data.source'), 'chat') = 'chat' \
                 AND COALESCE(json_array_length(item, '$.data.links'), 0) = 0)) \
+    ELSE 0 END";
+/// The agent's own-side messages [`CHAT_TURN_SQL`] cannot place: a report from
+/// before the marker is either a Complete the agent posted or a failure Build
+/// reported for it, and a linked one is a post or a stage announcement. Never
+/// counted, but a recent one is not pruned while the turn cap allows.
+pub(super) const UNCLEAR_AGENT_POST_SQL: &str = "message = 1 AND CASE \
+    WHEN NOT json_valid(item) THEN 0 \
+    WHEN json_extract(item, '$.data.role') = 'agent' THEN \
+        COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+        AND json_extract(item, '$.data.sent_to') IS NULL \
+        AND json_extract(item, '$.data.task_action') IS NULL \
+        AND COALESCE(json_extract(item, '$.data.thread_post'), 0) = 0 \
+        AND (json_extract(item, '$.data.outcome') IS NOT NULL \
+            OR COALESCE(json_extract(item, '$.data.done'), 0) != 0 \
+            OR COALESCE(json_extract(item, '$.data.source'), 'chat') != 'chat' \
+            OR COALESCE(json_array_length(item, '$.data.links'), 0) != 0) \
     ELSE 0 END";
 pub(super) const RETENTION_PENDING_ITEM_SQL: &str = "CASE WHEN json_valid(item) THEN json_extract(item, '$.data.role') = 'user' AND json_extract(item, '$.data.operation_id') IS NULL AND json_extract(item, '$.data.seen_at') IS NULL AND COALESCE(json_extract(item, '$.data.delivery_status'), 'queued') IN ('queued','submitted') ELSE 1 END";
 

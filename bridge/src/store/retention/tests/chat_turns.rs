@@ -230,6 +230,7 @@ fn every_production_writer_is_classified_by_who_spoke() {
         .unwrap(),
         RECENT,
     );
+    thread.post_local_refusal("op-x", 1, "refused", false, RECENT);
     thread.post_outcome(MessageOutcome::Failed, "provider failed", None, RECENT);
     thread.post_agent_with_links(
         "Stage 1",
@@ -315,6 +316,7 @@ fn an_upgrade_keeps_the_existing_floor_and_prunes_nothing_early() {
         .in_transaction(|tx| {
             tx.execute_batch(
                 "DROP INDEX thread_items_chat_turns; DROP INDEX thread_items_chat_turn_time;
+                 DROP INDEX thread_items_unclear_post_time;
                  CREATE INDEX thread_items_message_time ON thread_items(agent_id, sequence) WHERE message = 1;
                  INSERT INTO conversation_retention(agent_id,thread_id,history_start_sequence,high_watermark)
                      VALUES ('a','t',101,9999);",
@@ -330,7 +332,7 @@ fn an_upgrade_keeps_the_existing_floor_and_prunes_nothing_early() {
             .pragma_query_value(None, "schema_version", |row| row.get(0))
             .unwrap();
         let mut names = conn
-            .prepare("SELECT name FROM sqlite_schema WHERE type='index' AND (name LIKE 'thread_items_chat%' OR name = 'thread_items_message_time') ORDER BY name")
+            .prepare("SELECT name FROM sqlite_schema WHERE type='index' AND (name LIKE 'thread_items_chat%' OR name IN ('thread_items_message_time', 'thread_items_unclear_post_time')) ORDER BY name")
             .unwrap();
         let names = names
             .query_map([], |row| row.get(0))
@@ -343,7 +345,11 @@ fn an_upgrade_keeps_the_existing_floor_and_prunes_nothing_early() {
     let upgraded = index_state(&store);
     assert_eq!(
         upgraded.1,
-        ["thread_items_chat_turn_time", "thread_items_chat_turns"]
+        [
+            "thread_items_chat_turn_time",
+            "thread_items_chat_turns",
+            "thread_items_unclear_post_time"
+        ]
     );
     assert_eq!(prune_all(&store), 0);
     let boundary = store.thread_retention_boundary("a").unwrap().unwrap();
@@ -394,4 +400,130 @@ fn the_floor_seeks_its_index_and_never_scans_notices() {
             || detail.contains("USING COVERING INDEX thread_items_chat_turns (agent_id=?")),
         "{details:#?}"
     );
+}
+
+/// One settled message from the user with activity beside it.
+fn turn_with_activity(thread: &mut Thread, at: &str) -> u64 {
+    thread.post_user("words", None, at);
+    let sequence = thread.last_sequence();
+    thread.post_user_from_build("Task moved", at);
+    activity(thread, at);
+    sequence
+}
+
+fn activity(thread: &mut Thread, at: &str) {
+    thread.push_event(
+        crate::thread::ThreadEventKind::Committed,
+        Some("ran a command".into()),
+        None,
+        None,
+        at,
+    );
+}
+
+/// Old turns, then a Complete from before the marker (with activity on both
+/// sides), then `newer` turns. Returns the report and the newer turns.
+fn unmarked_complete_then(newer: usize, reported_at: &str) -> (Store, TempDir, u64, Vec<u64>) {
+    let (dir, store) = fixture(0);
+    let mut thread = Thread::for_agent("a");
+    for _ in 0..5 {
+        turn_with_activity(&mut thread, OLD);
+    }
+    activity(&mut thread, reported_at);
+    thread.post_outcome(MessageOutcome::Completed, "done", None, reported_at);
+    let report = thread.last_sequence();
+    activity(&mut thread, reported_at);
+    let turns = (0..newer)
+        .map(|_| turn_with_activity(&mut thread, RECENT))
+        .collect();
+    save(&store, &thread);
+    (store, dir, report, turns)
+}
+
+/// It looks like a failure Build reported, so it is not counted, but the last
+/// seven days must not lose it either.
+#[test]
+fn a_recent_report_of_unclear_origin_is_kept_without_being_counted() {
+    let within = "2026-10-20T12:00:00Z";
+    for newer in [51, 99] {
+        let (store, _dir, report, turns) = unmarked_complete_then(newer, within);
+        assert_eq!(floor(&store), report, "{newer} newer turns");
+        let before = store.thread_item_count("a").unwrap() as u64;
+        // Everything older goes; the report and the activity after it stay.
+        assert_eq!(prune_all(&store) as u64, report - 1);
+        assert_eq!(
+            store.thread_item_count("a").unwrap() as u64,
+            before - (report - 1)
+        );
+        assert_eq!(prune_all(&store), 0);
+        assert_eq!(
+            counted(&store).len(),
+            turns.len(),
+            "the report never counts"
+        );
+    }
+}
+
+#[test]
+fn a_report_of_unclear_origin_yields_to_the_cap_and_the_window() {
+    let within = "2026-10-20T12:00:00Z";
+    // At the maximum the newest hundred turns decide, with their activity.
+    for newer in [100, 130] {
+        let (store, _dir, _, turns) = unmarked_complete_then(newer, within);
+        assert_eq!(floor(&store), turns[newer - 100], "{newer} newer turns");
+    }
+    // Outside the window it holds nothing back.
+    let (store, _dir, _, turns) = unmarked_complete_then(51, OLD);
+    assert_eq!(floor(&store), turns[0]);
+}
+
+#[test]
+fn a_marked_complete_is_counted_like_any_other_post() {
+    let (_dir, store) = fixture(0);
+    let mut thread = Thread::for_agent("a");
+    for _ in 0..5 {
+        turn_with_activity(&mut thread, OLD);
+    }
+    let complete = mcp_post(&mut thread, "done", OLD);
+    // Marking it moves the updated sequence, not its place in the thread.
+    let sequence = thread.last_sequence();
+    assert!(thread.mark_agent_message_outcome(&complete, MessageOutcome::Completed, "done", None));
+    for _ in 0..49 {
+        turn_with_activity(&mut thread, OLD);
+    }
+    save(&store, &thread);
+    assert_eq!(floor(&store), sequence);
+}
+
+/// `thread_post` is written only when true, so an agent row with no mark at all
+/// reads as a post from before the field. That is safe while every other
+/// producer leaves its own mark: an outcome, a link, a recipient, a task action
+/// or `from_build`. A new caller must do the same before it is listed here.
+#[test]
+fn every_producer_of_an_agent_message_marks_who_wrote_it() {
+    use crate::store::sync::producer_guard::callers_of;
+    let callers = callers_of(&[
+        "post_agent",
+        "post_agent_progress",
+        "post_agent_offering",
+        "post_agent_with_links",
+        "post_agent_with_links_working",
+    ]);
+    let expected = [
+        // The MCP post itself, marked `thread_post`.
+        "app/conversations/inputs.rs::apply_thread_action -> post_agent_offering",
+        // Always linked to its stage.
+        "app/runs/reporting.rs::append_plan_stage_announcements -> post_agent_with_links",
+        // Wrappers without a mark of their own; their callers are listed here.
+        "thread/conversation.rs::post_agent -> post_agent_with_links",
+        "thread/conversation.rs::post_agent_offering -> post_agent_with_links_working",
+        "thread/conversation.rs::post_agent_progress -> post_agent_with_links_working",
+        "thread/conversation.rs::post_agent_with_links -> post_agent_with_links_working",
+        // Each sets its mark before returning.
+        "thread/conversation.rs::post_agent_sent -> post_agent_with_links_working",
+        "thread/conversation.rs::post_agent_task_action -> post_agent_offering",
+        "thread/conversation.rs::post_local_refusal -> post_agent_with_links_working",
+        "thread/conversation.rs::post_outcome -> post_agent",
+    ];
+    assert_eq!(callers, expected.into_iter().map(String::from).collect());
 }

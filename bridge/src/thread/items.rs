@@ -657,8 +657,9 @@ pub struct ThreadMessage {
     ///
     /// The agent's side of a conversation also holds words Build wrote for it:
     /// a failure report, a plan's stages. Only this says the agent addressed
-    /// the reader itself, which is what retention counts. Absent on every
-    /// record written before it.
+    /// the reader itself, which is what retention counts. Written only when
+    /// true, so an unmarked agent message reads as a post from before the
+    /// field: any other producer must mark the row its own way.
     #[serde(default, skip_serializing_if = "is_false")]
     pub thread_post: bool,
     /// What this agent did to a task, when the message is the agent saying

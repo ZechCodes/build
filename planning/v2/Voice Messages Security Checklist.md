@@ -29,6 +29,22 @@ Delivering one hands its sound to the model's provider, as text and images are.
 
 ## Validation record
 
+#295, on current dev (#319 revision 3), at `9918d3096`, which includes local dev
+`71f3beb2b`:
+
+- HTTP coverage guard (27 of 27), full bridge suite with nothing skipped by
+  hand, Clippy, Chromium tests, eslint, formatting, the app build and the inbox
+  captures: passed.
+- Copy to draft restores an unconfirmed recording locally. It sends nothing, and
+  dismissing a failed post keeps its capability check and arguments.
+- Full app unit suite: 17,064 passed and one failed, in both of two runs. The
+  failure is "keeps the words and a saved secret that the composer has not drawn
+  when it closes during the draft flush" in `taskSecretComposers.test.js`. It is
+  intermittent and predates this branch: alone, it failed 2 of 12 runs on
+  unmodified dev `71f3beb2b` and 4 of 12 here.
+- Semgrep on the changed app files and gitleaks 8.30.1 on the branch: no
+  findings. No ratchet list changed.
+
 #295, exact recorder names (#319 revision 2), at `b7a1c89cb`, which includes
 local dev `92405ba0e`:
 

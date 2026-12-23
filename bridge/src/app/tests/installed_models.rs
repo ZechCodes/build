@@ -255,6 +255,58 @@ async fn a_greeted_session_hears_when_an_installed_cli_changes() {
     );
 }
 
+/// A client that opens its model picker reads `models.list`. The answer is
+/// what the bridge holds; an answer over a minute old is asked for again
+/// behind it, and what that finds arrives as `models.changed`.
+#[tokio::test]
+async fn reading_an_old_catalog_asks_the_clis_and_announces_only_what_changed() {
+    let (dir, repo) = init_repo();
+    let clis = InstalledClis::leaked("2.1.280");
+    let start = std::time::Instant::now();
+    let minutes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let passed = Arc::clone(&minutes);
+    let readings = Readings::answering_inline_at(
+        clis,
+        Arc::new(move || {
+            let minutes = passed.load(std::sync::atomic::Ordering::SeqCst);
+            start + Duration::from_secs(60 * minutes)
+        }),
+    );
+    let a_minute_later = || minutes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let state = qa_state(&repo, dir.path())
+        .with_cli_readings(readings)
+        .shared();
+    let handler = AppState::handler(state);
+    let (session, mut rx, key) = SessionSender::observable("models-open");
+    handler.call(session.clone(), req("session.hello", json!({})));
+    let version = |listed: &Value| provider(listed, "claude")["cli_version"].clone();
+    let list = || handler.call(session.clone(), req("models.list", json!({})));
+    assert_eq!(version(&list()), "2.1.280");
+
+    a_minute_later();
+    list();
+    assert_eq!(
+        next_models_changed(&mut rx, &key, Duration::from_millis(300)).await,
+        None,
+        "the CLIs said the same again"
+    );
+
+    *clis.claude.lock().unwrap() = "2.1.284";
+    list();
+    assert_eq!(
+        next_models_changed(&mut rx, &key, Duration::from_millis(300)).await,
+        None,
+        "they were asked under a minute ago"
+    );
+
+    a_minute_later();
+    assert_eq!(version(&list()), "2.1.280", "the held catalog answers");
+    assert!(next_models_changed(&mut rx, &key, Duration::from_secs(5))
+        .await
+        .is_some());
+    assert_eq!(version(&list()), "2.1.284");
+}
+
 fn reviewers_sonnet_5_5_then_opus_5_5() -> crate::models::RoleModels {
     use crate::models::{AgentCapability, AgentRole, RoleModel};
     let reviewer = |model: &str| RoleModel {

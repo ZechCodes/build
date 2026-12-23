@@ -44,6 +44,9 @@ function floorOf(kept) {
   return first ? first.from : null;
 }
 
+/// Where the oldest kept entry carrying a sequence ends.
+const topThroughOf = (kept) => kept.find((entry) => Number.isFinite(entry.through))?.through ?? null;
+
 /**
  * The entries of `entries` (oldest first, with `from`/`through` when assigned)
  * the panel draws.
@@ -71,6 +74,7 @@ export function sliceTimeline(entries, options = {}) {
     entries: kept,
     hidden: cut,
     floor: floorOf(kept) ?? floor,
+    topThrough: topThroughOf(kept),
     anchors: kept.filter((entry) => !Number.isFinite(entry.from)).map((entry) => entry.anchor),
     tail: tailOf(entries),
   };
@@ -133,6 +137,7 @@ export function createTimelineSlice({ size = TIMELINE_SLICE_SIZE } = {}) {
   let extend = 0;
   let reach = null;
   let hidden = 0;
+  let topThrough = null;
   return {
     request: () => ({ floor, anchors, tail, extend, reach, size }),
     settle(sliced) {
@@ -140,6 +145,7 @@ export function createTimelineSlice({ size = TIMELINE_SLICE_SIZE } = {}) {
       anchors = sliced.anchors || [];
       tail = sliced.tail ?? null;
       hidden = sliced.hidden;
+      topThrough = sliced.topThrough ?? null;
       extend = 0;
       reach = null;
     },
@@ -148,6 +154,9 @@ export function createTimelineSlice({ size = TIMELINE_SLICE_SIZE } = {}) {
     /** Where what is drawn starts, while that is not where the held
      *  conversation starts; null while all of it is drawn. */
     drawnFloor: () => (hidden > 0 ? floor : null),
+    /** Whether a row stands wholly above `sequence`. A run that older history
+     *  only extended upwards still ends below it, so it does not count. */
+    drawsRowAbove: (sequence) => topThrough !== null && topThrough < sequence,
     showEarlier() {
       extend += size;
     },
@@ -166,6 +175,7 @@ export function createTimelineSlice({ size = TIMELINE_SLICE_SIZE } = {}) {
       extend = 0;
       reach = null;
       hidden = 0;
+      topThrough = null;
     },
   };
 }

@@ -205,3 +205,88 @@ it("replaces the active hostname with Tunnel and WebRTC while keeping keyboard f
     expect(await button.evaluate((element) => document.activeElement === element)).toBe(true);
   }, { width: 1280, height: 700 });
 }, 30_000);
+
+const shadeOf = (link) => link.evaluate((element) => getComputedStyle(element).boxShadow);
+const backgroundOf = (row) => row.evaluate((element) => getComputedStyle(element).backgroundColor);
+const centreOf = async (locator) => {
+  const box = await locator.boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+
+it("colours the whole hovered row once, with no shade of the link's own", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openRing(page, basePath, { mode: "wss" });
+    const row = page.locator('.connection-menu [data-device="relay"]');
+    const link = row.getByRole("link", { name: "Build workstation", exact: true });
+    const resting = await backgroundOf(row);
+
+    for (const part of [link, row.locator(".connection-device-readings")]) {
+      await page.mouse.move(1, 1);
+      await expect.poll(() => backgroundOf(row)).toBe(resting);
+      await page.mouse.move(...await centreOf(part));
+      await expect.poll(() => backgroundOf(row)).not.toBe(resting);
+      await captureLayout(page, "connection-row-hover.png");
+      expect(await shadeOf(link)).toBe("none");
+    }
+
+  }, { width: 640, height: 480 });
+}, 30_000);
+
+it("cuts a long name short without a tooltip, before and after a repaint", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openRing(page, basePath, { mode: "wss" });
+    const row = page.locator('.connection-menu [data-device="relay"]');
+    const link = row.getByRole("link", { name: "Build workstation", exact: true });
+    expect(await link.getAttribute("title")).toBeNull();
+    await page.evaluate(() => {
+      window.__layoutModules.app.App.devices[1].name = "Build workstation with a name far too long for one row of the menu, even at its widest on a phone held sideways";
+      window.repaintConnectionMenu();
+    });
+    const renamed = row.getByRole("link", { name: /^Build workstation with a name far too long/ });
+    await renamed.waitFor();
+    expect(await renamed.getAttribute("title")).toBeNull();
+    expect(await renamed.evaluate((element) => ({
+      cut: element.scrollWidth > element.clientWidth,
+      overflow: getComputedStyle(element).textOverflow,
+      describes: document.getElementById(element.getAttribute("aria-describedby")) ===
+        element.closest(".mi").querySelector(".connection-device-readings"),
+    }))).toEqual({ cut: true, overflow: "ellipsis", describes: true });
+  }, { width: 640, height: 480 });
+}, 30_000);
+
+it.each([
+  { part: "name", selector: "[data-device-overview]", opens: "#/device/relay/overview" },
+  { part: "readings", selector: ".connection-device-readings", opens: "#/device/relay/overview" },
+  { part: "gear", selector: "[data-settings-device]", opens: "#/device/relay/settings" },
+])("opens $opens from a press on the row's $part", async ({ part, selector, opens }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openRing(page, basePath, { mode: "wss" });
+    const row = page.locator('.connection-menu [data-device="relay"]');
+    await page.mouse.move(...await centreOf(row.locator(selector)));
+    await page.mouse.down();
+    const shaded = await row.locator("[data-device-overview]").evaluate((element) => ({
+      link: getComputedStyle(element).boxShadow !== "none",
+      row: getComputedStyle(element, "::after").boxShadow !== "none",
+    }));
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => location.hash), { timeout: 2000 }).toBe(opens);
+    expect(shaded).toEqual({ link: false, row: part !== "gear" });
+  }, { width: 640, height: 480 });
+}, 30_000);
+
+it("outlines the whole row for keyboard focus on its link", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openRing(page, basePath, { mode: "wss" });
+    await page.locator(".connection-status").focus();
+    await page.keyboard.press("ArrowDown");
+    const link = page.locator('[data-device-overview="dev"]');
+    expect(await link.evaluate((element) => {
+      const ring = getComputedStyle(element, "::after");
+      const row = element.closest(".mi");
+      return {
+        focused: element.matches(":focus-visible"), style: ring.outlineStyle, width: ring.outlineWidth,
+        coversRow: parseFloat(ring.width) === row.clientWidth && Math.abs(parseFloat(ring.height) - row.getBoundingClientRect().height) < 1,
+      };
+    })).toEqual({ focused: true, style: "solid", width: "2px", coversRow: true });
+  }, { width: 640, height: 480 });
+}, 30_000);

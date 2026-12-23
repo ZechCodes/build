@@ -46,7 +46,7 @@ const readingsId = (row) => `connection-readings-${row.id}`;
 /** The link covers its whole row (styles.css), readings included. */
 const overviewLink = (row) =>
   `<a class="mt" href="${esc(hashFromRoute(deviceOverviewRoute(row.id)))}" data-device-overview="${esc(row.id)}"
-    aria-describedby="${esc(readingsId(row))}" title="${esc(row.name)}">${esc(row.name)}</a>`;
+    aria-describedby="${esc(readingsId(row))}">${esc(row.name)}</a>`;
 
 export function connectionRowHtml(row, terminalFallback) {
   const limits = usageLimitsOf(row.id).map((limit) =>

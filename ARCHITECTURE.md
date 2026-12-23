@@ -5622,7 +5622,14 @@ the curated catalog is the fallback. Catalog reads answer from what is held
 and ask again on a background thread once a successful answer is ten minutes
 old. Failed or incomplete answers retry from 15 seconds, doubling after each
 failure up to the ten-minute TTL; success resets the backoff. Codex's version
-alone is incomplete without a usable model list. The daemon checks held
+alone is incomplete without a usable model list. A client's `models.list`
+shortens the wait: once it is answered, `Readings::catalog_was_read` asks again
+each CLI whose answer is a minute old (`CATALOG_FRESHNESS`). The look at the
+answers' ages runs on a background thread too, and reads arriving together
+share one, so the request takes no probe lock, reads no file and waits for no
+CLI. The minute is the bridge's own, whoever reads, so a client that answers
+every `models.changed` with a read starts no loop. Projecting a snapshot reads
+the catalog without counting as a client. The daemon checks held
 readings every 15 seconds even when clients use their cached catalog, honoring
 each CLI's retry delay. For direct installs and symlinks, a change to the PATH
 hit's path, target or modification time bypasses the delay and starts retries
@@ -8234,6 +8241,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   Legacy cold reads and warm catch-up retain 100; repairs retain 50.
   A detail filter hiding the entire held window still renders Earlier when
   the cached window says older items remain, so older dialogue stays reachable.
+  Pages count messages and the panel draws rows, so a page can fold into the
+  leading run, or be filtered out, and show nothing new. One ask for earlier
+  messages is therefore a walk (`core/olderPageWalk.js`): it reads on until a
+  row stands wholly above the old floor, and a higher count on a folded run is
+  not one. It ends early when history is exhausted, the floor does not move, a
+  read fails, or it has read `OLDER_PAGES_PER_ASK` (10) pages; while older items
+  remain, Earlier stays for another ask. A timeline too short to scroll makes
+  the same walk once per visit, until it fills the panel (#327). One walk
+  runs at a time per rail: an opening that finds another under way, even the
+  previous conversation's, waits for its end and has not spent its fill.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any
@@ -8974,11 +8991,21 @@ HTTP cache.
   or left unasked until a lost machine returns. Cached surfaces paint throughout.
   `user.present` likewise uses the greeting at dispatch and at its cache write,
   while retaining the arrival's freshness and focus checks.
-- A machine's model catalog (`spa/src/core/modelCatalog.js`) is read once and
-  kept. A `models.changed` push from its bridge (`DEVICE_EVENTS` in
+- A machine's model catalog (`spa/src/core/modelCatalog.js`) is painted from
+  the cache and asked again behind it: at each greeting once any surface has
+  wanted it, since a restarted bridge may have changed its list and pushed
+  nothing; on a `models.changed` push (`DEVICE_EVENTS` in
   `spa/src/core/changeEvents.js`, acted on armed or not, like
-  `bridge.update_status`) asks it again if any surface has wanted it, and the
-  answer lands in the cache like any read. The model pickers offer what that
+  `bridge.update_status`); and when the composer's model popover opens, at most
+  once a minute per device and account across tabs (`modelRefreshClaim.js`).
+  Asks made while one is in flight share it. The answer lands in the cache like
+  any read, one that says the same repaints nothing, and a failed ask leaves
+  the held list. A bridge older than the one-minute `models.list` refresh
+  answers what it holds, and still asks its CLIs every ten minutes.
+  `modelArrivals.js` keeps when each model ID first appeared, per device and
+  provider, in the account's cache. The first full list is the baseline; a
+  model that appears later wears a New badge in the popover for seven days.
+  The model pickers offer what that
   machine's CLI runs and draw `modelNoteHtml` (`spa/src/core/modelPicker.js`)
   under the model select: "Update Claude Code to 2.1.284+ for Claude Sonnet
   5.5." A saved model the CLI is too old for stays selected, named with the
@@ -9000,7 +9027,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
-| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
@@ -9334,12 +9361,16 @@ a recording. Opening changes one class. The same nodes are laid out
 differently, so focus, caret, undo and an IME composition carry on. Files and
 viewing context stand in a scrolling strip above the box. A file's tile shows
 its picture or type, and `composerTip.js` its name. One press on a picture
-opens its preview, and its Remove stands beside the tile, never over it. Any
-other file, and a picture whose upload failed, opens
+opens its preview, which holds its Remove across from Close; the preview of a
+posted picture has none. Any other file, and a picture whose upload failed, opens
 `composerAttachmentPopover.js` with its name, state and actions.
 
 `composerSettings.js` holds the model and its reasoning in one popover. Both are
-a draft until Apply. Popovers stand on `document.body`, take Escape with
+a draft until Apply. `composerSettingsOptions.js` paints its rows, keyed, so a
+catalog that changes while it is open closes up the rows that go and opens out
+the ones that come. The rows that stay are the same nodes: focus and the rows
+in view hold still, and a chosen model the catalog dropped keeps a row. Reduced
+motion changes the rows at once. Popovers stand on `document.body`, take Escape with
 `preventDefault`, and so close before anything behind them.
 
 `composerAction.js` alone decides what the primary button does: stop a

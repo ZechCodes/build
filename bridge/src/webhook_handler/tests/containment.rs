@@ -2,6 +2,44 @@
 
 use super::*;
 
+/// The largest file a script may write.
+const FILE_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
+/// How `FILE_LIMIT_WRITER` exits when the limit is not where it was told.
+const WRONG_LIMIT: i32 = 99;
+/// Tries to write one byte more than the boundary it is given. It handles
+/// SIGXFSZ, whose default action dumps core and raises a crash alert. It exits
+/// with the error number of any write error other than EFBIG.
+const FILE_LIMIT_WRITER: &str = r#"
+import errno, os, signal, sys
+target, boundary, wrong_limit = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+signals = []
+signal.signal(signal.SIGXFSZ, lambda number, frame: signals.append(number))
+descriptor = os.open(target, os.O_WRONLY | os.O_CREAT, 0o600)
+length = lambda: os.fstat(descriptor).st_size
+refused = False
+try:
+    while length() <= boundary:
+        os.write(descriptor, bytes(min(1 << 20, boundary + 1 - length())))
+except OSError as error:
+    if error.errno != errno.EFBIG:
+        sys.exit(error.errno)
+    refused = True
+if not refused or length() != boundary or signals != [signal.SIGXFSZ]:
+    sys.exit(wrong_limit)
+print("refused")
+"#;
+
+/// Fill `target` to `boundary` in a script and expect the next byte refused.
+fn fill_to(target: &str, boundary: u64) -> Result<String, HandlerFailure> {
+    Fixture::new().output_of(&format!(
+        "python3 -c '{FILE_LIMIT_WRITER}' {target} {boundary} {WRONG_LIMIT}"
+    ))
+}
+
+fn exited_with(code: i32) -> HandlerFailure {
+    HandlerFailure::ExitFailed(ExitFailure::Code(code))
+}
+
 #[test]
 fn the_environment_is_rebuilt_from_nothing() {
     let fixture = Fixture::new();
@@ -74,10 +112,26 @@ fn resource_limits_apply() {
     let fixture = Fixture::new();
     let text = fixture.output_of("ulimit -n; ulimit -c").unwrap();
     assert_eq!(text, "256\n0\n");
-    let too_big = fixture
-        .output_of("head -c 17000000 /dev/zero > big || echo refused")
-        .unwrap();
-    assert_eq!(too_big, "refused\n");
+    assert_eq!(fill_to("big", FILE_LIMIT_BYTES), Ok("refused\n".to_owned()));
+}
+
+#[test]
+fn the_file_limit_check_rejects_any_other_boundary() {
+    for boundary in [FILE_LIMIT_BYTES - 1, FILE_LIMIT_BYTES + 1] {
+        assert_eq!(
+            fill_to("big", boundary),
+            Err(exited_with(WRONG_LIMIT)),
+            "{boundary}"
+        );
+    }
+}
+
+#[test]
+fn the_file_limit_check_rejects_an_unrelated_write_error() {
+    assert_eq!(
+        fill_to("/dev/full", FILE_LIMIT_BYTES),
+        Err(exited_with(libc::ENOSPC))
+    );
 }
 
 #[test]

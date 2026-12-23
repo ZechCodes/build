@@ -91,9 +91,17 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   let server;
   let browser;
   let bundle;
+  const openContexts = new Set();
   const close = async () => {
     try {
-      if (!borrowBrowser) await browser?.close();
+      try {
+        // Vitest can end a timed-out test before its callback reaches finally.
+        const results = await Promise.allSettled([...openContexts].map((dispose) => dispose()));
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+      } finally {
+        if (!borrowBrowser) await browser?.close();
+      }
     } finally {
       try {
         await server?.close();
@@ -137,10 +145,21 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   const port = server.httpServer.address().port;
   const basePath = server.config.base;
   async function withPage(check, { width = 1180, height = 840, deviceScaleFactor = 1, hasTouch = false, ignoreHTTPSErrors = false } = {}) {
-    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
-    const page = await context.newPage();
-    if (bundle) bundleEntries.set(context, bundle.entries);
+    const creatingContext = browser.newContext({ viewport: { width, height }, deviceScaleFactor, hasTouch, ignoreHTTPSErrors });
+    let closingContext;
+    const dispose = () => closingContext ??= creatingContext.then(async (context) => {
+      try {
+        // A timed-out test may have left a route waiting for its next step.
+        await context.unrouteAll({ behavior: "ignoreErrors" });
+      } finally {
+        await context.close();
+      }
+    }).finally(() => openContexts.delete(dispose));
+    openContexts.add(dispose);
     try {
+      const context = await creatingContext;
+      const page = await context.newPage();
+      if (bundle) bundleEntries.set(context, bundle.entries);
       // Serve real Vite-transformed modules through the driver, without an HTTP
       // proxy or retained APIResponse bodies. Host network notifications can
       // cancel Chromium's loopback module graph even when the server is healthy.
@@ -166,7 +185,7 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
       await page.goto(`http://127.0.0.1:${port}${basePath}src/styles.css`);
       return await check({ page, basePath, cacheDir: server.config.cacheDir });
     } finally {
-      await page.context().close();
+      await dispose();
     }
   }
   return { withPage, close };

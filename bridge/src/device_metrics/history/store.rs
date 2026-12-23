@@ -1,4 +1,7 @@
-//! `metrics.db`: every bucket at two widths, each kept for a bounded time.
+//! `metrics.db`: each reading by its second for two days, and in 15-minute
+//! buckets for a month. A clock set back leaves readings dated ahead of now.
+//! One sharing a bucket with real readings cannot be taken out again, so the
+//! bucket that holds now is worked out from its seconds.
 
 use super::bucket::{start_of, widen, Bucket};
 use super::clock::{rfc3339, ClockWatch};
@@ -9,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const FINE_SECONDS: i64 = 60;
+pub(super) const FINE_SECONDS: i64 = 1;
 const COARSE_SECONDS: i64 = 15 * 60;
 const FINE_KEPT_SECONDS: i64 = 48 * 3600;
 /// A little over the longest range, so its first bar is whole.
@@ -148,7 +151,13 @@ fn connect(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let transaction = connection.transaction()?;
     match transaction.pragma_query_value(None, "user_version", |row| row.get(0))? {
         0 => transaction.execute_batch(SCHEMA)?,
-        SCHEMA_VERSION => {}
+        // Unreleased builds kept minutes, which nothing reads or tidies now.
+        SCHEMA_VERSION => {
+            transaction.execute(
+                "DELETE FROM buckets WHERE width NOT IN (?1, ?2)",
+                params![FINE_SECONDS, COARSE_SECONDS],
+            )?;
+        }
         // Written by a newer bridge, which may still want it.
         _ => return Err(rusqlite::Error::InvalidQuery),
     }
@@ -260,7 +269,7 @@ fn one_series(
     now: i64,
 ) -> rusqlite::Result<Option<MetricSeries>> {
     let last: Option<i64> = transaction.query_row(
-        "SELECT max(last_at) FROM buckets WHERE series = ?1 AND start <= ?2 AND last_at <= ?2",
+        "SELECT max(last_at) FROM buckets WHERE series = ?1 AND last_at <= ?2",
         params![info.id, now],
         |row| row.get(0),
     )?;
@@ -269,10 +278,7 @@ fn one_series(
     };
     let bar = range.bar_seconds(info.kind);
     let from = start_of(now - range.seconds(), bar);
-    let points = widen(
-        stored_buckets(transaction, &info.id, stored_width(range), from, now)?,
-        bar,
-    );
+    let points = widen(buckets_until(transaction, &info.id, range, from, now)?, bar);
     Ok(Some(MetricSeries {
         unit: info.kind.unit(),
         id: info.id,
@@ -295,6 +301,30 @@ fn stored_width(range: HistoryRange) -> i64 {
     }
 }
 
+/// The buckets from `from` holding every reading up to now and none after.
+fn buckets_until(
+    transaction: &Transaction,
+    series: &str,
+    range: HistoryRange,
+    from: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<(i64, Bucket)>> {
+    let width = stored_width(range);
+    let mut buckets = stored_buckets(transaction, series, width, from, now)?;
+    let current = start_of(now, width);
+    if width != FINE_SECONDS && buckets.last().is_none_or(|(start, _)| *start != current) {
+        buckets.extend(stored_buckets(
+            transaction,
+            series,
+            FINE_SECONDS,
+            current,
+            now,
+        )?);
+    }
+    Ok(buckets)
+}
+
+/// Buckets with every reading between `from` and `to`.
 fn stored_buckets(
     transaction: &Transaction,
     series: &str,
@@ -305,7 +335,8 @@ fn stored_buckets(
     transaction
         .prepare_cached(
             "SELECT start, samples, sum, maximum, first_at, last_at, total FROM buckets
-             WHERE series = ?1 AND width = ?2 AND start BETWEEN ?3 AND ?4 ORDER BY start",
+             WHERE series = ?1 AND width = ?2 AND start BETWEEN ?3 AND ?4 AND last_at <= ?4
+             ORDER BY start",
         )?
         .query_map(params![series, width, from, to], stored_bucket)?
         .collect()

@@ -18,6 +18,40 @@ describe("the history charts of a reply", () => {
     expect(cpu.bars).toHaveLength(96);
   });
 
+  describe("when the range ends exactly where a bar starts", () => {
+    const hourTo = (points) => {
+      const reply = historyReply({ range: "1h" });
+      const to = Date.parse("2026-12-22T12:00:00Z");
+      const iso = (at) => new Date(at).toISOString();
+      const point = (at, value) => ({
+        start: iso(at), first_sampled_at: iso(at), last_sampled_at: iso(at),
+        average: value, maximum: value, samples: 1, total_bytes: null,
+      });
+      return {
+        ...reply, now: iso(to), to: iso(to), from: iso(to - HOUR),
+        series: [{
+          ...reply.series[0], bucket_seconds: 60, last_sampled_at: iso(to),
+          points: points.map(([before, value]) => point(to - before, value)),
+        }],
+      };
+    };
+
+    it("shows the reading taken at that moment in the chart, summary and table", () => {
+      const [cpu] = chartsOf(hourTo([[0, 75]]));
+      expect(cpu.summary).toBe("Average 75%, highest 75%");
+      expect(cpu.bars).toHaveLength(61);
+      expect(barText(cpu, cpu.bars.at(-1))).toMatch(/: average 75%, highest 75%, 1 reading$/);
+      expect(tableRows(cpu).map(({ cells }) => cells)).toEqual([null, ["75%", "75%", "1"]]);
+    });
+
+    it("adds no empty bar there when nothing was read", () => {
+      const [cpu] = chartsOf(hourTo([[60_000, 40]]));
+      expect(cpu.summary).toBe("Average 40%, highest 40%");
+      expect(cpu.bars).toHaveLength(60);
+      expect(tableRows(cpu).map(({ cells }) => cells)).toEqual([null, ["40%", "40%", "1"]]);
+    });
+  });
+
   it("says the average, the highest and how many readings a bar holds", () => {
     const [cpu] = chartsOf(historyReply());
     expect(barText(cpu, cpu.bars[0])).toMatch(/: average 40%, highest 50%, 180 readings$/);

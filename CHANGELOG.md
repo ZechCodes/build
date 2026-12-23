@@ -17,6 +17,11 @@ protocol versions; see
 - `project.activity` and `project.activity_commits` answer a project's commits
   over time. `project.measure_disk` measures what a project occupies, and
   `project.disk` answers the result (#277, wire 3.61.0).
+- Reading `models.list` asks the installed CLIs again in the background once
+  their last answer is a minute old, instead of ten. The read still answers at
+  once from what is held, and a changed list arrives as `models.changed` (#220).
+- Claude agents, headless and terminal, start with Claude Code's artifact tools
+  turned on. Your Claude settings and managed policy still apply (#308).
 - `models.list` says which models listen to recordings, `audio_input`. None do
   yet: a route is marked only once a recording was heard on it (#261, wire
   3.60.0).
@@ -26,6 +31,13 @@ protocol versions; see
 - Choose **Harness default** for Compact at on a device, project, workspace or
   conversation, so the harness decides when to compact. New installations use
   it; existing numbers are kept (#205, wire 3.58.0).
+
+### Fixed
+
+- Uncommitted files whose names are not UTF-8 show their own diff and line
+  counts. When several files display as the same name, Changes says so instead of
+  showing one file's diff as another's: `git.diff` marks that file `ambiguous`
+  (#184, wire 3.60.0).
 
 ### Rolling back
 

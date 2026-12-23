@@ -1010,6 +1010,10 @@ mod tests {
             deadline.is_ok(),
             "timed out waiting for {needle:?}; got: {acc:?}"
         );
+        assert!(
+            acc.contains(needle),
+            "PTY closed before {needle:?}; got: {acc:?}"
+        );
         acc
     }
 
@@ -1297,8 +1301,7 @@ mod tests {
         let spec = HarnessSpec::new("sh")
             .arg("-c")
             .arg("for i in 1 2 3 4 5 6 7 8; do printf 'tick\\n'; sleep 0.05; done; sleep 5");
-        let session = PtySession::spawn(&spec, None, small_pty()).unwrap();
-        let mut rx = session.subscribe();
+        let (session, mut rx) = PtySession::spawn_with_output(&spec, None, small_pty()).unwrap();
         read_until(&mut rx, "tick").await;
 
         // While ticking, a 300ms quiescence bar must not be reached.
@@ -1739,8 +1742,7 @@ mod tests {
         let spec = HarnessSpec::new("sh")
             .arg("-c")
             .arg("printf 'painting'; sleep 30");
-        let session = PtySession::spawn(&spec, None, small_pty()).unwrap();
-        let mut rx = session.subscribe();
+        let (session, mut rx) = PtySession::spawn_with_output(&spec, None, small_pty()).unwrap();
         read_until(&mut rx, "painting").await;
 
         assert!(
@@ -1797,8 +1799,7 @@ mod tests {
         let spec = HarnessSpec::new("sh")
             .arg("-c")
             .arg("printf 'painting'; sleep 30");
-        let live = PtySession::spawn(&spec, None, small_pty()).unwrap();
-        let mut rx = live.subscribe();
+        let (live, mut rx) = PtySession::spawn_with_output(&spec, None, small_pty()).unwrap();
         read_until(&mut rx, "painting").await;
         agrees(&live, "painting");
 
@@ -1829,8 +1830,7 @@ mod tests {
         let spec = HarnessSpec::new("sh")
             .arg("-c")
             .arg("printf 'painting'; sleep 30");
-        let session = PtySession::spawn(&spec, None, small_pty()).unwrap();
-        let mut rx = session.subscribe();
+        let (session, mut rx) = PtySession::spawn_with_output(&spec, None, small_pty()).unwrap();
         read_until(&mut rx, "painting").await;
 
         let asked: Box<dyn AgentSession> = Box::new(session);

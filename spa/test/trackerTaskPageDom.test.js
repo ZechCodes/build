@@ -1402,9 +1402,10 @@ describe("the composer", () => {
         ...mode, task_id: "task-1", workspace_id: "workspace-1", version: 2, status,
       } });
       call = vi.fn(async (method) => method === "tasks.get" ? taskReply : {});
-      await mount();
-      const notice = host.querySelector("[data-task-comment-terminal]");
-      expect(notice.textContent).toBe(message);
+      await mount({}, { waitForPaint: false });
+      await painted(holds(() => {
+        expect(host.querySelector("[data-task-comment-terminal]")?.textContent).toBe(message);
+      }), host);
       expect(host.querySelector("#task-comment").readOnly).toBe(true);
       expect(host.querySelector("[data-task-comment-status]").hidden).toBe(true);
     });

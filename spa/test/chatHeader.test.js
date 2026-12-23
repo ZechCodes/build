@@ -76,7 +76,7 @@ describe("the conversation's header on a panel of its own", () => {
     const back = bar.querySelector("button[data-chat-back]");
     expect(back.getAttribute("aria-label")).toBe("Back to Inbox");
     expect(back.textContent.trim()).toBe("");
-    expect(back.querySelector("svg")).not.toBeNull();
+    expect(back.querySelector('.back-badge[data-digits="0"]')).not.toBeNull();
     const crumbs = bar.querySelector(".chat-head-crumbs");
     expect(crumbs.getAttribute("aria-label")).toBe("Conversation");
     const project = crumbs.querySelector("a.chat-head-project[data-chat-head-link]");

@@ -241,6 +241,31 @@ impl Attention {
         self.seen_state_at = Some(state_changed_at.to_string());
     }
 
+    pub(crate) fn mark_seen(&mut self, state_changed_at: Option<&str>, cursors: &[(String, u64)]) {
+        if let Some(state_changed_at) = state_changed_at {
+            self.see(state_changed_at);
+        }
+        for (agent, sequence) in cursors {
+            self.read_through(agent, *sequence);
+        }
+    }
+
+    pub(crate) fn retain_newer_interaction(&mut self, stored: &Self) {
+        let Some(last) = stored.last_interaction_at.as_deref().and_then(parse) else {
+            return;
+        };
+        if self
+            .last_interaction_at
+            .as_deref()
+            .and_then(parse)
+            .is_none_or(|live| last > live)
+        {
+            self.last_interaction_at
+                .clone_from(&stored.last_interaction_at);
+            self.resume_at.clone_from(&stored.resume_at);
+        }
+    }
+
     /// Record that the human has read one agent's conversation through
     /// `sequence`.
     ///

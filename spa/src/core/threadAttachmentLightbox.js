@@ -13,7 +13,7 @@
 // path when a repaint replaced the one that was pressed.
 
 import { modalDialogHtml, openModal } from "./modal.js";
-import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT } from "./icons.js";
+import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_TRASH_2 } from "./icons.js";
 import { attachMediaSource, releaseMediaSource } from "./mediaBlob.js";
 import { matchesConversationContent } from "./conversationContentScope.js";
 
@@ -38,8 +38,12 @@ const stepsHtml = (count) => (count > 1
     <p class="thread-lightbox-count" aria-live="polite"></p>`
   : "");
 
-const lightboxHtml = (count) => modalDialogHtml(`
+const REMOVE_HTML = `<button type="button" class="thread-lightbox-remove">${ICON_TRASH_2}<span>Remove</span></button>`;
+
+// Close comes first: the dialog opens with the focus on its first button.
+const lightboxHtml = (count, removable) => modalDialogHtml(`
   <button type="button" class="thread-lightbox-close" aria-label="Close preview">×</button>
+  ${removable ? REMOVE_HTML : ""}
   <div class="thread-lightbox-stage"></div>
   ${stepsHtml(count)}
 `, { className: "thread-lightbox" });
@@ -115,8 +119,11 @@ function wireSwipe(stage, step) {
  * Open `items[index]`. Each item is `{ trigger, path, kind, name, source }`:
  * `kind` is "image" or "video", and `source()` answers `{body, mime}` or
  * `{pages, mime}`. A shared body lets the tile and lightbox use one Blob.
+ * `onClose` runs once the focus is back on the thumbnail. `onRemove` puts a
+ * Remove across from Close, which calls it and closes. Only a composer passes
+ * it, for a file still in its draft: what was posted is never removed here.
  */
-export function openAttachmentLightbox(items, index = 0, ownership = {}) {
+export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, ...ownership } = {}) {
   let current = Math.max(0, Math.min(index, items.length - 1));
   let showing = 0; // which show() is the latest, so a slow source cannot land late
   let closed = false;
@@ -127,7 +134,7 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
     stage?.querySelectorAll("img,video,audio").forEach(releaseMediaSource);
   };
   const modal = openModal({
-    dialogHtml: lightboxHtml(items.length),
+    dialogHtml: lightboxHtml(items.length, Boolean(onRemove)),
     onClose: () => {
       conversationLightboxes.delete(modal);
       closed = true;
@@ -135,6 +142,7 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
       clearStage();
       doc.removeEventListener("keydown", onKeydown);
       thumbnailOf(items[current])?.focus();
+      onClose?.();
     },
   });
   const dialog = modal.body;
@@ -148,8 +156,9 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
     modal.setVisible(false);
     void modal.close();
   };
-  conversationLightboxes.set(modal, { scope: { ...ownership }, retire });
+  conversationLightboxes.set(modal, { scope: ownership, retire });
   const count = dialog.querySelector(".thread-lightbox-count");
+  const remove = dialog.querySelector(".thread-lightbox-remove");
 
   const land = (item, turn, src) => {
     if (closed || turn !== showing) return;
@@ -166,6 +175,7 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
     const item = items[current];
     const turn = ++showing;
     dialog.setAttribute("aria-label", dialogLabel(item));
+    remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;
     clearStage();
     stage.innerHTML = '<p class="thread-lightbox-note">Loading…</p>';
@@ -178,6 +188,12 @@ export function openAttachmentLightbox(items, index = 0, ownership = {}) {
   };
 
   dialog.querySelector(".thread-lightbox-close").onclick = modal.close;
+  if (remove) {
+    remove.onclick = () => {
+      onRemove();
+      void modal.close();
+    };
+  }
   const previous = dialog.querySelector(".thread-lightbox-prev");
   const next = dialog.querySelector(".thread-lightbox-next");
   if (previous) previous.onclick = () => step(-1);

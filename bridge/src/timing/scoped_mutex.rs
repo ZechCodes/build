@@ -2,6 +2,14 @@
 //! lock, a failed try or a poisoned guard follows the same admission rules.
 use crate::app::scopes::{self, ActiveReservation, Reservation, ScopeSet, ScopeTable, StateGuard};
 use std::sync::{LockResult, Mutex, MutexGuard, PoisonError, TryLockError, TryLockResult};
+#[cfg(test)]
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
+    time::{Duration, Instant},
+};
 
 use super::app_lock::{say_raw_hold, LoggedAppLock};
 use super::usage::{Baseline, Hold};
@@ -10,6 +18,8 @@ use super::ClockSample;
 pub struct ScopedMutex<T> {
     data: Mutex<Protected<T>>,
     table: ScopeTable,
+    #[cfg(test)]
+    holds: OnceLock<Arc<AppHoldSamples>>,
 }
 
 // Only the current acquisition can use this slot. Keeping it under the
@@ -17,13 +27,44 @@ pub struct ScopedMutex<T> {
 pub(super) struct Protected<T> {
     value: T,
     baseline: Baseline,
+    #[cfg(test)]
+    hold: Option<AppHoldSample>,
 }
 
 /// Fields drop in order. Always unlock state before returning the grant.
 pub(super) struct ReservedGuard<'a, T> {
-    data: MutexGuard<'a, Protected<T>>,
+    data: DataGuard<'a, T>,
     state: StateGuard,
     operation: ActiveReservation,
+}
+
+#[cfg(not(test))]
+type DataGuard<'a, T> = MutexGuard<'a, Protected<T>>;
+
+#[cfg(test)]
+struct DataGuard<'a, T>(MutexGuard<'a, Protected<T>>);
+
+#[cfg(test)]
+impl<T> std::ops::Deref for DataGuard<'_, T> {
+    type Target = Protected<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl<T> std::ops::DerefMut for DataGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+#[cfg(test)]
+impl<T> Drop for DataGuard<'_, T> {
+    fn drop(&mut self) {
+        drop(self.0.hold.take());
+    }
 }
 
 pub type AppGuard<'a, T> = LoggedAppLock<'a, T, fn(&str)>;
@@ -34,13 +75,43 @@ impl<T> ScopedMutex<T> {
             data: Mutex::new(Protected {
                 value,
                 baseline: Baseline::default(),
+                #[cfg(test)]
+                hold: None,
             }),
             table: ScopeTable::default(),
+            #[cfg(test)]
+            holds: OnceLock::new(),
         }
     }
 
     pub(crate) fn scopes(&self) -> &ScopeTable {
         &self.table
+    }
+
+    /// Include raw service guards and internal acquisitions without a frame timer.
+    #[cfg(test)]
+    pub(crate) fn capture_app_holds(&self, family: &'static str) -> &AppHoldSamples {
+        self.holds.get_or_init(|| {
+            Arc::new(AppHoldSamples {
+                all: HoldTotals::default(),
+                family,
+                selected: HoldTotals::default(),
+            })
+        })
+    }
+
+    #[cfg(test)]
+    fn measure_hold<'a>(
+        &self,
+        mut data: MutexGuard<'a, Protected<T>>,
+        family: &str,
+    ) -> DataGuard<'a, T> {
+        data.hold = self.holds.get().map(|samples| AppHoldSample {
+            started: Instant::now(),
+            samples: Arc::clone(samples),
+            selected: samples.family == family,
+        });
+        DataGuard(data)
     }
 
     #[cfg(test)]
@@ -100,19 +171,27 @@ impl<T> ScopedMutex<T> {
         let (operation, state) = self.activate(grant);
         #[cfg(test)]
         super::witness_contended_lock(&self.data);
-        map_guard(self.data.lock(), |data| ReservedGuard {
-            data,
-            state,
-            operation,
+        map_guard(self.data.lock(), |data| {
+            #[cfg(test)]
+            let data = self.measure_hold(data, operation.grant().family());
+            ReservedGuard {
+                data,
+                state,
+                operation,
+            }
         })
     }
 
     pub(super) fn try_reserved(&self, grant: Reservation) -> TryLockResult<ReservedGuard<'_, T>> {
         let (operation, state) = self.activate(grant);
-        map_try_guard(self.data.try_lock(), |data| ReservedGuard {
-            data,
-            state,
-            operation,
+        map_try_guard(self.data.try_lock(), |data| {
+            #[cfg(test)]
+            let data = self.measure_hold(data, operation.grant().family());
+            ReservedGuard {
+                data,
+                state,
+                operation,
+            }
         })
     }
 }
@@ -157,6 +236,73 @@ impl<'a, T> ReservedGuard<'a, T> {
         drop(self.state);
         self.operation.leave()
     }
+}
+
+#[cfg(test)]
+pub(crate) struct AppHoldSamples {
+    pub(crate) all: HoldTotals,
+    family: &'static str,
+    pub(crate) selected: HoldTotals,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct HoldTotals {
+    count: AtomicU64,
+    nanos: AtomicU64,
+    longest: AtomicU64,
+}
+
+#[cfg(test)]
+impl HoldTotals {
+    fn record(&self, nanos: u64) {
+        self.nanos.fetch_add(nanos, Ordering::Relaxed);
+        self.longest.fetch_max(nanos, Ordering::Relaxed);
+        self.count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Read under a quiet guard for a coherent count, total and longest hold.
+    pub(crate) fn summary(&self) -> (u64, Duration, Duration) {
+        (
+            self.count.load(Ordering::Relaxed),
+            Duration::from_nanos(self.nanos.load(Ordering::Relaxed)),
+            Duration::from_nanos(self.longest.load(Ordering::Relaxed)),
+        )
+    }
+}
+
+#[cfg(test)]
+struct AppHoldSample {
+    started: Instant,
+    samples: Arc<AppHoldSamples>,
+    selected: bool,
+}
+
+#[cfg(test)]
+impl Drop for AppHoldSample {
+    fn drop(&mut self) {
+        let nanos = self.started.elapsed().as_nanos() as u64;
+        self.samples.all.record(nanos);
+        if self.selected {
+            self.samples.selected.record(nanos);
+        }
+    }
+}
+
+#[test]
+fn app_hold_capture_counts_raw_and_framed_acquisitions() {
+    let state = ScopedMutex::new(());
+    let samples = state.capture_app_holds("entity.seen");
+    let clock = super::FrameClock::new();
+    let timer = clock.frame("entity.seen");
+    let grant = Reservation::from(timer.lock(&state));
+    assert_eq!(samples.all.summary().0, 1);
+    assert_eq!(samples.selected.summary(), samples.all.summary());
+    drop(timer.lock_reserved(&state, grant));
+    drop(state.try_lock().unwrap());
+    drop(state.lock().unwrap());
+    assert_eq!(samples.all.summary().0, 4);
+    assert_eq!(samples.selected.summary().0, 2);
 }
 
 impl<T> std::ops::Deref for ReservedGuard<'_, T> {

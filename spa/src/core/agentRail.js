@@ -51,6 +51,7 @@ import {
   agentIsUp,
   agentIsWatched,
   agentSessionAnswered,
+  agentSessionIsLive,
   agentStartFailure,
   agentRemovalWho,
   agentModelsSignature,
@@ -83,9 +84,12 @@ import {
 import { patchList, rekeyEntry } from "./patchList.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createAwaitedAgent } from "./awaitedAgent.js";
+import { handOverAwaitedWords, hasAwaitedWords, mountAwaitedComposer, resetAwaitedWords } from "./awaitedComposer.js";
+import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreatedAgents } from "./createdAgents.js";
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
+import { WALK, walkOlderPages } from "./olderPageWalk.js";
 import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
@@ -95,7 +99,7 @@ import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
-import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
+import { deviceCatalog, followDeviceCatalog, modelPickerOpened } from "./inboxDevices.js";
 import { createConversationCache, deletePendingPost, editPendingPost, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
@@ -302,10 +306,17 @@ const recoveryExcerpt = (recovery) => {
   return `${recovery.attachmentCount} attachment${recovery.attachmentCount === 1 ? "" : "s"}`;
 };
 
+/** An agent that was already running did not fail to start: its recording was
+ *  refused, or may have reached it before the error. */
+const executionErrorHeading = ({ recordingWhileRunning, deliveryUncertain }) => {
+  if (!recordingWhileRunning) return "Message saved; agent did not start";
+  return deliveryUncertain ? "Delivery uncertain" : "Recording not sent";
+};
+
 const recoveryHeading = (recovery) => {
   if (recovery.durable) return recovery.status === "uncertain" ? "Message outcome unresolved" : "Your message wasn’t saved";
   if (recovery.kind === "creation" && recovery.status === "uncertain") return "Agent creation uncertain";
-  if (recovery.status === "execution_error") return "Message saved; agent did not start";
+  if (recovery.status === "execution_error") return executionErrorHeading(recovery);
   return recovery.status === "uncertain" ? "Delivery uncertain" : "Message not sent";
 };
 
@@ -608,6 +619,8 @@ export function resetAgentRailMemory() {
   // retired with its account/device scope. What is left here is the session's
   // memo of the bodies a conversation points at.
   forgetRevisionBodies();
+  resetAwaitedWords();
+  resetCreatedAgents();
 }
 
 
@@ -1383,7 +1396,8 @@ function mountRailOnContext(host, context, swap) {
   const unwatchResetSupport = subscribeCache(resetSupportAddress, () => void readResetSupport());
   void readResetSupport();
   let threadAgentId = null; // whose conversation the cache holds
-  let loadingOlderItems = false; // a page of history is in flight
+  let loadingOlderItems = false; // a walk of older pages is in flight
+  let openingVisit = { fillAsked: false }; // one stay in a conversation: whether it has read to fill a short timeline
   let olderItemsAwaitingPaint = false;
   let activityRuns = null; // the open runs of the conversation in the panel
   let activityRunsFor = null; // whose conversation those runs belong to
@@ -1568,6 +1582,11 @@ function mountRailOnContext(host, context, swap) {
   // move — which shape it is wearing — and the model menu on the other side of
   // the row. Null whenever the panel is not showing the conversation.
   let composerControl = null;
+  // The composer of an agent the rail has not read yet, and the caret it was
+  // left with. Nothing that reaches a conversation may see it, so it is never
+  // `composerControl`.
+  let awaitedComposer = null;
+  let awaitedCaret = null;
   let disposeComposerClearance = null;
   let composerModelMenu = null;
   const disposeComposerModelMenu = () => composerModelMenu?.dispose();
@@ -1657,7 +1676,10 @@ function mountRailOnContext(host, context, swap) {
   const pendingAgentsScope = () => `${chatRepository.scopeKey}:agents:${key}`;
   const pendingThreadScope = (agentId, threadId = controllerForAgent(agentOf(agentId))?.identity.threadId) =>
     `${chatRepository.scopeKey}:thread:${key}:${agentId || ""}${threadId ? `:${threadId}` : ""}`;
-  const visibleAgents = () => projectOptimistic(pendingAgentsScope(), entity.agents, { keyOf: agentIdOf });
+  const rosterOwner = () => ({ deviceId: context.deviceId, entityId: entity.entityId });
+  const withPendingChanges = (agents) => projectOptimistic(pendingAgentsScope(), agents, { keyOf: agentIdOf });
+  /** The roster, with the agents this client just made and its pending changes. */
+  const visibleAgents = () => withPendingChanges(withCreatedAgents(rosterOwner(), entity.agents));
 
   const agentOf = (id) => visibleAgents().find((agent) => agent.id === id) || null;
   /** The agents as the strip carries them (#105): the open one watched as its
@@ -1682,7 +1704,12 @@ function mountRailOnContext(host, context, swap) {
    *  the agents were known is dropped here if the reader does not watch it. */
   const settleSelection = () => {
     const agents = visibleAgents();
-    if (awaitedAgent.holds({ roster: entity.agents, shown: agents })) return;
+    // An agent this client made is on screen and still awaited: only the roster
+    // naming it ends the wait, or it could be lost to a late, older read.
+    if (awaitedAgent.holds({ roster: entity.agents, shown: withPendingChanges(entity.agents) })) {
+      syncWatchFromAgent();
+      return;
+    }
     const wanted = selectionFromMemory ? rememberedAgentId(agents, selectedId) : selectedId;
     if (agents.length) selectionFromMemory = false;
     const target = agents.some((agent) => agent.id === wanted) ? wanted : entity.pinnedAgentId || wanted;
@@ -2050,6 +2077,7 @@ function mountRailOnContext(host, context, swap) {
     keepForSwap(context.kind, row);
     for (const agent of answered.agents) controllerForAgent(agent);
     reconcileOptimistic(pendingAgentsScope(), answered.agents, { keyOf: agentIdOf });
+    settleCreatedAgents(rosterOwner(), answered.agents);
     settleSelection();
     controllerForAgent(agentOf(selectedId))?.reconcileUncertain().then(syncChatRecovery);
     paint();
@@ -2634,7 +2662,24 @@ function mountRailOnContext(host, context, swap) {
     && (conversationIsUnselected() || addingAgent()) && !pageTakesNewAgent();
 
   const offersComposer = () =>
-    !rememberedConversationIsLoading() && entity.chatCapable !== false && !newAgentIsRefused();
+    entity.chatCapable !== false && !newAgentIsRefused();
+
+  const awaitedKey = (agentId) => `${chatRepository.scopeKey}:${agentId}`;
+
+  /** What the composer is wired to: the conversation in the panel, or the agent
+   *  it is still waiting to read. */
+  const wantedComposer = (shownMode) => {
+    if (shownMode !== "chat" || addingAgent()) return "";
+    return rememberedConversationIsLoading() ? `awaited:${awaitedKey(selectedId)}` : conversationKey();
+  };
+
+  /** Whose conversation the panel says it is: "New agent" only where one would
+   *  be made, never over an agent the rail has yet to read. */
+  const headWho = (agent) => {
+    if (agent) return railHeaderName(agent, entity.kind === "project" && agent.id === projectPin(visibleAgents(), entity.pinnedAgentId)?.id);
+    if (entity.kind === "task") return "Task agent";
+    return rememberedConversationIsLoading() ? "Agent" : "New agent";
+  };
 
   const conversationBodyIdentity = (threadId) => threadId ? `conversation:${threadId}` : "conversation";
 
@@ -2690,12 +2735,45 @@ function mountRailOnContext(host, context, swap) {
     if (controller) panel.dataset.conversation = conversationKey(controller);
   };
 
+  const releaseAwaitedComposer = () => {
+    if (!awaitedComposer) return;
+    // Only for the agent's own composer taking this one's place. A reader who
+    // left keeps the focus they have when they come back.
+    const { agentKey } = awaitedComposer;
+    const stillHere = selectedKind === "agent" && agentKey === awaitedKey(selectedId);
+    awaitedCaret = stillHere ? { agentKey, caret: awaitedComposer.caret() } : null;
+    awaitedComposer.dispose();
+    awaitedComposer = null;
+  };
+
+  /** Give the agent now in the panel what was written while it was awaited,
+   *  and the caret if the reader was writing. Any other agent gets neither. */
+  const adoptAwaitedWords = (panel, controller) => {
+    const agentKey = awaitedKey(controller.identity.agentId);
+    const awaited = awaitedCaret?.agentKey === agentKey ? awaitedCaret : null;
+    awaitedCaret = null;
+    if (!awaited && !hasAwaitedWords(agentKey) && !controller.joiningDraft()) return;
+    const input = panel.querySelector(`#${COMPOSER_IDS.input}`);
+    handOverAwaitedWords(input, {
+      agentKey,
+      caret: awaited?.caret,
+      controller,
+      // The tray reads its files when it is mounted, so it is mounted again.
+      onFilesJoined: () => {
+        const writing = document.activeElement === input;
+        awaitedCaret = { agentKey, caret: writing ? { start: input.selectionStart, end: input.selectionEnd } : null };
+        rebindConversationChrome(panel);
+      },
+    });
+  };
+
   const releaseConversationChrome = () => {
     disposeSurfaces();
     disposeComposerClearance?.();
     disposeComposerClearance = null;
     closeSurfaceMenu?.();
     composerControl?.dispose?.();
+    releaseAwaitedComposer();
     composerSecrets?.dispose?.();
     releaseSecretMetadata();
     disposeComposerModelMenu();
@@ -2726,8 +2804,7 @@ function mountRailOnContext(host, context, swap) {
     const agent = agentInFocus();
     // The name remains visible while the topic beneath it changes. Until the
     // agent names its work, the work line says Starting and shimmers.
-    const isProjectPin = entity.kind === "project" && agent?.id === projectPin(visibleAgents(), entity.pinnedAgentId)?.id;
-    const who = agent ? railHeaderName(agent, isProjectPin) : entity.kind === "task" ? "Task agent" : "New agent";
+    const who = headWho(agent);
     const removalWho = agent ? agentRemovalWho(agent) : who;
     const heading = agent ? agentHeading(agent) : null;
     const provider = agent?.provider || "";
@@ -2761,9 +2838,7 @@ function mountRailOnContext(host, context, swap) {
     // The body is rebuilt only when what it is showing changed — which face of
     // the agent, and which agent. Same reason as the panel itself.
     const wantedBody = wantedPanelBody();
-    const wantedConversation = shownMode === "chat" && !addingAgent() && !rememberedConversationIsLoading()
-      ? conversationKey()
-      : "";
+    const wantedConversation = wantedComposer(shownMode);
     const conversationChanged = panel.dataset.conversation !== wantedConversation;
     if (panel.dataset.body !== wantedBody) {
       disposeTitleMotion();
@@ -3102,7 +3177,7 @@ function mountRailOnContext(host, context, swap) {
   const olderReadRequest = () => {
     if (!panelVisible) return null;
     const seek = threadCache.olderPageParam();
-    if (loadingOlderItems || !seek || !threadCache.hasOlderItems() || !entity.entityId) return null;
+    if (!seek || !threadCache.hasOlderItems() || !entity.entityId) return null;
     const call = chatRepository.currentCall();
     const addressed = controllerForAgent(agentOf(selectedId));
     return { seek, call, addressed, asked: selectedId, address: bindConversationCache().address() };
@@ -3128,7 +3203,7 @@ function mountRailOnContext(host, context, swap) {
   /// page above it from the bridge.
   const showEarlierEntries = () => {
     if (!timelineSlice.hasHiddenEntries()) {
-      readOlderItems();
+      readToEarlierRow();
       return;
     }
     timelineSlice.showEarlier();
@@ -3171,18 +3246,11 @@ function mountRailOnContext(host, context, swap) {
     paintChat({ olderItemsPrepended: true });
   };
 
-  const readOlderItems = async () => {
-    const request = olderReadRequest();
-    if (!request) return;
-    loadingOlderItems = true;
-    const page = await fetchOlderPage(request);
-    loadingOlderItems = false;
-    if (!standing()) return;
-    if (request.asked !== selectedId) {
-      paintChat();
-      return;
-    }
-    if (!page) return;
+  /// One page of older history, read and painted. False when it did not land.
+  const readOlderPage = async (asked) => {
+    const request = asked === selectedId ? olderReadRequest() : null;
+    const page = request && await fetchOlderPage(request);
+    if (!page || !standing() || asked !== selectedId) return false;
     // The record is what the page went into; this is the paint that keeps the
     // reader's place as the history arrives above them.
     if (chatLanding.active()) unreadMarker?.leave();
@@ -3191,7 +3259,43 @@ function mountRailOnContext(host, context, swap) {
     // entries would have been from the cache.
     timelineSlice.showEarlier();
     await bindConversationCache().reread();
-    if (standing()) paintChat({ olderItemsPrepended: true });
+    // Another conversation's rows are not history arriving above this one's.
+    if (!standing() || asked !== selectedId) return false;
+    paintChat({ olderItemsPrepended: true });
+    return true;
+  };
+
+  const olderPageFloor = () => threadCache.olderPageParam()?.before_sequence ?? null;
+
+  const canReadOlder = () => !loadingOlderItems && !!olderReadRequest();
+
+  /// Read older pages until `reached`, one walk at a time (core/olderPageWalk.js).
+  const readOlderItems = async (reached, limit) => {
+    if (!canReadOlder()) return;
+    const asked = selectedId;
+    const visit = openingVisit;
+    loadingOlderItems = true;
+    const ended = await walkOlderPages({
+      readPage: () => readOlderPage(asked),
+      reached,
+      floor: olderPageFloor,
+      hasOlder: () => threadCache.hasOlderItems(),
+      limit,
+    });
+    loadingOlderItems = false;
+    if (!standing()) return;
+    // The conversation gone to meanwhile may owe a read this one held back.
+    if (asked !== selectedId || visit !== openingVisit) paintChat();
+    else if (ended === WALK.reached) loadOpeningHistory();
+    // A capped or failed walk is the reader's to carry on, not the next paint's.
+    else if (limit !== Infinity) visit.fillAsked = true;
+  };
+
+  /// An ask for earlier messages is answered by a row the reader did not have.
+  /// A page that only raised a folded run's count is read past (#327).
+  const readToEarlierRow = () => {
+    const floor = olderPageFloor();
+    void readOlderItems(() => timelineSlice.drawsRowAbove(floor));
   };
 
   /// The chat tab of a work item with no agent: which harness to make one on,
@@ -3318,6 +3422,7 @@ function mountRailOnContext(host, context, swap) {
       unreadMarker = unreadMarkers.get(runsFor);
       readReporter = createChatReadReporter();
       timelineSlice.reset();
+      openingVisit = { fillAsked: false };
     }
     return activityRuns;
   };
@@ -3566,6 +3671,11 @@ function mountRailOnContext(host, context, swap) {
     // Asked for either way: this is what starts the watch on the record.
     const thread = threadFor();
     if (readerPlaceUnknown()) return;
+    if (!thread && rememberedConversationIsLoading()) {
+      body.innerHTML = '<div class="rail-chat-loading">Loading conversation…</div>';
+      paintedChat = null;
+      return;
+    }
     paintTimeline(body, thread, prepended);
     olderItemsAwaitingPaint = false;
     // Assignment rather than a listener: the scroller outlives every repaint,
@@ -3596,8 +3706,25 @@ function mountRailOnContext(host, context, swap) {
     if (!chatLanding.waiting()) reportRead(body);
   };
 
+  /// What the opening still lacks. A walk under way holds this back, and its
+  /// end asks again, so only a fill that starts spends the visit's one.
   const loadOpeningHistory = () => {
-    if (chatLanding.active() && openingNeedsOlderPage()) void readOlderItems();
+    if (!canReadOlder()) return;
+    if (chatLanding.active() && openingNeedsOlderPage()) {
+      // As many pages as it takes: the read cursor is a place, and near.
+      void readOlderItems(() => !openingNeedsOlderPage(), Infinity);
+    } else if (!openingVisit.fillAsked && timelineStopsShort()) {
+      openingVisit.fillAsked = true;
+      void readOlderItems(() => !timelineStopsShort());
+    }
+  };
+
+  /// Whether the timeline leaves the panel unfilled with more to read. Nothing
+  /// scrolls there, so scrolling cannot ask for the page above (#327).
+  const timelineStopsShort = () => {
+    const body = host.querySelector("#rail-body");
+    return !!body?.querySelector(".thread-items") && body.clientHeight > 0 && body.scrollHeight === body.clientHeight
+      && threadCache.hasOlderItems() && !timelineSlice.hasHiddenEntries();
   };
 
   // These questions use the held record, never transport/connection state.
@@ -3651,7 +3778,7 @@ function mountRailOnContext(host, context, swap) {
 
   /// Who the box writes to, by the name its words are headed with above.
   const composerPlaceholder = () =>
-    visibleAgents().length && !addingAgent()
+    !addingAgent() && !conversationIsUnselected()
       ? `Message ${providerShortName((agentOf(selectedId) || {}).provider)}…`
       : "Send a message to start an agent here…";
 
@@ -3755,7 +3882,7 @@ function mountRailOnContext(host, context, swap) {
 
   const syncChatRecovery = () => {
     const recoveryHost = host.querySelector("#rail-chat-recovery");
-    if (!recoveryHost) return;
+    if (!recoveryHost || awaitedComposer) return;
     const controller = composerController || controllerInFocus();
     setMotionRowHtml(recoveryHost, chatRecoveryHtml(controller));
     recoveryHost.querySelectorAll(".chat-recovery-entry button").forEach((button) => {
@@ -3914,6 +4041,11 @@ function mountRailOnContext(host, context, swap) {
   /// dropped anywhere on the conversation lands in the tray — the gesture aims
   /// at the agent, not at a 40px strip.
   const wireComposer = (panel) => {
+    if (rememberedConversationIsLoading()) {
+      awaitedComposer = mountAwaitedComposer(panel, { ids: COMPOSER_IDS, agentKey: awaitedKey(selectedId) });
+      disposeComposerClearance = mountComposerClearance(panel);
+      return;
+    }
     const controller = controllerInFocus();
     composerController = controller;
     bindSecretMetadata(controller);
@@ -3994,6 +4126,7 @@ function mountRailOnContext(host, context, swap) {
     composerModelMenu = mountComposerModelMenu(panel, {
       ids: COMPOSER_IDS,
       onChoose: chooseModel,
+      onOpen: () => modelPickerOpened(context.deviceId),
       cacheKey: conversationKey(controller),
     });
     unsubscribeComposerController?.();
@@ -4003,6 +4136,7 @@ function mountRailOnContext(host, context, swap) {
     openEnvironmentSecretIntent();
     syncSurfaces();
     disposeComposerClearance = mountComposerClearance(panel);
+    adoptAwaitedWords(panel, controller);
   };
 
   /** A surface row's model as the catalog names it, for the harness the row
@@ -4722,7 +4856,8 @@ function mountRailOnContext(host, context, swap) {
       void postProvisional(controller, submission);
       return undefined;
     }
-    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone })).catch((error) => {
+    const agentRunning = agentSessionIsLive(agentInFocus());
+    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone, agentRunning })).catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;
@@ -4934,7 +5069,11 @@ function mountRailOnContext(host, context, swap) {
     await runOptimistic({
       scope: pendingAgentsScope(),
       records,
-      call: () => call("agent.remove", { entity_id: entityId, agent_id: agent.id }),
+      call: async () => {
+        const answer = await call("agent.remove", { entity_id: entityId, agent_id: agent.id });
+        forgetCreatedAgent({ deviceId: context.deviceId, entityId }, agent.id);
+        return answer;
+      },
       failureSummary: "Could not remove the agent",
       onRevert: () => {
         openConversation(agent.id);

@@ -7,14 +7,17 @@
 .composer.composer-row {
   --composer-control-size:36px;
   --composer-inset:6px;
+  --composer-border:1px;
+  --composer-radius:25px;
   --composer-line:var(--composer-control-size);
   display:grid; grid-template-columns:auto minmax(0, 1fr) auto; grid-template-rows:minmax(0, auto);
   align-items:center; column-gap:4px; box-sizing:border-box; min-width:0;
-  padding:var(--composer-inset); border:1px solid var(--line); border-radius:25px;
+  padding:var(--composer-inset); border:var(--composer-border) solid var(--line); border-radius:var(--composer-radius);
   transition:border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
 }
 .composer.composer-row.is-expanded {
-  grid-template-rows:minmax(0, 1fr) auto; row-gap:4px; border-radius:18px;
+  --composer-radius:18px;
+  grid-template-rows:minmax(0, 1fr) auto; row-gap:4px;
   max-height:calc(var(--composer-text-max, 40dvh) + var(--composer-control-size) + 2 * var(--composer-inset) + 6px);
 }
 .composer-row > .composer-bar { display:contents; }
@@ -56,7 +59,14 @@
 .composer-row .composer-attach[hidden], .composer-row .composer-mic[hidden] { display:none; }
 .composer-row .composer-mic[aria-disabled="true"] { opacity:.45; cursor:default; }
 .composer-row .composer-mic.is-recording { opacity:1; color:var(--red); }
-.composer-row .composer-send { border-radius:50%; margin-left:2px; transition:background-color var(--motion-fast), opacity var(--motion-fast); }
+/* Send stands in the panel's corner, so its own corner is the panel's inner
+   curve less the inset: a circle on the capsule, a rounded rectangle on the
+   open field. It changes with the box's own motion (core/composerExpansion.js),
+   which keeps the gap even on the way. */
+.composer-row .composer-send {
+  border-radius:calc(var(--composer-radius) - var(--composer-border) - var(--composer-inset)); margin-left:2px;
+  transition:background-color var(--motion-fast), opacity var(--motion-fast), border-radius var(--motion-panel) var(--motion-ease);
+}
 .composer-row .composer-send svg { grid-area:1 / 1; width:16px; height:16px; }
 .composer-row :is([data-swapped] .composer-send, .composer-send[data-swapped]) svg { animation:composer-icon-in var(--motion-fast) var(--motion-ease); }
 @keyframes composer-icon-in { from { opacity:0; transform:scale(.7); } }
@@ -136,13 +146,16 @@
 .composer-popover { width:min(300px, calc(100vw - 16px)); display:flex; flex-direction:column; overflow:hidden; border-radius:14px; }
 .composer-tip { max-width:min(260px, calc(100vw - 16px)); padding:5px 9px; border-radius:8px; font-size:12px; line-height:1.35;
   overflow-wrap:anywhere; pointer-events:none; animation:composer-voice-in var(--motion-fast) var(--motion-ease); }
-.composer-settings-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:10px 8px 4px; }
+/* Its script holds the reader's row still, in browsers without scroll anchoring too. */
+.composer-settings-body { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-anchor:none; padding:10px 8px 4px; }
 .composer-options { min-width:0; margin:0 0 8px; padding:0; border:0; }
 .composer-options legend { padding:0 6px 4px; color:var(--secondary, var(--dim)); font-size:11.5px; font-weight:600; }
 .composer-option { position:relative; display:flex; align-items:center; min-height:34px; padding:0 8px; border-radius:8px; font-size:13px; cursor:pointer; }
 .composer-option:hover { background:var(--hover, var(--row-hover)); }
 .composer-option input[type="radio"] { flex:none; width:15px; height:15px; margin:0 9px 0 0; accent-color:var(--accent); }
 .composer-option span { min-width:0; overflow-wrap:anywhere; }
+.composer-option .composer-option-new { flex:none; margin-left:8px; padding:1px 6px; border-radius:999px; background:var(--accent-soft);
+  color:var(--accent); font-size:10.5px; font-weight:600; line-height:1.4; }
 .composer-option:has(:checked) { color:var(--accent); font-weight:550; }
 .composer-option:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:-2px; }
 .composer-settings .model-update-note { margin:0; padding:0 8px 8px; font-size:11px; line-height:1.35; color:var(--dim); }

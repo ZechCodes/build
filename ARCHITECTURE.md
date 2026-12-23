@@ -900,6 +900,11 @@ conflicting waiter. Only bookkeeping holds the table mutex.
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
+A warm `entity.seen` that names an agent reserves the same records,
+conversations and agents as a plain run post, including its aliases. After
+admission it checks the current alias set, binding and thread generation.
+Whole-entry marks and unresolved scopes use exclusive Device and retain the
+full attention save and pruning.
 A message between agents takes the union for sender and recipient. Agent
 pumps, delivery and spawn phases resolve their own sets. Source moves keep
 claims for the project or for the environment and its affected member
@@ -931,6 +936,12 @@ The bridge still uses exclusive Device in these sections.
   fallback. Deferred work without a valid settle grant can return through the
   same fallback.
 
+Scoped seen merges the seen clock and reported cursor into the addressed
+owner's SQLite row, with device-sync publication in the same transaction.
+Both seen paths hold the app mutex through commit and badge publication, so
+a full-map writer captures the new cursor. A failed save returns retryable
+`busy` and leaves the live cursor and badge at their previous values.
+
 The RPC selector first offers an `UnlockedRoute` the request without any
 guard, then hands a `ReservedRoute` its existing timed guard. A scoped
 handler can release the app mutex for persistence while keeping that grant.
@@ -958,6 +969,12 @@ membership revision before it frees the slot, so a waiting writer's own
 revision begins cleanly.
 
 The tracker publishes task-to-project ownership after a committed task write.
+An inline agent task write stages the saved task rows and project counts for
+the snapshot that publishes the agent's own action message. If that edit
+cannot publish the snapshot, the tracker tries up to two rebuilds from
+committed state before sending notices. If both are rejected, it sends the
+notices and queues a fresh publication after releasing the app mutex. A
+person's task write publishes immediately.
 Ask dismissal takes the affected Task exclusively. An ordinary board move
 takes the task, its dependency neighbors and its parent chain exclusively.
 It checks the affected set again in the SQLite writer and holds the grant through
@@ -1389,14 +1406,25 @@ workspace and project topology rather than rendering every inherited policy to
 check for changes. Workspace detail refresh batches affected owners and aliases
 through one registry and dependency scan. Fresh base rows and agent variants
 share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate. Active-owner and
-elapsed-time fields are still rendered afresh on each publication.
+composed or legacy rows without materializing an aggregate. Workspace list rows
+with the same layout and saved session timestamps keep their existing node.
 
 Each incremental refresh discovers current active owners once and builds one
-owner dependency index. Two independent closure walks compute dirty owners and
-the next active set. Previous active owners and explicit state/stat changes join
-the dirty set only; an idle owner receives its cleanup refresh without staying
-active. Each pending owner and its aliases carry a revision. Only an accepted
+owner dependency index. The active set identifies which native inputs to sample.
+The renderer and the input comparison share the session samples captured for
+the same candidate. The accepted root retains roster, canonical history,
+attention, run, and session inputs for reuse. Structural changes use the full
+producer, and an owner with an unknown input or a missing creation clock still
+gets rebuilt. Explicit, live, session-summary, state, and stat changes enter the
+dirty set and follow the conversation and checkout dependencies. An owner leaving
+the active set gets one cleanup refresh. Rows kept through an elapsed tick patch
+working seconds from the saved start times using the candidate's clock. The
+same update applies to board winners, workspace details, and the push states
+for both winning and losing runs.
+The opt-in test verifier renders the retained rows again and compares their
+wire fields except `working_time.seconds`, outside the publication work counts.
+
+Each pending owner and its aliases carry a revision. Only an accepted
 publication acknowledges its captured revisions. A second mark for the same
 owner, a new sibling mark, or a rejected candidate leaves work for the next
 flush. Aggregate candidates validate the cache and push facts they started
@@ -1835,6 +1863,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
   the answer delivery itself uses, and is absent on every other model.
+  It also adds an optional `ambiguous: true` to a `git.diff` file, batch or
+  paged, whose readable path more than one file displays as (#184). No
+  capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. See [Machine readings](#machine-readings).
@@ -3382,22 +3413,24 @@ SQLite file of its own beside the bridge's other state. Losing it costs only
 history. `spa/src/core/deviceMetricHistory.js` caches a reply per device and
 range, and `views/deviceDashboard/metricHistory.js` draws it.
 
-- **Recording is memory only.** The sampler and `device.metrics` fold each fresh
-  reading into a one-minute bucket. The sampler writes finished work about once
+- **Recording is memory only.** The sampler and `device.metrics` hold each fresh
+  reading in a bucket for its second. The sampler writes finished work about once
   a minute on a blocking thread, so a stuck or broken file cannot delay a live
-  reading. A restart can lose the last minute. Up to 1024 buckets wait for a
+  reading. A restart can lose the last minute. Up to 4096 buckets wait for a
   file that cannot be written; past that the oldest are dropped.
 - **Only what was read.** A bucket holds the first and last sample times, the
   average, the maximum and the sample count. Reused, stale or failed readings
   are not recorded, and a span with none has no bucket. Clients show it as a gap.
 - **Drives** enter history only when a client reads them, because nothing else
   reads them.
-- **Retention:** one-minute buckets for 48 hours and 15-minute buckets for 31
+- **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31
   days. A reply widens them to 1 minute (5 for drives), 15 minutes, 2 hours or 8
   hours for `1h`, `24h`, `7d` and `30d`, weighted by sample count.
 - **Clock jumps:** wall time is compared with a steady clock. After a jump of
   more than a minute nothing is deleted until the two have agreed for an hour,
-  so a wrong clock cannot erase history.
+  so a wrong clock cannot erase history. A reply leaves out every reading dated
+  after now. The 15-minute bucket that holds now can mix those with real ones,
+  so it is then worked out again from its seconds.
 - **Failures:** an unreadable file is left where it is and opened again later,
   a newer schema is refused, and the reply says `storage_failed`.
 
@@ -4004,11 +4037,18 @@ and provisioning retry check that hold before modifying the manifest.
 Workspace deletion captures the owning project at admission and retains the
 removed conversation's message timestamps for that project's inbox at settlement.
 
-Diff refresh publishes changed run stats from a snapshot assembled outside
-the app guard. A newer snapshot can invalidate the assembled update. Two
-rejected attempts lead to one synchronous publication from current state so
-Git subscribers still receive the committed refresh. That fallback logs
-`fallback=sync` with its attempt count under the diff refresh label.
+A first run-stat fill uses the full board publisher. Refilling an invalidated
+stat for a published run can refresh just that owner and its dependencies
+while holding the install guard. A changed layout or pending broader
+publication uses the full path. The board notice follows installation of the
+read and push rows. If the refill cannot publish yet, the next accepted full
+snapshot carries the deferred board notice.
+
+When a refresh replaces a cached run stat, it publishes from a snapshot
+assembled outside the app guard. A newer snapshot can invalidate the assembled
+update. Two rejected attempts lead to one synchronous publication from current
+state so Git subscribers still receive the committed refresh. That fallback
+logs `fallback=sync` with its attempt count under the diff refresh label.
 
 Run stats, checkout scans and workspace summaries all count a dirty checkout
 against a base tree, and `bridge/src/diff/counts.rs` keeps the last count of each
@@ -4325,6 +4365,24 @@ shared by every entity on it. Those feed git and files changes into the
 `ChangeBus` and tell `app/checkout_counts.rs` when a checkout's counts may have
 moved.
 Workspace Done and branch rows share an outcome computed from all runs on the workspace root, including runs hidden from the inbox.
+
+#### Names that are not UTF-8
+
+A changed file's path crosses the wire as readable text, with any bytes that are
+not UTF-8 replaced by U+FFFD. The bridge keeps the native path beside it, so each
+`git.status` row's content key, edit time and line counts are its own file's.
+Reading a diff back has only the readable path. `git.diff`
+(`bridge/src/gitgui/patches.rs`) resolves it to a native path when exactly one
+file is meant. When several changed files display as it, or a changed file does
+while another file really has that name, the entry carries `ambiguous: true` with
+an empty patch and content key, and no `range`. The other files of the batch are
+unaffected, and the flag is absent everywhere else. The status cap never splits
+rows that display alike, so the status key moves when one of them goes.
+
+The SPA (`spa/src/core/fileDiffs.js`) never asks for a path its status shows
+twice. An ambiguous answer replaces the cached patch, so a cut or stale status
+showing one row still says why there is no diff, and the path is asked for again
+only once `status_key` moves. Stage and discard still take readable paths.
 
 #### When counts are taken
 
@@ -4965,8 +5023,17 @@ the app mutex. A monotonic observation generation prevents a delayed load
 from replacing a newer lifecycle observation, even when another review task
 now owns the workspace; installation also rejects a removed workspace.
 A failed observation load preserves the accepted summary for maintenance to
-refresh. Periodic maintenance captures the workspace IDs and an owned review
-reader in its existing capture section, loads review summaries alongside the
+refresh. A panicking sync turn releases its leases and retries interrupted
+claims and publications. It rereads durable review state and backs off the
+interrupted item when identified, or the whole turn for an unclassified panic.
+A panic in a metadata work item leaves the scan cursor intact and gives the
+item another attempt on the next normal poll. A panic fetching a discovery
+page backs off that scan while events, known reviews and publications
+continue. A poisoned app mutex stops review sync and logs that the bridge
+needs a restart. The panic diagnostic omits the panic message and paths.
+
+Periodic maintenance captures the workspace IDs and an owned review reader
+in its existing capture section, loads review summaries alongside the
 off-lock project refresh, and installs them through the same generation fence
 in its existing apply section. Physical workspace refreshes do not query review
 SQL; startup warms review summaries before shared admission.
@@ -5392,6 +5459,13 @@ retires its pending row and releases the drain's registry lease.
 | `CodexAppServer` | `bridge/src/harness/codex_app_server/` | Codex's app-server JSON protocol |
 | `Pi` | `bridge/src/harness/pi.rs` | Pi, with the `build-tools.ts` extension |
 
+Both Claude providers set `CLAUDE_CODE_ARTIFACT=1` on the agent process
+(`ARTIFACTS_ON` in `claude.rs`), on new and resumed launches in every scope.
+Claude Code then adds its own artifacts MCP server beside Build's and the
+user's. Build changes no setting or permission for it, so the user's Claude
+settings and managed policy still apply. Other providers, the model-list probe
+and the user's terminals do not get the variable from Build.
+
 The provider command table distinguishes native app-server commands from text
 sent to a terminal or stream-json harness. For Codex app-server, `/compact` keeps
 its existing routing; other command-shaped input in standalone human submissions
@@ -5550,7 +5624,14 @@ the curated catalog is the fallback. Catalog reads answer from what is held
 and ask again on a background thread once a successful answer is ten minutes
 old. Failed or incomplete answers retry from 15 seconds, doubling after each
 failure up to the ten-minute TTL; success resets the backoff. Codex's version
-alone is incomplete without a usable model list. The daemon checks held
+alone is incomplete without a usable model list. A client's `models.list`
+shortens the wait: once it is answered, `Readings::catalog_was_read` asks again
+each CLI whose answer is a minute old (`CATALOG_FRESHNESS`). The look at the
+answers' ages runs on a background thread too, and reads arriving together
+share one, so the request takes no probe lock, reads no file and waits for no
+CLI. The minute is the bridge's own, whoever reads, so a client that answers
+every `models.changed` with a read starts no loop. Projecting a snapshot reads
+the catalog without counting as a client. The daemon checks held
 readings every 15 seconds even when clients use their cached catalog, honoring
 each CLI's retry delay. For direct installs and symlinks, a change to the PATH
 hit's path, target or modification time bypasses the delay and starts retries
@@ -6921,6 +7002,28 @@ applies to all frame and caller totals, alongside the hold percentile and
 maximum gates. Status timing covers observation work, not watch-notification
 delivery latency.
 
+The nightly timing workflow also runs 40 writers with status observations,
+encrypted client requests, and a reconnect on the same execution service.
+It compares one `entity.seen` with eight of those calls in a 40-request burst
+across five methods. It reports writer permit, client queue, reservation,
+AppState mutex, and client reply waits separately. The `entity.seen` comparison
+uses the shared foreground dispatch queue. `user.present` uses its own
+presence queue, and `session.hello` and `changes.subscribe` use the session
+control queue. `sync.snapshot` uses the SQL read path. Each method reports
+phase totals and the largest part of a frame outside the measured top-level
+phases.
+The test sums all AppState mutex holds, including internal service guards,
+and reports the longest individual acquisition per frame method.
+Diff-refresh settlement has a separate count, total and longest hold.
+The trial limits live with the workload so the report and checks use the
+same values.
+
+An opt-in test trace joins dispatcher timestamps with reservation tickets by
+an opaque request ID. Action and delivery admission have separate phases,
+and the delivery worker carries the ID of the request that started its
+drain. Each conflict names the holder or older waiter by ticket, family, and
+opaque scope key. Grant and release times share the dispatcher clock's epoch.
+
 Four MCP timing cases reuse that fixture's 200 saved conversations, 190 Git
 worktrees, 700 initial tasks and 12 simulated running agents. They cover the
 read cohort alone, with writers/status/RPCs, and with that same busy cohort
@@ -7782,6 +7885,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   keeps `ui-*` records until they are carried. Both databases share the
   connection handling in `spa/src/core/idbDatabase.js` and the key, stamp and
   announcement helpers in `spa/src/core/idbRecords.js`.
+- **Create agent drafts in two tabs** (#283). Every tab's create modal opens on
+  one saved draft, the slot. A form that is behind it never writes over it:
+  `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
+  that writes, for an autosave, a page-exit replay, a draft put back after a
+  failed create, and a clear. A refused edit goes on a shelf record under its
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
+  (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
+  changes the form on its own. Both edits keep the draft's creation id, so they
+  still make one agent. A changed project alone is not a conflict. The slot
+  passes its own `store` to `watchUiState`; other records keep newest-wins.
 - **Draft ownership cleanup** (#209). `spa/src/core/uiDraftLifetime.js`
   runs after an ordinary sync pass or push delivery finishes writing,
   detached from the path that paints the cache. Each list's write transaction
@@ -8129,6 +8243,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   Legacy cold reads and warm catch-up retain 100; repairs retain 50.
   A detail filter hiding the entire held window still renders Earlier when
   the cached window says older items remain, so older dialogue stays reachable.
+  Pages count messages and the panel draws rows, so a page can fold into the
+  leading run, or be filtered out, and show nothing new. One ask for earlier
+  messages is therefore a walk (`core/olderPageWalk.js`): it reads on until a
+  row stands wholly above the old floor, and a higher count on a folded run is
+  not one. It ends early when history is exhausted, the floor does not move, a
+  read fails, or it has read `OLDER_PAGES_PER_ASK` (10) pages; while older items
+  remain, Earlier stays for another ask. A timeline too short to scroll makes
+  the same walk once per visit, until it fills the panel (#327). One walk
+  runs at a time per rail: an opening that finds another under way, even the
+  previous conversation's, waits for its end and has not spent its fill.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any
@@ -8206,7 +8330,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   and backs off refusals
   from one second to a thirty-second cap; later paint, scroll and return events
   drive retries. `entity.seen` emits the owner's updated `state` row after
-  storing the cursor. For older bridges, `inboxSeen.js` follows a successful
+  storing the cursor. A save refusal leaves the same position eligible for
+  retry and counts as a failed row in Mark all read. For older bridges,
+  `inboxSeen.js` follows a successful
   mark with `board.list` when that owner has a cached row, including owners in
   `runs` outside inbox `items`. It serializes refreshes per owner and merges only attention/unread fields
   into an unchanged row with the same roster generation, preserving Detail
@@ -8867,11 +8993,21 @@ HTTP cache.
   or left unasked until a lost machine returns. Cached surfaces paint throughout.
   `user.present` likewise uses the greeting at dispatch and at its cache write,
   while retaining the arrival's freshness and focus checks.
-- A machine's model catalog (`spa/src/core/modelCatalog.js`) is read once and
-  kept. A `models.changed` push from its bridge (`DEVICE_EVENTS` in
+- A machine's model catalog (`spa/src/core/modelCatalog.js`) is painted from
+  the cache and asked again behind it: at each greeting once any surface has
+  wanted it, since a restarted bridge may have changed its list and pushed
+  nothing; on a `models.changed` push (`DEVICE_EVENTS` in
   `spa/src/core/changeEvents.js`, acted on armed or not, like
-  `bridge.update_status`) asks it again if any surface has wanted it, and the
-  answer lands in the cache like any read. The model pickers offer what that
+  `bridge.update_status`); and when the composer's model popover opens, at most
+  once a minute per device and account across tabs (`modelRefreshClaim.js`).
+  Asks made while one is in flight share it. The answer lands in the cache like
+  any read, one that says the same repaints nothing, and a failed ask leaves
+  the held list. A bridge older than the one-minute `models.list` refresh
+  answers what it holds, and still asks its CLIs every ten minutes.
+  `modelArrivals.js` keeps when each model ID first appeared, per device and
+  provider, in the account's cache. The first full list is the baseline; a
+  model that appears later wears a New badge in the popover for seven days.
+  The model pickers offer what that
   machine's CLI runs and draw `modelNoteHtml` (`spa/src/core/modelPicker.js`)
   under the model select: "Update Claude Code to 2.1.284+ for Claude Sonnet
   5.5." A saved model the CLI is too old for stays selected, named with the
@@ -8889,11 +9025,11 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
-| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
-| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
+| Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
@@ -9061,6 +9197,14 @@ Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
+A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
+It shows a chevron at zero and otherwise a bubble with how many agents and
+tasks have unread messages, up to 99; its accessible name gives the full number.
+`inboxGroups.js` counts each unread row once before filters and folding,
+`conversationInbox.js` publishes the count through `inboxAttention.js`, and the
+conversation host paints it onto the standing buttons. CSS transitions turn one
+shape into the other, so a reversal starts from the current shape.
+
 The Inbox (#1610) shows one conversation row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the saved agent name, with
@@ -9218,11 +9362,17 @@ in use: focus, a press on one of its controls, or a hold taken by a popover or
 a recording. Opening changes one class. The same nodes are laid out
 differently, so focus, caret, undo and an IME composition carry on. Files and
 viewing context stand in a scrolling strip above the box. A file's tile shows
-its picture or type; `composerTip.js` shows its name and
-`composerAttachmentPopover.js` its actions.
+its picture or type, and `composerTip.js` its name. One press on a picture
+opens its preview, which holds its Remove across from Close; the preview of a
+posted picture has none. Any other file, and a picture whose upload failed, opens
+`composerAttachmentPopover.js` with its name, state and actions.
 
 `composerSettings.js` holds the model and its reasoning in one popover. Both are
-a draft until Apply. Popovers stand on `document.body`, take Escape with
+a draft until Apply. `composerSettingsOptions.js` paints its rows, keyed, so a
+catalog that changes while it is open closes up the rows that go and opens out
+the ones that come. The rows that stay are the same nodes: focus and the rows
+in view hold still, and a chosen model the catalog dropped keeps a row. Reduced
+motion changes the rows at once. Popovers stand on `document.body`, take Escape with
 `preventDefault`, and so close before anything behind them.
 
 `composerAction.js` alone decides what the primary button does: stop a

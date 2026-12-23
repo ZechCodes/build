@@ -29,7 +29,7 @@ import {
 } from "./icons.js";
 import { menuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { setMotionRowHtml } from "./motion.js";
-import { openAttachmentPopover } from "./composerAttachmentPopover.js";
+import { openAttachmentPopover, openAttachmentPreview, opensPreview } from "./composerAttachmentPopover.js";
 import { composerExpansionOf } from "./composerExpansion.js";
 import { mountComposerSettings } from "./composerSettings.js";
 import { wireComposerTips } from "./composerTip.js";
@@ -125,14 +125,17 @@ const CHIP_NOTES = {
 /// upload stands.
 export const attachmentNote = (entry) => (CHIP_NOTES[entry.status] || CHIP_NOTES.ready)(entry);
 
-/// A file as one small tile. Its name, preview and removal are a press away
-/// (core/composerAttachmentPopover.js), so ten files still fit in one row.
+/// A file as one small tile, so ten still fit in one row. A press previews a
+/// picture, and its Remove is in the preview. Any other file keeps its name and
+/// actions in the popover it opens (core/composerAttachmentPopover.js).
 const chipHtml = (entry, index) => {
+  const direct = opensPreview(entry);
   const picture = isImageAttachment(entry.mime) && entry.dataUrl
     ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
     : attachmentGlyphHtml(entry.name, entry.mime, "composer-chip-glyph");
+  const label = `${direct ? "Preview " : ""}${entry.name}, ${attachmentNote(entry)}`;
   return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
-    aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(`${entry.name}, ${attachmentNote(entry)}`)}">${picture}</button>`;
+    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${picture}</button>`;
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
@@ -339,13 +342,14 @@ export function composerHtml({
 /// Wire the model button on the composer's left: what the NEXT turn will run
 /// on. `onChoose(next)` gets the whole reconciled choice — the caller decides
 /// where it goes, which is the bridge for an agent that exists and a draft for
-/// one the first send will create. `set(catalog, provider, choice)` paints it.
-export function mountComposerModelMenu(root, { ids, onChoose }) {
+/// one the first send will create. `onOpen()` hears the settings open, once
+/// they stand. `set(catalog, provider, choice)` paints it.
+export function mountComposerModelMenu(root, { ids, onChoose, onOpen }) {
   const slot = root.querySelector(`#${composerPartIds(ids.input).modelMenu}`);
   if (!slot) return null;
   const input = root.querySelector(`#${ids.input}`);
   const hold = () => composerExpansionOf(input)?.hold() || (() => {});
-  return { ready: Promise.resolve(), ...mountComposerSettings(slot, { onChoose, hold }) };
+  return { ready: Promise.resolve(), ...mountComposerSettings(slot, { onChoose, onOpen, hold }) };
 }
 
 // ---- the tray -------------------------------------------------------------
@@ -396,15 +400,41 @@ export function mountComposerAttachments(root, {
   };
 
   let popover = null;
+  let viewing = null; // the open preview, and the entry it shows
   const remove = (entry) => {
     entries = entries.filter((other) => other !== entry);
     persist();
     render();
   };
+  const removeByHand = (entry) => {
+    remove(entry);
+    input.focus({ preventScroll: true });
+  };
+  const tileOf = (entry) => tray.querySelector(`:scope > .composer-chip[data-index="${entries.indexOf(entry)}"]`);
+  const holdOpen = () => composerExpansionOf(input)?.hold() || (() => {});
+  // A preview can outlast the tray it was opened from, or see it locked. The
+  // draft is then no longer this tray's to change.
+  const removeViewed = (entry) => {
+    const tile = tileOf(entry);
+    if (tile?.isConnected && !tile.disabled) removeByHand(entry);
+  };
+  const preview = (entry) => {
+    const release = holdOpen();
+    const { close } = openAttachmentPreview(() => tileOf(entry), entry, {
+      onRemove: () => removeViewed(entry),
+      onClose: () => { viewing = null; release(); },
+    });
+    viewing = { entry, close };
+  };
   const showEntry = (tile, entry) => {
-    const release = composerExpansionOf(input)?.hold() || (() => {});
+    if (opensPreview(entry)) {
+      preview(entry);
+      return;
+    }
+    const release = holdOpen();
     popover = openAttachmentPopover(tile, entry, {
-      onRemove: () => { remove(entry); input.focus({ preventScroll: true }); },
+      onPreview: () => preview(entry),
+      onRemove: () => removeByHand(entry),
       onRetry: () => send(entry),
       onClose: () => { popover = null; release(); },
     });
@@ -412,6 +442,7 @@ export function mountComposerAttachments(root, {
 
   const render = () => {
     popover?.close();
+    if (viewing && !entries.includes(viewing.entry)) viewing.close();
     setMotionRowHtml(tray, `${entries.map(chipHtml).join("")}${extraChipsHtml()}`);
     tray.querySelectorAll(":scope > .composer-chip[data-index]").forEach((tile) => {
       const entry = entries[Number(tile.dataset.index)];

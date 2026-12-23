@@ -143,6 +143,7 @@ export function createInboxGroups() {
       revealUnread,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
+      unreadConversations: all.filter(countsAsUnread).length,
       nextAt: earliest([...finishExpiries, ...holdExpiries]),
     };
   }

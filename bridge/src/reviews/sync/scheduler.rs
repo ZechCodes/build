@@ -18,7 +18,24 @@ struct Pending {
     due: Instant,
     retry_after: Instant,
     failures: u32,
-    queued: bool,
+    state: TaskState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskState {
+    Idle,
+    Queued,
+    Claimed,
+    Running,
+}
+
+impl Pending {
+    fn back_off(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.retry_after = now + retry_delay(self.failures);
+        self.due = self.retry_after;
+        self.state = TaskState::Queued;
+    }
 }
 impl Scheduler {
     pub(super) fn enqueue(&mut self, task: String, now: Instant, immediate: bool) {
@@ -27,17 +44,17 @@ impl Scheduler {
             due: now,
             retry_after: now,
             failures: 0,
-            queued: false,
+            state: TaskState::Idle,
         });
         // Polling recovers idle tasks, but must not shorten an event's
         // debounce window or an already queued retry deadline.
-        if immediate && entry.queued {
+        if immediate && entry.state == TaskState::Queued {
             return;
         }
-        if !entry.queued {
+        if entry.state != TaskState::Queued {
             entry.first = now;
         }
-        entry.queued = true;
+        entry.state = TaskState::Queued;
         entry.due = if immediate {
             now
         } else {
@@ -52,7 +69,7 @@ impl Scheduler {
             .collect()
     }
 
-    /// Admission precedes the page limit and any queue/retry mutation.
+    /// Denied tasks keep their deadlines and do not consume an admission slot.
     pub(super) fn ready_admitted<T>(
         &mut self,
         now: Instant,
@@ -64,29 +81,51 @@ impl Scheduler {
             if ready.len() == limit {
                 break;
             }
-            if entry.queued && now >= entry.due && now >= entry.retry_after {
+            if entry.state == TaskState::Queued && now >= entry.due && now >= entry.retry_after {
+                entry.state = TaskState::Running;
                 if let Some(lease) = admit(task) {
-                    entry.queued = false;
+                    entry.state = TaskState::Claimed;
                     ready.push((task.clone(), lease));
+                } else {
+                    entry.state = TaskState::Queued;
                 }
             }
         }
         ready
     }
+
+    pub(super) fn begin(&mut self, task: &str) {
+        self.tasks.get_mut(task).expect("claimed task").state = TaskState::Running;
+    }
+
     pub(super) fn settle(&mut self, task: &str, now: Instant, retry: bool) {
         let Some(entry) = self.tasks.get_mut(task) else {
             return;
         };
         if retry {
-            entry.failures = entry.failures.saturating_add(1);
-            entry.retry_after = now + retry_delay(entry.failures);
-            entry.due = entry.retry_after;
-            entry.queued = true;
+            entry.back_off(now);
         } else {
             entry.failures = 0;
             entry.retry_after = now;
+            entry.state = TaskState::Idle;
         }
     }
+
+    pub(super) fn requeue_interrupted(&mut self, now: Instant) -> bool {
+        let mut delayed = false;
+        for pending in self.tasks.values_mut() {
+            match pending.state {
+                TaskState::Claimed => pending.state = TaskState::Queued,
+                TaskState::Running => {
+                    pending.back_off(now);
+                    delayed = true;
+                }
+                TaskState::Idle | TaskState::Queued => {}
+            }
+        }
+        delayed
+    }
+
     pub(super) fn retain(&mut self, active: &BTreeSet<String>) {
         self.tasks.retain(|task, _| active.contains(task));
     }
@@ -110,7 +149,7 @@ mod tests {
             [("live".into(), ())]
         );
         for entry in scheduler.tasks.values().take(12) {
-            assert!(entry.queued);
+            assert!(entry.state == TaskState::Queued);
             assert_eq!(entry.failures, 1);
             assert_eq!(entry.first, start);
             assert_eq!(entry.due, at);
@@ -119,6 +158,40 @@ mod tests {
         assert_eq!(scheduler.ready(at, 8).len(), 8);
         assert_eq!(scheduler.ready(at, 8).len(), 4);
         assert!(scheduler.ready(at, 8).is_empty());
+    }
+
+    #[test]
+    fn interrupted_admission_releases_leases_and_requeues_claimed_tasks() {
+        use std::cell::Cell;
+
+        struct Lease<'a>(&'a Cell<usize>);
+        impl Drop for Lease<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+
+        let mut scheduler = Scheduler::default();
+        let now = Instant::now();
+        let claims = Cell::new(0);
+        scheduler.enqueue("first".into(), now, true);
+        scheduler.enqueue("second".into(), now, true);
+        scheduler.enqueue("waiting".into(), now, false);
+
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scheduler.ready_admitted(now, 8, |task| {
+                assert_eq!(task, "first", "injected panic during admission");
+                claims.set(claims.get() + 1);
+                Some(Lease(&claims))
+            });
+        }));
+        assert!(failed.is_err());
+        assert_eq!(claims.get(), 0);
+
+        assert!(scheduler.requeue_interrupted(now));
+        assert_eq!(scheduler.ready(now, 8), ["first"]);
+        assert_eq!(scheduler.ready(now + QUIET, 8), ["waiting"]);
+        assert_eq!(scheduler.ready(now + Duration::from_secs(2), 8), ["second"]);
     }
 
     #[test]

@@ -24,6 +24,12 @@ use crate::pty::HarnessSpec;
 /// Reasoning-effort levels claude accepts (`claude --effort`).
 pub const EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// Claude Code starts its own artifacts MCP server in a headless session only
+/// when this is set (seen on 2.1.356). Both Claude carriers set it on the
+/// child alone; the user's settings and managed policy still decide whether
+/// artifacts are allowed.
+pub(super) const ARTIFACTS_ON: (&str, &str) = ("CLAUDE_CODE_ARTIFACT", "1");
+
 pub struct ClaudeHarness;
 
 impl Harness for ClaudeHarness {
@@ -293,7 +299,8 @@ impl Harness for ClaudeHarness {
                 context.mcp_socket.to_string_lossy().into_owned(),
             )
             .env("BRIDGE_CHANNEL", context.channel.as_str())
-            .env("BRIDGE_MCP_TOKEN", &options.mcp_session_token);
+            .env("BRIDGE_MCP_TOKEN", &options.mcp_session_token)
+            .env(ARTIFACTS_ON.0, ARTIFACTS_ON.1);
         let spec =
             super::claude_compaction::apply(spec, choice, options.compaction_policy.as_ref())?;
         Ok(crate::harness::declare_mcp_surface(spec, options))

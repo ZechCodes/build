@@ -1,4 +1,5 @@
 use super::layout::Layout;
+use super::owner_inputs::OwnerInputs;
 use super::rows::{self, Row, TaskRow};
 use super::*;
 
@@ -15,11 +16,28 @@ pub(in crate::app) struct GlobalProjection {
     pub(super) summaries: Vec<Row>,
     pub(super) tasks: Vec<TaskRow>,
     pub(super) active_owners: BTreeSet<String>,
+    pub(super) owner_inputs: Arc<OwnerInputs>,
+    pub(super) owner_sessions: Arc<BTreeMap<String, crate::session_summary::SessionSummary>>,
     pub(super) stat_versions: Arc<BTreeMap<String, Option<std::time::Instant>>>,
     pub(super) agent_states: Arc<BTreeMap<String, Vec<crate::agent::AgentLifecycle>>>,
 }
 
 impl GlobalProjection {
+    pub(super) fn patch_working_times(
+        &mut self,
+        owners: &BTreeSet<String>,
+        patch: &mut WorkingTimePatch,
+    ) {
+        if owners.is_empty() {
+            return;
+        }
+        for row in self.runs.iter_mut().chain(&mut self.winners) {
+            if owners.contains(&row.id) {
+                *row = row.patch(&mut |value| patch.apply(value).unwrap_or_else(|| value.clone()));
+            }
+        }
+    }
+
     pub(in crate::app) fn project_ids(&self) -> impl Iterator<Item = &str> {
         self.projects.iter().map(|row| row.id.as_str())
     }
@@ -85,6 +103,8 @@ impl GlobalProjection {
                 })
                 .collect(),
             active_owners: self.active_owners.clone(),
+            owner_inputs: self.owner_inputs.clone(),
+            owner_sessions: self.owner_sessions.clone(),
             stat_versions: self.stat_versions.clone(),
             agent_states: self.agent_states.clone(),
         }
@@ -221,6 +241,16 @@ pub(super) fn wrapped_rows(value: Value, field: &str, id: &str, structured: bool
         return Vec::new();
     };
     rows::take_rows(&mut fields, field, id, structured)
+}
+
+pub(super) fn owner_sessions(
+    app: &AppState,
+) -> BTreeMap<String, crate::session_summary::SessionSummary> {
+    app.runs
+        .keys()
+        .chain(app.plans.keys())
+        .map(|owner| (owner.clone(), app.session_summary(owner)))
+        .collect()
 }
 
 pub(super) fn stat_versions(app: &AppState) -> BTreeMap<String, Option<std::time::Instant>> {

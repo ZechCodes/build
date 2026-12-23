@@ -1,4 +1,4 @@
-//! Readings not yet written, already folded into one-minute buckets.
+//! Readings not yet written, in a bucket for each second.
 
 use super::bucket::{start_of, Bucket};
 use super::store::FINE_SECONDS;
@@ -6,7 +6,7 @@ use super::{Sample, SeriesInfo};
 use std::collections::{BTreeMap, HashMap};
 
 /// Hours of readings when the file cannot be written; the oldest go first.
-const MOST_BUCKETS: usize = 1024;
+const MOST_BUCKETS: usize = 4096;
 
 #[derive(Default)]
 pub(super) struct Pending {

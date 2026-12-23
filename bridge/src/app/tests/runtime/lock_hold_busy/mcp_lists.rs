@@ -64,6 +64,7 @@ async fn busy_mcp_lists_finish_within_100ms() {
             Arc::clone(&start),
             Arc::clone(&completed),
             busy.samples.clone(),
+            ROUNDS,
         )));
         calls.push(tokio::spawn(reader(
             Arc::clone(&busy.state),

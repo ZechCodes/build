@@ -4,6 +4,7 @@ name: Bridge timing tests
 # a_git_child_costs_what_the_child_costs (src/git_process.rs),
 # the_daemon_answers_reads_and_writes_while_three_ptys_flood
 # (tests/concurrency_load.rs), busy_writers_keep_app_lock_holds_below_budget,
+# time_client_waits_with_40_busy_agents (lock_hold_busy/writers_40.rs),
 # busy_term_create_keeps_app_lock_hold_below_50ms
 # (src/app/tests/runtime/lock_hold_busy.rs),
 # legacy_terminal_list_with_stalled_writer_finishes_within_100ms
@@ -203,6 +204,15 @@ jobs:
           task_snapshot_retained_history_meets_latency_budget
           long_task_open_meets_latency_budget
           stalled_stream_leaves_push_latency_p50_p95
+
+      - name: Client waits while 40 agents write
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          test=app::tests::runtime::lock_hold_busy::writers_40::time_client_waits_with_40_busy_agents
+          listed=$(nice -n 10 cargo test --release --locked --lib -- --ignored --exact --list "$test")
+          grep -Fx -- "$test: test" <<< "$listed"
+          nice -n 10 cargo test --release --locked --lib -- --ignored --exact --test-threads=1 --nocapture "$test"
 
       - name: Client frame lock wait while 40 agents report status
         if: ${{ !cancelled() }}

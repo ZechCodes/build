@@ -11,6 +11,8 @@ const LATER_CLOCK: &str = "2026-01-01T00:01:00Z";
 mod named_branch;
 mod owner_closure;
 mod project_capture;
+mod recorded_owner_inputs;
+mod workspace_inputs;
 
 fn fixture() -> (tempfile::TempDir, AppState) {
     fixture_with_count(4)
@@ -513,13 +515,15 @@ fn newer_version_from_stale_base_cannot_replace_a_published_sibling() {
     // before the first could install its aggregate. Its fragments are stale.
     let second = {
         let _ownership = state.begin_snapshot_ownership();
-        state
-            .prepare_incremental_owner_snapshot(
-                SnapshotDelta::new(state.read_view.next_version()),
-                &shared_base,
-                &BTreeSet::from(["run-01".to_owned()]),
-            )
-            .unwrap()
+        crate::app::snapshot_projection::incremental::verify::without_verification(|| {
+            state
+                .prepare_incremental_owner_snapshot(
+                    SnapshotDelta::new(state.read_view.next_version()),
+                    &shared_base,
+                    &BTreeSet::from(["run-01".to_owned()]),
+                )
+                .unwrap()
+        })
     };
     state.publish_prepared_snapshot_projection(first);
     let installed = state.read_view.load();

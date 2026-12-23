@@ -161,6 +161,12 @@ pub(super) struct FileLocks {
     _source: SourceUse,
 }
 
+/// File replacement within an existing checkout can use a sparse publication.
+pub(super) enum FilePublication {
+    Checkout,
+    Board,
+}
+
 /// Disk changes can precede an error response: readback or reopen persistence
 /// may fail, or publication may refuse a moved source or a new reservation.
 /// Those failures do not roll back bytes already written. Closing the general
@@ -206,22 +212,58 @@ impl AppState {
         target: &FileTarget,
         root: &Path,
         reopened: Result<Option<crate::workspace::FileReopen>, ApiError>,
+        publication: FilePublication,
     ) -> Result<(), ApiError> {
-        if target.scope.is_none() {
+        let Some(scope) = &target.scope else {
             return target.validate(self, root);
+        };
+        let saved_file = match publication {
+            FilePublication::Checkout => target.destination.as_ref().map(|path| root.join(path)),
+            FilePublication::Board => None,
+        };
+        if let Some(file) = &saved_file {
+            self.invalidate_saved_file_observations(root, &target.recorded_root, file);
+        } else {
+            self.invalidate_snapshot_checkout_observations(root);
         }
-        self.invalidate_snapshot_checkout_observations(root);
         let reopened = reopened?;
         target.validate(self, root)?;
         if let Some(reopened) = reopened {
             self.workspaces
                 .apply_file_reopen(reopened)
                 .map_err(ApiError::classify)?;
+        } else if saved_file.as_ref().is_some_and(|file| {
+            self.publish_checkout_save(scope, &target.recorded_root, root, file)
+        }) {
+            return Ok(());
         }
-        if let Some(scope) = &target.scope {
-            self.invalidate_file_scope(scope);
-        }
+        self.invalidate_file_scope(scope);
         Ok(())
+    }
+
+    fn publish_checkout_save(
+        &mut self,
+        scope: &FileScope,
+        recorded_root: &Path,
+        root: &Path,
+        file: &Path,
+    ) -> bool {
+        // A legacy run with a published stat loses that board value on save.
+        if matches!(scope, FileScope::Legacy(TermScope::Run { run_id })
+            if self.board.diff().run_stat(run_id).is_some())
+        {
+            return false;
+        }
+        if !self.publish_file_save_snapshot(recorded_root, root, file) {
+            return false;
+        }
+        self.settle_device_lifecycle();
+        if let Some(entity) = self.invalidate_legacy_file_cache(scope) {
+            self.changes.note_entity(entity);
+        }
+        self.note_saved_file_observations(file);
+        self.watchers.board_moved(self.worktree_roots());
+        true
     }
 }
 
@@ -333,7 +375,7 @@ impl AppState {
         target: FileTarget,
         work: impl FnOnce(&Path) -> Result<Value, ApiError> + Send + 'static,
     ) -> VerbReply {
-        self.file_mutation_result(target, move |root| {
+        self.file_mutation_result(target, FilePublication::Board, move |root| {
             let answer = work(root);
             let changed = answer.is_ok();
             FileMutation { answer, changed }
@@ -343,6 +385,7 @@ impl AppState {
     pub(super) fn file_mutation_result(
         &mut self,
         target: FileTarget,
+        publication: FilePublication,
         work: impl FnOnce(&Path) -> FileMutation + Send + 'static,
     ) -> VerbReply {
         self.prepare_file(target, move |app, target, prepared| {
@@ -365,7 +408,7 @@ impl AppState {
                 },
                 move |app, (change, reopened, _held)| {
                     if change.changed {
-                        app.publish_file_mutation(&target, &root, reopened)?;
+                        app.publish_file_mutation(&target, &root, reopened, publication)?;
                     }
                     change.answer
                 },

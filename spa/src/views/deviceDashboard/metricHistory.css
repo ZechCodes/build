@@ -1,9 +1,8 @@
-/* The History section of a device's page (metricHistory.js). The bars have a
-   blue of their own: checked for contrast on each theme's panel, and no status
-   colour, because a busy machine is not a broken one. */
-.metric-history { --mh-bar:#257de0; --mh-highest:color-mix(in srgb, var(--mh-bar) 38%, var(--panel));
+/* The History section of a device's page (metricHistory.js). The bars take the
+   theme's chart blue and no status colour, because a busy machine is not a
+   broken one. */
+.metric-history { --mh-bar:var(--chart-bar); --mh-highest:color-mix(in srgb, var(--mh-bar) 38%, var(--panel));
   display:grid; gap:12px; min-width:0; }
-:root[data-theme="dark"] .metric-history { --mh-bar:#338ced; }
 .mh-ranges { display:flex; flex-wrap:wrap; gap:8px; }
 .mh-ranges button { min-height:36px; padding:0 14px; border:1px solid var(--line); border-radius:999px;
   background:none; color:var(--ink2); font:inherit; font-size:13px; cursor:pointer; }

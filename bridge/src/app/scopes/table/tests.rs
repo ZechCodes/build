@@ -236,3 +236,132 @@ fn lock_witness_observes_admission_while_the_app_mutex_is_free() {
         assert_eq!(result, Ok(()));
     });
 }
+
+#[test]
+fn scope_trace_distinguishes_held_keys_from_queued_predecessors() {
+    use crate::app::scopes::{ScopeTraceContext, ScopeTracePhase};
+
+    const HOLDER_KEY: &str = "private-input-that-must-stay-out-of-the-trace";
+    let table = ScopeTable::default();
+    assert!(!table.trace_enabled());
+    table.start_trace();
+    assert!(table.trace_enabled());
+    let action = ScopeTraceContext {
+        request_id: 17,
+        phase: ScopeTracePhase::Action,
+    };
+    let holder = {
+        let _action = action.enter();
+        table.try_reserve("holder", project(HOLDER_KEY)).unwrap()
+    };
+    let pair = ScopeSet::builder()
+        .exclusive(&OwnerChain::project(HOLDER_KEY), ScopeLevel::Project)
+        .exclusive(&OwnerChain::project("q"), ScopeLevel::Project)
+        .build();
+    let (first, worker) = spawn_waiter(&table, "first", pair);
+    table.wait_for_queue_len(1);
+
+    let delivery = ScopeTraceContext {
+        phase: ScopeTracePhase::Delivery,
+        ..action
+    };
+    {
+        let _delivery = delivery.enter();
+        assert!(table.try_reserve("probe", project("q")).is_none());
+    }
+    assert!(table
+        .reserve("expired", project("q"), Some(Instant::now()))
+        .is_err());
+    drop(holder);
+    drop(first.recv_timeout(TEST_TIMEOUT).unwrap());
+    worker.join().unwrap();
+
+    let records = table.take_trace();
+    assert!(!table.trace_enabled());
+    let [holder, first, probe, expired] = records.as_slice() else {
+        panic!("expected four scope trace records, got {records:?}");
+    };
+    assert_held_blocker(holder, first, action, HOLDER_KEY);
+    assert_queued_blocker(first, probe, delivery);
+    assert_eq!(expired.outcome, ScopeTraceOutcome::Expired);
+    assert_eq!(expired.queue_ticket, Some(1));
+    assert!(expired.finished_us.is_some());
+    assert!(expired.granted_us.is_none() && expired.released_us.is_none());
+    assert!(!serde_json::to_string(&records)
+        .unwrap()
+        .contains(HOLDER_KEY));
+}
+
+fn assert_held_blocker(
+    holder: &ScopeTraceRecord,
+    first: &ScopeTraceRecord,
+    action: crate::app::scopes::ScopeTraceContext,
+    key: &str,
+) {
+    use crate::app::scopes::trace::{ScopeTraceBlockerKind, ScopeTraceKey};
+
+    assert_eq!(holder.context, Some(action));
+    assert!(holder.attempted_us <= holder.granted_us.unwrap());
+    assert!(holder.granted_us.unwrap() <= holder.released_us.unwrap());
+    assert!(holder.released_us.unwrap() <= first.granted_us.unwrap());
+    assert!(first.granted_us.unwrap() <= first.released_us.unwrap());
+
+    let [held] = first.blockers.as_slice() else {
+        panic!("first waiter should see the held project only");
+    };
+    assert_eq!(first.queue_ticket, Some(0));
+    assert_eq!(held.ticket, holder.ticket);
+    assert_eq!(held.context, Some(action));
+    assert_eq!(held.kind, ScopeTraceBlockerKind::Held);
+    assert_eq!(
+        held.keys,
+        [ScopeTraceKey::from(&ScopeKey::Project(key.into()))]
+    );
+    assert!(first.attempted_us <= held.observed_us);
+    assert!(held.observed_us <= holder.released_us.unwrap());
+}
+
+fn assert_queued_blocker(
+    first: &ScopeTraceRecord,
+    probe: &ScopeTraceRecord,
+    delivery: crate::app::scopes::ScopeTraceContext,
+) {
+    use crate::app::scopes::trace::{ScopeTraceBlockerKind, ScopeTraceKey};
+
+    let [queued] = probe.blockers.as_slice() else {
+        panic!("probe should see the queued conflicting request only");
+    };
+    assert_eq!(probe.context, Some(delivery));
+    assert_eq!(probe.outcome, ScopeTraceOutcome::ProbeRejected);
+    assert_eq!(queued.ticket, first.ticket);
+    assert_eq!(queued.family, first.family);
+    assert_eq!(queued.kind, ScopeTraceBlockerKind::Queued);
+    assert_eq!(
+        queued.keys,
+        [ScopeTraceKey::from(&ScopeKey::Project("q".into()))]
+    );
+}
+
+#[test]
+fn scope_trace_can_stop_before_a_grant_releases_and_restart_when_idle() {
+    let table = ScopeTable::default();
+    table.start_trace();
+    let grant = table.legacy("first_capture");
+    let first = table.take_trace();
+    let [first] = first.as_slice() else {
+        panic!("expected one grant");
+    };
+    assert!(first.granted_us.is_some());
+    assert!(first.released_us.is_none());
+    drop(grant);
+
+    table.start_trace();
+    drop(table.legacy("second_capture"));
+    let second = table.take_trace();
+    let [second] = second.as_slice() else {
+        panic!("expected one grant");
+    };
+    assert_eq!(second.family, "second_capture");
+    assert_eq!(second.ticket, first.ticket);
+    assert!(second.released_us.is_some());
+}

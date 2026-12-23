@@ -4,12 +4,16 @@
 // The catalog is a property of the bridge, not of the account — two machines on
 // one account can be running different releases and offer different agents — so
 // every device holds its own, and a surface that is about one machine asks that
-// machine's context rather than an ambient cache. It is read once per device
-// and kept: the answer moves when the bridge's settings do, which the Settings
-// page says by refreshing, and when one of the machine's agent CLIs changes,
-// which its bridge says with `models.changed` (#203).
+// machine's context rather than an ambient cache. It is kept, and asked for
+// again when it may have moved: the Settings page refreshes it after changing
+// what it reports, the bridge says `models.changed` when an agent CLI changes
+// (#203), a machine that greets again may have missed saying so, and opening
+// the model picker checks, at most once a minute (#220). The bridge answers
+// each ask with what it holds and looks behind it, so a picker never waits.
 
+import { followModelArrivals } from "./modelArrivals.js";
 import { normalizeModelCatalog } from "./modelPicker.js";
+import { createRefreshClaim } from "./modelRefreshClaim.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 /** Each device's catalog, for the `models.changed` its bridge pushes. */
@@ -64,18 +68,29 @@ export function createModelCatalog(context, {
   canAsk = () => true,
   whenGreeted = async (dispatch) => (canAsk() ? { sent: dispatch(), stands: canAsk } : null),
 } = {}) {
-  let held = null;
+  let offered = null; // the record, as the machine answered it
+  let held = null; // and with when its models arrived
   let asking = null;
+  let again = false; // the catalog moved under the ask in flight
   let asked = false;
   let wanted = false;
+  let owed = false; // the machine greeted, and has not answered since
   let signature = null;
   const listeners = new Set();
-  const record = watchSettingsRecord(deviceModelsAddress(context.deviceId), (catalog) => {
-    const nextSignature = catalog ? JSON.stringify(catalog) : null;
+  const claimOpen = createRefreshClaim(context.deviceId);
+  const hold = () => {
+    const next = offered && arrivals.stamp(offered);
+    const nextSignature = next && JSON.stringify(next);
     if (nextSignature === signature) return;
     signature = nextSignature;
-    held = catalog ? normalizeModelCatalog(catalog) : null;
+    held = next;
     for (const listener of [...listeners]) listener(held);
+  };
+  const arrivals = followModelArrivals(context, hold);
+  const record = watchSettingsRecord(deviceModelsAddress(context.deviceId), (catalog) => {
+    offered = catalog ? normalizeModelCatalog(catalog) : null;
+    if (offered) void arrivals.note(offered);
+    hold();
   });
 
   /** models.list, answered by a session whose greeting still stands. */
@@ -109,10 +124,19 @@ export function createModelCatalog(context, {
       if (!canAsk()) asked = false; // nothing answered: its next greeting asks
       throw error;
     }
+    owed = false;
     return held || EMPTY_CATALOG;
   };
 
-  const readQuietly = () => read().catch(() => held || EMPTY_CATALOG);
+  /** One ask for everyone who wants one now. An answer in flight when the
+   *  catalog moved may be the old one, so it is asked for again after it. */
+  const readQuietly = async () => {
+    do {
+      again = false;
+      await read().catch(() => {});
+    } while (again && canAsk());
+    return held || EMPTY_CATALOG;
+  };
 
   const askOnce = () => {
     if (!canAsk()) return Promise.resolve(held || EMPTY_CATALOG);
@@ -121,7 +145,9 @@ export function createModelCatalog(context, {
   };
 
   const askAgain = () => {
-    if (wanted && canAsk()) void readQuietly();
+    if (!wanted) return;
+    if (asking) again = true;
+    else void askOnce();
   };
   catalogsByDevice.set(context.deviceId, askAgain);
 
@@ -129,7 +155,7 @@ export function createModelCatalog(context, {
     /** This device's catalog, asked for once. */
     async modelCatalog() {
       wanted = true;
-      await record.read();
+      await Promise.all([record.read(), arrivals.read()]);
       if (held) {
         if (!asked) void askOnce();
         return held;
@@ -143,10 +169,22 @@ export function createModelCatalog(context, {
     refreshModelCatalog() {
       return read();
     },
-    /** The machine's bridge has greeted: ask it now if a surface wanted its
-     *  catalog while it could not be asked. */
+    /** The model picker opened over what is held: check behind it, at most
+     *  once a minute. A machine that cannot be asked is asked when it greets,
+     *  and one that greeted without answering is asked whatever the minute. */
+    async modelPickerOpened() {
+      wanted = true;
+      if (!canAsk() || !(await claimOpen(owed)) || !context.active()) return;
+      owed = false;
+      await askOnce();
+    },
+    /** The machine's bridge has greeted: ask it now if any surface has wanted
+     *  its catalog. One asked before may have restarted since, and what it
+     *  pushed meanwhile was never heard. */
     answering() {
-      if (wanted && !asked) void askOnce();
+      if (!wanted) return;
+      owed = true;
+      void askOnce();
     },
     onModelCatalogChanged(listener) {
       listeners.add(listener);
@@ -155,6 +193,7 @@ export function createModelCatalog(context, {
     disposeModelCatalog() {
       if (catalogsByDevice.get(context.deviceId) === askAgain) catalogsByDevice.delete(context.deviceId);
       record.dispose();
+      arrivals.dispose();
       listeners.clear();
     },
   };

@@ -1,7 +1,7 @@
 //! Claude Code's headless stream-JSON provider.
 
 use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
-use crate::harness::claude::ClaudeHarness;
+use crate::harness::claude::{ClaudeHarness, ARTIFACTS_ON};
 use crate::harness::{
     installed, AgentSession, AgentStatus, Harness, HarnessContext, HarnessError, LiveModelChange,
     LiveModelChoice, OpenedSession, SessionLocator, SessionOpenRequest, SessionOutput,
@@ -203,7 +203,8 @@ impl Harness for AdkHarness {
                 context.mcp_socket.to_string_lossy().into_owned(),
             )
             .env("BRIDGE_CHANNEL", context.channel.as_str())
-            .env("BRIDGE_MCP_TOKEN", &options.mcp_session_token);
+            .env("BRIDGE_MCP_TOKEN", &options.mcp_session_token)
+            .env(ARTIFACTS_ON.0, ARTIFACTS_ON.1);
         let spec =
             super::claude_compaction::apply(spec, choice, options.compaction_policy.as_ref())?;
         Ok(crate::harness::declare_mcp_surface(spec, options))

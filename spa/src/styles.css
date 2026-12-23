@@ -11,6 +11,7 @@
 @import "./styles/interactions.css";
 @import "./styles/composer.css";
 @import "./styles/window-controls.css";
+@import "./styles/backBadge.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
 
@@ -124,6 +125,10 @@
   color:var(--ink); font-weight:550; text-decoration:none; }
 /* The name is the link; its press covers the row, and the cog stands over it. */
 .connection-menu a.mt::after { content:""; position:absolute; inset:0; border-radius:7px; }
+/* The row colours itself, so the link takes no shade of its own. A filter would
+   also shrink the link's cover to the name mid-press, losing the click. */
+#connection-status .connection-menu a.mt:is(:hover, :active) { box-shadow:none; filter:none; }
+.connection-menu a.mt:active::after { box-shadow:inset 0 0 0 999px color-mix(in srgb, currentColor 18%, transparent); }
 .connection-menu a.mt:focus-visible { outline:none; }
 .connection-menu a.mt:focus-visible::after { outline:2px solid var(--accent); outline-offset:-2px; }
 .connection-menu .md { max-width:55%; overflow-wrap:anywhere; color:var(--dim); font-size:11.5px; }
@@ -202,6 +207,8 @@
   --row-hover:var(--hover);
   --inbox-hover-ink:var(--ink); --inbox-hover-weight:12%;
   --progress-blue:#186dc8;
+  /* A chart's bars: 3:1 or better on --panel, and no status colour. */
+  --chart-bar:#257de0;
   --accent-fill:var(--mint); --accent-soft:var(--selected); --accent-ink:var(--on-mint);
   --user-bubble:#e0f8ee; --user-bubble-ink:#202020;
   --user-bubble-link:#005940; --user-bubble-muted:#606060;
@@ -257,7 +264,7 @@
   --inbox-hover-weight:70%;
   /* --green stays slightly quieter than mint so merged and passed states do
      not compete with actions. */
-  --progress-blue:#58a6ff;
+  --progress-blue:#58a6ff; --chart-bar:#338ced;
   --user-bubble:#20362e; --user-bubble-ink:#f0f0f0;
   --user-bubble-link:#8affd4; --user-bubble-muted:#b4b4b4;
   --user-bubble-warn:#ffd176; --user-bubble-error:#ffb8c4;
@@ -2648,6 +2655,12 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   width:28px; height:28px; border:0; border-radius:7px; background:none; color:var(--ink2);
   cursor:pointer; font:22px/1 var(--sans); }
 .thread-lightbox-close:hover { background:var(--panel2); }
+/* A draft picture's Remove, in the corner across from Close. */
+.thread-lightbox-remove { position:absolute; top:3px; left:7px; display:flex; align-items:center; gap:6px;
+  height:28px; padding:0 9px; border:0; border-radius:7px; background:none; color:var(--red);
+  cursor:pointer; font:500 13px/1 var(--sans); }
+.thread-lightbox-remove svg { width:16px; height:16px; }
+.thread-lightbox-remove:hover { background:var(--panel2); }
 /* The stage holds whichever item is showing; a video takes the same bounds a
    picture does, with its own controls. */
 .thread-lightbox-stage { display:flex; align-items:center; justify-content:center; min-width:min(240px, 80vw); min-height:120px;
@@ -2661,10 +2674,15 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   margin-top:-18px; border:0; border-radius:50%; background:rgb(0 0 0 / 0.55); color:#fff; cursor:pointer; }
 .thread-lightbox-step svg { width:20px; height:20px; }
 .thread-lightbox-step:hover { background:rgb(0 0 0 / 0.8); }
-.thread-lightbox-step:focus-visible, .thread-lightbox-close:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+:is(.thread-lightbox-step, .thread-lightbox-close, .thread-lightbox-remove):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .thread-lightbox-prev { left:10px; }
 .thread-lightbox-next { right:10px; }
 .thread-lightbox-count { position:absolute; top:9px; left:12px; margin:0; color:var(--ink2); font:12px var(--mono); }
+@media (pointer:coarse) {
+  .thread-lightbox { padding-top:40px; }
+  .thread-lightbox-image, .thread-lightbox-video { max-height:calc(92vh - 52px); }
+  .thread-lightbox-remove { top:2px; height:36px; }
+}
 @media (max-width: 720px) {
   .thread-lightbox { max-width:100vw; max-height:100dvh; padding:40px 0 0; border-radius:0; }
   .thread-lightbox-image, .thread-lightbox-video { max-width:100vw; max-height:calc(100dvh - 40px); }

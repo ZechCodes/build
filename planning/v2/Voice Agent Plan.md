@@ -404,7 +404,26 @@ label cached results. Revalidate membership, generation, current greeting and ca
 and after waits. Missing detail requests use the existing cache-writing readers. An unavailable target
 never redirects to the home device or provider. For “open Build” with matches on Goblin and The Beast,
 show and speak both qualified choices. For “it” after navigation, stale IDs or duplicate task numbers,
-ask again. No best-score mutation.
+ask again.
+
+**Only the SPA resolves a target.** Require exactly one real, authorized match by full name or a
+previously issued handle revalidated against its owner. Fuzzy, substring and ranked search results are
+suggestions only. Incomplete coverage cannot prove uniqueness. For zero or multiple matches, perform
+no action. Return a structured result to the model and show the same choices in Build. With no match,
+return an empty list and ask for the complete name. A new selection must pass resolution again.
+
+```json
+{"status":"ambiguous","executed":false,"choices":[
+  {"handle":"w1","label":"Mercury Web · Goblin"},
+  {"handle":"w2","label":"Mercury API · Goblin"}
+],"next":"ask_user"}
+```
+
+`get_context` reads the scoped snapshot above on demand. Register this read tool with the other
+schemas before the first mic frame, including synthetic zeros. An open-task change increments the
+revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
+supports tested idle text injection, it may instead send the new bounded facts as data on a requested
+turn. Never depend on a mid-session `session.update`.
 
 | Model operation | SPA path and boundary |
 | --- | --- |
@@ -437,6 +456,20 @@ target generation, session and turn. Invalidate after 30 seconds, edit, target c
 or disconnect. Recheck directly before submission. Show success only from Build data. If confirmation
 exceeds a tool deadline, retire the call and require a new explicit action. Never auto-send a late result
 or treat a timeout as permission.
+
+### What the user sees when speech is wrong
+
+The SPA owns an accessible status row beside the action. It shows the resolved device, project, target
+and exact text or verdict before any state change. A change to any field voids confirmation. For
+navigation use the actual destination observed by the router. For a task or message use the action's
+receipt and subsequent status. No text or transcript from the model can write this row.
+
+| Case | Audio and UI response |
+| --- | --- |
+| Model says “done” before the result | Show **Waiting for confirmation** or **Checking with Build**. If the adapter can identify a tool turn before audio, gate its output immediately, discard speculative audio and use a fresh result-based reply. Never buffer a full claim to release later. |
+| Ambiguity or refusal | Retire that response and cut queued speech at the played prefix. Send the structured refusal. Drop any further success speech for that turn, including automatic continuations. Show **Nothing opened · choose a workspace** or **Not sent** with the reason. A transport timeout instead stays **Outcome unknown · Check again**. |
+| Speech escaped before the call or cannot be corrected upstream | Neither reference contract guarantees advance notice. Cut locally, reset tainted history and keep a visible, screen-reader-announced correction beside the target. Use an offline factual cue when available and allowed by Hold. Disable provider-spoken action outcomes for that profile. |
+| Confirmed result | Show the actual opened destination, linked task or delivery state. A queued instruction can still fail. Keep that distinction even if speech claims delivery. |
 
 ### Durable acceptance and retries
 
@@ -566,7 +599,9 @@ stealing it from an editor.
 ## Measurement decisions
 
 **Interim lab evidence, 2026-12-23.** #1885 reports CUDA in a private network namespace with the
-pinned 2.0.1 releases. The first 20 unambiguous spoken tool requests passed. Given Mercury Web and
+pinned 2.0.1 releases. The coordinator reports about **5.3 GB VRAM idle**, one default conversation,
+and instructions and tools fixed before audio. Peak use and coexistence remain unmeasured here.
+The first 20 unambiguous spoken tool requests passed. Given Mercury Web and
 Mercury API, EdgeIn still called `open_workspace` with only “Mercury” and claimed success. The fixture
 made no change. This is an observed ambiguity failure. No aggregate accuracy or hardware headroom
 conclusion follows yet. Verify a reachable private service from the bridge. Treat 16 GB on The Beast's
@@ -686,7 +721,9 @@ files as a unit if the selected path requires the swap.
 - **Tests** — Two devices with identical names and task numbers, partial coverage, stale selection, reset
   thread, wrong revision/directory, secret exclusion, injected tool text, no background read marks,
   unsupported method and weak-model choices. Replay the #1885 Mercury case with an unsolicited success
-  transcript. Assert two choices, zero routes opened, zero mutations and no success state.
+  transcript. Assert two choices, zero routes opened, zero mutations and no success state. Test
+  zero and partial matches, success speech before a result and after refusal, an adapter unable to
+  cut upstream, an accessible correction and a changed open task before the next context read.
 - **Parallel** — V3/V4/V5/V7/V9. Land shared toolbar extraction before V7 wiring.
 
 ### V7 · Desktop and phone surfaces

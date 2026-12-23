@@ -3187,7 +3187,7 @@ fn device_metrics_is_the_3_59_capability_addition() {
 fn model_audio_input_is_the_3_60_capability_addition() {
     let previous = read_json(&fixtures_root().join("history/verbs-3.59.json"));
     let previous_capabilities = string_set(&previous, "capabilities");
-    let released = previous_release_manifest();
+    let released = read_json(&fixtures_root().join("history/verbs-3.60.json"));
     assert_eq!(released["api_version"], "3.60.0");
     let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()
@@ -3221,17 +3221,19 @@ fn device_history_and_project_details_are_the_3_61_capability_additions() {
         "project.disk",
         "project.measure_disk",
     ];
-    assert_eq!(API_VERSION, "3.62.0");
-    let previous_capabilities = string_set(&previous_release_manifest(), "capabilities");
-    let added: Vec<_> = capabilities(false)
+    let previous = read_json(&fixtures_root().join("history/verbs-3.60.json"));
+    let previous_capabilities = string_set(&previous, "capabilities");
+    let released = read_json(&fixtures_root().join("history/verbs-3.61.json"));
+    assert_eq!(released["api_version"], "3.61.0");
+    let added: Vec<_> = string_set(&released, "capabilities")
         .into_iter()
-        .filter(|name| !previous_capabilities.contains(*name))
+        .filter(|name| !previous_capabilities.contains(name))
         .collect();
     assert_eq!(added, ADDED);
     let methods = v1::methods();
     for method in ADDED {
         let fixture = read_json(&fixtures_root().join(format!("v1/{method}.json")));
-        assert_eq!(fixture["since"], API_VERSION, "{method}");
+        assert_eq!(fixture["since"], "3.61.0", "{method}");
         let handler = &methods.iter().find(|(name, _)| *name == method).unwrap().1;
         handler.parse_params(&fixture["params"]).unwrap();
         let mut unknown = fixture["params"].clone();

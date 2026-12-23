@@ -108,3 +108,101 @@ async fn voice_passes_marked_audio_while_app_lock_is_held() {
     release.send(()).unwrap();
     holder.join().unwrap();
 }
+
+#[tokio::test]
+async fn browser_controls_generate_silence_in_bridge_and_cut_to_the_partial_prefix() {
+    use super::{send_synthetic_response, synthetic_provider, VoiceService};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    timeout(Duration::from_secs(5), async {
+        let (port, provider) = synthetic_provider().await;
+        let (bridge, client) = tokio::io::duplex(32 * 1024);
+        let service = VoiceService::for_test(port);
+        let task = tokio::spawn(async move {
+            let permit = service.reserve().unwrap();
+            let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+            service.run(&mut socket, permit, || true).await;
+        });
+        let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut provider = provider.await.unwrap();
+        let ready = browser.next().await.unwrap().unwrap();
+        let ready: Value = serde_json::from_slice(&ready.into_data()).unwrap();
+        let packet = |seq, body: Value| {
+            let mut frame = body;
+            frame["v"] = json!(1);
+            frame["stream"] = ready["stream"].clone();
+            frame["seq"] = json!(seq);
+            Message::Binary(serde_json::to_vec(&frame).unwrap())
+        };
+        browser
+            .send(packet(0, json!({"kind":"build.input_gate", "open":false})))
+            .await
+            .unwrap();
+        let silent = provider.next().await.unwrap().unwrap();
+        let silent: Value = serde_json::from_str(silent.to_text().unwrap()).unwrap();
+        assert_eq!(silent["audio"], STANDARD.encode([0; BLOCK_BYTES]));
+
+        browser
+            .send(packet(1, json!({"kind":"build.input_gate", "open":true})))
+            .await
+            .unwrap();
+        let pcm = STANDARD.encode([91; BLOCK_BYTES]);
+        browser
+            .send(packet(
+                2,
+                json!({"kind":"input_audio_buffer.append","start":0,"audio":pcm}),
+            ))
+            .await
+            .unwrap();
+        let mic = provider.next().await.unwrap().unwrap();
+        let mic: Value = serde_json::from_str(mic.to_text().unwrap()).unwrap();
+        assert_eq!(mic["audio"], pcm);
+
+        send_synthetic_response(&mut provider, 35).await;
+        let reply = browser.next().await.unwrap().unwrap();
+        let reply: Value = serde_json::from_slice(&reply.into_data()).unwrap();
+        assert_eq!(reply["kind"], "response.output_audio.delta");
+        browser
+            .send(packet(
+                3,
+                json!({"kind":"build.hold", "held":true,"turn":1,"samples":384,"generation":1}),
+            ))
+            .await
+            .unwrap();
+        let cut = provider.next().await.unwrap().unwrap();
+        let cut: Value = serde_json::from_str(cut.to_text().unwrap()).unwrap();
+        assert_eq!(cut["type"], "conversation.item.truncate");
+        assert_eq!(cut["audio_end_ms"], 16);
+        assert!(timeout(Duration::from_millis(90), browser.next())
+            .await
+            .is_err());
+        browser
+            .send(packet(
+                4,
+                json!({"kind":"build.hold", "held":false,"turn":0,"samples":0,"generation":2}),
+            ))
+            .await
+            .unwrap();
+        let resumed = browser.next().await.unwrap().unwrap();
+        let resumed: Value = serde_json::from_slice(&resumed.into_data()).unwrap();
+        assert_eq!(resumed["kind"], "build.resumed");
+        assert_eq!(resumed["turn"], 1);
+        assert_eq!(resumed["generation"], 2);
+        let ping = browser.next().await.unwrap().unwrap();
+        assert!(matches!(ping, Message::Ping(data) if data.is_empty()));
+        let live = browser.next().await.unwrap().unwrap();
+        let live: Value = serde_json::from_slice(&live.into_data()).unwrap();
+        assert_eq!(live["kind"], "heartbeat");
+        drop(browser);
+        task.await.unwrap();
+    })
+    .await
+    .unwrap();
+}

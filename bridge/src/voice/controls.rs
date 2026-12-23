@@ -1,0 +1,67 @@
+use super::Failure;
+use std::time::Duration;
+use tokio::time::Instant;
+
+const BLOCK_PERIOD: Duration = Duration::from_millis(40);
+const PING_PERIOD: Duration = Duration::from_secs(2);
+
+pub(super) struct Controls {
+    gate: Option<bool>,
+    next_silence: Instant,
+    next_ping: Instant,
+    pub(super) held: bool,
+    hold_generation: u64,
+    pub(super) retired_turn: u64,
+}
+
+impl Controls {
+    pub(super) fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            gate: None,
+            next_silence: now,
+            next_ping: now + PING_PERIOD,
+            held: false,
+            hold_generation: 0,
+            retired_turn: 0,
+        }
+    }
+
+    pub(super) fn set_input_gate(&mut self, open: bool) -> bool {
+        let first = self.gate.replace(open).is_none();
+        if first {
+            let now = Instant::now();
+            self.next_ping = now + PING_PERIOD;
+            self.next_silence = now + BLOCK_PERIOD;
+        }
+        first
+    }
+
+    pub(super) fn next_hold(&mut self, generation: u64) -> Result<(), Failure> {
+        if self.hold_generation.checked_add(1) != Some(generation) {
+            return Err(Failure::Protocol);
+        }
+        self.hold_generation = generation;
+        Ok(())
+    }
+
+    pub(super) fn can_send_mic(&self) -> bool {
+        self.gate != Some(false)
+    }
+
+    pub(super) fn input_sent(&mut self) {
+        self.next_silence = Instant::now() + BLOCK_PERIOD;
+    }
+
+    pub(super) fn silence_at(&self) -> Option<Instant> {
+        (self.gate == Some(false)).then_some(self.next_silence)
+    }
+
+    pub(super) fn ping_at(&self) -> Option<Instant> {
+        self.gate.map(|_| self.next_ping)
+    }
+
+    pub(super) fn ping_sent(&mut self) {
+        self.next_ping = Instant::now() + PING_PERIOD;
+    }
+}

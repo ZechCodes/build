@@ -66,7 +66,17 @@ impl Output {
             .map_or(0, |(_, end)| end)
     }
 
-    pub(super) fn cut(&mut self) {
-        self.pending.clear();
+    pub(super) fn sent_turn(&self) -> u64 {
+        self.last_sent.map_or(0, |(turn, _)| turn)
+    }
+
+    pub(super) fn latest_turn(&self) -> u64 {
+        self.pending
+            .back()
+            .map_or(self.sent_turn(), |block| block.turn)
+    }
+
+    pub(super) fn discard_through(&mut self, turn: u64) {
+        self.pending.retain(|block| block.turn > turn);
     }
 }

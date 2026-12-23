@@ -7,9 +7,9 @@ const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
 
 function voiceGreetingSupport(greeting) {
   if (!Array.isArray(greeting?.capabilities) || !greeting.capabilities.includes(VOICE_CAPABILITY)) return null;
-  const { adapter, model } = greeting.voice ?? {};
+  const { adapter, model, controls } = greeting.voice ?? {};
   if (adapter !== "edgeinstant" || typeof model !== "string" || !displayModel.test(model) || model.trim() !== model) return null;
-  return { adapter, model };
+  return controls === 2 ? { adapter, model, controls } : { adapter, model };
 }
 
 export function voiceOpeningSupport(opening, greeting = opening?.greeting) {
@@ -23,6 +23,7 @@ function matchedVoiceGreeting(opening, greeting) {
   const accepted = voiceGreetingSupport(greeting);
   if (!offered || offered.model !== accepted?.model) return null;
   if (typeof opening.bridge_epoch !== "string" || !opening.bridge_epoch || opening.bridge_epoch !== greeting.bridge_epoch) return null;
+  if (offered.controls !== accepted.controls) return null;
   return accepted;
 }
 

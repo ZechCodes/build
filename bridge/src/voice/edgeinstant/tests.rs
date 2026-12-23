@@ -292,7 +292,7 @@ async fn synthetic_zero_cut_can_resume_with_its_own_turn_and_offsets() {
 }
 
 #[tokio::test]
-async fn truncate_keeps_a_played_sub_millisecond_prefix_positive() {
+async fn truncate_floors_a_partially_played_provider_sample_count() {
     let (mut input, _output, mut socket) = open().await;
     let interruption = Interruption {
         turn: 1,
@@ -301,8 +301,8 @@ async fn truncate_keeps_a_played_sub_millisecond_prefix_positive() {
     };
     for (played, millis) in [
         (0, 0),
-        (1, 1),
-        (23, 1),
+        (1, 0),
+        (23, 0),
         (24, 1),
         (47, 1),
         (48, 2),

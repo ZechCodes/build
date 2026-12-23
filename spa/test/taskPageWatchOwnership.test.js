@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { task, taskSecretDetail } from "./trackerWireFixture.js";
+import { announced, called, holds, painted } from "./waits.js";
 
 const lifetime = vi.hoisted(() => ({ session: "page-watch-session", invalidations: [], secretDetail: false }));
 vi.mock("../src/core/deviceReconnect.js", () => ({
@@ -26,9 +27,19 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 const watchCallOptions = { signal: expect.any(AbortSignal) };
+const waitForCalls = (mock, assertion) => called(mock, holds(assertion));
+const waitForWatchRpc = (call, method) => waitForCalls(call, () =>
+  expect(call).toHaveBeenCalledWith(method, { task_id: taskId }, watchCallOptions));
+const waitForWatchPaint = (host, watching) => painted(
+  (root) => root.querySelector(`.rail-watch[aria-pressed="${watching}"]`), host,
+);
+const waitForFenceToSettle = () => announced(
+  (listener) => runtime.fence.subscribeTaskMutations(deviceId, listener),
+  () => runtime.fence.taskMutationsPending(deviceId) === 0,
+);
 let page, runtime, response;
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetModules();
   lifetime.session = "page-watch-session";
   lifetime.invalidations = [];
@@ -36,6 +47,7 @@ beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   document.body.innerHTML = '<div id="watch-page"></div>';
+  await import("../src/core/trackerTaskPage.js");
 });
 afterEach(() => {
   page?.dispose();
@@ -63,16 +75,17 @@ async function mountPage(observeReads = false) {
   const row = task({ id: taskId, project_id: projectId, number: 42, watched: false, trackers: [], read_through: "tc-10" });
   const contentRead = await runtime.content.captureTaskContentRead(address, { revalidate: "full" });
   await runtime.tracker.writeTaskRecord(deviceId, projectId, taskId, runtime.tracker.taskRecord(row, []), { contentRead });
-  const writer = vi.spyOn(runtime.tracker, "writeTaskRecord");
+  const writeTaskRecord = runtime.tracker.writeTaskRecord;
+  const writer = vi.spyOn(runtime.tracker, "writeTaskRecord").mockImplementation(writeTaskRecord);
   response = deferred();
   const call = vi.fn((method) => method === "tasks.get" ? Promise.resolve({ task: row, timeline: [] }) : response.promise);
   const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
   const host = document.querySelector("#watch-page");
   page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
-  await vi.waitFor(() => expect(writer).toHaveBeenCalledTimes(1));
+  await waitForCalls(writer, () => expect(writer).toHaveBeenCalledTimes(1));
   await writer.mock.results[0].value;
-  await vi.waitFor(() => expect(host.querySelector(".rail-watch")).not.toBeNull());
+  await painted((root) => root.querySelector(".rail-watch"), host);
   return { address, row, call, host, completedReads, button: () => host.querySelector(".rail-watch") };
 }
 
@@ -80,8 +93,8 @@ it("does not dispatch a native page watch when shared owner registration refuses
   const mounted = await mountPage();
   const begin = vi.spyOn(runtime.watch, "beginTaskWatchMutation").mockResolvedValue(null);
   mounted.button().click();
-  await vi.waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  await waitForCalls(begin, () => expect(begin).toHaveBeenCalledTimes(1));
+  await waitForFenceToSettle();
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.watch")).toHaveLength(0);
   expect(mounted.button().getAttribute("aria-pressed")).toBe("false");
 });
@@ -95,7 +108,7 @@ it("registers a native page watch before RPC so an independent cache reader obse
   const mounted = await mountPage();
   const begin = vi.spyOn(runtime.watch, "beginTaskWatchMutation");
   mounted.button().click();
-  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  await waitForWatchRpc(mounted.call, "tasks.watch");
   expect(begin).toHaveBeenCalledWith(scope, taskId, { paintReplicas: true, accept: expect.any(Function) });
   expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
   const firstConnections = new Set(databases);
@@ -109,7 +122,7 @@ it("registers a native page watch before RPC so an independent cache reader obse
   expect([...databases].some((database) => !firstConnections.has(database))).toBe(true);
   expect(contentRead.ticket.watchPending).toBe(true);
   response.resolve({ task: { ...mounted.row, watched: true, watch_started_after: "" } });
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  await waitForFenceToSettle();
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.watch")).toHaveLength(1);
 });
 
@@ -121,17 +134,19 @@ it("accepts a press on reopen with an orphaned page watch owner", async () => {
   vi.resetModules();
   const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
   const outsideWatch = await import("../src/core/taskWatchAuthority.js");
+  const outsideCache = await import("../src/core/localCache.js");
   const host = mounted.host;
   host.replaceChildren();
   const call = vi.fn((method) => method === "tasks.unwatch"
     ? Promise.resolve({ task: { ...mounted.row, watched: false } }) : new Promise(() => {}));
   page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
-  await vi.waitFor(() => expect(mounted.button()?.getAttribute("aria-pressed")).toBe("true"));
+  await waitForWatchPaint(host, true);
   expect(mounted.button().disabled).toBe(false);
   mounted.button().click();
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }, watchCallOptions));
-  await vi.waitFor(async () => expect(await outsideWatch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0 }));
+  await waitForWatchRpc(call, "tasks.unwatch");
+  await announced((listener) => outsideCache.subscribeCache(outsideWatch.taskWatchControlAddress(scope), listener),
+    holds(async () => expect(await outsideWatch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0 })));
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
 });
 
@@ -152,10 +167,11 @@ it.each(["never answers", "executes last"])("settles a press from a second live 
   Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
   try {
     first.button().click();
-    await vi.waitFor(() => expect(first.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+    await waitForWatchRpc(first.call, "tasks.watch");
     vi.resetModules();
     const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
     const outsideTracker = await import("../src/core/trackerCache.js");
+    const outsideCache = await import("../src/core/localCache.js");
     const outsideContent = await import("../src/core/taskContentAuthority.js");
     const root = document.createElement("div");
     document.body.append(root);
@@ -169,11 +185,12 @@ it.each(["never answers", "executes last"])("settles a press from a second live 
     page = mountTaskPage(host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
     const button = () => host.querySelector(".rail-watch");
-    await vi.waitFor(() => expect(button()?.getAttribute("aria-pressed")).toBe("true"));
+    await waitForWatchPaint(host, true);
     button().click();
-    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.unwatch", { task_id: taskId }, watchCallOptions));
-    await vi.waitFor(async () => expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
-      .toMatchObject({ watched: false, title: "From the second tab" }));
+    await waitForWatchRpc(call, "tasks.unwatch");
+    await announced((listener) => outsideCache.subscribeCache(first.address, listener),
+      holds(async () => expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
+        .toMatchObject({ watched: false, title: "From the second tab" })));
     expect((await outsideTracker.readTaskRecord(deviceId, projectId, taskId)).task)
       .not.toHaveProperty("__task_watch_intent");
     expect(runtime.fence.taskMutationsPending(deviceId)).toBeGreaterThan(0);
@@ -183,7 +200,7 @@ it.each(["never answers", "executes last"])("settles a press from a second live 
       // The bridge applies the older watch after the newer unwatch has settled.
       bridgeWatched = true;
       response.resolve({ task: { ...first.row, watched: bridgeWatched } });
-      await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+      await waitForFenceToSettle();
       expect((await outsideTracker.readTasksRecord(deviceId, projectId)).tasks[0].watched).toBe(false);
 
       const address = outsideTracker.tasksAddress(deviceId, projectId);
@@ -203,27 +220,28 @@ it.each(["never answers", "executes last"])("settles a press from a second live 
 
 it("returns watch cleanup to known zero and requests one covering page read", async () => {
   const mounted = await mountPage();
-  const read = vi.spyOn(runtime.watch, "readTaskWatchState");
+  const readTaskWatchState = runtime.watch.readTaskWatchState;
+  const read = vi.spyOn(runtime.watch, "readTaskWatchState").mockImplementation(readTaskWatchState);
   const before = mounted.call.mock.calls.filter(([method]) => method === "tasks.get").length;
   mounted.button().click();
-  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  await waitForWatchRpc(mounted.call, "tasks.watch");
   response.resolve({});
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
-  await vi.waitFor(() => expect(read.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await waitForFenceToSettle();
+  await waitForCalls(read, () => expect(read.mock.calls.length).toBeGreaterThanOrEqual(2));
   await read.mock.results.at(-1).value;
   expect(await runtime.watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, uncertain: false, eligible: true });
-  await vi.waitFor(() => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(before + 1));
+  await waitForCalls(mounted.call, () => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(before + 1));
 });
 
 it("corrects an empty watch reply from a disposed page with a fresh secret detail read", async () => {
   const mounted = await mountPage();
   mounted.button().click();
-  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  await waitForWatchRpc(mounted.call, "tasks.watch");
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(true);
 
   page.dispose();
   response.resolve({});
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  await waitForFenceToSettle();
   expect(await runtime.watch.readTaskWatchState(scope)).toMatchObject({ pendingCount: 0, eligible: true });
   const settled = (await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task;
   expect(settled.watched).toBe(true);
@@ -237,11 +255,11 @@ it("corrects an empty watch reply from a disposed page with a fresh secret detai
   page = mountTaskPage(mounted.host, { ...scope, taskId, projectKey: `${deviceId}|${projectId}`, callRpc: call,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], projects: [], workspaces: [] }) });
   try {
-    await vi.waitFor(() => expect(mounted.button()?.getAttribute("aria-pressed")).toBe("true"));
-    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("tasks.secretDetail",
+    await waitForWatchPaint(mounted.host, true);
+    await waitForCalls(call, () => expect(call).toHaveBeenCalledWith("tasks.secretDetail",
       { task_id: taskId, timeline_paged: true, limit: 50 }, expect.any(Object)));
     detail.resolve(taskSecretDetail(mounted.row, []));
-    await vi.waitFor(() => expect(mounted.button().getAttribute("aria-pressed")).toBe("false"));
+    await waitForWatchPaint(mounted.host, false);
     expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(false);
   } finally {
     detail.resolve(taskSecretDetail(mounted.row, []));
@@ -253,10 +271,10 @@ it("cleans up a native watch owner after session replacement without publishing 
   const cache = await import("../src/core/localCache.js");
   const before = (await cache.readCanonicalCached(mounted.address)).value;
   mounted.button().click();
-  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  await waitForWatchRpc(mounted.call, "tasks.watch");
   lifetime.session = "replacement-session";
   response.resolve({ task: { ...mounted.row, watched: true, title: "Obsolete acknowledgment" } });
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  await waitForFenceToSettle();
   const after = (await cache.readCanonicalCached(mounted.address)).value;
   expect(after.task).toMatchObject({ title: before.task.title, body: before.task.body, watched: false });
   expect(after.task).not.toHaveProperty("__task_watch_intent");
@@ -268,14 +286,14 @@ it("cleans up a native watch owner after session replacement without publishing 
 it("does not let a stale native page acknowledgment clear another connection's newer same-task owner", async () => {
   const mounted = await mountPage();
   mounted.button().click();
-  await vi.waitFor(() => expect(mounted.call).toHaveBeenCalledWith("tasks.watch", { task_id: taskId }, watchCallOptions));
+  await waitForWatchRpc(mounted.call, "tasks.watch");
   vi.resetModules();
   const outside = await import("../src/core/taskWatchAuthority.js");
   const newer = await outside.beginTaskWatchMutation(scope, taskId, { watched: false, metadataOnly: true });
   expect(newer).not.toBeNull();
   expect(await outside.readTaskWatchState(scope)).toMatchObject({ pendingCount: 2 });
   response.resolve({ task: { ...mounted.row, watched: true } });
-  await vi.waitFor(() => expect(runtime.fence.taskMutationsPending(deviceId)).toBe(0));
+  await waitForFenceToSettle();
   expect(await outside.readTaskWatchState(scope)).toMatchObject({ pendingCount: 1, uncertain: true, eligible: false });
   expect((await runtime.tracker.readTaskRecord(deviceId, projectId, taskId)).task.watched).toBe(true);
   await outside.settleTaskWatchMutation(newer, { rollback: true });
@@ -291,7 +309,7 @@ it("coalesces conditional eligible page control hints and unsubscribes after dis
   mounted.call.mockImplementation((method) => method === "tasks.get" ? new Promise(() => {}) : response.promise);
   const address = runtime.watch.taskWatchControlAddress(scope);
   await cache.writeCached(address, { hint: "settled" });
-  await vi.waitFor(() => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(2));
+  await waitForCalls(mounted.call, () => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(2));
   for (let index = 0; index < 4; index += 1) await cache.writeCached(address, { hint: index });
   expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(2);
   page.dispose();
@@ -307,7 +325,7 @@ it("rejects a page eligibility result queued before disposal", async () => {
   let resolve;
   const read = vi.spyOn(runtime.watch, "readTaskWatchState").mockImplementation(() => new Promise((yes) => { resolve = yes; }));
   await cache.writeCached(runtime.watch.taskWatchControlAddress(scope), { hint: "queued" });
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  await waitForCalls(read, () => expect(read).toHaveBeenCalledTimes(1));
   page.dispose();
   resolve({ pendingCount: 0, watchEpoch: "eligible-epoch", controlGeneration: "control-generation", uncertain: false, eligible: true });
   await read.mock.results[0].value;
@@ -321,15 +339,18 @@ async function queuedPageHint(realInvalidation) {
   let epoch = "first-eligible-epoch";
   const read = vi.spyOn(runtime.watch, "readTaskWatchState").mockImplementation(async () => ({ pendingCount: 0,
     watchEpoch: epoch, pendingGeneration: "pending-generation", controlGeneration: "control-generation", uncertain: false, eligible: true }));
-  const active = deferred();
-  mounted.call.mockImplementationOnce(() => active.promise)
-    .mockImplementation(async (method) => method === "tasks.get" ? { task: mounted.row, timeline: [] } : {});
+  const active = deferred(), started = deferred();
+  mounted.call.mockImplementationOnce(() => {
+    started.resolve();
+    return active.promise;
+  }).mockImplementation(async (method) => method === "tasks.get" ? { task: mounted.row, timeline: [] } : {});
   const address = runtime.watch.taskWatchControlAddress(scope);
   await cache.writeCached(address, { hint: "first" });
-  await vi.waitFor(() => expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(2));
+  await started.promise;
+  expect(mounted.call.mock.calls.filter(([method]) => method === "tasks.get")).toHaveLength(2);
   epoch = "second-eligible-epoch";
   await cache.writeCached(address, { hint: "trailing" });
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await waitForCalls(read, () => expect(read).toHaveBeenCalledTimes(2));
   await read.mock.results[1].value;
   lifetime.session = "replacement-session";
   if (realInvalidation) lifetime.invalidations.at(-1)([{ tasks: { task_ids: [taskId] } }]);

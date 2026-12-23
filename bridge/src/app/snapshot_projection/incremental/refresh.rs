@@ -1,7 +1,8 @@
 use super::cache::{agent_states, captures, owner_sessions, stat_versions, GlobalProjection};
 use super::layout::Layout;
 use super::owner_inputs::ActiveOwnerInputs;
-use super::rows::{self, Row};
+use super::rows::Row;
+use super::summaries::SummaryUpdate;
 use super::*;
 use crate::app::DigestScope;
 use crate::thread::ThreadDetail;
@@ -21,41 +22,48 @@ impl GlobalProjection {
         let _layout_phase =
             crate::timing::phase_samples::phase("publication.incremental.layout_check");
         let projects = app.project_list_rows();
-        let current = Arc::new(Layout::capture_with_projects(app, Some(&projects)));
-        if self.layout.as_ref()? != &current {
+        let accepted = self.layout.as_deref()?;
+        let current = Arc::new(Layout::capture_with_projects(
+            app,
+            Some(&projects),
+            Some(accepted),
+        ));
+        if accepted != current.as_ref() {
             return None;
         }
         #[cfg(test)]
         drop(_layout_phase);
         let (mut next, changes) = self.refresh_inputs(app, requested, current);
         refresh_runs(app, &changes.dirty, &mut next.runs);
-        refresh_winners(app, &changes.dirty, &mut next.winners);
-        refresh_workspaces(app, &mut next.workspaces)?;
+        refresh_winners(app, &changes.dirty, &mut next);
+        refresh_workspaces(app, &mut next)?;
         refresh_projects(app, &changes.dirty, &mut next.projects, projects);
-        next.tasks = rows::tasks(app.snapshot_watched_task_shared_rows(), &self.tasks);
-        next.captures = captures(app);
+        next.install_task_sources(app.snapshot_watched_task_sources());
+        next.install_captures(captures(app));
         #[cfg(test)]
         let _summaries_phase =
             crate::timing::phase_samples::phase("publication.incremental.summary_rows");
-        next.summaries = app
-            .cached_workspace_summaries_json()
-            .into_iter()
-            .map(|value| Row::object("workspace_id", value))
-            .collect();
+        SummaryUpdate::capture(app, Some(self)).install(&mut next);
         #[cfg(test)]
         drop(_summaries_phase);
         #[cfg(test)]
         let _external_phase =
             crate::timing::phase_samples::phase("publication.incremental.external_rows");
-        let checkouts = app.cached_external_worktrees_json();
-        next.board_fields.insert(
-            "external_worktrees".into(),
-            SharedJson::value(Value::Array(checkouts.rows)),
-        );
+        let (checkouts, _) = app
+            .capture_external_worktree_rows(next.external_rows.as_ref(), false)
+            .render();
+        next.board_fields
+            .insert("external_worktrees".into(), checkouts.rows().clone());
         next.board_fields.insert(
             "scanning".into(),
-            SharedJson::value(Value::Bool(checkouts.scanning)),
+            SharedJson::value(Value::Bool(checkouts.scanning())),
         );
+        if let Some(context) = app.snapshot_ownership_context() {
+            context
+                .rendering
+                .remember_external_rows(Arc::clone(&checkouts));
+        }
+        next.external_rows = Some(checkouts);
         #[cfg(test)]
         drop(_external_phase);
         #[cfg(test)]
@@ -179,32 +187,40 @@ fn refresh_runs(app: &AppState, owners: &BTreeSet<String>, rows: &mut [Row]) {
     }
 }
 
-fn refresh_winners(app: &AppState, owners: &BTreeSet<String>, rows: &mut [Row]) {
+fn refresh_winners(app: &AppState, owners: &BTreeSet<String>, cache: &mut GlobalProjection) {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("publication.incremental.winner_rows");
-    for row in rows.iter_mut().filter(|row| owners.contains(&row.id)) {
+    for position in 0..cache.winners.len() {
+        let row = &cache.winners[position];
+        if !owners.contains(&row.id) {
+            continue;
+        }
         #[cfg(test)]
         let _source = crate::app::snapshot_projection::work_counts::named_branch::source(
             &row.id,
             crate::app::snapshot_projection::work_counts::named_branch::Source::Winner,
         );
         let named = app.snapshot_named_branch_row(&row.id, &run_stat(app, &row.id));
-        *row = Row::from_shared("run_id", named);
+        cache.replace_winner(position, Row::from_shared("run_id", named));
     }
 }
 
-fn refresh_workspaces(app: &AppState, rows: &mut [Row]) -> Option<()> {
+fn refresh_workspaces(app: &AppState, cache: &mut GlobalProjection) -> Option<()> {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("publication.incremental.workspace_rows");
-    for row in rows
-        .iter_mut()
-        .filter(|row| super::workspaces::session_summary_changed(app, row))
-    {
-        let workspace = app.workspaces.get(&row.id)?;
-        *row = Row::object(
-            "workspace_id",
-            app.workspace_list_snapshot_row(workspace).ok()?,
-        );
+    let changed = cache
+        .workspaces
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| super::workspaces::session_summary_changed(app, row))
+        .map(|(position, row)| {
+            let workspace = app.workspaces.get(&row.id)?;
+            let row = app.workspace_list_snapshot_row(workspace).ok()?;
+            Some((position, Row::object("workspace_id", row)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    for (position, row) in changed {
+        cache.replace_workspace_row(position, row);
     }
     Some(())
 }

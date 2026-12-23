@@ -90,7 +90,7 @@ async function refreshJob(context, job) {
   const key = JSON.stringify([context.deviceId, job.method, job.params]);
   const token = {};
   reads.set(key, token);
-  const before = await Promise.all(addresses.map(captureCachedRecord));
+  const before = await Promise.all(addresses.map((address) => captureCachedRecord(address)));
   if (!context.active()) return;
   const answer = await context.call(job.method, job.params);
   if (!answer || typeof answer !== "object") return;

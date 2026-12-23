@@ -1377,10 +1377,12 @@ rows are rendered in one pass and reused by push states, retaining the first
 matching project and agent-root entry. Project-scoped workspace filters and
 canonical conversation aliases retain their existing behavior without resolving
 paths per agent. Board workspace summaries observe in-flight delivery roots
-and live session status once for all workspace rows. Push workspace rows join
-summaries through a temporary index that preserves JSON id equality and
-first-match duplicate precedence. Render memos remain fresh for each outer
-guard and end before persistence or canonical mutation. Only an accepted global
+and live session status on each publication. A compatible layout reuses summary
+rows and renders the workspaces affected by changed Git summaries or working
+roots. The workspace push join takes the first matching summary by JSON ID.
+It reuses joined rows when their workspace and summary inputs match the
+accepted rows. Render memos belong to one outer guard and end before
+persistence or canonical mutation. Only an accepted global
 delta retains new pure structural data; failed saves and rejected candidates
 cannot replace it. Metadata publication still refreshes runtime availability
 and saved addressing independently. Adjacent immutable snapshot and read-metadata
@@ -1401,16 +1403,22 @@ session observations, and elapsed-time fields participate in each refresh.
 Registry identities use weak handles so a retained read root cannot keep a
 retired session or terminal screen alive. Attention changes for known owners
 use the same scoped publication; other board invalidations retain their full
-refresh path. Layout reuse compares raw committed compaction policies with
-workspace and project topology rather than rendering every inherited policy to
-check for changes. Workspace detail refresh batches affected owners and aliases
-through one registry and dependency scan. Fresh base rows and agent variants
-share their unchanged JSON subtrees; dependency scans borrow fields from either
-composed or legacy rows without materializing an aggregate. Workspace list rows
-with the same layout and saved session timestamps keep their existing node.
+refresh path. Layout reuse compares raw committed compaction policies alongside
+workspace and project topology. The same settings capture serves the layout
+check and the settings reply. Workspace detail refresh looks up affected owners
+and aliases in the accepted detail index and the validated current ownership index. The
+accepted detail index also locates elapsed-clock rows and obsolete conversation
+variants. When current ownership evidence is unavailable, selection scans the
+workspace registry. Fresh base rows and agent variants reuse matching JSON
+subtrees. Workspace list rows with the same layout and saved session
+timestamps keep their existing node.
 
-Each incremental refresh discovers current active owners once and builds one
-owner dependency index. The active set identifies which native inputs to sample.
+Each incremental refresh validates the accepted owner layout against current
+run, checkout, project, and conversation bindings. A compatible layout keeps
+its dependency index. The refresh still discovers current active owners and
+samples their native inputs. Project list capture reuses the workspace counts
+and scratch conversation owners from the validated ownership structure. It
+captures live conversation, task, and session fields on each publication.
 The renderer and the input comparison share the session samples captured for
 the same candidate. The accepted root retains roster, canonical history,
 attention, run, and session inputs for reuse. Structural changes use the full
@@ -1421,6 +1429,17 @@ the active set gets one cleanup refresh. Rows kept through an elapsed tick patch
 working seconds from the saved start times using the candidate's clock. The
 same update applies to board winners, workspace details, and the push states
 for both winning and losing runs.
+
+External checkout rows reuse their accepted source order while the scan inputs
+and project layout match. Each publication still samples live tabs and attention.
+Push facts likewise retain checkout subjects and entity membership on a
+compatible capture and reconcile changed checkout, conversation, and terminal
+IDs. A scan revision also covers age changes and vanished rows. An incompatible
+capture rebuilds the indexes from current sources. Board item order retains
+the producer order of equal anchors and splices changes by source slot. The
+task index shares unchanged project slots, and the board reuses its ordered
+array when those slots and the other items are unchanged.
+
 The opt-in test verifier renders the retained rows again and compares their
 wire fields except `working_time.seconds`, outside the publication work counts.
 
@@ -1580,6 +1599,34 @@ with the captured key and generation. Failed reads leave the accepted rows and
 counts available for the next pass. Unchanged watched payloads retain their
 shared identity. A subsequent delivery or parent edit copies a retained row
 before changing it.
+
+### Bridge memory diagnostics
+
+Every ten minutes the daemon's `bridge-memory` thread writes a
+`bridge_memory` line with numeric process and collection measurements.
+On Linux, `VmRSS`, `RssAnon` and `VmSwap` come from `/proc/self/status`.
+Anonymous RSS is a cheap proxy for private residency. It excludes private
+file-backed pages and lacks the precision of a page-table walk.
+SQLite reports its current process-wide allocated bytes. The sampler loads
+immutable read, scope and terminal snapshots and counts their entries and
+stored item totals.
+The published history inline byte count covers the
+current treap nodes and item structures and excludes owned strings,
+allocator overhead and older published snapshots.
+
+Mutable app, delivery and carrier counters use try-locks and copy lengths.
+Procfs, SQLite statistics, allocator statistics and log formatting all run
+with those guards released. `app_counts_available=0` means the app counts
+were skipped. Other unavailable fields are omitted. The worker exits when
+its daemon handle is dropped.
+
+On GNU/Linux the resolved dev channel also samples `mallinfo2` ten minutes
+after startup and at each hour of uptime. It logs arena bytes in use, arena
+bytes free, directly mapped bytes and the duration in microseconds. The sampled
+arena counters can include cached blocks treated as in use by the allocator.
+The allocator takes arena mutexes in turn, so the hourly cadence limits how
+often the call can delay allocations. The production channel and other
+platforms omit allocator fields.
 
 ### Liveness and signaling
 
@@ -2866,16 +2913,31 @@ Before publishing its read pool, Store startup converts older databases to
 fails startup before serving requests. This one-time rewrite needs temporary
 space for the database. A startup-only WAL checkpoint/truncate returns the
 rewrite log space before reader admission; a pending marker makes an interrupted
-checkpoint retry on the next open. The daemon's storage maintenance worker uses the existing
-writer outside the app lock. It clears old delivered payloads with resumable
-rowid-keyset batches of at most 1,000 receipts and reclaims at most 32 free pages
+checkpoint retry on the next open. The daemon disables SQLite's per-commit
+auto-checkpoint on the shared writer. A separate connection polls the WAL off
+the app mutex and writer mutex. It backfills at 4 MiB of pending frames with
+PASSIVE and attempts a zero-busy-wait TRUNCATE after backfilling a WAL that
+occupies at least 64 MiB. A pinned snapshot can postpone reclamation while
+writes continue. The checkpoint worker backs off up to 30 seconds and logs
+persistent checkpoint pressure at most once per minute. A blocked reset or
+advancing backfill retries every 50 ms while the WAL occupies at least 64 MiB
+and every 500 ms below that size. The faster retry can catch short gaps between
+readers for reuse or truncation. WAL reclamation while serving depends on the
+checkpoint worker making progress. The NORMAL writer and FULL durable
+transactions keep their existing synchronous settings.
+
+The housekeeping worker uses the existing writer outside the app lock. It
+clears old delivered payloads with resumable rowid-keyset batches of at most
+1,000 receipts and reclaims at most 32 free pages
 per step. Cleanup progress is committed with each batch; later steps retain only
 small incremental-vacuum work. Readers continue on their independent WAL pool.
 Shutdown records the restart roster and tears down children before cancelling
-maintenance. Its worker join has a one-second budget; the main Tokio runtime
-also has a one-second shutdown timeout so a blocking batch waiting on the writer
+both maintenance workers. Their join shares a one-second budget; the main
+Tokio runtime also has a one-second shutdown timeout so a blocking batch
 cannot keep the process alive indefinitely. A detached batch may finish during
-that grace period; its transactions remain atomic and cleanup remains resumable.
+that grace period. The checkpoint connection closes before its retained
+writer handle, so SQLite can checkpoint on last close. Committed WAL frames
+remain recoverable if the process exits before cleanup completes.
 
 #### Device secret vault foundation (#1001)
 
@@ -3389,7 +3451,11 @@ preserves the week count when imported timestamps are out of sequence; batches
 and later cycles cannot shrink the target by deleting their own counting evidence.
 The summary holds at most max_messages Julian-day values, expires logically with
 the configured window, and resets with the conversation. Stale resident saves
-cannot reinsert rows below the floor.
+cannot reinsert rows below the floor. Each committed floor trims the live
+thread and the saved roster that a failed owner save restores.
+The published shared history prunes the same prefix by creation sequence,
+including rows outside the resident tail. The retained floor also rejects late
+row updates below it. Unchanged history items remain shared.
 `thread.page`, `thread.activity` and push tips expose optional
 `history_start_sequence`, the inclusive retained creation-sequence floor.
 Absent means no declared trim. The SPA discards the removed prefix and its
@@ -4486,10 +4552,13 @@ The reclaim service also records `locked` as a hold, preserving build output.
 **Reclaim** (#135) is a service, not a verb. `AppState::spawn_workspace_reclaim`
 (`bridge/src/app/workspaces/reclaim.rs`) sweeps every managed workspace two
 minutes after startup, then every hour. It also sweeps five seconds after a
-task that links a workspace moves to Done or closes. A sweep reads each
-workspace under the app lock, then measures it with the lock released
-(`bridge/src/reclaim.rs`: `Subject::measure`). The measure covers the newest
-activity (a conversation message, a commit, a file change outside `.git`,
+task that links a workspace moves to Done or closes. A sweep captures managed
+workspace rows and their registered checkout identities, along with session
+handles and active paths, under the app lock. It releases the lock before
+sorting the workspaces, polling session status, reading task and review rows,
+and measuring each workspace (`bridge/src/reclaim.rs`: `Subject::measure`).
+The measure covers the newest activity (a conversation message, a commit,
+a file change outside `.git`,
 `.build` and build output), dirty and unpushed counts, and the linked tasks.
 Every walk spends from one budget per workspace (2 million entries, two
 minutes, and the daemon's stop flag, `bridge/src/reclaim/budget.rs`). Git is
@@ -4665,8 +4734,14 @@ under the app lock, walks it with the lock released through the reclaim
 service's own `size_within` and budget, then writes `size_bytes` and
 `size_measured_at_ms` onto the lifecycle record (creating one with no
 verdict if no sweep has run) and notes the workspace list changed. A walk
-out of budget writes nothing, and the last size stands. A sweep keeps
-whichever size was measured later (`LifecycleRecord::keep_newer_size`).
+out of budget writes nothing, and the last size stands. After an automatic
+size walk uses up its budget, the sweep waits an hour before trying it again.
+Each repeated exhaustion in the same quiet period doubles the wait up to a
+day. The sweep still checks Git, activity and holds, and keeps the workspace
+`unmeasured` while a needed size walk is deferred. The Workspaces tab can
+request a size during that wait. The delay is kept in memory and a successful
+size walk clears it. A sweep keeps whichever size was measured later
+(`LifecycleRecord::keep_newer_size`).
 In the SPA the tab asks each time it opens, whether from a link to it or
 from the Workspaces cell on the project's rail (`openTab` in
 `spa/src/views/projectView.js`), through `spa/src/core/workspaceSizes.js` (at

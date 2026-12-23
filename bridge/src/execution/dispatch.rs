@@ -751,6 +751,23 @@ pub(crate) struct Dispatcher {
 }
 
 impl Dispatcher {
+    pub(crate) fn memory_counts(&self) -> [(&'static str, Option<usize>); 4] {
+        let slots_used =
+            |index: usize| self.jobs[index].max_capacity() - self.jobs[index].capacity();
+        [
+            ("dispatch_foreground_slots_used", Some(slots_used(0))),
+            ("dispatch_background_slots_used", Some(slots_used(1))),
+            (
+                "dispatch_terminal_lanes",
+                self.lanes.try_lock().ok().map(|lanes| lanes.len()),
+            ),
+            (
+                "dispatch_folded_reads",
+                self.folded_reads.try_lock().ok().map(|reads| reads.len()),
+            ),
+        ]
+    }
+
     pub(crate) fn new(handler: FrameHandler) -> Self {
         Self::with_capacity(handler, DISPATCH_QUEUE_DEPTH, DISPATCH_WORKERS)
     }

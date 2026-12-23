@@ -184,6 +184,9 @@ fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
         ("watched", Run("/agents/0/watched"), |app, _| {
             owner(app).agents.sole_mut().watched = false;
         }),
+        ("snooze", Run("/agents/0/snooze"), |app, _| {
+            owner(app).agents.sole_mut().snooze = Some(crate::snooze::Snooze { until: None });
+        }),
     ];
     cases
 }

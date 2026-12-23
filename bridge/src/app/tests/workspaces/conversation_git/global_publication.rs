@@ -494,4 +494,5 @@ fn global_publication_unread_memo_expires_when_an_alias_rebinds() {
     );
 }
 
+mod checkout_index;
 mod incremental_rows;

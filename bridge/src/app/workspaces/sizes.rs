@@ -127,8 +127,7 @@ impl AppState {
             .workspace_lifecycle
             .entry(workspace_id.to_string())
             .or_default();
-        record.size_bytes = Some(size);
-        record.size_measured_at_ms = Some(now_ms);
+        record.record_size(size, now_ms);
         self.persist_workspace_lifecycle();
         // Size lives in the lifecycle map, outside the synced workspace registry.
         self.note_board_lists_while_reconciling(BoardLists::WORKSPACES);

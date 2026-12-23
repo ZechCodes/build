@@ -307,6 +307,9 @@ export function mountTaskSecretForm({ deviceId, projectId, taskId, target, call,
 
   return {
     attachable, open, submit, discard, wireChips, wireStatus, recover,
+    // A detached comment cannot inspect staged entries through a disposed
+    // form. The saved binding is the conservative check before a plain send.
+    hasSavedDraft: async () => Boolean(accountId && (await read()).draftId),
     busy: () => running,
     closeModal: () => modal?.dispose(),
     hasContent: () => Boolean(record.attempt || draft.unresolved || draft.entries.length),

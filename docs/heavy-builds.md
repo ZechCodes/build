@@ -52,8 +52,10 @@ builds can fill the system disk and run in parallel until they do.
   on the policy drive, one Cargo job). Without one it keeps its own per-user
   queue, unchanged.
 - **Bare `cargo`.** The repo's `.cargo/config.toml` sets
-  `rustc-wrapper = "scripts/rustc-guard.sh"`. Without a policy the guard just
-  runs rustc, so CI and other machines see no change. With a policy, any rustc
+  `rustc-wrapper = "scripts/rustc-guard.sh"`. Cargo needs `/bin/bash` to run
+  the wrapper, even without a policy. Provide Bash at that path before building
+  this checkout on systems that lack it, such as stock Alpine or NixOS.
+  Without a policy the guard just runs rustc. With a policy, any rustc
   call that compiles and is not inside the gate is refused with exit 78 before
   it writes anything, so `cargo build` in a checkout cannot fill the system
   disk. Cargo's own questions to rustc (`-vV`, `--print=sysroot` and the like)

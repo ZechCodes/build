@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "../src/core/draftEdits.js";
+
+const words = record => record?.body?.match(/w\d+/g) || [];
+
+function exerciseDraft(seed) {
+  const views = [{}, {}], pending = [], attempts = [], authored = [], deleted = new Set();
+  let held = {}, textId = 0, sequence = 0, sent = 0;
+  const pick = n => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed / 2 ** 32 * n);
+  };
+  const commit = (owner, edit) => {
+    held = conversationDraftStore.unstored(held, { edits: [{ owner, sequence: ++sequence, ...edit }] });
+  };
+  const change = (before, body, owner) => {
+    const parts = draftBodyParts(before);
+    const after = editDraftBody(parts, body, text => ({ id: `text-${++textId}`, start: 0, text }));
+    return { owner, edit: editConversationDraft({}, {}, parts, after) };
+  };
+  const restore = (attempt, owner) => commit(owner, { join: rejectedDraftJoin(attempt.id, { body: attempt.body }) });
+  for (let step = 0; step < 90; step++) {
+    const view = pick(2);
+    const owner = `tab-${view}`;
+    switch (pick(6)) {
+      case 0: {
+        const token = `w${authored.length + 1}`;
+        authored.push(token);
+        pending.push(change(views[view], `${views[view].body || ""} ${token}`, owner));
+        break;
+      }
+      case 1: {
+        const token = words(held)[pick(words(held).length)];
+        if (!token) break;
+        deleted.add(token);
+        const body = held.body.replace(/\bw\d+\b/g, word => word === token ? "" : word);
+        commit(owner, change(held, body, owner));
+        break;
+      }
+      case 2: {
+        if (!words(held).length) break;
+        attempts.push({ id: `send-${++sent}`, body: held.body, refused: pick(2) === 0 });
+        commit(owner, change(held, "", owner));
+        break;
+      }
+      case 3: {
+        const refused = attempts.filter(attempt => attempt.refused);
+        if (refused.length) restore(refused[pick(refused.length)], owner);
+        break;
+      }
+      case 4: {
+        if (pending.length) {
+          const { owner, edit } = pending.splice(pick(pending.length), 1)[0];
+          commit(owner, { edit });
+        }
+        break;
+      }
+      case 5: views[view] = held; break;
+    }
+  }
+  for (const entry of pending) commit(entry.owner, { edit: entry.edit });
+  for (const attempt of attempts.filter(attempt => attempt.refused)) {
+    restore(attempt, "tab-0");
+    restore(attempt, "tab-1");
+  }
+  return {
+    actual: [...attempts.filter(attempt => !attempt.refused).flatMap(words), ...words(held)].sort(),
+    wanted: authored.filter(token => !deleted.has(token)).sort(),
+  };
+}
+
+describe("two-view draft edits", () => {
+  it("accounts for every word across random edits, sends, refusals and repeated restores", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const { actual, wanted } = exerciseDraft(seed);
+      expect(actual, `seed ${seed}`).toEqual(wanted);
+    }
+  });
+
+  it.each(["😁", "\uD83E\uDE00"])("keeps the whole replacement emoji %s when the previous text is sent", (emoji) => {
+    const before = [{ id: "sent", start: 0, text: "😀" }];
+    const after = editDraftBody(before, emoji, text => ({ id: "new", start: 0, text }));
+    expect(after).toEqual([{ id: "new", start: 0, text: emoji }]);
+    const edit = editConversationDraft({}, {}, before, after);
+    expect(conversationDraftStore.unstored({ body: "" }, { edits: [{ owner: "tab", sequence: 1, edit }] }).body).toBe(emoji);
+  });
+});

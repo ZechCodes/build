@@ -11,7 +11,10 @@ use std::sync::{Arc, Weak};
 
 mod committed;
 mod tree;
-use tree::{insert, remove, Node};
+use tree::{insert, remove, retain_from, Node};
+
+pub(super) const HISTORY_ITEM_INLINE_BYTES: usize =
+    std::mem::size_of::<Node>() + std::mem::size_of::<ThreadItem>();
 
 #[derive(Clone)]
 pub(in crate::app) struct SharedHistory {
@@ -22,6 +25,7 @@ pub(in crate::app) struct SharedHistory {
     last_sequence: u64,
     publication_sequence: u64,
     resident_floor: Option<u64>,
+    retained_from: u64,
 }
 
 /// Only retains the identity of immutable item storage, including committed
@@ -50,6 +54,12 @@ impl PartialEq for HistoryProjectionToken {
 impl Eq for HistoryProjectionToken {}
 
 impl SharedHistory {
+    pub(super) fn item_count(&self) -> usize {
+        self.root
+            .as_ref()
+            .map_or(0, |root| usize::try_from(root.count).unwrap_or(usize::MAX))
+    }
+
     pub(in crate::app) fn projection_token(&self) -> HistoryProjectionToken {
         HistoryProjectionToken {
             thread_id: self.thread_id.clone(),
@@ -106,12 +116,22 @@ impl SharedHistory {
             last_sequence: 0,
             publication_sequence: 0,
             resident_floor: None,
+            retained_from: 0,
         }
     }
 
     fn install(&mut self, thread: &Thread, all: bool) {
+        let floor = thread.history_start_sequence.unwrap_or(0);
+        if floor > self.retained_from {
+            // Store retention can remove rows that the live thread has never
+            // held. Drop that prefix before reconciling its resident tail.
+            self.root = retain_from(&self.root, floor);
+            self.retained_from = floor;
+        }
         for item in &thread.items {
-            if all || item.latest_sequence() > self.last_sequence {
+            if item.sequence() >= self.retained_from
+                && (all || item.latest_sequence() > self.last_sequence)
+            {
                 self.root = Some(insert(&self.root, Arc::new(item.clone())));
             }
         }

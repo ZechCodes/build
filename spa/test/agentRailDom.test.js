@@ -171,7 +171,7 @@ const { App } = await import("../src/app.js");
 const { releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
 const { adoptBridgeSelection, adoptDeviceSession, contextFor, knownDeviceContext, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
 const { createChatRepository } = await import("../src/core/chatRepository.js");
-const { evictEntity, mergeCached, readCached, writeCached, wipeCache } = await import("../src/core/localCache.js");
+const { evictEntity, mergeCached, readCached, subscribeCache, writeCached, wipeCache } = await import("../src/core/localCache.js");
 const { readUiRecord, wipeUiRecords, writeUiRecord } = await import("../src/core/localUiStore.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
@@ -3300,6 +3300,25 @@ describe("the strip's watched agents (#105)", () => {
     await vi.waitFor(() => expect(bubbleOf("ag-1").classList.contains("active")).toBe(true));
   });
 
+  it("keeps Watch in the cache when the rail closes in the same turn", async () => {
+    payload = threeAgents();
+    await mountOverviewReady();
+    await openFromOverview("ag-2");
+    const address = { deviceId: "dev-1", entityId: "run-3", kind: "row" };
+    const watched = announced((hear) => subscribeCache(address, hear), async () => {
+      const row = await readCached(address);
+      return row?.value?.agents?.find((one) => one.id === "ag-2")?.watched === true;
+    });
+
+    pressWatch();
+    rail.dispose();
+    rail = null;
+
+    await waitForCall("conversation.watch");
+    expect(callsTo("conversation.watch")[0].params).toEqual({ entity_id: "run-3", agent_id: "ag-2" });
+    await watched;
+  });
+
   it("keeps a watch the bridge took after the reader left, before its push lands", async () => {
     let answerWatch;
     const originalCall = bridge.call;
@@ -4577,7 +4596,7 @@ describe("the conversation panel", () => {
 
     /** The first agent's words are drawn, however many turns the disk took. */
     const firstWords = async () => {
-      await vi.waitFor(() => expect(panel().textContent).toContain("words from ag-1"));
+      await waitForRailPaint(() => expect(panel().textContent).toContain("words from ag-1"));
       await flush();
     };
 

@@ -74,11 +74,13 @@ const signals = () => {
   return { listener, values: () => listener.mock.calls.map(([active]) => active) };
 };
 const push = (items) => watchers.find((entry) => entry.kinds.includes("thread")).onChanges(items);
-const started = async (context, method = "board.list") => called(context.rpc,
-  () => context.rpc.mock.calls.some(([name]) => name === method));
+const started = (context, method = "board.list", matches = () => true) => called(context.rpc,
+  () => context.rpc.mock.calls.some(([name, params]) => name === method && matches(params)));
+const idleSignal = (state) => called(state.listener, () => state.values().at(-1) === false);
 const idle = async (state) => {
   await passesSettled(sync, "dev-1");
-  await vi.waitFor(() => expect(state.values().at(-1)).toBe(false));
+  await idleSignal(state);
+  expect(state.values().at(-1)).toBe(false);
 };
 
 it("stays active through the post-connect pass and announces idle when it completes", async () => {
@@ -131,11 +133,15 @@ it("holds active for push enrichment still running after the pass completes", as
   const work = hold(context, "tasks.list", (params) => params.project_id.startsWith("pushed-project"));
   sync.startCacheSync(); await started(context);
   const pushed = push([{ entity_id: "pushed-project", tasks: { task_ids: ["updated"] } }]);
-  await started(context, "tasks.list");
+  await started(context, "tasks.list", ({ project_id }) => project_id === "pushed-project");
   pass.release({ items: [] }); await passesSettled(sync, "dev-1");
   expect(state.values()).toEqual([false, true]);
+  const { syncDiagnostics } = await import("../src/core/syncDiagnostics.js");
+  const { deviceState } = syncDiagnostics;
+  const changed = vi.spyOn(syncDiagnostics, "deviceState").mockImplementation(deviceState);
   const queued = [1, 2].map((index) => push([{ entity_id: `pushed-project-${index}`, tasks: { task_ids: ["updated"] } }]));
-  await vi.waitFor(() => expect(sync.pushWorkInFlight("dev-1").backgroundPending).toBeGreaterThan(0));
+  await called(changed, () => sync.pushWorkInFlight("dev-1").backgroundPending > 0);
+  expect(sync.pushWorkInFlight("dev-1").backgroundPending).toBeGreaterThan(0);
   expect(state.values()).toEqual([false, true]);
   work.release({ tasks: [] }); await Promise.all([pushed, ...queued]); await idle(state);
   expect(state.values()).toEqual([false, true, false]);
@@ -219,14 +225,15 @@ it("starts a new active period when an existing session restores its connection"
 async function holdPostConnectWork(kind, beforeFinish = async () => {}) {
   const state = signals(), context = contexts[0], pass = hold(context, "board.list");
   const method = kind === "enrichment" ? "tasks.list" : "thread.page";
-  const reading = hold(context, method, (params) => kind === "catch-up" || params.project_id === "pushed-project");
+  const matches = (params) => kind === "catch-up" || params.project_id === "pushed-project";
+  const reading = hold(context, method, matches);
   sync.startCacheSync(); await started(context);
   const items = kind === "enrichment"
     ? [{ entity_id: "pushed-project", tasks: { task_ids: ["updated"] } }]
     : [{ entity_id: "run-1", thread: [{ agent_id: "agent-1", conversation_id: "c1",
       thread_id: "thread:c1", since_sequence: 5, last_sequence: 10, items: [] }] }];
   const pending = push(items);
-  await started(context, method);
+  await started(context, method, matches);
   await beforeFinish(context);
   pass.release({ items: [] }); await passesSettled(sync, "dev-1");
   expect(state.values()).toEqual([false, true]);
@@ -276,30 +283,34 @@ it.each(["session request", "restored path"])("clears an abandoned %s when its a
   } else requested = sync.syncRestoredDevice("dev-1", context.session);
   context.session = {};
   held.release({ items: [] });
-  await requested; await passesSettled(sync, "dev-1");
-  await vi.waitFor(() => expect(state.values()).toEqual([false, true, false]));
+  await requested; await idle(state);
+  expect(state.values()).toEqual([false, true, false]);
 });
 
-it("stops under traffic arriving every tick during and after the pass once its snapshot drains", async () => {
-  const pushes = [];
+it("stops under traffic arriving every tick during and after the pass once its snapshot drains", async ({ onTestFinished }) => {
+  const pushes = [], thirdPush = gate();
   let tick = 0, afterPass = false, traffic;
-  const work = await holdPostConnectWork("enrichment", async () => {
+  onTestFinished(() => clearInterval(traffic));
+  const work = await holdPostConnectWork("enrichment", () => {
     traffic = setInterval(() => {
       pushes.push(push([{ entity_id: `${afterPass ? "later" : "during"}-${tick++}`, tasks: { task_ids: ["updated"] } }]));
+      if (tick === 3) thirdPush.release();
     }, 1);
-    await vi.waitFor(() => expect(tick).toBeGreaterThan(2));
+    return thirdPush.promise;
   });
-  const later = hold(work.context, "tasks.list", (params) => params.project_id.startsWith("later-"));
+  const matches = ({ project_id }) => project_id.startsWith("later-");
+  const later = hold(work.context, "tasks.list", matches);
+  onTestFinished(() => { work.release(); later.release({ tasks: [] }); });
   try {
     afterPass = true;
-    await vi.waitFor(() => expect(work.context.rpc.mock.calls.some(([method, params]) =>
-      method === "tasks.list" && params.project_id.startsWith("later-"))).toBe(true));
+    await started(work.context, "tasks.list", matches);
     expect(work.state.values()).toEqual([false, true]);
     work.release(); await work.pending;
-    await vi.waitFor(() => expect(work.state.values()).toEqual([false, true, false]));
+    await idleSignal(work.state);
+    expect(work.state.values()).toEqual([false, true, false]);
     expect(sync.pushWorkInFlight("dev-1").backgroundRunning).toBeGreaterThan(0);
   } finally {
-    clearInterval(traffic); later.release({ tasks: [] });
+    clearInterval(traffic); work.release(); later.release({ tasks: [] });
     await Promise.all(pushes);
   }
 });
@@ -308,16 +319,19 @@ it("keeps each device's cut bounded while another device is still connecting", a
   const second = makeContext("dev-2"); contexts.push(second);
   const secondPass = hold(second, "board.list");
   const work = await holdPostConnectWork("enrichment");
-  const later = hold(work.context, "tasks.list", (params) => params.project_id === "later-device-one");
+  const matches = ({ project_id }) => project_id === "later-device-one";
+  const later = hold(work.context, "tasks.list", matches);
   const pushedLater = push([{ entity_id: "later-device-one", tasks: { task_ids: ["updated"] } }]);
-  await started(work.context, "tasks.list");
-  work.release(); await work.pending;
-  expect(work.state.values()).toEqual([false, true]);
   try {
+    await started(work.context, "tasks.list", matches);
+    work.release(); await work.pending;
+    expect(work.state.values()).toEqual([false, true]);
     secondPass.release({ items: [] }); await passesSettled(sync, "dev-2");
-    await vi.waitFor(() => expect(work.state.values()).toEqual([false, true, false]));
+    await idleSignal(work.state);
+    expect(work.state.values()).toEqual([false, true, false]);
   } finally {
-    later.release({ tasks: [] }); await pushedLater;
+    secondPass.release({ items: [] }); work.release(); later.release({ tasks: [] });
+    await pushedLater;
   }
 });
 

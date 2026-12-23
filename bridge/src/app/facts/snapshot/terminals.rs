@@ -38,10 +38,7 @@ impl AppState {
                 let mut facts = (*current.facts).clone();
                 for (entity, identity, tabs) in &updates {
                     if same_terminal_entity(identity.as_ref(), current.facts.entities.get(entity)) {
-                        facts
-                            .entities
-                            .entry(entity.clone())
-                            .or_insert_with(|| Arc::new(()));
+                        facts.ensure_terminal_entity(entity);
                         facts.terminals.insert(entity.clone(), Arc::clone(tabs));
                     }
                 }

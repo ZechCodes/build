@@ -29,18 +29,11 @@ Delivering one hands its sound to the model's provider, as text and images are.
 
 ## Validation record
 
-#295, exact recorder names (#319 revision 2), at `6cd80530a`, which includes
-local dev `bc1e63794`:
+#295, exact recorder names (#319 revision 2), at `b7a1c89cb`, which includes
+local dev `92405ba0e`:
 
-- Full bridge suite with nothing skipped, Clippy, eslint, formatting and the
-  app build: passed.
-- Full app suite with its Chromium tests: exited 1. Fourteen tests in
-  `threadComposerVoice.test.js` and `inputStylesLayout.test.js` fail the same
-  way on unmodified dev (#355). `inboxLiveOrderDom.test.js` left the unhandled
-  rejection that #354 fixes. One `chatEffectiveGrants.test.js` case timed out;
-  the file then passed three times alone.
-- The voice composer tests last passed at `20ed9ae05`, before that dev merge.
-  They need a run once #355 lands.
+- Full bridge suite with nothing skipped, full app suite with its Chromium
+  tests, Clippy, eslint, formatting and the app build: passed.
 - An ordinary upload named like a recording goes by name in chat and in task
   comments on text-only routes. The bridge and app share the cases in
   `fixtures/voice/recorder-files.json`.

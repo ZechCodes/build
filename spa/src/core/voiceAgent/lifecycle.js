@@ -4,9 +4,16 @@ const SHORTCUT_EXCLUDED = 'button, input, textarea, select, [contenteditable]:no
 const MODIFIERS = ["altKey", "ctrlKey", "metaKey", "shiftKey"];
 const belongsTo = (event, selector) => Boolean(event.target?.closest?.(selector));
 
+const phoneQuery = `(max-width: ${PHONE_UP_TO}px)`;
+
+export function voicePhoneDetector(windowRef = window, viewport = windowRef.matchMedia(phoneQuery)) {
+  const handheld = /\b(?:iPhone|iPod|Android.*Mobile)\b/u.test(windowRef.navigator.userAgent);
+  return () => viewport.matches || handheld;
+}
+
 export function mountVoiceLifecycle(controller, { windowRef = window, documentRef = document } = {}) {
-  const phone = windowRef.matchMedia(`(max-width: ${PHONE_UP_TO}px)`);
-  const isPhone = () => phone.matches || /\b(?:iPhone|iPod|Android.*Mobile)\b/u.test(windowRef.navigator.userAgent);
+  const phone = windowRef.matchMedia(phoneQuery);
+  const isPhone = voicePhoneDetector(windowRef, phone);
   let shortcutPress;
   let title;
 

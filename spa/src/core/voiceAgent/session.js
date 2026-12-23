@@ -8,14 +8,14 @@ function requireCurrent(signal, authority) {
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
   authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel,
-  takeover, schema, onToolCall, onToolRetired, startAudio = startVoiceAudio,
+  takeover, schema, onToolCall, onToolRetired, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
   requireCurrent(signal, authority);
   let stream;
   let closed = false;
   const current = () => !closed && !signal.aborted && authority.current();
   const audio = startAudio({
-    signal, onMicLevel, onPlaybackLevel, onFailure,
+    signal, onMicLevel, onPlaybackLevel, onFailure, stopWhenHidden,
     onBargeIn: () => { if (current() && canPlay()) stream?.interrupt(); },
     onCapture: (pcm, generationCurrent) => {
       const allowed = () => current() && canSend() && generationCurrent();

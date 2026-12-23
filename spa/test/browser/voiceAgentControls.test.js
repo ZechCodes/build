@@ -337,7 +337,8 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
       window.__layoutModules.toolbar.toolbarRouteChanged();
     });
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.openings)).toBe(1);
-    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state().connection)).toBe("live");
+    const afterNavigation = await page.evaluate(() => window.__voiceRuntimeEvidence.state());
+    expect(afterNavigation, JSON.stringify(afterNavigation)).toMatchObject({ connection: "live" });
     await page.evaluate(() => window.__voiceRuntimeEvidence.hide());
     if (!phone) {
       expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state().connection)).toBe("live");

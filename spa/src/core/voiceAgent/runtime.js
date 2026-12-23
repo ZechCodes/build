@@ -8,7 +8,7 @@ import { deviceTransportFor, onHttpPreferencesChanged } from "../httpConnections
 import { subscribeCache } from "../localCache.js";
 import { installVoiceSession, voiceController } from "./controller.js";
 import { captureVoiceSettingsAccount, watchVoiceSettings } from "./settings.js";
-import { mountVoiceLifecycle } from "./lifecycle.js";
+import { mountVoiceLifecycle, voicePhoneDetector } from "./lifecycle.js";
 import { captureVoiceAuthority } from "./authority.js";
 import { connectVoiceSession } from "./session.js";
 import { readVoiceControls, rememberVoiceControls, voiceControlsAddress } from "./support.js";
@@ -53,6 +53,7 @@ function mountAccountVoice(accountCurrent, provider) {
   let disposed = false;
   let authority;
   const current = () => !disposed && accountCurrent();
+  const isPhone = voicePhoneDetector();
   const stopSession = installVoiceSession((options) => {
     const { providerDeviceId, destination, signal } = options;
     if (!current() || document.hidden || !voiceProofBrowser()) throw new Error("audio_unavailable");
@@ -60,7 +61,11 @@ function mountAccountVoice(accountCurrent, provider) {
     if (!captured?.current() || captured.support.controls !== 2) throw new Error("voice_unavailable");
     authority = captured;
     signal.addEventListener("abort", () => { if (authority === captured) authority = null; }, { once: true });
-    return connectVoiceSession({ ...options, authority: captured });
+    return connectVoiceSession({ ...options, authority: captured,
+      canSend: () => options.canSend() && microphonePageAllowed(isPhone),
+      canPlay: () => options.canPlay() && !(document.hidden && isPhone()),
+      stopWhenHidden: isPhone,
+    });
   });
   const retireLostAuthority = () => {
     if (authority && (!current() || !authority.current())) voiceController.interrupt("scope_ended");
@@ -76,6 +81,11 @@ function mountAccountVoice(accountCurrent, provider) {
     voiceController.configure({ enabled: false, providerDeviceId: null, destination: null });
     stopSession();
   };
+}
+
+function microphonePageAllowed(isPhone) {
+  if (voiceController.state().mode === "ptt") return !document.hidden && document.hasFocus();
+  return !document.hidden || !isPhone();
 }
 
 function followProvider(current, recheck, provider) {

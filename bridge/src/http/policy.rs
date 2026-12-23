@@ -174,14 +174,14 @@ impl HttpPolicy {
     }
 }
 
-/// Terminal credentials require one explicit configured caller Origin in
+/// Upgrade credentials require one explicit configured caller Origin in
 /// addition to the listener's verified bridge authority.
-pub(super) struct TerminalOrigin<'a> {
+pub(super) struct SocketOrigin<'a> {
     caller: &'a str,
     policy: &'a HttpPolicy,
 }
 
-impl TerminalOrigin<'_> {
+impl SocketOrigin<'_> {
     pub(super) fn caller(&self) -> &str {
         self.caller
     }
@@ -194,7 +194,7 @@ impl TerminalOrigin<'_> {
     }
 }
 
-pub(super) fn terminal_origin(request: &Request) -> Result<TerminalOrigin<'_>, Box<Response>> {
+pub(super) fn socket_origin(request: &Request) -> Result<SocketOrigin<'_>, Box<Response>> {
     let forbidden = || Box::new(origin_forbidden());
     let policy = request
         .extensions()
@@ -213,7 +213,7 @@ pub(super) fn terminal_origin(request: &Request) -> Result<TerminalOrigin<'_>, B
     {
         return Err(forbidden());
     }
-    Ok(TerminalOrigin { caller, policy })
+    Ok(SocketOrigin { caller, policy })
 }
 
 pub(super) fn origin_forbidden() -> Response {

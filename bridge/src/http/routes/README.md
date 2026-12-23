@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.62.0 has 191
+Manifest version 1 identifies the resource schema. Wire 3.63.0 has 191
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
@@ -76,7 +76,14 @@ nor opaque objects claim complete machine-readable parameter constraints.
 Legacy entries link to their implementations. The shared Invocation object
 check retains their existing unknown fields and domain checks. The
 [bridge lifecycle OpenAPI](../../../../planning/v2/bridge-http-905/openapi.yaml)
-covers discovery, Opening, subscriptions and terminal upgrades.
+covers discovery, Opening, subscriptions and terminal and voice upgrades.
+
+With Voice configured, an Opening with both read and write scopes adds
+`voice_websocket` to `transport` and `voice.duplex.v1` to the greeting
+capabilities. Its separate ticket POST and WSS upgrade bind the exact
+Opening and HTTPS Origin. The socket carries only live voice frames and uses
+independent capacity. A freshly verified PATCH with the same identity and both
+scopes keeps a live conversation across token rotation.
 
 ## Metadata and event binding
 

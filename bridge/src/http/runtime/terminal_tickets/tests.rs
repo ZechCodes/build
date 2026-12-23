@@ -1,4 +1,5 @@
 use super::*;
+use crate::http::auth::AuthError;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use serde_json::Value;
 use std::sync::{atomic::AtomicBool, OnceLock};
@@ -302,7 +303,7 @@ impl Harness {
         )
         .unwrap();
         request.extensions_mut().insert(policy);
-        let origin = policy::terminal_origin(&request)?;
+        let origin = policy::socket_origin(&request)?;
         redeem_test(self.state(), &self.upgrade, token, origin)
     }
 }
@@ -311,7 +312,7 @@ fn redeem_test(
     state: &HttpState,
     upgrade: &TerminalUpgrade,
     token: &str,
-    origin: TerminalOrigin<'_>,
+    origin: SocketOrigin<'_>,
 ) -> HttpResult<TerminalAdmission> {
     let decoded = decode_ticket(token).ok_or_else(invalid)?;
     redeem(state, &decoded, origin, Arc::new(Sink), |family| {
@@ -336,7 +337,7 @@ async fn upgrade(
     axum::Extension(upgrade): axum::Extension<TerminalUpgrade>,
     request: Request<Body>,
 ) -> Response {
-    let origin = policy::terminal_origin(&request).unwrap();
+    let origin = policy::socket_origin(&request).unwrap();
     let offer = request.headers()["sec-websocket-protocol"]
         .to_str()
         .unwrap();

@@ -1883,6 +1883,24 @@ invalidates pending tickets, fences pending and active upgrades, and joins
 or aborts their listener tasks within the existing five-second teardown.
 Recovery after restart requires fresh verification and a new Opening.
 
+### Experimental Voice WebSocket
+
+The dev bridge mounts voice only when its state root contains an enabled,
+owner-only `voice.json` for EdgeInstant. Dev Chromium offers Start and Stop
+under the account’s opt-in. Start uses the current greeted HTTPS Opening for
+the selected device. The Opening advertises a separate Voice WSS descriptor
+only to an interactive owner with read and write scopes.
+
+A dedicated one-use ticket binds the credential, Opening, and initiating
+Origin. The bridge reserves the voice socket and model slot before spending
+the ticket. The stream follows a freshly verified rotation of the same identity
+with both scopes. Revocation, Stop, and Opening retirement end the stream.
+The adapter connects to the configured IPv4 loopback port and keeps media
+in small queues off the app mutex, RPC, sync, and terminals. It does not log
+or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.
+Processes under the bridge’s OS account can reach the raw provider port, so
+the proof is limited to the verified lab runtime.
+
 ### Wire versioning and capabilities
 
 Secret attachment wire 3.36.0 (#1003) registers sealed uploads, metadata
@@ -1900,9 +1918,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.62.0 advertises `tasks.file` and its optional HTTP resource for
+  `3.63.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.63.0 advertises `tasks.file` and its optional HTTP resource for
   retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
+  3.62.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,

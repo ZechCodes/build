@@ -126,7 +126,8 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.62.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.63.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.62.0", withoutFiling), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.61.0", withoutFiling), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.60.0", withoutDetails), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.58.0", withoutMetrics), routes)).not.toThrow();
@@ -421,4 +422,45 @@ it("checks the sent HTTP reply independently of the dispatch guard", async () =>
   await expect(request).resolves.toEqual({ stored: true });
   expect(assertReplyCurrent).toHaveBeenCalledOnce();
   session.close();
+});
+
+describe("dedicated HTTPS voice access", () => {
+  const voice = { adapter: "edgeinstant", model: "EdgeIn-Omni-2B-INT8" };
+  const enabledGreeting = { ...greeting, voice, capabilities: [...greeting.capabilities, "voice.duplex.v1"] };
+  const enabledOpening = { ...opening, greeting: enabledGreeting, transport: {
+    ...opening.transport, voice_websocket: { version: 1, protocol: "build.voice.v1" },
+  } };
+
+  it.each([
+    ["legacy Opening", opening, enabledGreeting],
+    ["voice over another protocol", { ...enabledOpening, transport: { ...opening.transport, voice_websocket: { version: 2, protocol: "build.voice.v2" } } }, enabledGreeting],
+    ["later greeting lost support", enabledOpening, greeting],
+  ])("does not dial or fall back for %s", async (_name, held, hello) => {
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue(held), voiceCurrent: () => true,
+      openVoice: vi.fn(), openTerminal: vi.fn() });
+    const session = await open(endpoint);
+    session.acceptGreeting(hello);
+    expect(session.voiceSupport()).toBeNull();
+    await expect(session.openVoice({})).rejects.toMatchObject({ code: "voice_unavailable" });
+    expect(endpoint.openVoice).not.toHaveBeenCalled();
+    expect(endpoint.openTerminal).not.toHaveBeenCalled();
+    session.close();
+  });
+
+  it("keeps the exact Opening and retires its voice signal on a later downgrade", async () => {
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue(enabledOpening), voiceCurrent: () => true,
+      openVoice: vi.fn().mockResolvedValue({ close: vi.fn() }) });
+    const session = await open(endpoint);
+    expect(session.voiceSupport()).toBeNull();
+    session.acceptGreeting(enabledGreeting);
+    expect(session.voiceSupport()).toEqual(voice);
+    await session.openVoice({ deviceId: "device", isCurrent: () => true });
+    const [held, options] = endpoint.openVoice.mock.calls[0];
+    expect(held).toBe(enabledOpening);
+    expect(options.signal.aborted).toBe(false);
+    session.acceptGreeting(greeting);
+    expect(session.voiceSupport()).toBeNull();
+    expect(options.signal.aborted).toBe(true);
+    session.close();
+  });
 });

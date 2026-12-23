@@ -275,8 +275,9 @@ impl Session {
             result = enable => result?,
         };
         let verifier = HttpAuthVerifier::new(signer.clone()).map_err(|error| error.to_string())?;
-        let runtime =
-            runtime::mount(self.services.execution.clone(), verifier).with_discovery(signer);
+        let runtime = runtime::mount(self.services.execution.clone(), verifier)
+            .with_discovery(signer)
+            .with_voice(self.services.voice.clone());
         self.services.transport.hosted_endpoint_acknowledged();
         self.services.hosted_reachability.reached();
         self.services

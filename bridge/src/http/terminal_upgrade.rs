@@ -1,4 +1,4 @@
-//! HTTP/1 upgrade on the supervised HTTPS listener. The mounted route owns
+//! HTTP/1 socket upgrades on the supervised HTTPS listener. The mounted route owns
 //! authentication and binding admission. The listener owns the socket task.
 
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use base64::{
 use futures_util::future::BoxFuture;
 use hyper::upgrade::{OnUpgrade, Upgraded};
 use hyper_util::rt::TokioIo;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{oneshot, watch, OwnedSemaphorePermit};
 use tokio_tungstenite::{
     tungstenite::{
         handshake::derive_accept_key,
@@ -31,6 +31,9 @@ use super::OutputAuthority;
 
 pub const PATH: &str = "/v1/terminal";
 pub const PROTOCOL: &str = "build.term.v1";
+pub(crate) const VOICE_PATH: &str = "/v1/voice";
+pub(crate) const VOICE_PROTOCOL: &str = "build.voice.v1";
+const MAX_VOICE_CLIENT_BYTES: usize = 16 * 1024;
 /// Buffered wire bytes, including frame headers. Keep half the allocation
 /// budget free for geometric growth of Tungstenite's retained write buffer.
 pub const MAX_BUFFERED_FRAME_BYTES: usize = limits::TERMINAL_CODEC_BYTES / 2;
@@ -38,11 +41,41 @@ pub const MAX_BUFFERED_FRAME_BYTES: usize = limits::TERMINAL_CODEC_BYTES / 2;
 pub type TerminalSocket = WebSocketStream<TokioIo<Upgraded>>;
 type SocketHandler = Box<dyn for<'a> FnOnce(&'a mut TerminalSocket) -> BoxFuture<'a, ()> + Send>;
 
+enum SocketKind {
+    Terminal,
+    Voice,
+}
+
+impl SocketKind {
+    fn route(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Terminal => (PATH, PROTOCOL),
+            Self::Voice => (VOICE_PATH, VOICE_PROTOCOL),
+        }
+    }
+
+    fn config(&self) -> WebSocketConfig {
+        let (bytes, write_bytes) = match self {
+            Self::Terminal => (limits::MAX_TERMINAL_CLIENT_BYTES, MAX_BUFFERED_FRAME_BYTES),
+            Self::Voice => (MAX_VOICE_CLIENT_BYTES, 2 * MAX_VOICE_CLIENT_BYTES),
+        };
+        WebSocketConfig {
+            write_buffer_size: 0,
+            max_write_buffer_size: write_bytes,
+            max_message_size: Some(bytes),
+            max_frame_size: Some(bytes),
+            accept_unmasked_frames: false,
+            ..WebSocketConfig::default()
+        }
+    }
+}
+
 /// Validated upgrade syntax. The caller checks the HTTP policy and redeems
 /// the ticket against the request's exact Origin before accepting the socket.
 pub struct Handshake {
     accept_key: HeaderValue,
     ticket: [u8; 32],
+    kind: SocketKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,11 +119,20 @@ impl IntoResponse for UpgradeRefusal {
 
 impl Handshake {
     pub fn parse(request: &Request) -> Result<Self, UpgradeRefusal> {
+        Self::parse_for(request, SocketKind::Terminal)
+    }
+
+    pub(crate) fn parse_voice(request: &Request) -> Result<Self, UpgradeRefusal> {
+        Self::parse_for(request, SocketKind::Voice)
+    }
+
+    fn parse_for(request: &Request, kind: SocketKind) -> Result<Self, UpgradeRefusal> {
         use UpgradeRefusal::{AuthorityMismatch, BadRequest};
 
+        let (path, protocol) = kind.route();
         if request.method() != Method::GET
             || request.version() != Version::HTTP_11
-            || request.uri().path_and_query().map(|path| path.as_str()) != Some(PATH)
+            || request.uri().path_and_query().map(|path| path.as_str()) != Some(path)
         {
             return Err(BadRequest);
         }
@@ -114,26 +156,30 @@ impl Handshake {
             return Err(BadRequest);
         }
         let offer = singleton(headers, header::SEC_WEBSOCKET_PROTOCOL).ok_or(BadRequest)?;
-        let ticket = parse_offer(offer)?;
+        let ticket = parse_offer(offer, protocol)?;
         let accept_key = HeaderValue::from_str(&derive_accept_key(key.as_bytes()))
             .expect("WebSocket accept is base64");
-        Ok(Self { accept_key, ticket })
+        Ok(Self {
+            accept_key,
+            ticket,
+            kind,
+        })
     }
 
     pub fn ticket(&self) -> &[u8; 32] {
         &self.ticket
     }
 
-    fn response(self) -> Response {
+    fn response(&self) -> Response {
         (
             StatusCode::SWITCHING_PROTOCOLS,
             [
                 (header::CONNECTION, HeaderValue::from_static("Upgrade")),
                 (header::UPGRADE, HeaderValue::from_static("websocket")),
-                (header::SEC_WEBSOCKET_ACCEPT, self.accept_key),
+                (header::SEC_WEBSOCKET_ACCEPT, self.accept_key.clone()),
                 (
                     header::SEC_WEBSOCKET_PROTOCOL,
-                    HeaderValue::from_static(PROTOCOL),
+                    HeaderValue::from_static(self.kind.route().1),
                 ),
             ],
         )
@@ -151,17 +197,17 @@ fn trim_ows(value: &str) -> &str {
     value.trim_matches([' ', '\t'])
 }
 
-fn parse_offer(offer: &str) -> Result<[u8; 32], UpgradeRefusal> {
+fn parse_offer(offer: &str, protocol: &str) -> Result<[u8; 32], UpgradeRefusal> {
     use UpgradeRefusal::{BadRequest, InvalidCredential};
 
     let mut offered = offer.split(',').map(trim_ows);
-    let ticket = match (offered.next(), offered.next(), offered.next()) {
-        (Some(PROTOCOL), None, None) => return Err(InvalidCredential),
-        (Some(PROTOCOL), Some(ticket), None) | (Some(ticket), Some(PROTOCOL), None) => {
-            ticket.strip_prefix("ticket.").ok_or(BadRequest)?
-        }
+    let offered_ticket = match (offered.next(), offered.next(), offered.next()) {
+        (Some(kind), None, None) if kind == protocol => return Err(InvalidCredential),
+        (Some(kind), Some(ticket), None) if kind == protocol => ticket,
+        (Some(ticket), Some(kind), None) if kind == protocol => ticket,
         _ => return Err(BadRequest),
     };
+    let ticket = offered_ticket.strip_prefix("ticket.").ok_or(BadRequest)?;
     let mut bytes = [0; 32];
     if URL_SAFE_NO_PAD.decode_slice(ticket, &mut bytes) != Ok(bytes.len()) {
         return Err(InvalidCredential);
@@ -232,6 +278,32 @@ impl TerminalUpgrade {
         reservation: impl Into<Arc<TerminalSocketReservation>>,
         handler: impl for<'a> FnOnce(&'a mut TerminalSocket) -> BoxFuture<'a, ()> + Send + 'static,
     ) -> Result<Response, UpgradeRefusal> {
+        if !matches!(handshake.kind, SocketKind::Terminal) {
+            return Err(UpgradeRefusal::BadRequest);
+        }
+        self.accept_socket(request, handshake, reservation.into(), Box::new(handler))
+    }
+
+    pub(crate) fn accept_voice(
+        &self,
+        request: &mut Request,
+        handshake: Handshake,
+        reservation: Arc<OwnedSemaphorePermit>,
+        handler: impl for<'a> FnOnce(&'a mut TerminalSocket) -> BoxFuture<'a, ()> + Send + 'static,
+    ) -> Result<Response, UpgradeRefusal> {
+        if !matches!(handshake.kind, SocketKind::Voice) {
+            return Err(UpgradeRefusal::BadRequest);
+        }
+        self.accept_socket(request, handshake, reservation, Box::new(handler))
+    }
+
+    fn accept_socket(
+        &self,
+        request: &mut Request,
+        handshake: Handshake,
+        reservation: Arc<dyn Send + Sync>,
+        handler: SocketHandler,
+    ) -> Result<Response, UpgradeRefusal> {
         let stopped = self.stop.borrow();
         if *stopped {
             return Err(UpgradeRefusal::Unavailable);
@@ -242,15 +314,17 @@ impl TerminalUpgrade {
             .ok_or(UpgradeRefusal::BadRequest)?;
         let mut slot = self.job.lock().unwrap();
         let sender = slot.take().ok_or(UpgradeRefusal::Unavailable)?;
+        let response = handshake.response();
         let queued = sender.send(UpgradeJob {
             on_upgrade,
-            handler: Box::new(handler),
-            reservation: reservation.into(),
+            handler,
+            reservation,
+            kind: handshake.kind,
         });
         drop(slot);
         drop(stopped);
         queued.map_err(|_| UpgradeRefusal::Unavailable)?;
-        Ok(handshake.response())
+        Ok(response)
     }
 
     #[cfg(test)]
@@ -262,10 +336,11 @@ impl TerminalUpgrade {
 
 pub(super) struct UpgradeJob {
     // If the job never runs, drop Hyper's receiver (which can own the I/O)
-    // before returning terminal capacity.
+    // before returning capacity.
     on_upgrade: OnUpgrade,
     handler: SocketHandler,
-    reservation: Arc<TerminalSocketReservation>,
+    reservation: Arc<dyn Send + Sync>,
+    kind: SocketKind,
 }
 
 impl UpgradeJob {
@@ -275,16 +350,10 @@ impl UpgradeJob {
             return;
         };
         authority.track_write_progress();
-        let config = WebSocketConfig {
-            // Send eagerly. Tungstenite keeps its staging allocation after
-            // flush, so large messages must use bounded fragments.
-            write_buffer_size: 0,
-            max_write_buffer_size: MAX_BUFFERED_FRAME_BYTES,
-            max_message_size: Some(limits::MAX_TERMINAL_CLIENT_BYTES),
-            max_frame_size: Some(limits::MAX_TERMINAL_CLIENT_BYTES),
-            accept_unmasked_frames: false,
-            ..WebSocketConfig::default()
-        };
+        if matches!(self.kind, SocketKind::Voice) {
+            authority.limit_voice_stall();
+        }
+        let config = self.kind.config();
         let mut socket =
             WebSocketStream::from_raw_socket(TokioIo::new(io), Role::Server, Some(config)).await;
         (self.handler)(&mut socket).await;

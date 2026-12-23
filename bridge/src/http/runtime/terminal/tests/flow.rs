@@ -719,3 +719,90 @@ async fn assert_ticket_timeout(server: &Server, opening: &Value) {
     assert_eq!(status, expected["status"].as_u64().unwrap());
     assert_eq!(body, expected["body"]);
 }
+
+#[tokio::test]
+async fn terminal_echo_and_application_delivery_continue_during_voice() {
+    use crate::voice::{send_synthetic_response, synthetic_provider, VoiceService};
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let server = Server::start(screen_handler(vec![(
+        "voice-baseline",
+        ScreenHandle::new("voice-baseline", 80, 24),
+    )]))
+    .await;
+    let opening = server.opening().await;
+    let (application, updates) = application_binding(&server, &opening);
+    let mut terminal = server.socket(&server.ticket(&opening).await).await;
+    attach(
+        &mut terminal,
+        "attach-voice-baseline",
+        "voice-baseline",
+        80,
+        24,
+    )
+    .await;
+
+    let start = Instant::now();
+    assert_echo(&mut terminal, "voice-baseline", b"off").await;
+    let echo_off = start.elapsed();
+    application
+        .events()
+        .push(json!({"type":"app.changed"}))
+        .unwrap();
+
+    let (port, provider) = synthetic_provider().await;
+    let service = VoiceService::for_test(port);
+    let (bridge, browser) = tokio::io::duplex(32 * 1024);
+    let voice = tokio::spawn(async move {
+        let permit = service.reserve().unwrap();
+        let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+        service.run(&mut socket, permit, || true).await;
+    });
+    let mut browser = WebSocketStream::from_raw_socket(browser, Role::Client, None).await;
+    let ready = voice_message(&mut browser).await;
+    let mut provider = provider.await.unwrap();
+    send_synthetic_response(&mut provider, 67).await;
+
+    let echo = async {
+        let start = Instant::now();
+        assert_echo(&mut terminal, "voice-baseline", b"on").await;
+        start.elapsed()
+    };
+    let audio = async {
+        let input = json!({"v":1,"stream":ready["stream"],"seq":0,
+            "kind":"input_audio_buffer.append","start":0, "audio":STANDARD.encode([39; 1920])});
+        browser
+            .send(Message::Binary(serde_json::to_vec(&input).unwrap()))
+            .await
+            .unwrap();
+        let bytes = provider.next().await.unwrap().unwrap();
+        let mic: Value = serde_json::from_str(bytes.to_text().unwrap()).unwrap();
+        assert_eq!(mic["audio"], input["audio"]);
+        let reply = voice_message(&mut browser).await;
+        assert_eq!(reply["delta"], STANDARD.encode([67; 1920]));
+        application
+            .events()
+            .push(json!({"type":"app.changed"}))
+            .unwrap();
+    };
+    let (echo_on, ()) = timeout(TIMEOUT, async { tokio::join!(echo, audio) })
+        .await
+        .unwrap();
+    assert_eq!(updates.load(Ordering::Relaxed), 2);
+    eprintln!("terminal echo off={echo_off:?}, on={echo_on:?}; two application events delivered");
+
+    drop(browser);
+    voice.await.unwrap();
+    server.stop().await;
+}
+
+async fn voice_message(browser: &mut WebSocketStream<tokio::io::DuplexStream>) -> Value {
+    use futures_util::StreamExt;
+    let frame = timeout(TIMEOUT, browser.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_slice(&frame.into_data()).unwrap()
+}

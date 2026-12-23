@@ -486,7 +486,7 @@ const sourceFingerprintParts = {
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
   // #344: The snooze and chat-completion operations join them; dispatch is unchanged.
-  "core/httpSession.js": ["6942f4bb", "1c139d81", "90bcf62a", "528e759c", "1155c66a", "e3b63183", "1e136147", "c366e114"],
+  "core/httpSession.js": ["13d5c7c4", "0014a85c", "108486d7", "49ef5209", "205f0e9d", "56736a5b", "c5056aa6", "d732a652"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.

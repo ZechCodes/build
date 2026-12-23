@@ -158,7 +158,31 @@ describe("sub-task timeline rows", () => {
     const link = row.querySelector(".task-event-text a.task-event-task");
     expect(link.textContent).toBe("#9");
     expect(link.getAttribute("href")).toContain("c9");
-    expect(row.querySelector(".task-event-text").textContent).toContain("noted #9 was added as a sub-task for later");
+    expect(row.querySelector(".task-event-text").textContent.trim()).toBe("#9 added as subtask for later");
+  });
+
+  it("draws nearby additions as one row that links each child", () => {
+    const added = (number) => ({ ...event("subtask_added", { task_id: `c${number}`, number, later: false }), key: `te-${number}` });
+    const rowsHtml = (rows, extra) => host(taskPageParts(child("t", 1), { ...place, links: [], columns, draft: "", forTask: true, rows, ...extra })
+      .timeline.map((part) => part.html).join(""));
+    const [row, ...rest] = rowsHtml([added(1), added(2), added(3)]).children;
+    expect(rest).toEqual([]);
+    expect(row.querySelector(".task-event-text").textContent.trim()).toBe("#1, #2, and #3 added as subtasks");
+    expect([...row.querySelectorAll("a.task-event-task")].map((link) => link.getAttribute("href").split("/").at(-1))).toEqual(["c1", "c2", "c3"]);
+    expect(row.querySelectorAll(".task-when")).toHaveLength(1);
+    expect(row.dataset.rowKeys).toBe("te-1 te-2 te-3");
+    const split = rowsHtml([added(1), added(2)], { unreadFrom: "2" });
+    expect([...split.children].map((line) => line.classList.contains("task-unread-line"))).toEqual([false, true, false]);
+  });
+
+  it("never joins additions across a review revision divider", () => {
+    const added = (number, at) => ({ ...event("subtask_added", { task_id: `c${number}`, number }), key: `te-${number}`, at });
+    const parts = taskPageParts(child("t", 1, { review_summary: { status: "open" } }), {
+      ...place, links: [], columns, draft: "", reviewSupport: { reject: true },
+      reviewSnapshots: [{ id: "s1", number: 1, created_at: "2026-11-30T00:00:00Z" }, { id: "s2", number: 2, created_at: "2026-11-30T00:00:30Z" }],
+      rows: [added(1, "2026-11-30T00:00:10Z"), added(2, "2026-11-30T00:00:40Z")],
+    }).timeline;
+    expect(parts.map((part) => part.name)).toEqual(["revision:s1:te-1", "te-1", "revision:s2:te-2", "te-2"]);
   });
 
   it("links the parent a placed event names, from the page's cached parent", () => {

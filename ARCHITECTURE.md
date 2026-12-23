@@ -8203,7 +8203,14 @@ Words written beside a staged secret are never sent without it.
   lists at once. A sub-task's header shows a breadcrumb to its parent from the
   detail's cached `parent` digest. The timeline names `placed`,
   `subtask_added` and `subtask_finished` (`trackerSubtaskWords.js`), linking
-  the child, or the parent when the detail knows it. The Tasks pane's Later
+  the child, or the parent when the detail knows it. An addition reads "#4
+  added as subtask" with no actor. On the task page and in the task chat,
+  additions within two minutes of the first draw as one line
+  (`subtaskAdditionGroups.js`, `subtaskAdditionRender.js`) under the last one's
+  time, each number a link. A comment, another event, a different `later`, a new
+  day, the Unread line or a revision divider ends the group. Only the drawing is
+  grouped: the timeline's rows stay one per event, and the drawn line names
+  every row it stands for so read marks cover them all. The Tasks pane's Later
   tab (`trackerLaterView.js`, `trackerLaterRender.js`) lists the project's
   later items (`later`, open, not Done) newest first, each with its parent and
   a Promote that uses the same actions. It reads the `later: true` scoped list

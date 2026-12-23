@@ -5,6 +5,8 @@ import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, ta
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
+import { groupSubtaskAdditions } from "./subtaskAdditionGroups.js";
+import { subtaskAddedHtml, taskEventLinkHtml } from "./subtaskAdditionRender.js";
 import { isFinished, taskOutcomeLabel, taskStatus } from "./trackerModel.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
@@ -204,13 +206,18 @@ function eventSentenceHtml(row, context) {
   const link = eventTaskLink(row, context);
   const at = link ? sentence.indexOf(link.text) : -1;
   if (at < 0) return esc(sentence);
-  const href = hashFromRoute({ name: "trackerTask", deviceId: context.deviceId, projectId: context.projectId, taskId: link.taskId });
-  return `${esc(sentence.slice(0, at))}<a class="task-event-task" href="${esc(href)}">${esc(link.text)}</a>${esc(sentence.slice(at + link.text.length))}`;
+  return `${esc(sentence.slice(0, at))}${taskEventLinkHtml(link, context)}${esc(sentence.slice(at + link.text.length))}`;
 }
 
-const eventHtml = (row, context) => `<li class="task-entry task-event">
+/** Who did it, then what. An addition is only what happened (#385). */
+const eventTextHtml = (row, context) => (row.kind === "subtask_added" ? subtaskAddedHtml(row, context)
+  : `<strong>${actorIdentityHtml(row.actor, context, { icon: true })}</strong> ${eventDetailHtml(row, context)}`);
+
+const rowKeysAttribute = (row) => (row.rowKeys ? ` data-row-keys="${esc(row.rowKeys.join(" "))}"` : "");
+
+const eventHtml = (row, context) => `<li class="task-entry task-event"${rowKeysAttribute(row)}>
     <span class="task-event-dot" aria-hidden="true"></span>
-    <span class="task-event-text"><strong>${actorIdentityHtml(row.actor, context, { icon: true })}</strong> ${eventDetailHtml(row, context)}</span>
+    <span class="task-event-text">${eventTextHtml(row, context)}</span>
     ${whenHtml(row)}
   </li>`;
 
@@ -250,9 +257,11 @@ const rowRevision = (row, snapshots, rowIndex) => {
 function revisionTimelineParts(rows, context) {
   let previous = null;
   const rowIndex = new Map(rows.map((row) => [row.key, row]));
-  return rows.flatMap((row) => {
+  const revisionOf = (row) => rowRevision(row, context.reviewSnapshots || [], rowIndex);
+  const divides = (first, row) => revisionOf(first)?.id !== revisionOf(row)?.id;
+  return groupSubtaskAdditions(rows, { boundary: context.unreadFrom, divides }).flatMap((row) => {
     const parts = timelineEntryParts(row, context);
-    const revision = rowRevision(row, context.reviewSnapshots || [], rowIndex);
+    const revision = revisionOf(row);
     if (!revision || revision.id === previous) return parts;
     previous = revision.id;
     return [{ name: `revision:${revision.id}:${row.key}`, html: `<li class="task-review-revision-divider" role="separator"><span>Revision ${esc(revision.number)}</span></li>` }, ...parts];
@@ -266,7 +275,7 @@ export function timelineParts(rows, context) {
   const anchor = context.anchorRows || [];
   const index = commentReplyIndex([...anchor, ...rows]);
   const parts = (items) => context.reviewSupport?.reject ? revisionTimelineParts(items, { ...context, replyIndex: index })
-    : items.flatMap((row) => timelineEntryParts(row, { ...context, replyIndex: index }));
+    : groupSubtaskAdditions(items, { boundary: context.unreadFrom }).flatMap((row) => timelineEntryParts(row, { ...context, replyIndex: index }));
   return {
     frame: '<ul class="task-timeline"></ul>',
     rows: [...parts(anchor), ...timelineGapParts(context, anchor.length > 0), ...parts(rows)],

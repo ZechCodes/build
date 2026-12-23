@@ -58,12 +58,15 @@ function readingTop(host, paneTop) {
 
 const entries = (host) => Array.from(host.querySelectorAll(".task-timeline > .task-entry[data-key]"));
 
+/** A line of grouped additions stands for several rows (core/subtaskAdditionGroups.js). */
+const entryRowKeys = ({ dataset }) => dataset.rowKeys?.split(" ") ?? [dataset.key];
+
 export function unreadJumpBelow(host, task, rows, markedThrough) {
   if (!task) return { first: null, count: 0 };
   const { bottom } = taskReadingViewport(host);
   const floor = keyOf(latestTaskMark(floorOf(task, rows), markedThrough));
   const unread = new Map(rows.filter((row) => unreadAfter(row, floor)).map((row) => [row.key, row.type]));
-  const below = entries(host).filter((element) => unread.has(element.dataset.key) &&
+  const below = entries(host).filter((element) => entryRowKeys(element).some((key) => unread.has(key)) &&
     element.getClientRects().length && element.getBoundingClientRect().top >= bottom);
   const count = below.filter((element) => unread.get(element.dataset.key) === "comment").length;
   return { first: below[0] ?? null, count };
@@ -79,12 +82,12 @@ function observeRows(host, seen, reading) {
   }
 }
 
-/** How the task page is read: one timeline entry per row, under its header
- *  and above its comment bar. */
+/** How the task page is read: its timeline entries, under its header and
+ *  above its comment bar. */
 const PAGE_READING = Object.freeze({
   viewport: taskReadingViewport,
   entries,
-  keysOf: (element) => [element.dataset.key],
+  keysOf: entryRowKeys,
 });
 
 function seenThrough(rows, seen, { committed, read, floor }) {

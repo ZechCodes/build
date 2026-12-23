@@ -194,22 +194,21 @@ describe("what an event says", () => {
   });
 
   it("says what happened to a sub-task on its parent", () => {
-    expect(sentenceOf("subtask_added", { task_id: "task-4", number: 4, later: false })).toBe("noted #4 was added as a sub-task");
-    expect(sentenceOf("subtask_added", { task_id: "task-5", number: 5, later: true })).toBe("noted #5 was added as a sub-task for later");
+    expect(sentenceOf("subtask_added", { task_id: "task-4", number: 4, later: false })).toBe("#4 added as subtask");
+    expect(sentenceOf("subtask_added", { task_id: "task-5", number: 5, later: true })).toBe("#5 added as subtask for later");
     expect(sentenceOf("subtask_finished", { task_id: "task-4", number: 4, outcome: "done" })).toBe("noted sub-task #4 is done");
     expect(sentenceOf("subtask_finished", { task_id: "task-5", number: 5, outcome: "closed" })).toBe("noted sub-task #5 was closed");
-    expect(sentenceOf("subtask_added", {})).toBe("noted a sub-task was added");
+    expect(sentenceOf("subtask_added", {})).toBe("Subtask added");
   });
 
   // The number in a sub-task sentence opens that task.
   it("names the task a sub-task sentence links", () => {
     const row = (kind, payload) => ({ kind, payload });
-    expect(eventTaskLink(row("subtask_added", { task_id: "task-4", number: 4 }))).toEqual({ taskId: "task-4", text: "#4" });
     expect(eventTaskLink(row("subtask_finished", { task_id: "task-4", number: 4, outcome: "done" }))).toEqual({ taskId: "task-4", text: "#4" });
     expect(eventTaskLink(row("placed", { parent_task_id: "task-3" }), { parent: { id: "task-3", number: 3 } }))
       .toEqual({ taskId: "task-3", text: "#3" });
     expect(eventTaskLink(row("placed", { parent_task_id: "task-9" }), { parent: { id: "task-3", number: 3 } })).toBe(null);
-    expect(eventTaskLink(row("subtask_added", { number: 4 }))).toBe(null);
+    expect(eventTaskLink(row("subtask_finished", { number: 4 }))).toBe(null);
     expect(eventTaskLink(row("moved", {}))).toBe(null);
   });
 

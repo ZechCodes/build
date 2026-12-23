@@ -299,6 +299,34 @@ describe("Copy to draft, for a recording the agent may already have", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("copies once however often it is pressed, from any view", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    const other = open();
+    await copy(controller);
+    await expect(copy(controller)).resolves.toBe(true);
+    await vi.waitFor(() => expect(other.controller.readDraft().body).toBe("Look at this"));
+    await expect(copy(other.controller)).resolves.toBe(true);
+    for (const view of [controller, other.controller]) {
+      expect(view.readDraft().body).toBe("Look at this");
+      expect(view.readDraft().attachments.map(({ descriptor }) => descriptor)).toEqual([attachment, recording]);
+    }
+    expect(await items()).toEqual([row(), reply]);
+    expect(call).not.toHaveBeenCalled();
+    expect(other.call).not.toHaveBeenCalled();
+  });
+
+  it("can copy again after the draft is cleared", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    await copy(controller);
+    controller.writeDraft({ body: "", attachments: [] });
+    await expect(copy(controller)).resolves.toBe(true);
+    expect(controller.readDraft().body).toBe("Look at this");
+    expect(controller.readDraft().attachments.map(({ descriptor }) => descriptor)).toEqual([attachment, recording]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("leaves a draft the reader already has as it is", async () => {
     await hold(row());
     const { controller, call } = open();

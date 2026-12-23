@@ -11,8 +11,8 @@ beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
 const LAYOUTS = [
-  { layout: "phone", mode: "mobile", size: { width: 390, height: 844 } },
-  { layout: "desktop", mode: undefined, size: { width: 1440, height: 900 } },
+  { layout: "phone", size: { width: 390, height: 844 } },
+  { layout: "desktop", size: { width: 1440, height: 900 } },
 ];
 const REMOVED = "Older messages were removed by the chat history limit.";
 const NONE_STORED = "No earlier messages are stored.";
@@ -62,8 +62,8 @@ async function seedCutChat({ held, stored, boundary = null, recordBoundary = bou
 }
 
 const pause = (page) => page.waitForTimeout(500);
-const inCutChat = ({ mode, size }, seed, check) => session.withPage(async ({ page, basePath }) => {
-  await mountLayout(page, shellHtml(mode), { basePath, styles: SHELL_STYLES });
+const inCutChat = ({ size }, seed, check) => session.withPage(async ({ page, basePath }) => {
+  await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
     app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
     events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", ...hostedLayoutModule,

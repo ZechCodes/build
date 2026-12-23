@@ -3,7 +3,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { HISTORY_START, historyStartOf } from "../src/core/historyStart.js";
 
 const message = (sequence) => ({ type: "message", data: { sequence, body: `message ${sequence}` } });
-const call = (sequence) => ({ type: "event", data: { sequence, kind: "tool_call", summary: "Read a file" } });
+const call = (sequence) => ({ type: "event", data: { sequence, event: "tool_use", summary: "Read a file" } });
 const pending = { type: "message", data: { provisional: true, operation_id: "op", body: "pending" } };
 const windowOf = (items, rest = {}) => ({ items, deliveredSequence: 50, olderItemsRemain: false, activityDigests: [], ...rest });
 const address = { deviceId: "dev", entityId: "run", kind: "thread", sub: "conversation" };

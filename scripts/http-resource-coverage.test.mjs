@@ -367,7 +367,8 @@ const sourceFingerprintParts = {
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
   // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
-  "app.js": ["a8e48f57", "380c3e5d", "db85d32f", "61dcc2b5", "87b6750f", "9084a6e2", "b0c625b4", "302e6894"],
+  // #324: the Device dashboard opens in a dialog over the page; no RPC edge changed.
+  "app.js": ["bdca665a", "912ec92a", "f51dc8f4", "9fe4cfa5", "615f63a2", "63b3c647", "2c5d674c", "8e0c23e8"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -397,7 +398,8 @@ const sourceFingerprintParts = {
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
   // #220: the model settings say when they open; no new RPC method.
   // #356: Merges the older-page walk (#328) with the cache-scope guards and draft ranges; no new RPC method or producer.
-  "core/agentRail.js": ["6827cfac", "c94eeb32", "5680cb06", "c83f6bb4", "ba579701", "e1edb022", "d603c10b", "37d4a1c3"],
+  // #324: the rail reads the page's own hash under an open Device dialog; no RPC edge changed.
+  "core/agentRail.js": ["60d556cc", "0cb43537", "c82d8daf", "302a9ce1", "b1d6d7a9", "dff00b13", "0f59edd3", "f0e39ac7"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
@@ -692,7 +694,8 @@ const sourceFingerprintParts = {
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
   "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
-  "views/deviceDashboard/page.js": ["a331db34", "a1a7f2cb", "03cae097", "fb9cba8f", "db8def88", "9ac4a8a4", "c46e8339", "9bde7653"],
+  // #324: drawn in the dialog's own host; no RPC edge changed.
+  "views/deviceDashboard/page.js": ["e7a0c547", "19e7a0e5", "669a3f7f", "251baf3c", "08d4892d", "d8c7edd4", "7dc8531f", "807635e4"],
   // #997 deviceProjects.js:82: the existing project.list loader delegates to owned device recovery.
   // #275: Rows may carry cached work, and a failed read is asked again once the device is back; methods are unchanged.
   "views/deviceProjects.js": ["94e7edff", "2121b615", "67039d2a", "588cc9f3", "c3dfb683", "7b88a836", "dd94744a", "daac6139"],
@@ -713,9 +716,11 @@ const sourceFingerprintParts = {
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
-  "views/projectView.js": ["37c43d5d", "8fc1ac83", "1ef491c6", "6a4daafa", "2f4beb46", "88dc0a0f", "564b5672", "50bf25a7"],
+  // #324: link reads and writes go through the page's own hash; no RPC edge changed.
+  "views/projectView.js": ["fc922af6", "d7a46b56", "1bf67e93", "370db6e4", "1df8c833", "36e976de", "062884d3", "7d2e82d7"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
-  "views/taskView.js": ["6823a630", "41a52967", "f821c345", "bb2e9838", "fc8cedcd", "2efe21f5", "16445329", "43849cdb"],
+  // #324: link reads and writes go through the page's own hash; no RPC edge changed.
+  "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
   "views/workspaceView.js": ["add7aed9", "21e1f967", "40a83522", "07f444de", "b47534ac", "8807dcc5", "3980f3ff", "bda93079"],
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],

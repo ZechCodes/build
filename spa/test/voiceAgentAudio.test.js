@@ -257,12 +257,25 @@ it("keeps an explicitly started Chromium microphone active when another tab is s
   expect(track.stop).not.toHaveBeenCalled();
 });
 
-it.each(["stale capture", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
+it("drops expired capture without sending it or ending a briefly delayed session", async () => {
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  captured({ capturedAt: 0.8 });
+  expect(onCapture).not.toHaveBeenCalled();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+});
+
+it.each(["sustained capture stall", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
   const onFailure = vi.fn();
   const onCapture = vi.fn(() => false);
   await start({ onFailure, onCapture }).ready;
   audio.startCapture();
-  if (cause === "stale capture") captured({ capturedAt: 0.8 });
+  if (cause === "sustained capture stall") captured({ capturedAt: -1 });
   if (cause === "backpressure") captured();
   if (cause === "track ended") track.dispatchEvent(new Event("ended"));
   if (cause === "page exit") windowRef.dispatchEvent(new Event("pagehide"));

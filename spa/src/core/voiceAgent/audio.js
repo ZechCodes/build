@@ -5,6 +5,7 @@ const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 3;
 const CAPTURE_MAX_AGE = 0.12;
+const CAPTURE_STALL_SECONDS = 1;
 const MIC_CONSTRAINTS = {
   audio: {
     channelCount: { ideal: 1 },
@@ -141,8 +142,13 @@ export function startVoiceAudio(options = {}) {
   function captureBlock(data) {
     const current = () => capturing && data.generation === captureGeneration;
     if (!current()) return;
-    if (data.kind === "stalled" || context.currentTime - data.capturedAt > CAPTURE_MAX_AGE) {
+    const age = context.currentTime - data.capturedAt;
+    if (data.kind === "stalled" || age >= CAPTURE_STALL_SECONDS) {
       fail("audio_stalled");
+      return;
+    }
+    if (age > CAPTURE_MAX_AGE) {
+      voiceFrames = 0;
       return;
     }
     onMicLevel?.(data.level);

@@ -1,6 +1,7 @@
 const PCM_RATE = 24_000;
 const BLOCK_SAMPLES = 960;
 const QUEUE_BLOCKS = 3;
+const CAPTURE_STALL_SECONDS = 1;
 const SAMPLE_BYTES = 2;
 const METER_INTERVAL = Math.round(sampleRate / 100);
 const FILTER_TAPS = 31;
@@ -64,6 +65,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   cursor = 0;
   energy = 0;
   block = null;
+  lastBlockAt = 0;
   resampler = new CaptureResampler();
   free = Array.from({ length: QUEUE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
 
@@ -79,6 +81,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     if (generation <= this.generation) return;
     this.generation = generation;
     this.active = enabled;
+    this.lastBlockAt = currentTime;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
     this.block = null;
@@ -90,11 +93,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     if (!this.active) return;
     if (!this.block) {
       const buffer = this.free.pop();
-      if (!buffer) {
-        this.active = false;
-        this.port.postMessage({ kind: "stalled", generation: this.generation });
-        return;
-      }
+      if (!buffer) return;
       this.block = new DataView(buffer);
     }
     const value = Math.max(-1, Math.min(1, sample));
@@ -107,13 +106,26 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.block = null;
     this.cursor = 0;
     this.energy = 0;
+    this.lastBlockAt = currentTime;
     this.port.postMessage({
       kind: "capture", buffer, level, capturedAt: currentTime, generation: this.generation,
     }, [buffer]);
   };
 
+  captureHasCredit() {
+    if (this.block || this.free.length) return true;
+    // The renderer can briefly fall behind during a repaint. Drop this quantum
+    // at the source and resume when a buffer returns, without a catch-up burst.
+    this.resampler.reset();
+    if (currentTime - this.lastBlockAt >= CAPTURE_STALL_SECONDS) {
+      this.active = false;
+      this.port.postMessage({ kind: "stalled", generation: this.generation });
+    }
+    return false;
+  }
+
   process([channels]) {
-    if (!this.active || !channels?.length) return true;
+    if (!this.active || !channels?.length || !this.captureHasCredit()) return true;
     for (let frame = 0; this.active && frame < channels[0].length; frame++) {
       let mono = 0;
       for (const channel of channels) mono += channel[frame];

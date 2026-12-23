@@ -1266,7 +1266,7 @@ export function mountTaskPage(host, options) {
   /** The recording goes with the files; words and secrets stay a draft. */
   function sendRecording(recording, send) {
     if (state.disposed || recording !== voice || !recording.ready()) return false;
-    return recording.send(send);
+    return recording.send(commentDraft.recording(send));
   }
 
   async function sendWords(send, params, draft, previousOperation, expectsSecrets, clearUnstored) {

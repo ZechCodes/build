@@ -60,9 +60,9 @@ export function mountVoiceMessage(root, {
 
   /** A message took the recording, and the files that went with it. A file
    *  added since then is not one of them. */
-  const settle = (attachments) => {
+  const settle = (attachments, clearTray = true) => {
     if (!holds(attachments)) return;
-    const files = tray();
+    const files = clearTray ? tray() : null;
     const taken = new Set(attachments.map(({ path }) => path));
     if (files && !files.busy() && files.attachments().every(({ path }) => taken.has(path))) files.clear();
     voice.discard();
@@ -94,7 +94,7 @@ export function mountVoiceMessage(root, {
     },
     /** Send the recording with the tray's files, as a message of its own. It
      *  is given up only once the message is taken or queued. */
-    async send(context) {
+    async send({ context, clearTray = true } = {}) {
       const { enabled, reason } = availability();
       if (!enabled) throw new Error(reason);
       const files = tray()?.attachments() || [];
@@ -102,10 +102,10 @@ export function mountVoiceMessage(root, {
       const attachments = [...files, await voice.attachment()];
       try {
         const result = await deliver(attachments, context);
-        settle(attachments);
+        settle(attachments, clearTray);
         return result;
       } catch (error) {
-        if (queued(error)) settle(attachments);
+        if (queued(error)) settle(attachments, clearTray);
         throw error;
       }
     },

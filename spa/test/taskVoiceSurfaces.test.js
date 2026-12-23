@@ -166,7 +166,10 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     ]));
   });
 
-  it("shares file additions and clears sent words in two open views", async () => {
+  it.each([
+    ["a different file", SECOND_FILE],
+    ["an identical file attached again", FILE],
+  ])("clears sent words in two open views while keeping %s", async (_kind, unsentFile) => {
     await mount();
     const resume = Promise.withResolvers();
     const entered = Promise.withResolvers();
@@ -187,7 +190,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await canSend();
       send().click();
       await entered.promise;
-      drop(SECOND_FILE.name, otherHost);
+      drop(unsentFile.name, otherHost);
       await waitForChips(2);
       pauseDraftFlush = null;
       resume.resolve();
@@ -197,8 +200,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await vi.waitFor(() => expect([field().value, otherHost.querySelector("textarea").value]).toEqual(["", ""]));
       await waitForChips(1);
       await waitForChips(1, otherHost);
-      expect(tileName(chips()[0])).toBe(SECOND_FILE.name);
-      expect(tileName(chips(otherHost)[0])).toBe(SECOND_FILE.name);
+      expect(tileName(chips()[0])).toBe(unsentFile.name);
+      expect(tileName(chips(otherHost)[0])).toBe(unsentFile.name);
     } finally {
       resume.resolve();
       otherView.dispose();

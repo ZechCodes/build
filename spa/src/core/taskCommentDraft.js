@@ -12,16 +12,45 @@ export const taskCommentDraftAddress = ({ deviceId, taskId, projectId }) => uiAd
 });
 
 export function taskCommentDraftValue(body, files) {
-  const ready = uploadedTaskFiles(files.filter(({ status }) => status === "ready").map(({ descriptor }) => descriptor));
-  return { body, ...(ready.length ? { files: ready } : {}) };
+  const ready = [...readyFiles(files)];
+  const descriptors = uploadedTaskFiles(ready.map(([, file]) => file.descriptor));
+  return draftValue(body, descriptors.map((file, index) => ({ ...file, draftFileId: ready[index][0] })));
 }
 
 export const commentRecoveryDraft = (params, draft) => ({
   body: params.body, attachments: params.attachments || [], files: draft.files || [],
 });
 
-const readyFiles = (files = []) => new Map(files.filter(file => file.status === "ready")
-  .map(file => [file.descriptor.path, file]));
+const localFileIds = new WeakMap();
+function localFileId(file) {
+  if (!localFileIds.has(file)) localFileIds.set(file, crypto.randomUUID());
+  return localFileIds.get(file);
+}
+
+function readyFiles(files = []) {
+  const byId = new Map();
+  const occurrences = new Map();
+  for (const file of files) {
+    if (file.status !== "ready") continue;
+    const { path } = file.descriptor;
+    const occurrence = occurrences.get(path) || 0;
+    occurrences.set(path, occurrence + 1);
+    // Older records have only the descriptor. A fresh attachment is a new
+    // tray entry even when the bridge returns the same content-addressed path.
+    const id = file.draftFileId || (file.file ? localFileId(file) : JSON.stringify([path, occurrence]));
+    byId.set(id, file);
+  }
+  return byId;
+}
+
+const identifyFiles = (files) => [...files].map(([draftFileId, file]) => ({ ...file, draftFileId }));
+
+function remainingFiles(files, submitted) {
+  const sent = readyFiles(submitted);
+  const remaining = readyFiles(files);
+  for (const id of sent.keys()) remaining.delete(id);
+  return remaining;
+}
 
 function draftValue(body, files, operationId) {
   return { body, ...(files.length ? { files } : {}), ...(operationId ? { submittedOperationId: operationId } : {}) };
@@ -41,7 +70,7 @@ function mergeDraftEdit(held = { body: "" }, value) {
     else files.delete(path);
   }
   const operationId = value.body === undefined ? held.submittedOperationId : null;
-  return draftValue(value.body ?? held.body, [...files.values()], operationId);
+  return draftValue(value.body ?? held.body, identifyFiles(files), operationId);
 }
 
 const commentDraftStore = {
@@ -65,7 +94,7 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
     known = cached;
     paint(draft);
     if (JSON.stringify([...local.keys()]) === JSON.stringify([...cached.keys()])) return;
-    const files = [...[...cached].map(([path, file]) => local.get(path) || file),
+    const files = [...[...cached].map(([id, file]) => local.get(id) || file),
       ...draftState.files.filter(file => file.status !== "ready")];
     draftState.files = files;
     tray()?.replaceDraft(files);
@@ -76,10 +105,23 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
     type: body => writer.schedule({ edit: true, body }),
     files(entries) {
       const next = readyFiles(taskCommentDraftValue("", entries).files);
-      const edits = [...[...known.keys()].filter(path => !next.has(path)).map(path => [path, null]),
-        ...[...next].filter(([path]) => !known.has(path))];
+      const edits = [...[...known.keys()].filter(id => !next.has(id)).map(id => [id, null]),
+        ...[...next].filter(([id]) => !known.has(id))];
       known = next;
       if (edits.length) writer.schedule({ edit: true, fileEdits: edits });
+    },
+    recording(send) {
+      const { files = [] } = taskCommentDraftValue("", draftState.files);
+      return {
+        ...send, files,
+        clearUnstoredFiles() {
+          if (state.disposed) return;
+          const remaining = remainingFiles(draftState.files, files);
+          draftState.files = [...remaining.values(), ...draftState.files.filter(file => file.status !== "ready")];
+          known = remaining;
+          tray()?.replaceDraft(draftState.files);
+        },
+      };
     },
   };
 }
@@ -125,7 +167,7 @@ export async function sendTaskComment(state, { flush, deliver, sending, refresh,
 const alreadySubmitted = () => new Error("This comment is already being sent.");
 
 /** Claim the words captured on Send, even if another tray has changed its
- * files. The files in the request are settled independently by path. */
+ * files. The file entries in the request are settled independently. */
 async function claimWords(send, body, previousOperationId, operationId) {
   const { address, accept, assertCurrent } = send;
   let record = await readUiRecord(address);
@@ -140,12 +182,11 @@ async function claimWords(send, body, previousOperationId, operationId) {
   }
 }
 
-function settleDraft(address, active, operationId, attachments, applied) {
+function settleDraft(address, active, operationId, sentFiles, applied) {
   if (!active()) return Promise.resolve(false);
-  const sentPaths = new Set(attachments.map(({ path }) => path));
   return updateUiState(address, ({ body = "", files = [], submittedOperationId } = {}) => {
     const ownsWords = operationId && submittedOperationId === operationId;
-    const remaining = files.filter(file => !sentPaths.has(file.descriptor.path));
+    const remaining = identifyFiles(remainingFiles(files, sentFiles));
     return draftValue(ownsWords && applied ? "" : body, remaining, ownsWords ? null : submittedOperationId);
   }, active);
 }
@@ -153,7 +194,7 @@ function settleDraft(address, active, operationId, attachments, applied) {
 export async function consumeTaskCommentDraft(state, operation, active) {
   const current = taskCommentScope(state);
   return settleDraft(taskCommentDraftAddress(state), () => current() && active(), operation.operationId,
-    operation.draft?.attachments || [], true);
+    operation.draft?.files || uploadedTaskFiles(operation.draft?.attachments), true);
 }
 
 export async function prepareTaskCommentPost(send, draft, previousOperationId) {
@@ -162,8 +203,7 @@ export async function prepareTaskCommentPost(send, draft, previousOperationId) {
   return {
     operationId, assertCurrent: send.assertCurrent,
     async clear(whenUnstored) {
-      const applied = await settleDraft(send.address, send.scopeCurrent, operationId,
-        (draft.files || []).map(({ descriptor }) => descriptor), true);
+      const applied = await settleDraft(send.address, send.scopeCurrent, operationId, draft.files, true);
       if (!applied && send.scopeCurrent()) await whenUnstored?.();
     },
     release: () => settleDraft(send.address, send.scopeCurrent, operationId, [], false).catch(() => {}),
@@ -174,12 +214,16 @@ export async function prepareTaskCommentPost(send, draft, previousOperationId) {
  * when the request is queued and the original tray has closed. */
 export async function postTaskRecording(send, params, draft, post, queued) {
   const submission = { operationId: crypto.randomUUID(), assertCurrent: send.assertCurrent, release: async () => {} };
+  const settle = async () => {
+    const applied = await settleDraft(send.address, send.scopeCurrent, null, send.files, true);
+    if (!applied && send.scopeCurrent()) send.clearUnstoredFiles();
+  };
   try {
-    const answer = await post(params, draft, submission);
-    await settleDraft(send.address, send.scopeCurrent, null, params.attachments, true);
+    const answer = await post(params, { ...draft, files: [...send.files, draft.files.at(-1)] }, submission);
+    await settle();
     return answer;
   } catch (error) {
-    if (queued(error)) await settleDraft(send.address, send.scopeCurrent, null, params.attachments, true);
+    if (queued(error)) await settle();
     throw error;
   }
 }

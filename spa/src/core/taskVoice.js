@@ -34,6 +34,7 @@ export function mountTaskVoice(form, { state, post, ...composer }) {
   });
   return {
     ...voice,
+    send: context => voice.send({ context, clearTray: false }),
     paintSend: (send, { takesComments, ...wanted }) => voice.paintSend(send, { ...wanted, offered: takesComments }),
   };
 }

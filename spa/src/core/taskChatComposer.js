@@ -251,7 +251,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   /** The recording goes with the files; words in the box stay a draft. */
   function sendRecording(send) {
     if (state.disposed || !voice.ready()) return false;
-    return voice.send(send);
+    return voice.send(saved.recording(send));
   }
 
   function delivery() {

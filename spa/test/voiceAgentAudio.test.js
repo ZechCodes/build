@@ -157,7 +157,20 @@ it("clears the lease after a denied request", async () => {
   await expect(start().ready).resolves.toBeUndefined();
 });
 
-it.each(["stale capture", "backpressure", "track ended", "hidden page", "page exit"])("cleans up on %s", async (cause) => {
+it("keeps an explicitly started Chromium microphone active when another tab is selected", async () => {
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  documentRef.hidden = true;
+  documentRef.dispatchEvent(new Event("visibilitychange"));
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+});
+
+it.each(["stale capture", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
   const onFailure = vi.fn();
   const onCapture = vi.fn(() => false);
   await start({ onFailure, onCapture }).ready;
@@ -165,10 +178,6 @@ it.each(["stale capture", "backpressure", "track ended", "hidden page", "page ex
   if (cause === "stale capture") captured({ capturedAt: 0.8 });
   if (cause === "backpressure") captured();
   if (cause === "track ended") track.dispatchEvent(new Event("ended"));
-  if (cause === "hidden page") {
-    documentRef.hidden = true;
-    documentRef.dispatchEvent(new Event("visibilitychange"));
-  }
   if (cause === "page exit") windowRef.dispatchEvent(new Event("pagehide"));
   expect(onFailure).toHaveBeenCalledOnce();
   expect(track.stop).toHaveBeenCalledOnce();

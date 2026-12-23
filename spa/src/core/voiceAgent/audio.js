@@ -66,11 +66,9 @@ export function startVoiceAudio(options = {}) {
   const abort = () => stop();
   const lostMic = () => fail("mic_lost");
   const interrupted = () => fail("audio_interrupted");
-  const hidden = () => { if (documentRef.hidden) interrupted(); };
   const contextChanged = () => { if (initialized && context.state !== "running") interrupted(); };
   const lifecycle = [
     [signal, "abort", abort],
-    [documentRef, "visibilitychange", hidden],
     [windowRef, "pagehide", interrupted],
   ];
 
@@ -99,7 +97,6 @@ export function startVoiceAudio(options = {}) {
 
   function onCaptureMessage({ data }) {
     if (!capturing) return;
-    if (documentRef?.hidden) return interrupted();
     if (data.kind === "stalled" || context.currentTime - data.capturedAt > CAPTURE_MAX_AGE) {
       fail("audio_stalled");
       return;

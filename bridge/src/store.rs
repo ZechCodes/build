@@ -108,7 +108,9 @@ pub mod secrets;
 mod source_sync;
 mod subtask_events;
 pub mod sync;
+pub(crate) mod task_filing;
 mod task_observation;
+pub(crate) mod task_receipts;
 mod task_rename;
 pub(crate) mod task_secret_receipts;
 pub use task_secret_receipts::{TaskSecretAcceptance, TaskSecretMethod, TaskSecretRequest};
@@ -294,6 +296,10 @@ pub enum StoreError {
     NoStoredDocs { plan_id: String },
     #[error("operation {operation_id} was already used with a different request or target")]
     OperationConflict { operation_id: String },
+    #[error("task filing caller is no longer authorized")]
+    TaskFilingUnauthorized,
+    #[error("task filing receipt store changed")]
+    TaskFilingStoreChanged,
     #[error("stale_version: review {task_id} expected version {expected}, found {found}")]
     ReviewVersionConflict {
         task_id: String,
@@ -591,6 +597,7 @@ impl Store {
         }
         tracker::initialize_list_key(&conn)?;
         tracker_asks::install(&conn)?;
+        task_filing::install(&conn)?;
         webhook_inbox::install(&conn)?;
         webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;

@@ -43,7 +43,11 @@ impl CallContext {
         &self.session_id
     }
     pub(crate) fn is_verified_device(&self, device: &str) -> bool {
-        self.verified_device.as_deref() == Some(device)
+        self.verified_device() == Some(device)
+    }
+
+    pub(crate) fn verified_device(&self) -> Option<&str> {
+        self.verified_device.as_deref()
     }
 
     pub(crate) fn with_verified_relay_device(mut self, device: Option<Arc<str>>) -> Self {

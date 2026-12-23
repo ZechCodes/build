@@ -43,10 +43,10 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 190 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 191 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 190);
+  assert.equal(m.operations.length, 191);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -155,14 +155,17 @@ test("failed-message dismissal is available on new openings and optional on olde
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
-test("desktop opens the 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
+test("desktop opens both current and older operation sets", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 190);
+  assert.equal(current.transport.operation_ids.length, 191);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutDetails = current.transport.operation_ids.filter((id) => !detailOperations.includes(id));
+  const withoutFiling = current.transport.operation_ids.filter((id) => id !== "tasks_file");
+  assert.equal(withoutFiling.length, 190);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutFiling }));
+  const withoutDetails = withoutFiling.filter((id) => !detailOperations.includes(id));
   assert.equal(withoutDetails.length, 185);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutDetails }));
   const withoutMetrics = withoutDetails.filter((id) => id !== "device_metrics");

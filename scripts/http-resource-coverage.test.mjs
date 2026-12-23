@@ -488,7 +488,7 @@ const sourceFingerprintParts = {
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
+  "core/httpSession.js": ["daca2fbc", "6b5ef1ee", "9dd4144d", "3d3a975b", "72bed2de", "1d755cbd", "7777b34e", "5d447b89"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -607,7 +607,7 @@ const sourceFingerprintParts = {
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
-  "core/taskMutationFence.js": ["8fc6118d", "0a181d23", "1500081f", "13028d1e", "76a00e03", "b134ec62", "91472ba0", "5c77ddae"],
+  "core/taskMutationFence.js": ["a107d639", "690b8800", "f06c550e", "44331c17", "15801571", "aafa11df", "4d0111f7", "281d4623"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   "core/taskReviewBatch.js": ["f53c5d6b", "7d8e4f80", "243d1b95", "2cd3b64d", "1d4e69da", "a1dd21f4", "92ab491a", "486fe95d"],
@@ -1604,7 +1604,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /190 explicit resource routes; generated artifacts current/);
+  assert.match(output, /191 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1631,7 +1631,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 190);
+  assert.equal(manifest.operations.length, 191);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

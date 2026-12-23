@@ -305,6 +305,7 @@ mod tracker_deferred_evidence;
 mod tracker_delivery_filesystem;
 mod tracker_delivery_queue;
 mod tracker_dispatch;
+mod tracker_filing;
 mod tracker_finished;
 mod tracker_identity_removal;
 mod tracker_inbox_wire;

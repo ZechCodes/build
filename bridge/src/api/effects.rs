@@ -210,6 +210,7 @@ const WRITE_METHODS: &[&str] = &[
     "tasks.comment",
     "tasks.create",
     "tasks.dismiss_ask",
+    "tasks.file",
     "tasks.read_through",
     "tasks.reopen",
     "tasks.review.act",

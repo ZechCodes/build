@@ -1,0 +1,46 @@
+{
+  "method": "tasks.file",
+  "since": "3.62.0",
+  "params": {
+    "project_id": "proj-1",
+    "operation_id": "fd8b22bf-6092-4d2c-bae1-884cd1529c36",
+    "title": "Check the board",
+    "body": "Write down the result."
+  },
+  "result": {
+    "task": {
+      "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+      "number": 12
+    },
+    "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
+  },
+  "errors": [
+    "invalid_params",
+    "conflict",
+    "not_found",
+    "unavailable",
+    "busy",
+    "internal"
+  ],
+  "http_examples": [
+    "receipt_lookup"
+  ],
+  "examples": [
+    {
+      "name": "receipt_lookup",
+      "params": {
+        "project_id": "proj-1",
+        "operation_id": "fd8b22bf-6092-4d2c-bae1-884cd1529c36",
+        "receipt_only": true,
+        "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
+      },
+      "result": {
+        "task": {
+          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "number": 12
+        },
+        "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
+      }
+    }
+  ]
+}

@@ -32,7 +32,7 @@ it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath, { inboxHeader: true });
     await showPanelSearch(page);
-    for (const selector of [panelSearchSelector, '[data-select="workspace"]']) {
+    for (const selector of [panelSearchSelector, '[data-select="agents"]']) {
       await activate(page, selector, method);
       expect(await page.evaluate(() => window.__navigationHarness.focusInGesture)).toBe(true);
       const [field, panel] = selector === panelSearchSelector ? [searchInputSelector, ".inbox-search-panel"] : [".tb-filter", ".tbmenu"];
@@ -45,7 +45,7 @@ it.each(["touch", "mouse", "keyboard"])("B2 siblings_two_activations_and_search_
         await page.locator(method === "touch" ? "#inbox-header [data-panel-close]" : "#inbox-open").click();
       }
     }
-    await activate(page, '[data-select="workspace"]', method);
+    await activate(page, '[data-select="agents"]', method);
     await page.locator(".tb-filter").fill("Sibling");
     await page.locator('[data-workspace="nav-device/sibling"]').click();
     await page.waitForFunction(() => window.__navigationHarness.navigations.length === 1);
@@ -72,7 +72,7 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
           const rect = (selector) => { const element = document.querySelector(selector); if (!element) return null; const { x, y, width, height, right, bottom } = element.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
           const project = document.querySelector("[data-project-return]");
           const range = document.createRange(); range.selectNodeContents(project);
-          return { toolbar: rect("#toolbar"), project: rect("[data-project-return]"), textWidth: range.getBoundingClientRect().width, workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, padding: getComputedStyle(project).paddingLeft };
+          return { toolbar: rect("#toolbar"), project: rect("[data-project-return]"), textWidth: range.getBoundingClientRect().width, workspace: rect(".tb-workspace-link"), agents: rect('[data-select="agents"]'), caret: rect(".tb-sel .tb-caret"), lock: rect("[data-workspace-lock]"), viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, padding: getComputedStyle(project).paddingLeft };
         });
         expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
         expect(dimensions.project.height).toBe(44);
@@ -81,7 +81,10 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
         expect(dimensions.workspace.height).toBe(44); expect(dimensions.lock.height).toBe(44);
         expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44); expect(dimensions.lock.width).toBe(44);
         expect(dimensions.caret.width).toBeGreaterThan(0);
-        expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.lock.x);
+        expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.agents.x);
+        expect(dimensions.agents.height).toBe(44);
+        expect(dimensions.agents.width).toBeGreaterThanOrEqual(44);
+        expect(dimensions.agents.right).toBeLessThanOrEqual(dimensions.lock.x);
         expect(dimensions.lock.right).toBeLessThanOrEqual(dimensions.toolbar.right);
         expect(dimensions.scrollWidth).toBeLessThanOrEqual(width);
       }
@@ -152,7 +155,7 @@ it("B4 duplicate project names expose their cached device qualifier", async () =
 it("B2 search and workspace rows stay reachable after the touch keyboard reduces the viewport", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationBreadcrumbs(page, basePath);
-    await page.locator('[data-select="workspace"]').tap();
+    await page.locator('[data-select="agents"]').tap();
     await page.setViewportSize({ width: 390, height: 360 });
     await page.locator(".tb-filter").fill("Sibling");
     const bounds = await page.evaluate(() => {
@@ -192,7 +195,7 @@ it.each([280, 240])("B4 constrained %spx toolbar wraps only when controls need a
     const dimensions = await page.evaluate(() => {
       const rect = (element) => { const { x, y, width, height, right, bottom } = element.getBoundingClientRect(); return { x, y, width, height, right, bottom }; };
       return { toolbar: rect(document.querySelector("#toolbar")),
-        controls: [...document.querySelectorAll(".tb-project, .tb-workspace, [data-workspace-lock], .tb-workspace-actions")].map((control) => ({ selector: control.className, ...rect(control) })),
+        controls: [...document.querySelectorAll(".tb-project, .tb-workspace-link, .tb-sel, [data-workspace-lock], .tb-workspace-actions")].map((control) => ({ selector: control.className, ...rect(control) })),
         scrollWidth: document.documentElement.scrollWidth };
     });
     expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBeGreaterThan(44);
@@ -222,7 +225,7 @@ it.each(["light", "dark"])("B4 docked_inbox_resize_keeps_ordinary_toolbar_one_ro
         const { x, y, width, height, right, bottom } = document.querySelector(selector).getBoundingClientRect();
         return { x, y, width, height, right, bottom };
       };
-      return { toolbar: rect("#toolbar"), workspace: rect('[data-select="workspace"]'), caret: rect(".tb-workspace .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), layout: [document.body.dataset.layoutPref, document.body.dataset.layout], scrollWidth: document.documentElement.scrollWidth };
+      return { toolbar: rect("#toolbar"), workspace: rect(".tb-workspace-link"), agents: rect('[data-select="agents"]'), caret: rect(".tb-sel .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), layout: [document.body.dataset.layoutPref, document.body.dataset.layout], scrollWidth: document.documentElement.scrollWidth };
     });
     // The preference is kept; the width alone puts the panel away.
     expect(dimensions.layout).toEqual(["one", "workspace"]);
@@ -241,8 +244,11 @@ it.each(["light", "dark"])("B4 docked_inbox_resize_keeps_ordinary_toolbar_one_ro
       expect(control.y).toBeGreaterThanOrEqual(dimensions.toolbar.y);
       expect(control.bottom).toBeLessThanOrEqual(dimensions.toolbar.bottom);
     }
-    expect(dimensions.caret.right).toBeLessThanOrEqual(dimensions.workspace.right);
-    expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.lock.x);
+    expect(dimensions.caret.right).toBeLessThanOrEqual(dimensions.agents.right);
+    expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.agents.x);
+    expect(dimensions.agents.height).toBe(44);
+    expect(dimensions.agents.width).toBeGreaterThanOrEqual(44);
+    expect(dimensions.agents.right).toBeLessThanOrEqual(dimensions.lock.x);
     expect(dimensions.scrollWidth).toBeLessThanOrEqual(320);
   }, { width: 1280, height: 800 });
 }, 30_000);

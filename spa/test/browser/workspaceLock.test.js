@@ -45,9 +45,9 @@ it("clicks the workspace lock against the fixture bridge and paints only its cac
     const geometry = await lock.evaluate((button) => ({
       svgHeight: button.querySelector("svg").getBoundingClientRect().height,
       fontSize: parseFloat(getComputedStyle(document.querySelector('.tb-name')).fontSize),
-      afterName: button.previousElementSibling.querySelector('[data-select="workspace"]') !== null,
+      afterHeading: button.previousElementSibling.matches('[data-select="agents"]'),
     }));
-    expect(geometry.afterName).toBe(true);
+    expect(geometry.afterHeading).toBe(true);
     expect(Math.abs(geometry.svgHeight - geometry.fontSize)).toBeLessThanOrEqual(1);
     await captureLayout(page, "workspace-nav-unlocked.png");
     await lock.click();

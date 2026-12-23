@@ -19,7 +19,7 @@ try {
         const stem = `${phase}-${width}px-${theme}-${longNames ? "long-names" : "short-names"}`;
         await page.screenshot({ animations: "disabled", caret: "initial", path: `${output}/${stem}-workspace.png` });
         for (const select of ["workspace", "project"]) {
-          const control = select === "project" ? await showPanelSearch(page) : page.locator('[data-select="workspace"]');
+          const control = select === "project" ? await showPanelSearch(page) : page.locator('[data-select="agents"]');
           if (width < 900) await control.tap(); else await control.click();
           await page.waitForFunction(() => document.activeElement?.matches(".tb-filter, .global-search-input"));
           await page.screenshot({ animations: "disabled", caret: "initial", path: `${output}/${stem}-${select}-switcher-search-focused.png` });

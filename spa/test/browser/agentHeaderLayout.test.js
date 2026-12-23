@@ -110,7 +110,7 @@ for (const width of [320, 390, 1280]) for (const directory of [true, false]) for
       // A phone's chat covers the page (#1720); its X gives the page back.
       if (width <= 520) await page.locator(".rail-head [data-panel-close]").click();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const controls = page.locator('#inbox-open, [data-select="workspace"]');
+      const controls = page.locator('#inbox-open, [data-select="agents"]');
       const hits = await controls.evaluateAll((nodes) => nodes.map((element) => {
         const rect = element.getBoundingClientRect();
         return { width: rect.width, height: rect.height, hits: element.contains(

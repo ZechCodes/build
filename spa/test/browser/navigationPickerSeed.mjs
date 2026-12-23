@@ -43,3 +43,39 @@ export async function tickNavigationPicker(page, { remove = false } = {}) {
     await cache.writeCached({ deviceId, entityId: "", kind: "feed" }, { projects, workspaces, items: [], runs: [] });
   }, { remove });
 }
+
+const NAVIGATION_AGENTS = {
+  project: [{ id: "late", name: "Late arrival", ageMinutes: 1 }, { id: "quiet", name: "Quiet helper", ageMinutes: 3, watched: false }],
+  current: [{ id: "builder", name: "Builder", ageMinutes: 90, working: true, unread_count: 2 }],
+  busy: [{ id: "tester", name: "Tester", ageMinutes: 5 }, { id: "shade", name: "Shade", ageMinutes: 2, watched: false }],
+  sibling: [{ id: "ghost", name: "Ghost", ageMinutes: 60, watched: false }],
+};
+
+/** Put rosters in the cached feed of the project on show. `rosters` replaces
+ *  whole rosters by workspace id ("project" is the project's own); `idle`
+ *  adds that many workspaces with an agent each, to overflow the menu. */
+export async function seedNavigationAgents(page, { rosters = {}, idle = 0 } = {}) {
+  const extra = Array.from({ length: idle }, (_, index) => [`idle-${index}`,
+    [{ id: `idler-${index}`, name: `Idle agent ${index}`, ageMinutes: 200 + index }]]);
+  await page.evaluate(async ({ project: own, ...byWorkspace }) => {
+    const { cache } = window.__layoutModules;
+    const deviceId = "nav-device";
+    const address = (kind) => ({ deviceId, entityId: "", kind });
+    const projects = (await cache.readCached(address("projects"))).value
+      .map((project) => project.id === "build" ? { ...project, entity_id: "run-project" } : project);
+    const held = (await cache.readCached(address("workspaces"))).value;
+    const workspaces = Object.keys(byWorkspace).map((id) => ({
+      ...held[0], name: id, ...held.find((row) => row.id === id),
+      id, workspace_id: id, workspaceKey: `${deviceId}/${id}`, entity_id: `run-${id}`,
+    }));
+    const roster = (agents) => agents.map(({ ageMinutes, ...agent }) => ({
+      provider: "claude", state: "idle", watched: true, unread_count: 0,
+      last_message_at: new Date(Date.now() - ageMinutes * 60_000).toISOString(), ...agent,
+    }));
+    const run = (id, agents) => ({ entity_id: `run-${id}`, run_id: `run-${id}`, project_id: "build", deviceId, projectKey: `${deviceId}/build`, agents: roster(agents) });
+    await cache.writeCached(address("projects"), projects);
+    await cache.writeCached(address("workspaces"), workspaces);
+    await cache.writeCached(address("feed"), { projects, workspaces, items: [],
+      runs: [run("project", own), ...Object.entries(byWorkspace).map(([id, agents]) => run(id, agents))] });
+  }, { ...NAVIGATION_AGENTS, ...Object.fromEntries(extra), ...rosters });
+}

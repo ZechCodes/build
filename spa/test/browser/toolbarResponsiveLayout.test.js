@@ -6,7 +6,8 @@ import { captureLayout, loadBrowserModules, mountLayout, retainLayoutFixturesFor
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 const project = { name: "project", deviceId: "nav-device", projectId: "build", tab: "tasks" };
 const workspace = { ...project, name: "workspace", workspaceId: "navigation-refresh", taskId: "task-241" };
-const workspaceSelector = '[data-select="workspace"]';
+const agentsSelector = '[data-select="agents"]';
+const workspaceSelector = ".tb-workspace-link";
 const actionsSelector = '[data-select="workspace-actions"]';
 afterAll(retainLayoutFixturesForFile());
 
@@ -55,10 +56,10 @@ async function checkRow(page, selectors) {
   expect(boxes.controls.at(-1).x + boxes.controls.at(-1).width).toBeLessThanOrEqual(boxes.bar.x + boxes.bar.width);
 }
 
-it.each([false, true])("keeps the project and workspace switcher aligned on desktop with the inbox docked = %s", async (docked) => {
+it.each([false, true])("keeps the project and Agents control aligned on desktop with the inbox docked = %s", async (docked) => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountToolbar(page, basePath, { theme: "light", docked, route: project, names: { project: "Build" } });
-    await checkRow(page, ["[data-project-return]", workspaceSelector]);
+    await checkRow(page, ["[data-project-return]", agentsSelector]);
     expect(await page.locator("#toolbar button").count()).toBe(1);
     expect(await page.locator(".tb-right").isVisible()).toBe(false);
     if (docked) {
@@ -73,12 +74,12 @@ it.each([false, true])("keeps the project and workspace switcher aligned on desk
   }, { width: 1280, height: 240 });
 }, 30_000);
 
-it("keeps Workspaces readable in the mobile toolbar", async () => {
+it("keeps Agents readable in the mobile toolbar", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountToolbar(page, basePath, { theme: "light", route: project, names: { project: "Build" } });
-    await checkRow(page, ["[data-project-return]", workspaceSelector]);
-    const label = page.locator(`${workspaceSelector} .tb-name`);
-    expect(await label.textContent()).toBe("Workspaces");
+    await checkRow(page, ["[data-project-return]", agentsSelector]);
+    const label = page.locator(`${agentsSelector} .tb-name`);
+    expect(await label.textContent()).toBe("Agents");
     expect(await label.evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
   }, { width: 390, height: 240, hasTouch: true });
 }, 30_000);
@@ -87,12 +88,13 @@ it.each([320, 390])("fits a long workspace task in a %i px touch viewport", asyn
   await withLayoutPage(async ({ page, basePath }) => {
     const names = { project: "Build with a very long project name", workspace: "navigation refresh with a very long workspace name" };
     await mountToolbar(page, basePath, { theme: "dark", route: workspace, names });
-    const controls = ["[data-project-return]", workspaceSelector, "[data-workspace-lock]", actionsSelector];
+    const controls = ["[data-project-return]", workspaceSelector, agentsSelector, "[data-workspace-lock]", actionsSelector];
     await checkRow(page, controls);
     const projectCrumb = page.locator(controls[0]);
     expect(await projectCrumb.getAttribute("title")).toBe(names.project);
-    const switcher = page.getByRole("button", { name: `Switch workspace in ${names.project}; current: ${names.workspace}` });
-    const workspaceName = await switcher.locator(".tb-name").evaluate((name) => ({ visible: name.clientWidth, full: name.scrollWidth }));
+    expect(await page.getByRole("button", { name: `Agents in ${names.project}` }).isVisible()).toBe(true);
+    const workspaceCrumb = page.getByRole("link", { name: names.workspace });
+    const workspaceName = await workspaceCrumb.locator(".tb-name").evaluate((name) => ({ visible: name.clientWidth, full: name.scrollWidth }));
     expect(workspaceName.visible).toBeGreaterThanOrEqual(width === 320 ? 20 : 45);
     expect(workspaceName.visible).toBeLessThan(workspaceName.full);
     const inbox = await page.locator("#inbox-open").boundingBox();

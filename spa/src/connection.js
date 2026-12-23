@@ -887,7 +887,7 @@ export function greetLiveBridge(context, {
     install: (selection) => {
       const adapter = session.installAdapter(selection, { writeOperations: context.writeOperations });
       adoptBridgeSelection(context, selection, adapter, greetingAuthority);
-      if (voiceProofBrowser()) {
+      if (voiceProofBrowser() && session.transport === "http") {
         const provider = adapter?.capabilities.voice?.duplex ? session.voiceSupport?.() : null;
         void rememberVoiceProvider(session.deviceId, provider, () => isCurrent() && context.adapter === adapter);
       }

@@ -114,3 +114,15 @@ it("denies an unreadable policy and rechecks the caller after the read", async (
   expect(await unreadable.offered(["read_task"])).toEqual([]);
   expect(action).not.toHaveBeenCalled();
 });
+
+it("commits the visible initial choices with the first click and uses later changes immediately", async () => {
+  const account = signIn(A);
+  const act = vi.fn();
+  const policy = createVoicePolicy({ account });
+  await saveVoiceSettings(account, { enabled: true, permissions: { message: "never" } }, { useInitialPermissions: true });
+  expect(await policy.dispatch("read_task", act)).toMatchObject({ status: "ran" });
+  expect(await policy.dispatch("send_instruction", act)).toEqual({ status: "denied" });
+  await saveVoiceSettings(account, { permissions: { lookup: "never" } }, { useInitialPermissions: true });
+  expect(await policy.dispatch("read_task", act)).toEqual({ status: "denied" });
+  expect(act).toHaveBeenCalledTimes(1);
+});

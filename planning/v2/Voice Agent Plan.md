@@ -428,7 +428,7 @@ indicate loss of context. Never replay buffered speech or advance the reported p
 through `localUiState.js` and `localUiStore.js`. Include opt-in, provider device/model, scoped sharing,
 announcement preferences, row values and a revision. No cross-device sync. Read the saved record for
 paint, subscribe to changes in other tabs, and discard projections on account change. Show all three
-choices on every row. Offer these defaults on first setup and persist only on explicit Save.
+choices on every row. Offer these defaults on first setup. Save each choice on change and persist the displayed defaults with the first change.
 Missing, malformed and newly introduced rows resolve to Ask. Block dispatch if policy cannot be read.
 No model tool, spoken command or provider response can change settings.
 

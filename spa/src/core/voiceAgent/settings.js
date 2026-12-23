@@ -3,9 +3,10 @@ import { authenticatedAccountId } from "../accountIdentity.js";
 import { uiAddress, updateUiState } from "../localUiState.js";
 import { readUiRecord, subscribeUiRecords } from "../localUiStore.js";
 import { isVoiceModelName } from "./descriptor.js";
-import { validVoicePermissions } from "./permissionRows.js";
+import { validVoicePermissions, VOICE_PERMISSION_ROWS } from "./permissionRows.js";
 
 const VERSION = 1;
+const initialPermissions = Object.fromEntries(VOICE_PERMISSION_ROWS.map(({ key, initial }) => [key, initial]));
 const disabling = new Map();
 const disableListeners = new Set();
 
@@ -68,7 +69,7 @@ export function watchVoiceSettings(account, listener) {
   return () => { generation += 1; unsubscribe(); disableListeners.delete(disablingHere); };
 }
 
-export async function saveVoiceSettings(account, edit) {
+export async function saveVoiceSettings(account, edit, { useInitialPermissions = false } = {}) {
   if (!account?.current()) return false;
   const disablingHere = edit.enabled === false;
   if (disablingHere) {
@@ -78,8 +79,9 @@ export async function saveVoiceSettings(account, edit) {
   try {
     return await updateUiState(voiceSettingsAddress(account.id), (value) => {
       const held = settingsFrom(value);
+      const defaults = useInitialPermissions && !held.revision ? initialPermissions : {};
       return settingsFrom({ ...held, ...edit, version: VERSION, revision: held.revision + 1,
-        permissions: { ...held.permissions, ...validVoicePermissions(edit.permissions) } });
+        permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
     }, account.current);
   } finally {
     if (disablingHere) {

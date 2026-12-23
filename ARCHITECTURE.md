@@ -1886,9 +1886,10 @@ Recovery after restart requires fresh verification and a new Opening.
 ### Experimental Voice WebSocket
 
 The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium offers Start and Stop
-under the account’s opt-in. Start uses the current greeted HTTPS Opening for
-the selected device. The Opening advertises a separate Voice WSS descriptor
+owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
+the desktop header and in the phone tray. The account opts in and selects its
+inference device and model in App settings → Voice agent. Start uses the
+current greeted HTTPS Opening for that saved device and model. The Opening advertises a separate Voice WSS descriptor
 only to an interactive owner with read and write scopes.
 
 A dedicated one-use ticket binds the credential, Opening, and initiating

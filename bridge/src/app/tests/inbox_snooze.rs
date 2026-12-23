@@ -215,8 +215,8 @@ fn a_task_snooze_outlives_a_restart_and_unwatching() {
     assert_eq!(task["task"]["snooze"], json!({ "until": null }));
     let page = ok(
         &mut state,
-        "tasks.listSummaries",
-        json!({ "project_id": project }),
+        "tasks.list",
+        json!({ "project_id": project, "summary": true }),
     );
     let page = page.to_string();
     assert!(page.contains(r#""snooze":{"until":null}"#), "{page}");

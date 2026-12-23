@@ -3461,6 +3461,16 @@ missing from the list. Results live in memory; after a restart the app keeps
 painting its cached, dated measurement until a new one replaces it. Build
 output outside the workspaces is not attributed to any project.
 
+In the app, `views/deviceDashboard/projectActivity.js` is the project page at
+`#/device/<id>/projects/<project>`, with an open day in `?day=`. It holds the
+work now (`projectWork.js`), the calendar (`activityCalendar.js` and
+`activityDay.js`) and disk usage (`projectDisk.js`). `core/projectDetails/`
+asks the bridge and writes every answer to the cache; the page paints only
+from there. `days.js` steps local days by the calendar, so days of 23 and 25
+hours count right. A day the reading does not cover is drawn and named as
+unread, never as zero commits. `diskReading.js` keeps a place's last dated
+size when a new measurement has none for it.
+
 #### Compaction policy configuration
 
 `bridge/src/compaction.rs` defines sparse per-harness threshold maps, and
@@ -9042,6 +9052,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
 | Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
 | Device overview | `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit

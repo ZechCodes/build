@@ -301,8 +301,9 @@ fn monitor(fake: &Arc<Fake>) -> DriveMonitor {
     DriveMonitor::with_waits(fake.clone(), WORKER_TIMEOUT, WORKER_TIMEOUT)
 }
 
-fn monitor_with_hung_drive(fake: &Arc<Fake>) -> DriveMonitor {
-    DriveMonitor::with_waits(fake.clone(), WORKER_TIMEOUT, HUNG_WAIT)
+fn monitor_with_hang(fake: &Arc<Fake>) -> DriveMonitor {
+    // A hung mount can block both path resolution and the drive probe.
+    DriveMonitor::with_waits(fake.clone(), HUNG_WAIT, HUNG_WAIT)
 }
 
 /// Read the same refresh until its healthy workers publish their results.
@@ -381,7 +382,7 @@ fn a_recent_reading_is_reused_and_an_old_one_is_not() {
 #[test]
 fn a_hung_drive_keeps_its_last_size_and_holds_one_thread_and_no_one_else() {
     let fake = Fake::new(MOUNTINFO);
-    let monitor = monitor_with_hung_drive(&fake);
+    let monitor = monitor_with_hang(&fake);
     let roots = roots();
     fake.set(|state| state.used = 10);
     wait_for_readings(&monitor, &roots, Instant::now(), |readings| {
@@ -425,7 +426,7 @@ fn a_hung_drive_keeps_its_last_size_and_holds_one_thread_and_no_one_else() {
 #[test]
 fn repeated_and_concurrent_requests_do_not_pile_up_on_a_hung_drive() {
     let fake = Fake::new(MOUNTINFO);
-    let monitor = DriveMonitor::with_waits(fake.clone(), HUNG_WAIT, HUNG_WAIT);
+    let monitor = monitor_with_hang(&fake);
     fake.set(|state| {
         state.hung.insert("/".into());
     });
@@ -502,7 +503,7 @@ fn a_drive_that_hangs_from_the_start_is_listed_without_sizes() {
         state.hung.insert("/home/dev/Projects".into());
     });
     let readings = wait_for_readings(
-        &monitor_with_hung_drive(&fake),
+        &monitor_with_hang(&fake),
         &roots(),
         Instant::now(),
         |readings| drive(readings, "System drive").status == DriveStatus::Ok,
@@ -627,7 +628,7 @@ fn a_drive_covered_at_one_mount_point_is_read_at_another() {
 #[test]
 fn a_drive_covered_during_its_read_does_not_take_the_other_drives_size() {
     let fake = Fake::new(TWO_MOUNTS_OF_A);
-    let monitor = monitor_with_hung_drive(&fake);
+    let monitor = monitor_with_hang(&fake);
     let roots = [root("/other/app", Holds::Projects)];
     fake.set(|state| {
         state.used_at = [("/other".into(), 10), ("/data".into(), 10)].into();

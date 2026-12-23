@@ -9204,7 +9204,8 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 `VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings
 (`spa/src/views/appSettingsPage.js`) and a device's settings
 (`spa/src/views/deviceSettingsPage.js`) are pages in one frame,
-`spa/src/views/settingsPageFrame.js`.
+`spa/src/views/settingsPageFrame.js`. The dropdown above its search, App and
+every cached device with its status, is `settingsScopeMenu.js` beside it.
 
 | Surface | Files |
 | --- | --- |
@@ -9225,7 +9226,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
-| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
 | Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
 | Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 

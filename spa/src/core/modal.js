@@ -1,4 +1,5 @@
 import { hide, reveal, settleHidden } from "./motion.js";
+import { revealWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
 
 export function modalDialogHtml(innerHtml, { className = "", labelledBy = "" } = {}) {
@@ -26,6 +27,7 @@ function wrapTab(dialog, event) {
   event.preventDefault();
   const next = event.shiftKey ? stops.at(-1) : stops[0];
   (next || dialog).focus({ preventScroll: true });
+  if (next) revealWithin(dialog, next);
 }
 
 export function openModal({

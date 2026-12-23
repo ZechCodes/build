@@ -17,3 +17,16 @@ export function scrollWithin(scroller, target, { block = "start", behavior = "sm
   const center = block === "center" ? (height - row.height) / 2 : 0;
   scroller.scrollTo({ top: top - center, behavior });
 }
+
+/** Room left beside a revealed control, for its focus ring. */
+const RING = { top: 8, bottom: 8 };
+
+const scrolls = (element) => element.scrollHeight > element.clientHeight
+  && /auto|scroll/.test(getComputedStyle(element).overflowY);
+
+/** Bring `target` into view inside `surface`, moving nothing outside it. */
+export function revealWithin(surface, target) {
+  for (let element = target.parentElement; element && surface.contains(element); element = element.parentElement) {
+    if (scrolls(element)) scrollWithin(element, target, { block: "nearest", behavior: "auto", insets: RING });
+  }
+}

@@ -1,14 +1,13 @@
 // A device's dashboard: the whole machine on one page, and one of its projects
-// on another. Both paint from the cache, and while either is open the machine's
-// readings are asked for again every few seconds (core/deviceMetricsRefresh.js).
+// on another, both in the dialog that asks for them (dialog.js). Both paint
+// from the cache, and while either is open the machine's readings are asked for
+// again every few seconds (core/deviceMetricsRefresh.js).
 //
 // What a feature adds stands in a host of its own and is mounted once: this page
 // repaints around it. A feature that moves its own place (a range, a day) tells
 // the page, which writes the link as a new history entry and leaves the feature
 // standing. Back, Forward and a pasted link mount it again at the place named.
 
-import { App, enterPlace, markRoute } from "../../app.js";
-import { $ } from "../../dom.js";
 import { connectionLabelOf, onConnectionsChanged } from "../../core/deviceConnections.js";
 import { knownDeviceContext } from "../../core/deviceContexts.js";
 import { deviceOverviewRoute, deviceProjectRoute } from "../../core/deviceDashboardRoute.js";
@@ -25,7 +24,6 @@ import { deviceFor, onDevicesChanged, readCachedDevices } from "../../devices.js
 import { deviceProjectsPanelHtml, mountDeviceProjects } from "../deviceProjects.js";
 import { connectionHtml, projectWork, readingsHtml, workHtml } from "./overview.js";
 import { DASHBOARD_FEATURES } from "./sections.js";
-import "../../styles/deviceDashboard.css";
 
 /** The age beside a reading moves even when no new reading arrives. */
 const AGE_TICK_MS = 1000;
@@ -34,8 +32,10 @@ const deviceName = (deviceId) => deviceFor(deviceId)?.name || "Device";
 const href = (route) => esc(hashFromRoute(route));
 
 const frameHtml = (nav) => `<div class="device-dashboard">
-  <nav class="device-dashboard-nav" aria-label="Device">${nav}</nav>
-  <h1 tabindex="-1" data-dashboard-title></h1>
+  <header class="device-dashboard-head">
+    <nav class="device-dashboard-nav" aria-label="Device">${nav}</nav>
+    <h1 id="device-dialog-title" tabindex="-1" data-dashboard-title></h1>
+  </header>
   <p data-dashboard-unpaired hidden>This device isn’t paired with your account. <a href="#/account/settings/devices">See your devices</a></p>
   <div data-dashboard-body></div>
 </div>`;
@@ -43,8 +43,7 @@ const frameHtml = (nav) => `<div class="device-dashboard">
 /** The parts every dashboard page has: somewhere to put what must stop when
  *  the page goes, and a line in place of it all for a device the account does
  *  not have. */
-function standPage(nav, deviceId) {
-  const root = $("#root");
+function standPage(root, nav, deviceId) {
   root.innerHTML = frameHtml(nav);
   const stops = [];
   let listed = false;
@@ -60,14 +59,14 @@ function standPage(nav, deviceId) {
     showPresence();
   });
   stops.push(onDevicesChanged(showPresence));
-  App.viewDispose = () => {
-    standing = false;
-    for (const stop of stops.splice(0).reverse()) stop?.();
-  };
   return {
     title: root.querySelector("[data-dashboard-title]"),
     body: root.querySelector("[data-dashboard-body]"),
     until: (...added) => stops.push(...added),
+    dispose() {
+      standing = false;
+      for (const stop of stops.splice(0).reverse()) stop?.();
+    },
   };
 }
 
@@ -124,8 +123,8 @@ function mountWork(page, deviceId, options) {
   });
 }
 
-function mountOverview({ id, range }, features) {
-  const page = standPage(`<a href="${href({ name: "device", id })}" id="device-dashboard-settings">Device settings</a>`, id);
+function mountOverview(root, { id, range }, { move, features }) {
+  const page = standPage(root, `<a href="${href({ name: "device", id })}" id="device-dashboard-settings">Device settings</a>`, id);
   const title = () => { page.title.textContent = deviceName(id); };
   title();
   page.until(onDevicesChanged(title));
@@ -133,14 +132,15 @@ function mountOverview({ id, range }, features) {
   mountFeature(page, features.metricHistory, {
     deviceId: id,
     range,
-    onRangeChange: (next) => enterPlace(deviceOverviewRoute(id, next)),
+    onRangeChange: (next) => move(deviceOverviewRoute(id, next)),
   });
   mountWork(page, id, { ownPage: Boolean(features.projectActivity) });
+  return page;
 }
 
-function mountProject({ id, project, day }, features) {
-  const page = standPage(`<a href="${href(deviceOverviewRoute(id))}" data-dashboard-overview></a>`, id);
-  const overview = document.querySelector("[data-dashboard-overview]");
+function mountProject(root, { id, project, day }, { move, features }) {
+  const page = standPage(root, `<a href="${href(deviceOverviewRoute(id))}" data-dashboard-overview></a>`, id);
+  const overview = root.querySelector("[data-dashboard-overview]");
   const nameDevice = () => { overview.textContent = `${deviceName(id)} overview`; };
   nameDevice();
   const nameProject = (feed) => {
@@ -153,14 +153,18 @@ function mountProject({ id, project, day }, features) {
     deviceId: id,
     projectId: project,
     day,
-    onDayChange: (next) => enterPlace(deviceProjectRoute(id, project, next)),
+    onDayChange: (next) => move(deviceProjectRoute(id, project, next)),
   });
+  return page;
 }
 
-/** `features` is what stands on the page beside its own facts (sections.js). */
-export function renderDeviceDashboard(_page, features = DASHBOARD_FEATURES) {
-  const { route } = App;
-  if (route.page === "project" && features.projectActivity) return mountProject(route, features);
-  if (route.page === "project") markRoute(deviceOverviewRoute(route.id));
-  return mountOverview(route, features);
+/** Draws the page `route` names in `root`, and answers with its `dispose`.
+ *  `move` records a place a feature has moved to itself, and `features` is what
+ *  stands on the page beside its own facts (sections.js). */
+export function renderDeviceDashboard(root, route, { move, features = DASHBOARD_FEATURES }) {
+  if (route.page !== "project") return mountOverview(root, route, { move, features });
+  if (features.projectActivity) return mountProject(root, route, { move, features });
+  const overview = deviceOverviewRoute(route.id);
+  history.replaceState(history.state, "", hashFromRoute(overview));
+  return mountOverview(root, overview, { move, features });
 }

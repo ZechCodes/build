@@ -397,8 +397,10 @@ const sourceFingerprintParts = {
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
   // #220: the model settings say when they open; no new RPC method.
   // #356: Merges the older-page walk (#328) with the cache-scope guards and draft ranges; no new RPC method or producer.
-  "core/agentRail.js": ["6827cfac", "c94eeb32", "5680cb06", "c83f6bb4", "ba579701", "e1edb022", "d603c10b", "37d4a1c3"],
-  "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
+  // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
+  "core/agentRail.js": ["b6782f22", "2932dbc0", "c8d51e0b", "693162fe", "25db3a0a", "6574b4c2", "2b45fbf8", "222f030d"],
+  // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
+  "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],

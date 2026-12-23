@@ -150,7 +150,7 @@ describe("HTTP session adapter and fences", () => {
     };
     const accepted = resources.operations.map(({ operationId }) => operationId).filter(accepts);
     expect(accepted).toEqual(resources.operations.map(({ operationId }) => operationId).filter((id) => allowed.has(id)));
-    expect(accepted).toHaveLength(18);
+    expect(accepted).toHaveLength(23);
   });
 
   it("opens legacy peers and read-only peers while requiring every baseline operation", async () => {

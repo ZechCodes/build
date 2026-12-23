@@ -74,7 +74,7 @@ fn branch_clock_resumes(app: &mut AppState) {
 
 fn cases() -> impl IntoIterator<Item = (&'static str, Field, Edit)> {
     use Field::{Push, Run};
-    let cases: [(_, _, Edit); 21] = [
+    let cases: [(_, _, Edit); 22] = [
         ("attention", Run("/muted"), |app, _| {
             app.board.attention_mut().set_muted(OWNER, true);
         }),

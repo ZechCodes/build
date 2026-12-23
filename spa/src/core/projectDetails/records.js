@@ -97,6 +97,28 @@ export async function refreshDay(place, day, count = 0) {
 
 const historyMoved = (error) => error?.code === "conflict" || /history changed/i.test(error?.message || "");
 
+/** Whether only the reader can find what a later walk adds to a day: it was
+ *  read to its end, in part, and is longer than the one read a refresh makes. */
+export const endsUnsure = (held) => held.partial && !held.next_cursor && held.commits.length > MOST_PER_READ;
+
+/** Read a long partial day again from its start, a page further than it is
+ *  held. Commits can turn up anywhere in it, so its last page is not enough. */
+async function recheckDay(place, day, held) {
+  const count = held.commits.length + COMMITS_PER_PAGE;
+  let read = { partial: false, commits: [] };
+  do {
+    const limit = Math.min(MOST_PER_READ, count - read.commits.length);
+    const next = read.next_cursor ? { cursor: read.next_cursor } : {};
+    const outcome = await ask(place, "project.activity_commits", { ...daysRange(day), limit, ...next }, (answer) => {
+      read = { ...answer, partial: read.partial || answer.partial, commits: [...read.commits, ...answer.commits] };
+    });
+    if (!outcome.answered) return historyMoved(outcome.error) ? refreshDay(place, day) : outcome;
+  } while (read.next_cursor && read.commits.length < count);
+  await mergeCachedAtomically(dayAddress(place, day), (now) =>
+    (now?.revision === held.revision && now.partial && replacesDay(now, read) ? { ...now, ...read } : null));
+  return ANSWERED;
+}
+
 /** Read the page after those held. Each page of a partial day may come from a
  *  walk that saw different commits, so such a day is read again from its start
  *  while one read can hold it. So is a day whose pages no longer join: its
@@ -104,7 +126,7 @@ const historyMoved = (error) => error?.code === "conflict" || /history changed/i
 export async function readMoreOfDay(place, day, held) {
   const range = daysRange(day);
   const cursor = held?.next_cursor;
-  if (!cursor) return ANSWERED;
+  if (!cursor) return held && endsUnsure(held) ? recheckDay(place, day, held) : ANSWERED;
   const count = held.commits.length + COMMITS_PER_PAGE;
   if (held.partial && count <= MOST_PER_READ) return refreshDay(place, day, count);
   let recovered = false;

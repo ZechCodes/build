@@ -234,26 +234,29 @@ it("says so in the table when an incomplete history shows no commits at all", as
   expect($(".pa-table").textContent).toContain("No commits found in these dates.");
 });
 
+/** Answer for a day like a bridge whose walk finds `walk.found` commits. */
+const walked = (walk) => ({ limit, cursor }) => {
+  const from = Number(cursor || 0);
+  const to = Math.min(walk.found, from + limit);
+  const commits = Array.from({ length: to - from }, (_, n) => ({
+    hash: `h${from + n}`, short: `h${from + n}`, subject: `Commit ${from + n}`, author: "Ada",
+    authored_at: noonOf(TODAY), source_id: "s", source_path: "/s",
+  }));
+  return { revision: "r1", partial: walk.partial, next_cursor: to < walk.found ? String(to) : null, commits };
+};
+const rows = () => host.querySelectorAll("button[data-commit]").length;
+async function refreshed() {
+  const reads = () => device.calls.filter((method) => method === "project.activity_commits").length;
+  const before = reads();
+  vi.setSystemTime(Date.now() + 61_000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle(() => expect(reads()).toBeGreaterThan(before));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 it("keeps a second page and its open commit through the minute refresh, then takes the recovered history", async () => {
   const walk = { found: 120, partial: true };
-  device.answers["project.activity_commits"] = ({ limit, cursor }) => {
-    const from = Number(cursor || 0);
-    const to = Math.min(walk.found, from + limit);
-    const commits = Array.from({ length: to - from }, (_, n) => ({
-      hash: `h${from + n}`, short: `h${from + n}`, subject: `Commit ${from + n}`, author: "Ada",
-      authored_at: noonOf(TODAY), source_id: "s", source_path: "/s",
-    }));
-    return { revision: "r1", partial: walk.partial, next_cursor: to < walk.found ? String(to) : null, commits };
-  };
-  const rows = () => host.querySelectorAll("button[data-commit]").length;
-  const refreshed = async () => {
-    const reads = () => device.calls.filter((method) => method === "project.activity_commits").length;
-    const before = reads();
-    vi.setSystemTime(Date.now() + 61_000);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await settle(() => expect(reads()).toBeGreaterThan(before));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  };
+  device.answers["project.activity_commits"] = walked(walk);
   mount({ day: TODAY });
   await settle(() => expect(rows()).toBe(50));
   $("[data-more]").click();
@@ -271,6 +274,33 @@ it("keeps a second page and its open commit through the minute refresh, then tak
   await refreshed();
   await settle(() => expect($(".pa-day").textContent).not.toContain("commits may be missing"));
   expect(rows()).toBe(100);
+  expect($(".pa-patch").textContent).toContain("new");
+});
+
+it("lets the reader check the end of a long partial day again, with a commit open", async () => {
+  const walk = { found: 250, partial: true };
+  device.answers["project.activity_commits"] = walked(walk);
+  mount({ day: TODAY });
+  const offers = (shown, label) => settle(() => expect([rows(), $("[data-more]")?.textContent]).toEqual([shown, label]));
+  for (let shown = 50; shown < 250; shown += 50) {
+    await offers(shown, "Show more commits");
+    $("[data-more]").click();
+  }
+  await offers(250, "Check for more commits");
+  $('[data-commit="h240"]').click();
+  await settle(() => expect($(".pa-patch").textContent).toContain("new"));
+  const check = () => {
+    $("[data-more]").click();
+    expect($("[data-more]").disabled).toBe(true);
+  };
+  check();
+  await offers(250, "Check for more commits");
+
+  walk.found = 300;
+  await refreshed();
+  check();
+  await offers(300, "Check for more commits");
+  expect($('[data-commit="h240"]').getAttribute("aria-expanded")).toBe("true");
   expect($(".pa-patch").textContent).toContain("new");
 });
 

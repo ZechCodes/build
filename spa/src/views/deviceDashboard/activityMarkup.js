@@ -1,6 +1,7 @@
 // The commit calendar and one day's commits, as markup.
 
 import { commitsByDay, dayOf, readingCovers, shadeOf, startOfDay } from "../../core/projectDetails/days.js";
+import { endsUnsure } from "../../core/projectDetails/records.js";
 import { parseDiff } from "../../core/diff.js";
 import { diffStackHtml } from "../../core/diffRender.js";
 import { clockTime, esc } from "../../core/text.js";
@@ -155,8 +156,9 @@ function commitHtml(commit, { open, patch, patchError, folds, sourceName }) {
 
 function commitListHtml(record, state) {
   if (!record.commits.length) return `<p>${record.partial ? "No commits found." : "No commits on this day."}</p>`;
-  const more = record.next_cursor
-    ? `<button type="button" class="btn" data-more${state.reading ? " disabled" : ""}>${state.reading ? "Loading…" : "Show more commits"}</button>` : "";
+  const label = record.next_cursor ? "Show more commits" : endsUnsure(record) ? "Check for more commits" : null;
+  const more = label
+    ? `<button type="button" class="btn" data-more${state.reading ? " disabled" : ""}>${state.reading ? "Loading…" : label}</button>` : "";
   return `<ol class="pa-commits">${record.commits.map((commit) => commitHtml(commit, state)).join("")}</ol>${more}`;
 }
 

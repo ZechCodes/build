@@ -169,6 +169,69 @@ it("reads a long partial day again when a later page comes from a complete walk"
   expect(hashesOf(await readDay())).toEqual(upTo(200));
 });
 
+/** Hold every commit of a partial day that is longer than one read. */
+async function openLongDay(total, missing = []) {
+  device.rpc.mockImplementation(walkFinds(total, { partial: true, missing }));
+  await records.refreshDay(place, DAY);
+  while ((await readDay()).next_cursor) await readMore();
+  expect(hashesOf(await readDay())).toEqual(upTo(total, missing));
+}
+
+it("reaches the commits a later partial walk finds past the end of a long day", async () => {
+  await openLongDay(250);
+  const before = await readDay();
+  await readMore();
+  expect(await readDay()).toEqual(before);
+
+  device.rpc.mockImplementation(walkFinds(300, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect(await readDay()).toEqual(before);
+  await readMore();
+  expect(hashesOf(await readDay())).toEqual(upTo(300));
+  expect(await readDay()).toMatchObject({ partial: true, next_cursor: null });
+
+  device.rpc.mockImplementation(walkFinds(420, { partial: true }));
+  await readMore();
+  expect(await readDay()).toMatchObject({ partial: true, next_cursor: "c350" });
+  while ((await readDay()).next_cursor) await readMore();
+  expect(hashesOf(await readDay())).toEqual(upTo(420));
+});
+
+it("finds commits a later partial walk adds before the last page of a long day", async () => {
+  await openLongDay(320, [210]);
+  device.rpc.mockImplementation(walkFinds(320, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect((await readDay()).commits).toHaveLength(319);
+  await readMore();
+  expect(hashesOf(await readDay())).toEqual(upTo(320));
+});
+
+it("keeps a long partial day when checking it again fails or finds less", async () => {
+  await openLongDay(250);
+  const before = await readDay();
+  device.rpc.mockImplementation(walkFinds(220, { partial: true }));
+  expect((await readMore()).answered).toBe(true);
+  expect(await readDay()).toEqual(before);
+  const refused = new Error("busy");
+  device.rpc.mockImplementation(async (method, asked) => {
+    if (asked.cursor) throw refused;
+    return walkFinds(300, { partial: true })(method, asked);
+  });
+  expect(await readMore()).toEqual({ answered: false, error: refused });
+  expect(await readDay()).toEqual(before);
+});
+
+it("does not put a checked day over one that changed meanwhile", async () => {
+  await openLongDay(250);
+  const moved = { ...(await readDay()), ...page(500, 1, null, "r2") };
+  device.rpc.mockImplementation(async (method, asked) => {
+    if (asked.cursor) await cache.writeCached(records.dayAddress(place, DAY), moved);
+    return walkFinds(300, { partial: true })(method, asked);
+  });
+  await readMore();
+  expect(await readDay()).toEqual(moved);
+});
+
 it("calls a complete day partial once a page of it comes from a partial walk", async () => {
   device.rpc.mockImplementation(walkFinds(120, { partial: false }));
   await records.refreshDay(place, DAY);

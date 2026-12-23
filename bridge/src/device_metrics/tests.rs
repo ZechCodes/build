@@ -796,3 +796,51 @@ fn this_machine_answers_for_a_real_directory() {
     assert_eq!(read.disks.drives.len(), 1, "{read:?}");
     assert!(read.disks.drives[0].total_bytes.unwrap() > 0);
 }
+
+#[test]
+fn drives_enter_history_only_when_someone_asks_for_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let fake = Fake::new(MOUNTINFO);
+    let service = service(&fake).with_history_in(directory.path());
+    let kinds = || -> HashSet<String> {
+        let series = service.history(HistoryRange::Hour).series;
+        series.into_iter().map(|series| series.id).collect()
+    };
+    service.sample();
+    assert_eq!(kinds(), HashSet::from(["memory".to_string()]));
+    assert!(fake.state.lock().unwrap().probes.is_empty());
+
+    let read = service.read(&roots());
+    let mut expected: HashSet<_> = read
+        .disks
+        .drives
+        .into_iter()
+        .map(|drive| drive.id)
+        .collect();
+    expected.insert("memory".into());
+    assert_eq!(kinds(), expected);
+}
+
+#[test]
+fn live_readings_survive_a_history_file_that_cannot_be_opened() {
+    let directory = tempfile::tempdir().unwrap();
+    let service = service(&Fake::new(MOUNTINFO)).with_history_in(&directory.path().join("missing"));
+    service.sample();
+    assert!(service.read(&roots()).memory.used_bytes.is_some());
+    assert_eq!(
+        service.history(HistoryRange::Hour).status,
+        history::HistoryStatus::StorageFailed
+    );
+}
+
+#[test]
+fn an_unsupported_machine_has_no_history_and_makes_no_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let service = DeviceMetricsService::unsupported().with_history_in(directory.path());
+    service.sample();
+    assert_eq!(
+        service.history(HistoryRange::Day).status,
+        history::HistoryStatus::Unsupported
+    );
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}

@@ -79,6 +79,8 @@ fn device_metrics_returns_its_drive_reads() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
     assert_routed(&mut state, "device.metrics", json!({}), None);
+    let range = json!({ "range": "24h" });
+    assert_routed(&mut state, "device.metrics_history", range, None);
 }
 
 #[test]

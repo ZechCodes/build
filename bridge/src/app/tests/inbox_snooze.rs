@@ -1,5 +1,5 @@
 //! Snoozing an inbox item (`inbox.snooze`) and ending a chat by hand
-//! (`inbox.completeChat`), 3.61.0.
+//! (`inbox.completeChat`), 3.62.0.
 //!
 //! A snooze stops the item's pushes at their source, for exactly as long as it
 //! lasts. It touches nothing else, and what it held back is never sent later.

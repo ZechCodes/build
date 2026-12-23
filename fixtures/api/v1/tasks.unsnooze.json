@@ -1,6 +1,6 @@
 {
   "method": "tasks.unsnooze",
-  "since": "3.61.0",
+  "since": "3.62.0",
   "params": {
     "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D"
   },

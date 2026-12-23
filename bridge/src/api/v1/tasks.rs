@@ -128,7 +128,7 @@ pub struct TaskIdParams {
     pub task_id: String,
 }
 
-/// `tasks.snooze`, since 3.61.0. `until` must be named: a future RFC3339 time,
+/// `tasks.snooze`, since 3.62.0. `until` must be named: a future RFC3339 time,
 /// or `null` to stay quiet until the user says otherwise.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksSnoozeParams {
@@ -488,7 +488,7 @@ pub struct TasksCounts {
     pub project_id: String,
     pub unfinished_open_count: u64,
     pub watched_unread_total: u64,
-    /// How much of `watched_unread_total` is snoozed, by end. Since 3.61.0.
+    /// How much of `watched_unread_total` is snoozed, by end. Since 3.62.0.
     #[serde(default)]
     pub snoozed_unread: Vec<SnoozedUnread>,
     pub agents: Vec<TaskAgentCounts>,
@@ -964,7 +964,7 @@ pub struct TaskView {
     /// Since 3.50.0. When Build marked this open task stalled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
-    /// Since 3.61.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,
@@ -1295,7 +1295,7 @@ pub struct TaskSummaryReviewView {
 pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
-    /// Since 3.61.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,

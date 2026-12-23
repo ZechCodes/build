@@ -421,7 +421,7 @@ pub struct AgentRemoveParams {
     pub thread_id: Option<String>,
 }
 
-/// `conversation.snooze`, since 3.61.0. `until` must be named: a future
+/// `conversation.snooze`, since 3.62.0. `until` must be named: a future
 /// RFC3339 time, or `null` to stay quiet until the user says otherwise.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ConversationSnoozeParams {
@@ -709,7 +709,7 @@ pub struct AgentDigest {
     /// Since 3.56.0 (`inbox.messageFacts`): when the agent's Complete was
     /// sent, while it is the newest sent message and no turn is working.
     /// Absent otherwise; a later message or a resumed turn clears it. Since
-    /// 3.61.0 the user's own `conversation.complete` ends a chat as well.
+    /// 3.62.0 the user's own `conversation.complete` ends a chat as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
     /// What to CALL this conversation in a list: the agent's own topic, or —
@@ -757,7 +757,7 @@ pub struct AgentDigest {
     /// every other owner's agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_role: Option<String>,
-    /// Since 3.61.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
     /// Watch or not; over once its `until` has passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snooze: Option<crate::snooze::Snooze>,

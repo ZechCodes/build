@@ -13,9 +13,16 @@ protocol versions; see
 - Snooze a task or an agent until a time you pick, or until you end it. The
   bridge sends no push about it meanwhile, on any device, and does not send the
   missed ones later. Messages, unread counts and Watch are unchanged (#344, wire
-  3.61.0).
+  3.62.0).
 - `conversation.complete` ends a chat by hand. The next message reopens it
-  (#344, wire 3.61.0).
+  (#344, wire 3.62.0).
+- The bridge keeps this machine's CPU, memory and drive readings for 31 days,
+  and `device.metrics_history` answers them for 1 hour, 24 hours, 7 days or 30
+  days. Drives are recorded only while someone is looking at the device (#276,
+  wire 3.61.0).
+- `project.activity` and `project.activity_commits` answer a project's commits
+  over time. `project.measure_disk` measures what a project occupies, and
+  `project.disk` answers the result (#277, wire 3.61.0).
 - Reading `models.list` asks the installed CLIs again in the background once
   their last answer is a minute old, instead of ten. The read still answers at
   once from what is held, and a changed list arrives as `models.changed` (#220).
@@ -40,7 +47,7 @@ protocol versions; see
 
 ### Rolling back
 
-- A bridge older than wire 3.61.0 ignores snoozes and alerts as before. When it
+- A bridge older than wire 3.62.0 ignores snoozes and alerts as before. When it
   saves a snoozed task or conversation it can drop the snooze, and a chat you
   ended by hand can show as open again. Set them again after upgrading. This
   comes from inspecting the older code, not from running a rollback (#344).

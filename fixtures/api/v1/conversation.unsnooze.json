@@ -1,6 +1,6 @@
 {
   "method": "conversation.unsnooze",
-  "since": "3.61.0",
+  "since": "3.62.0",
   "params": {
     "entity_id": "run-7",
     "agent_id": "agent-2"

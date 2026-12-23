@@ -46,6 +46,7 @@
       "conversation_unwatch",
       "conversation_watch",
       "device_metrics",
+      "device_metrics_history",
       "entity_dismiss",
       "entity_mute",
       "entity_seen",
@@ -93,14 +94,18 @@
       "harnesses_refresh",
       "models_list",
       "ping",
+      "project_activity",
+      "project_activity_commits",
       "project_add_source",
       "project_archive",
       "project_create",
       "project_delete",
       "project_discard_unused",
+      "project_disk",
       "project_ensure_conversation",
       "project_init_git",
       "project_list",
+      "project_measure_disk",
       "project_remove_source",
       "project_rename",
       "project_restore",
@@ -804,6 +809,26 @@
         "source": "bridge/src/api/v1/device_metrics.rs",
         "params": "NoParams",
         "result": "DeviceMetrics"
+      }
+    },
+    {
+      "method": "device.metrics_history",
+      "operationId": "device_metrics_history",
+      "verb": "GET",
+      "path": "/v1/device/metrics/history/{range}",
+      "pathParams": [
+        "range"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/device_metrics.rs",
+        "params": "MetricsHistoryParams",
+        "result": "MetricHistoryReply"
       }
     },
     {
@@ -1686,6 +1711,46 @@
       }
     },
     {
+      "method": "project.activity",
+      "operationId": "project_activity",
+      "verb": "POST",
+      "path": "/v1/projects/{project_id}/activity-queries",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_details.rs",
+        "params": "ActivityParams",
+        "result": "Activity"
+      }
+    },
+    {
+      "method": "project.activity_commits",
+      "operationId": "project_activity_commits",
+      "verb": "POST",
+      "path": "/v1/projects/{project_id}/activity-commit-queries",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_details.rs",
+        "params": "ActivityCommitsParams",
+        "result": "ActivityCommits"
+      }
+    },
+    {
       "method": "project.add_source",
       "operationId": "project_add_source",
       "verb": "POST",
@@ -1784,6 +1849,26 @@
       }
     },
     {
+      "method": "project.disk",
+      "operationId": "project_disk",
+      "verb": "GET",
+      "path": "/v1/projects/{project_id}/disk",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_details.rs",
+        "params": "DiskParams",
+        "result": "ProjectDisk"
+      }
+    },
+    {
       "method": "project.ensure_conversation",
       "operationId": "project_ensure_conversation",
       "verb": "POST",
@@ -1839,6 +1924,26 @@
         "source": "bridge/src/api/v1/board.rs",
         "params": "NoParams",
         "result": "ProjectListResult"
+      }
+    },
+    {
+      "method": "project.measure_disk",
+      "operationId": "project_measure_disk",
+      "verb": "POST",
+      "path": "/v1/projects/{project_id}/disk-measurements",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_details.rs",
+        "params": "DiskParams",
+        "result": "MeasureDisk"
       }
     },
     {

@@ -11,7 +11,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const channel = vi.hoisted(() => ({ current: "dev" }));
-vi.mock("../src/config.js", () => ({ get BUILD_CHANNEL() { return channel.current; } }));
+vi.mock("../src/config.js", () => ({
+  get BUILD_CHANNEL() { return channel.current; },
+  voiceProofBrowser: () => false,
+}));
 
 const sync = vi.hoisted(() => ({ active: false, listener: null, unsubscribe: vi.fn() }));
 vi.mock("../src/core/cacheSync.js", () => ({

@@ -4356,10 +4356,13 @@ The reclaim service also records `locked` as a hold, preserving build output.
 **Reclaim** (#135) is a service, not a verb. `AppState::spawn_workspace_reclaim`
 (`bridge/src/app/workspaces/reclaim.rs`) sweeps every managed workspace two
 minutes after startup, then every hour. It also sweeps five seconds after a
-task that links a workspace moves to Done or closes. A sweep reads each
-workspace under the app lock, then measures it with the lock released
-(`bridge/src/reclaim.rs`: `Subject::measure`). The measure covers the newest
-activity (a conversation message, a commit, a file change outside `.git`,
+task that links a workspace moves to Done or closes. A sweep captures managed
+workspace rows and their registered checkout identities, along with session
+handles and active paths, under the app lock. It releases the lock before
+sorting the workspaces, polling session status, reading task and review rows,
+and measuring each workspace (`bridge/src/reclaim.rs`: `Subject::measure`).
+The measure covers the newest activity (a conversation message, a commit,
+a file change outside `.git`,
 `.build` and build output), dirty and unpushed counts, and the linked tasks.
 Every walk spends from one budget per workspace (2 million entries, two
 minutes, and the daemon's stop flag, `bridge/src/reclaim/budget.rs`). Git is
@@ -4535,8 +4538,14 @@ under the app lock, walks it with the lock released through the reclaim
 service's own `size_within` and budget, then writes `size_bytes` and
 `size_measured_at_ms` onto the lifecycle record (creating one with no
 verdict if no sweep has run) and notes the workspace list changed. A walk
-out of budget writes nothing, and the last size stands. A sweep keeps
-whichever size was measured later (`LifecycleRecord::keep_newer_size`).
+out of budget writes nothing, and the last size stands. After an automatic
+size walk uses up its budget, the sweep waits an hour before trying it again.
+Each repeated exhaustion in the same quiet period doubles the wait up to a
+day. The sweep still checks Git, activity and holds, and keeps the workspace
+`unmeasured` while a needed size walk is deferred. The Workspaces tab can
+request a size during that wait. The delay is kept in memory and a successful
+size walk clears it. A sweep keeps whichever size was measured later
+(`LifecycleRecord::keep_newer_size`).
 In the SPA the tab asks each time it opens, whether from a link to it or
 from the Workspaces cell on the project's rail (`openTab` in
 `spa/src/views/projectView.js`), through `spa/src/core/workspaceSizes.js` (at

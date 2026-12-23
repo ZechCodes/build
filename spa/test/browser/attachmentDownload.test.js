@@ -118,16 +118,22 @@ async function expectClearToolbar(page, { width, hasTouch }) {
   expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth), "nothing runs off the side").toBe(true);
 }
 
+// Wait for Chromium to finish a touch swipe without starting a fling.
+// A tap during the synthetic fling would cancel it instead of clicking Download.
 async function swipeLeft(page) {
   const box = await page.locator(".thread-lightbox-stage").boundingBox();
-  const y = box.y + box.height / 2;
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: x === null ? [] : [{ x, y }] });
-  await touch("touchStart", box.x + box.width * 0.8);
-  await touch("touchMove", box.x + box.width * 0.5);
-  await touch("touchMove", box.x + box.width * 0.2);
-  await touch("touchEnd", null);
-  await cdp.detach();
+  try {
+    await cdp.send("Input.synthesizeScrollGesture", {
+      x: box.x + box.width * 0.8,
+      y: box.y + box.height / 2,
+      xDistance: -box.width * 0.6,
+      gestureSourceType: "touch",
+      preventFling: true,
+    });
+  } finally {
+    await cdp.detach();
+  }
 }
 
 for (const surface of SURFACES) {

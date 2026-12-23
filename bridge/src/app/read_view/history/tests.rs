@@ -1,5 +1,16 @@
 use super::*;
 
+fn save_history_fixture(store: &Store, agent: crate::agent::Agent) {
+    let mut run: crate::store::PersistedRun = serde_json::from_value(json!({
+        "id":"owner", "goal":"test", "project_path":"/temporary", "base_branch":"main",
+        "state":"Created", "branch":"test", "worktree_name":"test", "worktree_path":"/temporary",
+        "last_summary":null, "created_at":"now", "updated_at":"now"
+    }))
+    .unwrap();
+    run.agents = vec![agent];
+    store.save_run(&run).unwrap();
+}
+
 #[test]
 fn shared_history_preserves_full_page_and_mutation_cursor_shapes() {
     let mut thread = Thread::for_agent("agent");
@@ -73,14 +84,7 @@ fn initial_warm_reads_older_mutations_once_and_later_reads_need_no_store() {
     let cursor = thread.last_sequence();
     thread.read_unread("seen");
     let full = thread.clone();
-    let mut run: crate::store::PersistedRun = serde_json::from_value(json!({
-        "id":"owner", "goal":"test", "project_path":"/temporary", "base_branch":"main",
-        "state":"Created", "branch":"test", "worktree_name":"test", "worktree_path":"/temporary",
-        "last_summary":null, "created_at":"now", "updated_at":"now"
-    }))
-    .unwrap();
-    run.agents = vec![agent];
-    store.save_run(&run).unwrap();
+    save_history_fixture(&store, agent);
     let mut tail = full.clone();
     tail.adopt_stored_tail(full.items[298..].to_vec(), 298, full.last_sequence());
     let warmed = SharedHistory::warm(&tail, Some(&store)).unwrap();
@@ -91,6 +95,77 @@ fn initial_warm_reads_older_mutations_once_and_later_reads_need_no_store() {
     );
     assert_eq!(warmed.render(&json!({})), full.wire_value());
     assert_eq!(warmed.unread_since(0), full.unread_since(0));
+}
+
+#[test]
+fn committed_retention_drops_the_pruned_prefix_below_the_resident_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut agent = crate::agent::Agent::new("agent", "owner", Default::default(), 0, "now");
+    for _ in 0..6 {
+        agent
+            .thread
+            .post_agent("words", None, "2026-12-01T12:00:00Z");
+    }
+    let mut tail = agent.thread.clone();
+    tail.adopt_stored_tail(tail.items[4..].to_vec(), 4, tail.last_sequence());
+    save_history_fixture(&store, agent);
+    let previous = SharedHistory::warm(&tail, Some(&store)).unwrap();
+
+    let policy = crate::store::RetentionPolicy {
+        min_messages: 4,
+        max_messages: 4,
+        max_age_days: 7,
+    };
+    let batch = store
+        .prune_conversation_batch(&tail.agent.id, policy, "2026-12-14T12:00:00Z")
+        .unwrap();
+    let boundary = batch.boundary.unwrap();
+    assert_eq!(batch.items_deleted, 2);
+    assert!(boundary.history_start_sequence < tail.resident_from_sequence());
+    tail.apply_retention_boundary(
+        boundary.history_start_sequence,
+        boundary.high_watermark,
+        batch.items_deleted,
+    );
+
+    let updated = previous.updated(&tail);
+    let reloaded = SharedHistory::warm(&tail, Some(&store)).unwrap();
+    assert_eq!(updated.render(&json!({})), reloaded.render(&json!({})));
+    assert_eq!(updated.unread_since(0), reloaded.unread_since(0));
+    assert!(Arc::ptr_eq(
+        updated.item(boundary.history_start_sequence).unwrap(),
+        previous.item(boundary.history_start_sequence).unwrap(),
+    ));
+
+    // The first item above the floor was read from SQL at startup, so the
+    // late mutation reaches it only through committed history publication.
+    let retained_sequence = boundary.history_start_sequence + 1;
+    assert!(retained_sequence < tail.resident_from_sequence());
+    let mut edited = previous.item(retained_sequence).unwrap().as_ref().clone();
+    let ThreadItem::Message(message) = &mut edited else {
+        panic!("expected the retained message");
+    };
+    message.body = "edited above the floor".into();
+    message.updated_sequence = previous.last_sequence + 1;
+    let delayed = crate::store::CommittedThreadItems {
+        conversation_id: tail.agent.id.clone(),
+        thread_id: tail.id.clone(),
+        generation_revision: tail.generation_revision,
+        sequence: message.updated_sequence,
+        items: vec![previous.item(1).unwrap().as_ref().clone(), edited],
+    };
+    let updated = updated.with_committed_items(&delayed).unwrap();
+    assert!(
+        updated.item(1).is_none(),
+        "a late update must not revive a pruned item"
+    );
+    let delta = updated.render(&json!({"thread_after_sequence": previous.last_sequence}));
+    let items = delta["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["data"]["sequence"], retained_sequence);
+    assert_eq!(items[0]["data"]["body"], "edited above the floor");
+    assert_eq!(delta["thread_last_sequence"], delayed.sequence);
 }
 
 #[test]

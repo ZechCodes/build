@@ -3336,6 +3336,9 @@ and later cycles cannot shrink the target by deleting their own counting evidenc
 The summary holds at most max_messages Julian-day values, expires logically with
 the configured window, and resets with the conversation. Stale resident saves
 cannot reinsert rows below the floor.
+The published shared history prunes the same prefix by creation sequence,
+including rows outside the resident tail. The retained floor also rejects late
+row updates below it. Unchanged history items remain shared.
 `thread.page`, `thread.activity` and push tips expose optional
 `history_start_sequence`, the inclusive retained creation-sequence floor.
 Absent means no declared trim. The SPA discards the removed prefix and its

@@ -7486,7 +7486,11 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display.
+gate attachment display. `attachmentDownload.js` saves them: a chip in one
+press, and a posted picture or video from the lightbox's Download, which always
+means the item showing and drops a press the reader has moved on from. The
+lightbox offers Download only where its opener passes `downloadable`; a
+composer's draft preview passes `onRemove` instead.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.

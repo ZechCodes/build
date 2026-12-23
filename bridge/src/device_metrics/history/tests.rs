@@ -304,6 +304,59 @@ fn a_clock_set_back_adds_to_the_minutes_it_repeats() {
 }
 
 #[test]
+fn readings_dated_ahead_stay_out_of_every_wider_bar() {
+    let mut device = Device::new();
+    for (seconds, busy) in [(-400, 10.0), (MINUTE, 30.0), (13 * MINUTE, 99.0)] {
+        device.now.wall = NOON + seconds;
+        device.cpu(busy);
+    }
+    device.now.wall = NOON + 2 * MINUTE;
+    for (range, expected) in [
+        (HistoryRange::Hour, vec![(10.0, 1), (30.0, 1)]),
+        (HistoryRange::Day, vec![(10.0, 1), (30.0, 1)]),
+        (HistoryRange::Week, vec![(10.0, 1), (30.0, 1)]),
+        (HistoryRange::Month, vec![(30.0, 2)]),
+    ] {
+        let series = device.read(range).series.remove(0);
+        let bars: Vec<_> = series
+            .points
+            .iter()
+            .map(|point| (point.maximum, point.samples))
+            .collect();
+        assert_eq!(bars, expected, "{range:?}");
+        assert_eq!(series.last_sampled_at, clock::rfc3339(NOON + MINUTE));
+    }
+}
+
+#[test]
+fn a_repeated_minute_counts_only_the_readings_up_to_now() {
+    let mut device = Device::new();
+    for (second, busy) in [(5, 10.0), (50, 99.0), (20, 30.0)] {
+        device.now.wall = NOON + second;
+        device.cpu(busy);
+        device.history.read(HistoryRange::Hour, device.now);
+    }
+    for range in [
+        HistoryRange::Hour,
+        HistoryRange::Day,
+        HistoryRange::Week,
+        HistoryRange::Month,
+    ] {
+        let series = device.read(range).series.remove(0);
+        let point = &series.points[0];
+        assert_eq!(
+            (point.average, point.maximum, point.samples),
+            (20.0, 30.0, 2),
+            "{range:?}"
+        );
+        assert_eq!(series.last_sampled_at, clock::rfc3339(NOON + 20));
+        assert_eq!(point.last_sampled_at, series.last_sampled_at);
+    }
+    device.now.wall = NOON + 50;
+    assert_eq!(device.points(HistoryRange::Day)[0].samples, 3);
+}
+
+#[test]
 fn drives_keep_their_id_across_new_labels_and_their_name_once_gone() {
     let mut device = Device::new();
     let first = vec![

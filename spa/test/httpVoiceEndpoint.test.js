@@ -109,7 +109,10 @@ describe("HTTPS voice endpoint", () => {
 });
 
 describe("voice credential renewal", () => {
-  it("continues for the same authorized Opening after bearer rotation and stops when PATCH loses support", async () => {
+  it.each([
+    { ...enabled, transport: {} },
+    { ...enabled, greeting: { ...enabled.greeting, voice: { ...enabled.greeting.voice, controls: 2 } } },
+  ])("continues after bearer rotation and stops when the renewed voice contract changes", async (changed) => {
     vi.useFakeTimers();
     let bearer = "original";
     const newOpening = (value) => ({ ...value, grant_expires_at: new Date(Date.now() + 30000).toISOString() });
@@ -119,7 +122,7 @@ describe("voice credential renewal", () => {
     const fetchImpl = vi.fn(async (_url, options) => {
       if (options.method === "PATCH") {
         renewals += 1;
-        return json(newOpening(renewals === 1 ? enabled : { ...enabled, transport: {} }));
+        return json(newOpening(renewals === 1 ? enabled : changed));
       }
       if (options.method === "DELETE") return new Response(null, { status: 204 });
       if (options.body?.includes("opening_generation")) return json({ ticket: token,

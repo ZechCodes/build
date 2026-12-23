@@ -38,8 +38,10 @@ function sameValues(left, right) {
     && entries.every(([key, value]) => Object.hasOwn(right, key) && right[key] === value);
 }
 
-function sameFeedContext(left, right) {
+function sameDrawnContext(left, right) {
   return left.projectName === right.projectName
+    && left.pendingRows === right.pendingRows
+    && left.taskSecrets === right.taskSecrets
     && sameValues(left.agentLabels, right.agentLabels)
     && sameValues(left.agentProviders, right.agentProviders);
 }
@@ -101,24 +103,25 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     opening.painted(list);
   }
 
-  function reuseFeedPaint(fromFeed, { rows, boundary, clock, drawn }) {
-    if (!fromFeed || lastDrawn?.rows !== rows || lastDrawn.boundary !== boundary || lastDrawn.clock !== clock) return false;
-    if (!sameFeedContext(lastDrawn.drawn, drawn)) return false;
+  function reusePaint(ifChanged, { rows, boundary, clock, drawn }) {
+    if (!ifChanged || lastDrawn?.rows !== rows || lastDrawn.boundary !== boundary || lastDrawn.clock !== clock) return false;
+    if (!sameDrawnContext(lastDrawn.drawn, drawn)) return false;
     if (opening.active()) place(() => {}, false, painted.size > 0);
     return true;
   }
 
   /** `inPlace` is a repaint the reader asked for where they are (a run opened
    *  or closed): the scroll position is left exactly as it is. */
-  function paint({ olderItemsPrepended = false, inPlace = false, fromFeed = false } = {}, drawn = context()) {
+  function paint({ olderItemsPrepended = false, inPlace = false, ifChanged = false } = {}, drawn = context()) {
     const now = Date.now();
     const { rows } = state;
     const boundary = visit.boundary();
     const inputs = { rows, boundary, clock: Math.floor(now / CLOCK_BUCKET_MS), drawn };
-    // Feed publications only change speaker names and avatars. Cache, reference
-    // index and local control changes have their own calls to paint.
-    if (reuseFeedPaint(fromFeed, inputs)) return;
-    const items = taskChatItems(rows, { boundary, now });
+    // Feed publications only change speaker names and avatars, and most secret
+    // form changes stay in the reply box. Cache, reference index and local
+    // control changes have their own calls to paint.
+    if (reusePaint(ifChanged, inputs)) return;
+    const items = taskChatItems([...rows, ...drawn.pendingRows], { boundary, now });
     const markupContext = { ...drawn, now };
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
     lastDrawn = inputs;

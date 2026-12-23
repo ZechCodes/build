@@ -25,6 +25,7 @@
 //     header: "single" | "compact", backLabel, onBack(),
 //     onOpenInProject(route),     // { name: "trackerTask", deviceId, projectId, taskId }
 //     shown: () => boolean,       // false while the shell keeps the chat mounted but hidden
+//     readOnly: () => boolean,    // true while the task's project is archived
 //   });
 //   chat.setHeader(mode); chat.feedMoved(); chat.focusComposer();
 //   chat.visibilityChanged(); chat.dispose();
@@ -60,6 +61,8 @@ import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
+import { mountTaskSecrets } from "./taskSecretPage.js";
+import { watchTaskCommentSecretCoverage } from "./taskCommentSecretCoverage.js";
 
 let chatsMounted = 0;
 
@@ -134,6 +137,7 @@ export function mountTaskChat(host, options) {
       deviceName: shownDeviceName(App.devices, state.deviceId),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
+      taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(),
     };
   };
   const timeline = (rows) => (state.task
@@ -164,6 +168,14 @@ export function mountTaskChat(host, options) {
   });
   const composer = mountTaskChatComposer(host, state, {
     inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
+    readOnly: options.readOnly || (() => false), onSecrets: () => paint({ ifChanged: true }),
+  });
+  // A sent comment's secrets: what each may still do, and the ones a page of
+  // comments arrived without.
+  const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => paint({ ifChanged: true }) });
+  const commentSecrets = watchTaskCommentSecretCoverage({
+    owner: () => captureTaskAction(state), rows: () => state.rows,
+    active: () => !state.disposed && taskSecrets.model().supported,
   });
 
   /** Take a cached record as what is painted. Answers whether it was this
@@ -190,6 +202,7 @@ export function mountTaskChat(host, options) {
     relations.update(state.task, drawn);
     transcript.paint(how, drawn);
     composer.sync();
+    commentSecrets.refresh();
     openingHistory.advance();
     readMarks.schedule();
   }
@@ -262,7 +275,11 @@ export function mountTaskChat(host, options) {
   host.addEventListener("click", onClick);
 
   const stops = [
-    onBridgeGreeted((deviceId) => { if (deviceId === state.deviceId) openingHistory.advance(); }),
+    onBridgeGreeted((deviceId) => {
+      if (deviceId !== state.deviceId) return;
+      commentSecrets.reconnect();
+      openingHistory.advance();
+    }),
     subscribeCache(taskAddress(state.deviceId, state.projectId, state.taskId), () => void repaintTask()),
     subscribeCache(projectColumnsAddress(state.deviceId, state.projectId), () => void paintColumnsFromCache()),
     // The bar's device chip: the list can arrive, or rename, after the chat opens.
@@ -288,11 +305,12 @@ export function mountTaskChat(host, options) {
       if (!state.disposed) paintIdentity(context());
     },
     /** The feed moved: the names agents are drawn under may have. */
-    feedMoved: () => paint({ fromFeed: true }),
+    feedMoved: () => paint({ ifChanged: true }),
     focusComposer: () => composer.focus(),
     /** The shell showed or hid the chat without unmounting it. */
     visibilityChanged() {
       transcript.visibilityChanged();
+      if (!shown()) composer.hidden();
       openingHistory.advance();
       readMarks.schedule();
     },
@@ -305,6 +323,7 @@ export function mountTaskChat(host, options) {
       relations.dispose();
       openingHistory.dispose();
       composer.dispose();
+      taskSecrets.dispose();
       readMarks.dispose();
       reads.dispose();
       transcript.dispose();

@@ -1,7 +1,7 @@
 // The task page, its timeline and the composer, rendered from cached data.
 
 import { taskBodyEditorHtml } from "./taskBodyEditor.js";
-import { pendingTaskSecretChips, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
+import { pendingTaskSecretChips, taskCommentSecretsHtml, taskSecretChipsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
 import { hashFromRoute } from "./router.js";
@@ -155,8 +155,6 @@ const commentHeaderHtml = (row, context) =>
 
 /// The id an action line in a conversation lands on: a comment is linked as
 /// `#comment-<id>` (core/trackerActionLine.js), so the row has to answer to it.
-const commentSecretsHtml = (row, context) => row.pending
-  ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, context.taskSecrets);
 const commentIdentityAttribute = row => row.pending ? " data-pending-task-comment" : "";
 const commentHtml = (row, context) => `<li class="task-entry task-comment${row.replyTo ? " task-comment-indented" : ""}${row.mentionsUser ? " task-comment-mentioned" : ""}" id="comment-${esc(row.key)}" data-comment-id="${esc(row.key)}"${commentIdentityAttribute(row)}>
     <div class="task-comment-card">
@@ -166,7 +164,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.r
       ${commentReplyHtml(row, context)}
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
       ${attachmentListHtml(row.attachments, { className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
-      ${commentSecretsHtml(row, context)}
+      ${taskCommentSecretsHtml(row, context.taskSecrets)}
       ${commentRepliesHtml(row, context)}
     </div>
   </li>`;

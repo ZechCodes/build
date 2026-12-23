@@ -4,6 +4,7 @@ import { createVoiceRecorder } from "../src/core/voiceRecorder.js";
 
 class FakeContext extends EventTarget {
   static requested = [];
+  static instance;
   destination = {};
   state = "suspended";
   currentTime = 1;
@@ -16,7 +17,8 @@ class FakeContext extends EventTarget {
   constructor(options) {
     super();
     FakeContext.requested.push(options);
-    this.sampleRate = options.sampleRate;
+    FakeContext.instance = this;
+    this.sampleRate = 24_000;
   }
 }
 
@@ -45,10 +47,10 @@ function start(options = {}) {
 const captureNode = () => FakeNode.nodes.get("build-voice-capture");
 const playbackNode = () => FakeNode.nodes.get("build-voice-playback");
 
-function captured({ capturedAt = 1, byte = 9 } = {}) {
+function captured({ capturedAt = 1, byte = 9, generation = 1, level = 0.1 } = {}) {
   const buffer = new ArrayBuffer(1920);
   new Uint8Array(buffer)[0] = byte;
-  captureNode().send({ kind: "capture", buffer, capturedAt });
+  captureNode().send({ kind: "capture", buffer, capturedAt, generation, level });
   return buffer;
 }
 
@@ -67,7 +69,7 @@ afterEach(() => audio?.stop());
 it("requests once at Start and holds capture until the voice stream is ready", async () => {
   const onCapture = vi.fn();
   start({ onCapture });
-  expect(FakeContext.requested).toEqual([{ latencyHint: "interactive", sampleRate: 24_000 }]);
+  expect(FakeContext.requested).toEqual([{ latencyHint: "interactive" }]);
   expect(media.getUserMedia).toHaveBeenCalledOnce();
   await audio.ready;
   expect(captureNode().port.postMessage).not.toHaveBeenCalled();
@@ -82,14 +84,98 @@ it("requests once at Start and holds capture until the voice stream is ready", a
   expect(onCapture.mock.calls[0][0][0]).toBe(9);
 });
 
-it("does not prompt or load worklets if the audio context cannot supply 24 kHz", async () => {
-  class MismatchedContext extends FakeContext {
-    sampleRate = 48_000;
+it.each([44_100, 48_000])("opens the native %i Hz audio context", async (sampleRate) => {
+  class NativeContext extends FakeContext {
+    constructor(options) { super(options); this.sampleRate = sampleRate; }
   }
-  const unsupported = start({ Context: MismatchedContext });
-  await expect(unsupported.ready).rejects.toThrow("audio_unavailable");
-  expect(media.getUserMedia).not.toHaveBeenCalled();
-  expect(FakeNode.nodes.size).toBe(0);
+  await expect(start({ Context: NativeContext }).ready).resolves.toBeUndefined();
+  expect(media.getUserMedia).toHaveBeenCalledOnce();
+  expect(FakeNode.nodes.size).toBe(2);
+});
+
+it("closes the renderer capture gate synchronously and ignores worklet messages from earlier presses", async () => {
+  const onCapture = vi.fn();
+  const onMicLevel = vi.fn();
+  const onFailure = vi.fn();
+  await start({ onCapture, onMicLevel, onFailure }).ready;
+  audio.setCapture(true);
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(onMicLevel).toHaveBeenLastCalledWith(0.1);
+  const current = onCapture.mock.calls[0][1];
+  expect(current()).toBe(true);
+
+  audio.setCapture(false);
+  expect(current()).toBe(false);
+  expect(onMicLevel).toHaveBeenLastCalledWith(0);
+  const workletBuffer = captured();
+  expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: workletBuffer }, [workletBuffer]);
+  audio.setCapture(true);
+  captured({ generation: 1, capturedAt: 0 });
+  captureNode().send({ kind: "stalled", generation: 1 });
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(current()).toBe(false);
+  captured({ generation: 3 });
+  expect(onCapture).toHaveBeenCalledTimes(2);
+});
+
+it("stops phone audio when hidden and fences old worklet output", async () => {
+  const onCapture = vi.fn();
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure, stopWhenHidden: () => true }).ready;
+  audio.setCapture(true);
+  documentRef.hidden = true;
+  documentRef.dispatchEvent(new Event("visibilitychange"));
+  captured();
+  expect(onCapture).not.toHaveBeenCalled();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(onFailure).toHaveBeenCalledWith("audio_interrupted");
+});
+
+it("bounds a partially rendered block by the hardware position and freezes this prefix on cut", async () => {
+  let hardwareTime = 0.99;
+  const onPlaybackLevel = vi.fn();
+  const onConsumed = vi.fn();
+  await start({ onPlaybackLevel, onConsumed }).ready;
+  const context = FakeContext.instance;
+  context.getOutputTimestamp = () => ({ contextTime: hardwareTime, performanceTime: performance.now() });
+  const pcm = new Uint8Array(1920).fill(40);
+  expect(audio.play(pcm, 0)).toBe(true);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.08, spans: [
+    { id: 0, startFrame: 23_520, endFrame: 24_000, phase: 0, complete: false },
+  ] });
+  expect(audio.playedSamples(0)).toBe(240);
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0.08);
+  audio.cut();
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.3, spans: [
+    { id: 0, startFrame: 23_520, endFrame: 24_480, phase: 0, complete: true },
+  ] });
+  hardwareTime = 1.02;
+  expect(audio.playedSamples(0)).toBe(240);
+  expect(onConsumed).toHaveBeenCalledWith(0, false, 240);
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0);
+});
+
+it("cuts once per audible response only after sustained voice exceeds the echo reference", async () => {
+  const onBargeIn = vi.fn();
+  await start({ onBargeIn }).ready;
+  audio.setCapture(true);
+  const pcm = new Uint8Array(1920).fill(40);
+  audio.play(pcm, 0);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.1, spans: [] });
+  captured({ level: 0.025 });
+  captured({ level: 0.025 });
+  expect(onBargeIn).not.toHaveBeenCalled();
+  captured({ level: 0.22 });
+  expect(onBargeIn).not.toHaveBeenCalled();
+  captured({ level: 0.24 });
+  captured({ level: 0.30 });
+  expect(onBargeIn).toHaveBeenCalledOnce();
+  audio.setCapture(false);
+  captured({ level: 1 });
+  expect(onBargeIn).toHaveBeenCalledOnce();
 });
 
 it("keeps input live while output is queued and returns played and discarded credits in order", async () => {
@@ -103,12 +189,13 @@ it("keeps input live while output is queued and returns played and discarded cre
   captured();
   expect(onCapture).toHaveBeenCalledOnce();
 
-  playbackNode().send({ kind: "consumed", id: 1, played: true });
+  FakeContext.instance.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: performance.now() });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0, spans: [
+    { id: 1, startFrame: 23_040, endFrame: 24_000, phase: 0, complete: true },
+  ] });
   audio.cut();
-  expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut" });
-  playbackNode().send({ kind: "consumed", id: 2, played: false });
-  playbackNode().send({ kind: "consumed", id: 3, played: false });
-  expect(onConsumed.mock.calls).toEqual([[1, true], [2, false], [3, false]]);
+  expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut", generation: 1 });
+  expect(onConsumed.mock.calls).toEqual([[1, true, 960], [2, false, 0], [3, false, 0]]);
   expect(audio.play(pcm, 4)).toBe(true);
 });
 

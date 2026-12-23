@@ -20,6 +20,17 @@ enum ClientBody {
     // Build reports a conservative render prefix for the explicit local cut.
     #[serde(rename = "playback.cut_ack")]
     CutAck { turn: u64, samples: u64 },
+    #[serde(rename = "build.input_gate")]
+    InputGate { open: bool },
+    #[serde(rename = "build.hold")]
+    Hold {
+        held: bool,
+        turn: u64,
+        samples: u64,
+        generation: u64,
+    },
+    #[serde(rename = "playback.interrupt")]
+    Interrupt { turn: u64, samples: u64 },
     // The Voice Opening has a separate application-level liveness lease.
     #[serde(rename = "heartbeat")]
     Heartbeat {},
@@ -28,8 +39,27 @@ enum ClientBody {
 }
 
 pub(super) enum ClientFrame {
-    Input { start: u64, pcm: Vec<u8> },
-    CutAck { turn: u64, samples: u64 },
+    Input {
+        start: u64,
+        pcm: Vec<u8>,
+    },
+    CutAck {
+        turn: u64,
+        samples: u64,
+    },
+    InputGate {
+        open: bool,
+    },
+    Hold {
+        held: bool,
+        turn: u64,
+        samples: u64,
+        generation: u64,
+    },
+    Interrupt {
+        turn: u64,
+        samples: u64,
+    },
     Heartbeat,
     ToolResult(ToolResult),
 }
@@ -61,6 +91,8 @@ pub(super) enum ServerFrame<'a> {
         call_id: &'a str,
         reason: &'static str,
     },
+    #[serde(rename = "build.resumed")]
+    Resumed { generation: u64, turn: u64 },
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -104,6 +136,19 @@ impl Wire {
                 pcm: decode(&audio)?,
             },
             ClientBody::CutAck { turn, samples } => ClientFrame::CutAck { turn, samples },
+            ClientBody::InputGate { open } => ClientFrame::InputGate { open },
+            ClientBody::Hold {
+                held,
+                turn,
+                samples,
+                generation,
+            } => ClientFrame::Hold {
+                held,
+                turn,
+                samples,
+                generation,
+            },
+            ClientBody::Interrupt { turn, samples } => ClientFrame::Interrupt { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::ToolResult { item } => ClientFrame::ToolResult(item.validate()?),
         };

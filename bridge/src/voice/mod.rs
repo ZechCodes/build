@@ -1,6 +1,7 @@
 //! Private, bounded voice streams with no application dispatch or agent state.
 
 mod config;
+mod controls;
 mod edgeinstant;
 mod output;
 mod slot;
@@ -10,7 +11,9 @@ mod wire;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use edgeinstant::tests::{send_synthetic_response, synthetic_provider};
+pub(crate) use edgeinstant::tests::{
+    send_synthetic_response, synthetic_provider, synthetic_provider_sequence,
+};
 
 use std::{path::Path, time::Duration};
 
@@ -24,6 +27,7 @@ use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 use uuid::Uuid;
 
 use config::VoiceConfig;
+use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
 use output::Output;
 pub use slot::VoicePermit;
@@ -31,7 +35,7 @@ use slot::VoiceSlot;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
 use tools::{PendingCalls, ToolCall, CALL_TIMEOUT_MS};
-use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
+use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
 
 const LEASE: Duration = Duration::from_secs(6);
 const IO_DEADLINE: Duration = Duration::from_secs(1);
@@ -66,6 +70,10 @@ impl VoiceService {
 
     pub fn reserve(&self) -> Option<VoicePermit> {
         self.slot.try_reserve()
+    }
+
+    pub async fn when_idle(&self) {
+        self.slot.when_idle().await;
     }
 
     pub fn is_busy(&self) -> bool {
@@ -146,14 +154,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool> Peer<'_, S, F> {
     }
 
     async fn send(&mut self, frame: ServerFrame<'_>) -> Result<(), Failure> {
-        self.check()?;
         let bytes = self.wire.serialize(frame)?;
-        timeout(IO_DEADLINE, self.socket.send(Message::Binary(bytes)))
-            .await
-            .map_err(|_| Failure::Closed)?
-            .map_err(|_| Failure::Closed)?;
+        self.send_message(Message::Binary(bytes)).await?;
         self.wire.sent()?;
         Ok(())
+    }
+
+    async fn send_message(&mut self, message: Message) -> Result<(), Failure> {
+        self.check()?;
+        timeout(IO_DEADLINE, self.socket.send(message))
+            .await
+            .map_err(|_| Failure::Closed)?
+            .map_err(|_| Failure::Closed)
     }
 }
 
@@ -218,6 +230,7 @@ struct Flow {
     heartbeat: Instant,
     output: Output,
     calls: PendingCalls,
+    controls: Controls,
 }
 
 impl Flow {
@@ -230,6 +243,7 @@ impl Flow {
             heartbeat: Instant::now(),
             output: Output::new(),
             calls: PendingCalls::default(),
+            controls: Controls::new(),
         }
     }
 
@@ -237,11 +251,16 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
+        provider: &ProviderOutput,
         message: Message,
     ) -> Result<(), Failure> {
         peer.check()?;
         match message {
-            Message::Binary(bytes) => self.client(peer, input, &bytes).await,
+            Message::Binary(bytes) => self.client(peer, input, provider, &bytes).await,
+            Message::Pong(data) if data.is_empty() && self.controls.ping_at().is_some() => {
+                self.heartbeat = Instant::now();
+                self.control_rate.spend()
+            }
             Message::Ping(_) | Message::Pong(_) => self.control_rate.spend(),
             Message::Close(_) => Err(Failure::Closed),
             _ => Err(Failure::Protocol),
@@ -252,56 +271,183 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
+        provider: &ProviderOutput,
         bytes: &[u8],
     ) -> Result<(), Failure> {
-        match peer.wire.receive(bytes)? {
-            ClientFrame::Input { start, pcm } => {
-                self.input_rate.spend()?;
-                if start != self.input_next {
-                    return Err(Failure::Protocol);
-                }
-                peer.check()?;
-                input.send_audio(&pcm).await?;
-                self.input_next += BLOCK_SAMPLES as u64;
-                Ok(())
-            }
+        let frame = peer.wire.receive(bytes)?;
+        if !matches!(frame, ClientFrame::Input { .. }) {
+            self.control_rate.spend()?;
+        }
+        match frame {
+            ClientFrame::Input { start, pcm } => self.add_input(peer, input, start, &pcm).await,
             ClientFrame::CutAck { turn, samples } => {
-                self.control_rate.spend()?;
                 let cut = self.cut.take().ok_or(Failure::Protocol)?;
                 if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
                     return Err(Failure::Protocol);
                 }
-                peer.check()?;
-                input.truncate(&cut.interruption, samples).await?;
+                truncate(peer, input, &cut.interruption, samples).await
+            }
+            ClientFrame::InputGate { open } => {
+                if self.controls.set_input_gate(open) {
+                    self.heartbeat = Instant::now();
+                }
+                Ok(())
+            }
+            ClientFrame::Interrupt { turn, samples } => {
+                self.local_cut(peer, input, provider, turn, samples).await
+            }
+            ClientFrame::Hold {
+                held,
+                turn,
+                samples,
+                generation,
+            } => {
+                self.controls.next_hold(generation)?;
+                if held {
+                    self.local_cut(peer, input, provider, turn, samples).await?;
+                    self.retire_through(peer, u64::MAX).await?;
+                } else if turn != 0 || samples != 0 {
+                    return Err(Failure::Protocol);
+                }
+                self.controls.held = held;
+                let active = provider
+                    .current_interruption()
+                    .or_else(|| provider.interruption_for(self.output.latest_turn()));
+                if let Some(active) = active {
+                    self.retire(peer, input, active, 0).await?;
+                }
+                if !held {
+                    peer.send(ServerFrame::Resumed {
+                        generation,
+                        turn: self.controls.retired_turn,
+                    })
+                    .await?;
+                }
                 Ok(())
             }
             ClientFrame::ToolResult(result) => {
                 self.control_rate.spend()?;
-                self.calls.accept_result(&result, Instant::now())?;
+                if self.controls.held || self.calls.accept_result(&result, Instant::now()).is_err()
+                {
+                    return Ok(());
+                }
                 peer.check()?;
                 input.tool_result(result).await?;
                 Ok(())
             }
             ClientFrame::Heartbeat => {
-                self.control_rate.spend()?;
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
         }
     }
 
+    async fn add_input<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        start: u64,
+        pcm: &[u8],
+    ) -> Result<(), Failure> {
+        self.input_rate.spend()?;
+        if start != self.input_next || !self.controls.can_send_mic() {
+            return Err(Failure::Protocol);
+        }
+        peer.check()?;
+        input.send_audio(pcm).await?;
+        self.input_next += BLOCK_SAMPLES as u64;
+        self.controls.input_sent();
+        Ok(())
+    }
+
+    async fn silence<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+    ) -> Result<(), Failure> {
+        peer.check()?;
+        input.send_audio(&[0; BLOCK_BYTES]).await?;
+        self.controls.input_sent();
+        Ok(())
+    }
+
+    async fn ping<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+    ) -> Result<(), Failure> {
+        // Chromium replies to the protocol ping independently of JS timers.
+        peer.send_message(Message::Ping(Vec::new())).await?;
+        peer.send(ServerFrame::Heartbeat).await?;
+        self.controls.ping_sent();
+        Ok(())
+    }
+
+    async fn local_cut<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
+        turn: u64,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        let sent = self.output.sent_turn();
+        if turn < sent {
+            return Ok(());
+        }
+        if turn > sent || samples > self.output.sent_prefix(turn) {
+            return Err(Failure::Protocol);
+        }
+        if let Some(active) = provider.interruption_for(turn) {
+            self.retire(peer, input, active, samples).await?;
+        }
+        Ok(())
+    }
+
+    async fn retire<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        active: Interruption,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        if active.turn <= self.controls.retired_turn {
+            return Ok(());
+        }
+        self.controls.retired_turn = active.turn;
+        self.output.discard_through(active.turn);
+        self.retire_through(peer, active.turn).await?;
+        truncate(peer, input, &active, samples).await
+    }
+
     async fn provider<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
         event: ProviderEvent,
     ) -> Result<(), Failure> {
         match event {
-            ProviderEvent::Audio { turn, start, pcm } => self.output.enqueue(turn, start, pcm),
+            ProviderEvent::Audio { turn, start, pcm } => {
+                if self.controls.held {
+                    if let Some(active) = provider.interruption_for(turn) {
+                        self.retire(peer, input, active, 0).await?;
+                    }
+                    return Ok(());
+                }
+                if turn <= self.controls.retired_turn {
+                    return Ok(());
+                }
+                self.output.enqueue(turn, start, pcm)
+            }
             ProviderEvent::Interrupt(interruption) => {
+                if interruption.turn <= self.controls.retired_turn {
+                    return Ok(());
+                }
                 if self.cut.is_some() {
                     return Err(Failure::Protocol);
                 }
-                self.output.cut();
+                self.controls.retired_turn = interruption.turn;
+                self.output.discard_through(interruption.turn);
                 self.retire_through(peer, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
@@ -329,6 +475,9 @@ impl Flow {
         peer: &mut Peer<'_, S, F>,
         call: ToolCall,
     ) -> Result<(), Failure> {
+        if self.controls.held || call.turn <= self.controls.retired_turn {
+            return Ok(());
+        }
         self.calls.open(&call, Instant::now())?;
         peer.send(ServerFrame::ToolCall {
             response_id: &call.response_id,
@@ -368,6 +517,19 @@ impl Flow {
     }
 }
 
+async fn truncate<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    interruption: &Interruption,
+    samples: u64,
+) -> Result<(), Failure> {
+    if interruption.has_audio() {
+        peer.check()?;
+        input.truncate(interruption, samples).await?;
+    }
+    Ok(())
+}
+
 async fn drive<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
@@ -384,10 +546,12 @@ async fn drive<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
             }
             incoming = peer.socket.next() => {
                 let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
-                flow.inbound(peer, input, message).await?;
+                flow.inbound(peer, input, output, message).await?;
             }
-            event = output.recv() => flow.provider(peer, event?).await?,
-            () = at(flow.output.next_at()), if flow.cut.is_none() => flow.play(peer).await?,
+            event = output.recv() => flow.provider(peer, input, output, event?).await?,
+            () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
+            () = at(flow.controls.ping_at()) => flow.ping(peer).await?,
+            () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
         }
     }
 }

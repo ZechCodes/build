@@ -105,6 +105,10 @@ body[data-layout="workspace"][data-panel-fills] #conversation-host { --chat-top-
    resting groups, so the bottom inset is the rail's alone. */
 body[data-layout="workspace"][data-panel-fills] #inbox-rail { box-sizing:border-box; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0; }
+/* The voice footer is below both panes and owns the bottom safe area while mounted. */
+body[data-panel-fills]:has(> #voice-mobile:not([hidden])) :is(#conversation-host, #inbox-rail) {
+  padding-bottom:0; }
+body:has(> #voice-mobile:not([hidden])) .inbox-foot { padding-bottom:6px; }
 body[data-panel-fills] #inbox-list .inbox-anchored { padding-bottom:0; }
 
 /* ---- the conversation ----

@@ -143,7 +143,7 @@ it("B4 duplicate project names expose their cached device qualifier", async () =
     await mountNavigationBreadcrumbs(page, basePath, { duplicateNames: true, inboxHeader: true });
     const project = page.locator("[data-project-return]");
     expect(await project.getAttribute("aria-label")).toContain("Workshop");
-    expect(await project.textContent()).toContain("Workshop");
+    expect(await page.locator("[data-project-return] + .chat-head-device").textContent()).toBe("Workshop");
     await (await showPanelSearch(page)).tap();
     expect(await page.locator(searchRowSelector("project", "second-device/build")).textContent()).toContain("Laptop");
   }, { width: 390, height: 844, hasTouch: true });

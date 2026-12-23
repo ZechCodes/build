@@ -52,11 +52,18 @@ pub enum ProviderEvent {
     Tool(ToolCall),
 }
 
+#[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub struct Interruption {
     pub turn: u64,
     emitted_samples: u64,
     item_id: String,
+}
+
+impl Interruption {
+    pub fn has_audio(&self) -> bool {
+        self.emitted_samples > 0
+    }
 }
 
 pub struct ProviderInput {
@@ -67,6 +74,7 @@ pub struct ProviderOutput {
     socket: SplitStream<Socket>,
     turn: Option<Turn>,
     last_turn: u64,
+    last_finished: Option<Interruption>,
     events: EventBudget,
     tools: ToolDefinitions,
     tool_items: HashMap<String, FunctionItem>,
@@ -114,6 +122,7 @@ async fn connect_and_configure(
         socket: stream,
         turn: None,
         last_turn: 0,
+        last_finished: None,
         events: EventBudget::new(),
         tools,
         tool_items: HashMap::new(),
@@ -189,8 +198,7 @@ impl ProviderInput {
         played_samples: u64,
     ) -> Result<(), ProviderError> {
         let played = played_samples.min(interruption.emitted_samples);
-        // EdgeInstant may replay the previous input after a zero-length cut.
-        let audio_end_ms = (played / (u64::from(RATE) / 1000)).max(u64::from(played > 0));
+        let audio_end_ms = played / (u64::from(RATE) / 1000);
         self.send(json!({
             "type":"conversation.item.truncate", "item_id":interruption.item_id,
             "content_index":0, "audio_end_ms":audio_end_ms
@@ -218,6 +226,21 @@ impl ProviderInput {
 }
 
 impl ProviderOutput {
+    pub fn current_interruption(&self) -> Option<Interruption> {
+        self.turn.as_ref().map(Turn::interruption)
+    }
+
+    pub fn interruption_for(&self, turn: u64) -> Option<Interruption> {
+        self.current_interruption()
+            .filter(|current| current.turn == turn)
+            .or_else(|| {
+                self.last_finished
+                    .as_ref()
+                    .filter(|last| last.turn == turn)
+                    .cloned()
+            })
+    }
+
     pub async fn recv(&mut self) -> Result<ProviderEvent, ProviderError> {
         loop {
             let text = self.next_text().await?;
@@ -374,16 +397,13 @@ impl ProviderOutput {
                 && event.played_samples <= turn.next_sample,
         )?;
         turn.interrupted = true;
-        Ok(ProviderEvent::Interrupt(Interruption {
-            turn: turn.number,
-            emitted_samples: event.emitted_samples,
-            item_id: turn.item_id.clone(),
-        }))
+        Ok(ProviderEvent::Interrupt(turn.interruption()))
     }
 
     fn finish(&mut self, event: ResponseDone<'_>) -> Result<ProviderEvent, ProviderError> {
         self.active_turn(event.turn, event.response.id)?;
         require(matches!(event.response.status, "completed" | "cancelled"))?;
+        self.last_finished = self.current_interruption();
         self.turn = None;
         self.tool_items.clear();
         Ok(ProviderEvent::Finished {
@@ -415,6 +435,16 @@ struct Turn {
     next_sample: u64,
     sealed: bool,
     interrupted: bool,
+}
+
+impl Turn {
+    fn interruption(&self) -> Interruption {
+        Interruption {
+            turn: self.number,
+            emitted_samples: self.next_sample,
+            item_id: self.item_id.clone(),
+        }
+    }
 }
 
 struct EventBudget {

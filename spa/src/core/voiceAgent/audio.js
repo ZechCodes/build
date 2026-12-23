@@ -1,7 +1,7 @@
 import { acquireMicrophone } from "../microphoneLease.js";
+import { createPlaybackClock } from "./audioClock.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
-const PCM_RATE = 24_000;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 3;
 const CAPTURE_MAX_AGE = 0.12;
@@ -34,6 +34,14 @@ function releaseNode(node) {
   node.disconnect();
 }
 
+function usableContext(context) {
+  return context.sampleRate >= 8000 && context.sampleRate <= 192000 && context.audioWorklet;
+}
+
+function validPcm(pcm) {
+  return pcm instanceof Uint8Array && pcm.length > 0 && pcm.length <= BLOCK_BYTES && pcm.length % 2 === 0;
+}
+
 function requireForeground(documentRef, windowRef) {
   const foreground = !documentRef?.hidden;
   const mainFrame = !windowRef?.top || windowRef.top === windowRef;
@@ -53,13 +61,19 @@ export function startVoiceAudio(options = {}) {
     windowRef: globalThis.window,
     ...options,
   };
+  const { onMicLevel, onPlaybackLevel, onBargeIn, stopWhenHidden = () => false } = options;
   let stopped = false;
   let initialized = false;
   let capturing = false;
+  let captureGeneration = 0;
+  let playbackGeneration = 0;
+  let playbackLevel = 0;
+  let voiceFrames = 0;
+  let interruptedTurn = null;
+  let playbackTurn = null;
+  let clock;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
-  let lastQueued = null;
-  let lastCut = null;
   const queued = new Set();
   const cancelled = Promise.withResolvers();
 
@@ -67,15 +81,19 @@ export function startVoiceAudio(options = {}) {
   const lostMic = () => fail("mic_lost");
   const interrupted = () => fail("audio_interrupted");
   const contextChanged = () => { if (initialized && context.state !== "running") interrupted(); };
+  const hidden = () => { if (documentRef?.hidden && stopWhenHidden()) interrupted(); };
   const lifecycle = [
     [signal, "abort", abort],
     [windowRef, "pagehide", interrupted],
+    [documentRef, "visibilitychange", hidden],
+    [documentRef, "freeze", hidden],
   ];
 
   function stop(code = "audio_stopped") {
     if (stopped) return;
     stopped = true;
     capturing = false;
+    clearMeters();
     cancelled.reject(new VoiceAudioError(code));
     for (const [target, event, listener] of lifecycle) target?.removeEventListener(event, listener);
     context?.removeEventListener("statechange", contextChanged);
@@ -89,40 +107,90 @@ export function startVoiceAudio(options = {}) {
     if (context && context.state !== "closed") void context.close().catch(() => {});
   }
 
+  function clearMeters() {
+    onMicLevel?.(0);
+    onPlaybackLevel?.(0);
+  }
+
   function fail(code) {
     if (stopped) return;
     stop(code);
     if (initialized) onFailure?.(code);
   }
 
-  function onCaptureMessage({ data }) {
-    if (!capturing) return;
+  function setCapture(enabled) {
+    if (stopped || !initialized || enabled === capturing) return;
+    capturing = enabled;
+    voiceFrames = 0;
+    captureGeneration += 1;
+    capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
+    if (!enabled) onMicLevel?.(0);
+  }
+
+  function listenForInterruption(level) {
+    if (playbackLevel <= 0 || interruptedTurn === playbackTurn) {
+      voiceFrames = 0;
+      return;
+    }
+    voiceFrames = level > 0.045 + 0.6 * playbackLevel ? voiceFrames + 1 : 0;
+    if (voiceFrames < 2) return;
+    interruptedTurn = playbackTurn;
+    onBargeIn?.();
+  }
+
+  function captureBlock(data) {
+    const current = () => capturing && data.generation === captureGeneration;
+    if (!current()) return;
     if (data.kind === "stalled" || context.currentTime - data.capturedAt > CAPTURE_MAX_AGE) {
       fail("audio_stalled");
       return;
     }
+    onMicLevel?.(data.level);
+    listenForInterruption(data.level);
+    // The serialized sender may still own its copy when the worklet reuses
+    // the original transfer buffer for a subsequent capture block.
+    if (current() && onCapture?.(new Uint8Array(data.buffer.slice(0)), current) === false) fail("audio_stalled");
+  }
+
+  function onCaptureMessage({ data }) {
+    if (stopped) return;
     try {
-      // The serialized sender may still own its copy when the worklet reuses
-      // the original transfer buffer for a subsequent capture block.
-      if (onCapture?.(new Uint8Array(data.buffer.slice(0))) === false) fail("audio_stalled");
-      if (!stopped) capture.port.postMessage({ kind: "recycle", buffer: data.buffer }, [data.buffer]);
+      captureBlock(data);
+      if (!stopped && data.buffer) capture.port.postMessage({ kind: "recycle", buffer: data.buffer }, [data.buffer]);
+    } catch {
+      fail("audio_stalled");
+    }
+  }
+
+  function consumed(id, played) {
+    if (!queued.delete(id)) return;
+    try {
+      if (onConsumed?.(id, played, clock.played(id)) === false) fail("audio_stalled");
     } catch {
       fail("audio_stalled");
     }
   }
 
   function onPlaybackMessage({ data }) {
-    if (stopped) return;
-    if (data.kind === "stalled") {
-      fail("audio_stalled");
-      return;
+    if (stopped || data.generation !== playbackGeneration) return;
+    if (data.kind === "stalled") return fail("audio_stalled");
+    for (const span of data.spans) {
+      clock.render(span);
+      if (span.complete) consumed(span.id, true);
     }
-    if (!queued.delete(data.id)) return;
-    try {
-      if (onConsumed?.(data.id, data.played) === false) fail("audio_stalled");
-    } catch {
-      fail("audio_stalled");
-    }
+    if (playbackLevel === data.level) return;
+    playbackLevel = data.level;
+    onPlaybackLevel?.(playbackLevel);
+  }
+
+  function cut() {
+    if (stopped || !initialized) return;
+    clock.freeze();
+    playbackGeneration += 1;
+    playback.port.postMessage({ kind: "cut", generation: playbackGeneration });
+    playbackLevel = 0;
+    onPlaybackLevel?.(0);
+    for (const id of queued) consumed(id, false);
   }
 
   async function requestMicrophone() {
@@ -145,9 +213,7 @@ export function startVoiceAudio(options = {}) {
   }
 
   function connectGraph() {
-    capture = new WorkletNode(context, "build-voice-capture", {
-      channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
-    });
+    capture = new WorkletNode(context, "build-voice-capture", { outputChannelCount: [1] });
     playback = new WorkletNode(context, "build-voice-playback", { numberOfInputs: 0, outputChannelCount: [1] });
     capture.port.onmessage = onCaptureMessage;
     playback.port.onmessage = onPlaybackMessage;
@@ -166,8 +232,11 @@ export function startVoiceAudio(options = {}) {
     const attempt = acquireMicrophone("voice session");
     if (attempt.busy) throw new VoiceAudioError("mic_busy");
     lease = attempt;
-    context = new Context({ latencyHint: "interactive", sampleRate: PCM_RATE });
-    if (context.sampleRate !== PCM_RATE || !context.audioWorklet) throw new VoiceAudioError("audio_unavailable");
+    context = new Context({ latencyHint: "interactive" });
+    if (!usableContext(context)) {
+      throw new VoiceAudioError("audio_unavailable");
+    }
+    clock = createPlaybackClock(context);
     context.addEventListener("statechange", contextChanged);
   }
 
@@ -175,7 +244,7 @@ export function startVoiceAudio(options = {}) {
     prepare();
     await Promise.all([context.resume(), context.audioWorklet.addModule(WORKLET_URL), requestMicrophone()]);
     if (stopped) return;
-    requireForeground(documentRef, windowRef);
+    if (documentRef?.hidden && stopWhenHidden()) throw new VoiceAudioError("audio_interrupted");
     if (context.state !== "running") throw new VoiceAudioError("audio_interrupted");
     connectGraph();
     initialized = true;
@@ -189,25 +258,21 @@ export function startVoiceAudio(options = {}) {
 
   return {
     ready,
-    startCapture() {
-      if (stopped || !initialized || capturing) return;
-      capturing = true;
-      capture.port.postMessage({ kind: "start" });
-    },
-    play(pcm, id) {
+    setCapture,
+    startCapture: () => setCapture(true),
+    play(pcm, id, metadata) {
       if (stopped || !initialized || queued.size >= PLAYBACK_BLOCKS || queued.has(id)) return false;
-      if (!(pcm instanceof Uint8Array) || !pcm.length || pcm.length > BLOCK_BYTES || pcm.length % 2) return false;
+      if (!validPcm(pcm)) return false;
       const buffer = pcm.slice().buffer;
       queued.add(id);
-      lastQueued = id;
-      playback.port.postMessage({ kind: "play", id, buffer }, [buffer]);
+      clock.add(id, buffer.byteLength / 2, metadata);
+      playbackTurn = metadata?.turn ?? playbackGeneration;
+      playback.port.postMessage({ kind: "play", id, generation: playbackGeneration, buffer }, [buffer]);
       return true;
     },
-    cut() {
-      if (stopped || !queued.size || lastCut === lastQueued) return;
-      lastCut = lastQueued;
-      playback.port.postMessage({ kind: "cut" });
-    },
+    playedSamples: (id) => clock?.played(id) ?? 0,
+    heardPrefix: (turn) => clock?.prefix(turn) ?? 0,
+    cut,
     stop: abort,
   };
 }

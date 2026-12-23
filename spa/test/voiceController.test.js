@@ -1,0 +1,123 @@
+import { describe, expect, it, vi } from "vitest";
+import { createVoiceController } from "../src/core/voiceAgent/controller.js";
+
+function fixture() {
+  const ready = Promise.withResolvers();
+  const capture = vi.fn();
+  const hold = vi.fn();
+  const close = vi.fn();
+  let attempt;
+  const connect = vi.fn((args) => {
+    attempt = args;
+    return { ready: ready.promise, capture, hold, close };
+  });
+  const voice = createVoiceController({ connect });
+  voice.configure({ enabled: true, providerDeviceId: "provider" });
+  return { voice, connect, ready, capture, hold, close, attempt: () => attempt };
+}
+
+describe("voice session controller", () => {
+  it("starts once, publishes from one instance, and fences late readiness on Stop", async () => {
+    const { voice, connect, ready, close, attempt } = fixture();
+    const listener = vi.fn();
+    const unsubscribe = voice.subscribe(listener);
+    const start = voice.start();
+    await voice.start();
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(attempt().providerDeviceId).toBe("provider");
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ connection: "opening" }));
+    voice.stop();
+    expect(attempt().signal.aborted).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    ready.resolve();
+    await start;
+    expect(voice.state().connection).toBe("off");
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("only opens PTT for the current press and gives explicit mute precedence", async () => {
+    const { voice, ready, capture, attempt } = fixture();
+    voice.setMode("ptt");
+    const start = voice.start();
+    ready.resolve();
+    await start;
+    const button = Symbol("button");
+    expect(attempt().canSend()).toBe(false);
+    expect(voice.press(button)).toBe(true);
+    expect(attempt().canSend()).toBe(true);
+    voice.release(Symbol("other"));
+    expect(attempt().canSend()).toBe(true);
+    voice.setMuted(true);
+    expect(attempt().canSend()).toBe(false);
+    expect(capture).toHaveBeenLastCalledWith(false);
+    expect(voice.press(button)).toBe(false);
+    voice.setMuted(false);
+    expect(attempt().canSend()).toBe(false);
+    expect(voice.press(button)).toBe(true);
+    voice.release();
+    expect(attempt().canSend()).toBe(false);
+  });
+
+  it("aborts tool work during Hold and ignores its late result after release", async () => {
+    const { voice, ready, hold, attempt } = fixture();
+    const work = Promise.withResolvers();
+    const run = vi.fn(() => work.promise);
+    voice.setToolCallHandler(run);
+    const start = voice.start();
+    ready.resolve();
+    await start;
+    const call = attempt().onToolCall({ id: "one", name: "test", arguments: {} });
+    const context = run.mock.calls[0][1];
+    voice.setHold(true);
+    expect(hold).toHaveBeenLastCalledWith(true);
+    expect(context.signal.aborted).toBe(true);
+    expect(context.isCurrent()).toBe(false);
+    await expect(attempt().onToolCall({ id: "two" })).resolves.toEqual({ error: "held" });
+    voice.setHold(false);
+    work.resolve({ ok: true });
+    await expect(call).resolves.toEqual({ error: "held" });
+    expect(attempt().canSend()).toBe(true);
+  });
+});
+
+it("requires fresh approval if the disclosed destination changes", () => {
+  const { voice, connect } = fixture();
+  const destination = { label: "First machine", model: "Voice" };
+  voice.configure({ destination });
+  voice.configure({ destination: { ...destination, label: "Replacement machine" } });
+  voice.start({ destination });
+  expect(connect).not.toHaveBeenCalled();
+  expect(voice.state().error).toBe("destination_changed");
+});
+
+it("requires deliberate takeover, forwards its opaque choice, and recovers with the mic gated", async () => {
+  const { voice, ready, connect, attempt } = fixture();
+  const started = voice.start();
+  ready.reject(Object.assign(new Error("busy"), { code: "takeover_available", takeover: "opaque-choice" }));
+  await started;
+  expect(voice.state()).toMatchObject({ connection: "failed", canTakeOver: true });
+  connect.mockImplementationOnce((options) => {
+    expect(options.takeover).toBe("opaque-choice");
+    return { ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), close: vi.fn() };
+  });
+  await voice.start({ takeover: true });
+  expect(attempt().canSend()).toBe(false);
+  expect(voice.state().mic).toBe("muted");
+  voice.setMuted(false);
+  expect(voice.state().mic).toBe("ready");
+});
+
+it("fails closed on schema read errors and fences retired calls", async () => {
+  const { voice, ready, attempt } = fixture();
+  const run = vi.fn(() => new Promise(() => {}));
+  voice.setToolCallHandler(run, { tools: () => Promise.reject(new Error("Cache unavailable")) });
+  const started = voice.start();
+  await expect(attempt().schema()).resolves.toEqual([]);
+  ready.resolve();
+  await started;
+  const call = attempt().onToolCall({ id: "retired", name: "read", arguments: {} });
+  attempt().onToolRetired("retired", "cancelled");
+  await expect(call).resolves.toEqual({ error: "cancelled" });
+  expect(run.mock.calls[0][1].isCurrent()).toBe(false);
+});

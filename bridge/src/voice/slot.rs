@@ -19,6 +19,10 @@ impl VoiceSlot {
         Arc::clone(&self.0).try_acquire_owned().ok()
     }
 
+    pub async fn when_idle(&self) {
+        let _permit = self.0.acquire().await;
+    }
+
     pub fn is_busy(&self) -> bool {
         self.0.available_permits() == 0
     }

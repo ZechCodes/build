@@ -27,11 +27,13 @@
 import { $ } from "../dom.js";
 import { esc } from "./text.js";
 import { App, go } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { subscribeFeed } from "./taskFeed.js";
+import { shownDeviceName } from "./devicePolicy.js";
 import { notifyError } from "./notify.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets } from "./createWorkspaceTargets.js";
-import { toolbarIdentity, toolbarDestinationModel, workspaceMenuModel } from "./toolbarModel.js";
+import { toolbarIdentity, workspaceMenuModel } from "./toolbarModel.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { filterByDevice } from "./deviceFilter.js";
 import { deviceKey, routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
@@ -39,6 +41,7 @@ import { deviceView } from "./feedMerge.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { patchList } from "./patchList.js";
 import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
+import { detachToolbarVoice, replaceToolbarHtml } from "./toolbarVoiceHost.js";
 import { navigationCatalog } from "./navigationModel.js";
 import { reconcilePickerOrder } from "./navigationPickerModel.js";
 import { createGlobalSearch } from "./globalSearch.js";
@@ -321,11 +324,11 @@ function scopeToRoute(key) {
 }
 
 function drawToolbar(host, shown, entering) {
-  const { environmentIdentity, workspaceLock, ...structure } = shown;
+  const { deviceName, environmentIdentity, workspaceLock, ...structure } = shown;
   const signature = JSON.stringify(structure);
   if (!entering && signature === paintedIdentity && host.querySelector(".toolbar")) return;
   paintedIdentity = signature;
-  host.innerHTML = toolbarHtml(shown);
+  replaceToolbarHtml(host, toolbarHtml(shown));
   wireToolbar(host);
   stopToolbarMeasurement?.();
   stopToolbarMeasurement = mountMeasuredHeight(host, host.closest("#view"), "--toolbar-h");
@@ -344,16 +347,10 @@ const shownIdentity = (standing) => ({
   label: standing.label,
   route: App.route,
   currentHash: currentHash(),
-  deviceTag: projectDeviceTag(standing.projectKey),
+  deviceName: shownDeviceName(App.devices, App.route.deviceId),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
 });
-
-function projectDeviceTag(key) {
-  const group = toolbarDestinationModel(App.route, feed, { devices: App.devices }).groups
-    .find((group) => group.projectKey === key);
-  return group?.clash ? group.deviceName || group.deviceId : "";
-}
 
 const standingProject = () => ({ id: App.route.projectId, deviceId: App.route.deviceId });
 const plainActivation = (event) => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0;
@@ -820,7 +817,7 @@ export function initToolbar() {
     environmentNavigation = context;
     paint();
     search?.refresh();
-  });
+  }, { subscribeDevices: onDevicesChanged });
   watchedTasks = followNavigationTaskUnread({ onChange: () => {
     if (!mounted || run !== toolbarRun) return;
     if (open) paintMenu();
@@ -881,6 +878,7 @@ export function toolbarRouteChanged() {
 
 /** Teardown, for tests and for a gate that tears the session down. */
 export function stopToolbar() {
+  detachToolbarVoice();
   const settled = settleToolbarState();
   visitTracker = null;
   visits = [];

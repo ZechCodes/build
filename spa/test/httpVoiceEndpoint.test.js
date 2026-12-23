@@ -43,7 +43,7 @@ describe("HTTPS voice endpoint", () => {
     const held = await endpoint.open("range");
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(endpoint.voiceCurrent(held)).toBe(true);
-    expect(await endpoint.openVoice(held, voiceOptions())).toEqual({ token });
+    expect(await endpoint.openVoice(held, { ...voiceOptions(), takeover: null })).toEqual({ token });
     expect(fetchImpl.mock.calls[1]).toEqual([`${origin}/v1/voice-tickets`, expect.objectContaining({
       method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
       headers: expect.objectContaining({ Authorization: "Bearer bearer", "X-Build-Session": "session" }),
@@ -79,6 +79,37 @@ describe("HTTPS voice endpoint", () => {
     await endpoint.close();
   });
 
+  it("offers takeover only from the verified ticket response and sends it on deliberate retry", async () => {
+    const { endpoint, fetchImpl } = setup();
+    const held = await endpoint.open("range");
+    const takeover = "Q".repeat(43);
+    fetchImpl.mockReset().mockResolvedValueOnce(json({
+      error_code: "takeover_available", takeover, opening_generation: "generation",
+      expires_at: new Date(Date.now() + 15000).toISOString(),
+    }, 409)).mockResolvedValueOnce(json({
+      ticket: token, opening_generation: "generation", expires_at: new Date(Date.now() + 15000).toISOString(),
+    }, 201)).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code: "takeover_available", takeover });
+    expect(fetchImpl.mock.calls[0][1].body).toBe('{"opening_generation":"generation"}');
+    expect(await endpoint.openVoice(held, { ...voiceOptions(), takeover })).toEqual({ token });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ opening_generation: "generation", takeover });
+    await endpoint.close();
+  });
+
+  it.each([
+    [{ error_code: "busy" }, "busy"],
+    [{ error_code: "takeover_stale" }, "takeover_stale"],
+    [{ error_code: "takeover_available", takeover: token, opening_generation: "other" }, "protocol"],
+  ])("keeps a conflict without a valid takeover choice from authorizing one", async (response, code) => {
+    const { endpoint, fetchImpl, createWebSocket } = setup();
+    const held = await endpoint.open("range");
+    fetchImpl.mockReset().mockResolvedValueOnce(json(response, 409))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code });
+    expect(createWebSocket).not.toHaveBeenCalled();
+    await endpoint.close();
+  });
+
   it("requires an enabled exact Opening and selected device before ticket issuance", async () => {
     const { endpoint, fetchImpl } = setup();
     const held = await endpoint.open("range");
@@ -91,7 +122,10 @@ describe("HTTPS voice endpoint", () => {
 });
 
 describe("voice credential renewal", () => {
-  it("continues for the same authorized Opening after bearer rotation and stops when PATCH loses support", async () => {
+  it.each([
+    { ...enabled, transport: {} },
+    { ...enabled, greeting: { ...enabled.greeting, voice: { ...enabled.greeting.voice, controls: 2 } } },
+  ])("continues after bearer rotation and stops when the renewed voice contract changes", async (changed) => {
     vi.useFakeTimers();
     let bearer = "original";
     const newOpening = (value) => ({ ...value, grant_expires_at: new Date(Date.now() + 30000).toISOString() });
@@ -101,7 +135,7 @@ describe("voice credential renewal", () => {
     const fetchImpl = vi.fn(async (_url, options) => {
       if (options.method === "PATCH") {
         renewals += 1;
-        return json(newOpening(renewals === 1 ? enabled : { ...enabled, transport: {} }));
+        return json(newOpening(renewals === 1 ? enabled : changed));
       }
       if (options.method === "DELETE") return new Response(null, { status: 204 });
       if (options.body?.includes("opening_generation")) return json({ ticket: token,

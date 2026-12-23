@@ -1,0 +1,207 @@
+import { createToolDispatch } from "./toolDispatch.js";
+
+const OFF = Object.freeze({
+  connection: "off", mic: "released", playback: "idle", hold: false, pressed: false,
+  inputLevel: 0, outputLevel: 0, canTakeOver: false, error: null,
+});
+const PRESS_TIMEOUT = 60_000;
+const micErrors = { mic_denied: "denied", mic_lost: "lost" };
+const safeLevel = (value) => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+
+export function createVoiceController({ connect } = {}) {
+  let snapshot = Object.freeze({
+    ...OFF, enabled: false, canStart: false, mode: "open", muted: false, shortcut: null, destination: null,
+  });
+  let providerDeviceId = null;
+  let attempt;
+  let takeover;
+  let press;
+  let pressTimer;
+  let requireUnmute = false;
+  let toolRegistration = {};
+  const listeners = new Set();
+  const publish = (patch, apply = () => {}) => {
+    const changed = Object.entries(patch).some(([key, value]) => snapshot[key] !== value);
+    if (changed) snapshot = Object.freeze({ ...snapshot, ...patch });
+    const next = snapshot;
+    apply();
+    if (changed && snapshot === next) {
+      for (const listener of listeners) listener(snapshot);
+    }
+  };
+
+  const canSend = ({ connection, muted, mode } = snapshot) => connection === "live" && !muted
+    && (mode === "ptt" ? Boolean(press) : !requireUnmute);
+
+  function updateInput(patch = {}) {
+    const next = { ...snapshot, ...patch };
+    const live = next.connection === "live";
+    const enabled = canSend(next);
+    publish({ ...patch, ...(live ? { mic: enabled ? "ready" : "muted" } : {}),
+      ...(!enabled ? { inputLevel: 0 } : {}), pressed: Boolean(press) }, () => attempt?.session?.capture(enabled));
+  }
+
+  function clearPress() {
+    press = null;
+    clearTimeout(pressTimer);
+  }
+
+  function release(owner) {
+    if (!press || (owner !== undefined && owner !== press)) return;
+    clearPress();
+    updateInput();
+  }
+
+  function retireAttempt() {
+    const ended = attempt;
+    attempt = null;
+    clearPress();
+    ended?.session?.capture(false);
+    ended?.tools.cancelAll("cancelled");
+    ended?.lifetime.abort();
+    ended?.session?.close();
+  }
+
+  function finish(error = null, configuration = {}) {
+    retireAttempt();
+    const details = failureDetails(error);
+    takeover = details.takeover ?? null;
+    if (error) requireUnmute = true;
+    publish(error ? { ...OFF, ...configuration, connection: "failed", error: details.code,
+      mic: micErrors[details.code] ?? "released", canTakeOver: Boolean(takeover) } : { ...OFF, ...configuration });
+  }
+
+  function setMuted(muted) {
+    if (typeof muted !== "boolean") return;
+    if (!muted) requireUnmute = false;
+    clearPress();
+    updateInput({ muted });
+  }
+
+  function setMode(mode) {
+    if (!["open", "ptt"].includes(mode) || mode === snapshot.mode) return;
+    const active = attempt;
+    clearPress();
+    active?.session?.capture(false);
+    if (active === attempt) updateInput({ mode });
+  }
+
+  function setShortcut(shortcut) {
+    if (shortcut === snapshot.shortcut) return;
+    release();
+    publish({ shortcut });
+  }
+
+  function beginPress(owner) {
+    if (!owner || press || snapshot.connection !== "live" || snapshot.mode !== "ptt" || snapshot.muted) return false;
+    press = owner;
+    pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
+    updateInput();
+    return press === owner;
+  }
+
+  function setHold(hold) {
+    if (snapshot.connection !== "live" || typeof hold !== "boolean" || hold === snapshot.hold) return;
+    const active = attempt;
+    publish(hold ? { hold, playback: "idle", outputLevel: 0 } : { hold }, () => {
+      if (hold) active.tools.cancelAll("held");
+      active.session.hold(hold);
+    });
+  }
+
+  function configure({ enabled = snapshot.enabled, providerDeviceId: device = providerDeviceId,
+    canStart = enabled && Boolean(device), destination = snapshot.destination } = {}) {
+    const changedDevice = device !== providerDeviceId;
+    providerDeviceId = device;
+    const patch = { enabled, canStart, destination };
+    if (!enabled) requireUnmute = false;
+    if (!enabled || changedDevice) finish(null, patch);
+    else publish(patch);
+  }
+
+  function makeAttempt() {
+    const lifetime = new AbortController();
+    const current = () => attempt?.lifetime === lifetime;
+    const isLive = () => current() && snapshot.connection === "live";
+    const registration = toolRegistration;
+    const tools = createToolDispatch({ ...registration, signal: lifetime.signal,
+      isLive, isHeld: () => snapshot.hold, isRegistered: () => registration === toolRegistration });
+    return { lifetime, current, tools };
+  }
+
+  const mayStart = (replace) => !attempt && snapshot.enabled && snapshot.canStart && (!replace || takeover);
+
+  function start({ takeover: replace = false, destination = null } = {}) {
+    if (!mayStart(replace)) return;
+    if (destination !== snapshot.destination) { finish("destination_changed"); return; }
+    const existing = replace ? takeover : null;
+    takeover = null;
+    const opening = makeAttempt();
+    attempt = opening;
+    publish({ ...OFF, connection: "opening", mic: "requesting" });
+    if (opening.current()) return openSession(opening, existing);
+  }
+
+  async function openSession(opening, existing) {
+    try {
+      const session = connect({ ...callbacks(opening), providerDeviceId, takeover: existing,
+        signal: opening.lifetime.signal, destination: snapshot.destination });
+      if (!opening.current()) { session.close(); return; }
+      opening.session = session;
+      await session.ready;
+      if (!opening.current()) return;
+      updateInput({ connection: "live" });
+    } catch (error) {
+      if (opening.current()) finish(error ?? "voice_failed");
+    }
+  }
+
+  function callbacks({ current, tools }) {
+    return {
+      canSend: () => current() && canSend(),
+      canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
+      onMicLevel: (level) => { if (current() && canSend()) publish({ inputLevel: safeLevel(level) }); },
+      onPlaybackLevel: (level) => {
+        if (!current() || snapshot.hold) return;
+        const outputLevel = safeLevel(level);
+        publish({ outputLevel, playback: outputLevel ? "playing" : "idle" });
+      },
+      onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
+      schema: tools.schema, onToolCall: tools.dispatch, onToolRetired: tools.retire,
+    };
+  }
+
+  function setToolCallHandler(handler, { tools } = {}) {
+    const registration = { handler, tools };
+    attempt?.tools.cancelAll("cancelled");
+    toolRegistration = registration;
+    return () => {
+      if (toolRegistration === registration) setToolCallHandler(null);
+    };
+  }
+
+  return {
+    configure, start, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
+    state: () => snapshot, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    setMuted, setMode, setHold, setShortcut, press: beginPress, release, setToolCallHandler,
+  };
+}
+
+function failureDetails(error) {
+  if (typeof error === "string") return { code: error };
+  if (!error) return { code: null };
+  const code = error.code || error.message || "voice_failed";
+  return { code, takeover: code === "takeover_available" ? error.takeover : null };
+}
+
+// The application installs its browser adapter once. Settings and views share this instance.
+let connectSession;
+export const voiceController = createVoiceController({ connect: (options) => connectSession(options) });
+export function installVoiceSession(connect) {
+  connectSession = connect;
+  return () => {
+    if (connectSession !== connect) return;
+    voiceController.stop();
+    connectSession = null;
+  };
+}

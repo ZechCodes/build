@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, Weak,
@@ -31,8 +32,8 @@ use super::{
 };
 use crate::{
     execution::session::{
-        AuthorizationLease, DeliveryError, EncodedEvent, EventBinding, EventSink, SessionLease,
-        StreamClass,
+        AuthorizationLease, DeliveryError, EncodedEvent, EventBinding, EventSink, HttpIdentity,
+        SessionLease, StreamClass,
     },
     http::{
         listener::{
@@ -47,6 +48,7 @@ use crate::{
 pub(super) const TICKET_PATH: &str = "/v1/voice-tickets";
 pub(super) use crate::http::listener::terminal_upgrade::VOICE_PATH;
 const MAX_AGE: Duration = Duration::from_secs(15);
+const HANDOFF_WAIT: Duration = Duration::from_secs(2);
 const MAX_PENDING: usize = 128;
 const MAX_FAMILY_PENDING: usize = 8;
 const ISSUE_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,6 +75,8 @@ impl Default for VoiceTickets {
 struct Registry {
     pending: HashMap<DigestBytes, PendingTicket>,
     last: HashMap<String, LastBinding>,
+    active: Weak<VoiceAdmission>,
+    handoff: Option<DigestBytes>,
     full_at: HashMap<String, Instant>,
 }
 
@@ -90,6 +94,13 @@ struct PendingTicket {
     predecessor: Option<EventBinding>,
     mint_live: Arc<AtomicBool>,
     tools: ToolDefinitions,
+    kind: TicketKind,
+}
+
+enum TicketKind {
+    Start,
+    Offer(Weak<VoiceAdmission>),
+    Handoff,
 }
 
 impl PendingTicket {
@@ -108,9 +119,15 @@ impl Registry {
     fn reap(&mut self, now: Instant) {
         self.pending.retain(|_, ticket| ticket.is_live(now));
         self.full_at.retain(|_, full_at| *full_at > now);
+        if self
+            .handoff
+            .is_some_and(|digest| !self.pending.contains_key(&digest))
+        {
+            self.handoff = None;
+        }
     }
 
-    fn issue(&mut self, mut ticket: PendingTicket, now: Instant) -> HttpResult<String> {
+    fn issue(&mut self, mut ticket: PendingTicket, now: Instant) -> HttpResult<IssuedTicket> {
         self.reap(now);
         let family = &ticket.authority.identity.family_id;
         let previous = self.pending.iter().find_map(|(digest, pending)| {
@@ -146,8 +163,19 @@ impl Registry {
             .last
             .get(ticket.session.id())
             .map(|last| last.binding.clone());
+        let issued = IssuedTicket {
+            token: URL_SAFE_NO_PAD.encode(raw),
+            digest,
+            expires: ticket.expires,
+            live: ticket.mint_live.clone(),
+            status: match &ticket.kind {
+                TicketKind::Offer(_) => IssuedStatus::Offer,
+                TicketKind::Start => IssuedStatus::Start,
+                TicketKind::Handoff => IssuedStatus::Handoff,
+            },
+        };
         self.pending.insert(digest, ticket);
-        Ok(URL_SAFE_NO_PAD.encode(raw))
+        Ok(issued)
     }
 
     fn charge_issue(&mut self, family: &str, now: Instant) -> HttpResult<()> {
@@ -213,20 +241,27 @@ impl VoiceTickets {
         token: &[u8; TICKET_BYTES],
         origin: SocketOrigin<'_>,
         reserve_model: impl FnOnce() -> HttpResult<P>,
-    ) -> HttpResult<(VoiceAdmission, P)> {
+    ) -> HttpResult<(Arc<VoiceAdmission>, P)> {
         let digest: DigestBytes = Sha256::digest(token).into();
         let mut registry = self.registry.lock().unwrap();
         registry.reap(Instant::now());
         let ticket = registry.pending.get(&digest).ok_or_else(invalid)?;
         validate_redemption(state, ticket, origin)?;
+        if matches!(ticket.kind, TicketKind::Offer(_)) {
+            return Err(invalid());
+        }
+        if registry.handoff.is_some_and(|handoff| handoff != digest) {
+            return Err(busy());
+        }
         let socket_permit = self
             .sockets
             .clone()
             .try_acquire_owned()
             .map_err(|_| overloaded())?;
         let model_permit = reserve_model()?;
-        let admission = bind(state, ticket, socket_permit)?;
-        registry.pending.remove(&digest);
+        let admission = Arc::new(bind(state, ticket, socket_permit)?);
+        registry.active = Arc::downgrade(&admission);
+        registry.remove(&digest);
         registry.last.insert(
             admission.session.id().into(),
             LastBinding {
@@ -239,6 +274,66 @@ impl VoiceTickets {
 }
 
 impl Registry {
+    fn remove(&mut self, digest: &DigestBytes) {
+        self.pending.remove(digest);
+        if self.handoff.as_ref() == Some(digest) {
+            self.handoff = None;
+        }
+    }
+
+    fn choose(
+        &self,
+        ticket: &PendingTicket,
+        choice: Option<&str>,
+        active: Option<&Arc<VoiceAdmission>>,
+        model_busy: bool,
+    ) -> HttpResult<TicketKind> {
+        if let Some(choice) = choice {
+            return self.confirm(ticket, choice, active);
+        }
+        if self.handoff.is_some() {
+            return Err(busy());
+        }
+        if let Some(active) = active {
+            if active.can_be_replaced(ticket) {
+                return Ok(TicketKind::Offer(Arc::downgrade(active)));
+            }
+            return Err(busy());
+        }
+        if model_busy {
+            return Err(busy());
+        }
+        Ok(TicketKind::Start)
+    }
+
+    fn confirm(
+        &self,
+        ticket: &PendingTicket,
+        choice: &str,
+        active: Option<&Arc<VoiceAdmission>>,
+    ) -> HttpResult<TicketKind> {
+        let active = active.ok_or_else(stale)?;
+        let mut raw = [0; TICKET_BYTES];
+        if URL_SAFE_NO_PAD.decode_slice(choice, &mut raw) != Ok(raw.len()) {
+            return Err(stale());
+        }
+        let digest: DigestBytes = Sha256::digest(raw).into();
+        let offered = self.pending.get(&digest).ok_or_else(stale)?;
+        let TicketKind::Offer(target) = &offered.kind else {
+            return Err(stale());
+        };
+        if !target.ptr_eq(&Arc::downgrade(active))
+            || !offered.session.opening().is(ticket.session.opening())
+            || offered.generation != ticket.generation
+            || offered.origin != ticket.origin
+            || !offered.authority.same_credential(&ticket.authority)
+            || !active.can_be_replaced(ticket)
+        {
+            return Err(stale());
+        }
+        Ok(TicketKind::Handoff)
+    }
+
     fn renew(&mut self, session: &SessionLease, fresh: &VerifiedAuthority) {
         let scoped = fresh.ensure_interactive_scope().is_ok();
         self.pending.retain(|_, ticket| {
@@ -396,6 +491,28 @@ impl VoiceAdmission {
             .unwrap_or_else(Instant::now)
     }
 
+    fn can_be_replaced(&self, challenger: &PendingTicket) -> bool {
+        self.is_live()
+            && !self.session.opening().is(challenger.session.opening())
+            && self.proof.current().is_some_and(|current| {
+                same_owner(&current.identity, &challenger.authority.identity)
+            })
+    }
+
+    fn retire_for_takeover(&self) -> bool {
+        self.session
+            .opening()
+            .while_open(|| {
+                if !self.is_live() {
+                    return false;
+                }
+                *self.proof.authority.lock().unwrap() = None;
+                self.proof.changed.notify_waiters();
+                true
+            })
+            .unwrap_or(false)
+    }
+
     async fn ended(&self) {
         loop {
             let changed = self.proof.changed.notified();
@@ -422,28 +539,45 @@ impl Drop for VoiceAdmission {
     }
 }
 
+fn same_owner(previous: &HttpIdentity, current: &HttpIdentity) -> bool {
+    previous.issuer == current.issuer
+        && previous.account_id == current.account_id
+        && previous.device_id == current.device_id
+        && previous.origin == current.origin
+        && previous.endpoint_epoch == current.endpoint_epoch
+        && previous.authorization_epoch == current.authorization_epoch
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IssueRequest {
     opening_generation: String,
     #[serde(default)]
     tools: ToolDefinitions,
+    takeover: Option<String>,
 }
 
 pub(super) async fn create(State(state): State<HttpState>, request: Request) -> Response {
     let Some(mount) = &state.voice else {
         return *invalid();
     };
-    issue_response(&state, &mount.tickets, request, || mount.service.is_busy())
-        .await
-        .unwrap_or_else(|error| *error)
+    issue_response(
+        &state,
+        &mount.tickets,
+        request,
+        || mount.service.is_busy(),
+        || mount.service.when_idle(),
+    )
+    .await
+    .unwrap_or_else(|error| *error)
 }
 
-async fn issue_response(
+async fn issue_response<F: Future<Output = ()>>(
     state: &HttpState,
     tickets: &VoiceTickets,
     request: Request,
     model_busy: impl FnOnce() -> bool,
+    wait_idle: impl FnOnce() -> F,
 ) -> HttpResult<Response> {
     if !state.accepting.load(Ordering::SeqCst) {
         return Err(invalid());
@@ -485,15 +619,62 @@ async fn issue_response(
         authority,
         initiating_origin,
         body.tools,
+        body.takeover.as_deref(),
         model_busy,
     )?;
+    if matches!(issued.status, IssuedStatus::Handoff) {
+        wait_for_handoff(tickets, &output, &issued, wait_idle()).await?;
+    }
     Ok(issue_output(opening, output, issued))
 }
 
 struct IssuedTicket {
     token: String,
+    digest: DigestBytes,
     expires: Instant,
     live: Arc<AtomicBool>,
+    status: IssuedStatus,
+}
+
+enum IssuedStatus {
+    Start,
+    Offer,
+    Handoff,
+}
+
+struct WaitingHandoff<'a> {
+    tickets: &'a VoiceTickets,
+    digest: Option<DigestBytes>,
+}
+
+impl Drop for WaitingHandoff<'_> {
+    fn drop(&mut self) {
+        if let Some(digest) = self.digest {
+            self.tickets.registry.lock().unwrap().remove(&digest);
+        }
+    }
+}
+
+async fn wait_for_handoff(
+    tickets: &VoiceTickets,
+    output: &OutputAuthority,
+    issued: &IssuedTicket,
+    idle: impl Future<Output = ()>,
+) -> HttpResult<()> {
+    let mut waiting = WaitingHandoff {
+        tickets,
+        digest: Some(issued.digest),
+    };
+    let deadline = issued.expires.min(Instant::now() + HANDOFF_WAIT);
+    tokio::select! {
+        biased;
+        _ = output.peer_closed() => Err(busy()),
+        _ = tokio::time::sleep_until(deadline) => Err(busy()),
+        _ = idle => {
+            waiting.digest = None;
+            Ok(())
+        }
+    }
 }
 
 fn mint(
@@ -503,9 +684,14 @@ fn mint(
     authority: VerifiedAuthority,
     origin: String,
     tools: ToolDefinitions,
+    choice: Option<&str>,
     model_busy: impl FnOnce() -> bool,
 ) -> HttpResult<IssuedTicket> {
     let mut registry = tickets.registry.lock().unwrap();
+    registry.reap(Instant::now());
+    // Keep this Arc outside the output gate. Dropping its last reference closes
+    // the binding and takes that gate.
+    let active = registry.active.upgrade().filter(|active| active.is_live());
     opening
         .session
         .opening()
@@ -522,14 +708,15 @@ fn mint(
                 )
                 .min(now + MAX_AGE);
             let live = Arc::new(AtomicBool::new(true));
-            let ticket = PendingTicket {
+            let mut ticket = PendingTicket {
                 authority,
                 session: opening.session.clone(),
                 generation: opening.generation.clone(),
                 origin,
                 expires,
                 predecessor: None,
-                mint_live: live.clone(),
+                mint_live: live,
+                kind: TicketKind::Start,
                 tools,
             };
             if !state.accepting.load(Ordering::SeqCst) || !ticket.is_live(now) {
@@ -538,21 +725,21 @@ fn mint(
             if !opening.voice_scope.load(Ordering::Acquire) {
                 return Err(auth_refusal(super::AuthError::ForbiddenScope).into());
             }
-            if model_busy()
-                || registry
-                    .last
-                    .get(ticket.session.id())
-                    .and_then(|last| last.proof.upgrade())
-                    .is_some_and(|proof| proof.is_live())
-            {
-                return Err(busy());
+            ticket.kind = registry.choose(&ticket, choice, active.as_ref(), model_busy())?;
+            let issued = registry.issue(ticket, now)?;
+            if matches!(issued.status, IssuedStatus::Handoff) {
+                // The challenger and target have distinct Openings. The voice
+                // registry serializes takeovers before either output gate.
+                if !active
+                    .as_ref()
+                    .is_some_and(|active| active.retire_for_takeover())
+                {
+                    registry.remove(&issued.digest);
+                    return Err(stale());
+                }
+                registry.handoff = Some(issued.digest);
             }
-            let token = registry.issue(ticket, now)?;
-            Ok(IssuedTicket {
-                token,
-                expires,
-                live,
-            })
+            Ok(issued)
         })
         .ok_or_else(invalid)?
 }
@@ -566,12 +753,25 @@ fn issue_output(
         token,
         expires,
         live,
+        status,
+        ..
     } = issued;
-    let body = json!({
-        "ticket": token,
+    let mut body = json!({
         "expires_at": grant_expiry(expires),
         "opening_generation": opening.generation,
     });
+    let status = match status {
+        IssuedStatus::Offer => {
+            body["error"] = json!("takeover_available");
+            body["error_code"] = json!("takeover_available");
+            body["takeover"] = json!(token);
+            StatusCode::CONFLICT
+        }
+        _ => {
+            body["ticket"] = json!(token);
+            StatusCode::CREATED
+        }
+    };
     let lifecycle = opening.session.authorization();
     let fence = output.bind(
         Arc::new(move || {
@@ -585,7 +785,7 @@ fn issue_output(
         fence,
     );
     (
-        StatusCode::CREATED,
+        status,
         [
             (
                 header::CONTENT_TYPE,
@@ -615,7 +815,6 @@ fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Respo
             .redeem(state, handshake.ticket(), origin, || {
                 service.reserve().ok_or_else(busy)
             })?;
-    let admission = Arc::new(admission);
     let run = admission.clone();
     let response = upgrade
         .accept_voice(
@@ -629,6 +828,7 @@ fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Respo
                         _ = run.ended() => {},
                         _ = service.run(socket, model_permit, run.tools.clone(), || run.is_live()) => {},
                     }
+                    run.binding.close();
                 })
             },
         )
@@ -669,6 +869,10 @@ fn overloaded() -> Box<Response> {
 
 fn busy() -> Box<Response> {
     refusal(StatusCode::CONFLICT, "busy").into()
+}
+
+fn stale() -> Box<Response> {
+    refusal(StatusCode::CONFLICT, "takeover_stale").into()
 }
 
 #[cfg(test)]

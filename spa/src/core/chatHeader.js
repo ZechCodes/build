@@ -14,6 +14,7 @@ import { railWhoHtml } from "./agentRailRender.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { inboxBackHtml, panelEndHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { ICON_FOLDERS, ICON_GIT_BRANCH } from "./icons.js";
+import { deviceChipHtml } from "./deviceChip.js";
 
 const projectPageHref = (place) =>
   hashFromRoute({ name: "project", projectId: place.projectId, ...(place.deviceId ? { deviceId: place.deviceId } : null) });
@@ -103,24 +104,6 @@ function scopeHtml(scope) {
     title="${label}" aria-label="${label}">${icon}<span>${esc(scope.label)}</span></a>`;
 }
 
-const deviceLabel = (name) => `Device: ${name}`;
-
-/** The compact chip naming the device a conversation is on, after its
- *  project's name. Empty when there is no name to give. */
-export const deviceChipHtml = (name) => (name
-  ? `<span class="chat-head-device" title="${esc(deviceLabel(name))}">${esc(name)}</span>` : "");
-
-/** Name the device on the bar's chip, or put the chip away while its name is
- *  not known. */
-export function syncChatHeaderDevice(panel, name) {
-  const device = panel?.querySelector(".chat-head-device");
-  if (!device || device.textContent === name) return;
-  device.textContent = name;
-  device.hidden = !name;
-  if (name) device.title = deviceLabel(name);
-  else device.removeAttribute("title");
-}
-
 function whoHtml(head) {
   const said = TITLED[Boolean(head.heading?.text)](head);
   return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${harnessIconHtml(head.provider)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
@@ -130,7 +113,7 @@ function whoHtml(head) {
 function crumbsHtml(project) {
   if (!project) return "";
   const label = esc(goToLabel("project", project.name));
-  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation"><a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}" title="${label}" aria-label="${label}">${esc(project.name)}</a><span class="chat-head-device" hidden></span></nav>`;
+  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation"><a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}" title="${label}" aria-label="${label}">${esc(project.name)}</a>${deviceChipHtml()}</nav>`;
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">

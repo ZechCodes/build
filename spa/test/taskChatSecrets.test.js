@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { accountId, descriptor, deviceId, grant, projectId, taskId } from "./taskSecretFixtures.js";
 import { columns, comment, task } from "./trackerWireFixture.js";
+import { fakeRecorder, mockVoiceBrowser, READY } from "./voiceRecorderFake.js";
 
 const runtime = vi.hoisted(() => ({ context: null, opening: null, greetings: new Set() }));
 vi.mock("@build/secure-transport", async original => ({
@@ -83,7 +84,7 @@ beforeEach(async () => {
       ...descriptor, scope: writes("secrets.create").at(-1)?.scope ?? descriptor.scope, status: "revoked", revision: 2,
     });
     if (method === "tasks.comment") return result.promise;
-    if (method === "tasks.attach") return Promise.resolve({ id: "file-1", name: "evidence.txt", mime: "text/plain" });
+    if (method === "tasks.attach") return Promise.resolve({ id: "file-1", name: "evidence.txt", path: "/store/file-1", mime: "text/plain" });
     return hold();
   });
   runtime.context = { active: () => true, deviceId, rpc: call, onModelCatalogChanged: () => () => {}, modelCatalog: async () => null };
@@ -373,6 +374,53 @@ it("never sends the words alone when the chat closes before its saved secret was
     intercept.mockRestore();
     readSupport.mockRestore();
   }
+});
+
+/** An agent that can listen holds the task, and the recorder is a stand-in. */
+async function openForVoice(face) {
+  mockVoiceBrowser();
+  const [settings, recordings] = await Promise.all([
+    import("../src/core/settingsRecords.js"), import("../src/core/voiceRecordings.js"),
+  ]);
+  const held = { ...saved, assignee: { kind: "agent", agent_id: "agent-1" } };
+  await modules.cache.writeCached(modules.tracker.taskAddress(deviceId, projectId, taskId), { task: held, timeline: [] });
+  await modules.cache.writeCached(settings.deviceModelsAddress(deviceId), {
+    default_provider: "codex",
+    providers: [{ id: "codex", label: "Codex", efforts: [], models: [{ id: "astra", label: "Astra", audio_input: true }] }],
+  });
+  const recorder = recordings.voiceRecorderFor(JSON.stringify([deviceId, projectId, taskId]), fakeRecorder);
+  const projectKey = `${deviceId}|${projectId}`;
+  open(face, { feed: () => ({
+    workspaces: [{ id: "ws-1", workspace_id: "ws-1", name: "voice", projectKey, entity_id: "run-1" }],
+    items: [{ kind: "branch", projectKey, run_id: "run-1", agents: [{ id: "agent-1", ordinal: 1, provider: "codex", model: "astra" }] }],
+  }) });
+  await vi.waitFor(() => expect(find(".composer-mic")?.getAttribute("aria-disabled")).toBe("false"));
+  return recorder;
+}
+
+it.each(["chat", "page"])("sends a recording without the staged secret, which stays for the words beside it (%s)", async face => {
+  const recorder = await openForVoice(face);
+  await stage();
+  type("Words for later");
+  recorder.move(READY);
+  await vi.waitFor(() => expect(find(SEND).disabled).toBe(false));
+  find(SEND).click();
+  await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(1));
+  expect(writes("tasks.comment")[0]).toEqual({ task_id: taskId, body: "", attachments: [expect.objectContaining({ id: "file-1" })] });
+  expect((await journal()).attempt).toBeNull();
+  const recording = result;
+  result = Promise.withResolvers();
+  recording.resolve({});
+  await vi.waitFor(() => expect(recorder.state().phase).toBe("idle"));
+  await vi.waitFor(() => expect(field().readOnly).toBe(false));
+  expect(find(CHIP)).toBeTruthy();
+  expect(field().value).toBe("Words for later");
+
+  await vi.waitFor(() => expect(find(SEND).disabled).toBe(false));
+  find(SEND).click();
+  await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(2));
+  expect(writes("tasks.comment")[1]).toMatchObject({ body: "Words for later", secret_ids: [descriptor.secret_id] });
+  expect(writes("tasks.comment")[1].attachments).toBeUndefined();
 });
 
 it("discards the draft and its secret together, once the reader agrees", async () => {

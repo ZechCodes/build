@@ -376,7 +376,8 @@ const sourceFingerprintParts = {
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
   // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
-  "core/archivedProjectView.js": ["e19327af", "ce98f93f", "8ef66156", "ca8f485a", "c619bb03", "0fd1ddb8", "33c445ed", "c5df52fc"],
+  // #367: the lock that holds nothing also answers readOnly; the archive-fenced caller is unchanged.
+  "core/archivedProjectView.js": ["90b61374", "fdce1b80", "6125ba53", "ecb83a45", "35025254", "512593bc", "2b17414e", "b9f168aa"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -594,6 +595,8 @@ const sourceFingerprintParts = {
   // #1289: the task page uses existing audit and revoke resources with the task selector.
   "core/taskSecretAudit.js": ["c39132ab", "6aca052f", "884dd92c", "958256ac", "1b80509e", "fd112924", "3a514b4b", "9c41858d"],
   // #1288: metadata-only composer journal and existing task receipt endpoints.
+  // #367: taskCommentSecrets.js mounts this form for both comment boxes. It names no method and makes no call:
+  // it hands state.callRpc on unwrapped, and target "comment" dispatches tasks.comment here.
   "core/taskSecretForm.js": ["16fff52c", "a75a1a58", "3aa08d65", "b5e251e5", "41a4ee1c", "83a65b0c", "7211ad49", "08bb99d9"],
   "core/taskSecretSubmission.js": ["2e787bb5", "823c2674", "32850b60", "6b2d3a39", "21ece0ff", "98b6b9e6", "c1b2c5a9", "72bf34c2"],
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
@@ -618,15 +621,18 @@ const sourceFingerprintParts = {
   // Task chat shares its page's read cursors, ask, comment, body and attachment routes.
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
   // #303: the unread Back badge follows a local count; no RPC or method producer.
-  "core/conversationHost.js": ["51821759", "988a3c41", "d6a9db57", "bbd0b024", "64b1fe25", "f0ac4f0b", "6e70264c", "83f52755"],
+  // #367: passes the archive lock's readOnly to the task chat; context.rpc is still its only caller.
+  "core/conversationHost.js": ["bd1dc813", "259cfbe2", "b9f79448", "58279340", "79cf34c7", "7d85025e", "9fa4ee58", "9a8385b7"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/taskChatComposer.js": ["90be43a9", "830b58b2", "bd2620a3", "fa2248a7", "6d240e0b", "d6711063", "8f8e4c12", "2429c8a7"],
+  // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
+  "core/taskChatComposer.js": ["293fce4e", "08a42e34", "434d9b13", "d7ecd886", "6a2b8875", "0ebf1be3", "979e35f3", "4eea81fa"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
-  "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
+  // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
+  "core/taskChatTranscript.js": ["8b76e59b", "ac7d2ff0", "a7d2a0e8", "1a104eb9", "c4741505", "acf858cb", "a75bd0e8", "cdca4912"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
@@ -666,7 +672,8 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["4e5bfbc0", "8ed72a1e", "d7575d80", "7315d427", "9cecfa84", "73196d0e", "98f6f975", "433c2e81"],
+  // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
+  "core/trackerTaskPage.js": ["55f240c8", "4d524810", "34d490b3", "4c7437b9", "b8852e0b", "492b922b", "bc19c89b", "778530fd"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

@@ -3,49 +3,24 @@
 // together. The choice is a draft until Apply; Cancel, Escape and a press
 // outside all drop it.
 
-import {
-  modelFamilyName,
-  modelMenuNote,
-  modelMenuSelection,
-  modelMenuTitle,
-  modelSelectorOptions,
-  reasoningSelectorOptions,
-  shortModelLabel,
-} from "./agentChoice.js";
+import { modelFamilyName, modelMenuSelection, modelMenuTitle, shortModelLabel } from "./agentChoice.js";
+import { paintOptions } from "./composerSettingsOptions.js";
 import { openComposerPopover } from "./composerPopover.js";
 import { ICON_CHEVRON_DOWN } from "./icons.js";
-import { esc } from "./text.js";
 
-const valueOf = (option) => option.id.slice(option.id.indexOf(":") + 1);
-
-const radioHtml = (name, option) => `<label class="composer-option">
-  <input type="radio" name="${name}" value="${esc(valueOf(option))}"${option.selected ? " checked" : ""}>
-  <span>${esc(option.label)}</span>
-</label>`;
-
-const groupHtml = (field, title, options) => (options.length
-  ? `<fieldset class="composer-options" data-settings-field="${field}">
-      <legend>${title}</legend>
-      <div class="composer-options-list">${options.map((option) => radioHtml(`composer-${field}`, option)).join("")}</div>
-    </fieldset>`
-  : "");
-
-// A machine that has not answered yet, on a browser that never held its list.
-const NO_MODELS_HTML = '<p class="model-update-note">The models haven’t loaded yet.</p>';
-
-function optionsHtml({ catalog, provider, activeModel, activeEffort }, draft) {
-  const note = modelMenuNote(catalog, provider);
-  const models = modelSelectorOptions(catalog, provider, draft.model ? draft : { ...draft, model: activeModel });
-  return `${groupHtml("model", "Model", models) || NO_MODELS_HTML}
-    ${groupHtml("effort", "Reasoning", reasoningSelectorOptions(catalog, provider, draft, activeModel, activeEffort))}
-    ${note ? `<p class="model-update-note">${esc(note)}</p>` : ""}`;
-}
-
-const settingsHtml = (standing, draft) => `<div class="composer-settings-body">${optionsHtml(standing, draft)}</div>
+const SETTINGS_HTML = `<div class="composer-settings-body"></div>
   <div class="composer-settings-actions">
     <button type="button" class="btn mini" data-settings="cancel">Cancel</button>
     <button type="button" class="btn mini primary" data-settings="apply">Apply</button>
   </div>`;
+
+/** The popover as it opens: everything already held, before anything is asked. */
+function settingsHtml(document, standing, draft) {
+  const shell = document.createElement("div");
+  shell.innerHTML = SETTINGS_HTML;
+  paintOptions(shell.firstElementChild, standing, draft);
+  return shell.innerHTML;
+}
 
 const chosenInput = (list, name) => list.querySelector(`input[name="${name}"]:checked`);
 
@@ -61,9 +36,10 @@ function revealChosen(list, name) {
 const sameChoice = (left, right) =>
   ["provider", "model", "effort", "activeModel", "activeEffort"].every((key) => left[key] === right[key]);
 
-/** `onChoose(choice)` hears an applied choice. `hold()` keeps the composer as
+/** `onChoose(choice)` hears an applied choice, and `onOpen()` the popover
+ *  opening, once it shows the options it has. `hold()` keeps the composer as
  *  it stands while the popover is open and returns the release. */
-export function mountComposerSettings(slot, { onChoose, hold = () => () => {} }) {
+export function mountComposerSettings(slot, { onChoose, onOpen = () => {}, hold = () => () => {} }) {
   let standing = null;
   let draft = null;
   let popover = null;
@@ -86,16 +62,12 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
 
   const optionsList = () => popover.element.querySelector(".composer-settings-body");
 
-  /** Redraw the options where the reader left them: same scroll, same focus. */
-  const paintPopover = () => {
+  /** Redraw the options where the reader left them. `refreshed`: the catalog
+   *  is what changed, so models that come and go are seen to. */
+  const paintPopover = (refreshed = false) => {
     const list = optionsList();
-    const { scrollTop } = list;
-    const focused = list.querySelector("input:focus")?.name;
     const arriving = !list.querySelector("input");
-    list.innerHTML = optionsHtml(standing, draft);
-    popover.place();
-    list.scrollTop = scrollTop;
-    if (focused) chosenInput(list, focused)?.focus({ preventScroll: true });
+    paintOptions(list, standing, draft, { place: popover.place, animate: refreshed && !arriving });
     if (arriving) revealChosen(list, "composer-model");
   };
 
@@ -112,7 +84,7 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
     draft = { ...standing.choice };
     const release = hold();
     popover = openComposerPopover({
-      anchor: button, label: "Model settings", className: "composer-settings", html: settingsHtml(standing, draft),
+      anchor: button, label: "Model settings", className: "composer-settings", html: settingsHtml(slot.ownerDocument, standing, draft),
       onClose: () => { popover = null; draft = null; release(); },
     });
     popover.element.addEventListener("change", ({ target }) => {
@@ -126,6 +98,7 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
       PRESSES[target.closest("[data-settings]")?.dataset.settings]?.();
     });
     revealChosen(optionsList(), "composer-model");
+    onOpen();
   };
 
   button.addEventListener("click", () => {
@@ -134,10 +107,10 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
   });
 
   /** An open popover keeps its draft, unless its models are no longer the ones on offer. */
-  const refreshPopover = (moved) => {
+  const refreshPopover = (moved, refreshed) => {
     if (!popover) return;
     if (moved) popover.close();
-    else paintPopover();
+    else paintPopover(refreshed);
   };
 
   return {
@@ -145,9 +118,10 @@ export function mountComposerSettings(slot, { onChoose, hold = () => () => {} })
       const next = { catalog, provider, choice, model: choice.model || "", effort: choice.effort || "", activeModel, activeEffort };
       if (standing && standing.catalog === catalog && sameChoice(standing, next)) return;
       const moved = standing && standing.provider !== provider;
+      const refreshed = standing && standing.catalog !== catalog;
       standing = next;
       paintButton();
-      refreshPopover(moved);
+      refreshPopover(moved, refreshed);
     },
     dispose() { popover?.close(); },
   };

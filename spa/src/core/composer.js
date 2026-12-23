@@ -346,13 +346,14 @@ export function composerHtml({
 /// Wire the model button on the composer's left: what the NEXT turn will run
 /// on. `onChoose(next)` gets the whole reconciled choice — the caller decides
 /// where it goes, which is the bridge for an agent that exists and a draft for
-/// one the first send will create. `set(catalog, provider, choice)` paints it.
-export function mountComposerModelMenu(root, { ids, onChoose }) {
+/// one the first send will create. `onOpen()` hears the settings open, once
+/// they stand. `set(catalog, provider, choice)` paints it.
+export function mountComposerModelMenu(root, { ids, onChoose, onOpen }) {
   const slot = root.querySelector(`#${composerPartIds(ids.input).modelMenu}`);
   if (!slot) return null;
   const input = root.querySelector(`#${ids.input}`);
   const hold = () => composerExpansionOf(input)?.hold() || (() => {});
-  return { ready: Promise.resolve(), ...mountComposerSettings(slot, { onChoose, hold }) };
+  return { ready: Promise.resolve(), ...mountComposerSettings(slot, { onChoose, onOpen, hold }) };
 }
 
 // ---- the tray -------------------------------------------------------------

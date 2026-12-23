@@ -7,7 +7,9 @@ import { sidePanelAtRest } from "./hostedChatShell.mjs";
 
 const modules = {
   ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
-  voice: "src/core/voiceAgent/controls.js",
+  voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
+  controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/legacyPreference.js",
+  http: "src/core/httpConnections.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
@@ -242,4 +244,105 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
     await strip.tap();
     expect(await tray.isVisible()).toBe(true);
   }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
+const ACCOUNT = "11111111-1111-4111-8111-111111111111";
+
+async function mountRuntimeFixture(accountId) {
+  const { app, cache, controller, contexts, http, preference, runtime, toolbar, voice } = window.__layoutModules;
+  const deviceId = "flow-device";
+  const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
+  const listing = app.App.devices.map((device) => device.id === deviceId ? { ...device, transport } : device);
+  app.App.devices = listing;
+  await cache.writeCached(cache.DEVICES_ADDRESS, listing);
+  const support = { adapter: "edgeinstant", model: "Fixture voice", controls: 2 };
+  const stats = { grants: 0, openings: 0, closed: 0, pcm: 0, rejected: 0 };
+  let syntheticAudio;
+  let track;
+  let gateOpen = false;
+  navigator.mediaDevices.getUserMedia = async () => {
+    stats.grants++;
+    syntheticAudio = new AudioContext();
+    const tone = syntheticAudio.createOscillator();
+    const destination = syntheticAudio.createMediaStreamDestination();
+    tone.connect(destination);
+    tone.start();
+    [track] = destination.stream.getAudioTracks();
+    return destination.stream;
+  };
+  const epoch = { bridge_epoch: "voice-fixture-epoch" };
+  const context = contexts.adoptDeviceSession({
+    deviceId, transport: "http", call: async () => ({}), close() {},
+    transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test",
+    voiceSupport: () => support, bridgeEpoch: { current: () => epoch },
+    async openVoice() {
+      stats.openings++;
+      return {
+        setInputGate(open) { gateOpen = open; return true; },
+        sendAudio(_pcm, current) {
+          if (gateOpen && current()) stats.pcm++;
+          else stats.rejected++;
+          return true;
+        },
+        consumed: () => true, setHold() {}, interrupt() {},
+        close() { stats.closed++; void syntheticAudio.close(); },
+      };
+    },
+  });
+  const authority = contexts.greetingInFlight(context);
+  contexts.adoptBridgeSelection(context, { version: "3.62.0" }, { capabilities: {
+    writes: { epoch: true }, voice: { duplex: true },
+  } }, authority);
+  toolbar.initToolbar();
+  voice.mountVoiceControls(controller.voiceController);
+  runtime.mountVoiceRuntime();
+  await preference.saveLegacyVoiceFlag(accountId, true, () => true);
+  window.__voiceRuntimeEvidence = {
+    stats, trackState: () => track?.readyState, state: controller.voiceController.state,
+    disable: () => preference.saveLegacyVoiceFlag(accountId, false, () => true),
+    hide() {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, ACCOUNT);
+    const phone = width === 375;
+    if (phone) await page.locator(".voice-strip").click();
+    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    await controls.getByRole("button", { name: "Start voice" }).click();
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.grants)).toBe(0);
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().error || window.__voiceRuntimeEvidence.stats.pcm >= 2);
+    const started = await page.evaluate(() => ({ state: window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats }));
+    expect(started, JSON.stringify(started)).toMatchObject({ state: { connection: "live" }, stats: { grants: 1, openings: 1 } });
+    await controls.getByRole("button", { name: "Mute microphone" }).click();
+    const gated = await page.evaluate(() => window.__voiceRuntimeEvidence.stats.pcm);
+    await page.waitForTimeout(140);
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.pcm)).toBe(gated);
+    await controls.getByRole("button", { name: "Unmute microphone" }).click();
+    await page.waitForFunction((count) => window.__voiceRuntimeEvidence.stats.pcm > count, gated);
+    await page.evaluate(async () => {
+      await window.__flowNavigate({ name: "project", projectId: "p", deviceId: "other-device",
+        tab: "changes", sourceId: "code" });
+      window.__layoutModules.toolbar.toolbarRouteChanged();
+    });
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.openings)).toBe(1);
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state().connection)).toBe("live");
+    await page.evaluate(() => window.__voiceRuntimeEvidence.hide());
+    if (!phone) {
+      expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state().connection)).toBe("live");
+      await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+    }
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.trackState())).toBe("ended");
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats)).toMatchObject({
+      grants: 1, openings: 1, closed: 1, rejected: 0,
+    });
+  }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);

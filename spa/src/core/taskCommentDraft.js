@@ -323,7 +323,7 @@ function claimedParts(held, operationId, captured) {
 
 function matchingLegacyParts(held, claim, fallbackBody) {
   if (claim?.parts?.length === 0) return [];
-  return held.body === (claim?.body ?? fallbackBody) ? draftBodyParts(held) : [];
+  return held.body?.trim() === (claim?.body ?? fallbackBody)?.trim() ? draftBodyParts(held) : [];
 }
 
 function settleDraft(address, active, operationId, sentFiles, applied, captured) {

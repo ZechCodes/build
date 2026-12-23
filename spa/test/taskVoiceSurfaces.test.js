@@ -222,6 +222,35 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     expect((await storedDraft()).body).toBe("good morning everyone");
   });
 
+  it.each([
+    ["plain text", "hello"],
+    ["a trailing newline", "hello\n"],
+    ["a trailing space", "hello "],
+    ["a leading space", " hello"],
+  ])("clears a sent draft from the released app with %s", async (_kind, body) => {
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    const queue = await queueComments(() => ({}));
+    const operationId = crypto.randomUUID();
+    try {
+      // The released app saved the typed body and queued the trimmed body.
+      await writeUiRecord(draftAddress, { body, submittedOperationId: operationId });
+      await queue.submit("tasks.comment", { task_id: "task-1", body: "hello" }, {
+        operationId, owner: OWNER, draft: { body: "hello", attachments: [], files: [] },
+      });
+      queue.confirm(operationId, { state: "succeeded" });
+      await vi.waitFor(async () => expect((await queue.service.get(operationId))?.state).toBe("succeeded"));
+
+      await mount({ writeOperations: queue.service });
+      await vi.waitFor(async () => expect((await storedDraft()).submittedOperationId).toBeUndefined());
+      expect((await storedDraft()).body).toBe("");
+      await vi.waitFor(() => expect(field().value).toBe(""));
+      expect(send().disabled).toBe(true);
+      expect(queue.raws).toHaveLength(1);
+    } finally {
+      await queue.service.close();
+    }
+  });
+
   it.each(["succeeded", "failed"])("reconciles an uploaded file from the durable recording in a new view: %s", async (status) => {
     const result = Promise.withResolvers();
     const queue = await queueComments(() => ({}));

@@ -223,16 +223,23 @@ bounds, offsets and decoded size. Reject gaps, duplicates and wrong direction. D
 IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff close the stream.
 
 - **V1 fixed limits.** Cap a Build message including fragments at 16 KiB, local provider JSON at
-  256 KiB. Per direction allow three pending 40 ms blocks and eight small controls (≤8 KiB each).
-  Pace output in real time. Bound browser sends and worklet transfers. End voice on full queues,
-  oversize, stale input (>120 ms queued) or stalled writes (1 s). No catch-up burst. Check cancellation
-  before handoff. Cap total application-owned voice buffers, including codecs and in-flight copies,
-  at 2 MiB per endpoint per session. Track TLS/kernel memory separately. Validate actual provider
-  burst sizes with lab traces. Allow a separate fixed queue of six decoded provider deltas (80 ms
-  each, 23,040 PCM bytes within the total cap) ahead of the paced sender. Across the five #1885
-  traces, 1,920-sample deltas reached up to 457 ms of simulated backlog at real-time drain
+  256 KiB. The capture worklet holds three transferable 40 ms blocks. It drops input when all
+  credits are in use, and the renderer discards capture older than 120 ms. Bound browser outbound
+  buffering at 12 KiB for media plus 1 KiB for controls. Drop new capture while media cannot fit.
+  The bridge accepts up to 26 input blocks/s with a 12-block burst and forwards up to 25.25 blocks/s
+  with a three-block burst. It consumes sequence and sample positions on valid dropped input without
+  retaining a catch-up queue. The forwarding rate leaves headroom for a capture clock 0.1% fast.
+  The browser playback queue holds eleven blocks (440 ms) and renders a 300 ms delivery burst in
+  order. Drop playback beyond the cap and clear the queue immediately on interruption. Keep the
+  reported rendered prefix before any gap. End voice on oversized messages, arrival floods,
+  one second without fresh capture, one second without playback progress while audio is queued,
+  or a write or media send stalled for one second. Check cancellation before handoff.
+  Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per
+  endpoint per session. Track TLS/kernel memory separately. Ahead of the paced sender the bridge
+  holds twelve 40 ms blocks, enough for six 80 ms provider deltas (23,040 PCM bytes). Across the five
+  #1885 traces, 1,920-sample deltas reached up to 457 ms of simulated backlog at real-time drain
   (add 80 ms at each arrival after subtracting elapsed time down to zero). Flush on interruption.
-  Replay these before choosing a smaller queue.
+  Replay these before choosing a smaller bridge queue.
 - **From V2.** Tag mute and cut generations. Drop obsolete media before sequencing, reserve
   control space and prioritize cuts. Watch `bufferedAmount` and Rust `outstanding_bytes`. Yield
   to app/term backlog. Shed voice first under sustained contention.
@@ -344,7 +351,8 @@ encoding and immediately before browser send. Keep final mic handoff in the rend
 A mute cannot retract packets already handed off. Cancel unsent native queues too.
 
 Play with a separate worklet and bounded ring, resampling to the actual output rate. Start around 40 ms,
-adapt within 20–80 ms, hard cap 120 ms. Underflow renders zeros and freezes the source cursor. Tag each
+adapt within 20–80 ms during normal delivery and keep the 440 ms V1 cap for catch-up bursts.
+Underflow renders zeros and freezes the source cursor. Tag each
 render span with context frame interval, source interval, resampling phase, item and playback generation.
 A cut invalidates that generation, silences at the next quantum, clears queued frames and returns the
 last rendered boundary. Do not pre-schedule whole responses.
@@ -634,8 +642,9 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Goal** — Desktop Chromium on another computer, dev SPA, fixed EdgeIn on The Beast, HTTPS Voice WSS
   only. Confirm the live Opening first. Both opt-ins, Cloudflare notice before Start, temporary Start
   and Stop only. Attempt the configured service on Start and surface failure or busy. Keep capture
-  live during output. Use a 24 kHz `AudioContext`, fixed bounded queues, paced output and end voice
-  on overflow. On interruption cut playback locally, then truncate at a deliberately low count of
+  live during output. Use a 24 kHz `AudioContext`, bounded queues and paced output. Recover from a
+  brief stall and end voice on sustained stalls or floods. On interruption cut playback locally,
+  then truncate at a deliberately low count of
   rendered samples, zero if unknown. Claim no heard-position accuracy.
 - **Depends** — Base for development, #1885's verified runtime and listener for real passes.
 - **Owns** — `main.rs`, `config.rs`, `voice/{mod,slot,edgeinstant,wire}.rs`, API version and greeting
@@ -650,7 +659,9 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
   slot, lost session and renewal through rotation on the same model session. End on lost write scope,
   changed family or epoch. Exercise permission denial, late tracks, competing recorder, repeated Stop,
   tab close, sign-out and lost connection. Confirm mic, socket and slot release. Replay synthetic
-  traces, slow peer, one duplex pass holding the app mutex and compare terminal echo on/off with sync.
+  traces, one 300 ms pause at each media stage, a capture clock 0.1% fast, a playback burst rendered
+  in full and sustained stall teardown. Run one duplex pass holding the app mutex and compare
+  terminal echo on/off with sync.
   Time one local synthetic run against real EdgeIn. **Human A** covers the remote live check.
 - **Parallel** — Independent fixture preparation. Defer picker, support cache and capability refresh,
   custom resampling, iOS, precise clocks, speech detection, ducking,

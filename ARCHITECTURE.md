@@ -1901,6 +1901,20 @@ or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.
 Processes under the bridge’s OS account can reach the raw provider port, so
 the proof is limited to the verified lab runtime.
 
+The capture worklet has three 40 ms transfer buffers. It drops samples when the
+pool is exhausted, and the browser discards capture older than 120 ms. The
+bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
+25.25 blocks/s with a three-block burst. Dropped input advances validated wire
+positions without adding a provider queue. The forwarding rate accommodates a
+capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
+of control headroom.
+
+The bridge paces provider output, and the browser can retain eleven 40 ms
+playback blocks (440 ms) to play a delayed delivery burst in order. Excess
+output is dropped and interruption clears pending playback. The rendered prefix
+stops at the first gap. One second without fresh capture, playback progress
+while audio is queued, or progress on a blocked send ends voice.
+
 ### Wire versioning and capabilities
 
 Secret attachment wire 3.36.0 (#1003) registers sealed uploads, metadata

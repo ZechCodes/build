@@ -283,7 +283,7 @@ fn workspace_detail_scan_handles_mixed_rows_without_materializing_payloads() {
         alias
     );
     assert_eq!(detail_rows(&previous), retained);
-    assert_eq!(count.registry_scans, 1);
+    assert_eq!(count.registry_scans, 0);
     assert_eq!(
         count.materialized_nodes, 0,
         "dependency selection materialized composed rows: {count:?}"

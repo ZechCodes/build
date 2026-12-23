@@ -2,6 +2,7 @@ use super::cache::{agent_states, captures, owner_sessions, stat_versions, Global
 use super::layout::Layout;
 use super::owner_inputs::ActiveOwnerInputs;
 use super::rows::{self, Row};
+use super::summaries::SummaryUpdate;
 use super::*;
 use crate::app::DigestScope;
 use crate::thread::ThreadDetail;
@@ -30,18 +31,14 @@ impl GlobalProjection {
         let (mut next, changes) = self.refresh_inputs(app, requested, current);
         refresh_runs(app, &changes.dirty, &mut next.runs);
         refresh_winners(app, &changes.dirty, &mut next.winners);
-        refresh_workspaces(app, &mut next.workspaces)?;
+        refresh_workspaces(app, &mut next)?;
         refresh_projects(app, &changes.dirty, &mut next.projects, projects);
         next.tasks = rows::tasks(app.snapshot_watched_task_shared_rows(), &self.tasks);
         next.captures = captures(app);
         #[cfg(test)]
         let _summaries_phase =
             crate::timing::phase_samples::phase("publication.incremental.summary_rows");
-        next.summaries = app
-            .cached_workspace_summaries_json()
-            .into_iter()
-            .map(|value| Row::object("workspace_id", value))
-            .collect();
+        SummaryUpdate::capture(app, Some(self)).install(&mut next);
         #[cfg(test)]
         drop(_summaries_phase);
         #[cfg(test)]
@@ -193,18 +190,22 @@ fn refresh_winners(app: &AppState, owners: &BTreeSet<String>, rows: &mut [Row]) 
     }
 }
 
-fn refresh_workspaces(app: &AppState, rows: &mut [Row]) -> Option<()> {
+fn refresh_workspaces(app: &AppState, cache: &mut GlobalProjection) -> Option<()> {
     #[cfg(test)]
     let _phase = crate::timing::phase_samples::phase("publication.incremental.workspace_rows");
-    for row in rows
-        .iter_mut()
-        .filter(|row| super::workspaces::session_summary_changed(app, row))
-    {
-        let workspace = app.workspaces.get(&row.id)?;
-        *row = Row::object(
-            "workspace_id",
-            app.workspace_list_snapshot_row(workspace).ok()?,
-        );
+    let changed = cache
+        .workspaces
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| super::workspaces::session_summary_changed(app, row))
+        .map(|(position, row)| {
+            let workspace = app.workspaces.get(&row.id)?;
+            let row = app.workspace_list_snapshot_row(workspace).ok()?;
+            Some((position, Row::object("workspace_id", row)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    for (position, row) in changed {
+        cache.replace_workspace_row(position, row);
     }
     Some(())
 }

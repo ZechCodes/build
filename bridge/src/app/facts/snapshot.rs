@@ -34,6 +34,12 @@ impl PushFacts {
     pub(in crate::app) fn state_for_test(&self, owner: &str) -> Option<SharedJson> {
         self.states.get(owner).cloned()
     }
+
+    pub(in crate::app) fn workspace_list_for_test(&self) -> SharedJson {
+        self.lists
+            .field("workspaces")
+            .expect("published workspace list")
+    }
 }
 
 #[derive(Clone)]

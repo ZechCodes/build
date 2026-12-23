@@ -172,21 +172,29 @@ pub(super) fn push_workspaces(workspaces: &[Row], summaries: &[Row]) -> SharedJs
     });
     #[cfg(test)]
     drop(_summary_index_phase);
-    SharedJson::array(workspaces.iter().map(|row| {
-        let Some(summary) = summaries.get(row.id.as_str()) else {
-            return row.value.clone();
-        };
-        let mut fields = row
-            .value
-            .fields()
-            .expect("workspace row is an object")
-            .clone();
-        for field in ["work_summary", "can_finish", "finish_blockers"] {
-            fields.insert(
-                field.to_owned(),
-                summary.value.field(field).unwrap_or_default(),
-            );
-        }
-        SharedJson::object(fields)
-    }))
+    SharedJson::array(
+        workspaces
+            .iter()
+            .map(|row| join_push_workspace(row, summaries.get(row.id.as_str()).copied())),
+    )
+}
+
+pub(super) fn join_push_workspace(row: &Row, summary: Option<&Row>) -> SharedJson {
+    #[cfg(test)]
+    crate::app::snapshot_projection::summary_counts::workspace_join_visit();
+    let Some(summary) = summary else {
+        return row.value.clone();
+    };
+    let mut fields = row
+        .value
+        .fields()
+        .expect("workspace row is an object")
+        .clone();
+    for field in ["work_summary", "can_finish", "finish_blockers"] {
+        fields.insert(
+            field.to_owned(),
+            summary.value.field(field).unwrap_or_default(),
+        );
+    }
+    SharedJson::object(fields)
 }

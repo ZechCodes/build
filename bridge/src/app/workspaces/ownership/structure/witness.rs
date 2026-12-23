@@ -17,7 +17,7 @@ pub(super) struct Witness {
 
 struct Roster {
     owner: String,
-    agents: Vec<String>,
+    agents: Vec<(String, Option<String>)>,
 }
 
 struct Run {
@@ -154,7 +154,7 @@ impl Roster {
                 .iter()
                 .map(|agent| {
                     source_row();
-                    agent.id.clone()
+                    (agent.id.clone(), agent.conversation_id.clone())
                 })
                 .collect(),
         }
@@ -166,10 +166,10 @@ impl Roster {
             && self
                 .agents
                 .iter()
-                .map(String::as_str)
+                .map(|(id, conversation)| (id.as_str(), conversation.as_deref()))
                 .eq(agents.iter().map(|agent| {
                     source_row();
-                    agent.id.as_str()
+                    (agent.id.as_str(), agent.conversation_id.as_deref())
                 }))
     }
 }

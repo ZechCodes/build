@@ -68,6 +68,7 @@ impl Clone for VersionedHistory {
 pub(in crate::app) struct ReadView {
     chunks: imbl::OrdMap<ReadKey, VersionedChunk>,
     histories: imbl::OrdMap<String, VersionedHistory>,
+    pub workspace_details: super::workspaces::WorkspaceDetailIndex,
     pub facts: Arc<super::facts::PushFacts>,
     pub facts_version: u64,
     pub observations: Option<Arc<super::observation_reads::ObservationContext>>,
@@ -156,6 +157,11 @@ impl ReadView {
 
     fn apply(&mut self, delta: &SnapshotDelta) {
         for (key, value) in &delta.updates {
+            if key.method == "workspace.get" {
+                let before = self.chunks.get(key).and_then(|chunk| chunk.value.as_ref());
+                self.workspace_details
+                    .update(&key.owner, before, value.as_ref());
+            }
             self.chunks.insert(
                 key.clone(),
                 VersionedChunk {

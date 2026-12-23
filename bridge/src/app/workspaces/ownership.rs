@@ -1,6 +1,6 @@
 //! One guard owns fresh render memos and may share validated pure structure.
 use super::{AppState, Workspace};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -40,6 +40,15 @@ impl ProjectionOwnership {
         project: Option<&str>,
     ) -> Option<&str> {
         self.structure.workspace_for_owner(owner, project)
+    }
+    pub(super) fn extend_detail_dependencies(
+        &self,
+        owners: &BTreeSet<String>,
+        conversations: &BTreeSet<String>,
+        workspaces: &mut BTreeSet<String>,
+    ) {
+        self.structure
+            .extend_detail_dependencies(owners, conversations, workspaces);
     }
     pub(in crate::app) fn surviving_workspace(&self, owner: &str) -> Option<&str> {
         self.structure.surviving_workspace(owner)

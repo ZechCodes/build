@@ -3,6 +3,7 @@
 use super::cache::{agent_states, owner_sessions, split_items, stat_versions, wrapped_rows};
 use super::layout::Layout;
 use super::owner_inputs::ActiveOwnerInputs;
+use super::summaries::SummaryUpdate;
 use super::*;
 
 pub(super) struct ListInputs {
@@ -12,14 +13,16 @@ pub(super) struct ListInputs {
 }
 
 impl ListInputs {
-    pub(super) fn capture(app: &AppState) -> Self {
+    pub(super) fn capture(app: &AppState, layout: Option<&Layout>) -> Self {
         Self {
             projects: app
                 .projects
                 .iter()
                 .map(|project| project.id.clone())
                 .collect(),
-            settings: app.settings_get_observed(app.snapshot_account_availability()),
+            settings: layout
+                .map(|layout| layout.settings.clone())
+                .unwrap_or_else(|| app.settings_get_observed(app.snapshot_account_availability())),
             models: app.models_list_snapshot(),
         }
     }
@@ -33,6 +36,7 @@ pub(in crate::app::snapshot_projection) struct FullProjection {
     board: Value,
     projects: Value,
     workspaces: Value,
+    summaries: SummaryUpdate,
     facts: crate::app::facts::PushFacts,
 }
 
@@ -47,13 +51,14 @@ impl FullProjection {
         let layout = reusable.then(|| Arc::new(Layout::capture(app)));
         let cache = GlobalProjection::empty(app, layout);
         Self {
+            inputs: ListInputs::capture(app, cache.layout.as_deref()),
             cache,
-            inputs: ListInputs::capture(app),
             tasks: app.snapshot_watched_task_shared_rows(),
             run_order: app.runs.keys().cloned().collect(),
             board,
             projects,
             workspaces,
+            summaries: SummaryUpdate::capture(app, None),
             facts: app.push_facts_shared_snapshot(SharedJson::default()),
         }
     }
@@ -69,7 +74,8 @@ impl FullProjection {
         let mut cache = self.cache;
         cache.runs = rows::take_rows(&mut board, "runs", "run_id", false);
         let (mut winners, captures) = split_items(board.remove("items"));
-        cache.summaries = rows::take_rows(&mut board, "workspace_summaries", "workspace_id", true);
+        board.remove("workspace_summaries");
+        self.summaries.install(&mut cache);
         cache.winners = self
             .run_order
             .iter()
@@ -78,7 +84,12 @@ impl FullProjection {
         cache.captures = captures;
         cache.tasks = rows::tasks(self.tasks, &[]);
         cache.projects = wrapped_rows(self.projects, "projects", "project_id", false);
-        cache.workspaces = wrapped_rows(self.workspaces, "workspaces", "workspace_id", true);
+        cache.workspaces = Arc::new(wrapped_rows(
+            self.workspaces,
+            "workspaces",
+            "workspace_id",
+            true,
+        ));
         cache.board_fields = board
             .into_iter()
             .map(|(key, value)| (key, SharedJson::value(value)))

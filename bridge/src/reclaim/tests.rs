@@ -377,6 +377,43 @@ fn a_size_walk_out_of_budget_is_unmeasured() {
     assert!(record.size_bytes.is_none());
 }
 
+#[test]
+fn a_sweep_does_not_repeat_a_budget_exhausted_size_walk() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let output = checkout.join("node_modules");
+    std::fs::create_dir(&output).unwrap();
+    for index in 0..128 {
+        std::fs::write(output.join(index.to_string()), "x").unwrap();
+    }
+    let now = tomorrow();
+    let policy = ReclaimPolicy::default();
+    let mut subject = subject(&root, &checkout);
+    let first = subject.measure(now, &policy, &tight(100));
+    assert!(first.size_bytes.is_none(), "{first:?}");
+    assert!(!first.reclaimable, "{first:?}");
+    subject.previous = Some(first);
+
+    // With more than enough entries this time, a recorded size would prove
+    // that the second sweep repeated the walk.
+    let nudged = subject.measure(now + 1, &policy, &budget());
+    assert!(nudged.size_bytes.is_none(), "{nudged:?}");
+    assert!(!nudged.reclaimable, "{nudged:?}");
+    assert!(nudged.holds.iter().any(|hold| hold == HOLD_UNMEASURED));
+    subject.previous = Some(nudged);
+
+    // The first retry is after one hour. A second exhausted walk doubles
+    // the wait, so another hourly sweep stays held without walking size.
+    let retry = subject.measure(now + HOUR_MS, &policy, &tight(100));
+    subject.previous = Some(retry);
+    let skipped = subject.measure(now + 2 * HOUR_MS, &policy, &budget());
+    assert!(skipped.size_bytes.is_none(), "{skipped:?}");
+    subject.previous = Some(skipped);
+
+    let later = subject.measure(now + 3 * HOUR_MS, &policy, &budget());
+    assert!(later.size_bytes.is_some(), "{later:?}");
+    assert!(later.reclaimable, "{later:?}");
+}
+
 /// A stopped daemon stops a walk at its next entry.
 #[test]
 fn a_stop_ends_a_walk() {

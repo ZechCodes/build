@@ -328,6 +328,46 @@ fn ending_a_chat_dates_it_until_the_next_message_and_leaves_the_rest_alone() {
     assert!(resumed.get("ended_at").is_none(), "{resumed:?}");
 }
 
+/// `agent` as a client with an empty cache first reads it, from the board.
+fn on_the_board(state: &mut AppState, agent: &str) -> Value {
+    let board = ok(state, "board.list", json!({}));
+    let rows = board["items"].as_array().unwrap();
+    rows.iter()
+        .filter_map(|row| row["agents"].as_array())
+        .flatten()
+        .find(|row| row["id"] == agent)
+        .cloned()
+        .unwrap_or_else(|| panic!("no such agent: {board:?}"))
+}
+
+#[test]
+fn an_ended_chat_reads_the_same_on_a_fresh_sync_after_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let (_home, repo) = init_repo();
+    let mut state = booted(&root);
+    let project = added_project(&mut state, &std::fs::canonicalize(&repo).unwrap());
+    let ((owner, agent), _task) = watched_task_in(&mut state, &project);
+    agent_says(&mut state, &owner, &agent, "which one?");
+    let target = json!({ "entity_id": owner, "agent_id": agent });
+    let ended = ok(&mut state, "conversation.complete", target.clone())["ended_at"].clone();
+    assert!(ended.is_string());
+    assert_eq!(on_the_board(&mut state, &agent)["ended_at"], ended);
+    drop(state);
+
+    let mut state = booted(&root);
+    assert_eq!(on_the_board(&mut state, &agent)["ended_at"], ended);
+    assert_eq!(listed(&mut state, &owner, &agent)["ended_at"], ended);
+    assert_eq!(
+        ok(&mut state, "conversation.complete", target)["ended_at"],
+        ended
+    );
+
+    agent_says(&mut state, &owner, &agent, "one more thing");
+    let resumed = on_the_board(&mut state, &agent);
+    assert!(resumed.get("ended_at").is_none(), "{resumed:?}");
+}
+
 #[tokio::test]
 async fn a_chat_cannot_be_ended_while_its_agent_works() {
     let (dir, repo) = init_repo();

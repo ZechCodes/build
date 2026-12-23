@@ -213,6 +213,47 @@ fn run_retention_keeps_intervening_rows_after_two_prunes_and_a_failed_save() {
 }
 
 #[test]
+fn retention_publication_leaves_a_saved_thread_of_a_different_generation_alone() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut state, &repo, dir.path(), "retention-other-thread");
+    let conversation = primary_agent_id(&state, &owner);
+    append_messages(&mut state, &owner, &conversation, 6).unwrap();
+    let store = state.require_store().unwrap().clone();
+    let mut saved = store
+        .load_all_runs()
+        .unwrap()
+        .into_iter()
+        .find(|record| record.id == owner)
+        .unwrap();
+    let agent = saved
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == conversation)
+        .unwrap();
+    let mut other_thread = agent.thread.clone();
+    other_thread.id = "different-thread-generation".into();
+    agent.thread = other_thread.clone();
+    state.committed_entities.remember_run(saved);
+
+    let batch = store
+        .prune_conversation_batch(&conversation, retention_policy(4), PRUNE_AT)
+        .unwrap();
+    assert_eq!(batch.items_deleted, 2);
+    publish_batch(&mut state, batch);
+    assert_eq!(
+        retention_state(&state, &owner, &conversation),
+        retained(Some(3), 6)
+    );
+
+    fail_message_save(&mut state, &owner, &conversation);
+    let restored = state
+        .agent_conversation(&owner, Some(&conversation))
+        .unwrap();
+    assert_eq!(restored, &other_thread);
+}
+
+#[test]
 fn rolled_back_prune_does_not_advance_the_restored_floor() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());

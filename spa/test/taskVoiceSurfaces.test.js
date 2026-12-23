@@ -137,7 +137,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   const chips = (root = host) => [...root.querySelectorAll(".composer-chip.ready")];
   const waitForChips = (count, root = host) => vi.waitFor(() => expect(chips(root)).toHaveLength(count));
 
-  it.each(["succeeded", "failed"])("reconciles an uploaded file from the durable recording after reload: %s", async (status) => {
+  it.each(["succeeded", "failed"])("reconciles an uploaded file from the durable recording in a new view: %s", async (status) => {
     let rows = [];
     const listeners = new Set();
     const service = {
@@ -158,8 +158,15 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await canSend();
     send().click();
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    const { operationId } = rows[0];
+    expect((await storedDraft()).recordingSubmissions[operationId]).toEqual([
+      expect.objectContaining({ descriptor: FILE }),
+    ]);
+
+    // The new view must settle from the journal while the original caller's
+    // reply is still blocked.
     close();
-    vi.resetModules();
+    recorder.discard();
     await standInRecorder();
     try {
       await mount({ writeOperations: service });

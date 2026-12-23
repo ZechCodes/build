@@ -2693,13 +2693,14 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 }
 @media (max-width: 720px) {
   .thread-lightbox { max-width:100vw; max-height:100dvh; padding:40px 0 0; border-radius:0; }
-  .thread-lightbox-image, .thread-lightbox-video { max-width:100vw; max-height:calc(100dvh - 40px); }
+  /* The dialog fills the width, less its own two borders. */
+  .thread-lightbox-image, .thread-lightbox-video { max-width:calc(100vw - 2px); max-height:calc(100dvh - 40px); }
   /* At phone width the steps move up into the close button's row, off the
      picture and clear of a video's own controls along its bottom edge. */
   .thread-lightbox-step { top:4px; width:32px; height:32px; margin-top:0; background:none; color:var(--ink2); }
   /* That row holds the count, an action, the steps and Close, so a small
      picture keeps the dialog wide enough for all of them. */
-  .thread-lightbox-stage { min-width:min(320px, 100vw); }
+  .thread-lightbox-stage { min-width:min(318px, calc(100vw - 2px)); }
   .thread-lightbox-prev { left:auto; right:80px; }
   .thread-lightbox-next { right:44px; }
 }

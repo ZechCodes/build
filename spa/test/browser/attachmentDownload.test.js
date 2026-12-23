@@ -166,6 +166,20 @@ for (const surface of SURFACES) {
     }, 60_000);
   }
 
+  it(`${surface} keeps Download clear in a long list on a phone`, async () => {
+    await withPage(async ({ page, basePath }) => {
+      const { dialog, tile } = parts(page);
+      const many = Array.from({ length: 12 }, (_, at) => ({ ...DOT, path: `/store/many-${at}.png` }));
+      await mountPostedAttachments(page, basePath, surface, wireOf(many));
+      await wirePosted(page);
+      await tile(9).click();
+      await dialog.getByText("10 of 12").waitFor();
+      await mediaReady(page);
+      await settled(page);
+      await expectClearToolbar(page, SCREENS[0]);
+    }, SCREENS[0]);
+  }, 60_000);
+
   it(`${surface} saves a slow item once when it lands, and nothing the reader left`, async () => {
     await withPage(async ({ page, basePath }) => {
       const faults = recordFaults(page);

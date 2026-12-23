@@ -502,9 +502,6 @@ const sourceFingerprintParts = {
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
   "core/httpSession.js": ["c268dd1f", "d5fa7313", "d303bcf0", "c0272df6", "f567fba7", "bc4ab906", "d4f8120d", "bc4a9e6d"],
-  "core/voiceAgent/browserAccess.js": ["01477435", "2d170377", "47a6fc16", "8a879b48", "b82b6128", "67e54e26", "941d1328", "c3bfbc46"],
-  "core/voiceAgent/descriptor.js": ["dda83583", "840b8598", "18e0a215", "6fffda98", "90f1396b", "5f8c7d0a", "e64d0181", "de4a23ad"],
-  "core/voiceAgent/wss.js": ["0969ebc6", "6cea80cc", "df7a559b", "d93e5933", "068ee731", "c404257d", "dcc35d8e", "b70dfa48"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -623,6 +620,7 @@ const sourceFingerprintParts = {
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
+  // #1892: Fence the optional task filing mutation with the existing task writes.
   "core/taskMutationFence.js": ["a107d639", "690b8800", "f06c550e", "44331c17", "15801571", "aafa11df", "4d0111f7", "281d4623"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
@@ -659,6 +657,9 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["b25e5d32", "56695f90", "ca76865f", "50308a2c", "1b86ee66", "7daf46e9", "c8c9c187", "0fb74b20"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
+  "core/voiceAgent/browserAccess.js": ["01477435", "2d170377", "47a6fc16", "8a879b48", "b82b6128", "67e54e26", "941d1328", "c3bfbc46"],
+  "core/voiceAgent/descriptor.js": ["dda83583", "840b8598", "18e0a215", "6fffda98", "90f1396b", "5f8c7d0a", "e64d0181", "de4a23ad"],
+  "core/voiceAgent/wss.js": ["0969ebc6", "6cea80cc", "df7a559b", "d93e5933", "068ee731", "c404257d", "dcc35d8e", "b70dfa48"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
@@ -770,6 +771,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #1888: The ticket is presented as a Voice WebSocket subprotocol.
+  "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
   // S2.5: exact project.delete / environment.delete, using the saved params and operationId.
   "core/settingsDeletion.js": ["callRpc ( method )"],
   // #1073: transparent refusal observation; concrete methods stay owned by
@@ -914,8 +917,6 @@ const dynamicSites = {
     "adapter . call ( method )",
     "call ( method )"
   ],
-  // #1888: A ticket is presented as a Voice WebSocket subprotocol.
-  "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
   // #1622: creationCall binds the selected device. The agent form uses
   // agent.add directly, and workspace.create in inboxCreateWorkspace.js. The two local verb constants
   // are workspace.ensure_conversation and project.ensure_conversation.
@@ -1370,6 +1371,7 @@ function stagedConsumerCovered(file, method, uses) {
 }
 
 // The browser lifecycle sends direct HTTP requests outside the resource map.
+// #1888 requests the Voice ticket with POST /v1/voice-tickets on the verified Opening.
 const browserLifecycleSources = new Set(["core/httpBrowserEndpoint.js", "core/httpSse.js", "core/voiceAgent/browserAccess.js"]);
 
 function requiresSourceReview(record, file) {

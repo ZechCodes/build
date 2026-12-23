@@ -176,6 +176,16 @@ beforeEach(async () => {
 afterEach(() => unmountInboxList?.());
 
 describe("project grouping controls", () => {
+  it("names the machine in each duplicate project heading even when both are offline", async () => {
+    const { DEVICES_ADDRESS, writeCached } = await import("../src/core/localCache.js");
+    const { readCachedDevices } = await import("../src/devices.js");
+    await writeCached(DEVICES_ADDRESS, App.devices.map(device => ({ ...device, status: "offline" })));
+    await readCachedDevices();
+    feed([], [project("project-1", "Build"), project("project-1", "Build", "dev-2")]);
+    const headings = blocks().map(block => block.querySelector(".conversation-heading b").textContent);
+    expect(headings.sort()).toEqual(["Build · laptop", "Build · workshop"]);
+  });
+
   it("restores a project fold from cache and follows changes to it", async () => {
     const { writeUiRecord } = await import("../src/core/localUiStore.js");
     const { uiAddress } = await import("../src/core/localUiState.js");

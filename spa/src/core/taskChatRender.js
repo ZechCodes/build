@@ -9,7 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
-import { deviceChipHtml } from "./chatHeader.js";
+import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { esc } from "./text.js";
 import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
@@ -74,7 +74,7 @@ ${composerHtml(inputId)}`;
 /** `Build [Studio] / #1639`, for the single-panel header. The device chip is
  *  the chat bar's own. */
 const crumbProjectHtml = ({ projectName, deviceName }) => (projectName
-  ? `<span class="task-chat-crumb-project">${esc(projectName)}</span>${deviceChipHtml(deviceName)}<span aria-hidden="true">/</span>` : "");
+  ? `<span class="task-chat-crumb-project">${esc(projectName)}</span>${deviceName ? deviceChipHtml(deviceName) : ""}<span aria-hidden="true">/</span>` : "");
 
 export const taskChatCrumbHtml = (task, context) => {
   const project = crumbProjectHtml(context);

@@ -68,7 +68,8 @@ import {
   startFailuresLearned,
 } from "./agentRailModel.js";
 import { agentModelsFromFeed } from "./agentModelBadge.js";
-import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout, syncChatHeaderDevice } from "./chatHeader.js";
+import { chatHeaderForm, chatHeadPlace, chatHeaderHtml, chatHeaderLayout } from "./chatHeader.js";
+import { syncDeviceChip } from "./deviceChip.js";
 import { createGitStatusTicker } from "./gitStatusTicker.js";
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -2993,7 +2994,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const syncDeviceLabel = () => {
-    syncChatHeaderDevice(host.querySelector("#rail-panel"), shownDeviceName(App.devices, context.deviceId));
+    syncDeviceChip(host.querySelector("#rail-panel"), shownDeviceName(App.devices, context.deviceId));
   };
 
   const wireHead = (panel) => {

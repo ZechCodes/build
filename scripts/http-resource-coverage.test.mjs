@@ -397,8 +397,9 @@ const sourceFingerprintParts = {
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
   // #220: the model settings say when they open; no new RPC method.
   // #356: Merges the older-page walk (#328) with the cache-scope guards and draft ranges; no new RPC method or producer.
+  // #1884: The toolbar and the agent rail share the device chip renderer.
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
-  "core/agentRail.js": ["b6782f22", "2932dbc0", "c8d51e0b", "693162fe", "25db3a0a", "6574b4c2", "2b45fbf8", "222f030d"],
+  "core/agentRail.js": ["d679005c", "d9502e55", "27a285cc", "99912914", "959d3d9d", "882eef30", "467c4bc1", "45284dda"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],

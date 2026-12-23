@@ -36,6 +36,7 @@ import {
   deliveryIssueHeadHtml, hasDeliveryIssue, isUnconfirmedRecording, unconfirmedRecordingActionsHtml, undeliveredPostActionsHtml,
 } from "./undeliveredPost.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
+import { wireDownloadChip } from "./attachmentDownload.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
 import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
@@ -47,7 +48,7 @@ import { isTransientTransportError } from "./transientRead.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeSummary, noticeHasMore } from "./buildNoticeLine.js";
-import { attachMediaSource, createMediaBody, createMediaUrl } from "./mediaBlob.js";
+import { attachMediaSource, createMediaBody } from "./mediaBlob.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatTimeHtml, chatUnreadDividerHtml,
@@ -3003,25 +3004,16 @@ export function wireThreadAttachments(root, load, threadState = createThreadStat
   const openFrom = (preview) => {
     const list = preview.closest(".thread-attachments");
     const previews = list ? [...list.querySelectorAll("button.thread-attachment-preview")] : [preview];
-    openAttachmentLightbox(previews.map(lightboxItem), Math.max(0, previews.indexOf(preview)), threadState.ownerId || {});
+    openAttachmentLightbox(previews.map(lightboxItem), Math.max(0, previews.indexOf(preview)), {
+      ...threadState.ownerId, downloadable: true,
+    });
   };
   root.querySelectorAll("button.thread-attachment-preview").forEach((preview) => {
     preview.onclick = () => openFrom(preview);
   });
 
   root.querySelectorAll("button.thread-attachment").forEach((chip) => {
-    chip.onclick = async () => {
-      const path = chip.dataset.attachmentPath;
-      if (!path) return;
-      const attachment = await attachmentFor(path);
-      const held = createMediaUrl(attachment.body);
-      const link = root.ownerDocument.createElement("a");
-      link.href = held.url;
-      link.download = chip.dataset.attachmentName || "attachment";
-      link.click();
-      // Give the browser time to claim the download before releasing its URL.
-      setTimeout(held.revoke, 30_000);
-    };
+    wireDownloadChip(chip, { read: attachmentFor, active: threadState.active });
   });
 }
 

@@ -478,7 +478,8 @@ const sourceFingerprintParts = {
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
-  "core/fileDownload.js": ["e53778d8", "5f5c1cd3", "b3911bd3", "f6077ecf", "e0ca80d7", "a7c15c52", "6a9e47fb", "0a3df067"],
+  // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
+  "core/fileDownload.js": ["311939c3", "a5a2c6a2", "b014bb97", "a9eebccf", "908d4657", "c22b0e25", "2a84ea39", "d513cf86"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
   "core/fileUploadRpc.js": ["7891a6ca", "183a9b67", "b7fe41fc", "ba71c70a", "1896ec75", "2809155c", "1375617f", "a9ab96d0"],

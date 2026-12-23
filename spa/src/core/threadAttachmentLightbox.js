@@ -13,8 +13,9 @@
 // path when a repaint replaced the one that was pressed.
 
 import { modalDialogHtml, openModal } from "./modal.js";
-import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_TRASH_2 } from "./icons.js";
-import { attachMediaSource, releaseMediaSource } from "./mediaBlob.js";
+import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2 } from "./icons.js";
+import { wirePreviewDownload } from "./attachmentDownload.js";
+import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
 import { matchesConversationContent } from "./conversationContentScope.js";
 
 const conversationLightboxes = new Map();
@@ -34,22 +35,27 @@ const SWIPE_MIN_PX = 48;
 
 const stepsHtml = (count) => (count > 1
   ? `<button type="button" class="thread-lightbox-step thread-lightbox-prev" aria-label="Previous attachment">${ICON_CHEVRON_LEFT}</button>
-    <button type="button" class="thread-lightbox-step thread-lightbox-next" aria-label="Next attachment">${ICON_CHEVRON_RIGHT}</button>
-    <p class="thread-lightbox-count" aria-live="polite"></p>`
+    <button type="button" class="thread-lightbox-step thread-lightbox-next" aria-label="Next attachment">${ICON_CHEVRON_RIGHT}</button>`
   : "");
 
-const REMOVE_HTML = `<button type="button" class="thread-lightbox-remove">${ICON_TRASH_2}<span>Remove</span></button>`;
+const COUNT_HTML = '<p class="thread-lightbox-count" aria-live="polite"></p>';
+const DOWNLOAD_HTML = `<button type="button" class="thread-lightbox-action thread-lightbox-download">${ICON_DOWNLOAD}<span>Download</span></button>`;
+const REMOVE_HTML = `<button type="button" class="thread-lightbox-action thread-lightbox-remove">${ICON_TRASH_2}<span>Remove</span></button>`;
 
 // Close comes first: the dialog opens with the focus on its first button.
-const lightboxHtml = (count, removable) => modalDialogHtml(`
+const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
   <button type="button" class="thread-lightbox-close" aria-label="Close preview">×</button>
-  ${removable ? REMOVE_HTML : ""}
+  <div class="thread-lightbox-toolbar">
+    ${count > 1 ? COUNT_HTML : ""}
+    ${downloadable ? DOWNLOAD_HTML : ""}
+    ${removable ? REMOVE_HTML : ""}
+  </div>
   <div class="thread-lightbox-stage"></div>
   ${stepsHtml(count)}
 `, { className: "thread-lightbox" });
 
 /** Attach cached bytes only after the complete body has arrived. */
-function mediaElement(doc, item, source) {
+function mediaElement(doc, item, body) {
   const video = item.kind === "video";
   const element = doc.createElement(video ? "video" : "img");
   element.className = video ? "thread-lightbox-video" : "thread-lightbox-image";
@@ -61,7 +67,7 @@ function mediaElement(doc, item, source) {
   } else {
     element.setAttribute("alt", item.name || "");
   }
-  attachMediaSource(element, source.body || source.pages, source.mime);
+  attachMediaSource(element, body);
   return element;
 }
 
@@ -122,11 +128,11 @@ function wireSwipe(stage, step) {
  * `onClose` runs once the focus is back on the thumbnail. `onRemove` puts a
  * Remove across from Close, which calls it and closes. Only a composer passes
  * it, for a file still in its draft: what was posted is never removed here.
+ * `downloadable` puts Download there instead, for a file that was posted.
  */
-export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, ...ownership } = {}) {
+export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, downloadable, ...ownership } = {}) {
   let current = Math.max(0, Math.min(index, items.length - 1));
   let showing = 0; // which show() is the latest, so a slow source cannot land late
-  let closed = false;
   const doc = items[current]?.trigger?.ownerDocument || document;
   let onKeydown = () => {};
   let stage;
@@ -134,11 +140,9 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, ..
     stage?.querySelectorAll("img,video,audio").forEach(releaseMediaSource);
   };
   const modal = openModal({
-    dialogHtml: lightboxHtml(items.length, Boolean(onRemove)),
+    dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
     onClose: () => {
       conversationLightboxes.delete(modal);
-      closed = true;
-      showing += 1;
       clearStage();
       doc.removeEventListener("keydown", onKeydown);
       thumbnailOf(items[current])?.focus();
@@ -148,8 +152,6 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, ..
   const dialog = modal.body;
   stage = dialog.querySelector(".thread-lightbox-stage");
   const retire = () => {
-    closed = true;
-    showing += 1;
     clearStage();
     stage.replaceChildren();
     doc.removeEventListener("keydown", onKeydown);
@@ -160,28 +162,40 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, ..
   const count = dialog.querySelector(".thread-lightbox-count");
   const remove = dialog.querySelector(".thread-lightbox-remove");
 
+  const download = wirePreviewDownload(dialog.querySelector(".thread-lightbox-download"), () => show(current));
+
+  // A dismissed preview is still on the page while it animates away, and is
+  // already done with: nothing lands in it, and nothing is saved from it.
+  const awaited = (turn) => turn === showing && !modal.isClosing();
   const land = (item, turn, src) => {
-    if (closed || turn !== showing) return;
+    if (!awaited(turn)) return;
+    // One body for the picture and its download: reading raw pages empties them.
+    const body = src.body || createMediaBody(src.pages, src.mime);
     clearStage();
-    stage.replaceChildren(mediaElement(doc, item, src));
+    stage.replaceChildren(mediaElement(doc, item, body));
+    download.landed(body);
   };
   const refuse = (turn) => {
-    if (turn === showing) stage.innerHTML = '<p class="thread-lightbox-note">This attachment could not be loaded.</p>';
+    if (!awaited(turn)) return;
+    stage.innerHTML = '<p class="thread-lightbox-note" role="alert">This attachment could not be loaded.</p>';
+    download.refused();
   };
 
   function show(at) {
-    if (closed) return;
+    if (modal.isClosing()) return;
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;
     dialog.setAttribute("aria-label", dialogLabel(item));
+    download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;
     clearStage();
     stage.innerHTML = '<p class="thread-lightbox-note">Loading…</p>';
     Promise.resolve()
       .then(() => item.source())
-      .then((src) => (src ? land(item, turn, src) : refuse(turn)), () => refuse(turn));
+      .then((src) => (src ? land(item, turn, src) : refuse(turn)))
+      .catch(() => refuse(turn));
   }
   const step = (by) => {
     if (by && items.length > 1) show(current + by);

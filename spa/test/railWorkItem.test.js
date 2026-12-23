@@ -110,6 +110,39 @@ it("leaves a captured row unchanged when its scope retires before the reply", as
   }
 });
 
+it.each([
+  { name: "branch row", kind: "branch", recordKind: "row" },
+  { name: "workspace row", kind: "workspace", recordKind: "row" },
+  { name: "workspace board run", kind: "workspace", recordKind: "feed" },
+  { name: "project roster", kind: "project", recordKind: "project-agents" },
+])("leaves the $name unchanged when its scope retires during the patch", async ({ kind, recordKind }) => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind, deviceId: DEVICE };
+  const rail = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closing";
+  const fromFeed = recordKind === "feed";
+  const address = scope.address({ entityId: fromFeed ? "" : id, kind: recordKind });
+  try {
+    const row = { ...rowRecord(id), kind, entity_id: id, agents: [{ id: "agent", watched: false }] };
+    if (recordKind === "project-agents") {
+      row.pinned_agent_id = "agent";
+      await writeCached(scope.address({ entityId: "", kind: "project-agents-support" }), { projectWorkers: true });
+    }
+    await writeCached(address, fromFeed ? { runs: [row] } : row);
+    const before = await readCanonicalCached(address);
+    const captured = await rail.rowWrite(id);
+    expect(captured?.address).toEqual(address);
+
+    const pending = rail.patchAgentIfUnwritten(captured, "agent", (agent) => ({ ...agent, watched: true }));
+    releaseScope(DEVICE);
+    await pending;
+
+    expect(await readCanonicalCached(address)).toEqual(before);
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
+
 describe("a rail waiting for a row of its own", () => {
   // The device-wide watch is the fallback for a route this machine holds no row
   // for yet. Resolving a route walks every row the device has, so one re-read

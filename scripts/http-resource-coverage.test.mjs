@@ -444,7 +444,7 @@ const sourceFingerprintParts = {
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   "core/chatRepository.js": ["e6d6205b", "9ded0694", "0e43e5ea", "886416e0", "a8dc3cfa", "eb17fcee", "cc8cc4a0", "a7c3d081"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
-  "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
+  "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.

@@ -6,7 +6,8 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { comment as wireComment, event as wireEvent, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
-const modules = { chat: "src/core/taskChat.js", page: "src/core/trackerTaskPage.js", tracker: "src/core/trackerCache.js" };
+const modules = { chat: "src/core/taskChat.js", page: "src/core/trackerTaskPage.js", tracker: "src/core/trackerCache.js",
+  contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js" };
 const PLACE = { deviceId: "additions-device", projectId: "additions-project", taskId: "additions-task" };
 const NUMBERS = [1891, 1892, 1893, 1894, 1895];
 const at = (minute, second) => new Date(2026, 11, 23, 15, minute, second).toISOString();
@@ -50,7 +51,21 @@ async function open(page, basePath, surface, opening = record(TIMELINE)) {
     document.documentElement.dataset.theme = "dark";
     document.body.dataset.layout = "workspace";
     document.body.dataset.panelFace = "detail";
-    const { chat, page: taskPage, tracker } = window.__layoutModules;
+    const { chat, page: taskPage, tracker, contexts, events } = window.__layoutModules;
+    // Reads are marked only on a bridge whose greeting carries watching.
+    window.__calls = [];
+    const call = (method, params) => {
+      window.__calls.push({ method, params });
+      if (method === "session.hello") return Promise.resolve({ api_version: "3.43.0", capabilities: ["tasks.watching"], push_events: false });
+      return method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({});
+    };
+    const context = contexts.adoptDeviceSession({ deviceId: place.deviceId, call, close() {} });
+    const authority = contexts.greetingInFlight(context);
+    await events.greetBridge(call, { deviceId: place.deviceId, isCurrent: authority.current, install(selection) {
+      const adapter = selection.create(call);
+      contexts.adoptBridgeSelection(context, selection, adapter, authority);
+      return adapter;
+    } });
     window.__write = (next) => tracker.writeTaskRecord(place.deviceId, place.projectId, place.taskId, next);
     await window.__write(record);
     const host = document.querySelector("#host");
@@ -58,10 +73,7 @@ async function open(page, basePath, surface, opening = record(TIMELINE)) {
     const projectKey = `${place.deviceId}|${place.projectId}`;
     const options = {
       ...place, projectKey, header: "single", backLabel: "Inbox", navigate() {},
-      callRpc: (method, params) => {
-        (window.__calls ??= []).push({ method, params });
-        return method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({});
-      },
+      callRpc: context.rpc,
       feed: () => ({ projects: [{ id: place.projectId, project_id: place.projectId, deviceId: place.deviceId, projectKey, name: "Build" }], workspaces: [], items: [] }),
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
     };

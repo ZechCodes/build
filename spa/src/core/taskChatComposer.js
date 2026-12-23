@@ -15,6 +15,8 @@
 //     the same words again.
 //
 // Files go up through `tasks.attach` and ride on the comment, as on the page.
+// So do secrets, by reference: their values stay in the secret form
+// (core/taskCommentSecrets.js), which both boxes share.
 
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
@@ -27,6 +29,7 @@ import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
+import { mountTaskCommentSecrets } from "./taskCommentSecrets.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
 import { mountTaskChatMentions } from "./taskChatMentions.js";
 import { createTaskChatSelection } from "./taskChatSelection.js";
@@ -93,15 +96,18 @@ function submittedReplies(state, reply, onResolved) {
  * `state` is the mount's: `deviceId`, `projectId`, `taskId`, `callRpc`,
  * `writeOperations`, `disposed`. `refresh()` re-reads the task. `mentions()`
  * answers who the "@" menu can name. `session` is what the task remembers
- * between mounts.
+ * between mounts. `readOnly()` says the task's project is archived, and
+ * `onSecrets()` is told when the reply's secrets, or the reply they are on its
+ * way with, may have changed.
  */
-export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session }) {
+export function mountTaskChatComposer(host, state, { inputId, refresh, mentions, session, readOnly, onSecrets }) {
   const form = host.querySelector("[data-task-composer]");
   const field = form.querySelector("textarea");
   const send = form.querySelector("[data-task-chat-send]");
   const terminalNotice = form.querySelector("[data-task-comment-terminal]");
   const attachControl = form.querySelector(".composer-attach");
   const mentionControl = form.querySelector(".task-chat-mention");
+  const mentionPress = form.querySelector("[data-task-chat-mention]");
   const terminal = () => isFinished(state.task);
   const canReply = () => Boolean(state.task) && !terminal();
   const reply = { draft: "", operationId: null, files: [], sending: false };
@@ -126,6 +132,11 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     changed();
   });
 
+  const secrets = mountTaskCommentSecrets(state, reply, {
+    saved: () => saved, tray: () => attachments, clearDraft, refresh, onChange: onSecrets,
+    eligible: () => canReply() && !readOnly(),
+  });
+
   const upload = (file, base64) => {
     if (terminal()) throw new Error(taskCommentRestriction(state.task));
     return state.callRpc("tasks.attach", {
@@ -136,7 +147,8 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     ids: { input: inputId },
     upload,
     onError: (message) => notifyError("Could not attach that file", message),
-    accepting: () => canReply() && !reply.sending,
+    accepting: () => canReply() && !reply.sending && !secrets.pending(),
+    ...secrets.trayOptions,
     readAttachments: () => reply.files,
     writeAttachments: (entries, { saveDraft = true } = {}) => {
       reply.files = entries;
@@ -147,8 +159,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   let voice = null;
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const busy = () => !canReply() || reply.sending || submitted.held() || Boolean(attachments?.busy());
-  const canSend = () => !busy() && (Boolean(reply.draft.trim()) || saved.availableFiles().length > 0);
+  const busy = () => !canReply() || reply.sending || submitted.held() || secrets.locked() || Boolean(attachments?.busy());
+  const carries = () => saved.availableFiles().length > 0 || secrets.hasContent();
+  const canSend = () => !busy() && (Boolean(reply.draft.trim()) || carries());
 
   function sync() {
     if (state.disposed) return;
@@ -161,15 +174,18 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     syncTerminalControls();
     voice?.paintSend(send, {
       label: "Send reply", busy: busy(), takesComments: canReply(),
-      hasText: Boolean(reply.draft.trim()), hasAttachments: saved.availableFiles().length > 0,
+      hasText: Boolean(reply.draft.trim()), hasAttachments: carries(),
     });
+    secrets.sync();
     consumeSubmitted();
     recovery.sync();
   }
 
   function syncTerminalControls() {
     const finished = terminal();
-    field.readOnly = !state.task || finished || reply.sending;
+    field.readOnly = !state.task || finished || reply.sending || secrets.locked();
+    mentionPress.disabled = secrets.locked();
+    if (secrets.locked()) mentionMenu.close();
     terminalNotice.hidden = !finished;
     attachControl.hidden = mentionControl.hidden = !state.task || finished;
     const message = taskCommentRestriction(state.task);
@@ -202,7 +218,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (!canSend()) return null;
     const files = attachments?.attachments() || [];
     const body = reply.draft.trim();
-    if (!body && !files.length) return null;
+    if (!body && !files.length && !secrets.hasContent()) return null;
     return { task_id: state.taskId, body, ...(files.length ? { attachments: files } : null) };
   }
 
@@ -250,7 +266,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     notifyError(SEND_FAILED, messageOf(error));
   }
 
-  /** The recording goes with the files; words in the box stay a draft. */
+  /** The recording goes with the files; words and secrets stay a draft. */
   function sendRecording(send) {
     if (state.disposed || !voice.ready()) return false;
     return voice.send(saved.recording(send));
@@ -261,9 +277,11 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const params = toSend();
     if (!params) return null;
     const files = reply.files, draft = saved.capture(), operationId = reply.operationId;
+    const expectsSecrets = secrets.hasContent();
     return async (send) => {
       const available = await availableCommentDraft(send, draft);
       const outgoing = withCommentFiles(params, available);
+      if (await secrets.submit(send, outgoing, available, expectsSecrets)) return false;
       if (!outgoing.body && !outgoing.attachments?.length) return false;
       const submission = await prepareTaskCommentPost(send, available, operationId);
       const result = await post(outgoing, commentRecoveryDraft(outgoing, available), submission);
@@ -327,7 +345,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const mentionMenu = mountTaskChatMentions(form, { field, options: mentions, onInsert: typed });
 
   const worthSubmitting = () => Boolean(field.value.trim()) || Boolean(attachments?.attachments().length)
-    || Boolean(attachments?.hasFailed());
+    || Boolean(attachments?.hasFailed()) || secrets.hasContent();
   field.oninput = typed;
   field.onkeydown = (event) => {
     if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
@@ -356,13 +374,19 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     queued,
   });
   wired = true;
+  secrets.attach(form);
   sync();
 
   return {
     sync,
     focus: () => field.focus({ preventScroll: true }),
+    /** The reply on its way with secrets, for the transcript. */
+    pendingRows: secrets.pendingRows,
+    /** The chat left the screen: a secret still being typed goes with it. */
+    hidden: secrets.closeModal,
     /** The last keystroke is saved on the way out; see `watchUiState`. */
     dispose() {
+      secrets.dispose();
       voice.dispose();
       expansion.dispose();
       selection.dispose();

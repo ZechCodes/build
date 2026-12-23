@@ -228,6 +228,7 @@
 
 /* The dashboard and its surrounding header and rail share the page background. */
 #view:has(.task-dashboard) :is(#toolbar, #dir-rail, main#root) { background:transparent; border-radius:0; }
+#view:has(.task-dashboard) #dir-rail .dirtab.active::before { content:none; }
 .task-dashboard { min-width:0; padding-top:4px; }
 .task-dashboard-tabs { display:flex; gap:4px; margin-bottom:12px; border-bottom:1px solid var(--line2); }
 .task-dashboard-tab { display:flex; align-items:center; justify-content:center; gap:8px; min-width:0; padding:10px 14px; border:0; border-bottom:2px solid transparent; background:none; color:var(--dim); font:inherit; font-size:13px; font-weight:700; cursor:pointer; white-space:nowrap; }

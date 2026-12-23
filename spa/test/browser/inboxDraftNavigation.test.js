@@ -69,7 +69,7 @@ it("restores the editable task draft after visiting an agent conversation", asyn
     const draft = "Two draft";
     await task.click();
     await composer.fill(draft);
-    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button').click();
+    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]').click();
     await page.locator('#conversation-host[data-conversation="agent"]').getByText("Agent response", { exact: true }).waitFor();
 
     await task.click();

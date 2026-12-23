@@ -5,7 +5,7 @@ import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCL
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
-import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
+import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
@@ -16,8 +16,9 @@ import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
 import { esc } from "./text.js";
 import "../styles/inboxGroups.css";
 
-const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle",
+const EMPTY = Object.freeze({ unread: "You’re all caught up", working: "Nothing working", idle: "Nothing idle", snoozed: "Nothing snoozed",
   done: "Nothing completed in the last 72 hours", closed: "Nothing closed in the last 72 hours" });
+const HIDDEN_WHEN_EMPTY = new Set(["snoozed", "closed"]);
 const UNLISTED = "No conversations synced yet";
 const HEADING_TITLE = Object.freeze({ done: "Completed in the last 72 hours", closed: "Closed in the last 72 hours" });
 const MARK_READ = `<button type="button" class="conversation-mark-read" data-inbox-mark-read hidden>
@@ -137,6 +138,7 @@ function mount(list) {
   frame.projectMenu = createInboxProjectMenu(list.ownerDocument);
   for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
   walkInboxWithArrows(scroll);
+  watchTheFoot(frame);
   frames.set(list, frame);
   return frame;
 }
@@ -214,7 +216,7 @@ function emptyText(id, { hiddenUnread, unlisted }) {
 function paintSection(section, model) {
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
-  section.hidden = id === "closed" && !rows.length;
+  section.hidden = HIDDEN_WHEN_EMPTY.has(id) && !rows.length;
   const expanded = model.expanded.has(id);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
@@ -227,7 +229,7 @@ function paintSection(section, model) {
   const hint = section.querySelector(".conversation-empty");
   say(hint, emptyText(id, model));
   hint.hidden = Boolean(rows.length);
-  const view = { group: id, showProject: !project, unwatch: Boolean(model.onUnwatch), activeKey: model.activeKey, now: model.now ?? Date.now() };
+  const view = { group: id, showProject: !project, optionsFor: model.rowMenu?.optionsFor, activeKey: model.activeKey, now: model.now ?? Date.now() };
   paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, model);
 }
 

@@ -20,21 +20,6 @@ impl Node {
         root.as_ref().map_or(0, |node| node.latest)
     }
 
-    /// Use the subtree totals along one search path. No payload is copied.
-    pub fn count_before(root: &Link, floor: u64) -> u64 {
-        let mut below = 0;
-        let mut next = root.as_deref();
-        while let Some(node) = next {
-            if node.item.sequence() < floor {
-                below += 1 + node.left.as_ref().map_or(0, |left| left.count);
-                next = node.right.as_deref();
-            } else {
-                next = node.left.as_deref();
-            }
-        }
-        below
-    }
-
     fn new(item: Arc<ThreadItem>, left: Link, right: Link) -> Arc<Self> {
         let latest = item
             .latest_sequence()
@@ -233,23 +218,4 @@ fn merge(left: &Link, right: &Link) -> Link {
             right_node.right.clone(),
         )),
     }
-}
-
-#[cfg(test)]
-#[test]
-fn counts_history_items_below_an_inclusive_floor() {
-    let mut thread = crate::thread::Thread::for_agent("agent");
-    for _ in 0..6 {
-        thread.post_agent("message", None, "2026-12-01T12:00:00Z");
-    }
-    let mut root = None;
-    for item in thread.items.into_iter().step_by(2) {
-        root = Some(insert(&root, Arc::new(item)));
-    }
-
-    assert_eq!(Node::count_before(&root, 1), 0);
-    assert_eq!(Node::count_before(&root, 4), 2);
-    assert_eq!(Node::count_before(&root, 5), 2);
-    assert_eq!(Node::count_before(&root, 6), 3);
-    assert_eq!(Node::count_before(&retain_from(&root, 4), 4), 0);
 }

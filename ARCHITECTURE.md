@@ -1590,8 +1590,7 @@ Anonymous RSS is a cheap proxy for private residency. It excludes private
 file-backed pages and lacks the precision of a page-table walk.
 SQLite reports its current process-wide allocated bytes. The sampler loads
 immutable read, scope and terminal snapshots and counts their entries and
-stored item totals. The number of published history items below their known
-retention floor uses subtree counts along one search path per history.
+stored item totals.
 The published history inline byte count covers the
 current treap nodes and item structures and excludes owned strings,
 allocator overhead and older published snapshots.

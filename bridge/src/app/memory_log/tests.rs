@@ -60,7 +60,6 @@ fn count_sampling_skips_a_busy_app_and_keeps_published_counts() {
     });
     assert!(busy.contains(" app_counts_available=0"));
     assert!(busy.contains(" published_history_items=0"));
-    assert!(busy.contains(" published_history_items_below_floor=0"));
     assert!(!busy.contains(" runs="));
     assert!(!busy.contains(" allocator_"));
     assert!(busy.split_whitespace().skip(1).all(|field| field

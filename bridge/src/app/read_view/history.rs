@@ -60,13 +60,6 @@ impl SharedHistory {
             .map_or(0, |root| usize::try_from(root.count).unwrap_or(usize::MAX))
     }
 
-    pub(super) fn items_below_retention_floor(&self) -> usize {
-        if self.retained_from == 0 {
-            return 0;
-        }
-        usize::try_from(Node::count_before(&self.root, self.retained_from)).unwrap_or(usize::MAX)
-    }
-
     pub(in crate::app) fn projection_token(&self) -> HistoryProjectionToken {
         HistoryProjectionToken {
             thread_id: self.thread_id.clone(),

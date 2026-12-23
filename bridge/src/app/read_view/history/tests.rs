@@ -169,6 +169,33 @@ fn committed_retention_drops_the_pruned_prefix_below_the_resident_tail() {
 }
 
 #[test]
+fn live_thread_update_cannot_reinsert_a_pruned_row() {
+    let mut thread = Thread::for_agent("agent");
+    let pruned_message = thread.post_agent("pruned", None, "before retention");
+    thread.post_agent("retained", None, "before retention");
+    let mut pre_prune_thread = thread.clone();
+    let previous = SharedHistory::warm(&thread, None).unwrap();
+    thread.apply_retention_boundary(2, thread.last_sequence(), 1);
+    let retained = previous.updated(&thread);
+
+    // A restored pre-prune roster can still hold the row. A later edit
+    // increases its revision without changing its creation sequence.
+    assert!(pre_prune_thread.mark_agent_message_outcome(
+        &pruned_message,
+        crate::thread::MessageOutcome::Completed,
+        "late edit",
+        None,
+    ));
+    pre_prune_thread.post_agent("new", None, "after retention");
+    let new_sequence = pre_prune_thread.last_sequence();
+
+    let updated = retained.updated(&pre_prune_thread);
+    assert!(updated.item(1).is_none());
+    assert!(updated.item(2).is_some());
+    assert!(updated.item(new_sequence).is_some());
+}
+
+#[test]
 fn pages_keep_exact_digests_and_original_item_budgets() {
     let mut thread = Thread::for_agent("agent");
     thread.post_user("opening", None, "first");

@@ -77,22 +77,17 @@ pub(in crate::app) struct ReadView {
 }
 
 impl ReadView {
-    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 5] {
-        let mut items = 0;
-        let mut below_floor = 0;
-        for history in self
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 4] {
+        let items = self
             .histories
             .values()
             .filter_map(|history| history.value.as_deref())
-        {
-            items += history.item_count();
-            below_floor += history.items_below_retention_floor();
-        }
+            .map(history::SharedHistory::item_count)
+            .sum::<usize>();
         [
             ("published_chunk_keys", self.chunks.len()),
             ("published_history_keys", self.histories.len()),
             ("published_history_items", items),
-            ("published_history_items_below_floor", below_floor),
             (
                 "published_history_inline_bytes",
                 items.saturating_mul(history::HISTORY_ITEM_INLINE_BYTES),

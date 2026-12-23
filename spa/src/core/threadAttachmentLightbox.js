@@ -133,7 +133,6 @@ function wireSwipe(stage, step) {
 export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, downloadable, ...ownership } = {}) {
   let current = Math.max(0, Math.min(index, items.length - 1));
   let showing = 0; // which show() is the latest, so a slow source cannot land late
-  let closed = false;
   const doc = items[current]?.trigger?.ownerDocument || document;
   let onKeydown = () => {};
   let stage;
@@ -144,8 +143,6 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
     onClose: () => {
       conversationLightboxes.delete(modal);
-      closed = true;
-      showing += 1;
       clearStage();
       doc.removeEventListener("keydown", onKeydown);
       thumbnailOf(items[current])?.focus();
@@ -155,8 +152,6 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const dialog = modal.body;
   stage = dialog.querySelector(".thread-lightbox-stage");
   const retire = () => {
-    closed = true;
-    showing += 1;
     clearStage();
     stage.replaceChildren();
     doc.removeEventListener("keydown", onKeydown);
@@ -169,8 +164,11 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
 
   const download = wirePreviewDownload(dialog.querySelector(".thread-lightbox-download"), () => show(current));
 
+  // A dismissed preview is still on the page while it animates away, and is
+  // already done with: nothing lands in it, and nothing is saved from it.
+  const awaited = (turn) => turn === showing && !modal.isClosing();
   const land = (item, turn, src) => {
-    if (closed || turn !== showing) return;
+    if (!awaited(turn)) return;
     // One body for the picture and its download: reading raw pages empties them.
     const body = src.body || createMediaBody(src.pages, src.mime);
     clearStage();
@@ -178,13 +176,13 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     download.landed(body);
   };
   const refuse = (turn) => {
-    if (turn !== showing) return;
+    if (!awaited(turn)) return;
     stage.innerHTML = '<p class="thread-lightbox-note" role="alert">This attachment could not be loaded.</p>';
     download.refused();
   };
 
   function show(at) {
-    if (closed) return;
+    if (modal.isClosing()) return;
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;

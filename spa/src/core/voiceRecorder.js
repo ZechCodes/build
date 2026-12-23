@@ -7,6 +7,7 @@
 // discarded recording, cannot bring the old attempt back.
 
 import { ATTACHMENT_MAX_BYTES } from "./composer.js";
+import { acquireMicrophone } from "./microphoneLease.js";
 
 const FORMATS = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" };
@@ -42,6 +43,7 @@ export function createVoiceRecorder({
   let current = IDLE;
   let attempt = 0;
   let live = null;
+  let micLease = null;
 
   const move = (next) => {
     const changedPhase = next.phase !== current.phase || next.error !== current.error;
@@ -53,8 +55,14 @@ export function createVoiceRecorder({
     const held = live;
     live = null;
     release(held?.stream);
+    releaseMicrophone(micLease);
     return held;
   };
+
+  function releaseMicrophone(lease) {
+    if (micLease === lease) micLease = null;
+    lease?.release();
+  }
 
   function finish(session, interrupted) {
     if (live !== session || session.finishing) return session.finished;
@@ -74,13 +82,14 @@ export function createVoiceRecorder({
     });
     if (session.recorder.state !== "inactive") session.recorder.stop();
     release(session.stream);
+    releaseMicrophone(session.micLease);
     return session.finished;
   }
 
-  function record(stream) {
+  function record(stream, lease) {
     const mimeType = recordingMimeType(Recorder);
     const recorder = new Recorder(stream, mimeType ? { mimeType } : undefined);
-    const session = { stream, recorder, chunks: [], bytes: 0, startedAt: now() };
+    const session = { stream, recorder, micLease: lease, chunks: [], bytes: 0, startedAt: now() };
     live = session;
     recorder.addEventListener("dataavailable", ({ data }) => {
       if (live !== session || !data?.size) return;
@@ -105,6 +114,12 @@ export function createVoiceRecorder({
       move({ phase: "idle", error: "This browser cannot record audio." });
       return;
     }
+    const lease = acquireMicrophone("voice message");
+    if (lease.busy) {
+      move({ phase: "idle", error: `Stop the ${lease.busy} to record a message.` });
+      return;
+    }
+    micLease = lease;
     const mine = ++attempt;
     move({ phase: "requesting" });
     let stream = null;
@@ -114,11 +129,12 @@ export function createVoiceRecorder({
         release(stream);
         return;
       }
-      record(stream);
+      record(stream, lease);
     } catch (error) {
       release(stream);
       if (mine !== attempt) return;
       live = null;
+      releaseMicrophone(lease);
       move({ phase: "idle", error: START_ERRORS[error?.name] || "Recording could not start." });
     }
   }

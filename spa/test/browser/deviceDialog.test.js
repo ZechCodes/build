@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import partial from "../../../fixtures/api/device-metrics/partial.json" with { type: "json" };
+import { historyReply } from "../metricHistorySeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
@@ -26,7 +27,8 @@ const DIFF = {
   patch: FILES.map(patchOf).join(""),
   files: FILES.map((file) => ({ path: file.path, content_key: file.content_key, patch: patchOf(file), truncated: false })),
 };
-const HELLO = { api_version: "3.24.0", capabilities: ["device.metrics", "git.projectSources", "fs.projectSources"] };
+const HELLO = { api_version: "3.24.0", capabilities: ["device.metrics", "device.metrics_history", "git.projectSources", "fs.projectSources"] };
+const HISTORY = historyReply();
 const OVERVIEW = "#/device/workstation/overview";
 const PROJECT = "#/device/workstation/project/p0/changes?source=code";
 const PHONE = { width: 390, height: 844, hasTouch: true };
@@ -36,25 +38,27 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-async function openApp(page, basePath, { hash = "#/inbox", theme = "light" } = {}) {
+async function openApp(page, basePath, { hash = "#/inbox", theme = "light", historyRead = true } = {}) {
   page.setDefaultTimeout(15_000);
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [DEVICE] } }));
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, {
     app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js", rail: "src/core/inboxShell.js",
     toolbar: "src/core/toolbar.js", contexts: "src/core/deviceContexts.js", metrics: "src/core/deviceMetrics.js",
-    support: "src/core/deviceMethodSupport.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
+    history: "src/core/deviceMetricHistory.js", support: "src/core/deviceMethodSupport.js", records: "src/core/settingsRecords.js", feed: "src/core/taskFeed.js",
     changes: "src/core/projectChangesSupport.js", sheets: "src/core/sheetDismiss.js",
     directory: "src/core/directoryScope.js", merge: "src/core/feedMerge.js",
     adapter: "src/core/bridgeApi/v1/index.js", events: "src/core/changeEvents.js",
   }, basePath);
-  await page.evaluate(async ({ device, projects, status, diff, hello, reading, hash, theme }) => {
-    const { app, cache, ring, rail, toolbar, contexts, metrics, support, records, feed, changes, sheets, directory, merge, adapter, events } = window.__layoutModules;
+  await page.evaluate(async ({ device, projects, status, diff, hello, reading, past, historyRead, hash, theme }) => {
+    const { app, cache, ring, rail, toolbar, contexts, metrics, history: metricHistory, support, records, feed, changes, sheets, directory, merge, adapter, events } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, [device]);
     app.App.devices = [device];
-    await support.rememberDeviceMethodSupport(device.id, ["device.metrics"]);
+    await support.rememberDeviceMethodSupport(device.id, ["device.metrics", "device.metrics_history"]);
+    window.__landHistory = () => cache.writeCached(metricHistory.metricHistoryAddress(device.id, "24h"), { reply: past, problem: "" });
+    if (historyRead) await window.__landHistory();
     await metrics.writeDeviceMetrics(device.id, reading, Date.now() - 4000);
     await cache.writeCached(records.deviceProjectsAddress(device.id), projects);
     await cache.writeCached({ deviceId: device.id, entityId: "", kind: "projects" },
@@ -68,7 +72,9 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light" } = {
       "device.metrics": reading, "project.list": { projects }, "git.status": status, "git.log": { commits: [] },
       "git.diff": diff, "session.hello": hello, "git.refs": { current: { name: "feature", kind: "branch" }, refs: [] },
     };
-    const call = async (method) => replies[method] || {};
+    // An unread history stays unread until the test lands it.
+    const call = async (method) => method === "device.metrics_history"
+      ? (historyRead ? past : new Promise(() => {})) : replies[method] || {};
     const context = contexts.adoptDeviceSession({
       deviceId: device.id, call, close() {}, peer() {}, onCarrier() {}, onPush() {},
     });
@@ -84,11 +90,11 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light" } = {
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { device: DEVICE, projects: PROJECTS, status: STATUS, diff: DIFF, hello: HELLO, reading: partial, hash, theme });
+  }, { device: DEVICE, projects: PROJECTS, status: STATUS, diff: DIFF, hello: HELLO, reading: partial, past: HISTORY, historyRead, hash, theme });
 }
 
-async function openProject(page, basePath, name) {
-  await openApp(page, basePath, { hash: PROJECT });
+async function openProject(page, basePath, name, options) {
+  await openApp(page, basePath, { hash: PROJECT, ...options });
   const draft = page.locator("#root .csinput");
   // Its diffs landed, so nothing under the dialog is still growing on its own.
   await draft.waitFor().then(() => page.waitForFunction(() => {
@@ -118,6 +124,27 @@ const box = (page, selector) => page.locator(selector).evaluate((element) => {
   const { top, left, right, bottom, width, height } = element.getBoundingClientRect();
   return { top, left, right, bottom, width, height };
 });
+
+const chartsDrawn = (page) => page.waitForFunction(() => document.querySelectorAll(".device-dialog .mh-chart").length === 3);
+/** Where the focused control is against what the dialog's scroller shows of its
+ *  content, once layout has had a few frames to settle. */
+const focusInView = (page) => page.evaluate(async () => {
+  for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame);
+  const scroller = document.querySelector("[data-dashboard-body]");
+  const port = scroller.getBoundingClientRect();
+  const control = document.activeElement.getBoundingClientRect();
+  return {
+    id: document.activeElement.id,
+    scrolls: scroller.scrollHeight > scroller.clientHeight + 200,
+    above: Math.max(0, Math.round(port.top - control.top)),
+    below: Math.max(0, Math.round(control.bottom - port.bottom)),
+    onTop: document.activeElement.contains(document.elementFromPoint(control.left + control.width / 2, control.top + control.height / 2)),
+    around: [document.scrollingElement, document.querySelector("#device-dialog-scrim"), document.querySelector(".device-dialog")]
+      .map((element) => element.scrollTop),
+  };
+});
+const IN_VIEW = { scrolls: true, above: 0, below: 0, onTop: true, around: [0, 0, 0] };
+const LAST_SETTINGS = '.device-dialog a.projsettings[href*="/p23/"]';
 
 const LOOKS = [
   { name: "desktop", ...DESKTOP }, { name: "wide", width: 1920, height: 1080 }, { name: "short", width: 1280, height: 420 },
@@ -253,6 +280,71 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("goes on to device and project
     await dialogOf(page).waitFor({ state: "detached" });
     await hashIs(page, PROJECT);
     await page.locator("#root .csinput").waitFor();
+  }, viewport);
+}, 60_000);
+
+it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last control when Shift+Tab goes round to it, on a %s", async (name, viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProject(page, basePath, `reverse-tab-${name}`);
+    await page.evaluate(() => {
+      window.__scroller = document.querySelector("#root .cdetail-host");
+      window.__scroller.scrollTop = 160;
+    });
+    await openFromMenu(page);
+    await chartsDrawn(page);
+    await page.locator("[data-device-dialog-close]").focus();
+    await page.keyboard.press("Shift+Tab");
+    expect(await page.evaluate(() => document.activeElement.textContent)).toBe("All environments");
+    expect(await focusInView(page)).toMatchObject(IN_VIEW);
+    expect(await page.evaluate(() => window.__scroller.scrollTop)).toBe(160);
+    await captureLayout(page, `device-dialog-reverse-tab-${name}.png`);
+  }, viewport);
+}, 60_000);
+
+it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last project's settings link again after Back, on a %s", async (name, viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProject(page, basePath, `last-settings-${name}`);
+    const pageScroll = () => page.evaluate(() => document.querySelector("#root .cdetail-host")?.scrollTop);
+    await openFromMenu(page);
+    await chartsDrawn(page);
+    const id = await page.locator(LAST_SETTINGS).getAttribute("id");
+    await page.locator(LAST_SETTINGS).click();
+    await dialogOf(page).waitFor({ state: "detached" });
+    await page.goBack();
+    await opened(page);
+    await chartsDrawn(page);
+    await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
+    expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
+    expect(await pageScroll()).toBe(0); // drawn again at its start, and left there
+    await captureLayout(page, `device-dialog-last-settings-${name}.png`);
+  }, viewport);
+}, 60_000);
+
+it.each([["phone", PHONE], ["desktop", DESKTOP]])("keeps that link in view while the history above it lands, until the reader scrolls, on a %s", async (name, viewport) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProject(page, basePath, `late-history-${name}`, { historyRead: false });
+    // Safari doesn't hold a scroller's place when what is above it grows.
+    await page.addStyleTag({ content: "[data-dashboard-body] { overflow-anchor: none; }" });
+    await openFromMenu(page);
+    const id = await page.locator(LAST_SETTINGS).getAttribute("id");
+    await page.locator(LAST_SETTINGS).click();
+    await dialogOf(page).waitFor({ state: "detached" });
+    await page.goBack();
+    await opened(page);
+    await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
+    await page.evaluate(() => window.__landHistory());
+    await chartsDrawn(page);
+    expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
+
+    await page.locator("[data-dashboard-body]").dispatchEvent("wheel");
+    const scrolledTo = await page.evaluate(async () => {
+      const scroller = document.querySelector("[data-dashboard-body]");
+      scroller.scrollTop = 0;
+      document.querySelector(".metric-history").style.minHeight = "2000px";
+      for (let frame = 0; frame < 4; frame += 1) await new Promise(requestAnimationFrame);
+      return scroller.scrollTop;
+    });
+    expect(scrolledTo).toBe(0);
   }, viewport);
 }, 60_000);
 

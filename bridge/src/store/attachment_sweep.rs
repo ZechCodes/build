@@ -51,10 +51,14 @@ impl Store {
                 writer.pragma_query_value(None, "data_version", |row| row.get(0))?,
             )
         };
-        let mut reader =
-            Connection::open_with_flags(self.dir.join(DB_FILE), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let snapshot = reader.transaction()?;
-        let referenced = referenced_leaves(&snapshot)?;
+        let referenced = {
+            let mut reader = Connection::open_with_flags(
+                self.dir.join(DB_FILE),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let snapshot = reader.transaction()?;
+            referenced_leaves(&snapshot)?
+        };
         let mut candidates = Vec::new();
         for home in homes {
             collect_candidates(

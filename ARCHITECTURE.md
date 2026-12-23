@@ -2809,16 +2809,28 @@ Before publishing its read pool, Store startup converts older databases to
 fails startup before serving requests. This one-time rewrite needs temporary
 space for the database. A startup-only WAL checkpoint/truncate returns the
 rewrite log space before reader admission; a pending marker makes an interrupted
-checkpoint retry on the next open. The daemon's storage maintenance worker uses the existing
-writer outside the app lock. It clears old delivered payloads with resumable
-rowid-keyset batches of at most 1,000 receipts and reclaims at most 32 free pages
+checkpoint retry on the next open. The daemon disables SQLite's per-commit
+auto-checkpoint on the shared writer. A separate connection polls the WAL off
+the app mutex and writer mutex. It backfills at 4 MiB of pending frames with
+PASSIVE and attempts a zero-busy-wait TRUNCATE after backfilling a WAL that
+occupies at least 64 MiB. A pinned snapshot can postpone reclamation while
+writes continue. The checkpoint worker backs off up to 30 seconds and logs
+persistent checkpoint pressure at most once per minute. WAL reclamation while
+serving depends on the checkpoint worker making progress. The NORMAL writer
+and FULL durable transactions keep their existing synchronous settings.
+
+The housekeeping worker uses the existing writer outside the app lock. It
+clears old delivered payloads with resumable rowid-keyset batches of at most
+1,000 receipts and reclaims at most 32 free pages
 per step. Cleanup progress is committed with each batch; later steps retain only
 small incremental-vacuum work. Readers continue on their independent WAL pool.
 Shutdown records the restart roster and tears down children before cancelling
-maintenance. Its worker join has a one-second budget; the main Tokio runtime
-also has a one-second shutdown timeout so a blocking batch waiting on the writer
+both maintenance workers. Their join shares a one-second budget; the main
+Tokio runtime also has a one-second shutdown timeout so a blocking batch
 cannot keep the process alive indefinitely. A detached batch may finish during
-that grace period; its transactions remain atomic and cleanup remains resumable.
+that grace period. The checkpoint connection closes before its retained
+writer handle, so SQLite can checkpoint on last close. Committed WAL frames
+remain recoverable if the process exits before cleanup completes.
 
 #### Device secret vault foundation (#1001)
 

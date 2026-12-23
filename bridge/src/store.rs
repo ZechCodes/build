@@ -76,6 +76,7 @@ mod entities;
 pub(crate) use entities::RunNotice;
 mod legacy;
 mod maintenance;
+mod wal_checkpoint;
 pub use maintenance::{StorageMaintenanceHandle, StorageMaintenanceProgress};
 mod migrations;
 pub mod mutations;
@@ -594,6 +595,9 @@ impl Store {
         if summaries_initialized {
             task_summaries::mark_complete(&mut conn)?;
         }
+        // The daemon backfills the WAL on its own connection. Keep the
+        // startup VACUUM checkpoint above and SQLite's final close behavior.
+        conn.pragma_update(None, "wal_autocheckpoint", 0)?;
         let writer = StoreWriter::new(conn);
         tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;

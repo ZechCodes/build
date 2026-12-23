@@ -87,6 +87,8 @@ pub(super) struct AgentFacts {
     pub name: Option<String>,
     pub created_by: Option<String>,
     pub watched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     pub watch_started_after: u64,
     pub thread_id: String,
     pub thread_generation_revision: String,
@@ -171,6 +173,7 @@ pub(in crate::store) fn seed_agent(
         name: display(&agent.name),
         created_by: agent.created_by.clone(),
         watched: agent.watched,
+        snooze: agent.snooze.clone(),
         watch_started_after: agent.watch_started_after,
         thread_id: agent.thread.id.clone(),
         thread_generation_revision: agent.thread.generation_revision.to_string(),
@@ -195,6 +198,7 @@ pub(super) fn backfill(conn: &Connection, id: &str) -> Result<(), StoreError> {
         'choice',json(COALESCE(json_extract(record,'$.choice'),'{}')),'choice_revision',COALESCE(json_extract(record,'$.choice_revision'),0),
         'ordinal',ordinal,'created_at',json_extract(record,'$.created_at'),'topic',json_extract(record,'$.topic'),'name',json_extract(record,'$.name'),
         'created_by',json_extract(record,'$.created_by'),'watched',json(CASE COALESCE(json_extract(record,'$.watched'),1) WHEN 0 THEN 'false' ELSE 'true' END),
+        'snooze',json(json_extract(record,'$.snooze')),
         'watch_started_after',COALESCE(json_extract(record,'$.watch_started_after'),0),'thread_id',COALESCE(json_extract(record,'$.thread.id'),'thread:'||id),
         'thread_generation_revision',''||COALESCE(record -> '$.thread.generation_revision','0')) FROM agents WHERE id=?1")?.query_row([id],|row|Ok((row.get(0)?,row.get(1)?)))?;
     let mut facts: AgentFacts =

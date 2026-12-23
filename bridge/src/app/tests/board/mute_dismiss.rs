@@ -751,6 +751,7 @@ fn one_piece_of_news_reaches_the_push_funnel_once() {
             agent_id: state.runs[&run_id].agents.sole().id.clone(),
             news,
             watched: true,
+            snoozed: false,
         }],
     );
     assert_eq!(

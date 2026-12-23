@@ -787,6 +787,67 @@ impl AppState {
         Ok(serde_json::json!({ "agent_id": agent_id, "watched": watching }))
     }
 
+    /// `conversation.snooze` / `conversation.unsnooze`. It sits on the record
+    /// [`set_conversation_watched`](Self::set_conversation_watched) writes, so
+    /// the row a person snoozes is the row that goes quiet.
+    pub(crate) fn set_conversation_snooze(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        snooze: Option<crate::snooze::Snooze>,
+    ) -> Result<serde_json::Value, String> {
+        let address = self.resolve_conversation_address(owner, Some(agent_id))?;
+        self.guard_conversation_reservation(&address)?;
+        let mut found = false;
+        self.edit_agent_record_checked(owner, agent_id, |agent| {
+            found = true;
+            agent.snooze.clone_from(&snooze);
+        })?;
+        if !found {
+            return Err(format!("agent {agent_id} is not on {owner}"));
+        }
+        let mut answer = serde_json::json!({ "agent_id": agent_id });
+        if let Some(snooze) = &snooze {
+            answer["snooze"] = serde_json::json!(snooze);
+        }
+        self.device_signals.snoozes().record(agent_id, snooze);
+        Ok(answer)
+    }
+
+    /// The snooze a client asked for, checked against this bridge's clock.
+    pub(crate) fn requested_snooze(
+        &self,
+        until: Option<&str>,
+    ) -> Result<crate::snooze::Snooze, crate::api::ApiError> {
+        crate::snooze::Snooze::requested(until, self.device_signals.snoozes().now())
+            .map_err(crate::api::ApiError::invalid_params)
+    }
+
+    /// `conversation.complete` — the user's word that this chat is finished.
+    pub(crate) fn complete_conversation(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+    ) -> Result<serde_json::Value, String> {
+        let now = crate::store::now_rfc3339();
+        let ended_at = self.edit_agent_conversation(owner, agent_id, |thread, _| {
+            Ok(thread.complete_for_user(&now))
+        })?;
+        Ok(serde_json::json!({ "agent_id": agent_id, "ended_at": ended_at }))
+    }
+
+    /// Whether this agent's digest reports it working.
+    pub(crate) fn agent_has_turn_in_flight(&self, owner: &str, agent_id: &str) -> bool {
+        self.entity_agent_snapshot_root(owner)
+            .and_then(|root| {
+                self.snapshot_agent_session_facts(
+                    &crate::app::TabKey::agent(&root, agent_id),
+                    false,
+                )
+            })
+            .is_some_and(|tab| tab.working)
+    }
+
     /// `conversation.settings` — the context size this conversation compacts
     /// at. The canonical conversation owns this override even when the write
     /// arrives through an execution alias. `None` restores inheritance.

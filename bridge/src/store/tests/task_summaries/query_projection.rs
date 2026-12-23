@@ -1,6 +1,44 @@
 use super::*;
 
 #[test]
+fn snoozed_unread_sums_by_end_and_follows_the_snooze() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let end = || Some("2026-08-01T13:00:00Z".to_string());
+    let mut ids = Vec::new();
+    for (n, until) in [end(), end(), None].into_iter().enumerate() {
+        let mut draft = Task::drafted("/query", "snoozed", Actor::User, support::NOW);
+        draft.watched = true;
+        draft.snooze = Some(crate::snooze::Snooze { until });
+        let task = store.create_tracker_task(draft, &[]).unwrap();
+        let note = said(
+            &task,
+            &format!("tc-0000000000000000000000009{n}"),
+            support::NOW,
+        );
+        store
+            .save_tracker_task_activity(&task, &[note], &[])
+            .unwrap();
+        ids.push(task.id);
+    }
+    let mut stored = store.task_snoozed_unread("/query").unwrap();
+    stored.sort();
+    assert_eq!(stored, vec![(None, 1), (end(), 2)]);
+    assert_eq!(store.task_snoozed_unread("/other").unwrap(), vec![]);
+
+    for id in ids {
+        let mut task = store.load_tracker_task(&id).unwrap().unwrap();
+        task.snooze = None;
+        store.save_tracker_task_activity(&task, &[], &[]).unwrap();
+    }
+    assert_eq!(store.task_snoozed_unread("/query").unwrap(), vec![]);
+    assert_eq!(
+        store.task_counts("/query", &[]).unwrap()[0].watched_unread_total,
+        3
+    );
+}
+
+#[test]
 fn query_projection_counts_memberships_and_generation_follow_transaction() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();

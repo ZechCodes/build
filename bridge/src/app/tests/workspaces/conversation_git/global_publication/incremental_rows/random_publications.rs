@@ -449,3 +449,70 @@ fn fixed_seed_publications_match_a_full_rebuild() {
     eprintln!("{comparisons} comparisons across three fixed publication sequences");
     assert!(comparisons >= 80);
 }
+
+#[test]
+fn checkout_attention_alone_updates_the_published_row() {
+    let (tmp, mut state) = joined_fixture(SIZE, false);
+    let id = crate::worktree::external_worktree_id(&state.runs["run-00"].worktree.path);
+    state
+        .board
+        .attention_mut()
+        .record_created_if_absent(&id, ANCHORS[1].into());
+    let scenario = Scenario::seed(&mut state, tmp.path());
+    let before = published_checkout(&state, &id);
+    assert!(before["attention"]["resume_at"].is_null());
+    assert_eq!(before["attention"]["interacted"], false);
+    assert_eq!(before["agent_working"], false);
+
+    state.board.attention_mut().interact(&id, ANCHORS[2]);
+    fast_owner(&state, "run-00");
+
+    let after = published_checkout(&state, &id);
+    assert_eq!(after["agent_working"], before["agent_working"]);
+    assert_eq!(
+        after["attention"]["resume_at"], ANCHORS[2],
+        "an attention-only change must refresh the published checkout"
+    );
+    assert_eq!(after["attention"]["interacted"], true);
+    assert_reference(&state, &scenario.entity_ids(), true, "checkout attention");
+}
+
+fn published_checkout(state: &AppState, id: &str) -> Value {
+    state.read_view.load().get_owned("board.list", "").unwrap()["external_worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["worktree_id"] == id)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn replacing_a_capture_republishes_and_reorders_its_row() {
+    const ID: &str = "replaced-capture";
+    let (tmp, mut state) = joined_fixture(SIZE, false);
+    state.captures.insert(
+        ID.into(),
+        crate::capture::Capture::new(ID, "Original capture", ANCHORS[2]),
+    );
+    let scenario = Scenario::seed(&mut state, tmp.path());
+    let before = state.read_view.load().get_owned("board.list", "").unwrap();
+    let last = before["items"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["capture_id"], ID);
+    assert_eq!(last["text"], "Original capture");
+
+    state.captures.insert(
+        ID.into(),
+        crate::capture::Capture::new(ID, "Replacement capture", ANCHORS[0]),
+    );
+    fast_owner(&state, "run-00");
+
+    let after = state.read_view.load().get_owned("board.list", "").unwrap();
+    assert_eq!(
+        after["items"][0]["capture_id"], ID,
+        "a replacement capture must move to its new anchor"
+    );
+    assert_eq!(after["items"][0]["anchor"], ANCHORS[0]);
+    assert_eq!(after["items"][0]["text"], "Replacement capture");
+    assert_reference(&state, &scenario.entity_ids(), true, "capture replacement");
+}

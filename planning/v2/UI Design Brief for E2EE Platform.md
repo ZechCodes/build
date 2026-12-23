@@ -140,8 +140,8 @@ Changes makes the work visible, without promising worker isolation.
 The linked amendment supplies the copy/route inventory, code contradictions,
 settled decisions and child acceptance tests. It supersedes the early Information
 Architecture, Task view and Terminal descriptions below within this scope.
-#523 owns navigation and breadcrumbs. The navbar workspace picker opens at
-search for the current project, with workspace rows, New workspace and Manage.
+#523 owns navigation and breadcrumbs. The navbar Agents menu opens at
+search for the current project, with its agents, workspaces, New workspace and Manage.
 The project breadcrumb opens the project. Search finds agents, tasks, projects
 and workspaces on every device. It opens over the Inbox from its icon, or
 centered with Ctrl+K or ⌘K (#234).

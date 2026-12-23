@@ -13,6 +13,7 @@ import { deviceKey } from "./deviceKey.js";
 import { differentThreadGeneration, threadActivityParam, threadDismissalsParam, threadGenerationParam, threadPageWithDismissals } from "./threadSync.js";
 import { mergeThreadItems, threadPageFloor } from "./thread.js";
 import { trimThreadHistory } from "./threadRetention.js";
+import { historyCheckOf } from "./historyStart.js";
 
 /**
  * Widen the conversation's record with the page above it.
@@ -42,6 +43,7 @@ export function widenCachedThread(address, page, beforeSequence) {
       // What the page says about the far end replaces what the last one said:
       // it is the answer about the floor this window now has.
       olderItemsRemain: page.has_more === true,
+      ...historyCheckOf(arrived, beforeSequence),
       activityDigests: mergeActivityDigests(held.activityDigests || [], page),
     }, page);
   });

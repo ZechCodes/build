@@ -15,7 +15,6 @@ const PROJECT = { name: "project", deviceId: "dev-1", projectId: "p-1" };
 
 const setInboxView = vi.fn();
 const mountInboxList = vi.fn();
-const openChatRoute = vi.fn(() => true);
 const app = { route: { name: "inbox" }, devices: [] };
 const go = vi.fn(() => true);
 vi.mock("../src/app.js", () => ({ App: app, go: (...args) => go(...args) }));
@@ -24,11 +23,6 @@ vi.mock("../src/core/inboxView.js", () => ({
   inboxListRouteChanged: vi.fn(),
   setInboxView: (...args) => setInboxView(...args),
 }));
-vi.mock("../src/core/shell.js", async (original) => ({
-  ...(await original()),
-  openChatRoute: (...args) => openChatRoute(...args),
-}));
-
 let uiStore, ui, layout, shell, attention;
 const $ = (selector) => document.querySelector(selector);
 const body = () => document.body;
@@ -47,7 +41,7 @@ beforeEach(async () => {
   for (const key of Object.keys(document.body.dataset)) delete document.body.dataset[key];
   window.innerWidth = DESKTOP;
   app.route = { name: "inbox" };
-  for (const spy of [setInboxView, mountInboxList, openChatRoute, go]) spy.mockClear();
+  for (const spy of [setInboxView, mountInboxList, go]) spy.mockClear();
   go.mockImplementation(() => true);
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: () => {} })));
   uiStore = await import("../src/core/localUiStore.js");
@@ -207,30 +201,16 @@ describe("the Inbox's X on a phone", () => {
   });
 });
 
-describe("the page's agents", () => {
-  it("have no button where the page stands on no project", async () => {
-    await shell.initInboxRail();
-    expect($("#agents-open").hidden).toBe(true);
-  });
-
-  it("open as an overview in the conversation pane, leaving the page where it is", async () => {
-    await shell.initInboxRail();
-    app.route = { ...PROJECT, agent: "agent-1", newAgent: true };
-    shell.inboxRouteChanged();
-    const agents = $("#agents-open");
-    expect(agents.hidden).toBe(false);
-    expect(agents.textContent.trim()).toBe("Agents");
-    agents.click();
-    expect(openChatRoute).toHaveBeenCalledWith({ ...PROJECT, agent: undefined, agentView: "overview", newAgent: undefined });
-    expect(go).not.toHaveBeenCalled();
-  });
-
-  it("stand beside the connection status, outside the conversation", async () => {
-    await shell.initInboxRail();
-    expect($("#agents-open").parentElement.id).toBe("status-tools");
-    expect($("#connection-status").parentElement.id).toBe("status-tools");
-    expect($("#status-tools").closest("#view")).not.toBeNull();
-  });
+it("keeps Agents overview in the header menu and out of the console bar", async () => {
+  await shell.initInboxRail();
+  app.route = PROJECT;
+  shell.inboxRouteChanged();
+  expect($("#agents-open")).toBeNull();
+  expect($("#connection-status").parentElement.id).toBe("status-tools");
+  const { agentMenuShellHtml } = await import("../src/core/agentMenuView.js");
+  const menu = document.createElement("div");
+  menu.innerHTML = agentMenuShellHtml(null, "");
+  expect(menu.querySelector("button[data-agents-overview]").textContent.trim()).toBe("Agents overview");
 });
 
 describe("navigating from the panel", () => {

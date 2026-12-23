@@ -36,7 +36,7 @@ it.each([true, false])("renders navigation and inbox from a device snapshot, wit
   const { projects } = globalDestinations(navigationCatalog(feed), context);
   expect(projects.map(row => row.key).sort()).toEqual([`${deviceId}/proj-1`, `${deviceId}/proj-2`]);
   expect(projects.map(row => row.addedFolders)).toEqual(explicitAdded ? [0, 0] : [null, null]);
-  const { toolbarIdentity, workspaceMenuModel } = await import("../src/core/toolbarModel.js");
+  const { toolbarIdentity } = await import("../src/core/toolbarModel.js");
   const { projectEnvironmentIdentity } = await import("../src/core/environmentIdentity.js");
   const { toolbarHtml } = await import("../src/core/toolbarRender.js");
   const route = { name: "workspace", deviceId, projectId: "proj-1", workspaceId: "workspace-1", tab: "changes", sourceId: "source-1" };
@@ -44,8 +44,8 @@ it.each([true, false])("renders navigation and inbox from a device snapshot, wit
   const environmentIdentity = projectEnvironmentIdentity(feed.projects[0], feed.projects, context);
   document.body.innerHTML = toolbarHtml({ ...identity, route, environmentIdentity });
   expect(document.querySelector("[data-project-return]").textContent).toContain("Shared environment › build");
-  expect(document.querySelector('[data-select="workspace"]').textContent).toContain("Journal workspace");
-  expect(workspaceMenuModel({ workspaces: feed.workspaces, projectKey: `${deviceId}/proj-1`, environmentsSupported: true }).map(row => row.name)).toEqual(["Journal workspace"]);
+  expect(document.querySelector('.tb-workspace-link').textContent).toContain("Journal workspace");
+  expect(navigationCatalog(feed).projects[0].workspaces.map(row => row.name)).toEqual(["Journal workspace"]);
   const { workspaceProjectBlocks, projectHeadHtml } = await import("../src/core/inboxProjects.js");
   const blocks = workspaceProjectBlocks([], feed.projects, context.devices, null, Date.now(), new Set(), null, context).blocks;
   expect(blocks.map(block => block.environmentIdentity.environmentName)).toEqual(["Shared environment", "Shared environment"]);

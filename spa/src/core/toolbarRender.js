@@ -8,11 +8,13 @@ import { deviceKey } from "./deviceKey.js";
 import { patchElement } from "./domPatch.js";
 import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 
-const selectorHtml = (name, label, current = false) =>
-  `<button class="tb-sel tb-workspace" data-select="workspace" type="button" aria-haspopup="dialog" aria-expanded="false"
-     aria-label="${esc(label)}" title="${esc(label)}"${current ? ' aria-current="page"' : ""}>
-     <span class="tb-name">${esc(name)}</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+const agentsControlHtml = (project) => {
+  const label = `Agents in ${project}`;
+  return `<button class="tb-sel" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
+     aria-label="${esc(label)}" title="${esc(label)}">
+     <span class="tb-name">Agents</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
    </button>`;
+};
 
 const workspaceActionsHtml = () =>
   `<button class="tb-workspace-actions" data-select="workspace-actions" type="button" aria-haspopup="menu" aria-expanded="false"
@@ -28,8 +30,7 @@ const itemHtml = (html, className, separated = true) =>
 function ancestryHtml(shown) {
   const { project, workspace, tasks, leaf } = toolbarBreadcrumbs(shown);
   const items = [itemHtml(projectCrumbHtml(project, shown) + deviceChipHtml(shown.deviceName), "tb-project-item", false)];
-  if (workspace) items.push(itemHtml(selectorHtml(workspace.label,
-    `Switch workspace in ${shown.project}; current: ${workspace.label}`, workspace.current), "tb-workspace-item"));
+  if (workspace) items.push(itemHtml(linkHtml(workspace, "tb-workspace-link"), "tb-workspace-item"));
   if (leaf && !tasks) items.push(itemHtml(linkHtml(leaf, `tb-leaf${shown.kind === "branch" ? " mono" : ""}`), "tb-leaf-item"));
   return `<nav class="tb-breadcrumbs" aria-label="Breadcrumb"><ol>${items.join("")}</ol></nav>`;
 }
@@ -85,11 +86,10 @@ export function toolbarHtml(shown) {
   const route = shown.route || { name: shown.kind };
   const identity = shown.kind ? ancestryHtml({ ...shown, route })
     : `<span class="tb-surface-title">${surfaceName(route.name)}</span>`;
-  const localShortcut = shown.kind && route.name !== "workspace"
-    ? selectorHtml("Workspaces", `Switch workspace in ${shown.project}`) : "";
+  const agents = shown.kind ? agentsControlHtml(shown.project) : "";
   const actions = route.name === "workspace" ? workspaceActionsHtml()
     : '<div class="tb-right"><span class="tb-verb" id="tb-verb"></span></div>';
-  return `<div class="toolbar">${identity}${localShortcut}${workspaceLockHtml(shown.workspaceLock)}${actions}<div data-voice-toolbar hidden></div></div>`;
+  return `<div class="toolbar">${identity}${agents}${workspaceLockHtml(shown.workspaceLock)}${actions}<div data-voice-toolbar hidden></div></div>`;
 }
 
 /** Shared badge vocabulary, quiet when there is nothing unread. */

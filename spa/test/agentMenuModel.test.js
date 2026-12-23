@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { agentMenuModel, createHeldOrder } from "../src/core/agentMenuModel.js";
+
+const DEVICE = "dev-1";
+const agent = (name, workspaceId = null, fields = {}) => ({
+  key: `chat:${name}`, name, deviceId: DEVICE, workspaceId, watched: true, pinned: false, lastMessageMs: 0, ...fields,
+});
+const workspace = (id, fields = {}) => {
+  const { name = id, status = "ready", ...record } = fields;
+  return { key: `${DEVICE}/${id}`, name, status, workspace: { id, ...record } };
+};
+const menu = (input) => agentMenuModel({ order: createHeldOrder(), ...input });
+const names = (rows) => rows.map((row) => row.name);
+const shape = ({ active }) => active.map((group) => [group.name, names(group.agents)]);
+
+describe("the agents menu's groups", () => {
+  it("lists project agents apart, the pinned one first and then the most recent", () => {
+    const model = menu({ agents: [
+      agent("Older", null, { lastMessageMs: 1 }), agent("Newer", null, { lastMessageMs: 9 }),
+      agent("Coordinator", null, { pinned: true }), agent("Elsewhere", "w1", { lastMessageMs: 99 }),
+    ], workspaces: [workspace("w1")] });
+    expect(names(model.projectAgents)).toEqual(["Coordinator", "Newer", "Older"]);
+    expect(shape(model)).toEqual([["w1", ["Elsewhere"]]]);
+  });
+
+  it("hoists the current workspace, sorts the others by activity and puts finished ones apart", () => {
+    const model = menu({ currentKey: `${DEVICE}/here`, workspaces: [
+      workspace("old", { last_activity_ms: 1 }), workspace("done", { status: "finished", last_activity_ms: 90 }),
+      workspace("new", { last_activity_ms: 50 }), workspace("here", { last_activity_ms: 0 }),
+    ] });
+    expect(names(model.active)).toEqual(["here", "new", "old"]);
+    expect(model.active.map((group) => group.current)).toEqual([true, false, false]);
+    expect(names(model.finished)).toEqual(["done"]);
+  });
+
+  it("keeps a finished workspace hoisted while it is the current one", () => {
+    const model = menu({ currentKey: `${DEVICE}/done`, workspaces: [workspace("w1"), workspace("done", { status: "finished" })] });
+    expect(names(model.active)).toEqual(["done", "w1"]);
+    expect(model.finished).toEqual([]);
+  });
+
+  it("counts an agent's last message as its workspace's activity", () => {
+    const model = menu({
+      workspaces: [workspace("a", { last_activity_ms: 10 }), workspace("b", { last_activity_ms: 5 })],
+      agents: [agent("Late", "b", { lastMessageMs: 20 })],
+    });
+    expect(names(model.active)).toEqual(["b", "a"]);
+  });
+
+  it("breaks ties by visit, then creation, then key, whatever order the cache holds", () => {
+    const workspaces = [
+      workspace("b"), workspace("a"), workspace("created", { created_at: "2026-01-02" }), workspace("visited"),
+    ];
+    const visits = [{ kind: "workspace", key: `${DEVICE}/visited`, at: 5 }];
+    const expected = ["visited", "created", "a", "b"];
+    expect(names(menu({ workspaces, visits }).active)).toEqual(expected);
+    expect(names(menu({ workspaces: [...workspaces].reverse(), visits }).active)).toEqual(expected);
+  });
+
+  it("lists a workspace once, and lists one that has no agents", () => {
+    expect(shape(menu({ workspaces: [workspace("w1"), workspace("w1"), workspace("empty")] })))
+      .toEqual([["empty", []], ["w1", []]]);
+  });
+});
+
+describe("background agents", () => {
+  const input = {
+    workspaces: [workspace("w1", { last_activity_ms: 1 }), workspace("w2", { last_activity_ms: 2 })],
+    agents: [agent("Helper", "w1", { watched: false, lastMessageMs: 50 }), agent("Lead", "w2"), agent("Silent", null, { watched: false })],
+  };
+
+  it("hides unwatched agents but keeps their workspace", () => {
+    const model = menu(input);
+    expect(shape(model)).toEqual([["w1", []], ["w2", ["Lead"]]]);
+    expect(model.projectAgents).toEqual([]);
+  });
+
+  it("shows them on request without moving a group", () => {
+    const model = menu({ ...input, showBackground: true });
+    expect(shape(model)).toEqual([["w1", ["Helper"]], ["w2", ["Lead"]]]);
+    expect(names(model.projectAgents)).toEqual(["Silent"]);
+  });
+});
+
+describe("the held order", () => {
+  it("keeps every row in place as activity moves, and appends what arrives", () => {
+    const order = createHeldOrder();
+    const at = (a, b, more = []) => agentMenuModel({ order, workspaces: [
+      ...more, workspace("a", { last_activity_ms: a }), workspace("b", { last_activity_ms: b }),
+    ], agents: [agent("One", "a", { lastMessageMs: a }), agent("Two", "a", { lastMessageMs: b })] });
+    expect(shape(at(9, 1))).toEqual([["a", ["One", "Two"]], ["b", []]]);
+    expect(shape(at(1, 99, [workspace("c", { last_activity_ms: 500 })]))).toEqual([["a", ["One", "Two"]], ["b", []], ["c", []]]);
+  });
+
+  it("gives a row that left and came back its old place", () => {
+    const order = createHeldOrder();
+    const both = [workspace("a", { last_activity_ms: 9 }), workspace("b", { last_activity_ms: 1 })];
+    agentMenuModel({ order, workspaces: both });
+    agentMenuModel({ order, workspaces: both.slice(1) });
+    expect(names(agentMenuModel({ order, workspaces: both }).active)).toEqual(["a", "b"]);
+  });
+
+  it("does not move a workspace to Finished under the reader", () => {
+    const order = createHeldOrder();
+    agentMenuModel({ order, workspaces: [workspace("a")] });
+    const model = agentMenuModel({ order, workspaces: [workspace("a", { status: "finished" })] });
+    expect(names(model.active)).toEqual(["a"]);
+    expect(model.finished).toEqual([]);
+  });
+});
+
+describe("searching", () => {
+  const input = {
+    workspaces: [workspace("pay", { name: "Payments", last_activity_ms: 9 }), workspace("rel", { name: "Release", last_activity_ms: 1 })],
+    agents: [agent("Reviewer", "pay"), agent("Zed", "pay"), agent("Yak", "rel", { watched: false }), agent("Coordinator")],
+  };
+
+  it("finds an agent under its workspace, and makes it the best match", () => {
+    const model = menu({ ...input, query: "zed" });
+    expect(shape(model)).toEqual([["Payments", ["Zed"]]]);
+    expect(model.projectAgents).toEqual([]);
+    expect(model.bestMatch).toBe("chat:Zed");
+  });
+
+  it("finds a workspace with all its visible agents, and makes it the best match", () => {
+    const model = menu({ ...input, query: "payments" });
+    expect(shape(model)).toEqual([["Payments", ["Reviewer", "Zed"]]]);
+    expect(model.bestMatch).toBe(`${DEVICE}/pay`);
+  });
+
+  it("keeps the workspace of a hidden match and counts what is hidden", () => {
+    const model = menu({ ...input, query: "yak" });
+    expect(shape(model)).toEqual([["Release", []]]);
+    expect(model.hiddenMatches).toBe(1);
+    expect(menu({ ...input, query: "yak", showBackground: true }).hiddenMatches).toBe(0);
+  });
+
+  it("prefers the closest name to the first one listed", () => {
+    const agents = [agent("Zebra editor", null, { lastMessageMs: 9 }), agent("Zed", null)];
+    expect(menu({ agents, query: "zed" }).bestMatch).toBe("chat:Zed");
+  });
+
+  it("answers no groups and no best match when nothing fits", () => {
+    expect(menu({ ...input, query: "qqq" })).toMatchObject({ projectAgents: [], active: [], finished: [], bestMatch: null, hiddenMatches: 0 });
+  });
+});

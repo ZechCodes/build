@@ -81,7 +81,7 @@ try {
           assert.ok(!facts.focusable.some((label) => /^New workspace in/.test(label)), facts.focusable.join(", "));
         }
         // The picker's own create still opens the wizard in this project.
-        await page.locator('#toolbar [data-select="workspace"], #toolbar .tb-select').first().click();
+        await page.locator('#toolbar [data-select="agents"], #toolbar .tb-select').first().click();
         const create = page.locator('[data-create="workspace"]');
         await create.waitFor();
         assert.match(await create.textContent(), /New workspace in Build/);

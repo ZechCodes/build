@@ -5,14 +5,16 @@ Companion: #522, `Project Workspace Spec.md` (separate planning branch).
 
 ## Implemented navigation in #1618
 
-At project level the bar shows the project and **Workspaces**. Inside a
-workspace it shows a link to the project, the workspace selector, its lock
-and available workspace actions. The task heading contains the **Tasks**
+At project level the bar shows the project and **Agents**. Inside a
+workspace it shows links to the project and the workspace, then **Agents**, its
+lock and available workspace actions. Agents (#389) replaced the workspace
+selector described below: it lists the project's agents, then each workspace
+with its agents and an Open link. The task heading contains the **Tasks**
 parent link and retains the existing task number and title. **Jump** sits on
 the right. The phone shows a search icon with the accessible name Jump.
 
-Jump, Cmd/Ctrl+K and the workspace selector open the same picker and focus
-search. Jump starts with one row per project. Recent uses supported activity
+Jump and Cmd/Ctrl+K open the global search; Agents opens the project's menu.
+Both focus their search. Jump starts with one row per project. Recent uses supported activity
 and visit records from the last 24 hours and shows up to five projects. Other
 projects are alphabetical. Colliding names carry environment or device context.
 Global search opens matched projects and workspaces directly.

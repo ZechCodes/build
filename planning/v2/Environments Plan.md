@@ -1081,7 +1081,8 @@ the local workspace selector (`toolbarRender.js:324-364`).
   (`navigationPickerModel.js:8-14`).
 - **Crumb**: kind glyph, then "E › P" with E muted and truncating first; when
   E has exactly one project the crumb shows P only. ≤760 px: glyph and P.
-- **Workspace selector** (`tb-workspace`): every workspace of the project by
+- **Workspace selector** (replaced by the Agents menu in #389, which keeps this
+  order and fold): every workspace of the project by
   **most recently interacted with** (`last_activity_ms` desc, then visit,
   then created), current first and marked, finished ones under a "Finished"
   fold (owned here, once), empty copy "No workspaces in P yet"; footer "New

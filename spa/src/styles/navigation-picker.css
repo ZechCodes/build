@@ -16,7 +16,7 @@
 }
 .tbmenu .mi .mt { font-size:14px; }
 .tbmenu .mi .md { flex:0 1 auto; color:var(--dim); font-size:11px; }
-.tbmenu .mi.tb-workspace-row .mt { white-space:pre-wrap; overflow-wrap:anywhere; }
+.tb-workspace-group .mt { white-space:pre-wrap; overflow-wrap:anywhere; }
 .tbmenu .mi.current .mt { font-weight:650; }
 .tbmenu .mi-line { display:flex; align-items:center; gap:8px; min-width:0; }
 .tbmenu .mi-line .badge { flex:none; }
@@ -44,9 +44,28 @@
 .tb-actions-menu { width:min(240px, calc(100vw - 16px)); padding:5px; }
 .tb-actions-menu button:disabled { color:var(--dim); cursor:default; }
 .tb-none { padding:12px; font-size:13px; }
-.tb-workspace-row :is(.tb-workspace-icon, .md) { display:flex; align-items:center; gap:5px; }
+.tb-workspace-group {
+  display:flex; align-items:center; gap:8px; min-width:0; min-height:44px;
+  margin-top:4px; padding:0 0 0 12px; border-top:1px solid var(--line);
+}
+.tb-workspace-group:first-child { margin-top:0; border-top:0; }
+.tb-workspace-group .mi-line { flex:1 1 auto; }
+.tb-workspace-group .mt { min-width:0; font-size:14px; font-weight:650; }
+.tb-workspace-group :is(.tb-workspace-icon, .md) { display:flex; flex:none; align-items:center; gap:5px; }
+.tb-workspace-group .md { color:var(--dim); font-size:11px; }
+.tb-workspace-group.current .md { color:var(--accent); }
 .tb-workspace-icon { color:var(--dim); }
-.tb-workspace-row.current .md { flex:none; color:var(--accent); }
+.tb-workspace-open {
+  display:flex; flex:none; align-items:center; justify-content:center; min-width:52px; min-height:44px;
+  border-radius:7px; color:var(--accent); font-size:13px; font-weight:600; text-decoration:none;
+}
+.tb-workspace-open:is(:hover, :focus-visible) { background:var(--accent-soft); }
+.tbmenu .tb-agent-row { padding-left:36px; }
+.tb-background {
+  display:flex; flex:none; align-items:center; gap:8px; min-height:44px; padding:0 20px;
+  border-top:1px solid var(--line); color:var(--ink2); font-size:13px; cursor:pointer;
+}
+.tb-background input { flex:none; margin:0; }
 .tbmenu .tb-finished-fold {
   justify-content:flex-start; margin-top:4px; border-top:1px solid var(--line); color:var(--ink2);
 }

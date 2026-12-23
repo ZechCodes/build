@@ -17,7 +17,7 @@ const settle = (page) => page.evaluate(() => new Promise((resolve) => {
 }));
 
 async function switcherGeometry(page) {
-  const switcher = page.locator(".tb-workspace");
+  const switcher = page.locator(".tb-sel");
   const pixels = await targetPixels(switcher);
   const glyphX = await switcher.evaluate((button) =>
     button.querySelector("svg").getBoundingClientRect().left - document.querySelector("#view").getBoundingClientRect().left);

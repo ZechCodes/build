@@ -12,14 +12,15 @@ const workspaceAgentModules = {
   router: "src/core/router.js", rosterCache: "src/core/projectAgentsCache.js",
   sync: "src/core/cacheSync.js", visible: "src/core/syncVisibleScopes.js",
   // The page as it ships since #1667: the inbox shell starts the layout, the
-  // conversation host and the page's Agents button.
+  // conversation host. The header menu opens the overview.
+  toolbar: "src/core/toolbar.js",
   inboxShell: "src/core/inboxShell.js",
 };
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOverviewModuleGroups(workspaceAgentModules).map(Object.values) }); });
 afterAll(async () => { await session?.close(); });
 
 // The rail's strip of bubbles is gone (#1667): an agent is found on its row of
-// the Agents overview, which the page's own Agents button opens.
+// the Agents overview, which the header menu opens.
 const overviewRow = (agentId) => `[data-overview-agent="${agentId}"]`;
 const WORKER = overviewRow("project-worker");
 const PIN = overviewRow("project-pin");

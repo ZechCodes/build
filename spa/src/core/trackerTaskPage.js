@@ -83,8 +83,8 @@ import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadat
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
-import { commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
-  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft } from "./taskCommentDraft.js";
+import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { trackDraftInput } from "./draftEdits.js";
 import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
@@ -758,9 +758,9 @@ export function mountTaskPage(host, options) {
     const pending = Boolean(commentSecretsForm.pending());
     const busy = state.sending || commentSecretsForm.busy();
     field.readOnly = terminal || busy || pending;
-    const hasAttachments = state.files.length > 0 || commentSecretsForm.hasContent();
+    const hasAttachments = commentDraft.availableFiles().length > 0 || commentSecretsForm.hasContent();
     voice?.paintSend(send, {
-      label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || commentDraft.recordingPending() || Boolean(comments?.busy()),
+      label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || Boolean(comments?.busy()),
       hasText: Boolean(state.draft.trim()), hasAttachments, takesComments: !terminal,
     });
   }
@@ -1250,14 +1250,13 @@ export function mountTaskPage(host, options) {
   /// A comment that is only a screenshot is a comment, so the tray can carry
   /// one on its own — but a file still going up is not one yet.
   function commentUnavailable() {
-    if (commentDraft.recordingPending()) return true;
     return state.sending || hasSubmittedComment() || comments?.busy() || commentSecretsForm.pending() || commentSecretsForm.busy();
   }
 
   function commentToSend() {
     if (isFinished(state.task) || commentUnavailable()) return null;
     const body = state.draft.trim();
-    const files = comments?.attachments() || [];
+    const files = commentDraft.availableFiles().map(file => file.descriptor);
     if (!body && !files.length && !commentSecretsForm.hasContent()) return null;
     return {
       task_id: state.taskId,
@@ -1273,12 +1272,15 @@ export function mountTaskPage(host, options) {
   }
 
   async function sendWords(send, params, draft, previousOperation, expectsSecrets, clearUnstored) {
+    const available = await availableCommentDraft(send, draft);
+    const outgoing = withCommentFiles(params, available);
     if (expectsSecrets || await commentSecretsForm.hasSavedDraft()) {
       if (state.disposed || !send.accept()) return false;
-      if (await commentSecretsForm.submit(params, { formDraft: { comment: draft } }) || expectsSecrets) return false;
+      if (await commentSecretsForm.submit(outgoing, { formDraft: { comment: available } }) || expectsSecrets) return false;
     }
-    const submission = await prepareTaskCommentPost(send, draft, previousOperation);
-    const result = await postComment(params, commentRecoveryDraft(params, draft), submission);
+    if (!outgoing.body && !outgoing.attachments?.length) return false;
+    const submission = await prepareTaskCommentPost(send, available, previousOperation);
+    const result = await postComment(outgoing, commentRecoveryDraft(outgoing, available), submission);
     await submission.clear(clearUnstored);
     await commentDraft.sync();
     return result;
@@ -1434,7 +1436,7 @@ export function mountTaskPage(host, options) {
       throw error;
     }
     voice?.landed(params.attachments, false);
-    await commentDraft.settle({ files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
+    await commentDraft.settle({ body: sent.body, files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 

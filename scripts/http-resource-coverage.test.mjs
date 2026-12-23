@@ -442,7 +442,7 @@ const sourceFingerprintParts = {
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
-  "core/chatRepository.js": ["f9737084", "bf145e59", "be27cc32", "dd8b4f56", "3b7cf6e5", "2600345d", "23ca2d27", "282b79ea"],
+  "core/chatRepository.js": ["7ae7ee24", "80530e2a", "2d7938f8", "b22c4446", "3bfa1830", "90a8039f", "c4c6cac5", "b94cc7ba"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -588,7 +588,7 @@ const sourceFingerprintParts = {
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/taskChatComposer.js": ["767f38e8", "72bab545", "a2ccb968", "fbe7a7fe", "5101fcda", "8a0977e0", "7def59c8", "582b0d51"],
+  "core/taskChatComposer.js": ["90be43a9", "830b58b2", "bd2620a3", "fa2248a7", "6d240e0b", "d6711063", "8f8e4c12", "2429c8a7"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
@@ -629,7 +629,7 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["fc9f6761", "cc06b94f", "09939d2b", "65f59c6b", "bf6172a2", "fc58d62f", "1f4c7e71", "62fbb11d"],
+  "core/trackerTaskPage.js": ["4e5bfbc0", "8ed72a1e", "d7575d80", "7315d427", "9cecfa84", "73196d0e", "98f6f975", "433c2e81"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

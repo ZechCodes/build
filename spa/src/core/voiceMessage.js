@@ -68,6 +68,12 @@ export function mountVoiceMessage(root, {
     voice.discard();
   };
 
+  const filesForSend = context => context?.files?.map(file => file.descriptor) ?? tray()?.attachments() ?? [];
+  const deliverRecording = (attachments, context) => context === undefined ? deliver(attachments) : deliver(attachments, {
+    ...context,
+    onAdmitted() { settle(attachments, false); context.unlock(); },
+  });
+
   return {
     active: () => voice.phase() !== "idle",
     ready: () => voice.phase() === "ready",
@@ -97,11 +103,11 @@ export function mountVoiceMessage(root, {
     async send({ context, clearTray = true } = {}) {
       const { enabled, reason } = availability();
       if (!enabled) throw new Error(reason);
-      const files = tray()?.attachments() || [];
+      const files = filesForSend(context);
       if (files.length >= ATTACHMENTS_MAX) throw new Error(`A ${noun} takes ${ATTACHMENTS_MAX} files. Remove one to send the recording.`);
       const attachments = [...files, await voice.attachment()];
       try {
-        const result = await (context === undefined ? deliver(attachments) : deliver(attachments, context));
+        const result = await deliverRecording(attachments, context);
         settle(attachments, clearTray);
         return result;
       } catch (error) {

@@ -55,8 +55,15 @@ function retainedText(previous, body) {
   let prefix = 0, suffix = 0;
   const shared = Math.min(previous.length, body.length);
   while (prefix < shared && previous[prefix] === body[prefix]) prefix++;
+  if (splitsPair(previous, prefix) || splitsPair(body, prefix)) prefix--;
   while (prefix + suffix < shared && previous.at(-1 - suffix) === body.at(-1 - suffix)) suffix++;
+  if (splitsPair(previous, previous.length - suffix) || splitsPair(body, body.length - suffix)) suffix--;
   return [prefix, suffix];
+}
+
+function splitsPair(text, at) {
+  const left = text.charCodeAt(at - 1), right = text.charCodeAt(at);
+  return left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff;
 }
 
 function retainedSelection(previous, body, selection) {
@@ -205,6 +212,16 @@ function applyJoin(held, join) {
   return { ...draft, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
 }
 
+export function rejectedDraftJoin(operationId, draft) {
+  const id = `restore:${operationId}`;
+  const { body, attachments = [], secrets = [], ...rest } = draft;
+  return {
+    id, once: true,
+    parts: body ? [{ id, start: 0, text: body }] : [],
+    draft: { ...rest, secrets, attachments: attachments.map((file, index) => ({ ...file, draftAttachmentId: `${id}:${index}` })) },
+  };
+}
+
 function mergeDraft(held = {}, value) {
   if (!value.edits) return value;
   let draft = held;
@@ -213,7 +230,10 @@ function mergeDraft(held = {}, value) {
     // Page-exit replay may include an edit already committed before the tab
     // left. Return only its successors, even if another view cleared its text.
     if ((applied[owner] || 0) >= sequence) continue;
-    draft = { ...(join ? applyJoin(draft, join) : applyDraftEdit(draft, edit)), owner };
+    if (join) {
+      if (!join.once || !applied[join.id]) draft = { ...applyJoin(draft, join), owner };
+      if (join.once) applied[join.id] = 1;
+    } else draft = { ...applyDraftEdit(draft, edit), owner };
     applied[owner] = sequence;
   }
   return { ...draft, appliedDraftEdits: applied };

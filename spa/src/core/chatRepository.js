@@ -6,7 +6,7 @@ import { createOptimisticStore } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
 import { joinBodies } from "./draftJoin.js";
-import { combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody } from "./draftEdits.js";
+import { combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { readUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
@@ -181,7 +181,7 @@ function retainLiveAttachments(saved, current) {
 const draftAttachmentsForMessage = (attachments) => attachments.map((attachment) => attachment.status
     ? storedAttachments([attachment], false)[0]
     : { name: attachment.name ?? attachment.filename, size: attachment.size, mime: attachment.mime,
-      status: "ready", descriptor: attachment });
+      status: "ready", descriptor: attachment, error: "" });
 const matchesFailedDraft = (draft, restored) => Boolean(draft && !draft.secrets?.length
   && draft.body === restored.body
   && JSON.stringify(storedAttachments(draft.attachments, false)) === JSON.stringify(storedAttachments(restored.attachments, false))
@@ -1292,11 +1292,16 @@ class ChatController {
     if (recovery.status !== "rejected" || this.#restoredDurableFailures.has(recovery.operationId)) return;
     this.#restoredDurableFailures.add(recovery.operationId);
     if (!holdsUserContent(this.#draft)) {
-      this.writeDraft({
+      const draft = {
         body: recovery.body,
         attachments: recovery.operation.draft?.attachments || [],
         secrets: recovery.operation.draft?.secrets || [],
-      });
+      };
+      if (!this.#cacheDraft) this.writeDraft(draft);
+      else {
+        const join = rejectedDraftJoin(recovery.operationId, { ...draft, attachments: draftAttachmentsForMessage(draft.attachments) });
+        this.#queueDraftWrite({ join }, true);
+      }
     }
   }
 
@@ -1334,21 +1339,22 @@ class ChatController {
       this.#retainRejectedDraft(submission, error);
       return "retained";
     }
-    const before = this.#storedDraft();
-    const beforeParts = this.#bodyParts;
     this.#operations.delete(submission.operationId);
+    const original = submission.originalDraft;
+    const join = rejectedDraftJoin(submission.operationId, {
+      body: original.body, attachments: draftAttachmentsForMessage(original.attachments), secrets: cloneSecrets(original.secrets),
+      viewing_context: draftContext(original),
+    });
     this.#draft = {
-      body: submission.originalDraft.body,
-      attachments: this.#repository.cacheDrafts ? draftAttachmentsForMessage(submission.originalDraft.attachments)
-        : cloneAttachments(submission.originalDraft.attachments),
-      secrets: cloneSecrets(submission.originalDraft.secrets),
-      viewing_context: draftContext(submission.originalDraft),
+      ...join.draft,
+      body: original.body,
+      attachments: this.#cacheDraft ? join.draft.attachments : cloneAttachments(original.attachments),
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + 1,
     };
-    this.#bodyParts = editDraftBody(beforeParts, this.#draft.body, text => this.#newBodyPart(text));
+    this.#bodyParts = join.parts;
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    this.#saveDraftEdit(before, beforeParts);
+    this.#queueDraftWrite({ join }, true);
     this.announce();
     return "restored";
   }

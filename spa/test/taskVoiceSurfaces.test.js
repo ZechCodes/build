@@ -136,19 +136,98 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
 
   const chips = (root = host) => [...root.querySelectorAll(".composer-chip.ready")];
   const waitForChips = (count, root = host) => vi.waitFor(() => expect(chips(root)).toHaveLength(count));
+  const draftAddress = { deviceId: "dev-1", entityId: "task-1", kind: "ui-draft", sub: "tracker-task:proj-1" };
+
+  async function queueComments(onWrite) {
+    const { draftWriteQueue } = await import("./draftQueueFixture.js");
+    const queue = draftWriteQueue({ deviceId: "dev-1", methods: ["tasks.comment"], onWrite });
+    comments.mockImplementation((params, options) => queue.submit("tasks.comment", params, options));
+    await queue.bind();
+    return queue;
+  }
+
+  it("sends new words during the recording and releases unknown files on Dismiss", async () => {
+    const oldReply = Promise.withResolvers();
+    const queue = await queueComments(params => params.body ? {} : oldReply.promise);
+    try {
+      await mount({ writeOperations: queue.service });
+      drop(FILE.name);
+      await waitForChips(1);
+      recorder.move(READY);
+      await canSend();
+      send().click();
+      await vi.waitFor(() => expect(queue.raws).toHaveLength(1));
+      await vi.waitFor(() => expect(field().readOnly).toBe(false));
+      type("New words");
+      await canSend();
+      send().click();
+      await vi.waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
+        { task_id: "task-1", body: "", attachments: [FILE, VOICE] },
+        { task_id: "task-1", body: "New words" },
+      ]));
+
+      await queue.bind("replacement-journal");
+      const id = queue.raws[0].id;
+      await vi.waitFor(() => expect(queue.service.readOperations().find(row => row.operationId === id))
+        .toMatchObject({ state: "outcome_unknown", unresolvedReason: "journal_changed" }));
+      await vi.waitFor(() => expect(field().value).toBe(""));
+      expect(send().disabled).toBe(true);
+      const dismiss = `[data-write-operation="${id}"] [data-write-action="dismiss"]`;
+      await vi.waitFor(() => expect(find(dismiss)).not.toBeNull());
+      find(dismiss).click();
+      await canSend();
+      expect(tileName(chips()[0])).toBe(FILE.name);
+      await queue.service.reconcile();
+      expect(queue.raws).toHaveLength(2);
+    } finally {
+      oldReply.resolve({});
+      await queue.service.close();
+    }
+  });
+
+  it("releases a pre-admission recording claim with no row in the write queue", async () => {
+    const file = { ...FILE, descriptor: FILE, status: "ready", draftFileId: "saved-file" };
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    await writeUiRecord(draftAddress, { body: "", files: [file], recordingSubmissions: { "never-queued": [file] } });
+    const queue = await queueComments(() => ({}));
+    try {
+      await mount({ writeOperations: queue.service });
+      await waitForChips(1);
+      await canSend();
+      expect(await queue.service.get("never-queued")).toBeUndefined();
+      expect(queue.raws).toHaveLength(0);
+      send().click();
+      await vi.waitFor(() => expect(queue.raws.map(row => row.params)).toEqual([
+        { task_id: "task-1", body: "", attachments: [FILE] },
+      ]));
+    } finally {
+      await queue.service.close();
+    }
+  });
+
+  it("keeps every word when an older tab replaces a draft without ranges during a send", async () => {
+    const { writeUiRecord } = await import("../src/core/localUiStore.js");
+    await writeUiRecord(draftAddress, { body: "hello" });
+    const result = Promise.withResolvers();
+    comments.mockReturnValueOnce(result.promise);
+    await mount();
+    await vi.waitFor(() => expect(field().value).toBe("hello"));
+    await canSend();
+    send().click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await writeUiRecord(draftAddress, { body: "good morning everyone" });
+    result.resolve({});
+    await vi.waitFor(() => expect(field().readOnly).toBe(false));
+    expect(field().value).toBe("good morning everyone");
+    expect((await storedDraft()).body).toBe("good morning everyone");
+  });
 
   it.each(["succeeded", "failed"])("reconciles an uploaded file from the durable recording in a new view: %s", async (status) => {
-    let rows = [];
-    const listeners = new Set();
-    const service = {
-      readOperations: () => rows,
-      get: async id => rows.find(row => row.operationId === id),
-      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    };
-    const setRows = (next) => { rows = next; for (const listener of listeners) listener(); };
     const result = Promise.withResolvers();
-    comments.mockImplementationOnce((_params, { operationId, owner, draft }) => {
-      setRows([{ operationId, owner, draft, state: "queued" }]);
+    const queue = await queueComments(() => ({}));
+    const { service } = queue;
+    comments.mockImplementationOnce((params, options) => {
+      void queue.submit("tasks.comment", params, options).catch(() => {});
       return result.promise;
     });
     await mount({ writeOperations: service });
@@ -157,8 +236,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder.move(READY);
     await canSend();
     send().click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
-    const { operationId } = rows[0];
+    await vi.waitFor(() => expect(queue.raws).toHaveLength(1));
+    const { id: operationId } = queue.raws[0];
     expect((await storedDraft()).recordingSubmissions[operationId]).toEqual([
       expect.objectContaining({ descriptor: FILE }),
     ]);
@@ -171,13 +250,17 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     try {
       await mount({ writeOperations: service });
       await waitForChips(1);
-      setRows([{ ...rows[0], state: status, acknowledged: true, ...(status === "failed" ? { effect: "unapplied" } : {}) }]);
+      await vi.waitFor(async () => expect((await service.get(operationId))?.state).toBe("accepted"));
+      queue.confirm(operationId, status === "succeeded" ? { state: status } : {
+        state: status, effect: "unapplied", error: { code: "refused", message: "Refused after acceptance" },
+      });
       await vi.waitFor(() => expect(send().disabled).toBe(status === "succeeded"));
       await waitForChips(status === "succeeded" ? 0 : 1);
       expect(sent()).toHaveLength(1);
     } finally {
       if (status === "succeeded") result.resolve({});
       else result.reject(new Error("Refused"));
+      await service.close();
     }
   });
 

@@ -19,8 +19,8 @@
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
-import { commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
-  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft } from "./taskCommentDraft.js";
+import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { trackDraftInput } from "./draftEdits.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
@@ -147,8 +147,8 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   let voice = null;
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const busy = () => !canReply() || reply.sending || submitted.held() || saved.recordingPending() || Boolean(attachments?.busy());
-  const canSend = () => hasContent() && !busy();
+  const busy = () => !canReply() || reply.sending || submitted.held() || Boolean(attachments?.busy());
+  const canSend = () => !busy() && (Boolean(reply.draft.trim()) || saved.availableFiles().length > 0);
 
   function sync() {
     if (state.disposed) return;
@@ -161,7 +161,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     syncTerminalControls();
     voice?.paintSend(send, {
       label: "Send reply", busy: busy(), takesComments: canReply(),
-      hasText: Boolean(reply.draft.trim()), hasAttachments: reply.files.length > 0,
+      hasText: Boolean(reply.draft.trim()), hasAttachments: saved.availableFiles().length > 0,
     });
     consumeSubmitted();
     recovery.sync();
@@ -262,8 +262,11 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (!params) return null;
     const files = reply.files, draft = saved.capture(), operationId = reply.operationId;
     return async (send) => {
-      const submission = await prepareTaskCommentPost(send, draft, operationId);
-      const result = await post(params, commentRecoveryDraft(params, draft), submission);
+      const available = await availableCommentDraft(send, draft);
+      const outgoing = withCommentFiles(params, available);
+      if (!outgoing.body && !outgoing.attachments?.length) return false;
+      const submission = await prepareTaskCommentPost(send, available, operationId);
+      const result = await post(outgoing, commentRecoveryDraft(outgoing, available), submission);
       await submission.clear(() => {
         if (!state.disposed && reply.files === files && reply.draft === draft.body) return clearDraft();
       });
@@ -305,7 +308,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const sent = saved.capture();
     await post(params, draft);
     voice.landed(params.attachments, false);
-    await saved.settle({ files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
+    await saved.settle({ body: sent.body, files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 

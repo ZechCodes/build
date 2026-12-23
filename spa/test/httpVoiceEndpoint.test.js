@@ -66,6 +66,37 @@ describe("HTTPS voice endpoint", () => {
     await endpoint.close();
   });
 
+  it("offers takeover only from the verified ticket response and sends it on deliberate retry", async () => {
+    const { endpoint, fetchImpl } = setup();
+    const held = await endpoint.open("range");
+    const takeover = "Q".repeat(43);
+    fetchImpl.mockReset().mockResolvedValueOnce(json({
+      error_code: "takeover_available", takeover, opening_generation: "generation",
+      expires_at: new Date(Date.now() + 15000).toISOString(),
+    }, 409)).mockResolvedValueOnce(json({
+      ticket: token, opening_generation: "generation", expires_at: new Date(Date.now() + 15000).toISOString(),
+    }, 201)).mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code: "takeover_available", takeover });
+    expect(fetchImpl.mock.calls[0][1].body).toBe('{"opening_generation":"generation"}');
+    expect(await endpoint.openVoice(held, { ...voiceOptions(), takeover })).toEqual({ token });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ opening_generation: "generation", takeover });
+    await endpoint.close();
+  });
+
+  it.each([
+    [{ error_code: "busy" }, "busy"],
+    [{ error_code: "takeover_stale" }, "takeover_stale"],
+    [{ error_code: "takeover_available", takeover: token, opening_generation: "other" }, "protocol"],
+  ])("keeps a conflict without a valid takeover choice from authorizing one", async (response, code) => {
+    const { endpoint, fetchImpl, createWebSocket } = setup();
+    const held = await endpoint.open("range");
+    fetchImpl.mockReset().mockResolvedValueOnce(json(response, 409))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code });
+    expect(createWebSocket).not.toHaveBeenCalled();
+    await endpoint.close();
+  });
+
   it("requires an enabled exact Opening and selected device before ticket issuance", async () => {
     const { endpoint, fetchImpl } = setup();
     const held = await endpoint.open("range");

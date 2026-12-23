@@ -31,7 +31,7 @@ impl super::super::GrantVerifier for Fixture {
     ) -> Result<VerifiedAuthority, AuthError> {
         let scopes = match bearer {
             "read" => vec!["bridge:read".into()],
-            "write" | "rotated" | "foreign" | "brief" => {
+            "write" | "rotated" | "foreign" | "unrelated" | "brief" => {
                 vec!["bridge:read".into(), "bridge:write".into()]
             }
             _ => return Err(AuthError::Expired),
@@ -39,10 +39,15 @@ impl super::super::GrantVerifier for Fixture {
         Ok(VerifiedAuthority {
             identity: HttpIdentity {
                 issuer: "https://issuer.test".into(),
-                account_id: "account".into(),
+                account_id: if bearer == "unrelated" {
+                    "visitor"
+                } else {
+                    "account"
+                }
+                .into(),
                 device_id: "device".into(),
-                family_id: if bearer == "foreign" {
-                    "foreign"
+                family_id: if matches!(bearer, "foreign" | "unrelated") {
+                    bearer
                 } else {
                     "family"
                 }
@@ -134,7 +139,7 @@ impl Harness {
             "X-Build-Session",
             HeaderValue::from_str(self.session_id()).unwrap(),
         );
-        let response = issue_response(state, tickets, request, || false).await?;
+        let response = issue_response(state, tickets, request, || false, || async {}).await?;
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let bytes = axum::body::to_bytes(response.into_body(), 16_384)
@@ -150,7 +155,7 @@ impl Harness {
         tickets: &VoiceTickets,
         token: &str,
         origin: &str,
-    ) -> HttpResult<VoiceAdmission> {
+    ) -> HttpResult<Arc<VoiceAdmission>> {
         let mut request = request("GET", VOICE_PATH, origin, "", json!(null));
         request.extensions_mut().insert(self.policy.clone());
         let bytes = URL_SAFE_NO_PAD.decode(token).unwrap().try_into().unwrap();
@@ -404,9 +409,26 @@ impl MountedTls {
     }
 
     async fn ticket(&self, opening: &serde_json::Value) -> reqwest::Response {
-        self.request(reqwest::Method::POST, TICKET_PATH, "write")
+        self.request_ticket(opening, "write", APP, None).await
+    }
+
+    async fn request_ticket(
+        &self,
+        opening: &serde_json::Value,
+        bearer: &str,
+        origin: &str,
+        takeover: Option<&serde_json::Value>,
+    ) -> reqwest::Response {
+        let mut body = json!({"opening_generation": opening["opening_generation"]});
+        if let Some(takeover) = takeover {
+            body["takeover"] = takeover.clone();
+        }
+        self.http
+            .post(self.endpoint.clone() + TICKET_PATH)
+            .bearer_auth(bearer)
+            .header(ORIGIN, origin)
             .header("X-Build-Session", opening["session_id"].as_str().unwrap())
-            .json(&json!({"opening_generation": opening["opening_generation"]}))
+            .json(&body)
             .send()
             .await
             .unwrap()
@@ -538,7 +560,7 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(busy.status(), StatusCode::CONFLICT);
     assert_eq!(
         busy.json::<serde_json::Value>().await.unwrap()["error_code"],
-        "busy"
+        "takeover_available"
     );
     assert_eq!(
         bridge.patch(&owner, "foreign").await.status(),
@@ -569,5 +591,126 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         .unwrap();
     assert!(!matches!(end, Some(Ok(Message::Binary(_)))));
     assert!(!bridge.voice.is_busy());
+    bridge.join().await;
+}
+
+#[tokio::test]
+async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
+    use futures_util::StreamExt;
+
+    let (provider_port, mut providers) = crate::voice::synthetic_provider_sequence().await;
+    let bridge = MountedTls::start(provider_port).await;
+    let original = bridge.open("write").await;
+    let other = bridge.open("foreign").await;
+    let unrelated = bridge.open("unrelated").await;
+    let backup = bridge.open("write").await;
+    let old_contender: serde_json::Value = bridge
+        .request_ticket(&unrelated, "unrelated", APP, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let ticket: serde_json::Value = bridge.ticket(&original).await.json().await.unwrap();
+    let (_, socket) = bridge
+        .upgrade(ticket["ticket"].as_str().unwrap(), APP)
+        .await;
+    let mut socket = socket.unwrap();
+    let mut provider = providers.recv().await.unwrap();
+    let initial = voice_packet(&mut socket).await;
+    assert_eq!(initial["kind"], "session.created");
+
+    let response = bridge
+        .request_ticket(&unrelated, "unrelated", APP, None)
+        .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let response: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(response["error_code"], "busy");
+    assert!(response.get("takeover").is_none());
+
+    let offer = bridge.request_ticket(&other, "foreign", APP, None).await;
+    assert_eq!(offer.status(), StatusCode::CONFLICT);
+    assert_eq!(offer.headers()[header::CACHE_CONTROL], "no-store");
+    let offer: serde_json::Value = offer.json().await.unwrap();
+    assert_eq!(offer["error_code"], "takeover_available");
+    let takeover = &offer["takeover"];
+    let backup_offer: serde_json::Value = bridge.ticket(&backup).await.json().await.unwrap();
+    assert_eq!(backup_offer["error_code"], "takeover_available");
+
+    for response in [
+        bridge
+            .request_ticket(&original, "write", APP, Some(takeover))
+            .await,
+        bridge
+            .request_ticket(&other, "foreign", OTHER_APP, Some(takeover))
+            .await,
+    ] {
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["error_code"],
+            "takeover_stale"
+        );
+    }
+    crate::voice::send_synthetic_response(&mut provider, 1).await;
+    assert_eq!(
+        voice_packet(&mut socket).await["kind"],
+        "response.output_audio.delta"
+    );
+
+    let confirmed = bridge
+        .request_ticket(&other, "foreign", APP, Some(takeover))
+        .await;
+    assert_eq!(confirmed.status(), StatusCode::CREATED);
+    let replacement: serde_json::Value = confirmed.json().await.unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(2), socket.next())
+        .await
+        .unwrap();
+    assert!(!matches!(
+        end,
+        Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(_)))
+    ));
+    assert!(!bridge.voice.is_busy());
+
+    let replay = bridge
+        .request_ticket(&other, "foreign", APP, Some(takeover))
+        .await;
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        replay.json::<serde_json::Value>().await.unwrap()["error_code"],
+        "takeover_stale"
+    );
+    assert_eq!(
+        bridge
+            .upgrade(old_contender["ticket"].as_str().unwrap(), APP)
+            .await
+            .0,
+        409,
+    );
+    let (status, next) = bridge
+        .upgrade(replacement["ticket"].as_str().unwrap(), APP)
+        .await;
+    assert_eq!(status, 101);
+    let mut next = next.unwrap();
+    let _replacement_provider = providers.recv().await.unwrap();
+    let new_session = voice_packet(&mut next).await;
+    assert_eq!(new_session["kind"], "session.created");
+    assert_ne!(initial["stream"], new_session["stream"]);
+    let stale = bridge
+        .request_ticket(&backup, "write", APP, Some(&backup_offer["takeover"]))
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<serde_json::Value>().await.unwrap()["error_code"],
+        "takeover_stale"
+    );
+    assert_eq!(
+        bridge.patch(&original, "write").await.status(),
+        StatusCode::OK
+    );
+    assert!(!matches!(
+        tokio::time::timeout(Duration::from_secs(2), provider.next())
+            .await
+            .unwrap(),
+        Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(_)))
+    ));
     bridge.join().await;
 }

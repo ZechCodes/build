@@ -9,7 +9,9 @@ mod wire;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use edgeinstant::tests::{send_synthetic_response, synthetic_provider};
+pub(crate) use edgeinstant::tests::{
+    send_synthetic_response, synthetic_provider, synthetic_provider_sequence,
+};
 
 use std::{path::Path, time::Duration};
 
@@ -62,6 +64,10 @@ impl VoiceService {
 
     pub fn reserve(&self) -> Option<VoicePermit> {
         self.slot.try_reserve()
+    }
+
+    pub async fn when_idle(&self) {
+        self.slot.when_idle().await;
     }
 
     pub fn is_busy(&self) -> bool {

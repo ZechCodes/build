@@ -68,29 +68,34 @@ impl Callback for ProviderUpgrade {
 async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
-    let task = tokio::spawn(async move {
-        readiness(&listener, "200 OK").await;
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
-            .await
-            .unwrap();
-        send(
-            &mut socket,
-            json!({"type":"session.created","session":settings(24000)}),
-        )
-        .await;
-        let setup = receive(&mut socket).await;
-        assert_eq!(setup["type"], "session.update");
-        assert_eq!(setup["session"]["tool_choice"], "none");
-        assert_eq!(setup["session"]["tools"], json!([]));
-        assert_eq!(
-            setup["session"]["audio"]["input"]["format"],
-            json!({"type":"audio/pcm","rate":24000})
-        );
-        send(&mut socket, update).await;
-        socket
-    });
+    let task = tokio::spawn(async move { accept_synthetic_provider(&listener, update).await });
     (port, task)
+}
+
+async fn accept_synthetic_provider(
+    listener: &TcpListener,
+    update: Value,
+) -> WebSocketStream<TcpStream> {
+    readiness(listener, "200 OK").await;
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
+        .await
+        .unwrap();
+    send(
+        &mut socket,
+        json!({"type":"session.created","session":settings(24000)}),
+    )
+    .await;
+    let setup = receive(&mut socket).await;
+    assert_eq!(setup["type"], "session.update");
+    assert_eq!(setup["session"]["tool_choice"], "none");
+    assert_eq!(setup["session"]["tools"], json!([]));
+    assert_eq!(
+        setup["session"]["audio"]["input"]["format"],
+        json!({"type":"audio/pcm","rate":24000})
+    );
+    send(&mut socket, update).await;
+    socket
 }
 
 async fn readiness(listener: &TcpListener, status: &str) {
@@ -111,6 +116,26 @@ async fn readiness(listener: &TcpListener, status: &str) {
 
 pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     synthetic(json!({"type":"session.updated","session":settings(24000)})).await
+}
+
+pub(crate) async fn synthetic_provider_sequence(
+) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
+    let listener = listener().await;
+    let port = listener.local_addr().unwrap().port();
+    let (send_socket, receive_socket) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        loop {
+            let update = json!({"type":"session.updated","session":settings(24000)});
+            let socket = tokio::select! {
+                _ = send_socket.closed() => return,
+                socket = accept_synthetic_provider(&listener, update) => socket,
+            };
+            if send_socket.send(socket).await.is_err() {
+                return;
+            }
+        }
+    });
+    (port, receive_socket)
 }
 
 pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStream>, marker: u8) {

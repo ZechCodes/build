@@ -562,7 +562,8 @@ const sourceFingerprintParts = {
   // #234: the device filter is a list. creationDevice() names a creation target only when one device is chosen, as the same string or null the editors took before.
   // #234: mountInboxSearch replaces openJumpFrom. Search reads cached rows and opens results through openConversation or navigation; tasks.unwatch, entity.dismiss and branch.finish call sites are unchanged.
   // #345: task watch writes moved to inboxTaskWatch.js and the row menu to inboxRowActions.js; the remaining call sites are unchanged.
-  "core/inboxView.js": ["74dfdce9", "a9672e8b", "0fb625e1", "b3ef20b7", "bde0dec6", "60c3a415", "4f3e64ce", "11a7730a"],
+  // #403: openProjectWorkspaces opens the Workspaces settings section through projectWorkspacesRoute. Navigation only; RPC call sites and params are unchanged.
+  "core/inboxView.js": ["6d59267b", "63053a2a", "5f19cf55", "d1631b2f", "9777561d", "76131abd", "d4d8fff9", "76200067"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
@@ -735,7 +736,8 @@ const sourceFingerprintParts = {
   "core/workspaceReviewEntry.js": ["c696fe96", "dce3321f", "2857665c", "3b808137", "2c441173", "249da532", "f2fd51cf", "82653c54"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
-  "core/workspaceSizes.js": ["94720e8d", "24e9af5e", "abb5ab97", "7fb575ea", "0e18b325", "2093b57f", "1cf13db3", "d10cd749"],
+  // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
+  "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["094c4cb9", "5f23d1f3", "7dc8c777", "d5e4197c", "136c05de", "8b5586d9", "4a9df578", "be78db7a"],
@@ -799,7 +801,11 @@ const sourceFingerprintParts = {
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
-  "views/projectView.js": ["fc922af6", "d7a46b56", "1bf67e93", "370db6e4", "1df8c833", "36e976de", "062884d3", "7d2e82d7"],
+  // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
+  "views/projectView.js": ["153c0900", "7dbeee2b", "b25e2fbb", "19d45824", "3adf209e", "fe93ec25", "6b72e767", "10c6712c"],
+  // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
+  // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
+  "views/projectWorkspaces.js": ["c1c4c6d7", "977c2c27", "8d3f0198", "b054143d", "c1ff808c", "8839acad", "501a05d3", "2fa4a69e"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
@@ -1246,11 +1252,14 @@ const dynamicSites = {
   "views/projectChanges.js": [
     "projectChangesRpc ( context )"
   ],
-  // The two workspace actions dispatch workspace.finish and workspace.reclaim.
   "views/projectView.js": [
-    "archiveView . callRpc ( `workspace.${action}` )",
-    "producer `workspace.${action}`",
     "projectFilesRpc ( state . context )"
+  ],
+  // The two workspace actions dispatch workspace.finish and workspace.reclaim.
+  // #403: moved with the list from views/projectView.js; both sites are unchanged.
+  "views/projectWorkspaces.js": [
+    "archiveView . callRpc ( `workspace.${action}` )",
+    "producer `workspace.${action}`"
   ],
   // #1073: legacy plan calls transparently pass through the mounted archive
   // boundary once their cached project is known; argument lists are unchanged.

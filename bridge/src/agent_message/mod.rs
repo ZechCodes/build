@@ -225,11 +225,15 @@ pub struct TurnAttachments {
     /// Never worded: the carrier hands them over beside the text when the
     /// model listens.
     pub recordings: Vec<std::path::PathBuf>,
+    /// Whether one of them is the user speaking, which must be heard or not
+    /// handed over at all.
+    pub must_be_heard: bool,
 }
 
 impl TurnAttachments {
     /// Add what `other` asks, keeping the first of anything asked twice.
     pub fn merge(&mut self, other: TurnAttachments) {
+        self.must_be_heard |= other.must_be_heard;
         for reply in other.replies {
             if !self.replies.contains(&reply) {
                 self.replies.push(reply);

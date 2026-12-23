@@ -34,7 +34,7 @@ it.each([
     await chooseLayout(page, "two");
     const list = page.locator("#inbox-list");
     const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
-    const row = kind === "agent" ? list.locator('.conversation-row[data-kind="chat"] button')
+    const row = kind === "agent" ? list.locator('.conversation-row[data-kind="chat"] button[data-conversation-key]')
       : list.locator(`${inboxTaskSelector(ASK_TASK)} button[data-conversation-key]`);
     if (!await row.isVisible()) {
       const idle = list.getByRole("button", { name: /^Idle/ });
@@ -88,7 +88,7 @@ it("returns focus to the chat control when choosing Workspace from the chat head
     page.setDefaultTimeout(6000);
     await mountWatchedTaskInbox(page, basePath, { agentChat: true });
     await chooseLayout(page, "two");
-    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button').press("Enter");
+    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]').press("Enter");
     const host = page.locator('#conversation-host[data-conversation="agent"]');
     await host.getByText("Agent response", { exact: true }).waitFor();
     const trigger = host.getByRole("button", { name: "Conversation menu" });
@@ -107,7 +107,7 @@ it.each([
   await withLayoutPage(async ({ page, basePath }) => {
     await mountWatchedTaskInbox(page, basePath, { agentChat: dismissed });
     if (dismissed) {
-      const row = page.locator('#inbox-list .conversation-row[data-kind="chat"] button');
+      const row = page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]');
       await row.press("Enter");
       await page.locator("#conversation-host textarea:visible").fill("Parked chat draft");
       await page.getByRole("button", { name: "Back to Inbox" }).press("Enter");
@@ -127,7 +127,7 @@ it.each([
     expect(await page.locator("body").getAttribute("data-panel-face")).toBe("list");
     expect(await page.locator("#conversation-host").getAttribute("inert")).not.toBeNull();
     if (dismissed) {
-      await page.locator('#inbox-list .conversation-row[data-kind="chat"] button').press("Enter");
+      await page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]').press("Enter");
       expect(await page.locator("#conversation-host textarea:visible").inputValue()).toBe("Parked chat draft");
     }
     await disposeWatchedTaskInbox(page);

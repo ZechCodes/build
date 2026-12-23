@@ -1900,16 +1900,23 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
+  `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
+  on task records, task summaries, Inbox rows and agent digests. It also adds
+  `inbox.completeChat`: `conversation.complete` sets a chat's `ended_at` for
+  the user (#344), and `tasks.counts` gains `snoozed_unread`. Clients keep the five operations optional, because older
+  bridges have none; the opening lists all
+  195. See [Snoozes](#snoozes-344).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,
-  because older bridges have none. The opening lists all 190 operations. See
+  because older bridges have none. The 3.61.0 opening listed 190 operations. See
   [Machine history](#machine-history) and
   [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
-  the answer delivery itself uses, and is absent on every other model.
+  the rule delivery itself applies, and is absent on every other model.
   It also adds an optional `ambiguous: true` to a `git.diff` file, batch or
   paged, whose readable path more than one file displays as (#184). No
   capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
@@ -2583,6 +2590,48 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Snoozes (#344)
+
+A snooze stops one task or one agent from alerting the user. It changes nothing
+else: messages, unread records, read marks, Watch and the agent's work go on.
+
+- **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
+  or agent record, so it survives restarts and reaches every paired client
+  through the usual rows and pushes. `null` lasts until the user ends it.
+  Absent means not snoozed. It is present whether or not the item is watched,
+  so a client can list every snoozed item. An agent's snooze sits on the same
+  owner and agent record as its Watch. Done, Close, unwatching and a
+  conversation reset all keep it.
+- **The verbs.** `until` must be named: leaving it out is refused, so a client's
+  slip cannot silence an item for good. A malformed time, or one that isn't in
+  the future on the bridge's clock, is `invalid_params`. Snoozing again
+  replaces the end, and ending a snooze that isn't there succeeds.
+- **The end.** A snooze is over at `until` itself. No timer runs: the bridge
+  compares clocks when there is news, nothing is pushed at the deadline, and
+  the expired value can stay on the record. Clients compare `until` with their
+  own clock and refresh at the deadline and on resume.
+- **Suppression.** The bridge sends the web pushes, so it withholds them there
+  and a closed browser stays quiet too. `bridge/src/app/board/attention.rs`
+  (agents) and `bridge/src/app/tracker/push.rs` (tasks, mentions included) ask
+  before a push starts. `bridge/src/notify/delivery.rs` asks `SnoozeGate`
+  (`bridge/src/snooze.rs`) again just before the POST, so a push already being
+  prepared stops when the user snoozes its item. A withheld push is dropped and
+  never queued, so nothing is replayed when the snooze ends. Alerts a client
+  raises itself are the client's to withhold.
+- **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
+  `snoozed_unread` beside it (project level only, always present) says how much
+  of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
+  Clients subtract the entries still ahead on their own clock. Past 256 finite
+  ends, the latest share one entry under the earliest of them, so a badge can
+  show news early but never hide it too long. Snoozing advances the task query
+  basis like any task write.
+
+`conversation.complete` records the user's own ending of a chat beside the
+agent's Complete (`user_completion` in `bridge/src/thread/conversation.rs`). It
+returns the chat's `ended_at`, and an already ended chat keeps the one it has.
+It answers `conflict` while the agent is working. The next sent message or a
+reset clears it; Build's own notices do not.
 
 ### Task custody
 
@@ -5903,14 +5952,33 @@ so the transport and the wire are untouched.
 **Recordings.** A voice message is an ordinary audio attachment, on a thread
 post or a task comment. `turn_attachments` also collects the audio files of the
 messages a turn delivers, and `deliver` puts them on `Turn::audio` when
-`installed::listens` answers true for the turn's model. That takes both a route
-in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
-installed CLI listing the model with audio input. A route is added only after a
-real recording was heard on it, and the list is empty today, so no agent is
-handed sound yet. Codex takes recordings as `localAudio` input beside the text
-on `turn/start` and `turn/steer`. The text is the first input and names every
-file either way, so a model that cannot listen still sees that a recording came
-and the echo receipts keep matching. A task comment's recordings go only with
+`installed::listens` answers true for the turn's model. That takes both a
+harness whose `delivers_recordings()` is true and the installed CLI listing the
+model with audio input. Only the Codex app server passes recordings on, as
+`localAudio` input beside the text on `turn/start` and `turn/steer`. Build's
+Claude, Codex terminal and Pi connections pass text only. That says nothing
+about what those models can do. The text is the first input and names every
+file, so the echo receipts keep matching.
+
+A **voice message** is a file the SPA's recorder made, in the user's own message
+or task comment. Both sides know one by the recorder's exact timestamped name
+and the ending that goes with its type (`bridge/src/voice_message.rs`,
+`isVoiceMessage` in `spa/src/core/voiceRecorder.js`), and share the cases in
+`fixtures/voice/recorder-files.json`. It is heard or not handed over
+at all; its name alone is never delivered in its place. Other audio, and files
+from agents, still go by name where they cannot be heard. The rule is applied
+when a post or comment arrives and again as a turn is handed over
+(`delivery/voice.rs`), because the model may have changed in between:
+
+- A chat post is refused with its reason and kept as a failed message with its
+  files. A running turn is not interrupted.
+- A task comment is refused before it is saved. If it was saved already, its
+  notice stays queued for the agent it was written to, Build says so once on the
+  task, and a change to that agent's model tries again
+  (`tracker/held_recordings.rs`). Reassigning the task never moves it. Other
+  messages go on without it.
+- A handoff that was started but never confirmed becomes `uncertain` and is
+  never repeated. For a task comment Build says so once on the task. A task comment's recordings go only with
 the notice of the agent the comment is for: its addressee, or the holder when it
 has none. Watchers get the line alone. A comment may consist of files with no
 words; one with neither words, files nor secrets is refused.
@@ -7652,7 +7720,10 @@ draft alone. Some interrupted posts also resume on reconnect when their saved
 state allows it.
 An unacknowledged post is removed from the thread cache immediately. If the
 bridge had taken it after all, it arrives later as ordinary history. An
-uncertain post the bridge has already numbered is history and has no actions.
+uncertain post the bridge has already numbered is history and has no actions,
+except that one with a voice message offers Copy to draft. It warns that the
+agent may already have the recording, needs an empty draft, leaves the row in
+place and sends nothing.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read
 with a truncated dismissal delta discards the stale window and reloads
@@ -9476,8 +9547,8 @@ of the Build origin, and only when audio is all that is asked for. The packaged
 Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
-`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
-microphone is off and says why, and a finished recording can be played or
+`voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
+the microphone is off and names the model and the connection, and a finished recording can be played or
 discarded but not sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the

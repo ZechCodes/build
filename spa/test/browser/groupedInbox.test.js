@@ -666,7 +666,7 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
     expect(await scroll.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
     await heading("idle").focus();
     await page.keyboard.press("ArrowUp");
-    expect(await list.locator("#group-working .conversation-row button").last().evaluate(el => document.activeElement === el)).toBe(true);
+    expect(await list.locator("#group-working .conversation-row button[data-conversation-key]").last().evaluate(el => document.activeElement === el)).toBe(true);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     expect(await groupsIn(list, "inbox-anchored")).toEqual(["idle", "done"]);

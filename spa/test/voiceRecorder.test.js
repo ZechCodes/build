@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createVoiceRecorder, recordingMimeType } from "../src/core/voiceRecorder.js";
+import { readFileSync } from "node:fs";
+import { createVoiceRecorder, isVoiceMessage, recordingMimeType } from "../src/core/voiceRecorder.js";
+
+// Shared with bridge/src/voice_message.rs, so both sides agree.
+const files = JSON.parse(readFileSync(new URL("../../fixtures/voice/recorder-files.json", import.meta.url), "utf8"));
 
 class FakeRecorder extends EventTarget {
   static made = [];
@@ -44,6 +48,34 @@ beforeEach(() => {
   states = [];
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("telling a voice message from an ordinary file", () => {
+  it.each(files.recorded)("takes $name ($mime) as spoken", (file) => {
+    expect(isVoiceMessage(file)).toBe(true);
+  });
+
+  it.each(files.ordinary)("takes $name ($mime) as a file", (file) => {
+    expect(isVoiceMessage(file)).toBe(false);
+  });
+
+  it.each([
+    ["audio/webm;codecs=opus", "webm", "audio/webm"],
+    ["audio/webm", "webm", "audio/webm"],
+    ["audio/mp4", "m4a", "audio/mp4"],
+    ["audio/ogg;codecs=opus", "ogg", "audio/ogg"],
+  ])("knows its own recording in %s", async (format, extension, mime) => {
+    class Recorder extends FakeRecorder {
+      static isTypeSupported = (type) => type === format;
+    }
+    clock = Date.UTC(2026, 11, 22, 10, 0, 0);
+    const recorder = recorderWith(undefined, { Recorder });
+    await recorder.start();
+    await recorder.stop();
+    const { file } = recorder.state().recording;
+    expect([file.name, file.type]).toEqual([`voice-message-2026-12-22-10-00-00.${extension}`, mime]);
+    expect(isVoiceMessage({ name: file.name, mime: file.type })).toBe(true);
+  });
+});
 
 describe("voice recorder", () => {
   it("records, then holds the audio for review and frees the microphone", async () => {

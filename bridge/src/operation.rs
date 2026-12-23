@@ -331,6 +331,7 @@ impl OperationPayload {
                     Vec::new()
                 },
                 recordings: recordings(message),
+                must_be_heard: crate::voice_message::must_be_heard(message),
             });
         }
         let mut tools = Vec::new();
@@ -415,27 +416,12 @@ fn is_dependency_notice(message: &ThreadMessage) -> bool {
             .is_some_and(|id| id.starts_with(DEPENDENCY_NOTICE_OPERATION_PREFIX))
 }
 
-/// The audio a model can be handed as sound. Any other format still reaches
-/// the agent as the file its message names.
-const HEARD_MIMES: [&str; 5] = [
-    "audio/wav",
-    "audio/mpeg",
-    "audio/mp4",
-    "audio/webm",
-    "audio/ogg",
-];
-
-/// Whether `attachment` is audio a model could listen to.
-pub(crate) fn is_recording(attachment: &crate::thread::MessageAttachment) -> bool {
-    HEARD_MIMES.contains(&attachment.mime.as_str())
-}
-
 /// The audio files `message` carries that a model could listen to.
 fn recordings(message: &crate::thread::ThreadMessage) -> Vec<std::path::PathBuf> {
     message
         .attachments
         .iter()
-        .filter(|attachment| is_recording(attachment))
+        .filter(|attachment| crate::voice_message::is_recording(attachment))
         .map(|attachment| attachment.path.as_str().into())
         .collect()
 }

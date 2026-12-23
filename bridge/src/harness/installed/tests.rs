@@ -1240,33 +1240,50 @@ fn only_a_model_its_cli_lists_with_audio_input_listens() {
 }
 
 /// What the picker says of a model and what delivery does with a recording for
-/// it are one answer: a verified route, on a CLI that lists the model with it.
+/// it are one answer: a harness that passes sound on, and a CLI that lists the
+/// model with audio input.
 #[test]
 fn the_offer_marks_exactly_the_models_that_listen() {
-    const ROUTE: &[AudioRoute] = &[(AgentProvider::CodexAppServer, "gpt-6.3-astra")];
-    for (routes, audio_input, expected) in [
-        (ROUTE, true, true),
-        (ROUTE, false, false),
-        (&[], true, false),
+    for (provider, audio_input, expected) in [
+        (AgentProvider::CodexAppServer, true, true),
+        (AgentProvider::CodexAppServer, false, false),
+        // The same CLI and model, driven through a terminal that takes text.
+        (AgentProvider::Codex, true, false),
     ] {
         let cli = ListedCli::leaked();
         let mut reading = codex_listing("gpt-6.3-astra");
         reading.listed.as_mut().unwrap()[0].audio_input = audio_input;
         cli.set(reading);
-        let readings = inline_standing_in(HandClock::leaked(), cli).hearing_on(routes);
-        let provider = AgentProvider::CodexAppServer;
+        let readings = inline_standing_in(HandClock::leaked(), cli);
         readings.warm();
         let offer = model_offer_from(&readings, provider);
         assert_eq!(offer.models[0].id, "gpt-6.3-astra");
-        assert_eq!(offer.models[0].audio_input, expected);
-        assert_eq!(
-            listens(&readings, &choice(provider, Some("gpt-6.3-astra"))),
-            expected
-        );
+        assert_eq!(offer.models[0].audio_input, expected, "{provider:?}");
+        let chosen = choice(provider, Some("gpt-6.3-astra"));
+        assert_eq!(listens(&readings, &chosen), expected, "{provider:?}");
+        assert_eq!(listens_when_asked_again(&readings, &chosen), expected);
         assert!(!listens(&readings, &choice(provider, None)));
         let wire = serde_json::to_value(&offer.models[0]).unwrap();
         assert_eq!(wire.get("audio_input").is_some(), expected);
     }
+}
+
+/// A CLI updated since it was last asked is asked again before a recording is
+/// turned away on its old answer.
+#[test]
+fn an_old_answer_is_checked_before_a_model_is_said_not_to_listen() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    cli.set(codex_listing("gpt-6.3-astra"));
+    let readings = inline_standing_in(clock, cli);
+    let chosen = choice(AgentProvider::CodexAppServer, Some("gpt-6.3-astra"));
+    assert!(!listens_when_asked_again(&readings, &chosen));
+    let mut updated = codex_listing("gpt-6.3-astra");
+    updated.listed.as_mut().unwrap()[0].audio_input = true;
+    cli.set(updated);
+    clock.advance(REFUSAL_FRESHNESS);
+    assert!(!listens(&readings, &chosen));
+    assert!(listens_when_asked_again(&readings, &chosen));
 }
 
 /// How many CLIs the harnesses run between them: two carriers share one.

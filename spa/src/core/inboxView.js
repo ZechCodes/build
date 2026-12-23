@@ -13,8 +13,7 @@ import { paneShown, setPanelOpen, subscribeLayout } from "./layoutController.js"
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey, splitDeviceKey } from "./deviceKey.js";
 import { indexRowsByEntity, markSeen, noteSelfAction } from "./inboxSeen.js";
-import { contextFor, deviceContextIdentity, whenGreeted } from "./deviceContexts.js";
-import { deviceSession } from "./deviceReconnect.js";
+import { contextFor, whenGreeted } from "./deviceContexts.js";
 import { filterByDevice, rememberDeviceFilter } from "./deviceFilter.js";
 import { accepts, onlyChosen } from "./inboxFilters.js";
 import { openConversation, selectedConversationKey, subscribeConversation } from "./conversationHost.js";
@@ -33,8 +32,8 @@ import "../styles/shell.css";
 import { shellSelection } from "./shell.js";
 import { messageOf } from "./text.js";
 import { followWatchedTasks } from "./watchedTaskFollower.js";
-import { captureTaskContentRead } from "./taskContentAuthority.js";
-import { beginTaskWatchMutation, fullTaskWatchAnswer, settleTaskWatchMutation } from "./taskWatchAuthority.js";
+import { createInboxTaskWatch } from "./inboxTaskWatch.js";
+import { createInboxRowActions } from "./inboxRowActions.js";
 import { createInboxClock } from "./inboxClock.js";
 
 let conversations = null;
@@ -60,23 +59,10 @@ let watchedTasks = null;
 let clock = null;
 let environmentNavigation = {};
 let environmentWatcher = null;
-// Tasks the user stopped watching from their row, by row key: its exact owner
-// and a null stamp while in flight, then the time the bridge stamped it. A list the sync
-// layer asked for before the unwatch landed still says watched and writes
-// that over the row's optimistic move, so the row stays away until the cached
-// list has moved past the unwatch — a watch made after it brings it back.
-const unwatched = new Map();
+const taskWatch = createInboxTaskWatch({ optimisticVerb, redraw: () => draw() });
+let rowActions = null;
 const everyWatchedTaskRow = options => (watchedTasks?.entries(options) || [])
-  .map(entry => ({ ...entry, key: taskConversationKey(entry) })).filter(entry => !heldAway(entry));
-
-function heldAway(entry) {
-  if (!unwatched.has(entry.key)) return false;
-  const { stampMs } = unwatched.get(entry.key);
-  if (stampMs == null || entry.updatedMs == null || entry.updatedMs <= stampMs) return true;
-  unwatched.delete(entry.key);
-  return false;
-}
-
+  .map(entry => ({ ...entry, key: taskConversationKey(entry) })).filter(entry => !taskWatch.heldAway(entry));
 
 export const INBOX_SCOPE = "inbox";
 
@@ -108,6 +94,7 @@ function resetGrouping(list) {
 
 function draw() {
   followInboxTasks();
+  rowActions?.follow(App.devices.map(device => device.id));
   const list = $("#inbox-list");
   if (!list || !conversations) return;
   const switched = list.dataset.view !== view;
@@ -220,58 +207,6 @@ function toggleFold(projectKey) {
   draw();
 }
 
-/** Stop watching a watched task's row (#125) — its Mute. The cached list
- *  says so at once, which takes the row away and says the same on the Tasks
- *  tab; the push that follows the unwatch confirms it, and a refusal puts the
- *  watch back. Until the list agrees the row is held away (`unwatched`). */
-async function unwatchTask(entry) {
-  if (!entry) return;
-  const context = contextFor(entry.deviceId), identity = deviceContextIdentity(entry.deviceId), session = deviceSession(entry.deviceId);
-  const accept = () => contextFor(entry.deviceId) === context && deviceContextIdentity(entry.deviceId) === identity
-    && deviceSession(entry.deviceId) === session && (!context || context.active());
-  const failureSummary = `Couldn't stop watching ${entry.name}`;
-  let owner;
-  await optimisticVerb(entry, {
-    write: async () => {
-      owner = await markCachedWatch(entry, false, accept);
-      unwatched.set(entry.key, { owner, stampMs: null });
-      return async () => {
-        await settleTaskWatchMutation(owner, { rollback: true, accept });
-        if (unwatched.get(entry.key)?.owner === owner) unwatched.delete(entry.key);
-      };
-    },
-    call: async () => {
-      const contentRead = await captureTaskContentRead({ deviceId: entry.deviceId, projectId: entry.projectId });
-      if (!accept()) throw new Error("This task's session changed before sending the action.");
-      const answer = await verbCall(entry, "stop watching this task")("tasks.unwatch", { task_id: entry.taskId });
-      validateUnwatchAnswer(entry, answer);
-      const accepted = await settleTaskWatchMutation(owner, { answer, contentRead, accept });
-      if (unwatched.get(entry.key)?.owner !== owner) return;
-      if (accepted) unwatched.set(entry.key, { owner, stampMs: Date.parse(answer?.task?.updated_at || "") || entry.updatedMs });
-      else unwatched.delete(entry.key);
-    },
-    failureSummary,
-  }).catch((error) => {
-    if (unwatched.get(entry.key)?.owner === owner) unwatched.delete(entry.key);
-    draw();
-    notifyError(failureSummary, messageOf(error));
-  });
-}
-
-function validateUnwatchAnswer(entry, answer) {
-  if (!answer || !Object.hasOwn(answer, "task")) return;
-  if (!fullTaskWatchAnswer(answer, { taskId: entry.taskId, projectId: entry.projectId, watched: false })) {
-    throw new Error("Expected a matching full task unwatch response");
-  }
-}
-
-/** Catalogue optimism, its row note and shared watch owner commit together. */
-async function markCachedWatch(entry, watched, accept) {
-  const owner = await beginTaskWatchMutation({ deviceId: entry.deviceId, projectId: entry.projectId }, entry.taskId, { watched, accept });
-  if (!owner) throw new Error("Could not save this task's watch change.");
-  return owner;
-}
-
 /** The RPC behind Done on a branch. It DELETES: the branch (where the bridge
  *  deletes it, `target.deletesBranch`), its checkout and its records go,
  *  which is what Done on a branch means. It is not refused for the state of
@@ -371,6 +306,8 @@ export function unmountInboxList() {
   environmentWatcher?.dispose();
   environmentWatcher = null;
   environmentNavigation = {};
+  rowActions?.dispose();
+  rowActions = null;
   conversations?.dispose();
   conversations = null;
   scrollByView.clear();
@@ -435,13 +372,14 @@ export function mountInboxList({ onGrouping = setInboxView } = {}) {
     environmentNavigation = context;
     draw();
   });
+  rowActions = createInboxRowActions({ redraw: draw, taskWatch });
   conversations = createConversationInbox({
     redraw: draw,
     open: openRow,
     create: openHeaderCreation,
     renderTask: (entry, render) => watchedTasks.renderEntry(entry, render),
     mountSearch: mountInboxSearch, onGrouping, onProjectToggle: toggleFold,
-    onUnwatch: unwatchTask,
+    rowActions,
     onDeviceFilter: deviceIds => void rememberDeviceFilter(deviceIds),
   });
   clock = createInboxClock(draw);

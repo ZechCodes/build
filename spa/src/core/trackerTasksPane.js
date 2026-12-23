@@ -65,6 +65,7 @@ import { readReviewRowFacts, reviewRowsAddress } from "./taskReviewRowFacts.js";
 import { needsYouRuleAddress, readNeedsYouRule } from "./needsYouRule.js";
 import { DEFAULT_DASHBOARD_TAB, dashboardTabIds, paintTaskDashboard } from "./trackerDashboardRender.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
+import { createSnoozeClock } from "./snoozeClock.js";
 import { createTaskUnreadDisplayOwner } from "./taskUnreadDisplay.js";
 import { createTrackerAgentActivityFeed } from "./trackerAgentActivityFeed.js";
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
@@ -512,8 +513,11 @@ export function mountTasksPane(host, options) {
     [LATER_VIEW]: { paint: (body, _entries, context) => later.paint(body, context), entries: () => null },
   };
 
+  const snoozes = createSnoozeClock(() => paint());
+
   const paint = () => {
     if (state.disposed) return;
+    snoozes.follow([...state.shown, ...state.unscoped]);
     const shown = drawnView();
     if (shown !== DASHBOARD_VIEW) details?.setDetailDemand([]);
     later.showing(shown === LATER_VIEW);
@@ -1186,6 +1190,7 @@ export function mountTasksPane(host, options) {
       details.dispose();
       familyDetails.dispose();
       unreadDisplay.dispose();
+      snoozes.dispose();
       activity.dispose();
       referencesWatcher();
       queryUnsubscribe?.();

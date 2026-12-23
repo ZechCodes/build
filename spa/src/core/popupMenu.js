@@ -39,6 +39,7 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     if (restoreFocus && closing.isConnected) closing.focus({ preventScroll: true });
   };
   const choose = (item) => {
+    if (item.getAttribute("aria-disabled") === "true") return;
     const chosenFor = owner;
     close(true);
     onChoose(item.dataset.action, chosenFor);

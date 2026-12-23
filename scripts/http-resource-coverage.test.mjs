@@ -208,6 +208,11 @@ const metadataUses = {
   "core/directoryRail.js": [
     ["build.sidebarCollapsed","const SIDEBAR_COLLAPSED_KEY = [\"build.sidebarCollapsed\"] ; const storeOf","826cb0023b29c49e39c0fa83adc7a5fe119fabab1cf11a7784e9617103db6581"],
   ],
+  "core/inboxRowActions.js": [
+    // #345: the two greeting capabilities that offer Snooze and agent Done; neither is a method.
+    ["inbox.snooze", "const SNOOZE_METHOD = [\"inbox.snooze\"] ; const COMPLETE_CHAT_METHOD", "84dffc853030aa88dc7ea7a9b57d05f83a41cb057bdeaaf39571a933f2e5c48d"],
+    ["inbox.completeChat", "const COMPLETE_CHAT_METHOD = [\"inbox.completeChat\"] ; const SNOOZE_WORDS", "b9fcc24caa3a053620a58d0fa54b2c992ca6fa67624fb2a32dcc2ed577002562"],
+  ],
   "core/navigationVisits.js": [
     ["build.navigation.previous","const TAB_KEY = [\"build.navigation.previous\"] ; const trackers","3206e95b6e23daf65fdc6baad67c4da1b71cd4755605050775f71e498dbdbc37"],
   ],
@@ -446,7 +451,8 @@ const sourceFingerprintParts = {
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
-  "core/chatRepository.js": ["7ae7ee24", "80530e2a", "2d7938f8", "b22c4446", "3bfa1830", "90a8039f", "c4c6cac5", "b94cc7ba"],
+  // #295: Copy to draft restores an unconfirmed recording locally and makes no request; thread.dismiss_failed keeps its capability check and arguments.
+  "core/chatRepository.js": ["edf31223", "65c78a6b", "b70a778b", "3ac2797b", "d0e8d46b", "a40f89d9", "68f25f82", "9876981d"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -489,7 +495,8 @@ const sourceFingerprintParts = {
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
+  // #344: The snooze and chat-completion operations join them; dispatch is unchanged.
+  "core/httpSession.js": ["13d5c7c4", "0014a85c", "108486d7", "49ef5209", "205f0e9d", "56736a5b", "c5056aa6", "d732a652"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -504,7 +511,12 @@ const sourceFingerprintParts = {
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
   // #220: an opened model picker reaches its machine's catalog; no new RPC method.
   "core/inboxDevices.js": ["bc76d4f5", "c78f619a", "14e21776", "1a4b1ec8", "4b1b7d8c", "3f7d77f1", "40465954", "2720731c"],
+  // #345: the Inbox row menu. Each verb names its method literally: task writes go through
+  // dispatchTaskAction and agent writes through verbCall.
+  "core/inboxRowActions.js": ["049716d3", "6635a9a8", "28b58832", "eef15136", "ea6dc1e1", "73036e48", "ed85ad3f", "6950f919"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
+  // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
+  "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.
   // #1051: cached environment identity and wizard entry points; existing RPC methods, producers and assignment edges are unchanged.
   // #1205: Keep focus on project controls when blocks move.
@@ -514,7 +526,8 @@ const sourceFingerprintParts = {
   // #254: read an omitted watched in the unwatch reply as off; RPC call sites and params are unchanged.
   // #234: the device filter is a list. creationDevice() names a creation target only when one device is chosen, as the same string or null the editors took before.
   // #234: mountInboxSearch replaces openJumpFrom. Search reads cached rows and opens results through openConversation or navigation; tasks.unwatch, entity.dismiss and branch.finish call sites are unchanged.
-  "core/inboxView.js": ["2fd14d1e", "38d4339b", "6027be37", "a83bdbcf", "c90b6593", "618fe55e", "cdcb61f2", "0e493fa7"],
+  // #345: task watch writes moved to inboxTaskWatch.js and the row menu to inboxRowActions.js; the remaining call sites are unchanged.
+  "core/inboxView.js": ["74dfdce9", "a9672e8b", "0fb625e1", "b3ef20b7", "bde0dec6", "60c3a415", "4f3e64ce", "11a7730a"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
@@ -600,7 +613,8 @@ const sourceFingerprintParts = {
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
-  "core/taskAggregateReads.js": ["145d7d37", "d5b65ef2", "fca15f4d", "c61a586c", "f62233a0", "b8b309eb", "4a69f9d4", "8575b030"],
+  // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
+  "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
@@ -608,7 +622,8 @@ const sourceFingerprintParts = {
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
-  "core/taskMutationFence.js": ["8fc6118d", "0a181d23", "1500081f", "13028d1e", "76a00e03", "b134ec62", "91472ba0", "5c77ddae"],
+  // #344: tasks.snooze and tasks.unsnooze join the fenced writes; no dispatch changed.
+  "core/taskMutationFence.js": ["1407a7ad", "8e013093", "ee6e3ae4", "d0bcbf65", "5e0f3a9b", "153eefe7", "f37cd2ee", "d470f91e"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   "core/taskReviewBatch.js": ["f53c5d6b", "7d8e4f80", "243d1b95", "2cd3b64d", "1d4e69da", "a1dd21f4", "92ab491a", "486fe95d"],
@@ -641,7 +656,8 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
-  "core/trackerTasksPane.js": ["b25e5d32", "56695f90", "ca76865f", "50308a2c", "1b86ee66", "7daf46e9", "c8c9c187", "0fb74b20"],
+  // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
+  "core/trackerTasksPane.js": ["a07850bb", "2e6568a7", "1a72b7e0", "ee29397e", "e71e9b9d", "dbf18656", "1131ceac", "79c40b53"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
@@ -652,7 +668,8 @@ const sourceFingerprintParts = {
   "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
   "core/workspaceLifecycleSetting.js": ["4ad9bc4f", "dd00b9fd", "caaa9df1", "4505ccac", "c595d946", "71332599", "74ffa587", "2db60c71"],
-  "core/workspaceLock.js": ["c0350ead", "0a81171e", "209deaf8", "c6c3f06f", "42d8c922", "f8f9c208", "a4bc074c", "461148fc"],
+  // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
+  "core/workspaceLock.js": ["ceca9b03", "a087c3fd", "41577152", "4d22380e", "3d44098f", "d516b462", "1e795e37", "76a4823d"],
   "core/workspaceRefPicker.js": ["8e52ee89", "75a29f02", "4ede31a8", "68cbfb6d", "dbc1c227", "0642e2a9", "a7dd1729", "4503b2bc"],
   "core/workspaceReviewEntry.js": ["c696fe96", "dce3321f", "2857665c", "3b808137", "2c441173", "249da532", "f2fd51cf", "82653c54"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
@@ -912,6 +929,8 @@ const dynamicSites = {
   "core/inboxDevices.js": [
     "context . rpc ( ... asked )"
   ],
+  // #345: taskVerb sends the literal method its verb table entry names, through dispatchTaskAction.
+  "core/inboxRowActions.js": ["call ( method )"],
   "core/isolation.js": [
     "callRpc ( target . rpc )"
   ],
@@ -1608,7 +1627,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /190 explicit resource routes; generated artifacts current/);
+  assert.match(output, /195 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1635,7 +1654,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 190);
+  assert.equal(manifest.operations.length, 195);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

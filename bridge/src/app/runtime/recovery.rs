@@ -366,6 +366,7 @@ impl AppState {
         self.close_recovered_working_intervals();
         self.initialize_device_lifecycle()?;
         self.rebuild_provider_notice_retries();
+        self.tell_unconfirmed_recordings(None);
         Ok(())
     }
 

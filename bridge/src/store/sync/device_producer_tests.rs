@@ -526,6 +526,30 @@ fn projection(store: &Store, kind: &str, id: &str) -> serde_json::Value {
 }
 
 #[test]
+fn device_rows_carry_a_snooze_with_or_without_the_watch() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::new(directory.path()).unwrap();
+    let mut run = run_record("snoozed-rows");
+    store.save_run(&run).unwrap();
+    let id = run.agents[0].id.clone();
+    assert!(projection(&store, "agent", &id).get("snooze").is_none());
+
+    run.agents[0].snooze = Some(crate::snooze::Snooze { until: None });
+    store.save_run(&run).unwrap();
+    let snoozed = serde_json::json!({"until": null});
+    for kind in ["agent", "inbox_conversation"] {
+        assert_eq!(projection(&store, kind, &id)["snooze"], snoozed, "{kind}");
+    }
+    run.agents[0].watched = false;
+    store.save_run(&run).unwrap();
+    assert_eq!(projection(&store, "agent", &id)["snooze"], snoozed);
+
+    run.agents[0].snooze = None;
+    store.save_run(&run).unwrap();
+    assert!(projection(&store, "agent", &id).get("snooze").is_none());
+}
+
+#[test]
 fn device_summary_ignores_status_progress_and_still_working() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::new(directory.path()).unwrap();

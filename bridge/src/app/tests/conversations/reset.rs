@@ -25,6 +25,8 @@ fn conversation_reset_keeps_identity_and_settings_but_replaces_every_history_fie
         agent.last_context_tokens = Some(1200);
         agent.session_cache_read_tokens = Some(300);
         agent.max_context_tokens = Some(150_000);
+        agent.snooze = Some(crate::snooze::Snooze { until: None });
+        agent.thread.complete_for_user("2026-12-14T10:00:00Z");
     });
     let old = state
         .entity_agents(&owner)
@@ -47,6 +49,7 @@ fn assert_retained_identity_and_settings(agent: &crate::agent::Agent, old: &crat
     assert_eq!(agent.choice, old.choice);
     assert_eq!(agent.conversation_id(), old.conversation_id());
     assert_eq!(agent.max_context_tokens, Some(150_000));
+    assert_eq!(agent.snooze, Some(crate::snooze::Snooze { until: None }));
     assert_eq!(agent.choice_revision, old.choice_revision + 1);
 }
 
@@ -59,6 +62,7 @@ fn assert_cleared_history_and_process_fields(
     assert!(agent.thread.sessions.is_empty());
     assert!(agent.thread.revisions.is_empty());
     assert_eq!(agent.thread.last_completion, None);
+    assert_eq!(agent.thread.completed_at(), None);
     assert_eq!(agent.topic, None);
     assert_eq!(agent.resume_session_id, None);
     assert_eq!(agent.last_context_tokens, None);

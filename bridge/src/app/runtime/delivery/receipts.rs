@@ -92,6 +92,7 @@ impl ReceiptPump {
                     .into_iter()
                     .map(|id| (id, MessageDeliveryStatus::Uncertain)),
             );
+        let mut unconfirmed = false;
         for (operation_id, status) in updates {
             if self.acknowledged.contains(&(operation_id.clone(), status)) {
                 continue;
@@ -103,10 +104,14 @@ impl ReceiptPump {
                 status,
             ) {
                 Ok(()) => {
+                    unconfirmed |= status == MessageDeliveryStatus::Uncertain;
                     self.acknowledged.insert((operation_id, status));
                 }
                 Err(error) => eprintln!("native message receipt {operation_id}: {error}"),
             }
+        }
+        if unconfirmed {
+            app.tell_unconfirmed_recordings(Some(&instance.conversation_id));
         }
         true
     }

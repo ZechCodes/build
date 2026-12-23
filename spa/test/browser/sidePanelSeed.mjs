@@ -79,7 +79,7 @@ export async function openInboxChat(page, agentId) {
 
 /** The inbox's row for one of the seeded chats, its group opened if folded. */
 export async function inboxChatRow(page, agentId = SIDE_PANEL_AGENTS[0]) {
-  const row = page.locator(`#inbox-list .conversation-row[data-key=${JSON.stringify(sidePanelChatKey(agentId))}] button`);
+  const row = page.locator(`#inbox-list .conversation-row[data-key=${JSON.stringify(sidePanelChatKey(agentId))}] button[data-conversation-key]`);
   await page.locator("#inbox-list [data-inbox-group] > button").first().waitFor({ state: "attached" });
   const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
   while (!(await row.count()) && await folded.count()) await folded.first().click();

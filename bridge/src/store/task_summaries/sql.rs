@@ -252,15 +252,25 @@ pub(super) fn insert_facts(table: &str, predicate: &str) -> String {
     )
 }
 
+/// The task's snooze set on `record`, or no key without one. Not part of the
+/// patch above it: a patch drops nulls, and a snooze without an end is one.
+fn with_snooze(record: &str) -> String {
+    format!(
+        "json_remove(json_set({record},'$.snooze',json_object('until',
+            substr(json_extract(t.record,'$.snooze.until'),1,64))),
+            CASE WHEN json_type(t.record,'$.snooze')='object' THEN '$._no_snooze' ELSE '$.snooze' END)"
+    )
+}
+
 pub(super) fn refresh_task() -> String {
     format!("INSERT INTO tracker_task_summaries(task_id,project_key,number,record,assignment_target,identities,context)
-        SELECT t.id,t.project_key,t.number,json_patch({base},json_object(
-            'later',CASE WHEN json_extract(t.record,'$.later')=1 THEN json('true') END,
-            'stalled',substr(json_extract(t.record,'$.stalled'),1,64))),NULL,{identities},{context}
+        SELECT t.id,t.project_key,t.number,{record},NULL,{identities},{context}
         FROM (SELECT ?1 id,?2 project_key,?3 number,?4 state,?5 status,?6 created_at,?7 updated_at,jsonb(?8) record) t WHERE true
         ON CONFLICT(task_id) DO UPDATE SET project_key=excluded.project_key,number=excluded.number,
             record=excluded.record,assignment_target=NULL,identities=excluded.identities,context=excluded.context;",
-        base=base_record(),identities=identities(),context=activity::context())
+        record=with_snooze(&format!("json_patch({base},json_object(
+            'later',CASE WHEN json_extract(t.record,'$.later')=1 THEN json('true') END,
+            'stalled',substr(json_extract(t.record,'$.stalled'),1,64)))",base=base_record())),identities=identities(),context=activity::context())
 }
 
 pub(super) fn refresh_context(id: &str) -> String {

@@ -43,6 +43,7 @@ struct AgentLayout {
     thread: String,
     generation: u64,
     watched: bool,
+    snooze: Option<crate::snooze::Snooze>,
     choice_revision: u64,
 }
 
@@ -63,6 +64,7 @@ fn agent_layouts(
                 thread: thread.id.clone(),
                 generation: thread.generation_revision,
                 watched: agent.watched,
+                snooze: agent.snooze.clone(),
                 choice_revision: agent.choice_revision,
             }
         })
@@ -295,6 +297,7 @@ impl AgentLayout {
             && self.thread == thread.id
             && self.generation == thread.generation_revision
             && self.watched == agent.watched
+            && self.snooze == agent.snooze
             && self.choice_revision == agent.choice_revision
     }
 }

@@ -81,8 +81,8 @@ describe("the primary button beside a recording", () => {
   it("keeps the recording and says why when the task moves to a model that cannot listen", async () => {
     recorder.move(READY);
     offer("sol");
-    expect(paint()).toEqual({ action: "send", label: "Sol can’t listen to recordings.", disabled: true });
-    await expect(voice.send()).rejects.toThrow("Sol can’t listen to recordings.");
+    expect(paint()).toEqual({ action: "send", label: "Recordings can’t reach Sol.", disabled: true });
+    await expect(voice.send()).rejects.toThrow("Recordings can’t reach Sol.");
     expect(upload).not.toHaveBeenCalled();
     expect(voice.ready()).toBe(true);
     expect(mic().getAttribute("aria-disabled")).toBe("true");

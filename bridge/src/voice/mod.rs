@@ -294,7 +294,7 @@ impl Flow {
             Message::Binary(bytes) => self.client(peer, input, provider, &bytes).await,
             Message::Pong(data) if data.is_empty() && self.controls.ping_at().is_some() => {
                 self.heartbeat = Instant::now();
-                self.control_rate.spend(Instant::now())
+                self.control_rate.spend(self.heartbeat)
             }
             Message::Ping(_) | Message::Pong(_) => self.control_rate.spend(Instant::now()),
             Message::Close(_) => Err(Failure::Closed),

@@ -66,7 +66,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   cursor = 0;
   energy = 0;
   block = null;
-  lastBlockAt = 0;
+  lastPostedAt = 0;
   resampler = new CaptureResampler();
   free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
 
@@ -82,7 +82,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     if (generation <= this.generation) return;
     this.generation = generation;
     this.active = enabled;
-    this.lastBlockAt = currentTime;
+    this.lastPostedAt = currentTime;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
     this.block = null;
@@ -107,7 +107,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.block = null;
     this.cursor = 0;
     this.energy = 0;
-    this.lastBlockAt = currentTime;
+    this.lastPostedAt = currentTime;
     this.port.postMessage({
       kind: "capture", buffer, level, capturedAt: currentTime, generation: this.generation,
     }, [buffer]);
@@ -118,7 +118,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     // The renderer can briefly fall behind during a repaint. Drop this quantum
     // at the source and resume when a buffer returns, without a catch-up burst.
     this.resampler.reset();
-    if (currentTime - this.lastBlockAt >= CAPTURE_STALL_SECONDS) {
+    if (currentTime - this.lastPostedAt >= CAPTURE_STALL_SECONDS) {
       this.active = false;
       this.port.postMessage({ kind: "stalled", generation: this.generation });
     }

@@ -5,11 +5,11 @@ const FRAME_BYTES = 16 * 1024;
 const SEND_BYTES = 12 * 1024;
 const MEDIA_SEND_BYTES = 10 * 1024;
 const BLOCK_SAMPLES = 960;
-// Match the audio graph's 440 ms playback queue.
+// Match the audio graph’s 440 ms playback queue.
 const WORKLET_BLOCKS = 11;
 const MEDIA_STALL_MS = 1000;
-const LEASE_MS = 6000;
 const DROPPED_MEDIA = Symbol("dropped voice input");
+const LEASE_MS = 6000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
@@ -156,8 +156,7 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
 }
 
 export async function openVoiceWebSocket({
-  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false,
-  tools, onToolCall, onToolRetired,
+  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, tools, onToolCall, onToolRetired,
 }) {
   const ticket = await issueTicket(signal);
   if (signal?.aborted || !isCurrent()) throw new Error("scope_ended");
@@ -223,13 +222,12 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, c
     if (!live() || socket.readyState !== 1) return abort();
     const bytes = encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
     const buffered = socket.bufferedAmount + bytes.byteLength;
-    if (mediaCurrent && buffered > MEDIA_SEND_BYTES) return dropWhileBlocked(bytes.byteLength);
-    if (buffered > SEND_BYTES) return finish("slow_peer");
     if (mediaCurrent) {
       if (!mediaCurrent()) return DROPPED_MEDIA;
+      if (buffered > MEDIA_SEND_BYTES) return dropWhileBlocked(bytes.byteLength);
       clearTimeout(sendWatchdog);
       sendWatchdog = undefined;
-    }
+    } else if (buffered > SEND_BYTES) return finish("slow_peer");
     try { socket.send(bytes); } catch { return lost(); }
     outgoing += 1;
     return true;

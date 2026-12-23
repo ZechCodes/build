@@ -5,7 +5,7 @@ const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
-const CAPTURE_STALL_SECONDS = 1;
+const CAPTURE_STALL_MS = 1000;
 const MIC_CONSTRAINTS = {
   audio: {
     channelCount: { ideal: 1 },
@@ -75,6 +75,7 @@ export function startVoiceAudio(options = {}) {
   let clock;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
+  let captureDeadline, captureTimer;
   const queued = new Set();
   const cancelled = Promise.withResolvers();
 
@@ -94,6 +95,7 @@ export function startVoiceAudio(options = {}) {
     if (stopped) return;
     stopped = true;
     capturing = false;
+    clearTimeout(captureTimer);
     clearMeters();
     cancelled.reject(new VoiceAudioError(code));
     for (const [target, event, listener] of lifecycle) target?.removeEventListener(event, listener);
@@ -119,9 +121,20 @@ export function startVoiceAudio(options = {}) {
     if (initialized) onFailure?.(code);
   }
 
+  function checkCaptureProgress() {
+    const remaining = captureDeadline - performance.now();
+    if (remaining <= 0) fail("audio_stalled");
+    else captureTimer = setTimeout(checkCaptureProgress, remaining);
+  }
+
   function setCapture(enabled) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
+    clearTimeout(captureTimer);
+    if (enabled) {
+      captureDeadline = performance.now() + CAPTURE_STALL_MS;
+      captureTimer = setTimeout(checkCaptureProgress, CAPTURE_STALL_MS);
+    }
     voiceFrames = 0;
     captureGeneration += 1;
     capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
@@ -143,7 +156,8 @@ export function startVoiceAudio(options = {}) {
     const current = () => capturing && data.generation === captureGeneration;
     if (!current()) return;
     const age = context.currentTime - data.capturedAt;
-    if (data.kind === "stalled" || age >= CAPTURE_STALL_SECONDS) {
+    const now = performance.now();
+    if (data.kind === "stalled" || age * 1000 >= CAPTURE_STALL_MS || now >= captureDeadline) {
       fail("audio_stalled");
       return;
     }
@@ -151,6 +165,7 @@ export function startVoiceAudio(options = {}) {
       voiceFrames = 0;
       return;
     }
+    captureDeadline = now + CAPTURE_STALL_MS;
     onMicLevel?.(data.level);
     listenForInterruption(data.level);
     // The serialized sender may still own its copy when the worklet reuses

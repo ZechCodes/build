@@ -30,7 +30,7 @@ const metadataUses = {
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame )","90f476ad02c490ecc590b34d8a747192ab4c51c53dddbe199bb4aa6c4efc793b"],
     ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
     ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn :","9093705fbb8825bcc7b53d3186da11463cde3b84ca9d0cea103464409955cda0"],
-    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","c752679247ad8776bccd0d70843690d9b3c9fdef097d2694b44ef87c15de6449"],
+    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","a75c2b8a3629b2e852dfba9b6ad4107997a53d0fcbb3573d9c8443db21c0adbb"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
   ],
   "app.js": [
@@ -657,7 +657,7 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["01477435", "2d170377", "47a6fc16", "8a879b48", "b82b6128", "67e54e26", "941d1328", "c3bfbc46"],
   "core/voiceAgent/descriptor.js": ["dda83583", "840b8598", "18e0a215", "6fffda98", "90f1396b", "5f8c7d0a", "e64d0181", "de4a23ad"],
-  "core/voiceAgent/wss.js": ["0969ebc6", "6cea80cc", "df7a559b", "d93e5933", "068ee731", "c404257d", "dcc35d8e", "b70dfa48"],
+  "core/voiceAgent/wss.js": ["e7604559", "f68a4ce1", "1f22dc7b", "2e3f63af", "5fb93c19", "07708827", "831ddfbb", "1a9b9c9b"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

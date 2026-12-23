@@ -177,25 +177,61 @@ struct Rate {
 }
 
 impl Rate {
-    fn new(per_second: f64, capacity: f64) -> Self {
+    fn new(per_second: f64, capacity: f64, now: Instant) -> Self {
         Self {
             tokens: capacity,
             capacity,
             per_second,
-            last: Instant::now(),
+            last: now,
         }
     }
 
-    fn spend(&mut self) -> Result<(), Failure> {
-        let now = Instant::now();
+    fn spend(&mut self, now: Instant) -> Result<(), Failure> {
+        self.take(now).then_some(()).ok_or(Failure::SlowPeer)
+    }
+
+    fn take(&mut self, now: Instant) -> bool {
         self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.per_second)
             .min(self.capacity);
         self.last = now;
         if self.tokens < 1.0 {
-            return Err(Failure::SlowPeer);
+            return false;
         }
         self.tokens -= 1.0;
-        Ok(())
+        true
+    }
+}
+
+struct Uplink {
+    next_sample: u64,
+    arrival: Rate,
+    forwarding: Rate,
+}
+
+impl Uplink {
+    fn new(now: Instant) -> Self {
+        Self {
+            next_sample: 0,
+            // Allow a delayed 300 ms batch of 40 ms blocks with headroom for
+            // scheduling jitter, and cap untrusted sustained arrivals.
+            arrival: Rate::new(26.0, 12.0, now),
+            // Cap accumulated provider credit at 120 ms. Both rates leave
+            // headroom above 25 blocks/sec for device drift.
+            forwarding: Rate::new(25.25, 3.0, now),
+        }
+    }
+
+    fn accept(&mut self, start: u64, now: Instant) -> Result<bool, Failure> {
+        if start != self.next_sample {
+            return Err(Failure::Protocol);
+        }
+        self.arrival.spend(now)?;
+        // Keep validating positions across discarded blocks without queuing
+        // the excess audio for the provider.
+        self.next_sample = start
+            .checked_add(BLOCK_SAMPLES as u64)
+            .ok_or(Failure::Protocol)?;
+        Ok(self.forwarding.take(now))
     }
 }
 
@@ -205,8 +241,7 @@ struct PendingCut {
 }
 
 struct Flow {
-    input_next: u64,
-    input_rate: Rate,
+    uplink: Uplink,
     control_rate: Rate,
     cut: Option<PendingCut>,
     heartbeat: Instant,
@@ -215,12 +250,12 @@ struct Flow {
 
 impl Flow {
     fn new() -> Self {
+        let now = Instant::now();
         Self {
-            input_next: 0,
-            input_rate: Rate::new(25.0, 3.0),
-            control_rate: Rate::new(20.0, 8.0),
+            uplink: Uplink::new(now),
+            control_rate: Rate::new(20.0, 8.0, now),
             cut: None,
-            heartbeat: Instant::now(),
+            heartbeat: now,
             output: Output::new(),
         }
     }
@@ -234,7 +269,7 @@ impl Flow {
         peer.check()?;
         match message {
             Message::Binary(bytes) => self.client(peer, input, &bytes).await,
-            Message::Ping(_) | Message::Pong(_) => self.control_rate.spend(),
+            Message::Ping(_) | Message::Pong(_) => self.control_rate.spend(Instant::now()),
             Message::Close(_) => Err(Failure::Closed),
             _ => Err(Failure::Protocol),
         }
@@ -248,17 +283,14 @@ impl Flow {
     ) -> Result<(), Failure> {
         match peer.wire.receive(bytes)? {
             ClientFrame::Input { start, pcm } => {
-                self.input_rate.spend()?;
-                if start != self.input_next {
-                    return Err(Failure::Protocol);
+                if self.uplink.accept(start, Instant::now())? {
+                    peer.check()?;
+                    input.send_audio(&pcm).await?;
                 }
-                peer.check()?;
-                input.send_audio(&pcm).await?;
-                self.input_next += BLOCK_SAMPLES as u64;
                 Ok(())
             }
             ClientFrame::CutAck { turn, samples } => {
-                self.control_rate.spend()?;
+                self.control_rate.spend(Instant::now())?;
                 let cut = self.cut.take().ok_or(Failure::Protocol)?;
                 if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
                     return Err(Failure::Protocol);
@@ -268,8 +300,9 @@ impl Flow {
                 Ok(())
             }
             ClientFrame::Heartbeat => {
-                self.control_rate.spend()?;
-                self.heartbeat = Instant::now();
+                let now = Instant::now();
+                self.control_rate.spend(now)?;
+                self.heartbeat = now;
                 peer.send(ServerFrame::Heartbeat).await
             }
         }

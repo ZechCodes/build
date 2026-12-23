@@ -62,7 +62,10 @@ beforeEach(() => {
   windowRef = new EventTarget();
 });
 
-afterEach(() => audio?.stop());
+afterEach(() => {
+  audio?.stop();
+  vi.useRealTimers();
+});
 
 it("requests once at Start and holds capture until the voice stream is ready", async () => {
   const onCapture = vi.fn();
@@ -99,17 +102,18 @@ it("keeps input live while output is queued and returns played and discarded cre
   await audio.ready;
   audio.startCapture();
   const pcm = new Uint8Array(1920);
-  expect([1, 2, 3, 4].map((id) => audio.play(pcm, id))).toEqual([true, true, true, false]);
+  const ids = Array.from({ length: 11 }, (_, index) => index + 1);
+  expect(ids.every((id) => audio.play(pcm, id))).toBe(true);
+  expect(audio.play(pcm, 12)).toBe(false);
   captured();
   expect(onCapture).toHaveBeenCalledOnce();
 
   playbackNode().send({ kind: "consumed", id: 1, played: true });
   audio.cut();
   expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut" });
-  playbackNode().send({ kind: "consumed", id: 2, played: false });
-  playbackNode().send({ kind: "consumed", id: 3, played: false });
-  expect(onConsumed.mock.calls).toEqual([[1, true], [2, false], [3, false]]);
-  expect(audio.play(pcm, 4)).toBe(true);
+  for (const id of ids.slice(1)) playbackNode().send({ kind: "consumed", id, played: false });
+  expect(onConsumed.mock.calls).toEqual(ids.map((id) => [id, id === 1]));
+  expect(audio.play(pcm, 12)).toBe(true);
 });
 
 it("stops a track granted after an abandoned request and releases the lease for the next gesture", async () => {
@@ -170,12 +174,45 @@ it("keeps an explicitly started Chromium microphone active when another tab is s
   expect(track.stop).not.toHaveBeenCalled();
 });
 
-it.each(["stale capture", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
+it("drops and recycles expired input, then sends only fresh audio", async () => {
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  const expired = captured({ capturedAt: 0.8 });
+  const [message, transfer] = captureNode().port.postMessage.mock.lastCall;
+  expect(message.kind).toBe("recycle");
+  expect(message.buffer === expired && transfer[0] === expired).toBe(true);
+  expect(onCapture).not.toHaveBeenCalled();
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+});
+
+it("ends after one second without a fresh capture block", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  captured();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onFailure).toHaveBeenCalledExactlyOnceWith("audio_stalled");
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it.each(["one-second-old capture", "worklet stalled", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
   const onFailure = vi.fn();
   const onCapture = vi.fn(() => false);
   await start({ onFailure, onCapture }).ready;
   audio.startCapture();
-  if (cause === "stale capture") captured({ capturedAt: 0.8 });
+  if (cause === "one-second-old capture") captured({ capturedAt: 0 });
+  if (cause === "worklet stalled") captureNode().send({ kind: "stalled" });
   if (cause === "backpressure") captured();
   if (cause === "track ended") track.dispatchEvent(new Event("ended"));
   if (cause === "page exit") windowRef.dispatchEvent(new Event("pagehide"));

@@ -20,6 +20,7 @@ import {
   composerPartIds,
   mountComposerAttachments,
   paintPrimaryButton,
+  keepFieldFocusOnSend,
 } from "./composer.js";
 import { primaryAction } from "./composerAction.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
@@ -3241,6 +3242,7 @@ export function wireThreadComposer(root, {
     "stop-recording": () => voice.stop(),
     "stop-agent": () => onInterrupt && attempt(onInterrupt),
   };
+  keepFieldFocusOnSend(send, input);
   send.onclick = () => (send.disabled ? undefined : (presses[send.dataset.action] || submit)());
 
   /// Record whether the active turn can be stopped. A request already in

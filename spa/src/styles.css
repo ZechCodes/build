@@ -2485,7 +2485,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment-download { flex:none; display:grid; margin-left:auto; padding-left:3px; color:var(--dim); }
 .thread-attachment-download svg { width:16px; height:16px; }
 .thread-attachment:is(:hover, :focus-visible) .thread-attachment-download { color:var(--accent); }
-.thread-attachment:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+/* Inset: the row scrolls, so it would cut off an outline drawn outside. */
+.thread-attachment:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 :is(.thread-attachment, .thread-lightbox-action)[aria-busy="true"] { cursor:progress; }
 :is(.thread-attachment[aria-busy="true"] .thread-attachment-download, .thread-lightbox-action[aria-busy="true"]) svg { opacity:.4; }
 .thread-attachment-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); }

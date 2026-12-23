@@ -42,6 +42,13 @@ function markBusy(button, busy) {
   else button.removeAttribute("aria-busy");
 }
 
+/** Chromium leaves a chip that is partly in view where it is when it takes
+ *  focus, so the keyboard would stand on one whose end is cut off. A press
+ *  focuses too, and must not move the chip out from under itself. */
+function revealForKeyboard({ currentTarget: chip }) {
+  if (chip.matches(":focus-visible")) chip.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 /**
  * Make a file's chip save it in one press. `read(path)` answers `{ body }`, or
  * nothing for a file that was refused. `active()` is false once the
@@ -49,6 +56,7 @@ function markBusy(button, busy) {
  */
 export function wireDownloadChip(chip, { read, active }) {
   markBusy(chip, downloading.has(chip));
+  chip.onfocus = revealForKeyboard;
   chip.onclick = async () => {
     const { attachmentPath: path, attachmentName: name } = chip.dataset;
     if (!path || downloading.has(chip)) return;

@@ -1,0 +1,244 @@
+// Only the text ranges and attachment entries a composer edited are written.
+// A view can keep editing an old paint after another view has sent it.
+import { joinDrafts } from "./draftJoin.js";
+import { writeUiRecord, writeUiRecordIfNewer } from "./localUiStore.js";
+
+const length = (part) => part.text.length;
+const end = (part) => part.stop ?? part.start + length(part);
+const span = (part) => ({ id: part.id, start: part.start, stop: end(part) });
+const range = (part, start, stop) => ({ ...part, start, text: part.text.slice(start - part.start, stop - part.start) });
+
+export function draftBodyParts(draft) {
+  if (!draft?.body) return [];
+  if (!draft.bodyRanges) return [{ id: "legacy", start: 0, text: draft.body }];
+  let offset = 0;
+  return draft.bodyRanges.map(({ id, start, length }) => {
+    const text = draft.body.slice(offset, offset + length);
+    offset += length;
+    return { id, start, text };
+  });
+}
+
+function compact(parts) {
+  const result = [];
+  for (const part of parts) {
+    const last = result.at(-1);
+    if (!part.text) continue;
+    if (last?.id === part.id && end(last) === part.start) last.text += part.text;
+    else result.push({ ...part });
+  }
+  return result;
+}
+
+function take(parts, from, to = Infinity) {
+  let offset = 0;
+  const result = [];
+  for (const part of parts) {
+    const start = Math.max(offset, from), stop = Math.min(offset + length(part), to);
+    if (start < stop) result.push(range(part, part.start + start - offset, part.start + stop - offset));
+    offset += length(part);
+  }
+  return result;
+}
+
+export function trackDraftInput(field) {
+  let before;
+  field.onbeforeinput = () => { before = { start: field.selectionStart, end: field.selectionEnd }; };
+  return (event) => {
+    const captured = before;
+    before = undefined;
+    return captured ?? (event && !event.inputType ? { replace: true } : undefined);
+  };
+}
+
+function retainedText(previous, body) {
+  let prefix = 0, suffix = 0;
+  const shared = Math.min(previous.length, body.length);
+  while (prefix < shared && previous[prefix] === body[prefix]) prefix++;
+  while (prefix + suffix < shared && previous.at(-1 - suffix) === body.at(-1 - suffix)) suffix++;
+  return [prefix, suffix];
+}
+
+function retainedSelection(previous, body, selection) {
+  if (!selection) return;
+  if (selection.replace) return [0, 0];
+  const left = previous.slice(0, selection.start), right = previous.slice(selection.end);
+  if (left.length + right.length <= body.length && body.startsWith(left) && body.endsWith(right)) {
+    return [left.length, right.length];
+  }
+}
+
+export function editDraftBody(parts, body, createPart, selection) {
+  const previous = parts.map(part => part.text).join("");
+  if (previous === body) return parts;
+  const [prefix, suffix] = retainedSelection(previous, body, selection) ?? retainedText(previous, body);
+  const insertion = body.slice(prefix, body.length - suffix);
+  return compact([...take(parts, 0, prefix), ...(insertion ? [createPart(insertion)] : []),
+    ...take(parts, previous.length - suffix)]);
+}
+
+const overlaps = (a, b) => a.id === b.id && a.start < end(b) && b.start < end(a);
+
+function without(parts, removed) {
+  return removed.reduce((remaining, cut) => remaining.flatMap(part => overlaps(part, cut)
+    ? [range(part, part.start, Math.max(part.start, cut.start)), range(part, Math.min(end(part), end(cut)), end(part))]
+      .filter(piece => piece.text)
+    : [part]), parts);
+}
+
+function anchorOffset(parts, anchor, after) {
+  if (!anchor) return undefined;
+  let offset = 0, found;
+  for (const part of parts) {
+    if (overlaps(part, anchor)) {
+      const point = after ? Math.min(end(part), end(anchor)) : Math.max(part.start, anchor.start);
+      found = offset + point - part.start;
+      if (!after || point === end(anchor)) return found;
+    }
+    offset += length(part);
+  }
+  return found;
+}
+
+const isGap = part => part.id.startsWith("gap:");
+
+function trimGaps(parts) {
+  while (parts.length && isGap(parts[0])) parts.shift();
+  while (parts.length && isGap(parts.at(-1))) parts.pop();
+  return parts;
+}
+
+export function appendDraftBody(held, incoming, gapId) {
+  const added = without(incoming, held);
+  if (!held.length || !added.length) return [...held, ...added];
+  return [...held, { id: `gap:${gapId}`, start: 0, text: "\n\n" }, ...added];
+}
+
+function bodyEdit(before, after) {
+  const removed = without(before, after).map(span);
+  const added = after.flatMap((part, index) => without([part], before).map(piece => ({
+    part: piece,
+    left: part.start < piece.start ? span(range(part, part.start, piece.start)) : after[index - 1] && span(after[index - 1]),
+    right: end(piece) < end(part) ? span(range(part, end(piece), end(part))) : after[index + 1] && span(after[index + 1]),
+  })));
+  return { removed, added };
+}
+
+function applyBodyEdit(parts, { removed, added }) {
+  let held = without(parts, removed);
+  for (const { part, left, right } of added) {
+    if (held.some(piece => overlaps(piece, part))) continue;
+    const at = anchorOffset(held, left, true) ?? anchorOffset(held, right, false);
+    held = at === undefined
+      ? appendDraftBody(held, [part], `${part.id}:${part.start}`)
+      : [...take(held, 0, at), part, ...take(held, at)];
+  }
+  return compact(trimGaps(held));
+}
+
+function storedBody(parts) {
+  return {
+    body: parts.map(part => part.text).join(""),
+    bodyRanges: parts.map(({ id, start, text }) => ({ id, start, length: text.length })),
+  };
+}
+
+const attachmentKey = (entry) => entry.draftAttachmentId || entry.draftFileId
+  || entry.descriptor?.path || entry.path || entry.name;
+const secretKey = entry => entry.secret_id;
+
+function collection(items, key) {
+  const counts = new Map();
+  return new Map((items || []).map(item => {
+    const id = key(item);
+    const index = counts.get(id) || 0;
+    counts.set(id, index + 1);
+    return [JSON.stringify([id, index]), item];
+  }));
+}
+
+function collectionEdit(before, after, key = attachmentKey) {
+  const from = collection(before, key), to = collection(after, key);
+  return {
+    remove: [...from.keys()].filter(id => !to.has(id)),
+    put: [...to].filter(([id, item]) => JSON.stringify(from.get(id)) !== JSON.stringify(item))
+      .map(([id, item]) => ({ id, item, update: from.has(id) })),
+  };
+}
+
+function applyCollectionEdit(held, { remove, put }, key = attachmentKey) {
+  const items = collection(held, key);
+  for (const id of remove) items.delete(id);
+  for (const { id, item, update } of put) {
+    if (!update || items.has(id)) items.set(id, item);
+  }
+  return [...items.values()];
+}
+
+export function editConversationDraft(before, after, beforeParts, afterParts) {
+  const viewingContext = JSON.stringify(before.viewing_context) !== JSON.stringify(after.viewing_context)
+    ? { before: before.viewing_context ?? null, after: after.viewing_context ?? null } : null;
+  return {
+    body: bodyEdit(beforeParts, afterParts),
+    attachments: collectionEdit(before.attachments, after.attachments, attachmentKey),
+    secrets: collectionEdit(before.secrets, after.secrets, secretKey),
+    viewingContext,
+  };
+}
+
+export function applyDraftEdit(held, edit) {
+  const body = storedBody(applyBodyEdit(draftBodyParts(held), edit.body));
+  const viewing_context = held.viewing_context ?? null;
+  const context = edit.viewingContext;
+  return {
+    ...body,
+    attachments: applyCollectionEdit(held.attachments, edit.attachments, attachmentKey),
+    secrets: applyCollectionEdit(held.secrets, edit.secrets, secretKey),
+    viewing_context: context && (context.after || JSON.stringify(context.before) === JSON.stringify(viewing_context))
+      ? context.after : viewing_context,
+  };
+}
+
+function applyJoin(held, join) {
+  const draft = joinDrafts({ body: "", attachments: held.attachments || [], secrets: held.secrets || [],
+    viewing_context: held.viewing_context }, join.draft);
+  return { ...draft, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
+}
+
+function mergeDraft(held = {}, value) {
+  if (!value.edits) return value;
+  let draft = value.replacement || held;
+  const applied = { ...held.appliedDraftEdits };
+  for (const { owner, sequence, edit, join } of value.edits) {
+    // Page-exit replay may include an edit already committed before the tab
+    // left. Return only its successors, even if another view cleared its text.
+    if ((applied[owner] || 0) >= sequence) continue;
+    draft = { ...(join ? applyJoin(draft, join) : applyDraftEdit(draft, edit)), owner };
+    applied[owner] = sequence;
+  }
+  return { ...draft, appliedDraftEdits: applied };
+}
+
+export function combineDraftEdits(previous, value) {
+  if (!value.edits || value.replacement || !previous) return value;
+  if (!previous.edits) return { ...value, replacement: previous };
+  return { ...previous, edits: [...previous.edits, ...value.edits] };
+}
+
+export const editDraftFiles = collectionEdit;
+export const applyDraftFileEdit = applyCollectionEdit;
+
+export function createDraftStore(normalize = (draft, write) => write(draft)) {
+  const merge = (held, value) => normalize(held, draft => mergeDraft(draft, value));
+  const write = (address, value, options) => writeUiRecord(address, value, { ...options, merge });
+  return {
+    write, retryEdits: true,
+    replay(address, value, options) {
+      if (value.edits) return write(address, value, options);
+      return writeUiRecordIfNewer(address, value, options);
+    },
+    unstored: merge,
+  };
+}
+
+export const conversationDraftStore = createDraftStore();

@@ -137,6 +137,97 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
   const chips = (root = host) => [...root.querySelectorAll(".composer-chip.ready")];
   const waitForChips = (count, root = host) => vi.waitFor(() => expect(chips(root)).toHaveLength(count));
 
+  it.each(["succeeded", "failed"])("reconciles an uploaded file from the durable recording after reload: %s", async (status) => {
+    let rows = [];
+    const listeners = new Set();
+    const service = {
+      readOperations: () => rows,
+      get: async id => rows.find(row => row.operationId === id),
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+    const setRows = (next) => { rows = next; for (const listener of listeners) listener(); };
+    const result = Promise.withResolvers();
+    comments.mockImplementationOnce((_params, { operationId, owner, draft }) => {
+      setRows([{ operationId, owner, draft, state: "queued" }]);
+      return result.promise;
+    });
+    await mount({ writeOperations: service });
+    drop(FILE.name);
+    await waitForChips(1);
+    recorder.move(READY);
+    await canSend();
+    send().click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    close();
+    vi.resetModules();
+    await standInRecorder();
+    try {
+      await mount({ writeOperations: service });
+      await waitForChips(1);
+      setRows([{ ...rows[0], state: status, acknowledged: true, ...(status === "failed" ? { effect: "unapplied" } : {}) }]);
+      await vi.waitFor(() => expect(send().disabled).toBe(status === "succeeded"));
+      await waitForChips(status === "succeeded" ? 0 : 1);
+      expect(sent()).toHaveLength(1);
+    } finally {
+      if (status === "succeeded") result.resolve({});
+      else result.reject(new Error("Refused"));
+    }
+  });
+
+  it.each(["reopened", "second open", "single"])("drops an acknowledged file before Send can reuse the %s tray", async (layout) => {
+    const result = Promise.withResolvers();
+    comments.mockReturnValueOnce(result.promise);
+    await mount();
+    drop(FILE.name);
+    await waitForChips(1);
+    recorder.move(READY);
+    await canSend();
+    send().click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    let otherView;
+    let reading = host;
+    if (layout === "reopened") {
+      close();
+      await mount();
+    } else if (layout === "second open") {
+      reading = document.body.appendChild(document.createElement("div"));
+      reading.scrollTo = vi.fn();
+      useTaskViewport(reading);
+      const [, source, name, options] = SURFACES.find(([, source]) => source !== module);
+      otherView = await mountIn(reading, source, name, options);
+    }
+    await waitForChips(1, reading);
+    const setTimer = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation((work, delay, ...args) =>
+      setTimer(work, delay === 180 ? 60_000 : delay, ...args));
+    const textarea = reading.querySelector("[data-task-composer] textarea");
+    const typeInView = () => {
+      textarea.value = "Thank you";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    try {
+      if (layout !== "single") typeInView();
+      result.resolve({});
+      if (layout === "single") {
+        await vi.waitFor(() => expect(textarea.readOnly).toBe(false));
+        expect(chips()).toHaveLength(0);
+        typeInView();
+      }
+      await waitForChips(0, reading);
+      await vi.waitFor(() => {
+        reading.querySelector("[data-task-composer]").requestSubmit();
+        expect(sent().map(([, params]) => params)).toEqual([
+          { task_id: "task-1", body: "", attachments: [FILE, VOICE] },
+          { task_id: "task-1", body: "Thank you" },
+        ]);
+      });
+    } finally {
+      result.resolve({});
+      timers.mockRestore();
+      otherView?.dispose();
+    }
+  });
+
   it("keeps newer words and an unsent file when a recording finishes after close", async () => {
     const result = Promise.withResolvers();
     comments.mockReturnValueOnce(result.promise);
@@ -306,7 +397,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await closed.flushed;
       if (!recording) {
         await vi.waitFor(() => expect(sent().map(([, sent]) => sent)).toEqual([params]));
-        await vi.waitFor(async () => expect(await storedDraft()).toEqual({ body: "" }));
+        await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "" }));
       }
       await standInRecorder();
       await mount();
@@ -339,7 +430,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await mount();
       find("[data-task-composer]").requestSubmit();
       type("New unsent draft");
-      await vi.waitFor(async () => expect(await storedDraft()).toEqual({ body: "New unsent draft" }));
+      await vi.waitFor(async () => expect(await storedDraft()).toMatchObject({ body: "New unsent draft" }));
       result.resolve({});
       expect(field().value).toBe("New unsent draft");
       await vi.waitFor(() => {
@@ -369,7 +460,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       result.resolve({});
       await vi.waitFor(() => expect(find(".composer-chip.ready")).toBeNull());
       expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE]]);
-      expect(await storedDraft()).toEqual({ body: "" });
+      expect(await storedDraft()).toMatchObject({ body: "" });
       expect(closed.mutations).not.toHaveBeenCalled();
     } finally {
       result.resolve({});
@@ -422,8 +513,9 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     send().click();
     await vi.waitFor(() => expect(sent()).toHaveLength(1));
     expect(sent()[0][1]).toEqual({ task_id: "task-1", body: "", attachments: [FILE, VOICE] });
-    await vi.waitFor(() => expect(send().disabled).toBe(true));
-    expect(recorder.state().phase).toBe("idle");
+    await vi.waitFor(() => expect(recorder.state().phase).toBe("idle"));
+    expect(send().disabled).toBe(true);
+    expect(chips()).toHaveLength(0);
   });
 
   it("sends nothing while the browser is still asking for the microphone", async () => {

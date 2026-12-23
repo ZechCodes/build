@@ -21,6 +21,7 @@ import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft } from "./taskCommentDraft.js";
+import { trackDraftInput } from "./draftEdits.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
@@ -107,6 +108,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const failures = new WeakMap();
   const submitted = submittedReplies(state, reply, () => sync());
   const fit = autoGrow(field);
+  const inputRange = trackDraftInput(field);
   const expansion = mountComposerExpansion(form, {
     box: field.closest(".composer"), input: field, onChange: (open) => { if (open) fit(); },
   });
@@ -145,7 +147,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   let voice = null;
   const hasContent = () => Boolean(reply.draft.trim()) || reply.files.length > 0;
-  const busy = () => !canReply() || reply.sending || submitted.held() || Boolean(attachments?.busy());
+  const busy = () => !canReply() || reply.sending || submitted.held() || saved.recordingPending() || Boolean(attachments?.busy());
   const canSend = () => hasContent() && !busy();
 
   function sync() {
@@ -208,7 +210,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   async function release(operationId) {
     const operation = submitted.operation(operationId);
     if (operation && !unapplied(operation)) return operation;
-    if (reply.operationId === operationId) await saved.write(taskCommentDraftValue(reply.draft, reply.files)).catch(() => {});
+    if (reply.operationId === operationId) await saved.release(operationId);
     return operation;
   }
 
@@ -230,7 +232,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
 
   function markCurrentReply(body, operationId) {
     if (reply.draft.trim() !== body) return;
-    return saved.write({ ...taskCommentDraftValue(reply.draft, reply.files), submittedOperationId: operationId });
+    return saved.mark(operationId);
   }
 
   async function releaseFailedReply(error, operationId, submission) {
@@ -258,13 +260,14 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (voice.active()) return voice.ready() && !busy() ? sendRecording : null;
     const params = toSend();
     if (!params) return null;
-    const files = reply.files, draft = taskCommentDraftValue(reply.draft, files), operationId = reply.operationId;
+    const files = reply.files, draft = saved.capture(), operationId = reply.operationId;
     return async (send) => {
       const submission = await prepareTaskCommentPost(send, draft, operationId);
       const result = await post(params, commentRecoveryDraft(params, draft), submission);
       await submission.clear(() => {
         if (!state.disposed && reply.files === files && reply.draft === draft.body) return clearDraft();
       });
+      await saved.sync();
       return result;
     };
   }
@@ -299,17 +302,18 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (terminal()) throw new Error(taskCommentRestriction(state.task));
     const draft = row.draft || {};
     const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
+    const sent = saved.capture();
     await post(params, draft);
-    voice.landed(params.attachments);
-    if (reply.draft === draft.body) await clearDraft();
+    voice.landed(params.attachments, false);
+    await saved.settle({ files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 
-  function typed() {
+  function typed(event) {
     if (terminal()) return;
     reply.draft = field.value;
     reply.operationId = null;
-    saved.type(field.value);
+    saved.type(field.value, inputRange(event));
     sync();
   }
 
@@ -344,7 +348,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const queued = error => Boolean(failures.get(error)) && !unapplied(failures.get(error));
   voice = mountTaskVoice(form, {
     inputId, state, upload,
-    post: (params, draft, send) => postTaskRecording(send, params, draft, post, queued),
+    post: (params, draft, send) => postTaskRecording(send, params, draft, post),
     tray: () => state.disposed ? null : attachments, onChange: changed,
     queued,
   });

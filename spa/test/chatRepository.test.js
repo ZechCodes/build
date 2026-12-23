@@ -265,7 +265,7 @@ describe("chat controller ownership", () => {
     const submission = controller.captureSubmission();
 
     expect(controller.restoreRejected(submission, new Error("refused"))).toBe("restored");
-    expect(controller.readDraft()).toMatchObject({ body: "original", attachments: [{ path: "one" }] });
+    expect(controller.readDraft()).toMatchObject({ body: "original", attachments: [{ status: "ready", descriptor: { path: "one" } }] });
     expect(controller.retryableFailures()).toEqual([]);
   });
 

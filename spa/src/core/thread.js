@@ -3,6 +3,7 @@ import { agentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
+import { trackDraftInput } from "./draftEdits.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
@@ -3107,6 +3108,7 @@ export function wireThreadComposer(root, {
   onInterrupt,
   readDraft,
   writeDraft,
+  writeDraftInput,
   onError = () => {},
   upload,
   readAttachments,
@@ -3165,8 +3167,10 @@ export function wireThreadComposer(root, {
   });
 
   input.value = readDraft();
-  input.oninput = () => {
-    writeDraft(input.value);
+  const inputRange = writeDraftInput && trackDraftInput(input);
+  input.oninput = (event) => {
+    if (writeDraftInput) writeDraftInput(input.value, inputRange(event));
+    else writeDraft(input.value);
     if (!blocked) say("");
     paintAction();
   };

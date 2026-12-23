@@ -101,7 +101,7 @@ export function mountVoiceMessage(root, {
       if (files.length >= ATTACHMENTS_MAX) throw new Error(`A ${noun} takes ${ATTACHMENTS_MAX} files. Remove one to send the recording.`);
       const attachments = [...files, await voice.attachment()];
       try {
-        const result = await deliver(attachments, context);
+        const result = await (context === undefined ? deliver(attachments) : deliver(attachments, context));
         settle(attachments, clearTray);
         return result;
       } catch (error) {

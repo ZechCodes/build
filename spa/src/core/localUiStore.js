@@ -280,6 +280,7 @@ export function writeUiRecord(address, value, { source, sequence, active = () =>
     return null;
   }).then((wrote) => {
     if (wrote) announce(partsOfKey(key));
+    return wrote;
   });
 }
 

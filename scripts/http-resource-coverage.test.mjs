@@ -395,7 +395,7 @@ const sourceFingerprintParts = {
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
   // #289: The combined rail also paints the cached Secrets panel before the roster read (#1817); no new RPC method or producer.
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
-  "core/agentRail.js": ["5b09011a", "5d25cb71", "5f56ebec", "03ed4535", "fcb797dc", "c8d6edb2", "e7b03607", "73cd924e"],
+  "core/agentRail.js": ["1bd1ecd3", "5ad65811", "24b8f9b2", "b58505de", "0379bbac", "5ac023a9", "81f55a23", "4978d6b4"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
@@ -442,7 +442,7 @@ const sourceFingerprintParts = {
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
-  "core/chatRepository.js": ["e6d6205b", "9ded0694", "0e43e5ea", "886416e0", "a8dc3cfa", "eb17fcee", "cc8cc4a0", "a7c3d081"],
+  "core/chatRepository.js": ["f9737084", "bf145e59", "be27cc32", "dd8b4f56", "3b7cf6e5", "2600345d", "23ca2d27", "282b79ea"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -588,7 +588,7 @@ const sourceFingerprintParts = {
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/taskChatComposer.js": ["2fd5eff9", "c23970d8", "42dc0105", "9977064f", "1b410dd8", "21e5da1b", "e8bdcdfe", "735aba10"],
+  "core/taskChatComposer.js": ["767f38e8", "72bab545", "a2ccb968", "fbe7a7fe", "5101fcda", "8a0977e0", "7def59c8", "582b0d51"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
@@ -629,7 +629,7 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["f1f861b6", "403360c2", "0ef1ecce", "ba97b4f1", "b53f2817", "cab9bb86", "1dd11f92", "32750ba3"],
+  "core/trackerTaskPage.js": ["fc9f6761", "cc06b94f", "09939d2b", "65f59c6b", "bf6172a2", "fc58d62f", "1f4c7e71", "62fbb11d"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

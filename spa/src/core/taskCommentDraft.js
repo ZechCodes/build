@@ -2,10 +2,13 @@ import { App } from "../appState.js";
 import { deviceContextIdentity } from "./deviceContexts.js";
 import { recordWriteOf } from "./localCache.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
-import { readUiRecord, writeUiRecord, writeUiRecordIfNewer, writeUiRecordIfUnwritten } from "./localUiStore.js";
+import { readUiRecord, writeUiRecordIfUnwritten } from "./localUiStore.js";
 import { captureTaskAction } from "./taskActionDispatch.js";
 import { uploadedTaskFiles } from "./taskAttachments.js";
 import { isFinished } from "./trackerModel.js";
+import { applyDraftEdit, applyDraftFileEdit, combineDraftEdits, createDraftStore, draftBodyParts,
+  editConversationDraft, editDraftBody, editDraftFiles } from "./draftEdits.js";
+import { provenExpiredFailure } from "./writeOperationIntent.js";
 
 export const taskCommentDraftAddress = ({ deviceId, taskId, projectId }) => uiAddress({
   deviceId, entityId: taskId, view: "tracker-task", kind: "draft", sub: projectId,
@@ -56,28 +59,20 @@ function draftValue(body, files, operationId) {
   return { body, ...(files.length ? { files } : {}), ...(operationId ? { submittedOperationId: operationId } : {}) };
 }
 
-// Body edits never resave the tray they happened to see. File edits name only
-// the uploads added or removed by this tray, so a late edit can't revive a sent file.
-function combineDraftEdits(previous, value) {
-  return { ...previous, ...value, fileEdits: [...(previous?.fileEdits || []), ...(value.fileEdits || [])] };
+function commentValue(held = {}, next) {
+  const { bodyRanges, appliedDraftEdits } = next;
+  const { submittedClaim, recordingSubmissions } = held;
+  return {
+    ...draftValue(next.body, next.attachments || [], held.body === next.body ? held.submittedOperationId : null),
+    ...Object.fromEntries(Object.entries({ bodyRanges, appliedDraftEdits, submittedClaim, recordingSubmissions })
+      .filter(([, value]) => value !== undefined)),
+  };
 }
 
-function mergeDraftEdit(held = { body: "" }, value) {
-  if (!value.edit) return value;
-  const files = readyFiles(held.files);
-  for (const [path, file] of value.fileEdits || []) {
-    if (file) files.set(path, file);
-    else files.delete(path);
-  }
-  const operationId = value.body === undefined ? held.submittedOperationId : null;
-  return draftValue(value.body ?? held.body, identifyFiles(files), operationId);
-}
-
-const commentDraftStore = {
-  write: (address, edit, options) => writeUiRecord(address, edit, { ...options, merge: mergeDraftEdit }),
-  replay: (address, edit, options) => writeUiRecordIfNewer(address, edit, { ...options, merge: mergeDraftEdit }),
-  unstored: mergeDraftEdit,
-};
+const commentDraftStore = createDraftStore((held, update) => {
+  const next = update({ ...held, attachments: held?.files || [] });
+  return Object.hasOwn(next, "attachments") ? commentValue(held, next) : next;
+});
 
 function taskCommentScope(state) {
   const { deviceId } = state;
@@ -85,40 +80,114 @@ function taskCommentScope(state) {
   return () => epoch === App.accountEpoch && identity === deviceContextIdentity(deviceId);
 }
 
+const ownsComment = (row, { taskId, projectId }) => row?.owner?.kind === "task-comment"
+  && row.owner.taskId === taskId && row.owner.projectId === projectId;
+const succeeded = row => row.state === "succeeded" || row.confirmation?.state === "succeeded" || row.outcome === "succeeded";
+const refused = row => provenExpiredFailure(row) || row.state === "failed" && (row.effect || row.confirmation?.effect) === "unapplied";
+
+function settleRecordingOutcome(row, files, { state, address, active }) {
+  if (!ownsComment(row, state)) return;
+  if (succeeded(row)) {
+    return settleDraft(address, active, row.operationId, files, true);
+  }
+  if (refused(row)) {
+    return settleDraft(address, active, row.operationId, [], false);
+  }
+}
+
+function recordingOutcomes(state, address, active) {
+  const service = state.writeOperations;
+  const checking = new Set();
+  let claims = {};
+  const check = () => {
+    if (!service || !active()) return;
+    for (const [id, files] of Object.entries(claims)) {
+      if (checking.has(id)) continue;
+      const row = service.readOperations().find(operation => operation.operationId === id) || service.get?.(id);
+      checking.add(id);
+      void Promise.resolve(row).then(operation => settleRecordingOutcome(operation, files, { state, address, active }))
+        .catch(() => {}).finally(() => checking.delete(id));
+    }
+  };
+  const unsubscribe = service?.subscribe?.(check) || (() => {});
+  return { observe(value) { claims = value.recordingSubmissions || {}; check(); }, dispose: unsubscribe };
+}
+
 export function watchTaskCommentDraft(state, draftState, tray, paint) {
-  let known = new Map();
-  const writer = watchUiState(taskCommentDraftAddress(state), (draft) => {
+  const address = taskCommentDraftAddress(state);
+  const active = taskCommentScope(state);
+  const recordings = recordingOutcomes(state, address, () => active() && !state.disposed);
+  const owner = crypto.randomUUID();
+  let known = [], fileEdits = [], parts = [], sequence = 0, offset = 0;
+  let recordingPending = false;
+
+  const syncFiles = (draft) => {
+    recordings.observe(draft);
+    const applied = draft.appliedDraftEdits?.[owner] || 0;
+    fileEdits = fileEdits.filter(entry => entry.sequence > applied);
+    known = fileEdits.reduce((files, entry) => applyDraftFileEdit(files, entry.edit), draft.files || []);
+    const cached = readyFiles(known), local = readyFiles(draftState.files);
+    const pending = Boolean(state.writeOperations && Object.keys(draft.recordingSubmissions || {}).length);
+    const pendingChanged = pending !== recordingPending;
+    recordingPending = pending;
+    if (JSON.stringify([...local.keys()]) !== JSON.stringify([...cached.keys()])) {
+      draftState.files = [...[...cached].map(([id, file]) => local.get(id) || file),
+        ...draftState.files.filter(file => file.status !== "ready")];
+      tray()?.replaceDraft(draftState.files);
+    } else if (pendingChanged) tray()?.refresh();
+  };
+
+  const writer = watchUiState(address, (draft) => {
     if (typeof draft?.body !== "string") return;
-    const cached = readyFiles(draft.files);
-    const local = readyFiles(draftState.files);
-    known = cached;
+    parts = draftBodyParts(draft);
     paint(draft);
-    if (JSON.stringify([...local.keys()]) === JSON.stringify([...cached.keys()])) return;
-    const files = [...[...cached].map(([id, file]) => local.get(id) || file),
-      ...draftState.files.filter(file => file.status !== "ready")];
-    draftState.files = files;
-    tray()?.replaceDraft(files);
-  }, { debounceMs: 180, active: taskCommentScope(state), combine: combineDraftEdits, store: commentDraftStore });
+  }, { debounceMs: 180, active, combine: combineDraftEdits, store: commentDraftStore, observe: syncFiles });
+  const schedule = edit => writer.schedule({ edits: [{ owner, sequence: ++sequence, edit }] });
+  const sync = () => state.disposed ? undefined : writer.refresh();
+  const capture = () => ({ ...taskCommentDraftValue(draftState.draft, draftState.files), parts });
 
   return {
-    ...writer,
-    type: body => writer.schedule({ edit: true, body }),
+    ...writer, sync,
+    dispose() { recordings.dispose(); writer.dispose(); },
+    recordingPending: () => recordingPending,
+    capture,
+    async settle(draft, accept = active) {
+      await settleDraft(address, accept, crypto.randomUUID(), draft.files, true, draft.parts);
+      await sync();
+    },
+    mark(operationId) {
+      const draft = capture();
+      return updateUiState(address, (held = { body: "" }) => held.body === draft.body
+        ? { ...held, submittedOperationId: operationId, submittedClaim: { operationId, parts: draft.parts } } : held, active);
+    },
+    release: operationId => settleDraft(address, active, operationId, [], false).catch(() => {}),
+    type(body, selection) {
+      const next = editDraftBody(parts, body, text => {
+        const start = offset;
+        offset += text.length;
+        return { id: owner, start, text };
+      }, selection);
+      if (next === parts) return;
+      schedule(editConversationDraft({}, {}, parts, next));
+      parts = next;
+    },
     files(entries) {
-      const next = readyFiles(taskCommentDraftValue("", entries).files);
-      const edits = [...[...known.keys()].filter(id => !next.has(id)).map(id => [id, null]),
-        ...[...next].filter(([id]) => !known.has(id))];
+      const next = taskCommentDraftValue("", entries).files || [];
+      const edit = editDraftFiles(known, next);
       known = next;
-      if (edits.length) writer.schedule({ edit: true, fileEdits: edits });
+      if (!edit.put.length && !edit.remove.length) return;
+      fileEdits.push({ sequence: sequence + 1, edit });
+      schedule({ ...editConversationDraft({}, {}, [], []), attachments: edit });
     },
     recording(send) {
       const { files = [] } = taskCommentDraftValue("", draftState.files);
       return {
-        ...send, files,
+        ...send, files, sync,
         clearUnstoredFiles() {
           if (state.disposed) return;
           const remaining = remainingFiles(draftState.files, files);
           draftState.files = [...remaining.values(), ...draftState.files.filter(file => file.status !== "ready")];
-          known = remaining;
+          known = identifyFiles(remaining);
           tray()?.replaceDraft(draftState.files);
         },
       };
@@ -139,7 +208,7 @@ function beginTaskCommentSend(state) {
   sending.add(key);
   const accept = () => scopeCurrent() && owner.accept();
   return {
-    address, accept, scopeCurrent,
+    address, accept, scopeCurrent, durable: Boolean(state.writeOperations),
     assertCurrent() { if (!accept()) throw new Error("This task's session changed before sending the comment."); },
     release: () => sending.delete(key),
   };
@@ -168,13 +237,14 @@ const alreadySubmitted = () => new Error("This comment is already being sent.");
 
 /** Claim the words captured on Send, even if another tray has changed its
  * files. The file entries in the request are settled independently. */
-async function claimWords(send, body, previousOperationId, operationId) {
+async function claimWords(send, draft, previousOperationId, operationId) {
   const { address, accept, assertCurrent } = send;
   let record = await readUiRecord(address);
-  while (record?.value?.body === body) {
+  while (record?.value?.body === draft.body) {
     assertCurrent();
     if ((record.value.submittedOperationId || null) !== previousOperationId) throw alreadySubmitted();
-    const value = { ...record.value, submittedOperationId: operationId };
+    const submittedClaim = { operationId, parts: draft.parts };
+    const value = { ...record.value, submittedOperationId: operationId, submittedClaim };
     if (await writeUiRecordIfUnwritten(address, record, value, accept)) return;
     const latest = await readUiRecord(address);
     if (recordWriteOf(latest) === recordWriteOf(record)) throw alreadySubmitted();
@@ -182,12 +252,32 @@ async function claimWords(send, body, previousOperationId, operationId) {
   }
 }
 
-function settleDraft(address, active, operationId, sentFiles, applied) {
+function releaseDraftClaim(value, operationId) {
+  if (value.submittedOperationId === operationId) delete value.submittedOperationId;
+  if (value.submittedClaim?.operationId === operationId) delete value.submittedClaim;
+  if (value.recordingSubmissions?.[operationId]) {
+    const { [operationId]: settled, ...remaining } = value.recordingSubmissions;
+    if (Object.keys(remaining).length) value.recordingSubmissions = remaining;
+    else delete value.recordingSubmissions;
+  }
+  return value;
+}
+
+function claimedParts(held, operationId) {
+  if (held.submittedClaim?.operationId === operationId) return held.submittedClaim.parts;
+  return held.submittedOperationId === operationId ? draftBodyParts(held) : [];
+}
+
+function settleDraft(address, active, operationId, sentFiles, applied, capturedParts) {
   if (!active()) return Promise.resolve(false);
-  return updateUiState(address, ({ body = "", files = [], submittedOperationId } = {}) => {
-    const ownsWords = operationId && submittedOperationId === operationId;
-    const remaining = identifyFiles(remainingFiles(files, sentFiles));
-    return draftValue(ownsWords && applied ? "" : body, remaining, ownsWords ? null : submittedOperationId);
+  return updateUiState(address, (held = { body: "" }) => {
+    const parts = capturedParts ?? claimedParts(held, operationId);
+    const edit = editConversationDraft({ attachments: sentFiles }, {}, parts, []);
+    const next = applied
+      ? applyDraftEdit({ ...held, attachments: held.files }, edit)
+      : { ...held, attachments: held.files };
+    const value = commentValue(held, { ...next, appliedDraftEdits: held.appliedDraftEdits });
+    return releaseDraftClaim(value, operationId);
   }, active);
 }
 
@@ -199,11 +289,11 @@ export async function consumeTaskCommentDraft(state, operation, active) {
 
 export async function prepareTaskCommentPost(send, draft, previousOperationId) {
   const operationId = crypto.randomUUID();
-  await claimWords(send, draft.body, previousOperationId, operationId);
+  await claimWords(send, draft, previousOperationId, operationId);
   return {
     operationId, assertCurrent: send.assertCurrent,
     async clear(whenUnstored) {
-      const applied = await settleDraft(send.address, send.scopeCurrent, operationId, draft.files, true);
+      const applied = await settleDraft(send.address, send.scopeCurrent, operationId, draft.files, true, draft.parts);
       if (!applied && send.scopeCurrent()) await whenUnstored?.();
     },
     release: () => settleDraft(send.address, send.scopeCurrent, operationId, [], false).catch(() => {}),
@@ -212,18 +302,22 @@ export async function prepareTaskCommentPost(send, draft, previousOperationId) {
 
 /** A recording sends its own empty body. Its journal can take the files even
  * when the request is queued and the original tray has closed. */
-export async function postTaskRecording(send, params, draft, post, queued) {
-  const submission = { operationId: crypto.randomUUID(), assertCurrent: send.assertCurrent, release: async () => {} };
-  const settle = async () => {
-    const applied = await settleDraft(send.address, send.scopeCurrent, null, send.files, true);
-    if (!applied && send.scopeCurrent()) send.clearUnstoredFiles();
-  };
-  try {
-    const answer = await post(params, { ...draft, files: [...send.files, draft.files.at(-1)] }, submission);
-    await settle();
-    return answer;
-  } catch (error) {
-    if (queued(error)) await settle();
-    throw error;
+export async function postTaskRecording(send, params, draft, post) {
+  const operationId = crypto.randomUUID();
+  const { address, accept, scopeCurrent, files } = send;
+  if (send.durable && files.length) {
+    const marked = await updateUiState(address, (held = { body: "" }) => ({
+      ...held, recordingSubmissions: { ...held.recordingSubmissions, [operationId]: files },
+    }), accept);
+    if (!marked) throw new Error("Could not save the recording’s attachment draft.");
   }
+  const submission = {
+    operationId, assertCurrent: send.assertCurrent,
+    release: () => files.length && send.durable ? settleDraft(address, scopeCurrent, operationId, [], false).catch(() => {}) : undefined,
+  };
+  const answer = await post(params, { ...draft, files: [...files, draft.files.at(-1)] }, submission);
+  const applied = await settleDraft(address, scopeCurrent, operationId, files, true);
+  if (!applied && scopeCurrent()) send.clearUnstoredFiles();
+  await send.sync();
+  return answer;
 }

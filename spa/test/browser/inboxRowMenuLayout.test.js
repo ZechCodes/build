@@ -63,6 +63,20 @@ async function expectMenuFits(page, { hasTouch }) {
   if (hasTouch) expect(Math.min(...box.heights)).toBeGreaterThanOrEqual(44);
 }
 
+/** With its groups shut the list still scrolls every row clear of the headings. */
+async function expectRowsReachable(page) {
+  const rows = page.locator("#inbox-list .conversation-row");
+  for (let index = 0; index < await rows.count(); index += 1) {
+    const row = rows.nth(index);
+    if (!await row.isVisible()) continue;
+    await row.evaluate((element) => element.scrollIntoView({ block: "nearest" }));
+    expect(await menuButton(row).evaluateAll((buttons) => buttons.every((button) => {
+      const { left, top, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    })), `row ${index}`).toBe(true);
+  }
+}
+
 async function expectSnoozed(page, row, label) {
   await group(page, "snoozed").waitFor();
   await expandInboxGroup(group(page, "snoozed"));
@@ -79,14 +93,13 @@ for (const { label, width, height, hasTouch } of [
   it(`offers, snoozes and unsnoozes tasks and agents on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       const press = (control) => hasTouch ? control.tap() : control.click();
-      // The Inbox's fixed header, group headings and footer cover the rows of a
-      // page this short, so its menus open from the focused button.
-      const openMenu = (row) => (height < 400 ? menuButton(row).press("Enter") : press(menuButton(row)));
+      const openMenu = (row) => press(menuButton(row));
       await mountWatchedTaskInbox(page, basePath, { unread: true });
       await seedMenus(page);
       await agentRow(page).waitFor();
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "4");
 
+      await expectRowsReachable(page);
       await openMenu(taskRow(page));
       for (const name of ["Done", "Close", "Watch", ...PRESETS]) expect(await item(page, name).count(), name).toBe(1);
       expect(await page.locator('.inbox-row-menu [data-action="lock"]').count()).toBe(0);
@@ -108,6 +121,7 @@ for (const { label, width, height, hasTouch } of [
       expect(await page.evaluate((end) => [new Date(end).getHours(), new Date(end).getMinutes()], until)).toEqual([9, 0]);
       await page.waitForFunction(() => document.querySelector(".inbox-open-count").textContent === "");
       await captureLayout(page, `inbox-snoozed-group-${label}.png`);
+      await expectRowsReachable(page);
 
       await openMenu(taskRow(page));
       expect(await item(page, "1 hour").count()).toBe(0);

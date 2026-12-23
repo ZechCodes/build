@@ -5,7 +5,7 @@ import { ICON_CHEVRON_RIGHT, ICON_ELLIPSIS, ICON_FOLDER_PLUS, ICON_MESSAGE_CIRCL
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
 import { countsAsUnread, GROUP_NAMES } from "./inboxGroups.js";
-import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups } from "./inboxGroupPlacement.js";
+import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
@@ -138,6 +138,7 @@ function mount(list) {
   frame.projectMenu = createInboxProjectMenu(list.ownerDocument);
   for (const name of MENUS) scroll.addEventListener("keydown", frame[name].onKey);
   walkInboxWithArrows(scroll);
+  watchTheFoot(frame);
   frames.set(list, frame);
   return frame;
 }

@@ -15,7 +15,8 @@ function followProject(project, onChange) {
   let reads = 0;
   let disposed = false;
   const changed = () => { if (!disposed) onChange(); };
-  const clock = createSnoozeClock(changed);
+  // Rereading at an end also sets the clock for the next one.
+  const clock = createSnoozeClock(() => void reread());
   const details = createTrackerTaskDetailsFeed({ deviceId, projectId, onChange: changed });
 
   async function reread() {

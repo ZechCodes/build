@@ -466,7 +466,8 @@ const sourceFingerprintParts = {
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
-  "core/chatRepository.js": ["7ae7ee24", "80530e2a", "2d7938f8", "b22c4446", "3bfa1830", "90a8039f", "c4c6cac5", "b94cc7ba"],
+  // #295: Copy to draft restores an unconfirmed recording locally and makes no request; thread.dismiss_failed keeps its capability check and arguments.
+  "core/chatRepository.js": ["edf31223", "65c78a6b", "b70a778b", "3ac2797b", "d0e8d46b", "a40f89d9", "68f25f82", "9876981d"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.

@@ -128,3 +128,44 @@ it.each([
     await capture("edited");
   }, viewport);
 }, 45_000);
+
+async function storeAnUnconfirmedRecording() {
+  const { cache: { readCached, writeCached } } = window.__layoutModules;
+  const address = { deviceId: "layout-device", entityId: "layout-project", kind: "thread", sub: "layout-agent" };
+  const { value: thread } = await readCached(address);
+  const unconfirmed = {
+    type: "message", data: {
+      sequence: 3, role: "user", body: "What I said out loud", operation_id: "maybe-heard", delivery_status: "uncertain",
+      created_at: new Date().toISOString(),
+      attachments: [{ path: "voice.webm", name: "voice-message-2026-12-22-10-00-00.webm", size: 5, mime: "audio/webm" }],
+    },
+  };
+  await writeCached(address, { ...thread, deliveredSequence: 3, items: [...thread.items, unconfirmed] });
+}
+
+it.each([
+  { width: 1180, height: 840, header: "two-column" },
+  { width: 390, height: 844, header: "single" },
+])("copies a recording the agent may have heard to the draft at $width pixels", async ({ header, ...viewport }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLayout(page, hostedShellHtml({ toolbar: "Build / Conversations" }), {
+      basePath, styles: "#global-controls { visibility: hidden; }",
+    });
+    await loadBrowserModules(page, modules, basePath);
+    await page.evaluate(standHostedLayout);
+    await page.evaluate(seedChat, header);
+    await page.evaluate(storeAnUnconfirmedRecording);
+    page.setDefaultTimeout(10_000);
+
+    const row = page.locator(".thread-message", { hasText: "What I said out loud" });
+    await row.getByText("The agent may already have received this recording.").waitFor();
+    expect(await row.getByRole("button", { name: "Retry", exact: true }).count()).toBe(0);
+    expect(await page.locator("#rail-body").evaluate((body) => body.scrollWidth - body.clientWidth)).toBe(0);
+    await captureLayout(page, `unconfirmed-recording-${viewport.width}.png`);
+
+    await row.getByRole("button", { name: "Copy to draft", exact: true }).click();
+    await expect.poll(() => page.locator("#railinput").inputValue()).toBe("What I said out loud");
+    expect(await row.count()).toBe(1);
+    expect(await page.evaluate(() => window.__posts)).toEqual([]);
+  }, viewport);
+}, 45_000);

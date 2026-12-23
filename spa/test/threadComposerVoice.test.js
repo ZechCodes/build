@@ -166,7 +166,7 @@ describe("a recording in the chat composer", () => {
     agent = { provider: "codex", model: "sol" };
     await offer(CATALOG);
     await vi.waitFor(() => expect(action()).toEqual(["send", true]));
-    expect(send().title).toBe("Sol can’t listen to recordings.");
+    expect(send().title).toBe("Recordings can’t reach Sol.");
     expect(recorder.discard).not.toHaveBeenCalled();
     expect(control.holdsRecording()).toBe(true);
   });

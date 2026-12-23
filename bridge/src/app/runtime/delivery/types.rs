@@ -110,6 +110,23 @@ impl PendingAgentTurn {
         self.operation_id.is_none() && self.wants_catch_up
     }
 
+    /// Whether this turn was queued to hand over something the user said into
+    /// the recorder. A turn that reads the unread thread learns that when it
+    /// is sent.
+    pub(in crate::app) fn must_be_heard(&self) -> bool {
+        self.say
+            .as_ref()
+            .is_some_and(|say| say.attachments.must_be_heard)
+    }
+
+    /// Whether this turn has nothing to say but "read what is unread".
+    pub(in crate::app) fn only_points_at_unread(&self) -> bool {
+        self.reads_unread_thread()
+            && self.say.as_ref().is_some_and(|say| {
+                say.warm == TurnText::reading_unread(self.model_choice.provider).warm
+            })
+    }
+
     /// An automatic wake that does not itself advance the stalled-task clock.
     pub(in crate::app) fn is_stall_maintenance(&self) -> bool {
         matches!(self.phase, "stalled_tasks" | "task_custody")
@@ -311,6 +328,10 @@ pub(in crate::app) enum DeliveryOutcome {
     /// before anything started: the installed CLI cannot run its model. The
     /// sentence says so to the person who chose it. Certainly not delivered.
     Refused(String),
+    /// The turn would have handed over a voice message the agent's connection
+    /// cannot pass on, so nothing was sent and its session was left alone. The
+    /// recording stays with its message. The sentence says why.
+    Unheard(String),
 }
 
 /// In-memory restart history for one queued native message.

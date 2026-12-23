@@ -47,7 +47,17 @@ impl WalFrames {
 
 enum Checkpoint {
     Current,
-    Pinned { bytes: u64 },
+    Pending {
+        bytes: u64,
+        reason: CheckpointPending,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum CheckpointPending {
+    BackfillStalled,
+    BackfillAdvanced,
+    ResetBlocked,
 }
 
 struct Checkpointer {
@@ -109,7 +119,10 @@ impl Checkpointer {
             .expect("opened checkpoint connection");
         let frames = WalFrames::checkpoint(connection, NOOP)?;
         if frames.busy {
-            return Ok(Checkpoint::Pinned { bytes });
+            return Ok(Checkpoint::Pending {
+                bytes,
+                reason: CheckpointPending::BackfillStalled,
+            });
         }
         let oversized = bytes >= self.truncate_bytes;
         // PASSIVE retains the file allocation. Check logical frames to avoid
@@ -120,13 +133,26 @@ impl Checkpointer {
         if !oversized && !should_backfill {
             return Ok(Checkpoint::Current);
         }
-        if WalFrames::checkpoint(connection, PASSIVE)?.blocked() {
-            return Ok(Checkpoint::Pinned { bytes });
+        if pending_bytes > 0 {
+            let backfill = WalFrames::checkpoint(connection, PASSIVE)?;
+            if backfill.blocked() {
+                // Short snapshots can keep the newest frames pending while
+                // the backfill frontier advances between polls.
+                let reason = if backfill.backfilled > frames.backfilled {
+                    CheckpointPending::BackfillAdvanced
+                } else {
+                    CheckpointPending::BackfillStalled
+                };
+                return Ok(Checkpoint::Pending { bytes, reason });
+            }
         }
         // Backfill first, so a reclaim rarely holds SQLite's write lock while
         // copying pages. A zero busy timeout lets live readers keep their WAL.
         if oversized && WalFrames::checkpoint(connection, TRUNCATE)?.blocked() {
-            return Ok(Checkpoint::Pinned { bytes });
+            return Ok(Checkpoint::Pending {
+                bytes,
+                reason: CheckpointPending::ResetBlocked,
+            });
         }
         Ok(Checkpoint::Current)
     }
@@ -140,6 +166,10 @@ struct RetrySchedule {
 }
 
 impl RetrySchedule {
+    fn retrying(&self) -> bool {
+        self.failures != 0 || self.pinned_since.is_some()
+    }
+
     fn delay(&mut self, result: Result<Checkpoint, StoreError>, now: Instant) -> Duration {
         let warning_due = self
             .last_warning
@@ -150,16 +180,26 @@ impl RetrySchedule {
                 self.pinned_since = None;
                 return POLL_INTERVAL;
             }
-            Ok(Checkpoint::Pinned { bytes }) => {
+            Ok(Checkpoint::Pending { bytes, reason }) => {
                 let since = *self.pinned_since.get_or_insert(now);
                 let pinned = now.duration_since(since);
                 if warning_due && (pinned >= WARN_PINNED_AFTER || bytes >= TRUNCATE_BYTES) {
+                    let since = if pinned < Duration::from_secs(1) {
+                        "just detected".to_owned()
+                    } else {
+                        format!("for {}s", pinned.as_secs())
+                    };
                     crate::logline::say(format_args!(
-                        "store WAL: checkpoint pending for {}s; WAL is {} bytes; will retry",
-                        pinned.as_secs(),
-                        bytes,
+                        "store WAL: checkpoint waiting ({since}), WAL is {bytes} bytes, will retry",
                     ));
                     self.last_warning = Some(now);
+                }
+                if matches!(
+                    reason,
+                    CheckpointPending::BackfillAdvanced | CheckpointPending::ResetBlocked
+                ) {
+                    self.failures = 0;
+                    return POLL_INTERVAL;
                 }
             }
             Err(error) => {
@@ -185,7 +225,7 @@ pub(super) async fn run(
     let mut worker = open_worker();
     let mut retry = RetrySchedule::default();
     while matches!(stopped.has_changed(), Ok(false)) {
-        let retrying = retry.failures != 0;
+        let retrying = retry.retrying();
         let (returned, result) = match tokio::task::spawn_blocking(move || {
             let result = worker.checkpoint_due(retrying);
             if result.is_err() {
@@ -233,6 +273,22 @@ mod tests {
     fn routine_backfill_runs_while_the_store_writer_is_held() {
         let directory = tempfile::tempdir().unwrap();
         let (store, _) = fixture(directory.path());
+        assert_worker_backfills(&store);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_backfills_the_wal_beside_a_symlink_target() {
+        let real = tempfile::tempdir().unwrap();
+        let alias = tempfile::tempdir().unwrap();
+        let (store, _) = fixture(real.path());
+        drop(store);
+        std::os::unix::fs::symlink(real.path().join(DB_FILE), alias.path().join(DB_FILE)).unwrap();
+        let store = Store::new(alias.path()).unwrap();
+        assert_worker_backfills(&store);
+    }
+
+    fn assert_worker_backfills(store: &Store) {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -270,6 +326,62 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_retries_at_the_next_poll_when_only_reset_is_blocked() {
+        let directory = tempfile::tempdir().unwrap();
+        let (store, mut checkpointer) = fixture(directory.path());
+        let writer = store.writer_for_test();
+        writer
+            .execute("INSERT INTO payload VALUES (zeroblob(262144))", [])
+            .unwrap();
+        let open_reader = || {
+            let reader = Connection::open_with_flags(
+                directory.path().join(DB_FILE),
+                OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            assert_eq!(
+                reader
+                    .query_row("SELECT length(data) FROM payload", [], |row| row
+                        .get::<_, i64>(0))
+                    .unwrap(),
+                262144
+            );
+            reader
+        };
+        let first_reader = open_reader();
+        let second_reader = open_reader();
+        let mut retry = RetrySchedule::default();
+        let mut now = Instant::now();
+        for reader in [first_reader, second_reader] {
+            let attempt = checkpointer.checkpoint_due(retry.retrying());
+            assert!(matches!(
+                attempt,
+                Ok(Checkpoint::Pending {
+                    reason: CheckpointPending::ResetBlocked,
+                    ..
+                })
+            ));
+            assert_eq!(WalFrames::checkpoint(&writer, NOOP).unwrap().pending(), 0);
+            assert!(
+                std::fs::metadata(&checkpointer.wal).unwrap().len() >= checkpointer.truncate_bytes
+            );
+            let delay = retry.delay(attempt, now);
+            assert_eq!(
+                delay, POLL_INTERVAL,
+                "a reset-only block should retry in the next reader gap"
+            );
+            now += delay;
+            reader.execute_batch("ROLLBACK").unwrap();
+        }
+        assert!(matches!(
+            checkpointer.checkpoint_due(true).unwrap(),
+            Checkpoint::Current
+        ));
+        assert_eq!(std::fs::metadata(&checkpointer.wal).unwrap().len(), 0);
+    }
+
+    #[test]
     fn pinned_wal_accepts_writes_and_shrinks_after_the_reader_finishes() {
         let directory = tempfile::tempdir().unwrap();
         let (store, mut checkpointer) = fixture(directory.path());
@@ -293,8 +405,12 @@ mod tests {
             .writer_for_test()
             .execute("UPDATE payload SET data=zeroblob(262144)", [])
             .unwrap();
-        let Checkpoint::Pinned { bytes } = checkpointer.checkpoint_due(false).unwrap() else {
-            panic!("the old snapshot is still pinning the WAL");
+        let Checkpoint::Pending {
+            bytes,
+            reason: CheckpointPending::BackfillAdvanced,
+        } = checkpointer.checkpoint_due(false).unwrap()
+        else {
+            panic!("checkpoint can backfill up to the old snapshot");
         };
         assert!(bytes >= checkpointer.truncate_bytes);
         store
@@ -304,6 +420,13 @@ mod tests {
         assert!(std::fs::metadata(&checkpointer.wal).unwrap().len() > bytes);
         assert_eq!(length(&reader), 1);
         assert_eq!(length(&store.writer_for_test()), 524288);
+        assert!(matches!(
+            checkpointer.checkpoint_due(true).unwrap(),
+            Checkpoint::Pending {
+                reason: CheckpointPending::BackfillStalled,
+                ..
+            }
+        ));
 
         reader.execute_batch("ROLLBACK").unwrap();
         assert!(matches!(
@@ -319,8 +442,9 @@ mod tests {
         let mut retry = RetrySchedule::default();
         let start = Instant::now();
         let pinned = || {
-            Ok(Checkpoint::Pinned {
+            Ok(Checkpoint::Pending {
                 bytes: TRUNCATE_BYTES,
+                reason: CheckpointPending::BackfillStalled,
             })
         };
         for (index, seconds) in [1, 2, 4, 8, 16, 30, 30].into_iter().enumerate() {

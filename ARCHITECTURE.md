@@ -2815,9 +2815,11 @@ the app mutex and writer mutex. It backfills at 4 MiB of pending frames with
 PASSIVE and attempts a zero-busy-wait TRUNCATE after backfilling a WAL that
 occupies at least 64 MiB. A pinned snapshot can postpone reclamation while
 writes continue. The checkpoint worker backs off up to 30 seconds and logs
-persistent checkpoint pressure at most once per minute. WAL reclamation while
-serving depends on the checkpoint worker making progress. The NORMAL writer
-and FULL durable transactions keep their existing synchronous settings.
+persistent checkpoint pressure at most once per minute. A blocked reset or
+advancing backfill retries at the 500 ms poll interval so short reads can leave
+a gap for reuse or truncation. WAL reclamation while serving depends on the
+checkpoint worker making progress. The NORMAL writer and FULL durable
+transactions keep their existing synchronous settings.
 
 The housekeeping worker uses the existing writer outside the app lock. It
 clears old delivered payloads with resumable rowid-keyset batches of at most

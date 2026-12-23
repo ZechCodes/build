@@ -389,8 +389,9 @@ pub(crate) const DB_FILE: &str = "build.db";
 /// borrow a read-only connection from the bounded WAL pool.
 #[derive(Clone)]
 pub struct Store {
-    dir: PathBuf,
+    dir: Arc<PathBuf>,
     writer: StoreWriter,
+    checkpoint_database: Arc<PathBuf>,
     journal_incarnation: Arc<str>,
     read_pool: ReadPool,
     attention_map_epoch: Arc<std::sync::atomic::AtomicU64>,
@@ -500,9 +501,15 @@ impl Store {
         let secret_config = secret_config.or_else(|| (!existing_database).then_some(&empty_config));
         let mut conn =
             Connection::open(&database_path).map_err(|cause| StoreError::Unopenable {
-                path: database_path,
+                path: database_path.clone(),
                 cause: cause.to_string(),
             })?;
+        // SQLite places the WAL next to the resolved database, including
+        // when build.db itself is a symlink. Capture it before sharing the writer.
+        let checkpoint_database = match conn.path() {
+            Some(path) => PathBuf::from(path),
+            None => database_path.canonicalize()?,
+        };
         // Keep the hot canonical, task and device publication programs resident.
         conn.set_prepared_statement_cache_capacity(128);
         // Refuse partial sync state before any migration, repair, pragma or
@@ -610,8 +617,9 @@ impl Store {
             writer.secret_clock.clone(),
         )?;
         Ok(Store {
-            dir,
+            dir: Arc::new(dir),
             read_pool,
+            checkpoint_database: Arc::new(checkpoint_database),
             attention_map_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(test)]
             fail_next_write: writer.fail_next_write.clone(),

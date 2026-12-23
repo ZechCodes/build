@@ -1,7 +1,7 @@
 //! Bounded storage housekeeping on the existing writer, outside application locks.
 
-use super::{Store, StoreError, StoreWriter, DB_FILE};
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use super::{Store, StoreError, StoreWriter};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -104,7 +104,7 @@ impl StoreWriter {
     pub fn maintain_storage_batch(&self) -> Result<StorageMaintenanceProgress, StoreError> {
         let sync = self.sync_gc_batch(super::sync::now_ms())?;
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (scanned_operations, cleared_deliveries, cleanup_complete) =
             cleanup_batch(&transaction)?;
         transaction.commit()?;
@@ -137,7 +137,7 @@ impl Store {
     pub fn spawn_storage_maintenance(&self) -> StorageMaintenanceHandle {
         let writer = self.writer();
         let writer_lifetime = writer.connection.clone();
-        let database = self.dir.join(DB_FILE);
+        let database = self.checkpoint_database.to_path_buf();
         let (stop, stopped) = watch::channel(());
         let task = tokio::spawn(async move {
             tokio::join!(

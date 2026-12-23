@@ -166,8 +166,10 @@ const NEWEST_WINS = Object.freeze({
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
  * changes, without altering the persisted address. `store` replaces the way
- * values are saved, for a record that must not simply take the newest one. */
-export function watchUiState(address, paint, { debounceMs = 0, active = () => true, store = NEWEST_WINS } = {}) {
+ * values are saved. Patch writers may also combine pending edits. */
+export function watchUiState(address, paint, {
+  debounceMs = 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value, observe,
+} = {}) {
   const source = uiWriterId();
   let disposed = false;
   let discarded = false;
@@ -180,12 +182,19 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   let dirty = false;
   let unresolved;
   let unresolvedAt;
+  let retry;
+  let painted;
   const writerActive = () => !discarded && active();
+  const render = (value) => { painted = value; paint(value); };
+  const renderUnstored = (value) => render(store.unstored ? store.unstored(painted, value) : value);
 
   const read = (mountedRevision = revision) => {
     const next = reads.then(async () => {
       const record = await readUiRecord(address);
-      if (!disposed && active() && !dirty && mountedRevision === revision && record) paint(record.value);
+      if (!disposed && active() && record) {
+        observe?.(record.value);
+        if (!dirty && mountedRevision === revision) render(record.value);
+      }
       return record?.value;
     });
     reads = next.catch(() => {});
@@ -194,35 +203,49 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   const unwatch = subscribeUiRecords(address, () => { void read(); });
   const journaled = pendingFor(address, debounceMs);
 
+  const persist = async (value, sequence) => {
+    const edit = retry === undefined ? value : combine(retry, value);
+    if (store.retryEdits) retry = edit;
+    const wrote = await store.write(address, edit, { source, sequence, active: writerActive });
+    if (wrote !== false) retry = undefined;
+    return { edit, wrote };
+  };
+
+  const newestEdit = (committedRevision) => committedRevision === revision && pending === undefined;
+  const paintCommittedEdit = async ({ edit, wrote }, committedRevision) => {
+    if (!newestEdit(committedRevision)) return;
+    if (wrote === false && store.retryEdits) {
+      if (!disposed) renderUnstored(edit);
+      return;
+    }
+    dirty = false;
+    const cached = await read();
+    if (!newestEdit(committedRevision)) return;
+    if (cached !== undefined) {
+      unresolved = undefined;
+      unresolvedAt = undefined;
+      releasePending(address);
+    } else if (!disposed) {
+      // IndexedDB may be unavailable. Keep the composer usable on this mount.
+      renderUnstored(edit);
+    }
+  };
+
   const commit = (value, editAt = Date.now()) => {
     if (!writerActive()) return Promise.resolve();
     revision += 1;
     dirty = true;
-    unresolved = value;
+    unresolved = store.retryEdits ? combine(unresolved, value) : value;
     unresolvedAt = editAt;
     const committedRevision = revision;
     const next = writes.then(async () => {
       if (!writerActive()) return;
-      await store.write(address, value, { source, sequence: committedRevision, active: writerActive });
+      const result = await persist(value, committedRevision);
       if (!writerActive()) return;
       await reads;
       // Announcements from earlier writes can arrive after a newer local edit.
       // Only the newest committed value may repaint the active control.
-      if (committedRevision !== revision || pending !== undefined) return;
-      dirty = false;
-      const cached = await read();
-      if (committedRevision !== revision || pending !== undefined) return;
-      // A competing committed value can replace ours between the write and
-      // this readback. It is now the painted truth, so the old edit must not
-      // survive in the page-exit journal and resurrect on reload.
-      if (cached !== undefined) {
-        unresolved = undefined;
-        unresolvedAt = undefined;
-        releasePending(address);
-      }
-      // IndexedDB may be unavailable (private mode). Keep the active control
-      // usable for this mount even though nothing can survive a reload there.
-      if (!disposed && cached === undefined) paint(value);
+      await paintCommittedEdit(result, committedRevision);
     });
     writes = next.catch(() => {});
     return next;
@@ -239,12 +262,12 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   };
   const schedule = (value) => {
     if (!writerActive()) return;
-    pending = value;
+    pending = combine(pending, value);
     pendingAt = Date.now();
     revision += 1; // an in-flight mount read must not erase active typing
     dirty = true;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { void flush(); }, debounceMs);
+    timer = setTimeout(() => { void flush().catch(() => {}); }, debounceMs);
   };
   /** Give up an edit that is not saved yet, once a write already under way has
    *  settled. Answers whether there was one. */
@@ -259,16 +282,17 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
     const unfinished = unresolved !== undefined;
     unresolved = undefined;
     unresolvedAt = undefined;
+    retry = undefined;
     dirty = false;
     releasePending(address);
     return waiting || unfinished;
   };
   const flushOnPageExit = () => {
     if (!active()) return;
-    const unfinished = pending === undefined ? unresolved : pending;
+    const unfinished = pending === undefined ? unresolved : combine(unresolved, pending);
     const editAt = pending === undefined ? unresolvedAt : pendingAt;
     if (unfinished !== undefined) holdPending(address, unfinished, source, revision, editAt);
-    if (pending !== undefined) void flush();
+    if (pending !== undefined) void flush().catch(() => {});
   };
   const flushWhenHidden = () => {
     if (globalThis.document?.visibilityState === "hidden") flushOnPageExit();
@@ -282,11 +306,12 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
       globalThis.removeEventListener?.("pagehide", flushOnPageExit);
       globalThis.document?.removeEventListener?.("visibilitychange", flushWhenHidden);
     }
-    if (flushPending) void flush();
+    if (flushPending) void flush().catch(() => {});
     else {
       discarded = true;
       pending = undefined;
       unresolved = undefined;
+      retry = undefined;
       if (timer) clearTimeout(timer);
       releasePending(address);
     }
@@ -310,7 +335,9 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
 
   return {
     ready,
-    write(value) {
+    refresh: read,
+    write(value, { includePending = false } = {}) {
+      if (includePending) value = combine(pending, value);
       pending = undefined;
       pendingAt = undefined;
       if (timer) clearTimeout(timer);

@@ -862,7 +862,6 @@ impl ProjectRegistry {
         &mut self.projects[index]
     }
 
-    #[cfg(test)]
     pub(in crate::app) fn len(&self) -> usize {
         self.projects.len()
     }

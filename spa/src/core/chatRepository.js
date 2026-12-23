@@ -5,7 +5,8 @@ import { createThreadCache, createThreadState, isDismissedPost, isRecoverableRec
 import { createOptimisticStore } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
-import { joinBodies, joinDrafts } from "./draftJoin.js";
+import { joinBodies } from "./draftJoin.js";
+import { combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { readUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
@@ -153,20 +154,37 @@ const postDispatcher = (provided) => provided || dispatchPostNow;
 // An upload in flight carries a Promise and often a megabyte thumbnail. Those
 // are live resources, not a durable draft; only its descriptor can survive a
 // reload. A pending upload returns as a retryable chip without cloning bytes.
-const storedAttachments = (attachments = []) => attachments.map((attachment) => ({
+const storedAttachments = (attachments = [], includeIds = true) => attachments.map((attachment) => ({
   name: attachment.name,
   size: attachment.size,
   mime: attachment.mime,
   status: attachment.status === "uploading" ? "failed" : attachment.status,
   descriptor: attachment.descriptor || null,
   error: attachment.status === "uploading" ? "Attach this file again" : attachment.error || "",
+  ...(includeIds && attachment.draftAttachmentId ? { draftAttachmentId: attachment.draftAttachmentId } : {}),
 }));
+const draftAttachmentIds = new WeakMap();
+function identifyDraftAttachments(attachments) {
+  return attachments.map(attachment => {
+    if (!attachment.file || attachment.draftAttachmentId) return { ...attachment };
+    if (!draftAttachmentIds.has(attachment)) draftAttachmentIds.set(attachment, randomOperationId());
+    return { ...attachment, draftAttachmentId: draftAttachmentIds.get(attachment) };
+  });
+}
+function retainLiveAttachments(saved, current) {
+  const live = new Map(current.filter(file => file.draftAttachmentId).map(file => [file.draftAttachmentId, file]));
+  return saved.map(file => {
+    const local = live.get(file.draftAttachmentId);
+    return local && JSON.stringify(storedAttachments([local])[0]) === JSON.stringify(file) ? local : { ...file };
+  });
+}
 const draftAttachmentsForMessage = (attachments) => attachments.map((attachment) => attachment.status
-    ? storedAttachments([attachment])[0]
-    : { name: attachment.name, size: attachment.size, mime: attachment.mime, status: "ready", descriptor: attachment });
+    ? storedAttachments([attachment], false)[0]
+    : { name: attachment.name ?? attachment.filename, size: attachment.size, mime: attachment.mime,
+      status: "ready", descriptor: attachment, error: "" });
 const matchesFailedDraft = (draft, restored) => Boolean(draft && !draft.secrets?.length
   && draft.body === restored.body
-  && JSON.stringify(storedAttachments(draft.attachments || [])) === JSON.stringify(storedAttachments(restored.attachments))
+  && JSON.stringify(storedAttachments(draft.attachments, false)) === JSON.stringify(storedAttachments(restored.attachments, false))
   && JSON.stringify(draftContext(draft)) === JSON.stringify(draftContext(restored)));
 const storedMessageDraft = (submission, message = submission.message) => ({
   body: message.body,
@@ -368,9 +386,13 @@ class ChatController {
   #draftRead = false;
   #joining = false;
   #joinListeners = new Set();
+  #joinPaint = null;
   /** The attachment revisions the join moved between. */
   #joinedFiles = {};
   #draftOwner;
+  #bodyParts = [];
+  #bodyOffset = 0;
+  #draftEditSequence = 0;
   #restoredDurableFailures = new Set();
   #draftReady = false;
   #hadDurableOperations = false;
@@ -416,7 +438,8 @@ class ChatController {
     this.#cacheDraft = watchUiState(this.#repository.draftAddress(this.#identity), (saved) => {
       if (!saved || typeof saved.body !== "string") return;
       this.#draftRead = true;
-      if (this.#joinSaved(saved)) return;
+      if (this.#joinSaved()) return;
+      this.#bodyParts = draftBodyParts(saved);
       const savedAttachments = Array.isArray(saved.attachments) ? saved.attachments : [];
       const savedSecrets = savedSecretsOf(saved);
       // This controller's cache write contains only restart-safe descriptors.
@@ -425,12 +448,13 @@ class ChatController {
       // a failed chip and invalidate the binding's attachment revision.
       const ownsLiveAttachments = saved.owner === this.#draftOwner
         && JSON.stringify(storedAttachments(this.#draft.attachments)) === JSON.stringify(savedAttachments);
-      const attachments = ownsLiveAttachments ? this.#draft.attachments : cloneAttachments(savedAttachments);
+      const attachments = ownsLiveAttachments ? this.#draft.attachments : retainLiveAttachments(savedAttachments, this.#draft.attachments);
       const attachmentsChanged = !ownsLiveAttachments
         && JSON.stringify(attachments) !== JSON.stringify(this.#draft.attachments);
       const secretsChanged = secretsChangedBetween(savedSecrets, this.#draft.secrets);
       const viewingContext = draftContext(saved);
       const contextChanged = JSON.stringify(viewingContext) !== JSON.stringify(draftContext(this.#draft));
+      const before = this.#draft;
       if ([saved.body !== this.#draft.body, attachmentsChanged, secretsChanged, contextChanged].some(Boolean)) {
         this.#draft = {
           body: saved.body,
@@ -441,8 +465,9 @@ class ChatController {
           attachmentRevision: this.#draft.attachmentRevision + (attachmentsChanged ? 1 : 0),
         };
       }
+      this.#paintJoinedDraft(saved, before);
       this.announce();
-    }, { debounceMs: 180 });
+    }, { debounceMs: 180, store: conversationDraftStore, combine: combineDraftEdits });
     const writer = this.#cacheDraft;
     void writer.ready.catch(() => {}).then(() => {
       if (this.#cacheDraft !== writer) return;
@@ -478,20 +503,23 @@ class ChatController {
   }
 
   writeDraft({ body = this.#draft.body, attachments = this.#draft.attachments, secrets = this.#draft.secrets,
-    viewing_context = this.#draft.viewing_context } = {}) {
+    viewing_context = this.#draft.viewing_context } = {}, selection) {
     this.#repository.assertActive();
+    const before = this.#storedDraft();
+    const beforeParts = this.#bodyParts;
     const replacesAttachments = ownsField(arguments[0], "attachments");
     const replacesSecrets = ownsField(arguments[0], "secrets");
     this.#draft = {
       body,
-      attachments: cloneAttachments(attachments),
+      attachments: this.#repository.cacheDrafts ? identifyDraftAttachments(attachments) : cloneAttachments(attachments),
       secrets: secretsForDraftWrite(this.#repository, replacesSecrets, secrets),
       viewing_context,
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + (replacesAttachments ? 1 : 0),
     };
+    this.#bodyParts = editDraftBody(beforeParts, body, text => this.#newBodyPart(text), selection);
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    this.#scheduleDraft();
+    this.#saveDraftEdit(before, beforeParts);
     if (!this.#repository.cacheDrafts) this.announce();
     return this.readDraft();
   }
@@ -517,42 +545,58 @@ class ChatController {
     if (this.#joining) this.#joinListeners.add(listener);
   }
 
-  #joinSaved(saved) {
+  #joinSaved() {
     if (!this.#joining) return false;
-    const written = this.#draft;
-    if (!hasDraftContent(written)) {
-      this.#endJoin();
-      return false;
-    }
-    const attachments = cloneAttachments(Array.isArray(saved.attachments) ? saved.attachments : []);
-    this.#draft = {
-      ...joinDrafts({ body: saved.body, attachments, secrets: savedSecretsOf(saved), viewing_context: draftContext(saved) }, written),
-      revision: written.revision + 1,
-      attachmentRevision: written.attachmentRevision + (attachments.length ? 1 : 0),
-    };
-    this.#joinedFiles = { from: written.attachmentRevision, to: this.#draft.attachmentRevision };
-    const listeners = [...this.#joinListeners];
+    const waiting = hasDraftContent(this.#draft);
     this.#endJoin();
-    const joined = { before: written.body, body: this.#draft.body, bothHeldFiles: Boolean(attachments.length && written.attachments.length) };
-    for (const listener of listeners) listener(joined);
-    this.announce();
-    return true;
+    return waiting;
   }
 
-  /** The saved draft is accounted for, so what was held back can be saved. */
+  /** Join at the store before showing inherited content from the old read. */
   #endJoin() {
     if (!this.#joining) return;
     this.#joining = false;
+    if (hasDraftContent(this.#draft)) {
+      const sequence = this.#queueDraftWrite({ join: this.#draftToJoin() });
+      this.#joinPaint = { sequence, listeners: [...this.#joinListeners] };
+    }
     this.#joinListeners.clear();
-    if (hasDraftContent(this.#draft)) this.#scheduleDraft();
   }
 
-  #scheduleDraft() {
-    if (!this.#joining) this.#cacheDraft?.schedule(this.#storedDraft());
+  #paintJoinedDraft(saved, before) {
+    const pending = this.#joinPaint;
+    if (!pending || (saved.appliedDraftEdits?.[this.#draftOwner] || 0) < pending.sequence) return;
+    this.#joinPaint = null;
+    this.#joinedFiles = { from: before.attachmentRevision, to: this.#draft.attachmentRevision };
+    const bothHeldFiles = Boolean(before.attachments.length && this.#draft.attachments.length > before.attachments.length);
+    for (const listener of pending.listeners) listener({ before: before.body, body: this.#draft.body, bothHeldFiles });
   }
 
-  #saveDraft() {
-    if (!this.#joining) void this.#cacheDraft?.write(this.#storedDraft());
+  #newBodyPart(text) {
+    const start = this.#bodyOffset;
+    this.#bodyOffset += text.length;
+    return { id: this.#draftOwner, start, text };
+  }
+
+  #draftToJoin() {
+    const { attachments, secrets, viewing_context } = this.#storedDraft();
+    return { id: randomOperationId(), draft: { attachments, secrets, viewing_context }, parts: this.#bodyParts };
+  }
+
+  #saveDraftEdit(before, beforeParts, immediate = false) {
+    if (!this.#cacheDraft || this.#joining) return;
+    const after = this.#storedDraft();
+    if (beforeParts === this.#bodyParts && JSON.stringify(before) === JSON.stringify(after)) return;
+    const edit = editConversationDraft(before, after, beforeParts, this.#bodyParts);
+    this.#queueDraftWrite({ edit }, immediate);
+  }
+
+  #queueDraftWrite(change, immediate = false) {
+    const sequence = ++this.#draftEditSequence;
+    const value = { edits: [{ ...change, owner: this.#draftOwner, sequence }] };
+    if (immediate) void this.#cacheDraft?.write(value, { includePending: true });
+    else this.#cacheDraft?.schedule(value);
+    return sequence;
   }
 
   #storedDraft() {
@@ -585,6 +629,7 @@ class ChatController {
     return Object.freeze({
       readDraft: () => this.readDraft().body,
       writeDraft: (body) => this.writeDraft({ body }),
+      writeDraftInput: (body, selection) => this.writeDraft({ body }, selection),
       // A tray that reads the joined files is the one to write them next.
       readAttachments: () => {
         const { from, to } = this.#joinedFiles;
@@ -644,14 +689,17 @@ class ChatController {
   /** The message took the draft with it, except that a standalone one leaves
    * the words, their secrets and their context where they are. */
   #clearSentDraft(standalone) {
+    const before = this.#storedDraft();
+    const beforeParts = this.#bodyParts;
     this.#draft = {
       ...(standalone ? draftSnapshot(this.#draft) : EMPTY_DRAFT),
       attachments: [],
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + 1,
     };
+    if (!standalone) this.#bodyParts = [];
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    this.#saveDraft();
+    this.#saveDraftEdit(before, beforeParts, true);
   }
 
   /** `shareContext: false` sends the message with no viewing context at all:
@@ -1261,11 +1309,16 @@ class ChatController {
     if (recovery.status !== "rejected" || this.#restoredDurableFailures.has(recovery.operationId)) return;
     this.#restoredDurableFailures.add(recovery.operationId);
     if (!holdsUserContent(this.#draft)) {
-      this.writeDraft({
+      const draft = {
         body: recovery.body,
         attachments: recovery.operation.draft?.attachments || [],
         secrets: recovery.operation.draft?.secrets || [],
-      });
+      };
+      if (!this.#cacheDraft) this.writeDraft(draft);
+      else {
+        const join = rejectedDraftJoin(recovery.operationId, { ...draft, attachments: draftAttachmentsForMessage(draft.attachments) });
+        this.#queueDraftWrite({ join }, true);
+      }
     }
   }
 
@@ -1304,16 +1357,21 @@ class ChatController {
       return "retained";
     }
     this.#operations.delete(submission.operationId);
+    const original = submission.originalDraft;
+    const join = rejectedDraftJoin(submission.operationId, {
+      body: original.body, attachments: draftAttachmentsForMessage(original.attachments), secrets: cloneSecrets(original.secrets),
+      viewing_context: draftContext(original),
+    });
     this.#draft = {
-      body: submission.originalDraft.body,
-      attachments: cloneAttachments(submission.originalDraft.attachments),
-      secrets: cloneSecrets(submission.originalDraft.secrets),
-      viewing_context: draftContext(submission.originalDraft),
+      ...join.draft,
+      body: original.body,
+      attachments: this.#cacheDraft ? join.draft.attachments : cloneAttachments(original.attachments),
       revision: this.#draft.revision + 1,
       attachmentRevision: this.#draft.attachmentRevision + 1,
     };
+    this.#bodyParts = join.parts;
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
-    this.#scheduleDraft();
+    this.#queueDraftWrite({ join }, true);
     this.announce();
     return "restored";
   }
@@ -1439,7 +1497,7 @@ class ChatController {
     this.#bound = true;
     this.#repository.moveControllerState(previous, this.#identity);
     this.#startDraftCache();
-    this.#saveDraft();
+    if (!this.#joining && hasDraftContent(this.#draft)) this.#queueDraftWrite({ join: this.#draftToJoin() }, true);
   }
 
   adoptThreadState(threadState) {

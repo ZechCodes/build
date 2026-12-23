@@ -39,6 +39,10 @@ pub(in crate::app) struct BoardIndex {
 }
 
 impl BoardIndex {
+    pub(in crate::app) fn archived_count(&self) -> usize {
+        self.archived_worktrees.len()
+    }
+
     pub(in crate::app) fn new(
         attention: HashMap<String, Attention>,
         archived_worktrees: HashMap<String, PersistedArchivedWorktree>,

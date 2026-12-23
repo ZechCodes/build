@@ -729,6 +729,26 @@ pub struct FrameIntake {
 }
 
 impl FrameIntake {
+    pub(crate) fn memory_counts(&self) -> impl Iterator<Item = (&'static str, Option<usize>)> {
+        let sessions = self
+            .registry
+            .sessions
+            .try_lock()
+            .ok()
+            .map(|sessions| sessions.len());
+        let admitters = self
+            .admitters
+            .try_lock()
+            .ok()
+            .map(|admitters| admitters.len());
+        [
+            ("carrier_sessions", sessions),
+            ("carrier_admitters", admitters),
+        ]
+        .into_iter()
+        .chain(self.dispatcher.memory_counts())
+    }
+
     /// Candidate discovery diagnostics can outlive rendezvous. Select only a
     /// channel authenticated by this same opening; signaling candidates still
     /// use the carrier on which their offer arrived.

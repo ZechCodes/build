@@ -69,40 +69,6 @@ impl Row {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct TaskRow {
-    pub source: Arc<Value>,
-    pub value: SharedJson,
-}
-
-pub(super) fn tasks(sources: Vec<Arc<Value>>, previous: &[TaskRow]) -> Vec<TaskRow> {
-    #[cfg(test)]
-    let _phase = crate::timing::phase_samples::phase("publication.incremental.task_reuse");
-    // SQL replaces one immutable task payload at a time. Keep both the digest
-    // index and any accepted receipt patches when its source is unchanged.
-    #[cfg(test)]
-    let _task_index_phase =
-        crate::timing::phase_samples::phase("publication.incremental.task_index");
-    let indexed = previous
-        .iter()
-        .map(|row| (Arc::as_ptr(&row.source), row))
-        .collect::<HashMap<_, _>>();
-    #[cfg(test)]
-    drop(_task_index_phase);
-    sources
-        .into_iter()
-        .map(|source| {
-            if let Some(old) = indexed.get(&Arc::as_ptr(&source)) {
-                return (*old).clone();
-            }
-            TaskRow {
-                value: SharedJson::from_shared(Arc::clone(&source)),
-                source,
-            }
-        })
-        .collect()
-}
-
 pub(super) fn object(value: Value) -> SharedJson {
     match value {
         Value::Object(fields) => SharedJson::object(
@@ -172,21 +138,29 @@ pub(super) fn push_workspaces(workspaces: &[Row], summaries: &[Row]) -> SharedJs
     });
     #[cfg(test)]
     drop(_summary_index_phase);
-    SharedJson::array(workspaces.iter().map(|row| {
-        let Some(summary) = summaries.get(row.id.as_str()) else {
-            return row.value.clone();
-        };
-        let mut fields = row
-            .value
-            .fields()
-            .expect("workspace row is an object")
-            .clone();
-        for field in ["work_summary", "can_finish", "finish_blockers"] {
-            fields.insert(
-                field.to_owned(),
-                summary.value.field(field).unwrap_or_default(),
-            );
-        }
-        SharedJson::object(fields)
-    }))
+    SharedJson::array(
+        workspaces
+            .iter()
+            .map(|row| join_push_workspace(row, summaries.get(row.id.as_str()).copied())),
+    )
+}
+
+pub(super) fn join_push_workspace(row: &Row, summary: Option<&Row>) -> SharedJson {
+    #[cfg(test)]
+    crate::app::snapshot_projection::summary_counts::workspace_join_visit();
+    let Some(summary) = summary else {
+        return row.value.clone();
+    };
+    let mut fields = row
+        .value
+        .fields()
+        .expect("workspace row is an object")
+        .clone();
+    for field in ["work_summary", "can_finish", "finish_blockers"] {
+        fields.insert(
+            field.to_owned(),
+            summary.value.field(field).unwrap_or_default(),
+        );
+    }
+    SharedJson::object(fields)
 }

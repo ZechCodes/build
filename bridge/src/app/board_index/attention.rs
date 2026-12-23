@@ -43,6 +43,17 @@ pub(in crate::app) struct AttentionIndex {
 }
 
 impl AttentionIndex {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("attention_entries", self.entries.len()),
+            (
+                "attention_conversation_watermarks",
+                self.conversation_attention_sequence.len(),
+            ),
+            ("attention_entity_clocks", self.entity_updated_at.len()),
+        ]
+    }
+
     pub(in crate::app) fn new(entries: HashMap<String, Attention>) -> Self {
         Self {
             entries,

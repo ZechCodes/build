@@ -167,6 +167,23 @@ fn combine_unread(older: UnreadSummary, newer: UnreadSummary) -> UnreadSummary {
     }
 }
 
+/// Drop a prefix by copying only the path to the cut. All surviving items
+/// and complete subtrees to its right keep their shared allocation.
+pub(super) fn retain_from(root: &Link, floor: u64) -> Link {
+    let node = root.as_ref()?;
+    if node.item.sequence() < floor {
+        return retain_from(&node.right, floor);
+    }
+    if node.left.is_none() {
+        return root.clone();
+    }
+    Some(Node::new(
+        node.item.clone(),
+        retain_from(&node.left, floor),
+        node.right.clone(),
+    ))
+}
+
 pub(super) fn remove(root: &Link, sequence: u64) -> Link {
     let node = root.as_ref()?;
     match sequence.cmp(&node.item.sequence()) {

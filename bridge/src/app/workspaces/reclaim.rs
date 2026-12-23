@@ -1,9 +1,10 @@
 //! The workspace reclaim service, and `workspace.reclaim` (#135).
 //!
 //! The service is always-on logic, so it stands apart from the RPC and event
-//! layer. It is a loop on its own task. Each sweep reads every workspace under
-//! the app mutex, measures each one with the mutex released, and writes the
-//! verdict under it. What it writes reaches clients the way every other change
+//! layer. It is a loop on its own task. Each sweep captures workspace and
+//! session inputs under the app mutex, builds and measures the subjects with
+//! the mutex released, and writes the verdict under it. What it writes reaches
+//! clients the way every other change
 //! does: the workspace rows carry the verdict as `lifecycle`, and the list is
 //! noted changed.
 //!
@@ -29,6 +30,7 @@
 //! same final deadline bounds the child, checks and moves. The reservation
 //! ends before trash is emptied off the mutex.
 
+mod capture;
 mod digest;
 mod explicit;
 #[cfg(test)]
@@ -45,6 +47,7 @@ use crate::reclaim::containment::{Trashed, WorkspaceBoundary};
 use crate::reclaim::{
     Budget, IndexSnapshot, LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED,
 };
+use crate::store::Store;
 use crate::timing::LoggedAppLock;
 use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
@@ -280,12 +283,15 @@ impl AppState {
         now_ms: i64,
         racer: &dyn Fn(PrunePhase),
     ) {
-        let (subjects, stop) = {
+        let (capture, stop) = {
             let app = LoggedAppLock::lock_device_read(state, "workspace.reclaim.capture");
-            (app.reclaim_subjects(), Arc::clone(&app.reclaim_stop))
+            (
+                app.capture_reclaim_subjects(),
+                Arc::clone(&app.reclaim_stop),
+            )
         };
         let mut measured = Vec::new();
-        for subject in subjects {
+        for subject in capture.subjects() {
             let budget = policy.budget(Arc::clone(&stop));
             if budget.stopped() {
                 break;
@@ -749,19 +755,6 @@ impl AppState {
 
     // ------------------------------------------------------------- sweep ---
 
-    /// Every workspace Build made, with what can only be read under the mutex.
-    /// Adopted checkouts are somebody else's and are not measured.
-    pub(in crate::app) fn reclaim_subjects(&self) -> Vec<Subject> {
-        let linked = self.tasks_linking_workspaces();
-        self.measured_workspaces(None)
-            .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
-            .map(|workspace| {
-                let tasks = tasks_of(&linked, &workspace.id);
-                self.reclaim_subject(workspace, tasks)
-            })
-            .collect()
-    }
-
     /// The workspaces the service measures, of one project or of all:
     /// Build's own, not yet finished.
     pub(in crate::app) fn measured_workspaces(
@@ -779,23 +772,15 @@ impl AppState {
         workspace: &Workspace,
         tasks: Result<Vec<LinkedTask>, String>,
     ) -> Subject {
-        Subject {
-            workspace_id: workspace.id.clone(),
-            project_id: workspace.project_id.clone(),
-            name: workspace.name.clone(),
-            root: workspace.root.clone(),
-            boundary: self.workspace_boundary(workspace),
-            repositories: workspace
-                .directories
-                .iter()
-                .filter(|directory| directory.is_git)
-                .map(|directory| (directory.path.clone(), directory.branch.clone()))
-                .collect(),
-            holds: self.live_holds(workspace, &tasks),
-            conversation_activity_ms: self.conversation_activity_of(workspace),
-            previous: self.workspace_lifecycle.get(&workspace.id).cloned(),
-            tasks: tasks.unwrap_or_default(),
-        }
+        let holds = self.live_holds(workspace, &tasks);
+        subject_from_workspace(
+            workspace,
+            tasks,
+            holds,
+            self.workspace_boundary(workspace),
+            self.conversation_activity_of(workspace),
+            self.workspace_lifecycle.get(&workspace.id).cloned(),
+        )
     }
 
     /// The managed-storage boundary a walk of this workspace holds to.
@@ -830,58 +815,14 @@ impl AppState {
         tasks: &Result<Vec<LinkedTask>, String>,
     ) -> Vec<&'static str> {
         let root = Self::canonical_root(&workspace.root);
-        let checks = [
-            (workspace.locked, crate::reclaim::HOLD_LOCKED),
-            (
-                workspace.status != WorkspaceStatus::Ready,
-                crate::reclaim::HOLD_NOT_READY,
-            ),
-            (
-                self.agent_working_within(&root),
-                crate::workspace::FINISH_BLOCKER_AGENT_WORKING,
-            ),
-            (
-                self.terminal_open_within(&root),
-                crate::reclaim::HOLD_TERMINAL_OPEN,
-            ),
-            (
-                workspace
-                    .directories
-                    .iter()
-                    .any(|directory| !directory.is_git),
-                crate::workspace::FINISH_BLOCKER_PLAIN_DIRECTORY,
-            ),
-            (
-                tasks
-                    .as_ref()
-                    .is_ok_and(|tasks| tasks.iter().any(|task| !task.finished())),
-                crate::reclaim::HOLD_TASK_OPEN,
-            ),
-            (tasks.is_err(), crate::reclaim::HOLD_TASKS_UNREAD),
-        ];
-        let mut holds: Vec<_> = checks
-            .into_iter()
-            .filter_map(|(holds, hold)| holds.then_some(hold))
-            .collect();
-        if let Some(hold) = self.review_publication_hold(&workspace.id) {
-            holds.push(hold);
-        }
+        let mut holds = workspace_holds(
+            workspace,
+            tasks,
+            self.agent_working_within(&root),
+            self.terminal_open_within(&root),
+        );
+        holds.extend(review_publication_hold(self.store.as_ref(), &workspace.id));
         holds
-    }
-
-    /// Durable publication survives PR completion and bridge restart. This
-    /// check is shared by initial measurement and the final locked checks;
-    /// unreadable state preserves the workspace and its build output.
-    fn review_publication_hold(&self, workspace_id: &str) -> Option<&'static str> {
-        match self
-            .store
-            .as_ref()
-            .map(|store| store.workspace_review_publication_pending(workspace_id))
-        {
-            None | Some(Ok(false)) => None,
-            Some(Ok(true)) => Some(crate::reclaim::HOLD_REVIEW_PUBLICATION_PENDING),
-            Some(Err(_)) => Some(crate::reclaim::HOLD_REVIEW_PUBLICATION_UNREAD),
-        }
     }
 
     /// An agent working anywhere in the workspace: at its root, or in one of
@@ -911,18 +852,11 @@ impl AppState {
     /// store read per project. One project's tasks failing to read fails the
     /// whole answer: nobody can say which workspaces those tasks link.
     fn tasks_linking_workspaces(&self) -> LinkedTasks {
-        let mut linked: HashMap<String, Vec<LinkedTask>> = HashMap::new();
-        for project in self.projects.iter() {
-            for task in self.every_task_of(&project.id)? {
-                for workspace_id in &task.links.workspace_ids {
-                    linked
-                        .entry(workspace_id.clone())
-                        .or_default()
-                        .push(linked_task(&task));
-                }
-            }
-        }
-        Ok(linked)
+        link_workspace_tasks(
+            self.projects
+                .iter()
+                .map(|project| self.every_task_of(&project.id)),
+        )
     }
 
     /// A destructive reclaim or prune checks the links of every workspace
@@ -954,9 +888,7 @@ impl AppState {
             return Ok(Vec::new());
         };
         let project_path = self.tracker_project_path(project_id)?;
-        store
-            .list_tracker_tasks(&project_path, crate::store::TaskFilter::default())
-            .map_err(|error| format!("read the tasks of {project_id}: {error}"))
+        read_workspace_tasks(store, project_id, &project_path)
     }
 
     /// Keep what was measured, record on the linked tasks what they should
@@ -1072,6 +1004,107 @@ impl AppState {
             }
         }
     }
+}
+
+fn subject_from_workspace(
+    workspace: &Workspace,
+    tasks: Result<Vec<LinkedTask>, String>,
+    holds: Vec<&'static str>,
+    boundary: Option<WorkspaceBoundary>,
+    conversation_activity_ms: Option<i64>,
+    previous: Option<LifecycleRecord>,
+) -> Subject {
+    Subject {
+        workspace_id: workspace.id.clone(),
+        project_id: workspace.project_id.clone(),
+        name: workspace.name.clone(),
+        root: workspace.root.clone(),
+        boundary,
+        repositories: workspace
+            .directories
+            .iter()
+            .filter(|directory| directory.is_git)
+            .map(|directory| (directory.path.clone(), directory.branch.clone()))
+            .collect(),
+        holds,
+        conversation_activity_ms,
+        previous,
+        tasks: tasks.unwrap_or_default(),
+    }
+}
+
+fn workspace_holds(
+    workspace: &Workspace,
+    tasks: &Result<Vec<LinkedTask>, String>,
+    agent_working: bool,
+    terminal_open: bool,
+) -> Vec<&'static str> {
+    let checks = [
+        (workspace.locked, crate::reclaim::HOLD_LOCKED),
+        (
+            workspace.status != WorkspaceStatus::Ready,
+            crate::reclaim::HOLD_NOT_READY,
+        ),
+        (
+            agent_working,
+            crate::workspace::FINISH_BLOCKER_AGENT_WORKING,
+        ),
+        (terminal_open, crate::reclaim::HOLD_TERMINAL_OPEN),
+        (
+            workspace
+                .directories
+                .iter()
+                .any(|directory| !directory.is_git),
+            crate::workspace::FINISH_BLOCKER_PLAIN_DIRECTORY,
+        ),
+        (
+            tasks
+                .as_ref()
+                .is_ok_and(|tasks| tasks.iter().any(|task| !task.finished())),
+            crate::reclaim::HOLD_TASK_OPEN,
+        ),
+        (tasks.is_err(), crate::reclaim::HOLD_TASKS_UNREAD),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(holds, hold)| holds.then_some(hold))
+        .collect()
+}
+
+/// Durable publication survives PR completion and bridge restart. This
+/// check is shared by initial measurement and the final locked checks;
+/// unreadable state preserves the workspace and its build output.
+fn review_publication_hold(store: Option<&Store>, workspace_id: &str) -> Option<&'static str> {
+    match store.map(|store| store.workspace_review_publication_pending(workspace_id)) {
+        None | Some(Ok(false)) => None,
+        Some(Ok(true)) => Some(crate::reclaim::HOLD_REVIEW_PUBLICATION_PENDING),
+        Some(Err(_)) => Some(crate::reclaim::HOLD_REVIEW_PUBLICATION_UNREAD),
+    }
+}
+
+fn read_workspace_tasks(
+    store: &Store,
+    project_id: &str,
+    project_key: &str,
+) -> Result<Vec<Task>, String> {
+    store
+        .list_tracker_tasks(project_key, crate::store::TaskFilter::default())
+        .map_err(|error| format!("read the tasks of {project_id}: {error}"))
+}
+
+fn link_workspace_tasks(projects: impl Iterator<Item = Result<Vec<Task>, String>>) -> LinkedTasks {
+    let mut linked: HashMap<String, Vec<LinkedTask>> = HashMap::new();
+    for project_tasks in projects {
+        for task in project_tasks? {
+            for workspace_id in &task.links.workspace_ids {
+                linked
+                    .entry(workspace_id.clone())
+                    .or_default()
+                    .push(linked_task(&task));
+            }
+        }
+    }
+    Ok(linked)
 }
 
 /// One workspace's tasks out of every project's, or the reason none could be

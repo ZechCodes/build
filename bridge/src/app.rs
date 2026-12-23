@@ -29,6 +29,7 @@ mod git;
 mod github;
 mod harness_inventory;
 mod mcp;
+mod memory_log;
 mod model_catalog;
 mod mutations;
 mod observation_reads;

@@ -60,7 +60,7 @@ export const navigationAppShim = {
       export function replaceChatSelection() {}
       export function setChatAgentView() {}
       export function render() {} export function rememberSelectedDevice() {}
-      export function enterPlace() {} export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
+      export function markRoute() {} export function renderUnlessStanding() {} export function unmountView() {}`;
   },
 };
 

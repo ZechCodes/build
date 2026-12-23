@@ -34,6 +34,7 @@ pub use measure::{
 };
 #[cfg(unix)]
 pub use measure::{measure_repositories_pinned, measure_repositories_pinned_with_candidates};
+use sizes::SizeRetry;
 pub use sizes::{size_is_fresh, SizeRequests, SIZE_REUSE_WINDOW};
 
 use artifacts::Artifact;
@@ -302,6 +303,9 @@ pub struct LifecycleRecord {
     /// workspace keeps it, like the size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_measured_at_ms: Option<i64>,
+    /// Process-local retry state for automatic measurements.
+    #[serde(skip)]
+    pub(crate) size_retry: Option<SizeRetry>,
     /// Build output dropped since the workspace last went idle.
     pub pruned_bytes: u64,
     pub pruned_at_ms: Option<i64>,
@@ -314,6 +318,12 @@ pub struct LifecycleRecord {
 }
 
 impl LifecycleRecord {
+    pub(crate) fn record_size(&mut self, bytes: u64, now_ms: i64) {
+        self.size_bytes = Some(bytes);
+        self.size_measured_at_ms = Some(now_ms);
+        self.size_retry = None;
+    }
+
     /// Whether a digest has already listed this workspace since it last went
     /// quiet. The first digest that lists it is recorded on its tasks;
     /// activity after that starts a new quiet stretch.
@@ -342,6 +352,7 @@ impl LifecycleRecord {
         }) {
             self.size_bytes = current.size_bytes;
             self.size_measured_at_ms = current.size_measured_at_ms;
+            self.size_retry = current.size_retry;
         }
     }
 
@@ -452,7 +463,7 @@ impl Subject {
         // Sizing walks the whole tree, build output included, so it runs when
         // the number is about to be read rather than every sweep.
         let wants_size = record.idle && record.size_is_stale(now_ms);
-        let sized = !wants_size || self.resize(&mut record, budget, now_ms);
+        let sized = !wants_size || self.resize_for_sweep(&mut record, budget, now_ms);
         if git.unfinished
             || changed.is_err()
             || created.is_err()
@@ -468,6 +479,21 @@ impl Subject {
         record
     }
 
+    fn resize_for_sweep(&self, record: &mut LifecycleRecord, budget: &Budget, now_ms: i64) -> bool {
+        let activity = record.last_activity_ms;
+        let retry = record
+            .size_retry
+            .filter(|retry| retry.activity_ms == activity);
+        if retry.is_some_and(|retry| now_ms < retry.at_ms) || budget.check().is_err() {
+            return false;
+        }
+        let measured = self.resize(record, budget, now_ms);
+        if !measured && !budget.stopped() && budget.check().is_err() {
+            record.size_retry = Some(SizeRetry::after_exhaustion(retry, activity, now_ms));
+        }
+        measured
+    }
+
     /// Measure the size on disk again. `false` when the budget ran out or the
     /// daemon stopped first; the last size is kept.
     pub fn resize(&self, record: &mut LifecycleRecord, budget: &Budget, now_ms: i64) -> bool {
@@ -478,8 +504,7 @@ impl Subject {
         else {
             return false;
         };
-        record.size_bytes = Some(size);
-        record.size_measured_at_ms = Some(now_ms);
+        record.record_size(size, now_ms);
         true
     }
 
@@ -687,6 +712,7 @@ impl Subject {
             pruned_at_ms: if pruned { previous.pruned_at_ms } else { None },
             size_bytes: previous.size_bytes,
             size_measured_at_ms: previous.size_measured_at_ms,
+            size_retry: previous.size_retry,
             ..LifecycleRecord::default()
         }
     }

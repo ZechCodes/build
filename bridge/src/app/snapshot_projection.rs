@@ -267,6 +267,12 @@ impl AppState {
         Some((delta.with_owner_receipts(receipts), base))
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn full_snapshot_reference_for_test(&self) -> ReadView {
+        let (delta, base) = self.prepare_snapshot_projection().expect("full reference");
+        base.applied_for_test(&delta)
+    }
+
     /// A committed task observation changes the watched-task rows. Keep the
     /// usual publication barrier and fall back when other owners are pending.
     pub(in crate::app) fn publish_task_snapshot_projection(&self) -> bool {

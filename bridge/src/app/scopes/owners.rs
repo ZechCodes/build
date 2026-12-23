@@ -215,6 +215,14 @@ impl WorkspaceIndex {
 }
 
 impl ScopeOwners {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("scope_records", self.records.len()),
+            ("scope_agents", self.by_agent.len()),
+            ("scope_checkout_roots", self.workspaces.by_root.len()),
+        ]
+    }
+
     pub(in crate::app) fn capture(app: &AppState) -> Self {
         let mut owners = Self {
             records: OrdMap::new(),

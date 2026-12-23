@@ -720,3 +720,22 @@ impl DiffCache {
         vec![CacheEffect::BoardChanged]
     }
 }
+
+impl DiffCache {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 6] {
+        [
+            ("diff_run_stats", self.run_stat_cache.len()),
+            ("diff_run_stale_keys", self.invalidated_run_stats.len()),
+            ("diff_run_timestamps", self.run_files_changed_at.len()),
+            ("diff_projects", self.project_cache.len()),
+            (
+                "diff_workspace_summaries",
+                self.workspace_summary_cache.len(),
+            ),
+            (
+                "diff_refreshes_in_flight",
+                self.diff_refreshes_in_flight.len(),
+            ),
+        ]
+    }
+}

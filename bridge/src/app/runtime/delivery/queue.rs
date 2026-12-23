@@ -141,6 +141,18 @@ pub(in crate::app) struct DeliveryTicket {
 }
 
 impl DeliveryQueue {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 4] {
+        [
+            ("delivery_queued", self.queued.len()),
+            ("delivery_settling", self.settling.len()),
+            ("delivery_active_agents", self.agents_in_flight.len()),
+            (
+                "delivery_active_executions",
+                self.executions_in_flight.len(),
+            ),
+        ]
+    }
+
     pub(in crate::app) fn take_conversation(
         &mut self,
         conversation_id: &str,

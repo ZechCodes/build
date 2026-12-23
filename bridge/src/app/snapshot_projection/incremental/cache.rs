@@ -286,3 +286,12 @@ pub(super) fn split_items(items: Option<Value>) -> (HashMap<String, Row>, Vec<Ro
     }
     (winners, captures)
 }
+
+impl GlobalProjection {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 2] {
+        [
+            ("projection_run_rows", self.runs.len() + self.winners.len()),
+            ("projection_workspace_rows", self.workspaces.len()),
+        ]
+    }
+}

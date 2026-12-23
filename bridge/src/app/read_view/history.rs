@@ -13,6 +13,9 @@ mod committed;
 mod tree;
 use tree::{insert, remove, retain_from, Node};
 
+pub(super) const HISTORY_ITEM_INLINE_BYTES: usize =
+    std::mem::size_of::<Node>() + std::mem::size_of::<ThreadItem>();
+
 #[derive(Clone)]
 pub(in crate::app) struct SharedHistory {
     metadata: Value,
@@ -51,6 +54,19 @@ impl PartialEq for HistoryProjectionToken {
 impl Eq for HistoryProjectionToken {}
 
 impl SharedHistory {
+    pub(super) fn item_count(&self) -> usize {
+        self.root
+            .as_ref()
+            .map_or(0, |root| usize::try_from(root.count).unwrap_or(usize::MAX))
+    }
+
+    pub(super) fn items_below_retention_floor(&self) -> usize {
+        if self.retained_from == 0 {
+            return 0;
+        }
+        usize::try_from(Node::count_before(&self.root, self.retained_from)).unwrap_or(usize::MAX)
+    }
+
     pub(in crate::app) fn projection_token(&self) -> HistoryProjectionToken {
         HistoryProjectionToken {
             thread_id: self.thread_id.clone(),

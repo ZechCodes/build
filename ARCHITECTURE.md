@@ -1581,6 +1581,35 @@ counts available for the next pass. Unchanged watched payloads retain their
 shared identity. A subsequent delivery or parent edit copies a retained row
 before changing it.
 
+### Bridge memory diagnostics
+
+Every ten minutes the daemon's `bridge-memory` thread writes a
+`bridge_memory` line with numeric process and collection measurements.
+On Linux, `VmRSS`, `RssAnon` and `VmSwap` come from `/proc/self/status`.
+Anonymous RSS is a cheap proxy for private residency. It excludes private
+file-backed pages and lacks the precision of a page-table walk.
+SQLite reports its current process-wide allocated bytes. The sampler loads
+immutable read, scope and terminal snapshots and counts their entries and
+stored item totals. The number of published history items below their known
+retention floor uses subtree counts along one search path per history.
+The published history inline byte count covers the
+current treap nodes and item structures and excludes owned strings,
+allocator overhead and older published snapshots.
+
+Mutable app, delivery and carrier counters use try-locks and copy lengths.
+Procfs, SQLite statistics, allocator statistics and log formatting all run
+with those guards released. `app_counts_available=0` means the app counts
+were skipped. Other unavailable fields are omitted. The worker exits when
+its daemon handle is dropped.
+
+On GNU/Linux the resolved dev channel also samples `mallinfo2` ten minutes
+after startup and at each hour of uptime. It logs arena bytes in use, arena
+bytes free, directly mapped bytes and the duration in microseconds. The sampled
+arena counters can include cached blocks treated as in use by the allocator.
+The allocator takes arena mutexes in turn, so the hourly cadence limits how
+often the call can delay allocations. The production channel and other
+platforms omit allocator fields.
+
 ### Liveness and signaling
 
 `DedicatedRuntime::liveness()` (`bridge/src/liveness.rs`) is a small, separate

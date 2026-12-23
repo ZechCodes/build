@@ -99,6 +99,20 @@ pub(in crate::app) enum WireLookup {
 }
 
 impl TabSnapshot {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("published_tabs", self.tabs.len()),
+            (
+                "published_live_screens",
+                self.tabs
+                    .values()
+                    .filter(|tab| tab.screen.is_some())
+                    .count(),
+            ),
+            ("published_waiting_screens", self.waiting.len()),
+        ]
+    }
+
     pub(in crate::app) fn by_wire_id(&self, wire_id: &str) -> WireLookup {
         let mut found = self.tabs.values().filter(|tab| tab.wire_id == wire_id);
         match (found.next(), found.next()) {

@@ -505,7 +505,8 @@ const sourceFingerprintParts = {
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
   "core/deviceContexts.js": ["4bb9621e", "02c2486f", "11845c0d", "b232ee1b", "9f9b68b2", "bb315daa", "7919bd10", "5fc6006b"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
+  // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
+  "core/directoryRail.js": ["89bcfa5f", "21b21919", "de41033b", "0fdd9f6b", "1dcca052", "d542b199", "c34c6464", "a1db708c"],
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
@@ -776,7 +777,8 @@ const sourceFingerprintParts = {
   "terminal/webSocketBinding.js": ["9ea70ee5", "2a1734a9", "204d8419", "652c5d0b", "65e14904", "efd0c921", "81227336", "41f6f0c8"],
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
-  "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
+  // #402: leaving hands the navigation back through releaseDirectoryRail. RPC call sites and params are unchanged.
+  "views/branchView.js": ["73e47f00", "a2738d06", "bba40e1b", "bb49714c", "e25b8037", "c4c13f37", "a222d8d0", "749697f2"],
   // #277: names project.activity only to look up support; reads go through core/projectDetails/records.js.
   "views/deviceDashboard/activityCalendar.js": ["de414d16", "e7ba9074", "be2167bc", "d5c0c56b", "d3e2c43c", "504ebb89", "01a09024", "64d2bee7"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
@@ -806,14 +808,16 @@ const sourceFingerprintParts = {
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
-  "views/projectView.js": ["153c0900", "7dbeee2b", "b25e2fbb", "19d45824", "3adf209e", "fe93ec25", "6b72e767", "10c6712c"],
+  // #402: only the header comment changed.
+  "views/projectView.js": ["05d1f161", "9716b553", "cddcff16", "0689912d", "b09f10f9", "14b20c6c", "b23f4e27", "28248257"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   "views/projectWorkspaces.js": ["c1c4c6d7", "977c2c27", "8d3f0198", "b054143d", "c1ff808c", "8839acad", "501a05d3", "2fa4a69e"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
-  "views/workspaceView.js": ["add7aed9", "21e1f967", "40a83522", "07f444de", "b47534ac", "8807dcc5", "3980f3ff", "bda93079"],
+  // #402: only the header comment changed.
+  "views/workspaceView.js": ["1f9336c2", "b8e3257a", "b9b29118", "4132136e", "bb9b3603", "b5d87186", "636ed9e2", "e9b936f8"],
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],

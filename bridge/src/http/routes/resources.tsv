@@ -1,4 +1,4 @@
-# Wire 3.61.0. 190 explicit operations, all advertised in the greeting.
+# Wire 3.63.0. 191 explicit operations, all advertised in the greeting.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -121,6 +121,7 @@ tasks.comment	POST	/v1/tasks/{task_id}/comments
 tasks.counts	POST	/v1/projects/{project_id}/task-count-queries
 tasks.create	POST	/v1/projects/{project_id}/tasks
 tasks.dismiss_ask	PUT	/v1/tasks/{task_id}/comments/{comment_id}/dismissal
+tasks.file	POST	/v1/projects/{project_id}/tasks/file
 tasks.filterChoices	POST	/v1/projects/{project_id}/task-filter-queries
 tasks.get	GET	/v1/tasks/{task_id}
 tasks.secretDetail	POST	/v1/tasks/{task_id}/secret-detail-queries

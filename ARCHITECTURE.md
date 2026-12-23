@@ -1919,7 +1919,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.63.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.63.0 advertises `tasks.file` and its optional HTTP resource for
+  retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
   3.62.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
@@ -3050,6 +3052,18 @@ clear uses the same receipt with an empty descriptor list. Project or row
 deletion retains the operation identity and removes the descriptors.
 Only a fresh result carries the observation used for post-commit publication
 and assignment. Ordinary task calls with no secret intent remain receipt-free.
+
+#### Voice filing receipts (#1892)
+
+`tasks.file` uses the tracker creation validator and the observed receipt
+writer. A verified device-user Opening scopes the UUID to its device.
+The project, normalized title and normalized body determine replay equality.
+One FULL transaction writes the backlog task, its `created` event with
+`source: "voice"`, and the immutable task ID and number receipt. Only the
+fresh commit publishes task changes. A receipt-only request reads that
+identity without writing. Its `receipt_incarnation` uses the database sync
+incarnation, which persists through normal restarts and rotates with store
+replacement, an explicit restore or an incompatible sync definition.
 
 #### Task secret stage storage (#1278)
 
@@ -7641,7 +7655,11 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display.
+gate attachment display. `attachmentDownload.js` saves them: a chip in one
+press, and a posted picture or video from the lightbox's Download, which always
+means the item showing and drops a press the reader has moved on from. The
+lightbox offers Download only where its opener passes `downloadable`; a
+composer's draft preview passes `onRemove` instead.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.

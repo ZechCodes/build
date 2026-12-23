@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.62.0",
+    "api_version": "3.63.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -216,6 +216,7 @@
       "tasks.createdUserMentions",
       "tasks.dismiss_ask",
       "tasks.doneSinceLeft",
+      "tasks.file",
       "tasks.filterChoices",
       "tasks.get",
       "tasks.list",

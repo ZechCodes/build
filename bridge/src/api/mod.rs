@@ -101,7 +101,8 @@ use std::collections::BTreeSet;
 /// 3.61.0 adds `device.metrics_history` (#276) and a project's activity and
 /// disk use (#277).
 /// 3.62.0 adds experimental Voice WSS to authorized, opted-in HTTPS Openings.
-pub const API_VERSION: &str = "3.62.0";
+/// 3.63.0 adds durable voice filing through `tasks.file` (#1892).
+pub const API_VERSION: &str = "3.63.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

@@ -85,4 +85,5 @@ export { default as ICON_WORKFLOW } from "lucide-static/icons/workflow.svg?raw";
 export { default as ICON_LIST_TREE } from "lucide-static/icons/list-tree.svg?raw";
 export { default as ICON_LIST_CHECKS } from "lucide-static/icons/list-checks.svg?raw";
 export { default as ICON_PAUSE } from "lucide-static/icons/pause.svg?raw";
+export { default as ICON_DOWNLOAD } from "lucide-static/icons/download.svg?raw";
 export { default as ICON_TRASH_2 } from "lucide-static/icons/trash-2.svg?raw";

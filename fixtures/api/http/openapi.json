@@ -17331,7 +17331,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.62.0",
+                        "api_version": "3.63.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -17544,6 +17544,7 @@
                           "tasks.createdUserMentions",
                           "tasks.dismiss_ask",
                           "tasks.doneSinceLeft",
+                          "tasks.file",
                           "tasks.filterChoices",
                           "tasks.get",
                           "tasks.list",
@@ -20918,6 +20919,161 @@
                           "ask_resolution": "72bb5b5bcc0c495caf4ed52af9179275"
                         },
                         "comment_id": "tc-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/projects/{project_id}/tasks/file": {
+      "post": {
+        "operationId": "tasks_file",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to tasks.file. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "tasks.file",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/tasks.rs",
+          "params": "TasksFileParams",
+          "result": "TasksFileResult",
+          "fixture": "fixtures/api/v1/tasks.file.json",
+          "examples": [
+            "receipt_lookup"
+          ]
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "examples": {
+                "wire": {
+                  "value": {
+                    "operation_id": "fd8b22bf-6092-4d2c-bae1-884cd1529c36",
+                    "title": "Check the board",
+                    "body": "Write down the result."
+                  }
+                },
+                "receipt_lookup": {
+                  "value": {
+                    "operation_id": "fd8b22bf-6092-4d2c-bae1-884cd1529c36",
+                    "receipt_only": true,
+                    "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "task": {
+                          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                          "number": 12
+                        },
+                        "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
+                      }
+                    }
+                  },
+                  "receipt_lookup": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "task": {
+                          "id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                          "number": 12
+                        },
+                        "receipt_incarnation": "c6c6736d-0d7e-430a-9c72-0d3531942a7c"
                       }
                     }
                   }

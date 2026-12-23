@@ -146,6 +146,7 @@
       "tasks_counts",
       "tasks_create",
       "tasks_dismiss_ask",
+      "tasks_file",
       "tasks_filterChoices",
       "tasks_get",
       "tasks_list",
@@ -2746,6 +2747,30 @@
         "source": "bridge/src/api/v1/tasks.rs",
         "params": "TasksDismissAskParams",
         "result": "TaskAskDismissed"
+      }
+    },
+    {
+      "method": "tasks.file",
+      "operationId": "tasks_file",
+      "verb": "POST",
+      "path": "/v1/projects/{project_id}/tasks/file",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksFileParams",
+        "result": "TasksFileResult",
+        "fixture": "fixtures/api/v1/tasks.file.json",
+        "examples": [
+          "receipt_lookup"
+        ]
       }
     },
     {

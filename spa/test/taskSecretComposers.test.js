@@ -111,6 +111,24 @@ const shown = async selector => {
   return find(selector);
 };
 
+/** Reopening a saved draft draws its chip, then locks the composer while the
+ * draft is rechecked. Send is ready only once that lock lifts. The lock is
+ * short enough to fall between two polls, so it is observed. */
+function watchComposerRecovery() {
+  let locked = false;
+  const observer = new MutationObserver(() => { locked ||= Boolean(find("#task-comment")?.readOnly); });
+  observer.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ["readonly"] });
+  return async () => {
+    const send = '[data-task-composer] button[type="submit"]';
+    try {
+      await vi.waitFor(() => expect({ locked, sendDisabled: find(send)?.disabled }).toEqual({ locked: true, sendDisabled: false }));
+    } finally {
+      observer.disconnect();
+    }
+    return find(send);
+  };
+}
+
 async function stage(target, secondName) {
   if (target === "new_body") {
     (await shown("[data-task-new]")).click();
@@ -244,10 +262,11 @@ it("keeps the words and a saved secret that the composer has not drawn when it c
     intercept.mockRestore();
     readSupport.mockRestore();
     result = deferred();
+    const recovered = watchComposerRecovery();
     mount("comment");
     await shown("[data-secret-remove]");
     await vi.waitFor(() => expect(find("#task-comment").value).toBe("Send only with the staged secret"));
-    find('[data-task-composer] button[type="submit"]').click();
+    (await recovered()).click();
     await vi.waitFor(() => expect(writes("tasks.comment")).toEqual([expect.objectContaining({
       body: "Send only with the staged secret", secret_ids: [attached.secret_id],
     })]));

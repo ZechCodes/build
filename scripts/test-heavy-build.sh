@@ -539,6 +539,28 @@ else
     fail "the rustc guard is transparent without a policy" "exit $status: $(cat "$WORK/out")"
 fi
 
+# Cargo names these variables after the binary target. Launch the guard
+# directly with env so no shell can strip the hyphen before it is tested.
+bin_exe="CARGO_BIN_EXE_build-bridge=$WORK/bin/build-bridge"
+if env -i PATH="$PATH" BUILD_HEAVY_POLICY="$WORK/policy.conf" "$bin_exe" \
+        "$GUARD" env > "$WORK/out" 2>&1 &&
+    grep -qxF "$bin_exe" "$WORK/out"; then
+    pass "the rustc guard preserves Cargo's hyphenated binary variable"
+else
+    fail "the rustc guard preserves Cargo's hyphenated binary variable" "CARGO_BIN_EXE_build-bridge did not reach the command"
+fi
+
+# The interpreter change must not turn the compiler wrapper into a caller
+# of Bash startup files. The compiler should still inherit the variable.
+printf 'exit 42\n' > "$WORK/bash-env"
+if env -i PATH="$PATH" BUILD_HEAVY_POLICY="$WORK/policy.conf" BASH_ENV="$WORK/bash-env" \
+        "$GUARD" env > "$WORK/out" 2>&1 &&
+    grep -qxF "BASH_ENV=$WORK/bash-env" "$WORK/out"; then
+    pass "the rustc guard passes BASH_ENV without sourcing it"
+else
+    fail "the rustc guard passes BASH_ENV without sourcing it" "the compiler environment did not arrive"
+fi
+
 if grep -qx 'rustc-wrapper = "scripts/rustc-guard.sh"' "$SCRIPT_DIR/../.cargo/config.toml" 2>/dev/null; then
     pass "the repo's cargo config routes rustc through the guard"
 else

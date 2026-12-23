@@ -81,12 +81,14 @@ export function createRailWorkItem({
   let rereadAgain = false;
   let rowRead = 0;
 
+  const canRead = () => alive() && Boolean(cacheScope) && cacheScope.active?.() !== false;
+
   const rowAddress = (entityId) =>
     (entityId && (context.kind === "task"
       ? cacheScope?.address(taskAddress(context.deviceId, entityId, "get"))
       : cacheScope?.address({ entityId, kind: ROW_RECORD_KIND }))) || null;
 
-  const feedAddress = () => cacheScope.address({ entityId: "", kind: "feed" });
+  const feedAddress = () => cacheScope?.address({ entityId: "", kind: "feed" });
 
   /// The row itself, or nothing where this device holds none — a checkout
   /// nobody has claimed has no row anywhere, and the rail on it is the one that
@@ -102,18 +104,20 @@ export function createRailWorkItem({
 
   const cachedRow = (entityId) => context.kind === "project" ? readProjectRow(entityId) : cachedLegacyRow(entityId);
   const readProjectRow = async (entityId) => {
+    if (!canRead()) return null;
     // Cache invalidations supersede a pending snapshot; independent consumers
     // of that same snapshot must not cancel one another's initial paint.
     const token = rowRead;
     const [project, legacy, support] = await Promise.all([cachedProjectRow(entityId), cachedLegacyRow(entityId), readProjectAgentsSupport(context.deviceId)]);
     const row = project || legacy;
-    return token === rowRead && row ? { ...row, projectWorkersSupported: support.projectWorkers } : null;
+    return canRead() && token === rowRead && row ? { ...row, projectWorkersSupported: support.projectWorkers } : null;
   };
 
   const cachedLegacyRow = async (entityId) => {
-    const address = rowAddress(entityId);
+    const address = canRead() && rowAddress(entityId);
     if (!address) return null;
     const row = (await readCached(address))?.value;
+    if (!canRead()) return null;
     if (row || !READS_BOARD_RUNS.includes(context.kind)) return row || null;
     // An unwatched conversation still has an agent, but its
     // run is deliberately absent from the inbox's `items`. The same board
@@ -123,30 +127,44 @@ export function createRailWorkItem({
   };
 
   const cachedRun = async (entityId) => {
-    const feed = (await readCached(feedAddress()))?.value;
+    const address = feedAddress();
+    if (!address) return null;
+    const feed = (await readCached(address))?.value;
+    if (!canRead()) return null;
     return (feed?.runs || []).find((run) => entityIdOf(run) === entityId) || null;
   };
 
   /// The record `cachedRow` reads this rail's row from, and the write it holds
   /// right now: the row's own, else the board's `runs`. Taken before a verb is
   /// sent, for `patchAgentIfUnwritten` to find unchanged after its answer.
-  const rowWrite = async (entityId) => {
-    if (context.kind === "project" && await readProjectAgents(context.deviceId, entityId)) {
-      const address = projectAgentsAddress(context.deviceId, entityId);
-      return { entityId, address, written: cachedWriteOf(await captureCachedRecord(address)) };
-    }
-    const address = rowAddress(entityId);
+  const legacyRowWrite = async (entityId) => {
+    const address = canRead() && rowAddress(entityId);
     if (!address) return null;
     const readsRuns = READS_BOARD_RUNS.includes(context.kind);
     const record = await (readsRuns ? captureCachedRecord(address) : readCached(address));
+    if (!canRead()) return null;
     if (record?.value || !readsRuns) return { entityId, address, written: cachedWriteOf(record) };
     const feed = feedAddress();
+    if (!feed) return null;
+    const written = cachedWriteOf(await readCached(feed));
+    if (!canRead()) return null;
     return {
-      entityId, address: feed, written: cachedWriteOf(await readCached(feed)), runs: true,
+      entityId, address: feed, written, runs: true,
       // The null row must stay the same write too: a push may create a row
       // while the feed stays unchanged, and cleanup may then delete that row.
       row: { address, written: cachedWriteOf(record) },
     };
+  };
+
+  const rowWrite = async (entityId) => {
+    if (!canRead()) return null;
+    if (context.kind !== "project" || !await readProjectAgents(context.deviceId, entityId)) {
+      return legacyRowWrite(entityId);
+    }
+    if (!canRead()) return null;
+    const address = projectAgentsAddress(context.deviceId, entityId);
+    const written = cachedWriteOf(await captureCachedRecord(address));
+    return canRead() ? { entityId, address, written } : null;
   };
 
   /// Lay `rewrite(agent)` over one agent of this rail's row, in the record
@@ -194,9 +212,11 @@ export function createRailWorkItem({
   /// its project and name, a workspace by the conversation it holds, which is
   /// not the workspace's id (core/cachedRows.js).
   const entityIdFor = async (standing) => {
+    if (!canRead()) return null;
     if (standing.entityId) return standing.entityId;
     if (standing.kind === "task") return standing.taskId || null;
     const entry = await cachedRouteEntry(context.deviceId, standing.feedRoute());
+    if (!canRead()) return null;
     learnWorkspaceFacts(standing, entry);
     return entry?.entityId || null;
   };
@@ -205,6 +225,7 @@ export function createRailWorkItem({
   /// durable get record; its announcement makes this reader take it up. A
   /// warm record is returned immediately while that pull is still in flight.
   const read = async (entityId) => {
+    if (!canRead()) return null;
     if (!railContext.workItem) return cachedRow(entityId);
     void readTaskRecord({ deviceId: context.deviceId, taskId: entityId, sub: "get",
       read: () => railContext.workItem(callFor()), force: true }).catch(() => null);
@@ -214,7 +235,7 @@ export function createRailWorkItem({
   const takeUpRow = async (entityId) => {
     const token = ++rowRead;
     const row = await cachedRow(entityId);
-    if (alive() && token === rowRead && watchedRowId === entityId && row) standOn(row);
+    if (canRead() && token === rowRead && watchedRowId === entityId && row) standOn(row);
   };
 
   /// One re-read at a time, and one more where something moved while it ran.
@@ -252,6 +273,11 @@ export function createRailWorkItem({
     });
   };
 
+  const watchFeed = (entityId) => {
+    const feed = READS_BOARD_RUNS.includes(context.kind) && feedAddress();
+    return feed ? subscribeCache(feed, () => void takeUpRow(entityId)) : null;
+  };
+
   /// Hear this row move. One watcher, re-pointed when the rail learns which row
   /// it is on — a branch adopted by its first message gains a row it did not
   /// have when it mounted.
@@ -272,9 +298,7 @@ export function createRailWorkItem({
     unwatchRow = address
       ? subscribeCache(address, () => void takeUpRow(entityId))
       : watchForARowOfOurOwn();
-    if (address && READS_BOARD_RUNS.includes(context.kind)) {
-      unwatchFeed = subscribeCache(feedAddress(), () => void takeUpRow(entityId));
-    }
+    if (address) unwatchFeed = watchFeed(entityId);
   };
 
   /// The workspace list moved. Read everything again, and where the sources
@@ -283,7 +307,7 @@ export function createRailWorkItem({
   const takeUpSources = async () => {
     const held = JSON.stringify(mountedSources);
     await reread();
-    if (!alive() || JSON.stringify(mountedSources) === held) return;
+    if (!canRead() || JSON.stringify(mountedSources) === held) return;
     redrawConversation();
   };
 

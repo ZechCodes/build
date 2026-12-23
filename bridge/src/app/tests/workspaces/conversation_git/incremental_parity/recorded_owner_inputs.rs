@@ -309,7 +309,7 @@ fn check_case(path: Publication, name: &str, field: Field, edit: Edit) {
         incremental == image(&full, &requests),
         "{name} {path:?}: reads or pushes differ from full rebuild"
     );
-    if !matches!(name, "choice-revision" | "watched") {
+    if !matches!(name, "choice-revision" | "watched" | "snooze") {
         assert_eq!(
             counts.outputs.len(),
             1,

@@ -39,8 +39,8 @@ x-build-method-routing:
   source: ../../../bridge/src/http/runtime.rs
   description: >-
     Unsupported methods reaching a matched lifecycle route's Axum method
-    router return 405 with Allow and an empty body. The terminal upgrade
-    route handles methods itself and returns 400 for a non-GET handshake
+    router return 405 with Allow and an empty body. The WebSocket upgrade
+    routes handle methods themselves and return 400 for a non-GET handshake
     that passes policy and Origin checks. The authenticated application
     resource matcher returns its own 405 JSON method_not_allowed with Allow.
 x-build-limits:
@@ -219,7 +219,9 @@ paths:
         the Opening identity. Its live SSE stream follows the deadline in
         force. In-flight resource requests keep their exact authority.
         A failed renewal does not extend authority. Verified revocation can
-        end the stream. An ended lifecycle cannot be revived.
+        end the stream. An ended lifecycle cannot be revived. A live Voice
+        binding survives same-identity bearer rotation with both read and
+        write scopes, while tickets issued by its old bearer are retired.
       responses:
         '200':
           description: Same Opening with its effective grant deadline.
@@ -568,6 +570,97 @@ paths:
           $ref: '#/components/responses/HeaderLimit'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /v1/voice-tickets:
+    post:
+      operationId: createVoiceTicket
+      x-build-source: ../../../bridge/src/http/runtime/voice_tickets.rs
+      description: >-
+        Enabled only on a bridge configured for live voice. The verified
+        device owner needs both bridge:read and bridge:write, the exact live
+        Opening generation and an explicit allowed HTTPS Origin. A new ticket
+        replaces the previous pending Voice ticket for this Opening. Tickets
+        expire within 15 seconds or at the earlier authority deadline. Limits
+        are 8 pending per family, 128 total, and 8 issues per family burst with
+        one refill per second. Use the fixed path without query parameters.
+      parameters:
+        - $ref: '#/components/parameters/SessionHeader'
+        - $ref: '#/components/parameters/TerminalOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [opening_generation]
+              properties:
+                opening_generation:
+                  $ref: '#/components/schemas/Handle'
+      responses:
+        '201':
+          description: Single-use Voice upgrade ticket.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ticket, expires_at, opening_generation]
+                properties:
+                  ticket:
+                    type: string
+                    pattern: '^[A-Za-z0-9_-]{43}$'
+                  expires_at:
+                    type: string
+                    format: date-time
+                  opening_generation:
+                    $ref: '#/components/schemas/Handle'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/VoiceBusy'
+        '429':
+          $ref: '#/components/responses/Overloaded'
+  /v1/voice:
+    get:
+      operationId: upgradeVoice
+      security: []
+      x-build-source: ../../../bridge/src/http/runtime/voice_tickets.rs
+      description: >-
+        Offer build.voice.v1 and ticket.<ticket> over the verified WSS
+        authority with the exact initiating Origin. The upgrade reserves both
+        socket and model capacity before spending the ticket and selects only
+        build.voice.v1. The ordered binary stream carries bounded UTF-8 JSON
+        messages up to 16 KiB across fragments without WebSocket compression.
+      parameters:
+        - $ref: '#/components/parameters/TerminalOrigin'
+        - name: Sec-WebSocket-Protocol
+          in: header
+          required: true
+          schema:
+            type: string
+          description: The build.voice.v1 and ticket.<ticket> subprotocol offers.
+      responses:
+        '101':
+          description: Switched to Voice WebSocket v1.
+          headers:
+            Sec-WebSocket-Protocol:
+              schema:
+                type: string
+                const: build.voice.v1
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredential'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/VoiceBusy'
+        '429':
+          $ref: '#/components/responses/Overloaded'
 components:
   securitySchemes:
     deviceBearer:
@@ -619,6 +712,12 @@ components:
         type: string
         format: uri
   responses:
+    VoiceBusy:
+      description: The model slot is busy. The upgrade leaves its ticket unspent.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     ContentEncodingUnsupported:
       description: content_encoding_unsupported
       content:
@@ -757,6 +856,18 @@ components:
             protocol:
               type: string
               const: build.term.v1
+        voice_websocket:
+          type: object
+          description: Present on an authorized Opening with live voice enabled.
+          additionalProperties: false
+          required: [version, protocol]
+          properties:
+            version:
+              type: integer
+              const: 1
+            protocol:
+              type: string
+              const: build.voice.v1
     Subscription:
       type: object
       additionalProperties: false

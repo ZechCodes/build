@@ -100,7 +100,7 @@ async fn test_admission(
 ) -> Response {
     // This transport-only fixture models one issued Origin. The mounted
     // runtime tests run the same vectors with a real ticket and redemption.
-    match crate::http::policy::terminal_origin(&request) {
+    match crate::http::policy::socket_origin(&request) {
         Ok(origin) if origin.caller() == "https://app.test" => {}
         Ok(_) => return crate::http::policy::origin_forbidden(),
         Err(refusal) => return *refusal,
@@ -173,6 +173,27 @@ async fn run_test_socket(
     }
 }
 
+async fn test_voice_admission(
+    State(witness): State<Arc<Witness>>,
+    Extension(upgrade): Extension<TerminalUpgrade>,
+    Extension(authority): Extension<OutputAuthority>,
+    mut request: Request,
+) -> Response {
+    let handshake = match Handshake::parse_voice(&request) {
+        Ok(handshake) => handshake,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let reservation = Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+    upgrade
+        .accept_voice(
+            &mut request,
+            handshake,
+            Arc::new(reservation),
+            move |socket| Box::pin(run_test_socket(socket, witness, authority)),
+        )
+        .into_response()
+}
+
 struct Server {
     port: u16,
     client: TlsConnector,
@@ -199,6 +220,7 @@ impl Server {
         });
         let router = Router::new()
             .route(PATH, any(test_admission))
+            .route(super::VOICE_PATH, any(test_voice_admission))
             .route("/ordinary", axum::routing::get(|| async { "ordinary" }))
             .with_state(witness.clone());
         let origin = format!("https://localhost:{port}");
@@ -682,6 +704,51 @@ async fn the_codec_checks_aggregate_fragment_length() {
                 .unwrap();
         }
     }
+    server.join().await;
+}
+
+#[tokio::test]
+async fn voice_upgrade_has_its_own_protocol_and_aggregate_limit() {
+    let server = Server::start(Mode::Echo).await;
+    let mut headers = server.family_headers(0);
+    assert_eq!(
+        status(&server.request(super::VOICE_PATH, &headers).await),
+        400
+    );
+    headers.insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        format!(
+            "{}, ticket.{}",
+            super::VOICE_PROTOCOL,
+            URL_SAFE_NO_PAD.encode([0; 32])
+        )
+        .parse()
+        .unwrap(),
+    );
+    // Browsers offer this by default. The server must never negotiate it.
+    headers.insert(
+        header::SEC_WEBSOCKET_EXTENSIONS,
+        "permessage-deflate".parse().unwrap(),
+    );
+    assert_eq!(status(&server.request(PATH, &headers).await), 400);
+    assert_eq!(
+        status(&server.request("/v1/voice?ticket=test", &headers).await),
+        400
+    );
+
+    let mut stream = server.connect().await;
+    write_request(&mut stream, super::VOICE_PATH, &headers).await;
+    let head = read_head(&mut stream).await;
+    assert_eq!(status(&head), 101);
+    let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+    assert!(head.contains("sec-websocket-protocol: build.voice.v1"));
+    assert!(!head.contains("sec-websocket-extensions"));
+    let mut socket = WebSocketStream::from_raw_socket(stream, Role::Client, None).await;
+    assert_echo(&mut socket, vec![5; 16 * 1024]).await;
+    send_fragments(&mut socket, &[8192.into(), 8193.into()]).await;
+    timeout(TEST_TIMEOUT, server.witness.oversized.notified())
+        .await
+        .unwrap();
     server.join().await;
 }
 

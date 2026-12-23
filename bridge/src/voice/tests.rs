@@ -1,0 +1,110 @@
+use super::wire::{ClientFrame, Wire, BLOCK_BYTES};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::json;
+use uuid::Uuid;
+
+#[test]
+fn rejects_wrong_stream_replay_unknown_fields_and_noncanonical_audio() {
+    let stream = Uuid::new_v4();
+    let mut wire = Wire::new(stream);
+    let mut frame = json!({
+        "v": 1, "stream": stream.to_string(), "seq": 0, "kind": "input_audio_buffer.append", "start": 0,
+        "audio": STANDARD.encode([27; BLOCK_BYTES]),
+    });
+    let encode = |value: &serde_json::Value| serde_json::to_vec(value).unwrap();
+
+    frame["stream"] = json!(Uuid::new_v4().to_string());
+    assert!(wire.receive(&encode(&frame)).is_err());
+    frame["stream"] = json!(stream.to_string());
+    frame["extra"] = json!(42);
+    assert!(wire.receive(&encode(&frame)).is_err());
+    frame.as_object_mut().unwrap().remove("extra");
+    let pcm = frame["audio"].take();
+    frame["audio"] = json!("//");
+    assert!(wire.receive(&encode(&frame)).is_err());
+    frame["audio"] = pcm;
+    assert!(matches!(wire.receive(&encode(&frame)).unwrap(),
+        ClientFrame::Input { start: 0, pcm } if pcm == vec![27; BLOCK_BYTES]));
+    assert!(wire.receive(&encode(&frame)).is_err());
+}
+
+#[test]
+fn rejects_oversized_input_before_parsing() {
+    let mut wire = Wire::new(Uuid::new_v4());
+    assert!(wire.receive(&vec![b' '; 16 * 1024 + 1]).is_err());
+}
+
+#[tokio::test]
+async fn voice_passes_marked_audio_while_app_lock_is_held() {
+    use super::{send_synthetic_response, synthetic_provider, VoiceService};
+    use crate::app::AppState;
+    use futures_util::{SinkExt, StreamExt};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use tokio_tungstenite::{
+        tungstenite::{protocol::Role, Message},
+        WebSocketStream,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AppState::new(
+        tmp.path(),
+        tmp.path().join("worktrees"),
+        "main",
+        true,
+        "test.sock",
+    )
+    .shared();
+    let (held, wait_held) = mpsc::channel();
+    let (release, wait_release) = mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _guard = app.lock().unwrap();
+        held.send(()).unwrap();
+        let _ = wait_release.recv();
+    });
+    wait_held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    timeout(Duration::from_secs(5), async {
+        let (port, provider) = synthetic_provider().await;
+        let (bridge, client) = tokio::io::duplex(32 * 1024);
+        let service = VoiceService::for_test(port);
+        let task = tokio::spawn(async move {
+            let permit = service.reserve().unwrap();
+            let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+            service.run(&mut socket, permit, || true).await;
+            assert!(!service.is_busy());
+        });
+        let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let mut provider = provider.await.unwrap();
+        let ready = browser.next().await.unwrap().unwrap();
+        let ready: serde_json::Value = serde_json::from_slice(&ready.into_data()).unwrap();
+        assert_eq!(ready["kind"], "session.created");
+
+        let marker = STANDARD.encode([91; BLOCK_BYTES]);
+        let input = json!({
+            "v":1, "stream":ready["stream"], "seq":0, "kind":"input_audio_buffer.append",
+            "start":0, "audio":marker,
+        });
+        browser
+            .send(Message::Binary(serde_json::to_vec(&input).unwrap()))
+            .await
+            .unwrap();
+        let mic = provider.next().await.unwrap().unwrap();
+        let mic: serde_json::Value = serde_json::from_str(mic.to_text().unwrap()).unwrap();
+        assert_eq!(mic["audio"], marker);
+
+        send_synthetic_response(&mut provider, 35).await;
+        let reply = browser.next().await.unwrap().unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&reply.into_data()).unwrap();
+        assert_eq!(reply["kind"], "response.output_audio.delta");
+        assert_eq!(reply["delta"], STANDARD.encode([35; BLOCK_BYTES]));
+        drop(browser);
+        task.await.unwrap();
+    })
+    .await
+    .unwrap();
+
+    release.send(()).unwrap();
+    holder.join().unwrap();
+}

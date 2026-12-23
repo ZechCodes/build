@@ -42,6 +42,7 @@ pub const MAX_LIFECYCLE_BYTES: usize = 64 * 1024;
 pub const MAX_DISCOVERY_BYTES: usize = 16 * 1024;
 pub const MAX_SOCKETS: usize = 128;
 pub const MAX_TERMINAL_SOCKETS: usize = 16;
+pub(crate) const MAX_VOICE_SOCKETS: usize = 2;
 pub const MAX_FAMILY_TERMINAL_SOCKETS: usize = 8;
 pub const MAX_TERMINAL_CLIENT_BYTES: usize = 128 * 1024;
 pub const TERMINAL_CODEC_BYTES: usize = 1024 * 1024;

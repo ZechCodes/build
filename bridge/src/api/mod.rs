@@ -100,7 +100,8 @@ use std::collections::BTreeSet;
 /// 3.60.0 marks the models that listen to recordings, `audio_input` (#261).
 /// 3.61.0 adds `device.metrics_history` (#276) and a project's activity and
 /// disk use (#277).
-pub const API_VERSION: &str = "3.61.0";
+/// 3.62.0 adds experimental Voice WSS to authorized, opted-in HTTPS Openings.
+pub const API_VERSION: &str = "3.62.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

@@ -28,7 +28,7 @@ use tokio::{sync::Notify, time::Instant};
 
 use super::{
     auth_refusal, bearer, body_refusal, grant_expiry, refusal, resource_opening,
-    resource_session_id, AuthError, HttpResult, HttpState, ResourceOpening, VerifiedAuthority,
+    resource_session_id, HttpResult, HttpState, ResourceOpening, VerifiedAuthority,
     LIFECYCLE_BYTES,
 };
 use crate::execution::session::{
@@ -38,7 +38,7 @@ use crate::execution::session::{
 use crate::http::{
     limits::TerminalSocketReservation,
     listener::{terminal_upgrade::TerminalUpgrade, OutputAuthority},
-    policy::{self, TerminalOrigin},
+    policy::{self, SocketOrigin},
 };
 
 pub(super) const PATH: &str = "/v1/terminal-tickets";
@@ -50,19 +50,6 @@ const MAX_PENDING_GLOBAL: usize = 128;
 const ISSUE_BURST: u32 = 8;
 const ISSUE_INTERVAL: Duration = Duration::from_millis(1_000);
 type TicketDigest = [u8; 32];
-
-impl VerifiedAuthority {
-    fn ensure_terminal_scope(&self) -> Result<(), AuthError> {
-        self.ensure_scope("bridge:read")?;
-        self.ensure_scope("bridge:write")
-    }
-
-    fn same_terminal_credential(&self, other: &Self) -> bool {
-        self.identity == other.identity
-            && self.credential_digest == other.credential_digest
-            && self.scopes == other.scopes
-    }
-}
 
 #[derive(Default)]
 pub(super) struct TerminalTickets {
@@ -201,6 +188,7 @@ impl TerminalTickets {
         &self,
         fresh: &VerifiedAuthority,
         resume: impl FnOnce() -> HttpResult<SessionLease>,
+        renew_voice: impl FnOnce(&SessionLease),
     ) -> HttpResult<SessionLease> {
         let mut registry = self.registry.lock().unwrap();
         let session = resume()?;
@@ -211,14 +199,15 @@ impl TerminalTickets {
         session
             .opening()
             .while_open(|| {
-                let terminal_scope = fresh.ensure_terminal_scope().is_ok();
+                let terminal_scope = fresh.ensure_interactive_scope().is_ok();
                 registry.pending.retain(|_, ticket| {
                     !ticket.session.opening().is(session.opening())
-                        || (terminal_scope && ticket.authority.same_terminal_credential(fresh))
+                        || (terminal_scope && ticket.authority.same_credential(fresh))
                 });
                 if let Some(proof) = proof {
                     proof.renew(fresh);
                 }
+                renew_voice(&session);
             })
             .ok_or_else(invalid)?;
         Ok(session)
@@ -246,14 +235,14 @@ async fn issue_response(state: &HttpState, request: Request<Body>) -> HttpResult
     if request.uri().query().is_some() {
         return Err(refusal(StatusCode::BAD_REQUEST, "invalid_request").into());
     }
-    let origin = policy::terminal_origin(&request)?;
+    let origin = policy::socket_origin(&request)?;
     let bearer = bearer(request.headers()).ok_or_else(invalid)?;
     let session_id = resource_session_id(request.headers())?;
     let authority = state
         .verify_bearer(bearer, request.extensions())
         .await
         .map_err(auth_refusal)?;
-    authority.ensure_terminal_scope().map_err(auth_refusal)?;
+    authority.ensure_interactive_scope().map_err(auth_refusal)?;
     if !origin.matches_bridge(&authority.identity.origin) {
         return Err(policy::authority_mismatch().into());
     }
@@ -374,7 +363,7 @@ fn issue_output(
 pub(super) fn redeem(
     state: &HttpState,
     token: &[u8; TOKEN_BYTES],
-    origin: TerminalOrigin<'_>,
+    origin: SocketOrigin<'_>,
     sink: Arc<dyn EventSink>,
     reserve: impl FnOnce(&str) -> HttpResult<TerminalSocketReservation>,
 ) -> HttpResult<TerminalAdmission> {
@@ -407,7 +396,7 @@ pub(super) fn redeem(
 fn validate_redemption(
     state: &HttpState,
     ticket: &PendingTicket,
-    origin: TerminalOrigin<'_>,
+    origin: SocketOrigin<'_>,
 ) -> HttpResult<()> {
     if !state.accepting.load(Ordering::SeqCst) {
         return Err(invalid());
@@ -536,8 +525,8 @@ impl TerminalProof {
         match proof.as_mut() {
             Some(old)
                 if old.is_live()
-                    && old.same_terminal_credential(fresh)
-                    && fresh.ensure_terminal_scope().is_ok() =>
+                    && old.same_credential(fresh)
+                    && fresh.ensure_interactive_scope().is_ok() =>
             {
                 if fresh.deadline > old.deadline {
                     *old = fresh.clone();

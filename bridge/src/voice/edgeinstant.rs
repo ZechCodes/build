@@ -1,0 +1,526 @@
+//! Narrow bridge-side client for the EdgeInstant duplex loopback protocol.
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::{
+    stream::{SplitSink, SplitStream},
+    SinkExt, StreamExt,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::net::{Ipv4Addr, SocketAddrV4};
+use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio::time::{timeout, Instant};
+use tokio_tungstenite::{
+    client_async_with_config,
+    tungstenite::protocol::WebSocketConfig,
+    tungstenite::{http::StatusCode, Error as SocketError, Message},
+    WebSocketStream,
+};
+
+const RATE: u32 = 24_000;
+const MAX_INPUT_BYTES: usize = RATE as usize * 2 * 40 / 1000;
+const MAX_OUTPUT_SAMPLES: u64 = RATE as u64 / 2;
+const MAX_MESSAGE_BYTES: usize = 256 * 1024;
+const MAX_PROVIDER_EVENTS_PER_SECOND: u16 = 128;
+const MAX_SAFE_COUNTER: u64 = (1 << 53) - 1;
+const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
+type Socket = WebSocketStream<TcpStream>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderError {
+    Unavailable,
+    NotReady,
+    Busy,
+    Protocol,
+    Stalled,
+    Closed,
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub enum ProviderEvent {
+    Audio { turn: u64, start: u64, pcm: Vec<u8> },
+    Interrupt(Interruption),
+    Finished { turn: u64 },
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub struct Interruption {
+    pub turn: u64,
+    emitted_samples: u64,
+    item_id: String,
+}
+
+pub struct ProviderInput {
+    socket: SplitSink<Socket, Message>,
+}
+
+pub struct ProviderOutput {
+    socket: SplitStream<Socket>,
+    turn: Option<Turn>,
+    last_turn: u64,
+    events: EventBudget,
+}
+
+/// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
+/// The caller owns the slot and both socket halves for the same lifetime.
+pub async fn connect(port: u16) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
+    if port < 1024 {
+        return Err(ProviderError::Unavailable);
+    }
+    timeout(SETUP_TIMEOUT, connect_and_configure(port))
+        .await
+        .map_err(|_| ProviderError::Unavailable)?
+}
+
+async fn connect_and_configure(
+    port: u16,
+) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
+    check_readiness(port).await?;
+    let tcp = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+        .await
+        .map_err(|_| ProviderError::Unavailable)?;
+    tcp.set_nodelay(true)
+        .map_err(|_| ProviderError::Unavailable)?;
+    let config = WebSocketConfig {
+        write_buffer_size: 0,
+        max_write_buffer_size: 8 * 1024,
+        max_message_size: Some(MAX_MESSAGE_BYTES),
+        max_frame_size: Some(MAX_MESSAGE_BYTES),
+        accept_unmasked_frames: false,
+        ..WebSocketConfig::default()
+    };
+    let url = format!("ws://127.0.0.1:{port}/v1/realtime");
+    let (socket, _) = client_async_with_config(url, tcp, Some(config))
+        .await
+        .map_err(upgrade_error)?;
+    let (sink, stream) = socket.split();
+    let mut input = ProviderInput { socket: sink };
+    let mut output = ProviderOutput {
+        socket: stream,
+        turn: None,
+        last_turn: 0,
+        events: EventBudget::new(),
+    };
+    verify_created(&output.next_text().await?)?;
+    input
+        .send(json!({
+            "type":"session.update",
+            "session":{
+                "type":"realtime", "tools":[], "tool_choice":"none",
+                "audio":{"input":{"format":{"type":"audio/pcm","rate":RATE}}}
+            }
+        }))
+        .await?;
+    verify_configured(&output.next_text().await?)?;
+    Ok((input, output))
+}
+
+async fn check_readiness(port: u16) -> Result<(), ProviderError> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| ProviderError::Unavailable)?;
+    let response = client
+        .get(format!("http://127.0.0.1:{port}/readyz"))
+        .send()
+        .await
+        .map_err(|_| ProviderError::Unavailable)?;
+    match response.status() {
+        StatusCode::OK => Ok(()),
+        StatusCode::SERVICE_UNAVAILABLE => Err(ProviderError::NotReady),
+        _ => Err(ProviderError::Unavailable),
+    }
+}
+
+fn upgrade_error(error: SocketError) -> ProviderError {
+    match error {
+        SocketError::Http(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
+            ProviderError::Busy
+        }
+        _ => ProviderError::Unavailable,
+    }
+}
+
+impl ProviderInput {
+    pub async fn send_audio(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
+        require(!pcm.is_empty() && pcm.len().is_multiple_of(2) && pcm.len() <= MAX_INPUT_BYTES)?;
+        self.send(json!({"type":"input_audio_buffer.append","audio":STANDARD.encode(pcm)}))
+            .await
+    }
+
+    pub async fn truncate(
+        &mut self,
+        interruption: &Interruption,
+        played_samples: u64,
+    ) -> Result<(), ProviderError> {
+        let played = played_samples.min(interruption.emitted_samples);
+        // EdgeInstant may replay the previous input after a zero-length cut.
+        let audio_end_ms = (played / (u64::from(RATE) / 1000)).max(u64::from(played > 0));
+        self.send(json!({
+            "type":"conversation.item.truncate", "item_id":interruption.item_id,
+            "content_index":0, "audio_end_ms":audio_end_ms
+        }))
+        .await
+    }
+
+    async fn send(&mut self, message: Value) -> Result<(), ProviderError> {
+        timeout(
+            WRITE_TIMEOUT,
+            self.socket.send(Message::Text(message.to_string())),
+        )
+        .await
+        .map_err(|_| ProviderError::Stalled)?
+        .map_err(|_| ProviderError::Closed)
+    }
+}
+
+impl ProviderOutput {
+    pub async fn recv(&mut self) -> Result<ProviderEvent, ProviderError> {
+        loop {
+            let text = self.next_text().await?;
+            if let Some(event) = self.translate(&text)? {
+                return Ok(event);
+            }
+        }
+    }
+
+    async fn next_text(&mut self) -> Result<String, ProviderError> {
+        loop {
+            let message = self.socket.next().await.ok_or(ProviderError::Closed)?;
+            self.events.record()?;
+            match message {
+                Ok(Message::Text(text)) => return Ok(text),
+                Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+                Ok(Message::Close(_)) | Err(SocketError::ConnectionClosed | SocketError::Io(_)) => {
+                    return Err(ProviderError::Closed)
+                }
+                _ => return Err(ProviderError::Protocol),
+            }
+        }
+    }
+
+    fn translate(&mut self, text: &str) -> Result<Option<ProviderEvent>, ProviderError> {
+        match kind(text)? {
+            "response.output_item.added" => self.begin(decode(text)?),
+            "response.output_audio.delta" => self.delta(decode(text)?).map(Some),
+            "response.output_audio.done" => self.seal_audio(decode(text)?),
+            "edgeinstant.playback.stop_requested" => self.interrupt(decode(text)?).map(Some),
+            "response.done" => self.finish(decode(text)?).map(Some),
+            // A replacement reply can already be playing after a zero cut.
+            // Keep receiving its media on the newly opened turn.
+            "error" => check_provider_error(decode(text)?),
+            "response.function_call_arguments.done" | "edgeinstant.session.ignored_fields" => {
+                Err(ProviderError::Protocol)
+            }
+            // Transcript text, speech markers and standalone provider backchannels
+            // are outside the proof's identified assistant reply stream.
+            _ => Ok(None),
+        }
+    }
+
+    fn begin(&mut self, event: ItemAdded<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
+        require(
+            self.turn.is_none() && event.turn > self.last_turn && event.turn <= MAX_SAFE_COUNTER,
+        )?;
+        require(
+            event.output_index == 0
+                && event.item.kind == "message"
+                && event.item.role == "assistant",
+        )?;
+        require(valid_id(event.item.id) && valid_id(event.response_id))?;
+        self.last_turn = event.turn;
+        self.turn = Some(Turn {
+            number: event.turn,
+            item_id: event.item.id.to_owned(),
+            response_id: event.response_id.to_owned(),
+            next_sample: 0,
+            sealed: false,
+            interrupted: false,
+        });
+        Ok(None)
+    }
+
+    fn delta(&mut self, event: AudioDelta<'_>) -> Result<ProviderEvent, ProviderError> {
+        let turn = self.media_turn(&event.stream())?;
+        require(!turn.sealed && !turn.interrupted && event.rate == RATE)?;
+        let count = event
+            .sample_end
+            .checked_sub(event.sample_start)
+            .ok_or(ProviderError::Protocol)?;
+        require(event.sample_start == turn.next_sample && event.sample_end <= MAX_SAFE_COUNTER)?;
+        require((1..=MAX_OUTPUT_SAMPLES).contains(&count))?;
+        let bytes = count as usize * 2;
+        require(base64::encoded_len(bytes, true) == Some(event.delta.len()))?;
+        let pcm = STANDARD
+            .decode(event.delta)
+            .map_err(|_| ProviderError::Protocol)?;
+        require(pcm.len() == bytes)?;
+        turn.next_sample = event.sample_end;
+        Ok(ProviderEvent::Audio {
+            turn: turn.number,
+            start: event.sample_start,
+            pcm,
+        })
+    }
+
+    fn seal_audio(
+        &mut self,
+        stream: MediaStream<'_>,
+    ) -> Result<Option<ProviderEvent>, ProviderError> {
+        let turn = self.media_turn(&stream)?;
+        require(!turn.sealed)?;
+        turn.sealed = true;
+        Ok(None)
+    }
+
+    fn interrupt(&mut self, event: StopRequested<'_>) -> Result<ProviderEvent, ProviderError> {
+        let turn = self.active_turn(event.turn, event.response_id)?;
+        require(
+            !turn.interrupted
+                && event.emitted_samples == turn.next_sample
+                && event.played_samples <= turn.next_sample,
+        )?;
+        turn.interrupted = true;
+        Ok(ProviderEvent::Interrupt(Interruption {
+            turn: turn.number,
+            emitted_samples: event.emitted_samples,
+            item_id: turn.item_id.clone(),
+        }))
+    }
+
+    fn finish(&mut self, event: ResponseDone<'_>) -> Result<ProviderEvent, ProviderError> {
+        self.active_turn(event.turn, event.response.id)?;
+        require(matches!(event.response.status, "completed" | "cancelled"))?;
+        self.turn = None;
+        Ok(ProviderEvent::Finished { turn: event.turn })
+    }
+
+    fn media_turn(&mut self, stream: &MediaStream<'_>) -> Result<&mut Turn, ProviderError> {
+        let turn = self.active_turn(stream.turn, stream.response_id)?;
+        require(
+            stream.output_index == 0 && stream.content_index == 0 && stream.item_id == turn.item_id,
+        )?;
+        Ok(turn)
+    }
+
+    fn active_turn(&mut self, turn: u64, response_id: &str) -> Result<&mut Turn, ProviderError> {
+        self.turn
+            .as_mut()
+            .filter(|active| active.number == turn && active.response_id == response_id)
+            .ok_or(ProviderError::Protocol)
+    }
+}
+
+struct Turn {
+    number: u64,
+    item_id: String,
+    response_id: String,
+    next_sample: u64,
+    sealed: bool,
+    interrupted: bool,
+}
+
+struct EventBudget {
+    window: Instant,
+    count: u16,
+}
+
+impl EventBudget {
+    fn new() -> Self {
+        Self {
+            window: Instant::now(),
+            count: 0,
+        }
+    }
+
+    fn record(&mut self) -> Result<(), ProviderError> {
+        if self.window.elapsed() >= Duration::from_secs(1) {
+            *self = Self::new();
+        }
+        self.count = self.count.saturating_add(1);
+        require(self.count <= MAX_PROVIDER_EVENTS_PER_SECOND)
+    }
+}
+
+fn verify_created(text: &str) -> Result<(), ProviderError> {
+    require(kind(text)? == "session.created")?;
+    let event: Setup<'_> = decode(text)?;
+    verify_formats(&event.session)
+}
+
+fn verify_configured(text: &str) -> Result<(), ProviderError> {
+    require(kind(text)? == "session.updated")?;
+    let event: Setup<'_> = decode(text)?;
+    verify_formats(&event.session)?;
+    require(event.session.tool_choice == Some("none") && event.session.tools.is_some())
+}
+
+fn verify_formats(session: &Session<'_>) -> Result<(), ProviderError> {
+    require(
+        session.kind == "realtime"
+            && [&session.audio.input, &session.audio.output]
+                .iter()
+                .all(|channel| channel.format.kind == "audio/pcm" && channel.format.rate == RATE),
+    )
+}
+
+fn kind(text: &str) -> Result<&str, ProviderError> {
+    #[derive(Deserialize)]
+    struct Kind<'a> {
+        #[serde(rename = "type")]
+        value: &'a str,
+    }
+    Ok(decode::<Kind<'_>>(text)?.value)
+}
+
+fn decode<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, ProviderError> {
+    serde_json::from_str(text).map_err(|_| ProviderError::Protocol)
+}
+
+fn require(condition: bool) -> Result<(), ProviderError> {
+    condition.then_some(()).ok_or(ProviderError::Protocol)
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+}
+
+fn check_provider_error(event: ErrorEvent<'_>) -> Result<Option<ProviderEvent>, ProviderError> {
+    require(
+        event.error.kind == "invalid_request_error"
+            && event.error.code == "conversation_already_has_active_response",
+    )?;
+    Ok(None)
+}
+
+#[derive(Deserialize)]
+struct ErrorEvent<'a> {
+    #[serde(borrow)]
+    error: ErrorDetail<'a>,
+}
+
+#[derive(Deserialize)]
+struct ErrorDetail<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    code: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Setup<'a> {
+    #[serde(borrow)]
+    session: Session<'a>,
+}
+
+#[derive(Deserialize)]
+struct Session<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(borrow)]
+    audio: AudioFormat<'a>,
+    tool_choice: Option<&'a str>,
+    tools: Option<[serde::de::IgnoredAny; 0]>,
+}
+
+#[derive(Deserialize)]
+struct AudioFormat<'a> {
+    #[serde(borrow)]
+    input: Channel<'a>,
+    #[serde(borrow)]
+    output: Channel<'a>,
+}
+
+#[derive(Deserialize)]
+struct Channel<'a> {
+    #[serde(borrow)]
+    format: Format<'a>,
+}
+
+#[derive(Deserialize)]
+struct Format<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    rate: u32,
+}
+
+#[derive(Deserialize)]
+struct ItemAdded<'a> {
+    turn: u64,
+    response_id: &'a str,
+    output_index: u8,
+    #[serde(borrow)]
+    item: Item<'a>,
+}
+
+#[derive(Deserialize)]
+struct Item<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    role: &'a str,
+}
+
+#[derive(Deserialize)]
+struct AudioDelta<'a> {
+    turn: u64,
+    response_id: &'a str,
+    item_id: &'a str,
+    output_index: u8,
+    content_index: u8,
+    rate: u32,
+    sample_start: u64,
+    sample_end: u64,
+    delta: &'a str,
+}
+
+impl AudioDelta<'_> {
+    fn stream(&self) -> MediaStream<'_> {
+        MediaStream {
+            turn: self.turn,
+            response_id: self.response_id,
+            item_id: self.item_id,
+            output_index: self.output_index,
+            content_index: self.content_index,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct MediaStream<'a> {
+    turn: u64,
+    response_id: &'a str,
+    item_id: &'a str,
+    output_index: u8,
+    content_index: u8,
+}
+
+#[derive(Deserialize)]
+struct StopRequested<'a> {
+    turn: u64,
+    response_id: &'a str,
+    emitted_samples: u64,
+    played_samples: u64,
+}
+
+#[derive(Deserialize)]
+struct ResponseDone<'a> {
+    turn: u64,
+    #[serde(borrow)]
+    response: Response<'a>,
+}
+
+#[derive(Deserialize)]
+struct Response<'a> {
+    id: &'a str,
+    status: &'a str,
+}
+
+#[cfg(test)]
+pub(super) mod tests;

@@ -1,0 +1,666 @@
+//! One-use credentials and exact Voice bindings for the HTTPS Opening.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::Duration,
+};
+
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use axum::{
+    body::Body,
+    extract::{Request, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
+
+use super::{
+    auth_refusal, bearer, body_refusal, grant_expiry, refusal, resource_opening,
+    resource_session_id, HttpResult, HttpState, ResourceOpening, VerifiedAuthority,
+};
+use crate::{
+    execution::session::{
+        AuthorizationLease, DeliveryError, EncodedEvent, EventBinding, EventSink, SessionLease,
+        StreamClass,
+    },
+    http::{
+        listener::{
+            terminal_upgrade::{Handshake, TerminalUpgrade},
+            OutputAuthority,
+        },
+        policy::{self, SocketOrigin},
+    },
+};
+
+pub(super) const TICKET_PATH: &str = "/v1/voice-tickets";
+pub(super) use crate::http::listener::terminal_upgrade::VOICE_PATH;
+const MAX_AGE: Duration = Duration::from_secs(15);
+const MAX_PENDING: usize = 128;
+const MAX_FAMILY_PENDING: usize = 8;
+const ISSUE_INTERVAL: Duration = Duration::from_secs(1);
+const ISSUE_BURST: u32 = 8;
+const TICKET_BYTES: usize = 32;
+const REQUEST_BYTES: usize = 256;
+type DigestBytes = [u8; TICKET_BYTES];
+
+pub(super) struct VoiceTickets {
+    registry: Mutex<Registry>,
+    sockets: Arc<Semaphore>,
+}
+
+impl Default for VoiceTickets {
+    fn default() -> Self {
+        Self {
+            registry: Mutex::default(),
+            sockets: Arc::new(Semaphore::new(crate::http::limits::MAX_VOICE_SOCKETS)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    pending: HashMap<DigestBytes, PendingTicket>,
+    last: HashMap<String, LastBinding>,
+    full_at: HashMap<String, Instant>,
+}
+
+struct LastBinding {
+    binding: EventBinding,
+    proof: Weak<VoiceProof>,
+}
+
+struct PendingTicket {
+    authority: VerifiedAuthority,
+    session: SessionLease,
+    generation: String,
+    origin: String,
+    expires: Instant,
+    predecessor: Option<EventBinding>,
+    mint_live: Arc<AtomicBool>,
+}
+
+impl PendingTicket {
+    fn is_live(&self, now: Instant) -> bool {
+        now < self.expires && self.session.authorization().is_valid() && self.authority.is_live()
+    }
+}
+
+impl Drop for PendingTicket {
+    fn drop(&mut self) {
+        self.mint_live.store(false, Ordering::Release);
+    }
+}
+
+impl Registry {
+    fn reap(&mut self, now: Instant) {
+        self.pending.retain(|_, ticket| ticket.is_live(now));
+        self.full_at.retain(|_, full_at| *full_at > now);
+    }
+
+    fn issue(&mut self, mut ticket: PendingTicket, now: Instant) -> HttpResult<String> {
+        self.reap(now);
+        let family = &ticket.authority.identity.family_id;
+        let previous = self.pending.iter().find_map(|(digest, pending)| {
+            pending
+                .session
+                .opening()
+                .is(ticket.session.opening())
+                .then_some(*digest)
+        });
+        let pending_family = self
+            .pending
+            .values()
+            .filter(|pending| pending.authority.identity.family_id == *family)
+            .count();
+        if previous.is_none()
+            && (pending_family >= MAX_FAMILY_PENDING || self.pending.len() >= MAX_PENDING)
+        {
+            return Err(overloaded());
+        }
+        self.charge_issue(family, now)?;
+        let mut raw = [0; TICKET_BYTES];
+        SystemRandom::new()
+            .fill(&mut raw)
+            .map_err(|_| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
+        let digest = Sha256::digest(raw).into();
+        if self.pending.contains_key(&digest) {
+            return Err(refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable").into());
+        }
+        if let Some(previous) = previous {
+            self.pending.remove(&previous);
+        }
+        ticket.predecessor = self
+            .last
+            .get(ticket.session.id())
+            .map(|last| last.binding.clone());
+        self.pending.insert(digest, ticket);
+        Ok(URL_SAFE_NO_PAD.encode(raw))
+    }
+
+    fn charge_issue(&mut self, family: &str, now: Instant) -> HttpResult<()> {
+        let next = match self.full_at.get(family) {
+            Some(&full_at) => full_at.max(now) + ISSUE_INTERVAL,
+            None if self.full_at.len() >= super::MAX_OPENINGS => return Err(overloaded()),
+            None => now + ISSUE_INTERVAL,
+        };
+        if next > now + ISSUE_INTERVAL * ISSUE_BURST {
+            return Err(overloaded());
+        }
+        self.full_at.insert(family.to_owned(), next);
+        Ok(())
+    }
+}
+
+impl VoiceTickets {
+    pub(super) fn reap(&self) {
+        self.registry.lock().unwrap().reap(Instant::now());
+    }
+
+    pub(super) fn retire(&self, session: &SessionLease) {
+        let mut registry = self.registry.lock().unwrap();
+        registry.last.remove(session.id());
+        registry
+            .pending
+            .retain(|_, ticket| !ticket.session.opening().is(session.opening()));
+    }
+
+    pub(super) fn clear(&self) {
+        *self.registry.lock().unwrap() = Registry::default();
+    }
+
+    /// PATCH orders Voice before Terminal, then the Opening output gate.
+    /// Independent mint and redemption only take their own registry.
+    pub(super) fn renew(
+        &self,
+        fresh: &VerifiedAuthority,
+        voice_scope: &AtomicBool,
+        terminal: Option<&super::terminal_tickets::TerminalTickets>,
+        resume: impl FnOnce() -> HttpResult<SessionLease>,
+    ) -> HttpResult<SessionLease> {
+        let mut registry = self.registry.lock().unwrap();
+        let mut update = |session: &SessionLease| {
+            voice_scope.store(fresh.ensure_interactive_scope().is_ok(), Ordering::Release);
+            registry.renew(session, fresh);
+        };
+        if let Some(terminal) = terminal {
+            terminal.renew(fresh, resume, update)
+        } else {
+            let session = resume()?;
+            session
+                .opening()
+                .while_open(|| update(&session))
+                .ok_or_else(invalid)?;
+            Ok(session)
+        }
+    }
+
+    fn redeem<P>(
+        &self,
+        state: &HttpState,
+        token: &[u8; TICKET_BYTES],
+        origin: SocketOrigin<'_>,
+        reserve_model: impl FnOnce() -> HttpResult<P>,
+    ) -> HttpResult<(VoiceAdmission, P)> {
+        let digest: DigestBytes = Sha256::digest(token).into();
+        let mut registry = self.registry.lock().unwrap();
+        registry.reap(Instant::now());
+        let ticket = registry.pending.get(&digest).ok_or_else(invalid)?;
+        validate_redemption(state, ticket, origin)?;
+        let socket_permit = self
+            .sockets
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| overloaded())?;
+        let model_permit = reserve_model()?;
+        let admission = bind(state, ticket, socket_permit)?;
+        registry.pending.remove(&digest);
+        registry.last.insert(
+            admission.session.id().into(),
+            LastBinding {
+                binding: admission.binding.clone(),
+                proof: Arc::downgrade(&admission.proof),
+            },
+        );
+        Ok((admission, model_permit))
+    }
+}
+
+impl Registry {
+    fn renew(&mut self, session: &SessionLease, fresh: &VerifiedAuthority) {
+        let scoped = fresh.ensure_interactive_scope().is_ok();
+        self.pending.retain(|_, ticket| {
+            !ticket.session.opening().is(session.opening())
+                || (scoped && ticket.authority.same_credential(fresh))
+        });
+        if let Some(proof) = self
+            .last
+            .get(session.id())
+            .and_then(|last| last.proof.upgrade())
+        {
+            proof.renew(fresh);
+        }
+    }
+}
+
+fn validate_redemption(
+    state: &HttpState,
+    ticket: &PendingTicket,
+    origin: SocketOrigin<'_>,
+) -> HttpResult<()> {
+    if !origin.matches_bridge(&ticket.authority.identity.origin) {
+        return Err(policy::authority_mismatch().into());
+    }
+    if ticket.origin != origin.caller() {
+        return Err(policy::origin_forbidden().into());
+    }
+    let openings = state.openings.lock().unwrap();
+    let mounted = openings.get(ticket.session.id()).ok_or_else(invalid)?;
+    if !mounted.session.opening().is(ticket.session.opening())
+        || mounted.generation != ticket.generation
+        || mounted.identity != ticket.authority.identity
+        || !mounted.voice_scope.load(Ordering::Acquire)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn bind(
+    state: &HttpState,
+    ticket: &PendingTicket,
+    socket_permit: OwnedSemaphorePermit,
+) -> HttpResult<VoiceAdmission> {
+    let binding = state
+        .execution
+        .sessions()
+        .replace_events_if(
+            &ticket.session,
+            StreamClass::Voice,
+            ticket.predecessor.as_ref(),
+            Arc::new(NoEvents),
+            || state.accepting.load(Ordering::SeqCst) && ticket.is_live(Instant::now()),
+        )
+        .map_err(|_| invalid())?;
+    Ok(VoiceAdmission {
+        session: ticket.session.clone(),
+        binding,
+        lifecycle: ticket.session.authorization(),
+        proof: Arc::new(VoiceProof {
+            authority: Mutex::new(Some(ticket.authority.clone())),
+            changed: Notify::new(),
+        }),
+        accepting: state.accepting.clone(),
+        socket_permit: Arc::new(socket_permit),
+    })
+}
+
+struct NoEvents;
+
+impl EventSink for NoEvents {
+    fn is_live(&self) -> bool {
+        false
+    }
+
+    fn try_send(&self, _event: EncodedEvent) -> Result<(), DeliveryError> {
+        Err(DeliveryError::Closed)
+    }
+}
+
+struct VoiceProof {
+    authority: Mutex<Option<VerifiedAuthority>>,
+    changed: Notify,
+}
+
+impl VoiceProof {
+    fn current(&self) -> Option<VerifiedAuthority> {
+        self.authority
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(VerifiedAuthority::is_live)
+    }
+
+    fn is_live(&self) -> bool {
+        self.authority
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(VerifiedAuthority::is_live)
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.authority
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|proof| proof.deadline)
+    }
+
+    fn renew(&self, fresh: &VerifiedAuthority) {
+        let mut proof = self.authority.lock().unwrap();
+        match proof.as_mut() {
+            // Revalidation has already refreshed the verified issuer evidence.
+            // A rotated token with the same authority keeps this conversation.
+            Some(old)
+                if old.is_live()
+                    && old.identity == fresh.identity
+                    && fresh.ensure_interactive_scope().is_ok() =>
+            {
+                if !old.same_credential(fresh) || fresh.deadline > old.deadline {
+                    *old = fresh.clone();
+                }
+            }
+            _ => *proof = None,
+        }
+        self.changed.notify_waiters();
+    }
+}
+
+struct VoiceAdmission {
+    session: SessionLease,
+    binding: EventBinding,
+    lifecycle: AuthorizationLease,
+    proof: Arc<VoiceProof>,
+    accepting: Arc<AtomicBool>,
+    socket_permit: Arc<OwnedSemaphorePermit>,
+}
+
+impl VoiceAdmission {
+    fn is_live(&self) -> bool {
+        self.accepting.load(Ordering::SeqCst)
+            && self.binding.is_current()
+            && self.lifecycle.is_valid()
+            && self.proof.is_live()
+    }
+
+    fn deadline(&self) -> Instant {
+        self.proof
+            .deadline()
+            .zip(self.lifecycle.deadline())
+            .map(|(proof, lifecycle)| proof.min(lifecycle))
+            .unwrap_or_else(Instant::now)
+    }
+
+    async fn ended(&self) {
+        loop {
+            let changed = self.proof.changed.notified();
+            let Some(proof) = self.proof.current() else {
+                return;
+            };
+            let revoked = proof.changed.notified();
+            if !self.is_live() {
+                return;
+            }
+            tokio::select! {
+                _ = changed => {},
+                _ = revoked => {},
+                _ = self.session.opening().closed() => return,
+                _ = tokio::time::sleep_until(self.deadline()) => {},
+            }
+        }
+    }
+}
+
+impl Drop for VoiceAdmission {
+    fn drop(&mut self) {
+        self.binding.close();
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssueRequest {
+    opening_generation: String,
+}
+
+pub(super) async fn create(State(state): State<HttpState>, request: Request) -> Response {
+    let Some(mount) = &state.voice else {
+        return *invalid();
+    };
+    issue_response(&state, &mount.tickets, request, || mount.service.is_busy())
+        .await
+        .unwrap_or_else(|error| *error)
+}
+
+async fn issue_response(
+    state: &HttpState,
+    tickets: &VoiceTickets,
+    request: Request,
+    model_busy: impl FnOnce() -> bool,
+) -> HttpResult<Response> {
+    if !state.accepting.load(Ordering::SeqCst) {
+        return Err(invalid());
+    }
+    if request.uri().query().is_some() {
+        return Err(refusal(StatusCode::BAD_REQUEST, "invalid_request").into());
+    }
+    let origin = policy::socket_origin(&request)?;
+    let bearer = bearer(request.headers()).ok_or_else(invalid)?;
+    let session_id = resource_session_id(request.headers())?;
+    let authority = state
+        .verify_bearer(bearer, request.extensions())
+        .await
+        .map_err(auth_refusal)?;
+    authority.ensure_interactive_scope().map_err(auth_refusal)?;
+    if !origin.matches_bridge(&authority.identity.origin) {
+        return Err(policy::authority_mismatch().into());
+    }
+    let opening = resource_opening(state, session_id, &authority)?;
+    let initiating_origin = origin.caller().to_owned();
+    let output = extension::<OutputAuthority>(&request)?;
+    let body = crate::http::body::read_json_authorized(
+        request.into_body(),
+        REQUEST_BYTES,
+        authority.deadline,
+        || opening.authorization.is_valid(),
+    )
+    .await
+    .map_err(body_refusal)?;
+    let body: IssueRequest = serde_json::from_value(body)
+        .map_err(|_| refusal(StatusCode::BAD_REQUEST, "invalid_request"))?;
+    if opening.generation != body.opening_generation {
+        return Err(invalid());
+    }
+    let issued = mint(
+        state,
+        tickets,
+        &opening,
+        authority,
+        initiating_origin,
+        model_busy,
+    )?;
+    Ok(issue_output(opening, output, issued))
+}
+
+struct IssuedTicket {
+    token: String,
+    expires: Instant,
+    live: Arc<AtomicBool>,
+}
+
+fn mint(
+    state: &HttpState,
+    tickets: &VoiceTickets,
+    opening: &ResourceOpening,
+    authority: VerifiedAuthority,
+    origin: String,
+    model_busy: impl FnOnce() -> bool,
+) -> HttpResult<IssuedTicket> {
+    let mut registry = tickets.registry.lock().unwrap();
+    opening
+        .session
+        .opening()
+        .while_open(|| {
+            let now = Instant::now();
+            let expires = authority
+                .deadline
+                .min(
+                    opening
+                        .session
+                        .authorization()
+                        .deadline()
+                        .ok_or_else(invalid)?,
+                )
+                .min(now + MAX_AGE);
+            let live = Arc::new(AtomicBool::new(true));
+            let ticket = PendingTicket {
+                authority,
+                session: opening.session.clone(),
+                generation: opening.generation.clone(),
+                origin,
+                expires,
+                predecessor: None,
+                mint_live: live.clone(),
+            };
+            if !state.accepting.load(Ordering::SeqCst) || !ticket.is_live(now) {
+                return Err(invalid());
+            }
+            if !opening.voice_scope.load(Ordering::Acquire) {
+                return Err(auth_refusal(super::AuthError::ForbiddenScope).into());
+            }
+            if model_busy()
+                || registry
+                    .last
+                    .get(ticket.session.id())
+                    .and_then(|last| last.proof.upgrade())
+                    .is_some_and(|proof| proof.is_live())
+            {
+                return Err(busy());
+            }
+            let token = registry.issue(ticket, now)?;
+            Ok(IssuedTicket {
+                token,
+                expires,
+                live,
+            })
+        })
+        .ok_or_else(invalid)?
+}
+
+fn issue_output(
+    opening: ResourceOpening,
+    output: OutputAuthority,
+    issued: IssuedTicket,
+) -> Response {
+    let IssuedTicket {
+        token,
+        expires,
+        live,
+    } = issued;
+    let body = json!({
+        "ticket": token,
+        "expires_at": grant_expiry(expires),
+        "opening_generation": opening.generation,
+    });
+    let lifecycle = opening.session.authorization();
+    let fence = output.bind(
+        Arc::new(move || {
+            live.load(Ordering::Acquire) && lifecycle.is_valid() && opening.authorization.is_valid()
+        }),
+        Arc::new(move || expires),
+        opening.session.opening().clone(),
+    );
+    let bytes = crate::http::body::authority_bytes(
+        serde_json::to_vec(&body).expect("Voice ticket reply is plain JSON"),
+        fence,
+    );
+    (
+        StatusCode::CREATED,
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        Body::from(bytes),
+    )
+        .into_response()
+}
+
+pub(super) async fn upgrade(State(state): State<HttpState>, request: Request) -> Response {
+    upgrade_response(&state, request).unwrap_or_else(|error| *error)
+}
+
+fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Response> {
+    let mount = state.voice.as_ref().ok_or_else(invalid)?;
+    let origin = policy::socket_origin(&request)?;
+    let handshake = Handshake::parse_voice(&request).map_err(upgrade_refusal)?;
+    let output = extension::<OutputAuthority>(&request)?;
+    let upgrade = extension::<TerminalUpgrade>(&request)?;
+    let service = mount.service.clone();
+    let (admission, model_permit) =
+        mount
+            .tickets
+            .redeem(state, handshake.ticket(), origin, || {
+                service.reserve().ok_or_else(busy)
+            })?;
+    let admission = Arc::new(admission);
+    let run = admission.clone();
+    let response = upgrade
+        .accept_voice(
+            &mut request,
+            handshake,
+            admission.socket_permit.clone(),
+            move |socket| {
+                Box::pin(async move {
+                    tokio::select! {
+                        biased;
+                        _ = run.ended() => {},
+                        _ = service.run(socket, model_permit, || run.is_live()) => {},
+                    }
+                })
+            },
+        )
+        .map_err(upgrade_refusal)?;
+    super::observe_output(state, &output);
+    output.limit_voice_stall();
+    let opening = admission.session.opening().clone();
+    let deadline = admission.clone();
+    output.bind(
+        Arc::new(move || admission.is_live()),
+        Arc::new(move || deadline.deadline()),
+        opening,
+    );
+    Ok(response)
+}
+
+fn extension<T: Clone + Send + Sync + 'static>(request: &Request) -> HttpResult<T> {
+    request
+        .extensions()
+        .get::<T>()
+        .cloned()
+        .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable").into())
+}
+
+fn upgrade_refusal(
+    error: crate::http::listener::terminal_upgrade::UpgradeRefusal,
+) -> Box<Response> {
+    Box::new(error.into_response())
+}
+
+fn invalid() -> Box<Response> {
+    refusal(StatusCode::UNAUTHORIZED, "invalid_credential").into()
+}
+
+fn overloaded() -> Box<Response> {
+    refusal(StatusCode::TOO_MANY_REQUESTS, "overloaded").into()
+}
+
+fn busy() -> Box<Response> {
+    refusal(StatusCode::CONFLICT, "busy").into()
+}
+
+#[cfg(test)]
+mod tests;

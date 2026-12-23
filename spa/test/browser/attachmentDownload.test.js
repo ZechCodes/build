@@ -84,6 +84,21 @@ const settled = (page) => page.waitForFunction(() => {
   return still > 20;
 });
 
+/** Runs in the page: which of a chip and its download icon a scrolling
+ *  ancestor or the window still cuts off. */
+const outsideItsRow = (chip) => {
+  const frames = [{ left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight }];
+  for (let node = chip.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== "visible") frames.push(node.getBoundingClientRect());
+  }
+  const cutOff = (part) => {
+    const box = part.getBoundingClientRect();
+    return frames.some((frame) => box.left < frame.left - 1 || box.right > frame.right + 1
+      || box.top < frame.top - 1 || box.bottom > frame.bottom + 1);
+  };
+  return [chip, chip.querySelector(".thread-attachment-download svg")].filter(cutOff).map((part) => part.outerHTML);
+};
+
 const apart = (one, other) => one.x + one.width <= other.x || other.x + other.width <= one.x
   || one.y + one.height <= other.y || other.y + other.height <= one.y;
 
@@ -262,7 +277,11 @@ for (const surface of SURFACES) {
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
       expect(await focused(tile(0))).toBe(true);
-      await page.locator("button.thread-attachment").focus();
+      const chip = page.locator("button.thread-attachment");
+      for (let stop = 0; stop < 3; stop += 1) await page.keyboard.press("Tab");
+      expect(await focused(chip), "Tab reaches the audio after the three previews").toBe(true);
+      await expect.poll(() => chip.evaluate(outsideItsRow), "the chip and its icon scroll fully into view").toEqual([]);
+      await captureLayout(page, `task353-${surface.replace(" ", "-")}-desktop-audio-focused.png`);
       await saves(page, MEMO, () => page.keyboard.press("Enter"));
     }, SCREENS[1]);
   }, 60_000);

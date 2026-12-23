@@ -63,6 +63,12 @@ export async function clearFlowPage(page) {
 
 /** Open the current page’s overview through the header menu. */
 export async function openFlowOverview(page) {
+  // These fixtures otherwise mount a static toolbar for their own triggers.
+  await page.evaluate(async () => {
+    const { toolbar } = window.__layoutModules;
+    await toolbar.initToolbar();
+    toolbar.toolbarRouteChanged();
+  });
   await clearFlowPage(page);
   await openAgentsOverview(page);
   await page.locator(".rail-overview-list").waitFor();
@@ -328,7 +334,6 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
   app.App.gated = false;
   await inboxShell.initInboxRail();
   await feed.startFeed();
-  await window.__layoutModules.toolbar.initToolbar();
   shell.standShell(app.App.route);
   inboxShell.inboxRouteChanged();
   await project.renderProject();
@@ -336,7 +341,6 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
     app.App.viewDispose?.(); app.App.viewDispose = null;
     app.App.route = route;
     history.replaceState(null, "", window.__layoutModules.router.hashFromRoute(route));
-    window.__layoutModules.toolbar.toolbarRouteChanged();
     shell.standShell(route);
     inboxShell.inboxRouteChanged();
     if (route.name === "project") await project.renderProject();

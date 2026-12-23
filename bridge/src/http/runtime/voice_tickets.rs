@@ -97,15 +97,23 @@ struct PendingTicket {
     kind: TicketKind,
 }
 
+#[derive(Clone)]
 enum TicketKind {
     Start,
     Offer(Weak<VoiceAdmission>),
-    Handoff,
+    Handoff { retire_previous: bool },
 }
 
 impl PendingTicket {
     fn is_live(&self, now: Instant) -> bool {
         now < self.expires && self.session.authorization().is_valid() && self.authority.is_live()
+    }
+
+    fn belongs_to(&self, request: &Self) -> bool {
+        self.session.opening().is(request.session.opening())
+            && self.generation == request.generation
+            && self.origin == request.origin
+            && self.authority.same_credential(&request.authority)
     }
 }
 
@@ -168,11 +176,7 @@ impl Registry {
             digest,
             expires: ticket.expires,
             live: ticket.mint_live.clone(),
-            status: match &ticket.kind {
-                TicketKind::Offer(_) => IssuedStatus::Offer,
-                TicketKind::Start => IssuedStatus::Start,
-                TicketKind::Handoff => IssuedStatus::Handoff,
-            },
+            kind: ticket.kind.clone(),
         };
         self.pending.insert(digest, ticket);
         Ok(issued)
@@ -291,8 +295,14 @@ impl Registry {
         if let Some(choice) = choice {
             return self.confirm(ticket, choice, active);
         }
-        if self.handoff.is_some() {
-            return Err(busy());
+        if let Some(handoff) = self.handoff.and_then(|digest| self.pending.get(&digest)) {
+            return if handoff.belongs_to(ticket) {
+                Ok(TicketKind::Handoff {
+                    retire_previous: false,
+                })
+            } else {
+                Err(busy())
+            };
         }
         if let Some(active) = active {
             if active.can_be_replaced(ticket) {
@@ -323,15 +333,14 @@ impl Registry {
             return Err(stale());
         };
         if !target.ptr_eq(&Arc::downgrade(active))
-            || !offered.session.opening().is(ticket.session.opening())
-            || offered.generation != ticket.generation
-            || offered.origin != ticket.origin
-            || !offered.authority.same_credential(&ticket.authority)
+            || !offered.belongs_to(ticket)
             || !active.can_be_replaced(ticket)
         {
             return Err(stale());
         }
-        Ok(TicketKind::Handoff)
+        Ok(TicketKind::Handoff {
+            retire_previous: true,
+        })
     }
 
     fn renew(&mut self, session: &SessionLease, fresh: &VerifiedAuthority) {
@@ -622,7 +631,7 @@ async fn issue_response<F: Future<Output = ()>>(
         body.takeover.as_deref(),
         model_busy,
     )?;
-    if matches!(issued.status, IssuedStatus::Handoff) {
+    if matches!(issued.kind, TicketKind::Handoff { .. }) {
         wait_for_handoff(tickets, &output, &issued, wait_idle()).await?;
     }
     Ok(issue_output(opening, output, issued))
@@ -633,13 +642,7 @@ struct IssuedTicket {
     digest: DigestBytes,
     expires: Instant,
     live: Arc<AtomicBool>,
-    status: IssuedStatus,
-}
-
-enum IssuedStatus {
-    Start,
-    Offer,
-    Handoff,
+    kind: TicketKind,
 }
 
 struct WaitingHandoff<'a> {
@@ -727,12 +730,13 @@ fn mint(
             }
             ticket.kind = registry.choose(&ticket, choice, active.as_ref(), model_busy())?;
             let issued = registry.issue(ticket, now)?;
-            if matches!(issued.status, IssuedStatus::Handoff) {
+            if let TicketKind::Handoff { retire_previous } = issued.kind {
                 // The challenger and target have distinct Openings. The voice
                 // registry serializes takeovers before either output gate.
-                if !active
-                    .as_ref()
-                    .is_some_and(|active| active.retire_for_takeover())
+                if retire_previous
+                    && !active
+                        .as_ref()
+                        .is_some_and(|active| active.retire_for_takeover())
                 {
                     registry.remove(&issued.digest);
                     return Err(stale());
@@ -753,15 +757,15 @@ fn issue_output(
         token,
         expires,
         live,
-        status,
+        kind,
         ..
     } = issued;
     let mut body = json!({
         "expires_at": grant_expiry(expires),
         "opening_generation": opening.generation,
     });
-    let status = match status {
-        IssuedStatus::Offer => {
+    let status = match kind {
+        TicketKind::Offer(_) => {
             body["error"] = json!("takeover_available");
             body["error_code"] = json!("takeover_available");
             body["takeover"] = json!(token);

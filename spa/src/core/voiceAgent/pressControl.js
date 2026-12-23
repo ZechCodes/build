@@ -20,9 +20,10 @@ export function mountPressControl(button, controller) {
   function pointerDown(event) {
     if (!event.isPrimary || event.button !== 0 || owner || button.closest("[inert]")) return;
     const press = { type: "pointer", pointerId: event.pointerId, pointerType: event.pointerType };
-    if (!controller.press(press)) return;
-    owner = press;
-    try { button.setPointerCapture(event.pointerId); } catch { /* Window still observes the release. */ }
+    try { button.setPointerCapture(event.pointerId); } catch { return; }
+    if (!button.hasPointerCapture(event.pointerId)) return;
+    if (controller.press(press)) owner = press;
+    else button.releasePointerCapture(event.pointerId);
   }
 
   function pointerEnd(event) {
@@ -68,7 +69,7 @@ export function mountPressControl(button, controller) {
     if (owner?.pointerType === "touch" && event.touches.length === 0) end();
   };
   window.addEventListener("touchend", touchEnd, capture);
-  window.addEventListener("touchcancel", touchEnd, capture);
+  window.addEventListener("touchcancel", () => { if (owner?.pointerType === "touch") end(); }, capture);
   window.addEventListener("blur", end, options);
 
   return {

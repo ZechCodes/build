@@ -651,10 +651,12 @@ async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
         );
     }
     crate::voice::send_synthetic_response(&mut provider, 1).await;
-    assert_eq!(
-        voice_packet(&mut socket).await["kind"],
-        "response.output_audio.delta"
-    );
+    for _ in 0..2 {
+        assert_eq!(
+            voice_packet(&mut socket).await["kind"],
+            "response.output_audio.delta"
+        );
+    }
 
     let confirmed = bridge
         .request_ticket(&other, "foreign", APP, Some(takeover))
@@ -685,9 +687,17 @@ async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
             .0,
         409,
     );
-    let (status, next) = bridge
-        .upgrade(replacement["ticket"].as_str().unwrap(), APP)
-        .await;
+    let retry = bridge.request_ticket(&other, "foreign", APP, None).await;
+    assert_eq!(retry.status(), StatusCode::CREATED);
+    let retry: serde_json::Value = retry.json().await.unwrap();
+    assert_eq!(
+        bridge
+            .upgrade(replacement["ticket"].as_str().unwrap(), APP)
+            .await
+            .0,
+        401,
+    );
+    let (status, next) = bridge.upgrade(retry["ticket"].as_str().unwrap(), APP).await;
     assert_eq!(status, 101);
     let mut next = next.unwrap();
     let _replacement_provider = providers.recv().await.unwrap();

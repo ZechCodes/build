@@ -5,10 +5,13 @@ export const VOICE_PROTOCOL = "build.voice.v1";
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
 
+export const isVoiceModelName = (model) =>
+  typeof model === "string" && displayModel.test(model) && model.trim() === model;
+
 function voiceGreetingSupport(greeting) {
   if (!Array.isArray(greeting?.capabilities) || !greeting.capabilities.includes(VOICE_CAPABILITY)) return null;
   const { adapter, model } = greeting.voice ?? {};
-  if (adapter !== "edgeinstant" || typeof model !== "string" || !displayModel.test(model) || model.trim() !== model) return null;
+  if (adapter !== "edgeinstant" || !isVoiceModelName(model)) return null;
   return { adapter, model };
 }
 

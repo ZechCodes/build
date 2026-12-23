@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../src/appState.js";
+import { readUiRecord, wipeUiRecords } from "../src/core/localUiStore.js";
+import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress, watchVoiceSettings } from "../src/core/voiceAgent/settings.js";
+import { createVoicePolicy, VOICE_PERMISSION_ROWS, voicePermission } from "../src/core/voiceAgent/policy.js";
+
+let A;
+let accountNumber = 2;
+beforeEach(() => { A = `00000000-0000-4000-8000-${String(++accountNumber).padStart(12, "0")}`; });
+const B = "00000000-0000-4000-8000-000000000002";
+const provider = { deviceId: "goblin", model: "EdgeIn-Omni-2B-INT8" };
+
+function signIn(id) {
+  const meta = document.querySelector('meta[name="build-account-id"]') ?? document.createElement("meta");
+  meta.name = "build-account-id";
+  meta.content = id;
+  document.head.append(meta);
+  App.accountEpoch += 1;
+  return captureVoiceSettingsAccount();
+}
+
+afterEach(() => signIn(""));
+
+it("persists settings per account, merges concurrent edits and fences an account switch", async () => {
+  const account = signIn(A);
+  expect(await readVoiceSettings(account)).toMatchObject({ enabled: false, revision: 0, permissions: {} });
+  expect(await readUiRecord(voiceSettingsAddress(A))).toBeUndefined();
+  await Promise.all([
+    saveVoiceSettings(account, { enabled: true, provider, permissions: { lookup: "always" } }),
+    saveVoiceSettings(account, { permissions: { message: "never" } }),
+  ]);
+  expect(await readVoiceSettings(account)).toMatchObject({
+    enabled: true, provider, revision: 2, permissions: { lookup: "always", message: "never" },
+  });
+  const other = signIn(B);
+  expect(await readVoiceSettings(account)).toBeNull();
+  expect(await saveVoiceSettings(account, { enabled: false })).toBe(false);
+  await wipeUiRecords();
+  expect(await readVoiceSettings(other)).toMatchObject({ enabled: false, permissions: {} });
+  expect(await readVoiceSettings(signIn(A))).toMatchObject({ enabled: true, provider });
+});
+
+it("stops voice in this tab immediately on disable and reports committed changes", async () => {
+  const account = signIn(A);
+  const listener = vi.fn();
+  await saveVoiceSettings(account, { enabled: true });
+  const stop = watchVoiceSettings(account, listener);
+  await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true })));
+  const disabled = saveVoiceSettings(account, { enabled: false });
+  expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+  await disabled;
+  await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith(awaitableRecord()));
+  stop();
+});
+
+function awaitableRecord() {
+  return expect.objectContaining({ enabled: false, revision: expect.any(Number) });
+}
+
+it("maps every tool to exactly one row and validates every choice", () => {
+  const tools = VOICE_PERMISSION_ROWS.flatMap(({ tools }) => tools);
+  expect(tools).toHaveLength(18);
+  expect(new Set(tools).size).toBe(18);
+  for (const { key, tools } of VOICE_PERMISSION_ROWS) {
+    for (const name of tools) {
+      for (const value of ["always", "ask", "never"]) {
+        expect(voicePermission({ [key]: value }, name)).toBe(value);
+      }
+      expect(voicePermission({ [key]: "bogus" }, name)).toBe("ask");
+      expect(voicePermission({}, name)).toBe("ask");
+    }
+  }
+  expect(voicePermission({}, "toString")).toBe("never");
+  expect(voicePermission({}, "set_voice_settings")).toBe("never");
+});
+
+it("offers permitted tools and reads the policy again at a dispatch boundary", async () => {
+  const account = signIn(A);
+  const policy = createVoicePolicy({ account });
+  const action = vi.fn(() => "ran");
+  await saveVoiceSettings(account, { enabled: true, permissions: { lookup: "always", navigate: "never" } });
+  expect(await policy.offered(["read_task", "navigate", "send_instruction", "mystery"]))
+    .toEqual(["read_task", "send_instruction"]);
+  expect(await policy.dispatch("read_task", action)).toEqual({ status: "ran", value: "ran" });
+  expect(await policy.dispatch("navigate", action)).toEqual({ status: "denied" });
+  const preview = await policy.dispatch("send_instruction", action);
+  expect(preview).toMatchObject({ status: "ask" });
+  expect(action).toHaveBeenCalledTimes(1);
+  await saveVoiceSettings(account, { permissions: { message: "always" } });
+  expect(await policy.dispatch("send_instruction", action, preview.revision)).toEqual({ status: "stale" });
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(await policy.dispatch("send_instruction", action)).toEqual({ status: "ran", value: "ran" });
+  await saveVoiceSettings(account, { permissions: { message: "ask" } });
+  const fresh = await policy.dispatch("send_instruction", action);
+  expect(await policy.dispatch("send_instruction", action, fresh.revision)).toEqual({ status: "ran", value: "ran" });
+  signIn(B);
+  expect(await policy.dispatch("read_task", action)).toEqual({ status: "denied" });
+  expect(action).toHaveBeenCalledTimes(3);
+});
+
+it("denies an unreadable policy and rechecks the caller after the read", async () => {
+  const account = signIn(A);
+  let current = true;
+  const policy = createVoicePolicy({ account, isCurrent: () => current });
+  const action = vi.fn();
+  await saveVoiceSettings(account, { enabled: true, permissions: { lookup: "always" } });
+  const pending = policy.dispatch("read_task", action);
+  current = false;
+  expect(await pending).toEqual({ status: "denied" });
+  const unreadable = createVoicePolicy({ account, read: () => Promise.reject(Error("IndexedDB failed")) });
+  expect(await unreadable.dispatch("read_task", action)).toEqual({ status: "denied" });
+  expect(await unreadable.offered(["read_task"])).toEqual([]);
+  expect(action).not.toHaveBeenCalled();
+});

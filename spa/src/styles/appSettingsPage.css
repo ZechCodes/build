@@ -202,3 +202,67 @@
     color: inherit;
   }
 }
+
+.voice-settings fieldset {
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+.voice-settings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+.voice-settings-toggle input {
+  accent-color: var(--accent);
+}
+
+.voice-settings-provider {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .85rem;
+}
+
+.voice-settings .settings-intro {
+  margin: 0 0 .65rem;
+}
+
+.voice-settings-provider select,
+.voice-permission-row select {
+  width: 100%;
+}
+
+.voice-permission-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 10rem);
+  align-items: center;
+  gap: .75rem;
+  border-top: 1px solid var(--line);
+  padding-block: .4rem;
+}
+
+.voice-settings-save {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+
+.voice-settings-save [role="status"] {
+  color: var(--ink2);
+}
+
+@media (max-width: 500px) {
+  .voice-settings-provider {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .voice-permission-row {
+    grid-template-columns: minmax(0, 1fr) 7.5rem;
+  }
+}

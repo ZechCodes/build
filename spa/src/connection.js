@@ -16,7 +16,8 @@
 // every machine is offline. Online machines recover behind the existing shell.
 
 import * as transport from "@build/secure-transport";
-import { RELAY_URL } from "./config.js";
+import { RELAY_URL, voiceProofBrowser } from "./config.js";
+import { rememberVoiceProvider } from "./core/voiceAgent/providerCache.js";
 import { createRelayRendezvous } from "./core/rendezvous.js";
 import { createRendezvousLifecycle } from "./core/rendezvousLifecycle.js";
 import { createDeviceConnectionAttempts } from "./core/deviceConnectionAttempts.js";
@@ -886,6 +887,10 @@ export function greetLiveBridge(context, {
     install: (selection) => {
       const adapter = session.installAdapter(selection, { writeOperations: context.writeOperations });
       adoptBridgeSelection(context, selection, adapter, greetingAuthority);
+      if (voiceProofBrowser()) {
+        const provider = adapter?.capabilities.voice?.duplex ? session.voiceSupport?.() : null;
+        void rememberVoiceProvider(session.deviceId, provider, () => isCurrent() && context.adapter === adapter);
+      }
       return adapter;
     },
   }).then((settled) => {

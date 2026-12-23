@@ -17,7 +17,7 @@ beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 /** The app with no device answering: standing in the shell, or on the gate. */
-async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false } = {}) {
+async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false, accountId } = {}) {
   page.setDefaultTimeout(15_000); // inside the test's own limit, so a failure names its step
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ json: downloadsPayload() }));
@@ -26,9 +26,15 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
     app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
     rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
   }, basePath);
-  await page.evaluate(async ({ devices, theme, hash, gated }) => {
+  await page.evaluate(async ({ devices, theme, hash, gated, accountId }) => {
     const { app, gate, cache, ring, rail, toolbar } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
+    if (accountId) {
+      const meta = document.createElement("meta");
+      meta.name = "build-account-id";
+      meta.content = accountId;
+      document.head.append(meta);
+    }
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
     app.App.devices = devices;
@@ -39,7 +45,7 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices, theme, hash, gated });
+  }, { devices, theme, hash, gated, accountId });
 }
 
 const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true });
@@ -66,7 +72,7 @@ it.each(WIDTHS.flatMap((width) => ["light", "dark"].map((theme) => ({ width, the
       await captureLayout(page, `app-settings-index-${width}-${theme}.png`);
 
       const categories = await page.locator("[data-settings-section]").evaluateAll((links) => links.map((link) => link.dataset.settingsSection));
-      expect(categories).toHaveLength(9);
+      expect(categories).toHaveLength(10);
       for (const category of categories) {
         await page.evaluate((section) => window.__layoutModules.app.go({ name: "account", page: "settings", section }), category);
         await hashIs(page, `#/account/settings/${category}`);
@@ -300,30 +306,48 @@ it("gives every link and control on a phone a 44px target and a name", async () 
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
 
-it("keeps the experimental voice panel off until enabled and refuses an old Opening before prompting", async () => {
+it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
-    await openApp(page, basePath, { hash: "#/account/settings/appearance" });
+    const accountId = "00000000-0000-4000-8000-000000000001";
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId });
+    await heading(page, "Voice agent").waitFor();
     await page.evaluate(async () => {
-      const account = document.createElement("meta");
-      account.name = "build-account-id";
-      account.content = "00000000-0000-4000-8000-000000000001";
-      document.head.append(account);
-      window.__layoutModules.app.rememberSelectedDevice("workstation");
+      await window.__layoutModules.cache.writeCached({ deviceId: "workstation", entityId: "", kind: "voice-provider" },
+        { adapter: "edgeinstant", model: "EdgeIn-Omni-2B-INT8" });
       globalThis.requestedMicrophones = 0;
-      Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => { globalThis.requestedMicrophones++; } });
-      await window.__layoutModules.app.go({ name: "account", page: "settings", section: "account" });
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: async () => { globalThis.requestedMicrophones++; },
+      });
     });
-    const enabled = page.getByLabel("Enable experimental voice");
-    await enabled.waitFor();
-    expect(await enabled.isChecked()).toBe(false);
-    const controls = page.getByRole("button", { name: "Start", exact: true });
-    expect(await controls.isVisible()).toBe(false);
-    await enabled.check();
-    expect(await page.locator("#voice-proof-device").textContent()).toBe("Workstation");
-    await controls.click();
-    await page.getByText("Voice requires a current supported HTTPS connection on the selected device.").waitFor();
+    const voice = page.getByLabel("Enable experimental voice");
+    const device = page.getByLabel("Inference device");
+    const model = page.getByLabel("Model", { exact: true });
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    expect(await voice.isChecked()).toBe(false);
+    await device.selectOption("workstation");
+    await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
+    const rows = ["Look things up", "Open pages", "Create a task", "Message an agent",
+      "Answer an approval request", "Submit a review verdict"];
+    for (const [index, label] of rows.entries()) {
+      const select = page.getByLabel(label, { exact: true });
+      expect(await select.locator("option").allTextContents()).toEqual(["Always", "Ask", "Never"]);
+      expect(await select.inputValue()).toBe(index < 3 ? "always" : "ask");
+    }
+    await voice.check();
+    await page.getByLabel("Message an agent", { exact: true }).selectOption("never");
+    await expectNoSidewaysScroll(page);
+    await save.click();
+    await page.getByText("Settings saved.").waitFor();
+    await page.locator(".app-settings-detail").evaluate((detail) => { detail.scrollTop = 0; });
+    await captureLayout(page, `voice-agent-settings-${width}.png`);
+    await page.evaluate(() => { location.hash = "#/account/settings/account"; });
+    await heading(page, "Account").waitFor();
+    expect(await voice.count()).toBe(0);
+    await page.evaluate(() => { location.hash = "#/account/settings/voice-agent"; });
+    await page.waitForFunction(() => document.querySelector("#voice-agent-enabled")?.checked);
+    expect(await device.inputValue()).toBe("workstation");
+    expect(await model.inputValue()).toBe("EdgeIn-Omni-2B-INT8");
+    expect(await page.getByLabel("Message an agent", { exact: true }).inputValue()).toBe("never");
     expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
-    await enabled.uncheck();
-    expect(await controls.isVisible()).toBe(false);
-  });
-}, 30_000);
+  }, { width, height: width === 375 ? 1020 : 900, hasTouch: width === 375 });
+}, 40_000);

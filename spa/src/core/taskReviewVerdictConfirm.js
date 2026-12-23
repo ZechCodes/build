@@ -11,10 +11,11 @@ function nextAction(verdict, author, handoff) {
   return `${author} is told and continues.`;
 }
 
-export async function confirmReviewVerdict({ verdict, revision, count, author = "The author", summary = "", handoff = false, pending = [], signal }) {
+export async function confirmReviewVerdict({ verdict, revision, count, author = "The author", summary = "", handoff = false, pending = [], target = "", signal }) {
   const label = reviewVerdictLabel(verdict);
+  const description = `Submit revision ${revision} with ${count} pending ${count === 1 ? "comment" : "comments"}.`;
   const options = { title: label, confirmLabel: label, danger: verdict === "reject",
-    intro: `Submit revision ${revision} with ${count} pending ${count === 1 ? "comment" : "comments"}.`,
+    intro: [target, description].filter(Boolean).join(" · "),
     actions: ["Post the pending comments and your verdict.", ...pending.map((body) => `Pending comment: ${body}`),
       ...(summary && verdict !== "reject" ? [`Summary: ${summary}`] : []), nextAction(verdict, author, handoff)] };
   if (verdict !== "reject") return { confirmed: await confirmAction(options, { signal }) };

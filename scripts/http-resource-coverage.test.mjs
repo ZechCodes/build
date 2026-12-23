@@ -42,7 +42,7 @@ const metadataUses = {
   "core/voiceAgent/toolFrames.js": [
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
     ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const invalid","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
-    ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","7ea86c280328207e4e0fb7156e33762ce63606003a4bd305de9d65ca41bab611"],
+    ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","18966d88855465fda48cd6f22f312aae5d63f10209516c149eb1ade15828af44"],
   ],
   "app.js": [
     ["build.deviceFilter","const DEVICE_FILTER_KEY = [\"build.deviceFilter\"] ; export function","ce4105673b2f83267b13e07a659c6113b27d2a2a76f323beaf02d57b56a00ec8"],
@@ -639,7 +639,7 @@ const sourceFingerprintParts = {
   "core/taskMutationFence.js": ["a107d639", "690b8800", "f06c550e", "44331c17", "15801571", "aafa11df", "4d0111f7", "281d4623"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
-  "core/taskReviewBatch.js": ["ccdc712e", "0f191625", "6b2146d3", "011234af", "ea218e8b", "b611980c", "67e2fb1d", "8c574dbb"],
+  "core/taskReviewBatch.js": ["33611ed5", "0f33c15c", "32c11f73", "02ed97b1", "d80c3484", "6c99f0e2", "a60dcbea", "ef5ca057"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
@@ -675,11 +675,11 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
   "core/voiceAgent/descriptor.js": ["c57b0524", "d148696c", "50dd9237", "06408561", "43b2691d", "6af4595f", "670f6674", "9283f15f"],
-  "core/voiceAgent/actionTools.js": ["c3e28b9c", "2a2a53df", "b3f11caf", "e89b68d0", "8e005686", "0192a5a5", "247a6091", "c541a472"],
+  "core/voiceAgent/actionTools.js": ["84968f31", "1668ea75", "24ac813d", "e46b17bc", "066dc629", "ed09c3e4", "c428a526", "9cf73e60"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
-  "core/voiceAgent/filing.js": ["1dc47f67", "ace6dfb3", "c6f43c71", "2d448d63", "bc73722d", "daf0a0a4", "8d66fcd8", "b41a8253"],
+  "core/voiceAgent/filing.js": ["53ab8d7b", "8dbff2df", "f28538a3", "e873e02e", "d604cfd6", "9c22c575", "8b8f521d", "a37a32fa"],
   "core/voiceAgent/readTools.js": ["d09d5992", "bb6f2541", "6d57517f", "52e3aee7", "783db19a", "81174f05", "b2433f6a", "2427fe0d"],
-  "core/voiceAgent/toolFrames.js": ["687fc55b", "9d357a19", "24174441", "20cb93e6", "575ec6f3", "300230a9", "0f83134e", "b62d0b56"],
+  "core/voiceAgent/toolFrames.js": ["5a0d0567", "e8297348", "852fde07", "e6374699", "930f6816", "317c0e02", "cd0a949e", "ce3cf887"],
   "core/voiceAgent/wss.js": ["39604463", "ab2803ab", "138a81b0", "7b4a5243", "244bf65c", "5091fc81", "60940cc2", "fc221e11"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
@@ -793,9 +793,9 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
-  "core/voiceAgent/actionTools.js": ["voiceRpc ( binding )", "voiceRpc ( target )"],
+  "core/voiceAgent/actionTools.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
-  "core/voiceAgent/filing.js": ["voiceRpc ( target )"],
+  "core/voiceAgent/filing.js": ["recoveryRpc ( account )", "recoveryRpc ( account )", "voiceRpc ( entry )", "voiceRpc ( target )"],
   "core/voiceAgent/readTools.js": ["voiceRpc ( scope )"],
   // #1888: The ticket is presented as a Voice WebSocket subprotocol.
   "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
@@ -1046,7 +1046,7 @@ const dynamicSites = {
     "context . rpc ( ... args )"
   ],
   // taskReviewBatch.js:155 sends operation.method, assigned tasks.comment at :42.
-  "core/taskReviewBatch.js": ["callRpc ( operation . method )", "callRpc ( operation . method )"],
+  "core/taskReviewBatch.js": ["callRpc ( operation . method )"],
   "core/taskReviewCache.js": [
     "mutate ( verb )",
     "mutateRpc ( `tasks.review.${verb}` )",

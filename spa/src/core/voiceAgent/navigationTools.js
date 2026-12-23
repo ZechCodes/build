@@ -2,6 +2,7 @@ import { App, go } from "../../app.js";
 import { openConversation } from "../conversationHost.js";
 import { readCached } from "../localCache.js";
 import { navigationSelectionTarget } from "../navigationRoutes.js";
+import { projectRoute } from "../projectModel.js";
 import { resolveReviewCommitReference } from "../reviewCommitReference.js";
 import { resolveReviewFileReference } from "../reviewFileReference.js";
 import { reviewCommitsAddress } from "../taskReviewReads.js";
@@ -24,6 +25,7 @@ async function openTarget(row, commit) {
   });
   if (row.kind === "request") return routeAction(row, { ...target.route, commentId: row.requestId }, commit);
   if (row.kind === "task") return routeAction(row, target.route, commit);
+  if (row.kind === "project") return routeAction(row, projectRoute({ id: target.projectId, deviceId: target.deviceId }), commit);
   const navigation = await navigationSelectionTarget(target, { route: App.route, currentHash: location.hash });
   return navigation.current ? commit(() => ({ status: "opened" })) : routeAction(row, navigation.route, commit);
 }

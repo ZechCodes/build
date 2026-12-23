@@ -3,7 +3,7 @@ import { isDotenvPath } from "../secrets.js";
 import { bindVoiceSelectionSharing } from "./selectionShare.js";
 import { readVoiceSettings } from "./settings.js";
 import { onBridgeGreeted } from "../changeEvents.js";
-import { reconcileVoiceFilings, taskFilingPlan } from "./filing.js";
+import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
@@ -18,9 +18,9 @@ import { createVoicePreview } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
 
 const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
-  create_task(args, directory, lifetime, account) {
+  create_task(args, directory, lifetime, account, filings) {
     const { row, code } = directory.resolve(args, ["projects"]);
-    return row ? taskFilingPlan(args, row, directory, lifetime, account) : { error: code };
+    return row ? taskFilingPlan(args, row, directory, lifetime, account, filings) : { error: code };
   },
 };
 const definitions = new Map(VOICE_TOOLS.map((tool) => [tool.name, tool]));
@@ -86,15 +86,13 @@ async function directoryFor({ context, settings, handles, remembered, preview, l
 
 const resultText = Object.freeze({
   opened: "Opened", looked_up: "Looked up", answered: "Replied to", delivered: "Delivered to",
-  queued: "Queued message to", verdict_submitted: "Submitted review verdict for",
+  queued: "Queued message to", verdict_queued: "Queued review verdict for",
 });
 
 function report(plan, result) {
   if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
-  } else if (result.status === "draft_saved") {
-    notifyError(`Voice saved a task draft · ${plan.target}`, plan.detail);
-  } else if (result.status === "unknown") {
+  } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError("Voice action outcome unknown", plan.target);
   } else if (resultText[result.status]) {
     notifySuccess(`${resultText[result.status]} ${plan.target}`);
@@ -134,7 +132,8 @@ function bindSelection(account, context, liveSession) {
 export function mountBuildVoiceTools(account) {
   const context = createVoiceContext();
   const preview = createVoicePreview(account);
-  const reconcile = (deviceId) => { void reconcileVoiceFilings(account, deviceId).catch(() => {}); };
+  const filings = createVoiceFilingRecovery(account);
+  const reconcile = (deviceId) => { void filings.reconcile(deviceId).catch(() => {}); };
   const stopReconciling = onBridgeGreeted(reconcile);
   reconcile();
   let session;
@@ -151,7 +150,7 @@ export function mountBuildVoiceTools(account) {
     if (held.selection?.revision === lifetime.revision && held.selection.deviceId === App.route?.deviceId) {
       directory.sharedSelection = held.selection.text;
     }
-    return lifetime.current() ? toolPlans[name](args, directory, lifetime, account) : { error: "stale" };
+    return lifetime.current() ? toolPlans[name](args, directory, lifetime, account, filings) : { error: "stale" };
   };
   const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
     prepare, preview, report, revision: context.revision, definitions });
@@ -169,6 +168,7 @@ export function mountBuildVoiceTools(account) {
     voiceController.setToolCallHandler(null);
     context.dispose();
     stopReconciling();
+    filings.dispose();
     stopSelection();
   };
 }

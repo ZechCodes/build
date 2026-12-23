@@ -1,9 +1,8 @@
-import { captureDeviceGreeting, knownDeviceContext, whenGreeted } from "../deviceContexts.js";
 import { uiAddress, updateUiState } from "../localUiState.js";
 import { readUiRecord } from "../localUiStore.js";
-import { notifyError, notifySuccess } from "../notify.js";
+import { notifyError, notifyRecovery, notifySuccess } from "../notify.js";
 import { composedTaskParams } from "../taskComposer.js";
-import { voiceDeviceCurrent, voiceRpc } from "./dataReads.js";
+import { voiceRpc } from "./dataReads.js";
 
 const addressFor = (account) => uiAddress({ view: "account", entityId: account.id, kind: "voice-filing" });
 const supportsFiling = (flags) => flags?.tasks?.file === true;
@@ -15,41 +14,49 @@ const followUp = (params, expected) => ({
 const accepted = (answer) => answer?.task?.id && Number.isSafeInteger(answer.task.number);
 const fileResult = (answer) => ({ status: "filed", number: answer.task.number });
 const incarnation = (answer) => typeof answer?.receipt_incarnation === "string" && answer.receipt_incarnation;
+const operationId = ({ params }) => params.operation_id;
+const displayedDraft = (entry) => [entry.params.title, entry.params.body, entry.destination].filter(Boolean).join("\n\n");
 
 function filingLedger(account) {
   const address = addressFor(account);
+  const update = (change) => updateUiState(address, change, account.current);
+  const entries = async () => {
+    const held = await readUiRecord(address, { strict: true });
+    return account.current() ? held?.value ?? {} : {};
+  };
   return {
     async hold(entry) {
-      let recorder = false;
-      const wrote = await updateUiState(address, (held = {}) => {
-        recorder = Object.keys(held).length < 16 && !Object.hasOwn(held, entry.params.operation_id);
-        return recorder ? { ...held, [entry.params.operation_id]: entry } : held;
-      }, account.current);
-      return wrote && recorder;
+      let inserted = false;
+      const id = operationId(entry);
+      const wrote = await update((held = {}) => {
+        inserted = !Object.hasOwn(held, id);
+        return inserted ? { ...held, [id]: entry } : held;
+      });
+      return wrote && inserted;
     },
-    async clear(id) {
-      await updateUiState(address, (held = {}) => Object.fromEntries(Object.entries(held).filter(([key]) => key !== id)), account.current);
+    async bind(id, receiptIncarnation) {
+      let bound = false;
+      const wrote = await update((held = {}) => {
+        const entry = held[id];
+        bound = Boolean(entry && matchesStore(entry, receiptIncarnation));
+        return bound ? { ...held, [id]: { ...entry, params: { ...entry.params, receipt_incarnation: receiptIncarnation } } } : held;
+      });
+      return wrote && bound;
     },
-    async read() {
-      const held = await readUiRecord(address, { strict: true });
-      return account.current() ? Object.values(held?.value ?? {}) : [];
+    clear(id) {
+      return update((held = {}) => Object.fromEntries(Object.entries(held).filter(([key]) => key !== id)));
     },
+    get: async (id) => (await entries())[id],
+    read: async () => Object.values(await entries()),
   };
 }
 
-/** Receipt reads reconcile work already admitted. They cannot file a task or
- * return task body text to the model. */
-async function receiptLookup(account, { deviceId, params }) {
-  if (!account.current() || !voiceDeviceCurrent(deviceId)) return null;
-  const context = knownDeviceContext(deviceId);
-  const greeting = captureDeviceGreeting(context);
-  if (!greeting?.current() || !supportsFiling(greeting.capabilities)) return null;
-  const request = await whenGreeted(context, (stands) => {
-    if (!stands() || !account.current()) return null;
-    return context.rpc("tasks.file", followUp(params, params.receipt_incarnation));
-  });
-  const result = await request?.sent;
-  return request?.stands() && account.current() ? result : null;
+const matchesStore = ({ params }, value) => !params.receipt_incarnation || params.receipt_incarnation === value;
+const recoveryRpc = (account, entry) => voiceRpc(entry, account, (effect) => effect(), supportsFiling);
+
+function receiptLookup(account, entry) {
+  const { params } = entry;
+  return recoveryRpc(account, entry)("tasks.file", followUp(params, params.receipt_incarnation));
 }
 
 export async function settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt }) {
@@ -69,7 +76,7 @@ export async function settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt }
   return fileResult(reply);
 }
 
-async function fileVoiceTask(args, row, directory, lifetime, account, commit) {
+async function fileVoiceTask(args, row, directory, lifetime, account, recovery, commit) {
   if (!await directory.currentRow(row)) return missing;
   const target = row.target;
   const params = { ...composedTaskParams({ title: args.title, body: args.body }, { projectId: target.projectId }),
@@ -77,47 +84,102 @@ async function fileVoiceTask(args, row, directory, lifetime, account, commit) {
   const rpc = voiceRpc(target, lifetime, commit, supportsFiling);
   const probe = await rpc("tasks.file", followUp(params)).catch(() => null);
   const ledger = filingLedger(account);
-  const entry = { deviceId: target.deviceId, at: Date.now(), params };
-  if (!incarnation(probe) || probe.task !== null) return keepFilingDraft(ledger, entry, commit);
-  entry.params.receipt_incarnation = probe.receipt_incarnation;
+  const canFile = incarnation(probe) && probe.task === null;
+  if (canFile) params.receipt_incarnation = probe.receipt_incarnation;
+  const entry = { deviceId: target.deviceId, destination: row.qualified, params };
   const saved = await commit(() => ledger.hold(entry));
   if (saved !== true) return { error: "could_not_save_filing_intent" };
-  return settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt: (held) => receiptLookup(account, held) });
+  const result = canFile
+    ? await settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt: (held) => receiptLookup(account, held) })
+    : { status: "draft_saved" };
+  if (result.status !== "filed") recovery?.show(entry);
+  return result;
 }
 
-async function keepFilingDraft(ledger, entry, commit) {
-  const saved = await commit(() => ledger.hold(entry));
-  return saved === true ? { status: "draft_saved" } : { error: "could_not_save_filing_intent" };
-}
-
-export function taskFilingPlan(args, row, directory, lifetime, account) {
+export function taskFilingPlan(args, row, directory, lifetime, account, recovery) {
   const detail = [args.title, args.body].filter(Boolean).join("\n\n");
   return {
-    title: "Create a task", target: row.qualified, detail,
-    execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, commit),
+    title: "Create a task", target: row.qualified, detail, reportUnknown: false,
+    execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, recovery, commit),
   };
 }
 
-async function reconcileFiling(account, ledger, entry) {
-  if (!entry.params.receipt_incarnation) {
-    notifyError("Voice task draft", [entry.params.title, entry.params.body].filter(Boolean).join("\n\n"));
-    return;
-  }
-  const result = await receiptLookup(account, entry).catch(() => null);
-  if (!account.current() || !result) return;
-  if (accepted(result)) {
-    await ledger.clear(entry.params.operation_id);
-    notifySuccess(`Voice filed task #${result.task.number}`);
-  } else if (Date.now() - entry.at > 20000 && incarnation(result) === entry.params.receipt_incarnation && result.task === null) {
-    notifyError("Voice task filing was not confirmed", entry.params.title);
-  }
+/** Only an explicit Retry can write a stored draft. Reconnects read receipts. */
+async function retryFiling(account, ledger, id) {
+  const entry = await ledger.get(id);
+  if (!entry) return null;
+  const receipt = await receiptLookup(account, entry);
+  const store = incarnation(receipt);
+  if (!store || !matchesStore(entry, store)) return null;
+  if (accepted(receipt)) return receipt;
+  if (receipt.task !== null || !await ledger.bind(id, store)) return null;
+  return recoveryRpc(account, entry)("tasks.file", { ...entry.params, receipt_incarnation: store });
 }
 
-export async function reconcileVoiceFilings(account, deviceId) {
+export function createVoiceFilingRecovery(owner) {
+  let disposed = false;
+  const account = { id: owner.id, current: () => !disposed && owner.current() };
   const ledger = filingLedger(account);
-  const entries = (await ledger.read()).filter((entry) => !deviceId || deviceId === entry.deviceId);
-  for (const entry of entries) {
-    if (!account.current()) return;
-    await reconcileFiling(account, ledger, entry);
+  const notices = new Map();
+  const checking = new Set();
+
+  function dismiss(id) {
+    notices.get(id)?.();
+    notices.delete(id);
   }
+
+  async function finish(id, receipt) {
+    if (!await ledger.clear(id).catch(() => false) || !account.current()) return false;
+    dismiss(id);
+    if (receipt) notifySuccess(`Voice filed task #${receipt.task.number}`);
+    return true;
+  }
+
+  async function retry(id) {
+    const receipt = await retryFiling(account, ledger, id).catch(() => null);
+    if (accepted(receipt) && await finish(id, receipt)) return;
+    if (account.current()) notifyError("Could not confirm the task filing", "Retry when the original device and receipt store are available.");
+  }
+
+  async function discard(id) {
+    if (!await finish(id) && account.current()) notifyError("Could not discard the saved filing");
+  }
+
+  function show(entry) {
+    const id = operationId(entry);
+    if (!account.current() || notices.has(id)) return;
+    const summary = entry.params.receipt_incarnation ? "Voice task filing was not confirmed" : "Voice task draft";
+    notices.set(id, notifyRecovery(`${summary} · ${entry.params.title}`, displayedDraft(entry), [
+      { label: "Retry", run: () => retry(id) },
+      { label: "Discard", run: () => discard(id) },
+    ]));
+  }
+
+  async function reconcileEntry(entry, id) {
+    if (!entry.params.receipt_incarnation) return show(entry);
+    if (checking.has(id)) return;
+    checking.add(id);
+    try {
+      const result = await receiptLookup(account, entry).catch(() => null);
+      if (accepted(result) && matchesStore(entry, incarnation(result))) await finish(id, result);
+      else if (await ledger.get(id)) show(entry);
+    } finally {
+      checking.delete(id);
+    }
+  }
+
+  return {
+    show,
+    async reconcile(deviceId) {
+      const entries = (await ledger.read()).filter((entry) => !deviceId || deviceId === entry.deviceId);
+      for (const entry of entries) {
+        if (!account.current()) return;
+        await reconcileEntry(entry, operationId(entry));
+      }
+    },
+    dispose() {
+      disposed = true;
+      for (const id of notices.keys()) dismiss(id);
+    },
+  };
 }

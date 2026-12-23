@@ -12,25 +12,10 @@ function actionMarkup({ title, target, detail, warning, choices }) {
     <div class="voice-action-buttons">${buttons}<button class="btn" data-voice-cancel>Cancel</button></div>`;
 }
 
-export function createVoicePreview(account) {
-  let active = null;
-  return (plan, lifetime) => {
-    if (active || !lifetime.current()) return Promise.resolve(false);
-    const answer = Promise.withResolvers();
-    const origin = document.activeElement;
-    let chosen = false;
-    const { body, close, setVisible } = openModal({
-      dialogHtml: modalDialogHtml(actionMarkup(plan), { className: "voice-action-preview", labelledBy: "voice-action-title" }),
-      scrimId: "voice-action-scrim", trap: true, initialFocus: "[data-voice-cancel]",
-      restoreFocus: () => origin,
-      onClose: () => settle(chosen),
-    });
-    active = close;
-    const cancel = () => {
-      setVisible(false);
-      void close();
-      settle(false);
-    };
+export function waitForVoiceConfirmation(account, lifetime, show) {
+  return lifetime.waitForUser(async () => {
+    const scope = new AbortController();
+    const cancel = () => scope.abort();
     const reconsider = () => { if (!lifetime.current()) cancel(); };
     const unsubscribe = watchVoiceSettings(account, (settings) => {
       if (!settings?.enabled || settings.policyPending || settings.revision !== lifetime.policyRevision) cancel();
@@ -38,24 +23,54 @@ export function createVoicePreview(account) {
     const timer = setInterval(reconsider, 120);
     lifetime.signal.addEventListener("abort", cancel, { once: true });
 
-    function settle(result) {
-      if (active !== close) return;
-      active = null;
+    try {
+      reconsider();
+      if (scope.signal.aborted) return false;
+      const choice = await show(scope.signal);
+      return lifetime.current() && !scope.signal.aborted ? choice : false;
+    } finally {
       unsubscribe();
       clearInterval(timer);
       lifetime.signal.removeEventListener("abort", cancel);
-      answer.resolve(lifetime.current() ? result : false);
     }
+  });
+}
 
-    body.querySelector("[data-voice-cancel]").onclick = cancel;
-    for (const button of body.querySelectorAll("[data-voice-choice]")) {
-      button.onclick = () => {
-        if (!lifetime.current()) return cancel();
-        chosen = plan.choices ? plan.choices[Number(button.dataset.voiceChoice)] : true;
-        void close();
-      };
-    }
-    reconsider();
-    return answer.promise;
+function showVoicePreview(plan, signal) {
+  const answer = Promise.withResolvers();
+  const origin = document.activeElement;
+  let chosen = false;
+  const { body, close, setVisible } = openModal({
+    dialogHtml: modalDialogHtml(actionMarkup(plan), { className: "voice-action-preview", labelledBy: "voice-action-title" }),
+    scrimId: "voice-action-scrim", trap: true, initialFocus: "[data-voice-cancel]",
+    restoreFocus: () => origin,
+    onClose: () => {
+      signal.removeEventListener("abort", cancel);
+      answer.resolve(chosen);
+    },
+  });
+  const cancel = () => {
+    chosen = false;
+    setVisible(false);
+    void close();
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  body.querySelector("[data-voice-cancel]").onclick = cancel;
+  for (const button of body.querySelectorAll("[data-voice-choice]")) {
+    button.onclick = () => {
+      chosen = plan.choices ? plan.choices[Number(button.dataset.voiceChoice)] : true;
+      void close();
+    };
+  }
+  return answer.promise;
+}
+
+export function createVoicePreview(account) {
+  let active = false;
+  return async (plan, lifetime) => {
+    if (active || !lifetime.current()) return false;
+    active = true;
+    try { return await waitForVoiceConfirmation(account, lifetime, (signal) => showVoicePreview(plan, signal)); }
+    finally { active = false; }
   };
 }

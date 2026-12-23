@@ -1,3 +1,40 @@
+function workBudget(remaining, expire) {
+  let deadline, timer;
+  function resume() {
+    deadline = performance.now() + remaining;
+    timer = setTimeout(expire, remaining);
+  }
+  resume();
+  return {
+    current: () => deadline === null || performance.now() < deadline,
+    pause() {
+      remaining = deadline - performance.now();
+      deadline = null;
+      clearTimeout(timer);
+    },
+    resume,
+    close: () => clearTimeout(timer),
+  };
+}
+
+function callControls(lifetime, isLive, isHeld, remainingMs, sendWaiting) {
+  const { signal } = lifetime;
+  const budget = workBudget(remainingMs, () => lifetime.abort("expired"));
+  const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
+  let announced = false;
+  return {
+    signal, isCurrent, close: budget.close,
+    async waitForUser(show) {
+      if (!isCurrent()) return false;
+      if (!announced && !sendWaiting()) return false;
+      announced = true;
+      budget.pause();
+      try { return await show(); }
+      finally { if (!signal.aborted) budget.resume(); }
+    },
+  };
+}
+
 /** Each admitted call has authority only until its session or call is retired. */
 export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isRegistered }) {
   const pending = new Map();
@@ -16,29 +53,36 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
     }
   }
 
-  async function dispatch(call) {
-    if (!isLive()) return { error: "cancelled" };
-    if (isHeld()) return { error: "held" };
-    if (!handler || !isRegistered()) return { error: "unavailable" };
-    if (pending.has(call.id)) return { error: "duplicate" };
+  function refusal(call) {
+    if (!isLive()) return "cancelled";
+    if (isHeld()) return "held";
+    if (!handler || !isRegistered()) return "unavailable";
+    if (pending.has(call.id)) return "duplicate";
+    return null;
+  }
+
+  async function dispatch(call, sendWaiting = () => true) {
+    const error = refusal(call);
+    if (error) return { error };
     const lifetime = new AbortController();
     pending.set(call.id, lifetime);
-    const isCurrent = () => isLive() && !isHeld() && !lifetime.signal.aborted;
+    const controls = callControls(lifetime, isLive, isHeld, call.remainingMs ?? 12_000, sendWaiting);
     const cancelled = Promise.withResolvers();
     lifetime.signal.addEventListener("abort", () => {
       cancelled.resolve({ error: lifetime.signal.reason });
     }, { once: true });
     const work = async () => {
       try {
-        return await handler(call, { signal: lifetime.signal, isCurrent });
+        return await handler(call, controls);
       } catch {
         return { error: "failed" };
       }
     };
     try {
       const result = await Promise.race([work(), cancelled.promise]);
-      return isCurrent() ? result : { error: lifetime.signal.reason ?? "cancelled" };
+      return controls.isCurrent() ? result : { error: lifetime.signal.reason ?? "cancelled" };
     } finally {
+      controls.close();
       if (pending.get(call.id) === lifetime) pending.delete(call.id);
       if (!lifetime.signal.aborted) lifetime.abort("finished");
     }

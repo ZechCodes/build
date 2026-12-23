@@ -45,16 +45,27 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
     if (take(callId)) onToolRetired?.(callId, reason);
   }
 
-  async function reply(call, token, send) {
-    let value;
-    try { value = await onToolCall?.(call); }
-    catch { value = { status: "error", code: "tool_failed" }; }
-    if (!live() || pending.get(call.id) !== token) return;
-    if (performance.now() >= token.deadline) return retire(call.id, "expired");
-    if (value === undefined) return retire(call.id, "cancelled");
-    const output = outputOf(value);
+  function reply(call, token, send, value) {
+    if (!live() || pending.get(call.id) !== token) return false;
+    if (performance.now() >= token.deadline) {
+      retire(call.id, "expired");
+      return false;
+    }
     take(call.id);
-    send({ kind: "conversation.item.create", item: { type: "function_call_output", call_id: call.id, output } });
+    return send({ kind: "conversation.item.create", item: {
+      type: "function_call_output", call_id: call.id, output: outputOf(value),
+    } });
+  }
+
+  async function dispatch(call, token, send) {
+    let value;
+    // A user confirmation can outlast the provider's call. Finish that call
+    // once and let Build keep the pending action local to this session.
+    const waiting = () => reply(call, token, send, { status: "awaiting_confirmation" });
+    try { value = await onToolCall?.(call, waiting); }
+    catch { value = { status: "error", code: "tool_failed" }; }
+    if (value === undefined) return retire(call.id, "cancelled");
+    reply(call, token, send, value);
   }
 
   function receive(frame, only, send) {
@@ -72,7 +83,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
       timer: setTimeout(() => retire(call.id, "expired"), call.remainingMs),
     };
     pending.set(call.id, token);
-    void reply(call, token, send);
+    void dispatch(call, token, send);
   }
 
   function close() {

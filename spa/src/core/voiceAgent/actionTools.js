@@ -1,11 +1,13 @@
 import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
 import { captureTaskAction, dispatchTaskAction } from "../taskActionDispatch.js";
 import { confirmReviewVerdict, reviewVerdictLabel } from "../taskReviewVerdictConfirm.js";
-import { readTaskReviewDraft, submitVoiceReviewBatch, voiceReviewClaimed } from "../taskReviewBatch.js";
+import { readTaskReviewDraft, submitVoiceReviewBatch } from "../taskReviewBatch.js";
 import { isFinished } from "../trackerModel.js";
 import { postSubmission } from "../threadSend.js";
 import { sameOpenAsk } from "./readTools.js";
 import { reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+import { watchVoiceSettings } from "./settings.js";
+import { waitForVoiceConfirmation } from "./toolPreview.js";
 
 const blocked = (error) => ({ error });
 const verdicts = new Set(["approve", "request_changes", "reject"]);
@@ -124,24 +126,39 @@ async function prepareVerdict(row, args, lifetime, commit) {
   if (!snapshot) return blocked("review_changed_or_not_assigned_to_you");
   const binding = { ...target, snapshot, taskNumber: detail.value.task.number };
   const draft = await readTaskReviewDraft(binding);
-  if (draft.submission || voiceReviewClaimed(draft)) return blocked("review_submission_pending");
+  if (draft.submission) return blocked("review_submission_pending");
   return { binding, draft };
 }
 
-async function submitVerdict(row, args, lifetime, commit) {
-  const { binding, draft, error } = await prepareVerdict(row, args, lifetime, commit);
-  if (error) return blocked(error);
-  const confirmed = await confirmReviewVerdict({
-    verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
-    summary: args.summary ?? draft.summary, handoff: true,
-    pending: draft.drafts.map(({ body }) => body), signal: lifetime.signal,
+async function queueVerdict(binding, draft, verdict, summary, lifetime, account) {
+  const context = knownDeviceContext(binding.deviceId);
+  const greeting = captureDeviceGreeting(context);
+  if (!greeting?.capabilities?.reviews?.comments) return blocked("review_submission_unavailable");
+  let policyCurrent = true;
+  const stop = watchVoiceSettings(account, (settings) => {
+    policyCurrent &&= Boolean(settings?.enabled && !settings.policyPending && settings.revision === lifetime.policyRevision);
   });
-  if (!confirmed.confirmed || !lifetime.current()) return blocked("cancelled");
-  const fresh = await prepareVerdict(row, args, lifetime, commit);
+  try {
+    return await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
+      isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
+  } finally {
+    stop();
+  }
+}
+
+async function confirmVerdict(row, args, lifetime, read, account) {
+  const { binding, draft, error } = await prepareVerdict(row, args, lifetime, read);
+  if (error) return blocked(error);
+  const confirmed = await waitForVoiceConfirmation(account, lifetime, (signal) => confirmReviewVerdict({
+    verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
+    summary: args.summary ?? draft.summary, handoff: true, target: row.qualified,
+    pending: draft.drafts.map(({ body }) => body), signal,
+  }));
+  if (!confirmed?.confirmed || !lifetime.current()) return blocked("cancelled");
+  const fresh = await prepareVerdict(row, args, lifetime, read);
   if (fresh.error || fresh.binding.snapshot.id !== binding.snapshot.id) return blocked("stale");
   const summary = confirmed.reason ?? args.summary ?? draft.summary;
-  return submitVoiceReviewBatch(binding, draft, { summary, verdict: args.verdict,
-    callRpc: voiceRpc(binding, lifetime, commit, (support) => support?.reviews?.comments) });
+  return (commit) => commit(() => queueVerdict(binding, draft, args.verdict, summary, lifetime, account));
 }
 
 export const ACTION_TOOL_PLANS = {
@@ -153,13 +170,13 @@ export const ACTION_TOOL_PLANS = {
     const row = await directory.request(args.handle);
     return row ? requestPlan(row, args, lifetime) : blocked("request_unavailable");
   },
-  submit_verdict(args, directory, lifetime) {
+  submit_verdict(args, directory, lifetime, account) {
     if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");
     const { row, code } = directory.resolve(args, ["tasks"]);
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
-      execute: (commit) => submitVerdict(row, args, lifetime, commit),
+      confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account),
     } : blocked(code);
   },
 };

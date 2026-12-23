@@ -58,8 +58,13 @@ function observed(feed, id, kinds) {
   return kinds.every((kind) => feed.devices?.[id]?.listKnowledge?.[kind]?.present === true);
 }
 
-function qualify(row) {
+export function qualifyVoiceRow(row) {
   const device = voiceDeviceName(row.target.deviceId);
+  if (row.kind === "task") {
+    const title = row.number ? `#${row.number} ${row.name}` : row.name;
+    const project = row.badge?.name || row.target.projectId;
+    return { ...row, device, qualified: [title, project, device].filter(Boolean).join(" · ") };
+  }
   const project = row.target.kind === "project" ? "" : row.target.projectName ?? row.target.project;
   const qualified = [row.name, project, device].filter(Boolean).join(" · ");
   return { ...row, device, qualified };
@@ -98,7 +103,7 @@ export function createVoiceContext() {
     const catalog = navigationCatalog(scoped, { devices, route: App.route });
     const taskLists = tasks ? await projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [];
     const sources = globalSearchSources({ feed: scoped, catalog, taskLists });
-    for (const key of ["agents", "tasks", "projects", "workspaces"]) sources[key] = sources[key].map(qualify);
+    for (const key of ["agents", "tasks", "projects", "workspaces"]) sources[key] = sources[key].map(qualifyVoiceRow);
     return {
       devices, sources, taskLists,
       projectsKnown: ids.every((id) => observed(scoped, id, ["projects"])),

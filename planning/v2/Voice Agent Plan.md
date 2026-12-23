@@ -529,7 +529,9 @@ can duplicate a task. Keep it unchanged.
    before submission. Share one claim across tabs. Reconcile lost replies via an authorized
    receipt-only lookup on the same ID. Use `journal_incarnation` only if reset with that store.
    Resend only after a reliable absence check, with current permission and identical ID and payload.
-   Quarantine changed stores or uncertain results. A deliberate new filing gets a new ID.
+   Quarantine changed stores or uncertain results. Saved filings offer Retry and Discard in an app
+   notice. Retry checks the original receipt before sending, and Discard clears the saved entry.
+   Reconnects only check receipts. A deliberate new filing gets a new ID.
 4. For instructions require `threads.postOperations`. Reuse `contextFor(target).chatRepository.controller`,
    `agentRail.js` text delivery and `threadSend.js::stageSubmission/postSubmission/settleProvisional`.
    Isolate the submission from composer drafts. Freeze agent, thread generation and choice revision.

@@ -20,7 +20,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     if (!allowed(initial)) return refusal("denied");
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
-    if (!plan?.execute) return plan || refusal("unavailable");
+    if (!plan?.execute && !plan?.confirm) return plan || refusal("unavailable");
     return executePlan({ call, gate, plan, initial, preview, report, owned });
   };
 }
@@ -28,14 +28,16 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
 async function executePlan({ call, gate, plan, initial, preview, report, owned }) {
   const permission = await gate.check(call.name);
   if (!allowed(permission) || permission.revision !== initial.revision) return refusal("stale");
-  if (!(await approve({ plan, permission, preview, lifetime: owned }))) return refusal("cancelled");
   const approval = permission.choice === "ask" ? permission.revision : undefined;
   const commit = async (effect) => {
     const decision = await gate.dispatch(call.name, (settings) =>
       settings.revision === permission.revision && owned.current() ? effect() : refusal("stale"), approval);
     return decision.status === "ran" ? decision.value : refusal(decision.status);
   };
-  const outcome = await plan.execute(commit);
+  const execute = plan.confirm ? await plan.confirm(commit, permission.revision)
+    : await approve({ plan, permission, preview, lifetime: owned }) && plan.execute;
+  if (typeof execute !== "function") return execute || refusal("cancelled");
+  const outcome = await execute(commit);
   if (outcome?.status) report(plan, outcome);
   return outcome;
 }

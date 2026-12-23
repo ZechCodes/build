@@ -258,7 +258,7 @@ describe("Voice tool frames", () => {
     await vi.waitFor(() => expect(f.socket.sent).toEqual([frame(0, tools.result)]));
     expect(onToolCall).toHaveBeenCalledWith({
       id: "call_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
-    });
+    }, expect.any(Function));
     f.socket.receive(frame(2, tools.call));
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
     expect(onToolCall).toHaveBeenCalledTimes(1);
@@ -277,6 +277,24 @@ describe("Voice tool frames", () => {
     await Promise.resolve();
     expect(onToolRetired).toHaveBeenCalledWith("call_1", "cancelled");
     expect(f.socket.sent).toEqual([]);
+    stream.close();
+  });
+
+  it("sends one waiting result when a call needs user confirmation", async () => {
+    const answer = Promise.withResolvers();
+    const onToolRetired = vi.fn();
+    const f = fixture({ tools: tools.definitions, onToolRetired, onToolCall: (_, waiting) => {
+      expect(waiting()).toBe(true);
+      return answer.promise;
+    } });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    expect(f.socket.sent).toEqual([frame(0, { ...tools.result, item: { ...tools.result.item,
+      output: '{"status":"awaiting_confirmation"}' } })]);
+    answer.resolve({ status: "opened" });
+    await Promise.resolve();
+    expect(f.socket.sent).toHaveLength(1);
+    expect(onToolRetired).not.toHaveBeenCalled();
     stream.close();
   });
 

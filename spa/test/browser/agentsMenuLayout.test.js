@@ -77,13 +77,16 @@ for (const { name, ...viewport } of devices) {
     });
   }, 40_000);
 
-  it(`opens the chosen agent beside the page on a ${name}`, async () => {
+  for (const [label, target] of [
+    ["Tester", { name: "workspace", workspaceId: "busy", agent: "tester" }],
+    ["Late arrival", { name: "project", projectId: "build", agent: "late" }],
+  ]) it(`opens ${label} with the owning page on a ${name}`, async () => {
     await withMenu(async (page, menu) => {
-      await activate(menu.agent("Tester"));
+      await activate(menu.agent(label));
       await menu.popup.waitFor({ state: "detached" });
       await page.waitForFunction(() => window.__layoutModules.layout.layoutState().face === "detail");
       await page.waitForFunction(() => document.activeElement?.closest("#conversation-host"));
-      expect(await navigations(page)).toEqual([]);
+      expect(await navigations(page)).toMatchObject([target]);
     });
   }, 40_000);
 
@@ -160,6 +163,6 @@ it("walks, searches and opens with the keyboard alone", async () => {
     await page.keyboard.press("Enter");
     await menu.popup.waitFor({ state: "detached" });
     await page.waitForFunction(() => window.__layoutModules.layout.layoutState().face === "detail");
-    expect(await navigations(page)).toEqual([]);
+    expect(await navigations(page)).toMatchObject([{ name: "workspace", workspaceId: "sibling", agent: "ghost" }]);
   }, { width: 1280, height: 800 });
 }, 40_000);

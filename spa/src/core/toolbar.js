@@ -629,14 +629,16 @@ async function navigateToSelection(selected) {
   if (App.route === route && !target.current) await navigateDestination(target.route, selected);
 }
 
-/** Open an agent's conversation beside the page, which stays where it is. */
-function pickAgent(element) {
+/** Follow the agent's owning page and respect its caller's leave guard. */
+async function pickAgent(element) {
   const row = menuAgents().find((agent) => agent.key === element.dataset.agent);
   closeMenu({ restoreFocus: true });
   if (!row) {
     notifyError("Agent is no longer available.", "Open Agents again to see who is working.");
     return;
   }
+  const accepted = await go(row.route, { newEntry: true });
+  if (accepted === false || hashFromRoute(App.route) !== hashFromRoute(row.route)) return;
   const host = openSearchedConversation({ target: row });
   if (host && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
 }

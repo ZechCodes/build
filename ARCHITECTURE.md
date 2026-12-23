@@ -7228,8 +7228,8 @@ key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
 live update changes rows in place and new ones are appended. Agents nobody
 watches (`watched` is false) are listed only under Show background agents, which
 is unchecked each time the menu opens; they still count towards activity, and
-hiding them never hides their workspace. An agent opens in the conversation
-panel without moving the page. Finished workspaces stay folded, and creation and
+hiding them never hides their workspace. Choosing an agent opens both its chat
+and the workspace or project that owns it. Finished workspaces stay folded, and creation and
 management stay with that project. `agentMenuView.js` draws the rows, read from
 the cached rosters through `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.

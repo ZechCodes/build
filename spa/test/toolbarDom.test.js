@@ -1283,14 +1283,28 @@ describe("the agents in the menu", () => {
     expect(checkbox().checked).toBe(false);
   });
 
-  it("opens an agent's conversation and leaves the page where it is", () => {
-    const standing = App.route;
+  it.each([
+    ["Tester", { name: "workspace", workspaceId: "busy", agent: "tester" }],
+    ["Coordinator", { name: "project", projectId: "p1", agent: "lead" }],
+  ])("opens %s and its owning page", async (name, target) => {
     openPicker();
-    expect(routeFromHash(agentRow("Tester").getAttribute("href"))).toMatchObject({ name: "workspace", workspaceId: "busy", agent: "tester" });
-    agentRow("Tester").click();
-    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "chat", agentId: "tester", workspaceId: "busy" }));
+    expect(routeFromHash(agentRow(name).getAttribute("href"))).toMatchObject(target);
+    agentRow(name).click();
     expect(menu()).toBeNull();
-    expect(App.route).toBe(standing);
+    await vi.waitFor(() => expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: target.agent })));
+    expect(App.route).toMatchObject(target);
+  });
+
+  it("keeps the current chat when leaving the page is cancelled", async () => {
+    App.routeLeaveGuard = async () => false;
+    try {
+      openPicker();
+      agentRow("Tester").click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(openConversation).not.toHaveBeenCalled();
+    } finally {
+      App.routeLeaveGuard = null;
+    }
   });
 
   it("leaves a modified click on an agent to the browser", () => {
@@ -1313,7 +1327,7 @@ describe("the agents in the menu", () => {
     searchPicker("tester");
     expect(listed()).toEqual(["busy", "Tester"]);
     press("Enter");
-    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "tester" }));
+    await vi.waitFor(() => expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "tester" })));
     openPicker();
     searchPicker("busy");
     expect(listed()).toEqual(["busy", "Tester"]);

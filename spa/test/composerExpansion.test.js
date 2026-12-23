@@ -63,6 +63,20 @@ describe("composer expansion", () => {
     expect(expanded()).toBe(false);
   });
 
+  // Or Safari focuses the nearest ancestor that takes focus, which holds the
+  // composer too: the conversation host (#369).
+  it("stays open when a press inside moves focus to an ancestor", async () => {
+    document.body.tabIndex = -1;
+    input.focus();
+    press(inside);
+    document.body.focus();
+    await settle();
+    expect(expanded()).toBe(true);
+    outside.focus();
+    await settle();
+    expect(expanded()).toBe(false);
+  });
+
   it("collapses when focus leaves", async () => {
     input.focus();
     outside.focus();

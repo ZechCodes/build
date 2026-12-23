@@ -1,0 +1,224 @@
+/** @vitest-environment jsdom */
+// Saving a posted attachment (#353): the Download in the lightbox saves the
+// item showing, whenever its bytes arrive, and a file's chip saves in one
+// press. Neither saves what the reader has moved on from, and neither leaves
+// a rejection unhandled.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
+
+import { safeDownloadName } from "../src/core/attachmentDownload.js";
+import { attachmentListHtml } from "../src/core/attachmentTiles.js";
+import { notifyError } from "../src/core/notify.js";
+import { createThreadState, wireThreadAttachments } from "../src/core/thread.js";
+import { openAttachmentLightbox } from "../src/core/threadAttachmentLightbox.js";
+
+const SHOT = { name: "before.png", path: "/store/aa-before.png", mime: "image/png", size: 3, text: "one" };
+const CLIP = { name: "drag.mp4", path: "/store/bb-drag.mp4", mime: "video/mp4", size: 3, text: "two" };
+const MEMO = { name: "memo.m4a", path: "/store/cc-memo.m4a", mime: "audio/mp4", size: 5, text: "three" };
+const FILES = [SHOT, CLIP, MEMO];
+
+let saved, blobs, load;
+
+const answerFor = (path) => {
+  const { mime, size, text } = FILES.find((file) => file.path === path);
+  // Two pages, so a download that saved only one of them would show.
+  return { mime, size, pages: [btoa(text.slice(0, 1)), btoa(text.slice(1))] };
+};
+const deferred = () => {
+  let settle;
+  const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+  return { promise, ...settle };
+};
+const turn = () => new Promise((resolve) => setTimeout(resolve, 5));
+const lightbox = () => document.querySelector(".thread-lightbox");
+const downloadButton = () => lightbox().querySelector(".thread-lightbox-download");
+const media = (tag) => lightbox()?.querySelector(`.thread-lightbox-stage ${tag}`);
+const savedFiles = () => Promise.all(saved.map(async ({ name, blob }) => ({ name, type: blob.type, text: await textOf(blob) })));
+const textOf = (blob) => new Promise((resolve) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.readAsText(blob);
+});
+
+let state;
+const mountList = (files = FILES) => {
+  document.body.innerHTML = `<div id="list">${attachmentListHtml(files)}</div>`;
+  const root = document.querySelector("#list");
+  state = createThreadState();
+  wireThreadAttachments(root, load, state);
+  return root;
+};
+
+beforeEach(() => {
+  saved = [];
+  blobs = new Map();
+  notifyError.mockClear();
+  load = vi.fn(async (path) => answerFor(path));
+  let count = 0;
+  URL.createObjectURL = (blob) => {
+    const url = `blob:test/${++count}`;
+    blobs.set(url, blob);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => blobs.delete(url);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+    saved.push({ name: this.download, blob: blobs.get(this.href) });
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+describe("the name a download is saved under", () => {
+  it.each([
+    ["before.png", "before.png"],
+    ["Büro plan 2.pdf", "Büro plan 2.pdf"],
+    [".env.example", ".env.example"],
+    ["../../etc/passwd", "passwd"],
+    ["C:\\temp\\report.pdf", "report.pdf"],
+    ["invoice\u202Egnp.exe", "invoicegnp.exe"],
+    ["line\nbreak.txt", "linebreak.txt"],
+    ["..", "attachment"],
+    ["", "attachment"],
+    [undefined, "attachment"],
+  ])("%j is saved as %j", (name, expected) => {
+    expect(safeDownloadName(name)).toBe(expected);
+  });
+});
+
+describe("Download in a posted attachment's preview", () => {
+  it("saves the item showing, before and after a step, and stays open", async () => {
+    mountList().querySelector("button.thread-attachment-preview").click();
+    await vi.waitFor(() => expect(media("img")).toBeTruthy());
+    expect(downloadButton().getAttribute("aria-label")).toBe("Download before.png");
+    expect(downloadButton().textContent.trim()).toBe("Download");
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+
+    lightbox().querySelector(".thread-lightbox-next").click();
+    expect(downloadButton().getAttribute("aria-label")).toBe("Download drag.mp4");
+    await vi.waitFor(() => expect(media("video")).toBeTruthy());
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(2));
+
+    expect(await savedFiles()).toEqual([
+      { name: "before.png", type: "image/png", text: "one" },
+      { name: "drag.mp4", type: "video/mp4", text: "two" },
+    ]);
+    expect(media("video")).toBeTruthy();
+    expect(load.mock.calls.filter(([path]) => path === SHOT.path), "the held bytes are reused").toHaveLength(1);
+  });
+
+  it("waits for a slow item and saves it once, however often it is pressed", async () => {
+    const slow = deferred();
+    load = vi.fn(() => slow.promise);
+    mountList([SHOT]).querySelector("button.thread-attachment-preview").click();
+    downloadButton().click();
+    downloadButton().click();
+    await turn();
+    expect(saved).toHaveLength(0);
+    expect(downloadButton().getAttribute("aria-busy")).toBe("true");
+
+    slow.resolve(answerFor(SHOT.path));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    await turn();
+    expect(await savedFiles()).toEqual([{ name: "before.png", type: "image/png", text: "one" }]);
+    expect(downloadButton().hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it.each([
+    ["stepping on", () => lightbox().querySelector(".thread-lightbox-next").click()],
+    ["closing", () => lightbox().querySelector(".thread-lightbox-close").click()],
+  ])("drops a download still waiting on %s", async (_label, moveOn) => {
+    const slow = deferred();
+    load = vi.fn((path) => (path === SHOT.path ? slow.promise : Promise.resolve(answerFor(path))));
+    mountList().querySelector("button.thread-attachment-preview").click();
+    downloadButton().click();
+    moveOn();
+    slow.resolve(answerFor(SHOT.path));
+    await turn();
+    expect(saved).toHaveLength(0);
+    expect(lightbox()?.querySelector("[aria-busy]") ?? null).toBeNull();
+  });
+
+  it("saves nothing for an item that will not load, and a later press asks again", async () => {
+    let refuse = true;
+    const source = vi.fn(async () => {
+      if (refuse) throw new Error("Connection lost");
+      return { pages: [btoa("o"), btoa("ne")], mime: "image/png" };
+    });
+    openAttachmentLightbox([{ path: "/store/a.png", kind: "image", name: "a.png", source }], 0, { downloadable: true });
+    const note = () => lightbox().querySelector(".thread-lightbox-note")?.textContent;
+    await vi.waitFor(() => expect(note()).toBe("This attachment could not be loaded."));
+    downloadButton().click();
+    await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(note()).toBe("This attachment could not be loaded."));
+    expect(saved).toHaveLength(0);
+    expect(downloadButton().hasAttribute("aria-busy")).toBe(false);
+
+    refuse = false;
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(await savedFiles()).toEqual([{ name: "a.png", type: "image/png", text: "one" }]);
+    expect(media("img")).toBeTruthy();
+  });
+
+  it("is not offered for a file still in a draft", () => {
+    openAttachmentLightbox([{ path: "a.png", kind: "image", name: "a.png", source: async () => null }], 0, { onRemove() {} });
+    expect(downloadButton()).toBeNull();
+    expect(lightbox().querySelector(".thread-lightbox-remove")).toBeTruthy();
+  });
+});
+
+describe("a file that has no preview", () => {
+  const chip = (root) => root.querySelector("button.thread-attachment");
+
+  it("shows that it downloads, and audio saves in one press", async () => {
+    const root = mountList();
+    expect(chip(root).dataset.attachmentPath).toBe(MEMO.path);
+    expect(chip(root).getAttribute("aria-label")).toBe("Download memo.m4a, 5 B");
+    expect(chip(root).querySelector(".thread-attachment-download svg")).toBeTruthy();
+    chip(root).click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(await savedFiles()).toEqual([{ name: "memo.m4a", type: "audio/mp4", text: "three" }]);
+    expect(lightbox()).toBeNull();
+  });
+
+  it("saves once while its bytes are on the way", async () => {
+    const slow = deferred();
+    load = vi.fn(() => slow.promise);
+    const root = mountList([MEMO]);
+    chip(root).click();
+    chip(root).click();
+    expect(chip(root).getAttribute("aria-busy")).toBe("true");
+    slow.resolve(answerFor(MEMO.path));
+    await vi.waitFor(() => expect(chip(root).hasAttribute("aria-busy")).toBe(false));
+    expect(saved).toHaveLength(1);
+  });
+
+  it("says when it could not be downloaded, and can be pressed again", async () => {
+    load = vi.fn().mockRejectedValueOnce(new Error("Connection lost")).mockImplementation(async (path) => answerFor(path));
+    const root = mountList([MEMO]);
+    chip(root).click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not download memo.m4a", "Connection lost"));
+    expect(saved).toHaveLength(0);
+    chip(root).click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+  });
+
+  it("saves nothing once its conversation has been let go", async () => {
+    const slow = deferred();
+    load = vi.fn(() => slow.promise);
+    const root = mountList([MEMO]);
+    chip(root).click();
+    state.dispose();
+    slow.resolve(answerFor(MEMO.path));
+    await turn();
+    expect(saved).toHaveLength(0);
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+});

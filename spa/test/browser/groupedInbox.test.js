@@ -270,7 +270,6 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
-    const title = head.locator(".inbox-title");
     const search = head.locator("[data-inbox-search]");
     const add = head.locator("#inbox-add button");
     const filter = head.locator("[data-inbox-filter-open]");
@@ -278,11 +277,12 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const rail = page.locator("#inbox-rail");
     const grouping = head.getByRole("combobox", { name: "Group by" });
     const build = list.locator('[data-inbox-group="project:device/Build"]');
-    const settings = page.locator(".inbox-foot #nav-account");
-    expect(await settings.isVisible()).toBe(true);
-    expect(await head.locator("[data-inbox-view]").count()).toBe(0);
-    expect(await title.textContent()).toBe("Inbox");
-    expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    expect(await page.locator(".inbox-foot #nav-account").isVisible()).toBe(true);
+    expect(await head.evaluate((node) => ({
+      standaloneViews: node.querySelectorAll("[data-inbox-view]").length,
+      title: node.querySelector(".inbox-title").textContent,
+      searchShortcut: node.querySelector("[data-inbox-search]").getAttribute("aria-keyshortcuts"),
+    }))).toEqual({ standaloneViews: 0, title: "Inbox", searchShortcut: "Control+K Meta+K" });
     await expect.poll(() => head.evaluate(node => {
       const controls = [...node.querySelectorAll(".inbox-title, button")].filter(el => el.getBoundingClientRect().width);
       const boxes = controls.map(el => el.getBoundingClientRect());
@@ -295,18 +295,21 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await filter.press("Space");
     const dialog = page.getByRole("dialog", { name: "Filter inbox" });
     expect(await dialog.isVisible()).toBe(true);
-    const footerItems = dialog.locator(".inbox-filter-foot > *");
-    const footer = await footerItems.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
-    const dialogBox = await dialog.boundingBox();
+    const { footer, dialogBox } = await dialog.evaluate((node) => ({
+      footer: [...node.querySelectorAll(".inbox-filter-foot > *")].map((item) => item.getBoundingClientRect().toJSON()),
+      dialogBox: node.getBoundingClientRect().toJSON(),
+    }));
     expect(footer).toHaveLength(2);
     for (const [index, item] of footer.entries()) {
       expect(item.left).toBeGreaterThan(dialogBox.x);
       expect(item.right).toBeLessThan(footer[index + 1]?.left ?? dialogBox.x + dialogBox.width);
       expect(item.bottom).toBeLessThan(dialogBox.y + dialogBox.height);
     }
-    expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await grouping.inputValue()).toBe("inbox");
-    expect(await grouping.locator("option").allTextContents()).toEqual(["Project Grouped", "Status Grouped"]);
+    expect(await grouping.evaluate((select) => ({
+      focused: select === document.activeElement,
+      value: select.value,
+      choices: [...select.options].map((option) => option.textContent),
+    }))).toEqual({ focused: true, value: "inbox", choices: ["Project Grouped", "Status Grouped"] });
     if (captures) await rail.screenshot({ path: `${captures}/${width}-grouping.png` });
 
     await grouping.focus();
@@ -314,8 +317,10 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await expect.poll(() => list.getAttribute("data-view")).toBe("projects");
     await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
     expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await title.textContent()).toBe("Inbox");
-    expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
+    expect(await head.evaluate((node) => ({
+      title: node.querySelector(".inbox-title").textContent,
+      filterLabel: node.querySelector("[data-inbox-filter-open]").getAttribute("aria-label"),
+    }))).toEqual({ title: "Inbox", filterLabel: "Filter inbox" });
     await dialog.getByRole("button", { name: "Reset" }).click();
     expect(await dialog.locator("[data-inbox-filter-count]").textContent()).toBe("7 conversations");
     expect(await grouping.inputValue()).toBe("projects");
@@ -329,15 +334,15 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await tools.press("Enter");
     expect(await tools.getAttribute("aria-expanded")).toBe("true");
     expect(await actions.allTextContents()).toEqual(["Open Workspaces", "Chat", "New workspace", "Hide"]);
-    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     for (const action of await actions.all()) {
-      expect(await action.isVisible()).toBe(true);
-      expect(await action.evaluate(el => el === document.activeElement)).toBe(true);
-      const box = await action.boundingBox();
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
-      expect(box.y).toBeGreaterThanOrEqual(0);
-      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      expect(await action.evaluate((item) => {
+        const box = item.getBoundingClientRect();
+        return {
+          focused: item === document.activeElement,
+          visible: box.width > 0 && box.height > 0 && getComputedStyle(item).visibility === "visible",
+          insideViewport: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+        };
+      })).toEqual({ focused: true, visible: true, insideViewport: true });
       await page.keyboard.press("ArrowDown");
     }
     await page.keyboard.press("Escape");
@@ -359,8 +364,12 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     await page.evaluate(() => window.__layoutModules.rail.inboxRouteChanged());
     expect(await add.getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Enter");
-    await page.locator("#inbox-create-scrim").waitFor();
+    const create = page.locator("#inbox-create-scrim");
+    await create.waitFor();
     await page.keyboard.press("Escape");
+    // The close animation restores focus to Add. Finish it before sending
+    // Space to Filter so that the key release lands on the same button.
+    await create.waitFor({ state: "detached" });
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
     await filter.press("Space");
     await grouping.selectOption("inbox");
@@ -478,7 +487,7 @@ it("opens both real editors from + with the filtered project on a phone", async 
         await page.screenshot({ path: process.env.INBOX_SCREENSHOTS + "/" + kind + ".png", animations: "disabled" });
       }
       await page.keyboard.press("Escape");
-      await modal.waitFor({ state: "hidden", timeout: 4000 });
+      await modal.waitFor({ state: "detached", timeout: 4000 });
     }
   }, { width: 390, height: 800, hasTouch: true });
 });

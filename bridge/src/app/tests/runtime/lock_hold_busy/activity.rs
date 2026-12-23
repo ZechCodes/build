@@ -49,6 +49,7 @@ async fn busy_activity_publication_finishes_within_budget() {
             Arc::clone(&start),
             Arc::clone(&completed),
             busy.samples.clone(),
+            ROUNDS,
         )));
     }
     let close_start = Arc::clone(&start);

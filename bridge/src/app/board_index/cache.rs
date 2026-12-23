@@ -62,11 +62,26 @@ pub(in crate::app) enum CacheEffect {
     BoardChanged,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum ScanResult {
     Unchanged,
     AgeOnly,
     Material,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::app) enum RunStatFill {
+    FirstFill,
+    Refill,
+}
+
+impl RunStatFill {
+    pub(in crate::app) fn label(self) -> &'static str {
+        match self {
+            Self::FirstFill => "first_fill",
+            Self::Refill => "refill",
+        }
+    }
 }
 
 /// One set for the bridge lifetime, independent of project registration and
@@ -122,6 +137,10 @@ pub(in crate::app) enum CachePublication {
         effects: Vec<CacheEffect>,
         scan_result: Option<ScanResult>,
     },
+    RunStatInserted {
+        run_id: String,
+        fill: RunStatFill,
+    },
     RunStatChanged(PendingRunStat),
 }
 
@@ -144,7 +163,13 @@ impl CachePublication {
 #[cfg(test)]
 impl PartialEq<Vec<CacheEffect>> for CachePublication {
     fn eq(&self, effects: &Vec<CacheEffect>) -> bool {
-        matches!(self, Self::Settled { effects: actual, .. } if actual == effects)
+        match self {
+            Self::Settled {
+                effects: actual, ..
+            } => actual == effects,
+            Self::RunStatInserted { .. } => effects.as_slice() == [CacheEffect::BoardChanged],
+            Self::RunStatChanged(_) => false,
+        }
     }
 }
 
@@ -159,6 +184,10 @@ impl std::fmt::Debug for CachePublication {
                 .debug_struct("Settled")
                 .field("effects", effects)
                 .field("scan_result", scan_result)
+                .finish(),
+            Self::RunStatInserted { fill, .. } => formatter
+                .debug_tuple("RunStatInserted")
+                .field(fill)
                 .finish(),
             Self::RunStatChanged(_) => formatter.write_str("RunStatChanged(..)"),
         }
@@ -205,6 +234,7 @@ pub(in crate::app) struct DiffCache {
     observation_projects: crate::observation_changes::ChangeKeys,
     scan_totals: ScanTotals,
     run_stat_cache: HashMap<String, RunStat>,
+    invalidated_run_stats: HashSet<String>,
     run_files_changed_at: HashMap<String, String>,
     project_cache: HashMap<String, ProjectCache>,
     workspace_summary_membership: HashMap<String, Vec<std::path::PathBuf>>,
@@ -402,9 +432,21 @@ impl DiffCache {
 
     fn stage_run_stat(&mut self, run_id: String, stat: Value, now: Instant) -> StoredRefresh {
         let Some(previous) = self.run_stat_cache.get_mut(&run_id) else {
-            let effects = self.store_run_stat_for_adapter(run_id, stat, now);
+            let fill = if self.invalidated_run_stats.remove(&run_id) {
+                RunStatFill::Refill
+            } else {
+                RunStatFill::FirstFill
+            };
+            self.run_stat_cache.insert(
+                run_id.clone(),
+                RunStat {
+                    computed_at: now,
+                    changed_at: now,
+                    value: stat,
+                },
+            );
             return StoredRefresh::new(
-                CachePublication::settled(effects),
+                CachePublication::RunStatInserted { run_id, fill },
                 Some(RefreshOutcome::Inserted),
                 Displaced::default(),
             );
@@ -453,6 +495,7 @@ impl DiffCache {
     #[cfg(test)]
     pub(in crate::app) fn clear_run_stats(&mut self) {
         self.run_stat_cache.clear();
+        self.invalidated_run_stats.clear();
     }
 
     #[cfg(test)]
@@ -542,28 +585,6 @@ impl DiffCache {
         )
     }
 
-    pub(in crate::app) fn store_run_stat_for_adapter(
-        &mut self,
-        run_id: String,
-        stat: Value,
-        now: Instant,
-    ) -> Vec<CacheEffect> {
-        let first = !self.run_stat_cache.contains_key(&run_id);
-        self.run_stat_cache.insert(
-            run_id,
-            RunStat {
-                computed_at: now,
-                changed_at: now,
-                value: stat,
-            },
-        );
-        if first {
-            vec![CacheEffect::BoardChanged]
-        } else {
-            Vec::new()
-        }
-    }
-
     fn finish_scan(&mut self, result: ScanResult) -> CachePublication {
         match result {
             ScanResult::Unchanged => self.scan_totals.unchanged += 1,
@@ -631,11 +652,15 @@ impl DiffCache {
     }
 
     pub(in crate::app) fn invalidate_run_stat(&mut self, run_id: &str) {
-        self.run_stat_cache.remove(run_id);
+        if let Some((key, _)) = self.run_stat_cache.remove_entry(run_id) {
+            self.invalidated_run_stats.insert(key);
+        }
         self.supersede(&DiffCacheKey::RunStat(run_id.to_string()));
     }
 
-    pub(in crate::app) fn remove_run_files_changed_at(&mut self, run_id: &str) {
+    pub(in crate::app) fn forget_run_stat(&mut self, run_id: &str) {
+        self.invalidate_run_stat(run_id);
+        self.invalidated_run_stats.remove(run_id);
         self.run_files_changed_at.remove(run_id);
     }
 

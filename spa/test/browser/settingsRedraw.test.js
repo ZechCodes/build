@@ -1,18 +1,19 @@
 import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
-const session = await useLayoutSession();
+const modules = {
+  sheet: "src/sheets/projectSettings.js",
+  cache: "src/core/localCache.js",
+  environments: "src/core/environmentCache.js",
+  settings: "src/core/settingsRecords.js",
+  support: "src/core/environmentSupport.js",
+  secrets: "src/core/secretMetadataCache.js",
+};
+const session = await useLayoutSession([], [Object.values(modules)]);
 
 async function openProject(page, basePath) {
   await mountLayout(page, '<div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>', { basePath });
-  await loadBrowserModules(page, {
-    sheet: "src/sheets/projectSettings.js",
-    cache: "src/core/localCache.js",
-    environments: "src/core/environmentCache.js",
-    settings: "src/core/settingsRecords.js",
-    support: "src/core/environmentSupport.js",
-    secrets: "src/core/secretMetadataCache.js",
-  }, basePath);
+  await loadBrowserModules(page, modules, basePath);
   await page.evaluate(async () => {
     const { sheet, cache, environments, settings, support, secrets } = window.__layoutModules;
     const deviceId = "device";

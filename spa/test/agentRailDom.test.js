@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { IDBDatabase, IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
-import { called, holds, painted } from "./waits.js";
+import { announced, called, holds, painted } from "./waits.js";
 import { tileName, tileNames } from "./composerTiles.js";
 import { applySettings, chosen, offered, pressSettings, settingsButton } from "./composerSettingsControl.js";
 
@@ -260,6 +260,7 @@ const CATALOG = {
 
 const railHost = () => document.getElementById("agent-rail");
 const waitForRailPaint = (assertion) => painted(holds(assertion), railHost());
+const waitForAddBubble = () => painted((root) => root.querySelector('[data-bubble="add"]'), railHost());
 const modelButton = () => settingsButton(railHost());
 const modelSaid = () => modelButton().getAttribute("aria-label");
 const chooseSettings = (choice) => applySettings(railHost(), choice);
@@ -591,8 +592,8 @@ describe("shared mounted chat reader (#704)", () => {
     await flush();
     expect(panel().querySelector(".rail-overview-list")).toBeTruthy();
     expect(threadReaderIsHere(second)).toBe(false);
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    (await waitForAddBubble()).click();
+    await painted((root) => root.querySelector(".rail-newagent"), railHost());
     expect(panel().querySelector(".rail-newagent")).toBeTruthy();
     expect(threadReaderIsHere(second)).toBe(false);
   });
@@ -684,8 +685,8 @@ describe("selected session usage limits (#573)", () => {
     railHost().querySelector(".rail-overview-toggle").click();
     await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
     expect(banner()).toBeNull();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    (await waitForAddBubble()).click();
+    await painted((root) => root.querySelector(".rail-newagent"), railHost());
     expect(banner()).toBeNull();
   });
 
@@ -2990,7 +2991,7 @@ describe("the bubble strip", () => {
     await mount();
     const drop = new Event("drop", { bubbles: true, cancelable: true });
     drop.dataTransfer = { files: [new File(["x"], "x.txt")], items: [], types: ["Files"] };
-    railHost().querySelector('[data-bubble="add"]').dispatchEvent(drop);
+    (await waitForAddBubble()).dispatchEvent(drop);
     await flush();
     expect(drop.defaultPrevented).toBe(false);
     expect(panel().querySelectorAll(".composer-chip")).toHaveLength(0);
@@ -3102,15 +3103,27 @@ describe("the bubble strip", () => {
     await waitForRailPaint(() => expect(bubbles().map((b) => b.dataset.bubble)).toEqual(["agent"]));
   });
 
+  const openHarnessChooser = async (provider) => {
+    await mount({}, async () => {
+      const add = await waitForAddBubble();
+      add.click();
+    });
+    await painted((root) => {
+      const chooser = root.querySelector(".rail-newagent");
+      const chosen = chooser?.querySelector(".rail-harness-choice.chosen");
+      // This provider is offered by the device catalog, not the fallback.
+      return chooser?.querySelector('.rail-harness-choice[data-provider="codex"]')
+        && chosen && (!provider || chosen.dataset.provider === provider) && root.querySelector("#railinput");
+    }, railHost());
+  };
+
   // The reviewer's screenshot: pressing + created an agent silently on the
   // stored default and landed in its empty chat — no harness selector. The +
   // opens the chooser now, seeded with the stored preference; the send is
   // what creates, exactly as on a branch with no agents at all.
   it("opens the harness chooser instead of creating an agent outright", async () => {
     localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "codex", model: "", effort: "" }));
-    await mount();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    await openHarnessChooser("codex");
     expect(callsTo("agent.add")).toEqual([]);
     const chooser = railHost().querySelector(".rail-newagent");
     expect(chooser).toBeTruthy();
@@ -3121,9 +3134,7 @@ describe("the bubble strip", () => {
 
   it("creates on the first message, with the chosen harness, and opens the new chat", async () => {
     localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "codex", model: "", effort: "" }));
-    await mount();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    await openHarnessChooser("codex");
     typeMessage("start here");
     railHost().querySelector("#railsend").click();
     await called(refreshFeed);
@@ -3138,20 +3149,15 @@ describe("the bubble strip", () => {
   // the agent every other surface would have created, not one nobody can pick.
   it("clamps a stored preference for the other claude carrier in the chooser", async () => {
     localStorage.setItem("build.agentDefaults", JSON.stringify({ provider: "claude", model: "", effort: "" }));
-    await mount();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    await openHarnessChooser("claude_adk");
     expect(railHost().querySelector(".rail-newagent .rail-harness-choice.chosen").dataset.provider).toBe("claude_adk");
   });
 
   it("backs out of the chooser onto whichever bubble is pressed", async () => {
-    await mount();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    await openHarnessChooser();
     expect(railHost().querySelector(".rail-newagent")).toBeTruthy();
     bubbles()[0].click();
-    await flush();
-    expect(railHost().querySelector(".rail-newagent")).toBeNull();
+    await waitForRailPaint(() => expect(railHost().querySelector(".rail-newagent")).toBeNull());
     expect(callsTo("agent.add")).toEqual([]);
   });
 
@@ -7012,16 +7018,23 @@ describe("sending to an agent that is already there", () => {
     ["a stale Save and a newer draft", "a newer draft", true],
   ])("keeps a losing inline edit with %s", async (_scenario, existingDraft, staleSave) => {
     payload = branchRow({ agents: [agent({ state: "live" })] });
-    await mount();
+    await mount({}, () => painted(() => timeline() && composer(), railHost()));
     const release = holdThreadPost();
-    await press("first on the wire");
-    await press("original message");
-    const editorOf = () => timeline().querySelector(".thread-post-editor");
-    await vi.waitFor(() => expect(editorOf()).not.toBeNull());
-    const editor = editorOf();
-    editor.querySelector("summary").click();
+    pressSend("first on the wire");
+    await waitForCall("thread.post");
+    pressSend("original message");
+    // The first post can briefly have an editor while its sending state is
+    // being painted. Open the editor belonging to the queued second post.
+    const editorOf = () => [...timeline().querySelectorAll(".thread-post-editor")]
+      .find((editor) => editor.querySelector("textarea").defaultValue === "original message");
+    const editor = await painted(editorOf, railHost());
     const input = editor.querySelector("textarea");
-    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    const focused = announced((listener) => {
+      railHost().addEventListener("focusin", listener);
+      return () => railHost().removeEventListener("focusin", listener);
+    }, () => document.activeElement === input);
+    editor.querySelector("summary").click();
+    await focused;
     const typeEdit = () => {
       input.value = "late revision";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -7035,11 +7048,11 @@ describe("sending to an agent that is already there", () => {
     expect(callsTo("thread.post").map(({ params }) => params.body))
       .toEqual(["first on the wire", "original message"]);
     if (staleSave) {
-      await vi.waitFor(() => expect(editorOf()).toBeNull());
+      await waitForRailPaint(() => expect(editorOf()).toBeUndefined());
       typeEdit();
       await editor.querySelector("form").onsubmit(new Event("submit"));
     }
-    await vi.waitFor(() => expect(timeline().textContent).toContain("Sent with the original text."));
+    await waitForRailPaint(() => expect(timeline().textContent).toContain("Sent with the original text."));
     const copy = () => timeline().querySelector('[data-thread-post-action="copy-edit"]');
     if (existingDraft) {
       expect(composer().value).toBe(existingDraft);
@@ -7048,7 +7061,7 @@ describe("sending to an agent that is already there", () => {
       composer().dispatchEvent(new Event("input", { bubbles: true }));
       copy().click();
     }
-    await vi.waitFor(() => expect(composer().value).toBe("late revision"));
+    expect(composer().value).toBe("late revision");
     expect(copy()).toBeNull();
   });
 
@@ -8122,12 +8135,12 @@ describe("a long conversation held in the cache", () => {
   /** Every tenth message is the reader's, so there are ticks above the slice. */
   const held = (count = HELD) => Array.from({ length: count }, (_, index) =>
     said(index + 1, index % 10 === 0 ? "user" : "agent"));
-  const heldConversation = (hasMore = false, agents = [agent()]) => {
+  const heldConversation = (hasMore = false, agents = [agent()], count = HELD) => {
     payload = branchRow({
       agents,
       run: {
         run_id: "run-3",
-        thread: { sessions: [], items: held(), has_more: hasMore, thread_total: HELD, thread_last_sequence: HELD },
+        thread: { sessions: [], items: held(count), has_more: hasMore, thread_total: count, thread_last_sequence: count },
       },
     });
   };
@@ -8259,18 +8272,22 @@ describe("a long conversation held in the cache", () => {
   });
 
   it("falls through to the page above once the cache is drawn to its start", async () => {
-    heldConversation(true);
-    await mount();
+    // Three slices exercise cache paging and its boundary without repeatedly
+    // rendering hundreds of rows. The deep-history cases keep the larger cache.
+    const count = 121;
+    const atSequence = (sequence) => () => expect(drawnSequences()[0]).toBe(sequence);
+    heldConversation(true, [agent()], count);
+    await mount({}, () => waitForRailPaint(atSequence(62)));
 
-    for (let press = 0; press < 10 && drawnSequences()[0] !== 1; press += 1) {
+    for (const sequence of [2, 1]) {
       earlierRow().click();
-      await flush();
+      await waitForRailPaint(atSequence(sequence));
+      expect(callsTo("thread.page")).toEqual([]);
     }
-    expect(drawnSequences()).toHaveLength(HELD);
-    expect(callsTo("thread.page")).toEqual([]);
+    expect(drawnSequences()).toEqual(Array.from({ length: count }, (_, index) => index + 1));
 
     earlierRow().click();
-    await flush();
+    await waitForCall("thread.page");
 
     expect(callsTo("thread.page").map((call) => call.params)).toEqual([
       { entity_id: "run-3", agent_id: "ag-1", before_sequence: 1 },
@@ -9103,8 +9120,8 @@ describe("cached project worker rail", () => {
 
   it("uses project-agent update copy when a cached chooser reaches an older bridge", async () => {
     await mountWorkers();
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    (await waitForAddBubble()).click();
+    await painted((root) => root.querySelector(".rail-newagent"), railHost());
     typeMessage("work in the original source");
     panel().querySelector("#railsend").click();
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "Update this device to use project agents."));
@@ -9115,8 +9132,8 @@ describe("cached project worker rail", () => {
   it.each([true, false])("explains shared source writes when adding a worker (workers present: %s)", async (workersPresent) => {
     await mountWorkers();
     if (!workersPresent) await writeRoster([pin()]);
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    (await waitForAddBubble()).click();
+    await painted((root) => root.querySelector(".rail-newagent"), railHost());
     expect(panel().querySelector(".rail-worker-notice")?.textContent).toBe("Works in the original project sources. Files, Git index and current branch are shared with you and other project workers.");
     expect(railHost().querySelector('[data-bubble="add"]').getAttribute("aria-label")).toBe("Add agent");
   });
@@ -9481,8 +9498,8 @@ describe("a link to an agent the cached roster does not hold yet", () => {
   it("keeps the agent + made when the roster takes longer than its pending row", async () => {
     const selection = createAgentSelection();
     await mount({ selection });
-    railHost().querySelector('[data-bubble="add"]').click();
-    await flush();
+    (await waitForAddBubble()).click();
+    await painted((root) => root.querySelector(".rail-newagent"), railHost());
     pressSend("start here");
     await waitForCall("thread.post");
     await flush();

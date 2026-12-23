@@ -2,6 +2,7 @@
 //! are captured by lifecycle work; publication consumes only owned observations.
 
 mod configuration;
+mod file_publication;
 mod source_claims;
 mod source_publication;
 mod startup_retry;
@@ -212,18 +213,42 @@ impl AppState {
     pub(in crate::app) fn publish_snapshot_projection_observed(
         &self,
         timing: &mut BoardNoticeTiming,
-    ) {
+        refill: Option<&str>,
+    ) -> bool {
+        let incremental = refill.and_then(|run_id| {
+            timing.measure(BoardNoticePhase::SnapshotPrepare, || {
+                self.prepare_run_stat_refill_snapshot(run_id)
+            })
+        });
+        if let Some((delta, base)) = incremental {
+            if self.commit_snapshot_projection_timed(timing, delta, base) {
+                return true;
+            }
+        }
         let prepared = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
             self.prepare_snapshot_projection()
         });
-        if let Some((delta, base)) = prepared {
-            timing.snapshot_runs += 1;
-            timing.measure(BoardNoticePhase::SnapshotCommit, || {
-                self.publish_prepared_snapshot_projection(delta);
-                // Retain the capture's root through the commit, as before.
-                drop(base);
-            });
-        }
+        let Some((delta, base)) = prepared else {
+            return false;
+        };
+        timing.full_snapshot_runs += 1;
+        self.commit_snapshot_projection_timed(timing, delta, base)
+    }
+
+    fn commit_snapshot_projection_timed(
+        &self,
+        timing: &mut BoardNoticeTiming,
+        delta: SnapshotDelta,
+        base: Arc<ReadView>,
+    ) -> bool {
+        timing.snapshot_runs += 1;
+        timing.measure(BoardNoticePhase::SnapshotCommit, || {
+            let accepted = self.publish_projection_observed(&delta, |_| {});
+            drop(delta);
+            // Keep the capture's root through the commit.
+            drop(base);
+            accepted
+        })
     }
 
     fn prepare_snapshot_projection(&self) -> Option<(SnapshotDelta, Arc<ReadView>)> {
@@ -244,9 +269,9 @@ impl AppState {
 
     /// A committed task observation changes the watched-task rows. Keep the
     /// usual publication barrier and fall back when other owners are pending.
-    pub(in crate::app) fn publish_task_snapshot_projection(&self) {
+    pub(in crate::app) fn publish_task_snapshot_projection(&self) -> bool {
         if !self.can_publish_snapshot_projection() {
-            return;
+            return false;
         }
         let receipts = self.snapshot_observations.pending_owners.snapshot();
         let _ownership = self.begin_snapshot_ownership();
@@ -260,7 +285,7 @@ impl AppState {
             )
         }
         .unwrap_or_else(|| self.prepare_fallback_snapshot_projection(&previous));
-        self.publish_prepared_snapshot_projection(delta.with_owner_receipts(receipts));
+        self.publish_projection_observed(&delta.with_owner_receipts(receipts), |_| {})
     }
 
     pub(in crate::app) fn publish_all_snapshot_projection(&self) {
@@ -415,6 +440,8 @@ impl AppState {
         delta: &SnapshotDelta,
         finished: impl FnMut(super::read_view::DeltaStep),
     ) -> bool {
+        #[cfg(test)]
+        super::transactions::save_probe::at_snapshot_install();
         let publication_clock = std::sync::Arc::clone(&self.frame_clock);
         let _publication =
             publication_clock.publication_phase(crate::timing::PublicationPhase::Install);

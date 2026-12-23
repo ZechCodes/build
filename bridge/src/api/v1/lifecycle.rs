@@ -478,7 +478,10 @@ fn entity_seen(
     app: &mut AppState,
     params: EntitySeenParams,
 ) -> Result<Answer<Acknowledged>, ApiError> {
-    answer(app.entity_seen(&params.wire())).map_err(super::thread::refine)
+    let reply = app
+        .entity_seen(&params.wire())
+        .map_err(super::thread::refine)?;
+    answer(Ok(reply))
 }
 
 fn entity_mute(

@@ -1,10 +1,13 @@
 //! Timing for one diff-refresh apply: the cache install's two sub-phases
 //! under the app lock, and the free of what the install displaced, which
 //! runs after the lock is released.
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
-use super::super::board_index::{Displaced, RefreshOutcome};
+use super::super::board_index::{Displaced, RefreshOutcome, RunStatFill, ScanResult};
 use crate::timing::{ClockSample, Elapsed};
 
 /// The cache install, split into giving the claim back (in-flight key
@@ -48,6 +51,179 @@ impl fmt::Display for RefreshInstallTiming {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum PublishOutcome {
+    Superseded,
+    Deferred,
+    Published,
+    Retry,
+    SyncFallback,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ApplyOutcome {
+    Install(RefreshOutcome),
+    Scan(ScanResult),
+    NoScan,
+    Publish(PublishOutcome),
+}
+
+impl fmt::Display for ApplyOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Install(outcome) => return outcome.fmt(f),
+            Self::Scan(ScanResult::Unchanged) => "unchanged",
+            Self::Scan(ScanResult::AgeOnly) => "age_only",
+            Self::Scan(ScanResult::Material) => "material",
+            Self::NoScan => "no_scan_result",
+            Self::Publish(PublishOutcome::Superseded) => "superseded",
+            Self::Publish(PublishOutcome::Deferred) => "deferred",
+            Self::Publish(PublishOutcome::Published) => "published",
+            Self::Publish(PublishOutcome::Retry) => "retry",
+            Self::Publish(PublishOutcome::SyncFallback) => "sync_fallback",
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct ApplyLabels {
+    // The OffLockJob kind is a fixed label, never a job's owner or path.
+    kind: &'static str,
+    outcome: ApplyOutcome,
+    fill: Option<RunStatFill>,
+}
+
+impl ApplyLabels {
+    pub(super) fn install(
+        kind: &'static str,
+        outcome: Option<RefreshOutcome>,
+        scan_result: Option<ScanResult>,
+        fill: Option<RunStatFill>,
+    ) -> Self {
+        let outcome = match (outcome, scan_result) {
+            (Some(outcome), _) => ApplyOutcome::Install(outcome),
+            (None, Some(result)) => ApplyOutcome::Scan(result),
+            (None, None) => ApplyOutcome::NoScan,
+        };
+        Self {
+            kind,
+            outcome,
+            fill,
+        }
+    }
+
+    pub(super) fn publish(kind: &'static str, outcome: PublishOutcome) -> Self {
+        Self {
+            kind,
+            outcome: ApplyOutcome::Publish(outcome),
+            fill: None,
+        }
+    }
+
+    /// Include short holds, with only the fixed labels retained after unlock.
+    pub(super) fn record(self, elapsed: Elapsed, insert_full_snapshots: usize) -> ApplySample {
+        let mut all = APPLY_TOTALS.lock().unwrap();
+        let totals = all.entry(self).or_default();
+        totals.applies += 1;
+        totals.wall += elapsed.wall;
+        totals.insert_full_snapshots += insert_full_snapshots;
+        ApplySample {
+            labels: self,
+            totals: *totals,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ApplyTotals {
+    applies: u64,
+    last_reported: u64,
+    wall: Duration,
+    insert_full_snapshots: usize,
+}
+
+static APPLY_TOTALS: LazyLock<Mutex<HashMap<ApplyLabels, ApplyTotals>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The upkeep tick reports the final short holds even when no following hold
+/// meets the per-hold logging threshold.
+pub(in crate::app) fn report_diff_refresh_apply_totals() {
+    let samples = {
+        let mut all = APPLY_TOTALS.lock().unwrap();
+        all.iter_mut()
+            .filter_map(|(&labels, totals)| {
+                if totals.applies == totals.last_reported {
+                    return None;
+                }
+                totals.last_reported = totals.applies;
+                Some(ApplySample {
+                    labels,
+                    totals: *totals,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    for sample in samples {
+        crate::logline::say(format_args!(
+            "diff_refresh_apply_totals job_kind={}{sample}",
+            sample.labels.kind
+        ));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ApplySample {
+    labels: ApplyLabels,
+    totals: ApplyTotals,
+}
+
+pub(super) struct ApplySuffix(pub(super) Option<ApplySample>);
+
+impl fmt::Display for ApplySuffix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.map_or(Ok(()), |sample| sample.fmt(f))
+    }
+}
+
+impl fmt::Display for ApplySample {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let guard = if matches!(self.labels.outcome, ApplyOutcome::Publish(_)) {
+            "publish"
+        } else {
+            "install"
+        };
+        write!(
+            f,
+            " apply_guard={guard} apply_outcome={} apply_count_total={} apply_hold_ms_total={:.3} apply_insert_full_snapshots_total={}",
+            self.labels.outcome,
+            self.totals.applies,
+            self.totals.wall.as_secs_f64() * 1000.0,
+            self.totals.insert_full_snapshots,
+        )?;
+        if let Some(fill) = self.labels.fill {
+            write!(f, " run_stat_fill={}", fill.label())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(in crate::app) fn workspace_summary_inserts_for_test() -> (u64, Duration) {
+    let labels = ApplyLabels::install(
+        "workspace_summary",
+        Some(RefreshOutcome::Inserted),
+        None,
+        None,
+    );
+    let totals = APPLY_TOTALS
+        .lock()
+        .unwrap()
+        .get(&labels)
+        .copied()
+        .unwrap_or_default();
+    (totals.applies, totals.wall)
 }
 
 /// Every apply's off-lock free since the bridge started, so the cost shows

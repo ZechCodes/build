@@ -5,7 +5,8 @@ use crate::harness::{AgentStatus, SessionStatusSnapshot};
 fn status_snapshot_attention_publishes_only_its_known_owner_and_preserves_clocks() {
     let fixture = Fixture::new();
     fixture.mutate(|app| {
-        app.see_attention(&fixture.owner, Some(&fixture.agents[0]), Default::default());
+        app.see_attention(&fixture.owner, Some(&fixture.agents[0]), Default::default())
+            .unwrap();
     });
     let cursors = fixture
         .agents

@@ -39,6 +39,8 @@ let cache, tasks, reviews, reads, support, mountTaskPage;
 let host, page;
 beforeEach(async () => {
   vi.resetModules();
+  host = null;
+  page = null;
   delayed.review = null;
   delayed.commits = null;
   delayed.commitReads = 0;
@@ -56,7 +58,7 @@ beforeEach(async () => {
   document.body.append(host);
   await tasks.writeTasksRecord(scope.deviceId, scope.projectId, { tasks: [], columns: columns() });
 });
-afterEach(() => { page?.dispose(); host.remove(); delayed.review = null; delayed.commits = null; });
+afterEach(() => { page?.dispose(); host?.remove(); delayed.review = null; delayed.commits = null; });
 
 async function seed({ summary = false, review = true } = {}) {
   const detail = { task: task({ id: scope.taskId, title: "Review the saved changes", ...(summary ? { review_summary: { status: "open" } } : {}) }),
@@ -89,8 +91,8 @@ describe("cached review task template", () => {
   it.each([true, false])("mounts the review template with summary=%s and no wire replies", async (summary) => {
     await seed({ summary });
     mount();
-    await vi.waitFor(() => expect(host.querySelector(".review-task-template")).toBeTruthy());
-    await vi.waitFor(() => expect(host.querySelector("[data-review-commit]")?.textContent).toContain("Saved change"));
+    await painted(holds(() => expect(host.querySelector(".review-task-template")).toBeTruthy()), host);
+    await painted(holds(() => expect(host.querySelector("[data-review-commit]")?.textContent).toContain("Saved change")), host);
     expect(host.querySelector("[data-task-comment-bar] [data-task-composer]")).toBeTruthy();
     expect(host.querySelector(".task-review-comments #comment-anchored-comment")).toBeTruthy();
     expect(host.querySelector(".review-task-template .task-page-head .task-meta [data-task-status-chip]")).toBeTruthy();
@@ -100,7 +102,7 @@ describe("cached review task template", () => {
   it("keeps an ordinary task's body and composer when no review is cached", async () => {
     await seed({ review: false });
     mount();
-    await vi.waitFor(() => expect(host.querySelector("[data-task-composer]")).toBeTruthy());
+    await painted(holds(() => expect(host.querySelector("[data-task-composer]")).toBeTruthy()), host);
     expect(host.querySelector(".review-task-template")).toBeNull();
     expect(host.querySelector(".task-page-head h1").textContent).toBe("Review the saved changes");
   });
@@ -132,7 +134,7 @@ describe("cached review task template", () => {
   it("cannot navigate from a disposed page when a clicked anchor's cache read finishes", async () => {
     await seed({ summary: true });
     const navigate = mount();
-    await vi.waitFor(() => expect(host.querySelector("[data-review-commit]")).toBeTruthy());
+    await painted(holds(() => expect(host.querySelector("[data-review-commit]")).toBeTruthy()), host);
     navigate.mockClear();
     let release;
     delayed.commits = new Promise((resolve) => { release = resolve; });
@@ -147,7 +149,7 @@ describe("cached review task template", () => {
     await seed({ review: false });
     await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, snapshot: true, diff: true, comments: true } });
     mount();
-    await vi.waitFor(() => expect(host.querySelector('[data-task-composer]')).toBeTruthy());
+    await painted(holds(() => expect(host.querySelector('[data-task-composer]')).toBeTruthy()), host);
     expect(host.querySelector('[data-task-composer]')).toBeTruthy();
     expect(host.querySelector('.review-task-template')).toBeNull();
     expect(host.querySelector('.task-review-navigation')).toBeNull();
@@ -186,7 +188,7 @@ describe("cached review task template", () => {
   it("ignores an earlier anchor lookup after a rail selection", async () => {
     await seed({ summary: true });
     const mark = mount();
-    await vi.waitFor(() => expect(host.querySelector('[data-review-commit]')).toBeTruthy());
+    await painted(holds(() => expect(host.querySelector('[data-review-commit]')).toBeTruthy()), host);
     mark.mockClear();
     const pending = Promise.withResolvers(); delayed.commits = pending.promise;
     const completed = delayed.commitReads;
@@ -201,7 +203,7 @@ describe("cached review task template", () => {
   it("keeps the later anchor when lookups complete in reverse order", async () => {
     await seed({ summary: true });
     const mark = mount();
-    await vi.waitFor(() => expect(host.querySelector('[data-review-commit]')).toBeTruthy());
+    await painted(holds(() => expect(host.querySelector('[data-review-commit]')).toBeTruthy()), host);
     mark.mockClear();
     const first = Promise.withResolvers(), second = Promise.withResolvers();
     const queue = [first.promise, second.promise]; delayed.commits = () => queue.shift();
@@ -215,19 +217,28 @@ describe("cached review task template", () => {
     expect(mark.mock.calls[0][0].review.line).toBe(2);
   });
 
-  it("updates inline threads after timeline writes without remounting the open diff", async () => {
+  it("updates inline threads after timeline writes without remounting the open diff", async ({ onTestFinished }) => {
     await seed({ summary: true });
+    // The first source row can appear during the patch read. Capture the
+    // settled section, once the initial selection scrolls it into view.
+    const opened = vi.fn();
+    const previous = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function () {
+      if (this.matches(".task-review-file")) opened(this);
+    };
+    onTestFinished(() => { Element.prototype.scrollIntoView = previous; });
     mount();
-    await vi.waitFor(() => expect(host.querySelector('.task-review-file tr[data-new-line]')).toBeTruthy());
-    const section = host.querySelector('.task-review-file');
+    await called(opened);
+    const section = opened.mock.calls[0][0];
     const source = section.querySelector('tr[data-new-line]');
+    expect(source).not.toBeNull();
     const scroll = section.querySelector('.task-review-diff-scroll');
     scroll.scrollTop = 37;
     const detail = await tasks.readTaskRecord(scope.deviceId, scope.projectId, scope.taskId);
     const { commit: _commit, ...rangeAnchor } = anchor;
     detail.timeline.push(comment({ id: 'later-comment', body: 'A newly arrived thread.', anchor: rangeAnchor }));
     await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
-    await vi.waitFor(() => expect(section.querySelector('[data-review-inline-comment="later-comment"]')).toBeTruthy());
+    await painted((root) => root.querySelector('.task-review-file [data-review-inline-comment="later-comment"]'), host);
     expect(host.querySelector('.task-review-file')).toBe(section);
     expect(section.querySelector('tr[data-new-line]')).toBe(source);
     expect(section.querySelector('[data-review-expand]').getAttribute('aria-expanded')).toBe('true');
@@ -241,6 +252,6 @@ it("selects the legacy template from a compact marker before the review record i
   await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
   await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, snapshotRetired: true } });
   mount();
-  await vi.waitFor(() => expect(host.querySelector('.review-task-template [data-task-review]')).not.toBeNull());
+  await painted(holds(() => expect(host.querySelector('.review-task-template [data-task-review]')).not.toBeNull()), host);
   expect(host.querySelector('[data-task-comment-bar] [data-task-composer]')).not.toBeNull();
 });

@@ -297,10 +297,7 @@ async fn agent_and_conversation_writers_publish_current_rows_and_roster_deletion
     let mut attention = Attention::default();
     attention.read_through(&agent_id, 1);
     store
-        .save_attention(
-            &HashMap::from([("run-one".into(), attention)]),
-            &HashSet::from(["run-one".into()]),
-        )
+        .save_seen_attention("run-one", &attention, Some(&agent_id))
         .unwrap();
     let rows = device_rows(&store).await;
     let conversation = rows

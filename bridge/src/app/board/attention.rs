@@ -1,9 +1,11 @@
 mod post_scope;
+mod seen;
 mod terminal;
 
+use crate::api::ApiError;
 use crate::app::{named_agent_id, require_str, thread_cursor, thread_detail};
 use crate::run::RunState;
-use crate::store::now_rfc3339;
+use crate::store::{now_rfc3339, StoreError};
 use crate::thread::ThreadDetail;
 
 use serde_json::{json, Value};
@@ -341,16 +343,32 @@ impl AppState {
         id: &str,
         agent_id: Option<&str>,
         report: ReadReport,
-    ) {
+    ) -> Result<(), StoreError> {
         let Some(state_changed_at) = self.entity_state_clock(id) else {
-            return;
+            return Ok(());
         };
         let read_through = self.conversation_last_sequences(id, agent_id, report);
-        self.board
-            .attention_mut()
-            .mark_seen(id, Some(&state_changed_at), &read_through);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("finisher.attention");
+        let mut next =
+            self.board
+                .attention()
+                .seen_candidate(id, Some(&state_changed_at), &read_through);
+        if agent_id.is_some() && seen::holds_scoped_grant() {
+            // The window guard can omit even the named agent's cursor.
+            let reader = read_through.first().map(|(agent, _)| agent.as_str());
+            self.save_scoped_seen(id, &mut next, reader)?;
+        } else {
+            self.write_attention_map(Some((id, &next)))?;
+        }
+        self.board.attention_mut().replace_entry(id, next);
         self.mark_snapshot_owner_pending(id);
-        self.persist_attention_for_owner(id);
+        if self.plans.contains_key(id) || self.runs.contains_key(id) {
+            self.note_owner_board_changed(id);
+        } else {
+            self.note_board_changed();
+        }
+        Ok(())
     }
 
     /// How far each of an entity's conversations has got, as
@@ -733,27 +751,38 @@ impl AppState {
     }
 
     fn save_attention_map(&self) {
-        let Ok(store) = self.require_store() else {
-            return;
+        if let Err(error) = self.write_attention_map(None) {
+            eprintln!("attention: {error}");
+        }
+    }
+
+    fn write_attention_map(
+        &self,
+        seen: Option<(&str, &crate::attention::Attention)>,
+    ) -> Result<(), StoreError> {
+        let Some(store) = &self.store else {
+            return Ok(());
         };
-        let live: std::collections::HashSet<String> = self
-            .runs
-            .keys()
-            .chain(self.plans.keys())
-            .cloned()
-            .chain(self.attention_worktree_ids())
-            .chain(self.live_row_keys())
-            .collect();
-        let attention = self
+        let mut attention: std::collections::HashMap<_, _> = self
             .board
             .attention()
             .persistence()
             .into_entries()
             .into_iter()
             .collect();
-        if let Err(e) = store.save_attention(&attention, &live) {
-            eprintln!("attention: {e}");
+        if let Some((owner, record)) = seen {
+            attention.insert(owner.to_owned(), record.clone());
         }
+        let keys = || attention.keys().map(String::as_str);
+        let live: std::collections::HashSet<String> = self
+            .runs
+            .keys()
+            .chain(self.plans.keys())
+            .cloned()
+            .chain(self.attention_worktree_ids(keys()))
+            .chain(self.live_row_keys(keys()))
+            .collect();
+        store.save_attention(&attention, &live)
     }
 
     /// Keys worth keeping for the rows no entity stands behind: the ones whose
@@ -765,16 +794,13 @@ impl AppState {
     /// becomes a run has its record dropped at adoption
     /// ([`forget_row_dismissals`](Self::forget_row_dismissals)) rather than
     /// waiting to be pruned.
-    pub(in crate::app) fn live_row_keys(&self) -> Vec<String> {
-        self.board
-            .attention()
-            .attention_ids()
-            .filter(|key| {
-                crate::attention::RowKey::parse(key)
-                    .is_some_and(|row| self.projects.iter().any(|p| p.id == row.project_id()))
-            })
-            .map(str::to_string)
-            .collect()
+    fn live_row_keys<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+        ids.filter(|key| {
+            crate::attention::RowKey::parse(key)
+                .is_some_and(|row| self.projects.iter().any(|p| p.id == row.project_id()))
+        })
+        .map(str::to_string)
+        .collect()
     }
 
     /// Worktree ids worth keeping attention for: every one the scan can still
@@ -783,7 +809,7 @@ impl AppState {
     /// checkouts are gone. Until every project has a list, every key that names
     /// a checkout is kept and the write after the first scan prunes; a key of
     /// any other shape answers to the map that owns it either way.
-    pub(in crate::app) fn attention_worktree_ids(&self) -> Vec<String> {
+    fn attention_worktree_ids<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Vec<String> {
         let project_ids: Vec<String> = self
             .projects
             .iter()
@@ -797,10 +823,7 @@ impl AppState {
                 .external_scan(project_id)
                 .has_readable_scan
         }) {
-            return self
-                .board
-                .attention()
-                .attention_ids()
+            return ids
                 .filter(|key| crate::worktree::is_checkout_id(key))
                 .map(str::to_string)
                 .collect();
@@ -821,37 +844,51 @@ impl AppState {
     /// `entity.seen` — the human has looked at this run/plan/worktree as it
     /// stands. Versioned against the entity's state clock, so a later change
     /// makes it unseen again rather than staying read forever.
-    pub(crate) fn entity_seen(&mut self, params: &Value) -> Result<Value, String> {
-        let entity_id = require_str(params, "entity_id")?;
+    pub(crate) fn entity_seen(&mut self, params: &Value) -> Result<Value, ApiError> {
+        let entity_id = require_str(params, "entity_id").map_err(ApiError::classify)?;
+        let agent_id = self
+            .resolve_seen_agent(&entity_id, params)
+            .map_err(ApiError::classify)?;
+        let report = ReadReport {
+            window_floor: params.get("read_from_sequence").and_then(Value::as_u64),
+            through: params.get("read_through_sequence").and_then(Value::as_u64),
+        };
+        self.see_attention(&entity_id, agent_id.as_deref(), report)
+            .map_err(|error| {
+                eprintln!("attention: {error}");
+                ApiError::busy("Could not save the read position. Try again.")
+            })?;
+        self.changes
+            .note_kind(&entity_id, crate::changes::Kind::State);
+        Ok(json!({ "ok": true }))
+    }
+
+    fn resolve_seen_agent(
+        &self,
+        entity_id: &str,
+        params: &Value,
+    ) -> Result<Option<String>, String> {
         // A named agent reads one bubble through; no agent reads the whole
         // entry, which is what opening the entry means.
         let named = named_agent_id(params)?;
         if named.is_none()
             && self
-                .entity_agents(&entity_id)
+                .entity_agents(entity_id)
                 .is_ok_and(|roster| roster.primary().is_some())
         {
-            let primary = self.resolve_conversation_address(&entity_id, None)?;
+            let primary = self.resolve_conversation_address(entity_id, None)?;
             self.guard_mutation_thread_id(&primary, params.get("thread_id"))?;
         }
-        let agent_id = if named.is_some()
+        if named.is_some()
             || params.get("conversation_id").is_some()
             || params.get("thread_id").is_some()
         {
-            let address = self.resolve_conversation_params(&entity_id, params)?;
+            let address = self.resolve_conversation_params(entity_id, params)?;
             self.guard_mutation_thread_id(&address, params.get("thread_id"))?;
-            Some(address.agent_id)
+            Ok(Some(address.agent_id))
         } else {
-            None
-        };
-        let report = ReadReport {
-            window_floor: params.get("read_from_sequence").and_then(Value::as_u64),
-            through: params.get("read_through_sequence").and_then(Value::as_u64),
-        };
-        self.see_attention(&entity_id, agent_id.as_deref(), report);
-        self.changes
-            .note_kind(&entity_id, crate::changes::Kind::State);
-        Ok(json!({ "ok": true }))
+            Ok(None)
+        }
     }
 
     /// `entity.mute` — the human telling one entry to stop asking, or to start
@@ -1076,7 +1113,7 @@ impl AppState {
         self.runs.contains_key(entity_id)
             || self.plans.contains_key(entity_id)
             || self
-                .attention_worktree_ids()
+                .attention_worktree_ids(self.board.attention().attention_ids())
                 .iter()
                 .any(|id| id == entity_id)
     }

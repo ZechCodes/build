@@ -34,7 +34,7 @@ pub use slot::VoicePermit;
 use slot::VoiceSlot;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
-use tools::{PendingCalls, ToolCall, CALL_TIMEOUT_MS};
+use tools::{PendingCalls, ToolCall, TOOL_WORK_BUDGET_MS};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
 
 const LEASE: Duration = Duration::from_secs(6);
@@ -494,6 +494,18 @@ impl Flow {
                 Ok(())
             }
             ProviderEvent::Tool(call) => self.tool(peer, call).await,
+            ProviderEvent::ToolsCancelled {
+                turn,
+                response_id,
+                call_ids,
+            } => {
+                send_retirements(
+                    peer,
+                    self.calls.retire_cancelled(turn, &response_id, &call_ids),
+                    "cancelled",
+                )
+                .await
+            }
             ProviderEvent::Finished {
                 turn,
                 cancelled: true,
@@ -518,7 +530,7 @@ impl Flow {
             call_id: &call.call_id,
             name: &call.name,
             arguments: &call.arguments,
-            remaining_ms: CALL_TIMEOUT_MS,
+            remaining_ms: TOOL_WORK_BUDGET_MS,
         })
         .await
     }

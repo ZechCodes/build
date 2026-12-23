@@ -302,7 +302,7 @@ the full interface after V1. The proof needs only setup, PCM, interruption, comp
 | Context and announcements | `conversation.item.create` with a bounded typed user item, then `response.create` when idle. `build.context` identifies the requested revision, purpose, deduplication ID and accepted/deferred/unsupported status. Immutable providers can answer a context read via a function result. |
 | Output | `response.created`, `response.output_item.added` and `response.output_audio.delta` bind contiguous source spans to response, item, part and turn. `response.output_audio_transcript.delta` and `response.output_audio_transcript.done` are speculative until aligned. `response.output_audio.done` ends the sample range. `response.done` ends generation independently of playout. |
 | Interruption | `build.stop_requested` targets one turn. `build.played` reports cumulative position and confidence. `conversation.item.truncate` carries final item, part and floored milliseconds, with Build sample count and reason. Map `response.cancel` where supported. `build.settled` reports aligned, estimated or reset-required. |
-| Tools | Accept only complete `response.function_call_arguments.done` with response, call ID, name, arguments and remaining deadline. Return `conversation.item.create` with `function_call_output` once per live call. `build.call_retired` reports cancellation or expiry. No model-provided method, principal or operation ID. |
+| Tools | Accept only complete `response.function_call_arguments.done` with response, call ID, name, arguments and remaining work budget. Return the final `conversation.item.create` with `function_call_output` once per live call, including the result of confirmation. `build.call_retired` reports cancellation or expiry. No model-provided method, principal or operation ID. |
 
 ### Upstream differences to test
 
@@ -459,6 +459,11 @@ Build's normal authorization, scope, draft, approval and review checks under eve
   target change, expiry or disconnect invalidate it.
 - **Never** omits the tool and refuses even a forged call. For fixed schemas gate disallowed calls
   immediately and refresh the tool set on a new model connection.
+
+The browser's 12-second work budget pauses while a preview or Build's verdict dialog is open.
+EdgeIn tool sessions allow 300 seconds for a result, with the bridge retiring a call after 295 seconds.
+Approval returns the actual outcome. Declining returns a refusal, and failures after approval also
+show a Build notice.
 
 ## Build context and tools
 

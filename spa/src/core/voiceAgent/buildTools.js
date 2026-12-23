@@ -89,8 +89,16 @@ const resultText = Object.freeze({
   queued: "Queued message to", verdict_queued: "Queued review verdict for",
 });
 
+const failureText = Object.freeze({
+  request_changed: "The request changed before Build could reply.",
+  review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
+  stale: "The target or voice settings changed before Build could complete the action.",
+});
+
 function report(plan, result) {
-  if (result.status === "filed") {
+  if (result.error) {
+    notifyError(`Voice action could not finish · ${plan.target}`, failureText[result.error]);
+  } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError("Voice action outcome unknown", plan.target);

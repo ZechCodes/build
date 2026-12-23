@@ -8,6 +8,23 @@ async function approve({ plan, permission, preview, lifetime }) {
   return preview(plan, { ...lifetime, policyRevision: permission.revision });
 }
 
+async function selectExecution({ call, gate, plan, permission, preview, owned, commit }) {
+  let execute = plan.execute;
+  if (plan.confirm) execute = await plan.confirm(commit, permission.revision);
+  else if (!await approve({ plan, permission, preview, lifetime: owned })) execute = refusal("declined");
+  if (execute?.error !== "declined") return execute;
+
+  // A confirmation closes when its target or permission changes too. Only a
+  // dismissal with the original authority still available is a decline.
+  const latest = await gate.check(call.name);
+  return owned.current() && latest.revision === permission.revision ? execute : refusal("stale");
+}
+
+async function runExecution(execute, commit) {
+  try { return await execute(commit) ?? refusal("failed"); }
+  catch { return refusal("failed"); }
+}
+
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
@@ -34,10 +51,9 @@ async function executePlan({ call, gate, plan, initial, preview, report, owned }
       settings.revision === permission.revision && owned.current() ? effect() : refusal("stale"), approval);
     return decision.status === "ran" ? decision.value : refusal(decision.status);
   };
-  const execute = plan.confirm ? await plan.confirm(commit, permission.revision)
-    : await approve({ plan, permission, preview, lifetime: owned }) && plan.execute;
+  const execute = await selectExecution({ call, gate, plan, permission, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
-  const outcome = await execute(commit);
-  if (outcome?.status) report(plan, outcome);
+  const outcome = await runExecution(execute, commit);
+  if (outcome.status || (outcome.error && (plan.confirm || permission.choice === "ask"))) report(plan, outcome);
   return outcome;
 }

@@ -15,23 +15,21 @@ afterEach(() => vi.useRealTimers());
 function toolRun(handler) {
   const tool = createToolDispatch({ handler, signal: new AbortController().signal,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
-  const tellModel = vi.fn(() => true);
-  const result = tool.dispatch({ id: "vote", remainingMs: 12_000 }, tellModel);
-  return { tool, tellModel, result };
+  const result = tool.dispatch({ id: "vote", remainingMs: 12_000 });
+  return { tool, result };
 }
 
 it("keeps the Ask preview open past 12 seconds and resumes the remaining work budget", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
   const preview = confirmation.createVoicePreview({});
   const nextStep = vi.fn();
-  const { result, tellModel } = toolRun(async (_, lifetime) => {
+  const { result } = toolRun(async (_, lifetime) => {
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     const choice = await preview({ title: "Send", target: "Fixture" }, { ...lifetime, current: lifetime.isCurrent, policyRevision: 1 });
     if (choice) nextStep();
     await new Promise((resolve) => setTimeout(resolve, 9_100));
   });
   await vi.advanceTimersByTimeAsync(33_000);
-  expect(tellModel).toHaveBeenCalledOnce();
   expect(document.querySelector("[data-voice-choice]")).not.toBeNull();
   expect(nextStep).not.toHaveBeenCalled();
   document.querySelector("[data-voice-choice]").click();
@@ -62,14 +60,13 @@ it.each(["permission", "target", "held", "stopped"])("closes a waiting verdict i
 
 it("preserves the rejection reason while the user is typing", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
-  const { result, tellModel } = toolRun(async (_, lifetime) => confirmation.waitForVoiceConfirmation({}, {
+  const { result } = toolRun(async (_, lifetime) => confirmation.waitForVoiceConfirmation({}, {
     ...lifetime, current: lifetime.isCurrent, policyRevision: 1,
   }, (signal) => confirmReviewVerdict({ verdict: "reject", revision: 1, count: 0, signal, target: "#12 Layout · Build" })));
   const reason = document.querySelector("[data-review-reject-reason]");
   reason.value = "Keep the existing change";
   reason.dispatchEvent(new Event("input"));
   await vi.advanceTimersByTimeAsync(30_000);
-  expect(tellModel).toHaveBeenCalledOnce();
   const dialog = document.querySelector("#confirm-scrim");
   expect(dialog.textContent).toContain("#12 Layout · Build");
   dialog.querySelector("[data-confirm-ok]").click();

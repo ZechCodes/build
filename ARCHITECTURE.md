@@ -1898,10 +1898,12 @@ the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
-schema before the bridge accepts audio. Tool calls use complete arguments
-and a call ID with a deadline. The bridge forwards at most one result for
-each live call. A cancelled or expired call retires its ID on the voice
-stream, and the SPA checks saved permissions before dispatch.
+schema before the bridge accepts audio. Tool calls carry complete arguments,
+a call ID, and a 12-second browser work budget. The budget pauses while the
+user reads or types in a confirmation. EdgeIn tool sessions request and verify
+a 300-second provider timeout. The bridge retires its call ID after 295 seconds
+or on cancellation, and forwards at most one final result for each live call.
+The SPA checks saved permissions before dispatch.
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
 or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.

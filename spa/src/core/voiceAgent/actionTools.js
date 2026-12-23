@@ -154,11 +154,14 @@ async function confirmVerdict(row, args, lifetime, read, account) {
     summary: args.summary ?? draft.summary, handoff: true, target: row.qualified,
     pending: draft.drafts.map(({ body }) => body), signal,
   }));
-  if (!confirmed?.confirmed || !lifetime.current()) return blocked("cancelled");
-  const fresh = await prepareVerdict(row, args, lifetime, read);
-  if (fresh.error || fresh.binding.snapshot.id !== binding.snapshot.id) return blocked("stale");
+  if (!confirmed?.confirmed) return blocked("declined");
   const summary = confirmed.reason ?? args.summary ?? draft.summary;
-  return (commit) => commit(() => queueVerdict(binding, draft, args.verdict, summary, lifetime, account));
+  return async (commit) => {
+    const fresh = await prepareVerdict(row, args, lifetime, commit);
+    if (fresh.error) return blocked(fresh.error);
+    if (fresh.binding.snapshot.id !== binding.snapshot.id) return blocked("review_changed_or_not_assigned_to_you");
+    return commit(() => queueVerdict(binding, draft, args.verdict, summary, lifetime, account));
+  };
 }
 
 export const ACTION_TOOL_PLANS = {

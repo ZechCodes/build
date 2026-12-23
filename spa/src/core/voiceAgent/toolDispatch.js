@@ -17,17 +17,14 @@ function workBudget(remaining, expire) {
   };
 }
 
-function callControls(lifetime, isLive, isHeld, remainingMs, sendWaiting) {
+function callControls(lifetime, isLive, isHeld, remainingMs) {
   const { signal } = lifetime;
   const budget = workBudget(remainingMs, () => lifetime.abort("expired"));
   const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
-  let announced = false;
   return {
     signal, isCurrent, close: budget.close,
     async waitForUser(show) {
       if (!isCurrent()) return false;
-      if (!announced && !sendWaiting()) return false;
-      announced = true;
       budget.pause();
       try { return await show(); }
       finally { if (!signal.aborted) budget.resume(); }
@@ -61,12 +58,12 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
     return null;
   }
 
-  async function dispatch(call, sendWaiting = () => true) {
+  async function dispatch(call) {
     const error = refusal(call);
     if (error) return { error };
     const lifetime = new AbortController();
     pending.set(call.id, lifetime);
-    const controls = callControls(lifetime, isLive, isHeld, call.remainingMs ?? 12_000, sendWaiting);
+    const controls = callControls(lifetime, isLive, isHeld, call.remainingMs ?? 12_000);
     const cancelled = Promise.withResolvers();
     lifetime.signal.addEventListener("abort", () => {
       cancelled.resolve({ error: lifetime.signal.reason });

@@ -11,7 +11,11 @@ use super::wire::Protocol;
 pub(super) const MAX_OPEN_CALLS: usize = 8;
 pub(super) const ARGUMENT_BYTES: usize = 4096;
 pub(crate) const TOOL_REQUEST_BYTES: usize = 12 * 1024;
-pub(super) const CALL_TIMEOUT_MS: u64 = 12_000;
+pub(super) const TOOL_WORK_BUDGET_MS: u64 = 12_000;
+pub(super) const EDGEIN_RESULT_TIMEOUT_SECS: u64 = 300;
+// EdgeIn starts its timer before emitting the call. Retire at the bridge
+// first to leave time for the call and result to cross the provider socket.
+const RESULT_LIFETIME: Duration = Duration::from_secs(EDGEIN_RESULT_TIMEOUT_SECS - 5);
 const SEEN_CALLS: usize = 1024;
 
 #[derive(Clone, Default, Deserialize)]
@@ -168,6 +172,7 @@ pub(super) fn call_id(id: &str) -> bool {
 
 struct Pending {
     turn: u64,
+    response_id: String,
     deadline: Instant,
 }
 
@@ -189,7 +194,8 @@ impl PendingCalls {
             call.call_id.clone(),
             Pending {
                 turn: call.turn,
-                deadline: now + Duration::from_millis(CALL_TIMEOUT_MS),
+                response_id: call.response_id.clone(),
+                deadline: now + RESULT_LIFETIME,
             },
         );
         Ok(())
@@ -216,17 +222,30 @@ impl PendingCalls {
     }
 
     pub(super) fn retire_expired(&mut self, now: Instant) -> Vec<String> {
-        self.retire(|call| now >= call.deadline)
+        self.retire(|_, call| now >= call.deadline)
     }
 
     pub(super) fn retire_through(&mut self, turn: u64) -> Vec<String> {
-        self.retire(|call| call.turn <= turn)
+        self.retire(|_, call| call.turn <= turn)
     }
 
-    fn retire(&mut self, should_retire: impl Fn(&Pending) -> bool) -> Vec<String> {
+    pub(super) fn retire_cancelled(
+        &mut self,
+        turn: u64,
+        response_id: &str,
+        call_ids: &[String],
+    ) -> Vec<String> {
+        self.retire(|id, call| {
+            call.turn == turn
+                && call.response_id == response_id
+                && call_ids.iter().any(|held| held == id)
+        })
+    }
+
+    fn retire(&mut self, should_retire: impl Fn(&str, &Pending) -> bool) -> Vec<String> {
         let mut ids = Vec::new();
         self.pending.retain(|id, call| {
-            if !should_retire(call) {
+            if !should_retire(id, call) {
                 return true;
             }
             ids.push(id.clone());

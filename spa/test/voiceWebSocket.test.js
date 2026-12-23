@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
+import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
+import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 
 const ticket = "A".repeat(43);
 const streamId = "c95a77b5-fe48-4e52-820e-0e11c58acb01";
@@ -258,7 +260,7 @@ describe("Voice tool frames", () => {
     await vi.waitFor(() => expect(f.socket.sent).toEqual([frame(0, tools.result)]));
     expect(onToolCall).toHaveBeenCalledWith({
       id: "call_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
-    }, expect.any(Function));
+    });
     f.socket.receive(frame(2, tools.call));
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
     expect(onToolCall).toHaveBeenCalledTimes(1);
@@ -280,22 +282,48 @@ describe("Voice tool frames", () => {
     stream.close();
   });
 
-  it("sends one waiting result when a call needs user confirmation", async () => {
-    const answer = Promise.withResolvers();
-    const onToolRetired = vi.fn();
-    const f = fixture({ tools: tools.definitions, onToolRetired, onToolCall: (_, waiting) => {
-      expect(waiting()).toBe(true);
-      return answer.promise;
-    } });
-    const stream = await handshake(f);
-    f.socket.receive(frame(1, tools.call));
-    expect(f.socket.sent).toEqual([frame(0, { ...tools.result, item: { ...tools.result.item,
-      output: '{"status":"awaiting_confirmation"}' } })]);
-    answer.resolve({ status: "opened" });
-    await Promise.resolve();
-    expect(f.socket.sent).toHaveLength(1);
-    expect(onToolRetired).not.toHaveBeenCalled();
-    stream.close();
+  it.each(["approve", "decline", "stop"])("preserves the final provider result when the user chooses %s after 30 seconds", async (answer) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const decision = Promise.withResolvers();
+    const tasks = [{ number: 42, title: "Layout" }];
+    const lookup = vi.fn(() => ({ tasks }));
+    const handler = createBuildVoiceDispatch({
+      policy: () => ({ check: async () => ({ choice: "ask", revision: 2 }), dispatch: async (_name, run, approval) =>
+        approval === 2 ? { status: "ran", value: await run({ revision: 2 }) } : { status: "denied" } }),
+      prepare: async () => ({ execute: (commit) => commit(lookup) }),
+      preview: (_plan, lifetime) => lifetime.waitForUser(() => decision.promise), report: vi.fn(), revision: () => 1,
+    });
+    const session = new AbortController();
+    const tool = createToolDispatch({ handler, signal: session.signal,
+      isLive: () => !session.signal.aborted, isHeld: () => false, isRegistered: () => true });
+    const f = fixture({ controls: true, tools: tools.definitions, onToolCall: tool.dispatch, onToolRetired: tool.retire });
+    let stream;
+    try {
+      stream = await handshake(f);
+      f.socket.receive(frame(1, tools.call));
+      await vi.advanceTimersByTimeAsync(0);
+      for (let seq = 2; seq < 17; seq++) {
+        await vi.advanceTimersByTimeAsync(2_000);
+        f.socket.receive(frame(seq, { kind: "heartbeat" }));
+      }
+      expect(lookup).not.toHaveBeenCalled();
+      expect(f.socket.sent).toEqual([]);
+      if (answer === "stop") {
+        session.abort();
+        tool.cancelAll("cancelled");
+        stream.close();
+      }
+      decision.resolve(answer !== "decline");
+      await vi.advanceTimersByTimeAsync(0);
+      const output = JSON.stringify(answer === "approve" ? { tasks } : { error: "declined" });
+      expect(f.socket.sent).toEqual(answer === "stop" ? [] : [frame(0, { ...tools.result,
+        item: { ...tools.result.item, output },
+      })]);
+      expect(lookup).toHaveBeenCalledTimes(answer === "approve" ? 1 : 0);
+    } finally {
+      stream?.close();
+      vi.useRealTimers();
+    }
   });
 
   it.each([{}, { tools: tools.definitions }])("refuses an unoffered call", async (options) => {

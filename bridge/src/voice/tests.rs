@@ -314,9 +314,11 @@ fn voice_tool_contract_binds_result_to_one_live_call() {
         arguments: json!({"query":"Layout"}).as_object().unwrap().clone(),
     };
     calls.open(&call, now).unwrap();
-    assert!(calls.accept_result(&result, now).is_ok());
-    assert!(calls.accept_result(&result, now).is_err());
-    assert!(calls.open(&call, now).is_err());
+    let approved = now + Duration::from_secs(31);
+    assert!(calls.retire_expired(approved).is_empty());
+    assert!(calls.accept_result(&result, approved).is_ok());
+    assert!(calls.accept_result(&result, approved).is_err());
+    assert!(calls.open(&call, approved).is_err());
 
     let expired = ToolCall {
         call_id: "call_2".into(),
@@ -325,9 +327,57 @@ fn voice_tool_contract_binds_result_to_one_live_call() {
     calls.open(&expired, now).unwrap();
     let mut result = result;
     result.call_id = "call_2".into();
-    let late = now + Duration::from_secs(13);
+    let late = now + Duration::from_secs(295);
     assert!(calls.accept_result(&result, late).is_err());
     assert_eq!(calls.retire_expired(late), vec!["call_2"]);
+
+    let interrupted = ToolCall {
+        call_id: "call_3".into(),
+        ..expired
+    };
+    calls.open(&interrupted, now).unwrap();
+    result.call_id = "call_3".into();
+    assert_eq!(calls.retire_through(interrupted.turn), vec!["call_3"]);
+    assert!(calls.accept_result(&result, approved).is_err());
+}
+
+#[test]
+fn provider_cancellation_retires_only_reported_live_tool_calls() {
+    use super::tools::{PendingCalls, ToolCall, ToolResult};
+
+    let mut calls = PendingCalls::default();
+    let now = Instant::now();
+    for (turn, response_id, id) in [
+        (1, "resp_1", "cancelled"),
+        (1, "resp_1", "other"),
+        (2, "resp_2", "newer"),
+    ] {
+        calls
+            .open(
+                &ToolCall {
+                    turn,
+                    response_id: response_id.into(),
+                    call_id: id.into(),
+                    name: "find_tasks".into(),
+                    arguments: Default::default(),
+                },
+                now,
+            )
+            .unwrap();
+    }
+    let reported = ["cancelled".into(), "newer".into()];
+    assert!(calls.retire_cancelled(1, "resp_2", &reported).is_empty());
+    assert_eq!(
+        calls.retire_cancelled(1, "resp_1", &reported),
+        vec!["cancelled"]
+    );
+    for (id, result_allowed) in [("cancelled", false), ("other", true), ("newer", true)] {
+        let result: ToolResult = serde_json::from_value(json!({
+            "type":"function_call_output", "call_id":id, "output":"{}"
+        }))
+        .unwrap();
+        assert_eq!(calls.accept_result(&result, now).is_ok(), result_allowed);
+    }
 }
 
 #[tokio::test]

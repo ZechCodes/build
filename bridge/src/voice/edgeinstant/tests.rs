@@ -101,6 +101,10 @@ async fn accept_synthetic_provider(
     assert_eq!(setup["session"]["tool_choice"], tool_choice(&schema));
     assert_eq!(setup["session"]["tools"], json!(schema));
     assert_eq!(
+        setup["session"].get("tool_timeout_seconds"),
+        (!schema.is_empty()).then_some(&json!(300))
+    );
+    assert_eq!(
         setup["session"]["audio"]["input"]["format"],
         json!({"type":"audio/pcm","rate":24000})
     );
@@ -397,6 +401,56 @@ async fn rejects_gaps_malformed_media_and_provider_tools() {
     }
 }
 
+#[test]
+fn tool_sessions_require_the_provider_to_confirm_the_result_window() {
+    let schema = vec![json!({"type":"function","name":"find_tasks"})];
+    let mut configured = settings(24000);
+    configured["tools"] = json!(schema);
+    configured["tool_choice"] = json!("auto");
+    let event = |session: &Value| json!({"type":"session.updated","session":session}).to_string();
+    assert_eq!(
+        verify_configured(&event(&configured), &schema),
+        Err(ProviderError::Protocol)
+    );
+    configured["tool_timeout_seconds"] = json!(15.0);
+    assert_eq!(
+        verify_configured(&event(&configured), &schema),
+        Err(ProviderError::Protocol)
+    );
+    configured["tool_timeout_seconds"] = json!(300.0);
+    assert_eq!(verify_configured(&event(&configured), &schema), Ok(()));
+}
+
+#[tokio::test]
+async fn recognizes_cancellation_after_the_provider_finishes_a_tool_turn() {
+    let (_, mut output, mut socket) = open().await;
+    assistant(&mut socket).await;
+    send(
+        &mut socket,
+        json!({"type":"response.done","turn":1,"response":{"id":"resp_1","status":"completed"}}),
+    )
+    .await;
+    assert_eq!(
+        output.recv().await.unwrap(),
+        ProviderEvent::Finished {
+            turn: 1,
+            cancelled: false
+        }
+    );
+    let cancelled = json!({
+        "type":"edgeinstant.function_calls.cancelled", "turn":1,
+        "response_id":"resp_1", "call_ids":["call_1"], "reason":"yield"
+    });
+    assert_eq!(
+        output.translate(&cancelled.to_string()).unwrap(),
+        Some(ProviderEvent::ToolsCancelled {
+            turn: 1,
+            response_id: "resp_1".into(),
+            call_ids: vec!["call_1".into()]
+        })
+    );
+}
+
 #[tokio::test]
 async fn translates_the_offered_runtime_call_and_sends_its_result() {
     let fixture: Value =
@@ -405,6 +459,7 @@ async fn translates_the_offered_runtime_call_and_sends_its_result() {
     let mut configured = settings(24000);
     configured["tools"] = json!(tools.provider_schema());
     configured["tool_choice"] = json!("auto");
+    configured["tool_timeout_seconds"] = json!(300);
     let (port, provider) = synthetic_with_tools(
         json!({"type":"session.updated","session":configured}),
         &tools,

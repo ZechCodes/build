@@ -42,7 +42,7 @@ const metadataUses = {
   "core/voiceAgent/toolFrames.js": [
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
     ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const invalid","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
-    ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","18966d88855465fda48cd6f22f312aae5d63f10209516c149eb1ade15828af44"],
+    ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
   "app.js": [
     ["build.deviceFilter","const DEVICE_FILTER_KEY = [\"build.deviceFilter\"] ; export function","ce4105673b2f83267b13e07a659c6113b27d2a2a76f323beaf02d57b56a00ec8"],
@@ -675,11 +675,11 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
   "core/voiceAgent/descriptor.js": ["c57b0524", "d148696c", "50dd9237", "06408561", "43b2691d", "6af4595f", "670f6674", "9283f15f"],
-  "core/voiceAgent/actionTools.js": ["84968f31", "1668ea75", "24ac813d", "e46b17bc", "066dc629", "ed09c3e4", "c428a526", "9cf73e60"],
+  "core/voiceAgent/actionTools.js": ["cbd6d75f", "50f1f28d", "3c2007ee", "c094b2b7", "e0101081", "2189585a", "15848cc8", "01aff888"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["53ab8d7b", "8dbff2df", "f28538a3", "e873e02e", "d604cfd6", "9c22c575", "8b8f521d", "a37a32fa"],
   "core/voiceAgent/readTools.js": ["d09d5992", "bb6f2541", "6d57517f", "52e3aee7", "783db19a", "81174f05", "b2433f6a", "2427fe0d"],
-  "core/voiceAgent/toolFrames.js": ["5a0d0567", "e8297348", "852fde07", "e6374699", "930f6816", "317c0e02", "cd0a949e", "ce3cf887"],
+  "core/voiceAgent/toolFrames.js": ["3d1d12dd", "593b6326", "18828d42", "b93f571f", "2343e37d", "d0ed29a9", "5ac41c4d", "f3026b9a"],
   "core/voiceAgent/wss.js": ["39604463", "ab2803ab", "138a81b0", "7b4a5243", "244bf65c", "5091fc81", "60940cc2", "fc221e11"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],

@@ -8,6 +8,7 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const { createRailWorkItem } = await import("../src/core/railWorkItem.js");
+const { releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
 const { createConversationCache } = await import("../src/core/conversationCache.js");
 const { createThreadCache } = await import("../src/core/thread.js");
 const { wipeCache, writeCached } = await import("../src/core/localCache.js");
@@ -64,6 +65,26 @@ beforeEach(async () => {
 });
 
 afterEach(() => records.unwatch());
+
+it.each([
+  ["read", false],
+  ["read", true],
+  ["rowWrite", false],
+])("drops a pending %s when its cache scope retires (cached row: %s)", async (method, hasRow) => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind: "workspace", deviceId: DEVICE };
+  const workspace = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closed";
+  try {
+    await writeCached(scope.address({ entityId: "", kind: "feed" }), { runs: [rowRecord(id)] });
+    if (hasRow) await writeRow(id);
+    const pending = workspace[method](id);
+    releaseScope(DEVICE);
+    await expect(pending).resolves.toBeNull();
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
 
 describe("a rail waiting for a row of its own", () => {
   // The device-wide watch is the fallback for a route this machine holds no row

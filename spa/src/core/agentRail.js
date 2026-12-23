@@ -1302,8 +1302,12 @@ function mountRailOnContext(host, context, swap) {
   // Whether this conversation may hear what the page shows (#1661), and what
   // the tray was last told of it: the page can turn under an open conversation.
   const contextShare = contextShareFor(context, () => entity.projectId || projectOfRail(context, projectId));
+  const readWorkspaceList = () => {
+    const address = cacheScope?.address({ entityId: "", kind: "workspaces" });
+    return address ? readCached(address) : null;
+  };
   const pageWorkspace = pageWorkspaceStamps(context, contextShare, async (workspaceId) => {
-    const listed = await readCached(cacheScope.address({ entityId: "", kind: "workspaces" }));
+    const listed = await readWorkspaceList();
     return listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === workspaceId)?.name;
   });
   /** Where the reader stands, as a message says it: the workspace the route
@@ -1311,7 +1315,7 @@ function mountRailOnContext(host, context, swap) {
   const whereStamp = () => standingStamp(context, fromWorkspace) || pageWorkspace.stamp();
   const restamp = () => composerViewingContext.retarget(whereStamp());
   const namePageWorkspace = () => pageWorkspace.learn()
-    .then((named) => { if (named && !disposed) restamp(); }, () => {});
+    .then((named) => { if (named && railReadCurrent()) restamp(); }, () => {});
   const shareMark = () => JSON.stringify([contextShare?.() ?? null, standsOnOwnPage(context), pageWorkspace.id()]);
   let shareWas = shareMark();
   const syncContextShare = () => {
@@ -1348,6 +1352,7 @@ function mountRailOnContext(host, context, swap) {
   // the shell stands the route's rail up again over whatever context lands
   // next (core/shell.js).
   const standing = () => !disposed && chatRepository.active;
+  const railReadCurrent = () => standing() && cacheScope?.active?.() !== false;
   const pinnedRecord = watchUiState(PINNED_ADDRESS, (saved) => {
     if (hosted || typeof saved?.pinned !== "boolean") return;
     pinned = saved.pinned;
@@ -2098,7 +2103,7 @@ function mountRailOnContext(host, context, swap) {
   /// that says what it did, and the record is where that lands.
   const refresh = async () => {
     const entityId = await records.entityIdFor(railContext);
-    if (!standing()) return;
+    if (!railReadCurrent()) return;
     const ownerChanged = records.entityId() !== entityId;
     records.watch(entityId);
     // A workspace's cached list can name its conversation owner before the
@@ -2112,7 +2117,7 @@ function mountRailOnContext(host, context, swap) {
     }
     paintChat();
     const row = await records.read(entityId);
-    if (!standing()) return;
+    if (!railReadCurrent()) return;
     if (row) standOnRow(row);
     else answerWithoutRow();
     await refreshAlongside();
@@ -2168,7 +2173,7 @@ function mountRailOnContext(host, context, swap) {
     const read = async () => {
       const began = ++revision;
       const listed = (await readCached(address))?.value;
-      if (!standing() || began !== revision) return;
+      if (!railReadCurrent() || began !== revision) return;
       const row = listed?.find((project) => project.project_id === projectId);
       if (row) paintProjectFacts(row);
     };
@@ -2198,8 +2203,8 @@ function mountRailOnContext(host, context, swap) {
   /// how to start one instead, which is not a read.
   const refreshWorkspaceStamp = async (captured) => {
     if (captured.kind !== "workspace") return;
-    const listed = await readCached(cacheScope.address({ entityId: "", kind: "workspaces" }));
-    if (!standing() || captured !== alongside) return;
+    const listed = await readWorkspaceList();
+    if (!railReadCurrent() || captured !== alongside) return;
     const row = listed?.value?.find((workspace) => (workspace.workspace_id || workspace.id) === captured.workspaceId);
     fromWorkspace = workspaceStamp(captured, row?.name);
     restamp();
@@ -2207,15 +2212,17 @@ function mountRailOnContext(host, context, swap) {
 
   const refreshAlongside = async () => {
     const captured = alongside;
-    if (!captured || (captured.kind === "project" && !projectOwner)) return;
+    const current = () => railReadCurrent() && captured === alongside;
+    if (!current() || !captured || (captured.kind === "project" && !projectOwner)) return;
     const entityId = await records.entityIdFor(captured);
-    if (!standing() || captured !== alongside) return;
+    if (!current()) return;
     watchAlongsideRow(entityId);
     await refreshWorkspaceStamp(captured);
+    if (!current()) return;
     // A row this device does not hold leaves the strip saying what it said: a
     // bubble that blanks because one record is cold is worse than one behind.
     const row = await records.cachedRow(entityId);
-    if (!standing() || captured !== alongside || !row) return;
+    if (!current() || !row) return;
     alongsideEntity = railEntity(row, captured.kind);
     keepForSwap(alongside.kind, row);
     paint();

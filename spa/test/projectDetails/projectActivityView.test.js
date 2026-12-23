@@ -234,6 +234,46 @@ it("says so in the table when an incomplete history shows no commits at all", as
   expect($(".pa-table").textContent).toContain("No commits found in these dates.");
 });
 
+it("keeps a second page and its open commit through the minute refresh, then takes the recovered history", async () => {
+  const walk = { found: 120, partial: true };
+  device.answers["project.activity_commits"] = ({ limit, cursor }) => {
+    const from = Number(cursor || 0);
+    const to = Math.min(walk.found, from + limit);
+    const commits = Array.from({ length: to - from }, (_, n) => ({
+      hash: `h${from + n}`, short: `h${from + n}`, subject: `Commit ${from + n}`, author: "Ada",
+      authored_at: noonOf(TODAY), source_id: "s", source_path: "/s",
+    }));
+    return { revision: "r1", partial: walk.partial, next_cursor: to < walk.found ? String(to) : null, commits };
+  };
+  const rows = () => host.querySelectorAll("button[data-commit]").length;
+  const refreshed = async () => {
+    const reads = () => device.calls.filter((method) => method === "project.activity_commits").length;
+    const before = reads();
+    vi.setSystemTime(Date.now() + 61_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle(() => expect(reads()).toBeGreaterThan(before));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+  mount({ day: TODAY });
+  await settle(() => expect(rows()).toBe(50));
+  $("[data-more]").click();
+  await settle(() => expect(rows()).toBe(100));
+  $('[data-commit="h70"]').click();
+  await settle(() => expect($(".pa-patch").textContent).toContain("new"));
+
+  await refreshed();
+  expect(rows()).toBe(100);
+  expect($('[data-commit="h70"]').getAttribute("aria-expanded")).toBe("true");
+  expect($(".pa-patch").textContent).toContain("new");
+  expect($(".pa-day").textContent).toContain("commits may be missing");
+
+  walk.partial = false;
+  await refreshed();
+  await settle(() => expect($(".pa-day").textContent).not.toContain("commits may be missing"));
+  expect(rows()).toBe(100);
+  expect($(".pa-patch").textContent).toContain("new");
+});
+
 it("calls a day empty when its whole history was read", async () => {
   device.answers["project.activity"] = activity([]);
   mount();

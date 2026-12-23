@@ -3468,7 +3468,9 @@ work now (`projectWork.js`), the calendar (`activityCalendar.js` and
 asks the bridge and writes every answer to the cache; the page paints only
 from there. `days.js` steps local days by the calendar, so days of 23 and 25
 hours count right. A day the reading does not cover is drawn and named as
-unread, never as zero commits. `diskReading.js` keeps a place's last dated
+unread, never as zero commits. The history's revision names branch tips and
+not how much was read, so a refresh of a partial day at the same revision
+still replaces it when it has more commits or is whole. `diskReading.js` keeps a place's last dated
 size when a new measurement has none for it.
 
 #### Compaction policy configuration

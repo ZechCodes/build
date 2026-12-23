@@ -4,7 +4,7 @@
 
 import { canAnswer, deviceContextIdentity, knownDeviceContext } from "../deviceContexts.js";
 import { readDeviceMethodSupport } from "../deviceMethodSupport.js";
-import { cachedRecords, deleteCached, mergeCachedAtomically, writeCached } from "../localCache.js";
+import { cachedRecords, deleteCached, mergeCachedAtomically, readCached, writeCached } from "../localCache.js";
 import { COMMIT_PATCH_MAX_BYTES } from "../cacheThresholds.js";
 import { daysRange, pageRange } from "./days.js";
 import { mergeDiskReading } from "./diskReading.js";
@@ -12,6 +12,8 @@ import { mergeDiskReading } from "./diskReading.js";
 const DAYS_KEPT = 14;
 const PATCHES_KEPT = 10;
 export const COMMITS_PER_PAGE = 50;
+/** The most commits a bridge puts in one answer. */
+const MOST_PER_READ = 200;
 
 const addressIn = (kind) => ({ deviceId, projectId }, sub = "") => ({ deviceId, entityId: projectId, kind, sub: String(sub) });
 /** One 52-week page of counts, by how many pages back it is. */
@@ -64,30 +66,56 @@ const sameRange = (record, range) => record?.from === range.from && record?.to =
  *  day in this time zone. */
 export const dayCommits = (record, day) => (sameRange(record, daysRange(day)) ? record : null);
 
-/** Read a day's first page. A day already read further keeps its commits
- *  while its history has not moved. */
-export function refreshDay(place, day) {
+const addsTo = (held, answer) => {
+  const known = new Set(held.commits.map(({ hash }) => hash));
+  const goesFurther = answer.next_cursor && !held.next_cursor && held.commits.length <= answer.commits.length;
+  return goesFurther || answer.commits.some(({ hash }) => !known.has(hash));
+};
+
+/** Whether a day read from its start replaces the one held. The revision names
+ *  the branch tips and not how much of their history was read, so a partial
+ *  day can gain commits, or become whole, without the revision moving. */
+function replacesDay(held, answer) {
+  if (held.revision !== answer.revision) return true;
+  if (held.partial !== answer.partial) return held.partial;
+  return addsTo(held, answer);
+}
+
+/** Read a day from its start, as far as it was read before or to `count`
+ *  commits, so that newer results do not close what the reader opened. */
+export async function refreshDay(place, day, count = 0) {
   const range = daysRange(day);
   const address = dayAddress(place, day);
-  return ask(place, "project.activity_commits", { ...range, limit: COMMITS_PER_PAGE }, async (answer) => {
+  const before = dayCommits((await readCached(address))?.value, day);
+  const limit = Math.min(MOST_PER_READ, Math.max(COMMITS_PER_PAGE, count, before?.commits.length || 0));
+  return ask(place, "project.activity_commits", { ...range, limit }, async (answer) => {
     await mergeCachedAtomically(address, (held) =>
-      (sameRange(held, range) && held.revision === answer.revision && !answer.partial ? null : { ...range, ...answer }));
+      (sameRange(held, range) && !replacesDay(held, answer) ? null : { ...range, ...answer }));
     await keepNewest(address, DAYS_KEPT);
   });
 }
 
 const historyMoved = (error) => error?.code === "conflict" || /history changed/i.test(error?.message || "");
 
-/** Read the page after those held. A day whose history moved is read again
- *  from its start, since its pages no longer join. */
+/** Read the page after those held. Each page of a partial day may come from a
+ *  walk that saw different commits, so such a day is read again from its start
+ *  while one read can hold it. So is a day whose pages no longer join: its
+ *  history moved, or the rest of it is whole and the part held is not. */
 export async function readMoreOfDay(place, day, held) {
   const range = daysRange(day);
   const cursor = held?.next_cursor;
   if (!cursor) return ANSWERED;
-  const outcome = await ask(place, "project.activity_commits", { ...range, limit: COMMITS_PER_PAGE, cursor }, (answer) =>
-    mergeCachedAtomically(dayAddress(place, day), (now) =>
-      (now?.next_cursor === cursor ? { ...now, ...answer, commits: [...now.commits, ...answer.commits] } : null)));
-  return historyMoved(outcome.error) ? refreshDay(place, day) : outcome;
+  const count = held.commits.length + COMMITS_PER_PAGE;
+  if (held.partial && count <= MOST_PER_READ) return refreshDay(place, day, count);
+  let recovered = false;
+  const outcome = await ask(place, "project.activity_commits", { ...range, limit: COMMITS_PER_PAGE, cursor }, async (answer) => {
+    recovered = held.partial && !answer.partial;
+    if (recovered) return;
+    await mergeCachedAtomically(dayAddress(place, day), (now) =>
+      (now?.next_cursor === cursor && now.partial === held.partial
+        ? { ...now, ...answer, commits: [...now.commits, ...answer.commits] } : null));
+  });
+  return recovered || historyMoved(outcome.error) ? refreshDay(place, day) : outcome;
 }
 
 /** Read one commit's changes. A commit never changes, so one held is kept. */

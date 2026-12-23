@@ -78,6 +78,108 @@ it("reads the day again when its history moved between pages", async () => {
   expect((await held(address)).commits.map(({ hash }) => hash)).toEqual(["h5"]);
 });
 
+/** Answer like a bridge whose walk found `total` commits: by limit and cursor,
+ *  under one revision however much of the history it read. */
+const walkFinds = (total, { partial, missing = [] }) => async (_method, { limit, cursor }) => {
+  const from = cursor ? Number(cursor.slice(1)) : 0;
+  const found = Array.from({ length: total }, (_, n) => n).filter((n) => n >= from && !missing.includes(n));
+  const shown = found.slice(0, limit);
+  return {
+    revision: "r1", partial, commits: shown.map(commit), next_cursor: found.length > limit ? `c${shown.at(-1) + 1}` : null,
+  };
+};
+const readDay = async () => held(records.dayAddress(place, DAY));
+const readMore = async () => records.readMoreOfDay(place, DAY, await readDay());
+const hashesOf = (day) => day.commits.map(({ hash }) => hash);
+const upTo = (count, missing = []) => Array.from({ length: count }, (_, n) => n).filter((n) => !missing.includes(n)).map((n) => `h${n}`);
+
+async function openTwoPages(walk) {
+  device.rpc.mockImplementation(walk);
+  await records.refreshDay(place, DAY);
+  await readMore();
+  expect((await readDay()).commits).toHaveLength(100);
+}
+
+it("keeps the pages and cursor of a partial day when a refresh finds nothing new", async () => {
+  await openTwoPages(walkFinds(120, { partial: true }));
+  const before = await readDay();
+  expect(before.next_cursor).toBe("c100");
+  await records.refreshDay(place, DAY);
+  expect(await readDay()).toEqual(before);
+  // A first page alone, as a refresh that left before the second page brings.
+  device.rpc.mockImplementation(async () => walkFinds(120, { partial: true })("", { limit: 50 }));
+  await records.refreshDay(place, DAY);
+  expect(await readDay()).toEqual(before);
+  // A walk cut shorter than the last one takes nothing away.
+  device.rpc.mockImplementation(walkFinds(40, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect(await readDay()).toEqual(before);
+});
+
+it("takes a recovered history at the same revision, with its cursor, as far as the day was open", async () => {
+  await openTwoPages(walkFinds(100, { partial: true }));
+  expect((await readDay()).next_cursor).toBeNull();
+  device.rpc.mockImplementation(walkFinds(130, { partial: false }));
+  await records.refreshDay(place, DAY);
+  const day = await readDay();
+  expect(day).toMatchObject({ partial: false, next_cursor: "c100" });
+  expect(hashesOf(day)).toEqual(upTo(100));
+  await readMore();
+  expect(await readDay()).toMatchObject({ partial: false, next_cursor: null });
+  expect(hashesOf(await readDay())).toEqual(upTo(130));
+});
+
+it("takes a recovered first page even when it is shorter than what was held", async () => {
+  await openTwoPages(walkFinds(100, { partial: true }));
+  device.rpc.mockResolvedValue(page(0, 50, "c50"));
+  await records.refreshDay(place, DAY);
+  expect(await readDay()).toMatchObject({ partial: false, next_cursor: "c50" });
+  expect((await readDay()).commits).toHaveLength(50);
+});
+
+it("offers more of a partial day once a later walk reaches further", async () => {
+  device.rpc.mockImplementation(walkFinds(50, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect((await readDay()).next_cursor).toBeNull();
+  device.rpc.mockImplementation(walkFinds(70, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect((await readDay()).next_cursor).toBe("c50");
+});
+
+it.each([true, false])("never joins a page to one from a walk that missed commits (next walk partial: %s)", async (partial) => {
+  device.rpc.mockImplementation(walkFinds(120, { partial: true, missing: [3] }));
+  await records.refreshDay(place, DAY);
+  expect(hashesOf(await readDay())).toEqual(upTo(51, [3]));
+  device.rpc.mockImplementation(walkFinds(120, { partial }));
+  await readMore();
+  const day = await readDay();
+  expect(day.partial).toBe(partial);
+  expect(hashesOf(day)).toEqual(upTo(100));
+  expect(day.next_cursor).toBe("c100");
+});
+
+it("reads a long partial day again when a later page comes from a complete walk", async () => {
+  device.rpc.mockImplementation(walkFinds(300, { partial: true, missing: [3] }));
+  await records.refreshDay(place, DAY);
+  for (let pages = 2; pages <= 5; pages += 1) await readMore();
+  expect((await readDay()).commits).toHaveLength(250);
+  device.rpc.mockImplementation(walkFinds(300, { partial: false }));
+  await readMore();
+  expect(await readDay()).toMatchObject({ partial: false, next_cursor: "c200" });
+  expect(hashesOf(await readDay())).toEqual(upTo(200));
+});
+
+it("calls a complete day partial once a page of it comes from a partial walk", async () => {
+  device.rpc.mockImplementation(walkFinds(120, { partial: false }));
+  await records.refreshDay(place, DAY);
+  device.rpc.mockImplementation(walkFinds(120, { partial: true }));
+  await records.refreshDay(place, DAY);
+  expect((await readDay()).partial).toBe(false);
+  await readMore();
+  expect((await readDay()).partial).toBe(true);
+  expect(hashesOf(await readDay())).toEqual(upTo(100));
+});
+
 it("keeps a limited number of days", async () => {
   device.rpc.mockImplementation(async () => page(0, 1, null));
   for (let day = 1; day <= 16; day += 1) await records.refreshDay(place, `2026-10-${String(day).padStart(2, "0")}`);

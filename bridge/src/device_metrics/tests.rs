@@ -294,10 +294,33 @@ fn roots() -> Vec<StorageRoot> {
     ]
 }
 
-const WAIT: Duration = Duration::from_millis(60);
+const WORKER_TIMEOUT: Duration = Duration::from_secs(5);
+const HUNG_WAIT: Duration = Duration::from_millis(60);
 
 fn monitor(fake: &Arc<Fake>) -> DriveMonitor {
-    DriveMonitor::with_waits(fake.clone(), WAIT, WAIT)
+    DriveMonitor::with_waits(fake.clone(), WORKER_TIMEOUT, WORKER_TIMEOUT)
+}
+
+fn monitor_with_hung_drive(fake: &Arc<Fake>) -> DriveMonitor {
+    DriveMonitor::with_waits(fake.clone(), WORKER_TIMEOUT, HUNG_WAIT)
+}
+
+/// Read the same refresh until its healthy workers publish their results.
+fn wait_for_readings(
+    monitor: &DriveMonitor,
+    roots: &[StorageRoot],
+    now: Instant,
+    ready: impl Fn(&DiskReadings) -> bool,
+) -> DiskReadings {
+    let deadline = Instant::now() + WORKER_TIMEOUT;
+    loop {
+        let readings = monitor.read(roots, now);
+        if ready(&readings) {
+            return readings;
+        }
+        assert!(Instant::now() < deadline, "{readings:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn drive<'a>(readings: &'a DiskReadings, label: &str) -> &'a DriveReading {
@@ -358,18 +381,23 @@ fn a_recent_reading_is_reused_and_an_old_one_is_not() {
 #[test]
 fn a_hung_drive_keeps_its_last_size_and_holds_one_thread_and_no_one_else() {
     let fake = Fake::new(MOUNTINFO);
-    let monitor = monitor(&fake);
+    let monitor = monitor_with_hung_drive(&fake);
+    let roots = roots();
     fake.set(|state| state.used = 10);
-    monitor.read(&roots(), Instant::now());
+    wait_for_readings(&monitor, &roots, Instant::now(), |readings| {
+        drive(readings, "Fast disk").status == DriveStatus::Ok
+            && drive(readings, "System drive").status == DriveStatus::Ok
+    });
     fake.set(|state| {
         state.used = 20;
         state.hung.insert("/home/dev/Projects".into());
     });
     for step in 1..4 {
-        let readings = monitor.read(&roots(), later(step));
+        let readings = wait_for_readings(&monitor, &roots, later(step), |readings| {
+            drive(readings, "System drive").status == DriveStatus::Ok
+        });
         assert_eq!(drive(&readings, "Fast disk").status, DriveStatus::Slow);
         assert_eq!(drive(&readings, "Fast disk").used_bytes, Some(10));
-        assert_eq!(drive(&readings, "System drive").status, DriveStatus::Ok);
         assert_eq!(drive(&readings, "System drive").used_bytes, Some(20));
     }
     assert_eq!(
@@ -383,7 +411,7 @@ fn a_hung_drive_keeps_its_last_size_and_holds_one_thread_and_no_one_else() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut step = 4;
     loop {
-        let readings = monitor.read(&roots(), later(step));
+        let readings = monitor.read(&roots, later(step));
         if drive(&readings, "Fast disk").status == DriveStatus::Ok {
             break assert_eq!(drive(&readings, "Fast disk").used_bytes, Some(20));
         }
@@ -397,7 +425,7 @@ fn a_hung_drive_keeps_its_last_size_and_holds_one_thread_and_no_one_else() {
 #[test]
 fn repeated_and_concurrent_requests_do_not_pile_up_on_a_hung_drive() {
     let fake = Fake::new(MOUNTINFO);
-    let monitor = monitor(&fake);
+    let monitor = DriveMonitor::with_waits(fake.clone(), HUNG_WAIT, HUNG_WAIT);
     fake.set(|state| {
         state.hung.insert("/".into());
     });
@@ -412,8 +440,16 @@ fn repeated_and_concurrent_requests_do_not_pile_up_on_a_hung_drive() {
         }
     });
     // Two drives, so one reader each, beside the one path resolver.
-    assert!(fake.state.lock().unwrap().most_blocked <= 3);
-    assert_eq!(fake.probes("/home/dev/Projects"), 1);
+    let (state, _) = fake
+        .changed
+        .wait_timeout_while(fake.state.lock().unwrap(), WORKER_TIMEOUT, |state| {
+            state.probes.len() < 2
+        })
+        .unwrap();
+    assert!(state.most_blocked <= 3);
+    assert_eq!(state.probes.len(), 2);
+    assert_ne!(state.probes[0], state.probes[1]);
+    drop(state);
     fake.set(|state| state.hung.clear());
 }
 
@@ -465,10 +501,14 @@ fn a_drive_that_hangs_from_the_start_is_listed_without_sizes() {
     fake.set(|state| {
         state.hung.insert("/home/dev/Projects".into());
     });
-    let readings = monitor(&fake).read(&roots(), Instant::now());
+    let readings = wait_for_readings(
+        &monitor_with_hung_drive(&fake),
+        &roots(),
+        Instant::now(),
+        |readings| drive(readings, "System drive").status == DriveStatus::Ok,
+    );
     let hung = drive(&readings, "Fast disk");
     assert_eq!((hung.status, hung.used_bytes), (DriveStatus::Slow, None));
-    assert_eq!(drive(&readings, "System drive").status, DriveStatus::Ok);
     fake.set(|state| state.hung.clear());
 }
 
@@ -587,12 +627,14 @@ fn a_drive_covered_at_one_mount_point_is_read_at_another() {
 #[test]
 fn a_drive_covered_during_its_read_does_not_take_the_other_drives_size() {
     let fake = Fake::new(TWO_MOUNTS_OF_A);
-    let monitor = monitor(&fake);
+    let monitor = monitor_with_hung_drive(&fake);
     let roots = [root("/other/app", Holds::Projects)];
     fake.set(|state| {
         state.used_at = [("/other".into(), 10), ("/data".into(), 10)].into();
     });
-    let before = monitor.read(&roots, Instant::now());
+    let before = wait_for_readings(&monitor, &roots, Instant::now(), |readings| {
+        readings.drives[0].status == DriveStatus::Ok
+    });
     assert_eq!(before.drives[0].used_bytes, Some(10));
 
     fake.set(|state| {
@@ -625,7 +667,7 @@ fn a_drive_covered_during_its_read_does_not_take_the_other_drives_size() {
 #[test]
 fn an_unresolved_link_makes_the_list_partial_until_it_resolves() {
     let fake = Fake::new(MOUNTINFO);
-    let monitor = monitor(&fake);
+    let monitor = DriveMonitor::with_waits(fake.clone(), HUNG_WAIT, WORKER_TIMEOUT);
     let roots = [
         root("/srv/build", Holds::BuildData),
         root("/srv/link", Holds::Projects),
@@ -702,7 +744,9 @@ fn unlabelled_drives_are_named_for_what_they_hold_and_numbered() {
 }
 
 fn service(fake: &Arc<Fake>) -> DeviceMetricsService {
-    DeviceMetricsService::on(fake.clone())
+    let mut service = DeviceMetricsService::on(fake.clone());
+    service.supported.as_mut().unwrap().drives = monitor(fake);
+    service
 }
 
 #[test]
@@ -754,7 +798,7 @@ fn a_hung_drive_does_not_hold_back_cpu_or_memory() {
             Some("cpu  150 0 0 950 0 0 0 0 0 0"),
         ];
     });
-    let service = service(&fake);
+    let service = DeviceMetricsService::on(fake.clone());
     let started = Instant::now();
     service.read_at(&roots(), later(0));
     let read = service.read_at(&roots(), later(1));

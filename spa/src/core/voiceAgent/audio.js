@@ -3,8 +3,10 @@ import { acquireMicrophone } from "../microphoneLease.js";
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const PCM_RATE = 24_000;
 const BLOCK_BYTES = 1920;
-const PLAYBACK_BLOCKS = 3;
+// Eight blocks cover a 300 ms delivery gap, with three blocks of render headroom.
+const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
+const CAPTURE_STALL_MS = 1000;
 const MIC_CONSTRAINTS = {
   audio: {
     channelCount: { ideal: 1 },
@@ -60,6 +62,7 @@ export function startVoiceAudio(options = {}) {
   let tracks = [];
   let lastQueued = null;
   let lastCut = null;
+  let captureDeadline, captureTimer;
   const queued = new Set();
   const cancelled = Promise.withResolvers();
 
@@ -76,6 +79,7 @@ export function startVoiceAudio(options = {}) {
     if (stopped) return;
     stopped = true;
     capturing = false;
+    clearTimeout(captureTimer);
     cancelled.reject(new VoiceAudioError(code));
     for (const [target, event, listener] of lifecycle) target?.removeEventListener(event, listener);
     context?.removeEventListener("statechange", contextChanged);
@@ -95,16 +99,27 @@ export function startVoiceAudio(options = {}) {
     if (initialized) onFailure?.(code);
   }
 
+  function checkCaptureProgress() {
+    const remaining = captureDeadline - performance.now();
+    if (remaining <= 0) fail("audio_stalled");
+    else captureTimer = setTimeout(checkCaptureProgress, remaining);
+  }
+
   function onCaptureMessage({ data }) {
     if (!capturing) return;
-    if (data.kind === "stalled" || context.currentTime - data.capturedAt > CAPTURE_MAX_AGE) {
+    const age = context.currentTime - data.capturedAt;
+    const now = performance.now();
+    if (data.kind === "stalled" || age * 1000 >= CAPTURE_STALL_MS || now >= captureDeadline) {
       fail("audio_stalled");
       return;
     }
     try {
-      // The serialized sender may still own its copy when the worklet reuses
-      // the original transfer buffer for a subsequent capture block.
-      if (onCapture?.(new Uint8Array(data.buffer.slice(0))) === false) fail("audio_stalled");
+      if (age <= CAPTURE_MAX_AGE) {
+        captureDeadline = now + CAPTURE_STALL_MS;
+        // The sender can retain its copy after the worklet reuses the original.
+        if (onCapture?.(new Uint8Array(data.buffer.slice(0))) === false) fail("audio_stalled");
+      }
+      // Reclaim even expired blocks so capture can continue with fresh input.
       if (!stopped) capture.port.postMessage({ kind: "recycle", buffer: data.buffer }, [data.buffer]);
     } catch {
       fail("audio_stalled");
@@ -192,6 +207,8 @@ export function startVoiceAudio(options = {}) {
     startCapture() {
       if (stopped || !initialized || capturing) return;
       capturing = true;
+      captureDeadline = performance.now() + CAPTURE_STALL_MS;
+      captureTimer = setTimeout(checkCaptureProgress, CAPTURE_STALL_MS);
       capture.port.postMessage({ kind: "start" });
     },
     play(pcm, id) {

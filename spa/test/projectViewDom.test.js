@@ -770,15 +770,6 @@ describe("the Workspaces section inside the settings page", () => {
     expect(subscribers).toHaveLength(0);
   });
 
-  it("locks Done and Reclaim and says why when the project is archived", async () => {
-    const lifecycle = { idle: true, reclaimable: true, holds: [], tasks: [], size_bytes: 1, size_measured_at_ms: Date.now() };
-    snapshot = { ...snapshot, projects: [{ ...project, archived: true, archived_at: "2026-01-01T00:00:00Z" }],
-      workspaces: [workspace("ws-1", { can_finish: true, lifecycle })] };
-    await openWorkspaces();
-    await vi.waitFor(() => expect(document.querySelector("[data-workspace-reclaim]").disabled).toBe(true));
-    expect(document.querySelector("[data-workspace-done]").disabled).toBe(true);
-  });
-
   it("opens the section from the rail's Workspaces cell", async () => {
     try {
       await render();

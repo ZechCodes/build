@@ -769,8 +769,8 @@ describe("the project's Tasks tab and its Workspaces section", () => {
     ["#/device/d1/project/p/workspaces?agent=a1", "#/device/d1/project/p/settings/workspaces?agent=a1"],
   ])("opens a legacy Workspaces link %s in Project settings", (legacy, canonical) => {
     expect(workRoute(legacy)).toMatchObject({ name: "project", projectId: "p", tab: "settings", section: "workspaces" });
-    expect(hashFromRoute(routeFromHash(legacy))).toBe(canonical);
-    expect(hashFromRoute(routeFromHash(canonical))).toBe(canonical);
+    expect(hashFromRoute(workRoute(legacy))).toBe(canonical);
+    expect(hashFromRoute(workRoute(canonical))).toBe(canonical);
   });
 
   // Every link written before the flip says `/tasks`, and they are the same

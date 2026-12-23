@@ -132,6 +132,19 @@ it("archived project view shows the banner with restore", async () => {
   expect(callRpc).toHaveBeenCalledWith("project.restore", { project_id: projectId });
   await vi.waitFor(() => expect(document.querySelector("[data-project-sync-base]").disabled).toBe(false));
 });
+it("archived project settings lock a workspace's Done and Reclaim", async () => {
+  runtime.feed.workspaces = [{
+    id: "ws-1", workspace_id: "ws-1", workspaceKey: `${deviceId}/ws-1`, name: "Old work", deviceId, project_id: projectId,
+    projectKey: `${deviceId}/${projectId}`, status: "ready", can_finish: true, directories: [{ ...source, source_id: source.id }],
+    lifecycle: { idle: true, reclaimable: true, holds: [], tasks: [], size_bytes: 1, size_measured_at_ms: Date.now() },
+  }];
+  App.route = { name: "project", deviceId, projectId, tab: "settings", section: "workspaces" };
+  await renderProject();
+  await vi.waitFor(() => expect(document.querySelector("[data-workspace-reclaim]")?.disabled).toBe(true));
+  expect(document.querySelector("[data-workspace-done]").disabled).toBe(true);
+  expect(document.querySelector(".project-workspaces [data-project-archived]").textContent).toContain("is archived");
+});
+
 it("archived task and review views disable mutations", async () => {
   await mountTask();
   await vi.waitFor(() => expect(document.querySelector("[data-task-status-chip]")?.disabled).toBe(true));

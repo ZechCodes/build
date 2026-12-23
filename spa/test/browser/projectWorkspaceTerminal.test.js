@@ -209,7 +209,7 @@ it("toggles the Console tray by keyboard with an accessible state and keeps its 
     await page.keyboard.press("Space");
     await page.waitForFunction(() => document.querySelector('#console-toggle')?.getAttribute("aria-expanded") === "false");
     expect(await toggle.evaluate((button) => button === document.activeElement)).toBe(true);
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("workspaces");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("changes");
     expect(await callsTo(page, "term.create")).toEqual([]);
   }, { width: 390, height: 840 });
 }, 60_000);

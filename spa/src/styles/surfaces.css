@@ -257,7 +257,8 @@
    (styles/shell.css .inbox-entry), so the same workspace reads the same way on
    both. The settings pane pays the gutter, and its width beside the section
    list, not the window's, decides when a row stacks. */
-.project-workspaces { container-type:inline-size; }
+/* The settings pane has no list gutter for the rows to repay. */
+.project-workspaces { container-type:inline-size; --inbox-row-inset-left:0px; --inbox-row-inset-right:0px; }
 .project-workspaces .device-strip { margin-bottom:10px; }
 /* All or only the reclaimable ones (#167), above the rows; the chosen one
    wears the Tasks tab's active view. */

@@ -167,7 +167,7 @@ const visit = async (route) => {
  */
 const PAGE_CONTENT = {
   project: ".task-head",
-  "project (workspaces tab)": "[data-workspace]",
+  "project (workspaces settings)": "[data-workspace]",
   // The task surface itself is core/trackerTaskPage.js, mocked at the top of
   // this file because it has a suite of its own — so its host pane is what
   // there is to see, and seeing it is what says the route host ran.
@@ -245,14 +245,14 @@ describe("every place stands in the same shell", () => {
 });
 
 describe("a page swapping inside the shell", () => {
-  it("keeps the strip standing across a project's Tasks and Workspaces tabs", async () => {
+  it("keeps the strip standing across a project's Tasks tab and its Workspaces settings", async () => {
     await visit(PLACES.project);
     const held = strip();
     expect(held).toBeTruthy();
     expect(pageContent("project")).toBeTruthy();
-    await visit(PLACES["project (workspaces tab)"]);
+    await visit(PLACES["project (workspaces settings)"]);
     // The page really swapped: the tasks went, the workspaces came.
-    expect(pageContent("project (workspaces tab)")).toBeTruthy();
+    expect(pageContent("project (workspaces settings)")).toBeTruthy();
     expect(pageContent("project")).toBeNull();
     // Same conversation, different page: the tabs are the shell's and the rail
     // is the shell's, so only #root changed.

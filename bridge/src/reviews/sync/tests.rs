@@ -98,7 +98,25 @@ impl Fixture {
     pub(crate) fn new() -> Self {
         let (home, source) = init_repo();
         let store = Store::new(home.path().join("db")).unwrap();
-        let request = request(home.path(), &source);
+        let opening = request(home.path(), &source);
+        Self::open_in(home, source, store, opening)
+    }
+
+    pub(crate) fn sibling(&self) -> Self {
+        let (home, source) = init_repo();
+        let mut opening = request(home.path(), &source);
+        opening.workspace.id = "workspace-2".into();
+        opening.request.workspace_id = opening.workspace.id.clone();
+        crate::workspace::persist_review_workspace(&opening.workspace).unwrap();
+        Self::open_in(home, source, self.store.clone(), opening)
+    }
+
+    fn open_in(
+        home: tempfile::TempDir,
+        source: PathBuf,
+        store: Store,
+        request: OpenReviewRequest,
+    ) -> Self {
         let opened = open(&store, &request, &Hooks).unwrap();
         Self {
             _home: home,

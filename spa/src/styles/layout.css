@@ -144,7 +144,6 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 .chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:30px;
   margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
   color:var(--accent); font:inherit; font-size:13px; font-weight:550; cursor:pointer; }
-.chat-back svg { display:block; width:16px; height:16px; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* On a phone the floating panel is the screen's width, and Back joins a head
    that a worker's own controls already fill. The chevron alone says Back (its

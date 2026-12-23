@@ -26,15 +26,18 @@ export const opensPreview = (entry) =>
 
 /** Show the entry's picture or video. `tileOf()` finds its tile as it stands
  *  now: an upload that settles meanwhile redraws the tray under the preview,
- *  and the focus goes back to the tile drawn last. */
-export function openAttachmentPreview(tileOf, entry, { onClose } = {}) {
-  openAttachmentLightbox([{
+ *  and the focus goes back to the tile drawn last. `onRemove` takes the entry
+ *  off the draft: a picture's preview offers it, and a video keeps its removal
+ *  in the popover. */
+export function openAttachmentPreview(tileOf, entry, { onRemove, onClose } = {}) {
+  const kind = attachmentKind(entry.name, entry.mime);
+  return openAttachmentLightbox([{
     get trigger() { return tileOf(); },
     path: entry.descriptor?.path || entry.name,
-    kind: attachmentKind(entry.name, entry.mime),
+    kind,
     name: entry.name,
     source: () => ({ body: mediaBodyOfBlob(blobOf(entry)), mime: entry.mime }),
-  }], 0, { onClose });
+  }], 0, { onClose, onRemove: kind === "image" ? onRemove : undefined });
 }
 
 const ACTIONS = [
@@ -43,7 +46,7 @@ const ACTIONS = [
   { id: "remove", label: "Remove", applies: () => true },
 ];
 
-export function openAttachmentPopover(tile, entry, { onRemove, onRetry, onClose }) {
+export function openAttachmentPopover(tile, entry, { onPreview, onRemove, onRetry, onClose }) {
   const buttons = ACTIONS.filter(({ applies }) => applies(entry))
     .map(({ id, label }) => `<button type="button" class="btn mini" data-file-action="${id}">${label}</button>`)
     .join("");
@@ -56,7 +59,7 @@ export function openAttachmentPopover(tile, entry, { onRemove, onRetry, onClose 
       <div class="composer-file-actions">${buttons}</div>`,
     onClose,
   });
-  const run = { preview: () => openAttachmentPreview(() => tile, entry), retry: onRetry, remove: onRemove };
+  const run = { preview: onPreview, retry: onRetry, remove: onRemove };
   popover.element.addEventListener("click", ({ target }) => {
     const action = target.closest("[data-file-action]")?.dataset.fileAction;
     if (!action) return;

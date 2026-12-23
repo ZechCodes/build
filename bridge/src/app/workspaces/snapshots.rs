@@ -61,6 +61,31 @@ impl WorkspaceDetails {
 }
 
 impl AppState {
+    pub(in crate::app) fn patch_workspace_working_times(
+        mut delta: SnapshotDelta,
+        previous: &ReadView,
+        owners: &BTreeSet<String>,
+        patch: &mut crate::app::read_view::shared_json::WorkingTimePatch,
+    ) -> SnapshotDelta {
+        if owners.is_empty() {
+            return delta;
+        }
+        for key in previous.keys().filter(|key| key.method == "workspace.get") {
+            let Some(row) = previous.get_shared(key.method, &key.owner) else {
+                continue;
+            };
+            let owner = Cursor::shared(row)
+                .field("entity_id")
+                .and_then(Cursor::as_str);
+            if owner.is_some_and(|id| owners.contains(id)) {
+                if let Some(updated) = patch.apply(row) {
+                    delta = delta.put_shared(key.method, key.owner.clone(), updated);
+                }
+            }
+        }
+        delta
+    }
+
     pub(in crate::app) fn prepare_workspace_snapshot_details(
         &self,
         delta: SnapshotDelta,
@@ -92,6 +117,35 @@ impl AppState {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
         let (affected, selected) = self.select_workspace_snapshot_details(previous, owners);
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    /// A file save has already resolved all workspace IDs that share the
+    /// checkout, including workspaces without a conversation owner.
+    pub(in crate::app) fn prepare_workspace_snapshot_details_for_ids(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+    ) -> SnapshotDelta {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::workspace_details(false);
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.workspace_details");
+        let selected = affected
+            .iter()
+            .filter_map(|id| self.workspaces.get(id))
+            .collect();
+        self.render_workspace_snapshot_details(delta, previous, affected, selected)
+    }
+
+    fn render_workspace_snapshot_details(
+        &self,
+        delta: SnapshotDelta,
+        previous: &ReadView,
+        affected: BTreeSet<String>,
+        selected: Vec<&Workspace>,
+    ) -> SnapshotDelta {
         let details = selected.into_iter().map(|workspace| {
             #[cfg(test)]
             detail_scans::base_render();
@@ -345,7 +399,7 @@ fn render_detail(
     let (value, owner) = fields.render(workspace);
     let run = render_run(owner.as_deref());
     #[cfg(test)]
-    pause_detail_render_for_test();
+    observe_detail_render_for_test(&workspace.id);
     let (run, agents, thread) = match run {
         Value::Object(mut run) => {
             let agents = SharedJson::value(run.remove("agents").unwrap_or_else(|| json!([])));
@@ -384,10 +438,36 @@ fn render_detail(
 thread_local! {
     static DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
     static GUARDED_DETAIL_GATE: std::cell::Cell<Option<crate::app::OffLockGate>> = const { std::cell::Cell::new(None) };
+    static DETAIL_RENDERS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
-fn pause_detail_render_for_test() {
+impl AppState {
+    pub(in crate::app) fn pause_next_workspace_detail_render_for_test(
+        gate: crate::app::OffLockGate,
+    ) {
+        DETAIL_GATE.set(Some(gate));
+    }
+
+    pub(in crate::app) fn record_workspace_detail_renders_for_test<T>(
+        work: impl FnOnce() -> T,
+    ) -> (T, Vec<String>) {
+        let previous = DETAIL_RENDERS.replace(Some(Vec::new()));
+        let result = work();
+        (result, DETAIL_RENDERS.replace(previous).unwrap())
+    }
+}
+
+#[cfg(test)]
+fn observe_detail_render_for_test(workspace: &str) {
+    if crate::app::snapshot_projection::incremental::verify::rendering() {
+        return;
+    }
+    DETAIL_RENDERS.with_borrow_mut(|recorded| {
+        if let Some(recorded) = recorded {
+            recorded.push(workspace.into());
+        }
+    });
     if let Some(gate) = DETAIL_GATE.take() {
         gate.arrive();
     }

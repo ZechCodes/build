@@ -1,9 +1,11 @@
 //! Reuse pure rendering work only while one candidate owns its projection guard.
 use crate::app::read_view::SharedJson;
+use crate::app::runtime::sessions::AgentDigestFacts;
+use crate::app::TabKey;
 use crate::branch::WorkItemCandidate;
 use crate::run::RunState;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +14,7 @@ mod indexes;
 pub(super) use indexes::Indexes;
 
 pub(in crate::app) type AgentDigestKey = (String, String, Option<PathBuf>, bool);
+type SessionFacts = HashMap<(TabKey, bool), Option<Arc<AgentDigestFacts>>>;
 
 #[derive(Default)]
 pub(in crate::app) struct ProjectionRendering {
@@ -20,6 +23,8 @@ pub(in crate::app) struct ProjectionRendering {
     branches: Mutex<BTreeMap<String, (Value, WorkItemCandidate)>>,
     named_branches: Mutex<BTreeMap<String, (Value, SharedJson)>>,
     agents: Mutex<BTreeMap<AgentDigestKey, Value>>,
+    sessions: Mutex<SessionFacts>,
+    working_clocks: Mutex<BTreeMap<String, Option<String>>>,
     external_rows: Mutex<Option<BTreeMap<String, Value>>>,
 }
 
@@ -92,6 +97,33 @@ impl ProjectionRendering {
 
     pub(in crate::app) fn remember_agent_digest(&self, key: AgentDigestKey, row: &Value) {
         self.agents.lock().unwrap().insert(key, row.clone());
+    }
+
+    pub(in crate::app) fn session_facts(
+        &self,
+        key: &TabKey,
+        detail: bool,
+        sample: impl FnOnce() -> Option<Arc<AgentDigestFacts>>,
+    ) -> Option<Arc<AgentDigestFacts>> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .entry((key.clone(), detail))
+            .or_insert_with(sample)
+            .clone()
+    }
+
+    pub(in crate::app) fn working_clock(
+        &self,
+        owner: &str,
+        sample: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        self.working_clocks
+            .lock()
+            .unwrap()
+            .entry(owner.to_owned())
+            .or_insert_with(sample)
+            .clone()
     }
 
     /// Distinguish an uncaptured scan from a captured missing id.

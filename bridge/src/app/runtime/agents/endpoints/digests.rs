@@ -1,7 +1,7 @@
 use super::DigestScope;
 use crate::agent::{Agent, AgentLifecycle};
-use crate::app::board::views::seconds_since;
-use crate::app::runtime::sessions::CapturedAgentSurfaces;
+use crate::app::board::views::seconds_since_at;
+use crate::app::runtime::sessions::{AgentDigestFacts, CapturedAgentSurfaces};
 use crate::app::workspaces::AgentDigestKey;
 use crate::app::{AppState, TabKey};
 use crate::harness::harness_for;
@@ -11,6 +11,7 @@ use crate::thread::{Thread, UnreadSummary};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The most of an opening message a bubble's title wears.
 const TITLE_MAX_CHARS: usize = 120;
@@ -91,6 +92,34 @@ struct AgentDigest {
 }
 
 impl AppState {
+    pub(in crate::app) fn agent_digest_opening_title(
+        agent: &Agent,
+        thread: &Thread,
+    ) -> Option<String> {
+        agent
+            .topic
+            .is_none()
+            .then(|| thread.first_user_line(TITLE_MAX_CHARS))
+            .flatten()
+    }
+
+    /// Detection and rendering share the same provider sample inside a candidate.
+    pub(in crate::app) fn snapshot_agent_session_facts(
+        &self,
+        key: &TabKey,
+        detail: bool,
+    ) -> Option<Arc<AgentDigestFacts>> {
+        let sample = || {
+            self.session_registry
+                .agent_digest_facts(key, detail)
+                .map(Arc::new)
+        };
+        match self.snapshot_ownership_context() {
+            Some(context) => context.rendering.session_facts(key, detail, sample),
+            None => sample(),
+        }
+    }
+
     /// What the rail's bubble strip renders for one entity: one digest per
     /// agent, in rail order. A project owner's is its pin alone
     /// ([`AppState::listed_agents`]); `agent.list` is where its workers are.
@@ -200,10 +229,12 @@ impl AppState {
             .unwrap_or(&agent.thread);
         let unread = self.agent_unread(entity_id, agent, thread);
         let tab = root.map(|root| TabKey::agent(root, &agent.id));
-        let mut tab = tab.as_ref().and_then(|key| {
-            self.session_registry
-                .agent_digest_facts(key, matches!(scope, DigestScope::Detail))
-        });
+        let mut tab = tab
+            .as_ref()
+            .and_then(|key| {
+                self.snapshot_agent_session_facts(key, matches!(scope, DigestScope::Detail))
+            })
+            .map(Arc::unwrap_or_clone);
         let live = tab.as_ref().is_some_and(|tab| tab.live);
         let max_context_tokens = self
             .canonical_compaction_override(entity_id, &agent.id)
@@ -243,10 +274,12 @@ impl AppState {
             read_through_sequence: self.read_cursor(entity_id, &agent.id),
             working,
             turn_open: tab.as_ref().is_some_and(|tab| tab.turn_open),
-            working_time: agent
-                .working_since
-                .as_ref()
-                .map(|since| (since.clone(), seconds_since(since))),
+            working_time: agent.working_since.as_ref().map(|since| {
+                (
+                    since.clone(),
+                    seconds_since_at(since, self.snapshot_elapsed_now()),
+                )
+            }),
             choice_revision: agent.choice_revision,
             // A running session answers for its terminal. Before spawn, the
             // provider knows whether it will open one.
@@ -270,11 +303,7 @@ impl AppState {
             max_context_tokens,
             compact_at_tokens,
             compaction: Box::new(compaction),
-            opening_title: agent
-                .topic
-                .is_none()
-                .then(|| thread.first_user_line(TITLE_MAX_CHARS))
-                .flatten(),
+            opening_title: Self::agent_digest_opening_title(agent, thread),
             inbox: InboxMessageFacts::capture(thread, working),
             surfaces: tab.map(|tab| tab.surfaces).unwrap_or_default(),
             project_role: agent.project_role,

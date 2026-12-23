@@ -195,9 +195,11 @@ const otherOnline = { ...online, id: "dev-2", name: "other", fingerprint: "dev-2
 
 let modules;
 let unhandled;
+let stopRouter;
 const noteUnhandled = (reason) => unhandled.push(reason);
 
 beforeEach(async () => {
+  modules = null;
   vi.resetModules();
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
@@ -227,7 +229,12 @@ beforeEach(async () => {
 afterEach(async () => {
   process.off("unhandledRejection", noteUnhandled);
   if (!modules) return;
-  const { App, devices, feed, sync, connection } = modules;
+  const { app, App, devices, feed, sync, connection } = modules;
+  // Each case creates a fresh app module. Earlier routers must not mount new
+  // consoles on the next case's hash changes after their shell has stopped.
+  stopRouter?.();
+  stopRouter = null;
+  app.unmountView();
   clearInterval(App._watch);
   App._watch = null;
   devices.stopWatchingPresence();
@@ -284,7 +291,7 @@ async function standWithFirstReadHeld() {
   const release = hold("models.list", "settings.get");
   const asked = whenAsked("settings.get");
   await warmCache();
-  app.initRouter();
+  stopRouter = app.initRouter();
   await (await import("../src/core/deviceFilter.js")).mountDeviceFilterCache();
   await gate.boot();
   await asked;

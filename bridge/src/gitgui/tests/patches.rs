@@ -109,3 +109,140 @@ fn one_answer_budget_is_spent_across_the_files_in_request_order() {
         .iter()
         .all(|file| file["truncated"] == false && !file["patch"].as_str().unwrap().is_empty()));
 }
+/// A reader asks for the readable path a status row showed. The answer is that
+/// row's file, under that row's key, or the body would never read as current.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_row_whose_name_is_not_utf8_reads_its_own_patch_and_key() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join(native_name(b"caf\xe9.txt")), "bonjour\n").unwrap();
+
+    let row = status_payload(&repo).unwrap()["files"][0].clone();
+    let asked = [row["path"].as_str().unwrap().to_string()];
+    let range = crate::body_page::BodyRange {
+        offset: 0,
+        bytes: 4096,
+    };
+    for answer in [
+        file_patches(&repo, &asked).unwrap(),
+        file_patch_page(&repo, &asked, range).unwrap(),
+    ] {
+        let file = &answer["files"][0];
+        assert_eq!(file["path"], row["path"]);
+        assert_eq!(file["content_key"], row["content_key"]);
+        assert!(file["patch"].as_str().unwrap().contains("+bonjour"));
+    }
+}
+/// Every way of asking for `paths`: the batch read, and one page of each.
+#[cfg(target_os = "linux")]
+fn answers_in_both_modes(repo: &Path, path: &str) -> [Value; 2] {
+    let asked = [path.to_string()];
+    let range = crate::body_page::BodyRange {
+        offset: 0,
+        bytes: 4096,
+    };
+    [
+        file_patches(repo, &asked).unwrap()["files"][0].clone(),
+        file_patch_page(repo, &asked, range).unwrap()["files"][0].clone(),
+    ]
+}
+
+/// The whole answer for a readable path several files share: no body, no key a
+/// row could match, and the reason.
+#[cfg(target_os = "linux")]
+fn ambiguous_answer(path: &str) -> Value {
+    json!({
+        "path": path,
+        "content_key": "",
+        "patch": "",
+        "truncated": false,
+        "ambiguous": true,
+    })
+}
+
+/// A readable path cannot say which of two colliding files it means, so
+/// neither body is answered as the other's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_readable_path_two_unreadable_names_share_is_ambiguous_in_both_modes() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join(native_name(b"caf\xe9.txt")), "one\n").unwrap();
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "other\n").unwrap();
+
+    for file in answers_in_both_modes(&repo, "caf\u{fffd}.txt") {
+        assert_eq!(file, ambiguous_answer("caf\u{fffd}.txt"));
+    }
+}
+
+/// A name that really holds U+FFFD is valid UTF-8, and still reads the same as
+/// a name whose bytes were replaced by one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_literal_replacement_character_beside_an_unreadable_name_is_ambiguous_in_both_modes() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join("caf\u{fffd}.txt"), "literal\n").unwrap();
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "other\n").unwrap();
+
+    for file in answers_in_both_modes(&repo, "caf\u{fffd}.txt") {
+        assert_eq!(file, ambiguous_answer("caf\u{fffd}.txt"));
+    }
+}
+
+/// The literally named file need not have changed to be what was asked for.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unchanged_literal_name_still_makes_a_changed_unreadable_one_ambiguous() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join("caf\u{fffd}.txt"), "literal\n").unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(&repo, &["commit", "-q", "-m", "literal"]);
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "other\n").unwrap();
+
+    for file in answers_in_both_modes(&repo, "caf\u{fffd}.txt") {
+        assert_eq!(file, ambiguous_answer("caf\u{fffd}.txt"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_literal_replacement_character_alone_reads_its_own_patch() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join("caf\u{fffd}.txt"), "literal\n").unwrap();
+
+    let row = status_payload(&repo).unwrap()["files"][0].clone();
+    for file in answers_in_both_modes(&repo, "caf\u{fffd}.txt") {
+        assert_eq!(file["content_key"], row["content_key"]);
+        assert!(file["patch"].as_str().unwrap().contains("+literal"));
+        assert!(file.get("ambiguous").is_none(), "{file}");
+    }
+}
+
+/// One ambiguous path costs its batch nothing, and once its collision clears
+/// the same path reads the file that is left.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_ambiguous_path_leaves_its_batch_intact_and_reads_again_once_it_clears() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    std::fs::write(repo.join(native_name(b"caf\xe9.txt")), "one\n").unwrap();
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "other\n").unwrap();
+    std::fs::write(repo.join("README.md"), "# project\nedit\n").unwrap();
+    std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
+
+    let asked = ["README.md", "caf\u{fffd}.txt", "new.txt"].map(str::to_string);
+    let batch = file_patches(&repo, &asked).unwrap();
+    let alone = file_patches(&repo, &[asked[0].clone(), asked[2].clone()]).unwrap();
+    assert_eq!(batch["files"].as_array().unwrap().len(), 3);
+    assert_eq!(batch["files"][0], alone["files"][0]);
+    assert_eq!(batch["files"][1], ambiguous_answer(&asked[1]));
+    assert_eq!(batch["files"][2], alone["files"][1]);
+    assert!(batch["files"][0]["patch"]
+        .as_str()
+        .unwrap()
+        .contains("+edit"));
+
+    std::fs::remove_file(repo.join(native_name(b"caf\xe8.txt"))).unwrap();
+    for file in answers_in_both_modes(&repo, &asked[1]) {
+        assert!(file["patch"].as_str().unwrap().contains("+one"));
+        assert!(file.get("ambiguous").is_none(), "{file}");
+    }
+}

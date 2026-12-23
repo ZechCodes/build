@@ -293,6 +293,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "entities.rs::retain_agent_message_times -> inbox_retained_run_messages",
         "entities.rs::save_archived_worktree -> archived_worktrees",
         "entities.rs::save_attention -> attention",
+        "entities.rs::save_seen_attention -> attention",
         "entities.rs::save_capture -> captures",
         "entities.rs::write_agents -> agents",
         "entities.rs::write_agents -> thread_items",
@@ -345,6 +346,10 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         ("entities.rs::write_task", &["seed_device_owner"][..]),
         ("entities.rs::write_run", &["seed_device_owner"][..]),
         ("entities.rs::save_attention", &["touch_device_owner"][..]),
+        (
+            "entities.rs::save_seen_attention",
+            &["touch_device_owner"][..],
+        ),
         (
             "entities.rs::retain_agent_message_times",
             &["retain_device_agent"][..],

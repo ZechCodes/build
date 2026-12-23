@@ -7,7 +7,7 @@ use crate::thread::{
     cut_activity_runs, PageCut, RunCensus, Thread, ThreadDetail, ThreadItem, UnreadSummary,
 };
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 mod committed;
 mod tree;
@@ -24,7 +24,41 @@ pub(in crate::app) struct SharedHistory {
     resident_floor: Option<u64>,
 }
 
+/// Only retains the identity of immutable item storage, including committed
+/// edits below the resident tail. Rewrapping identical history keeps the token.
+#[derive(Clone)]
+pub(in crate::app) struct HistoryProjectionToken {
+    thread_id: String,
+    generation: u64,
+    sequence: u64,
+    root: Option<Weak<Node>>,
+}
+
+impl PartialEq for HistoryProjectionToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.thread_id == other.thread_id
+            && self.generation == other.generation
+            && self.sequence == other.sequence
+            && match (&self.root, &other.root) {
+                (Some(left), Some(right)) => Weak::ptr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for HistoryProjectionToken {}
+
 impl SharedHistory {
+    pub(in crate::app) fn projection_token(&self) -> HistoryProjectionToken {
+        HistoryProjectionToken {
+            thread_id: self.thread_id.clone(),
+            generation: self.generation,
+            sequence: self.last_sequence,
+            root: self.root.as_ref().map(Arc::downgrade),
+        }
+    }
+
     /// Warm all rows before publication. Resident copies win over the stored
     /// rows, including in-place mutations in an old creation sequence.
     pub fn warm(thread: &Thread, store: Option<&Store>) -> Result<Self, String> {

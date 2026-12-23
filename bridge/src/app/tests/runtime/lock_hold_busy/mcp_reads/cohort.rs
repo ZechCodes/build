@@ -290,6 +290,7 @@ fn writers(
             start.clone(),
             completed.clone(),
             busy.samples.clone(),
+            ROUNDS,
         )));
     }
     let intake = FrameIntake::with_pool(

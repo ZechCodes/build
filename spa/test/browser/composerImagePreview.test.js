@@ -32,24 +32,18 @@ const focusedOn = (target) => target.evaluate((node) => document.activeElement =
 
 for (const surface of ["task comment", "new task", "agent thread"]) {
   for (const { screen, press, ...view } of SCREENS) {
-    it(`${surface} on a ${screen} previews a staged picture in one press and removes it separately`, async () => {
+    it(`${surface} on a ${screen} previews a staged picture in one press and removes it from there`, async () => {
       await withLayoutPage(async ({ page, basePath }) => {
         await mountComposer(page, basePath, surface);
         await attach(page, press, ["one.png", "two.png", "three.png"].map(picture));
         const tile = page.locator('.composer-chip[data-composer-tip="two.png"]');
-        const remove = page.getByRole("button", { name: "Remove two.png" });
         const preview = page.getByRole("dialog", { name: "Image preview: two.png" });
+        const remove = preview.getByRole("button", { name: "Remove two.png" });
+        const close = preview.getByRole("button", { name: "Close preview" });
         const popover = page.locator(".composer-file-popover");
         const scrolls = () => page.locator(".composer-previews").evaluate((row) => [row.scrollLeft, window.scrollY]);
 
-        const [a, b] = [await tile.boundingBox(), await remove.boundingBox()];
-        expect(b.x, "Remove stands clear of the picture").toBeGreaterThanOrEqual(a.x + a.width);
-        if (view.hasTouch) {
-          expect(await page.evaluate(() => matchMedia("(pointer:coarse)").matches)).toBe(true);
-          expect(Math.min(b.width, b.height)).toBeGreaterThanOrEqual(36);
-        }
-        const next = await page.locator('.composer-chip[data-composer-tip="three.png"]').boundingBox();
-        expect(next.x, "the next picture stands clear of Remove").toBeGreaterThanOrEqual(b.x + b.width);
+        expect(await page.locator(".composer-tray button").count(), "nothing stands beside the tiles").toBe(3);
 
         const before = await scrolls();
         await press(tile);
@@ -57,7 +51,15 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
         await shown.waitFor();
         await expect.poll(() => shown.evaluate((image) => image.naturalWidth)).toBe(1);
         expect(await popover.count()).toBe(0);
-        await press(preview.getByRole("button", { name: "Close preview" }));
+        const [bin, cross, image] = await Promise.all([remove, close, shown].map((part) => part.boundingBox()));
+        expect(cross.x - (bin.x + bin.width), "Remove stands well clear of Close").toBeGreaterThanOrEqual(48);
+        expect(image.y, "Remove stands clear of the picture").toBeGreaterThanOrEqual(bin.y + bin.height);
+        expect((await remove.innerText()).trim()).toBe("Remove");
+        if (view.hasTouch) {
+          expect(await page.evaluate(() => matchMedia("(pointer:coarse)").matches)).toBe(true);
+          expect(Math.min(bin.width, bin.height)).toBeGreaterThanOrEqual(36);
+        }
+        await press(close);
         await preview.waitFor({ state: "detached" });
         expect(await focusedOn(tile)).toBe(true);
         expect(await scrolls()).toEqual(before);
@@ -70,7 +72,15 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
           expect(await focusedOn(tile), `focus after ${key}`).toBe(true);
         }
 
+        await press(tile);
+        await preview.waitFor();
+        await page.locator(".modal-scrim").click({ position: { x: 4, y: 4 } });
+        await preview.waitFor({ state: "detached" });
+        expect(await page.locator(".composer-chip").count(), "closing keeps every picture").toBe(3);
+
+        await press(tile);
         await press(remove);
+        await preview.waitFor({ state: "detached" });
         await expect.poll(() => tile.count()).toBe(0);
         expect(await page.locator(".composer-chip").count()).toBe(2);
         expect(await preview.count()).toBe(0);
@@ -78,8 +88,11 @@ for (const surface of ["task comment", "new task", "agent thread"]) {
 
         const one = page.locator('.composer-chip[data-composer-tip="one.png"]');
         await one.focus();
+        await page.keyboard.press("Enter");
+        const onePreview = page.getByRole("dialog", { name: "Image preview: one.png" });
+        await expect.poll(() => focusedOn(onePreview.getByRole("button", { name: "Close preview" }))).toBe(true);
         await page.keyboard.press("Tab");
-        expect(await focusedOn(page.getByRole("button", { name: "Remove one.png" }))).toBe(true);
+        expect(await focusedOn(onePreview.getByRole("button", { name: "Remove one.png" }))).toBe(true);
         await page.keyboard.press("Enter");
         await expect.poll(() => one.count()).toBe(0);
       }, { ...view, plugins: [deviceShim] });
@@ -93,6 +106,7 @@ for (const { screen, press, ...view } of SCREENS) {
       await mountComposer(page, basePath, "task comment", [POSTED]);
       await press(page.locator("button.thread-attachment-preview"));
       await page.getByRole("dialog", { name: "Image preview: posted.png" }).waitFor();
+      expect(await page.locator(".thread-lightbox-remove").count(), "a posted picture has no removal").toBe(0);
       expect(await page.locator(".composer-file-popover").count()).toBe(0);
     }, { ...view, plugins: [deviceShim] });
   }, 25_000);

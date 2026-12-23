@@ -29,6 +29,7 @@ vi.mock("../src/core/deviceReconnect.js", () => ({
 }));
 
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { announced, called, holds, painted } from "./waits.js";
 
 const PROJECT_KEY = "dev-1|proj-1";
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
@@ -39,7 +40,7 @@ const childDone = task({ id: "c-2", number: 2, title: "First piece", status: "do
 const childLater = task({ id: "c-3", number: 3, title: "Someday", later: true, links: { parent_task_id: "p-1" } });
 const childParams = { project_id: "proj-1", parent_task_id: "p-1" };
 
-let host, pane, cache, trackerCache, ui, mountTasksPane;
+let host, pane, cache, trackerCache, ui, uiStore, readCache, mountTasksPane;
 const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((done) => setTimeout(done, 0));
 };
@@ -65,14 +66,13 @@ async function seed({ support = true, saved = { view: "board" }, scopedChildren 
   await ui.updateUiState(filtersAddress(), () => saved);
 }
 
-async function mount() {
+function mount() {
   pane = mountTasksPane(host, {
     projectId: "proj-1", projectName: "Build", deviceId: "dev-1", projectKey: PROJECT_KEY,
     callRpc: vi.fn(() => new Promise(() => {})),
     catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
     feed: () => ({ workspaces: [], items: [] }), defaultView: "list", navigate: vi.fn(),
   });
-  await flush();
 }
 
 /** Every frame the pane draws with a card on it, as it was drawn. */
@@ -98,8 +98,31 @@ const labelQuery = async () => {
 const cards = () => [...host.querySelectorAll(".task-card")].map((card) => card.dataset.task);
 const card = (id) => host.querySelector(`.task-card[data-task="${id}"]`);
 const childTitles = (id) => [...card(id).querySelectorAll(".task-card-children .task-subtask-title")].map((one) => one.textContent);
+const waitForCards = () => painted((root) => root.querySelector(".task-card"), host);
+const mountBoard = async () => {
+  mount();
+  await waitForCards();
+};
+async function waitForParentRead() {
+  const address = trackerCache.tasksQueryAddress("dev-1", "proj-1", childParams);
+  const indexOfRead = () => readCache.mock.calls.findLastIndex(([asked]) =>
+    Object.entries(address).every(([key, value]) => asked[key] === value));
+  await called(readCache, () => indexOfRead() !== -1);
+  // Join the read the pane already awaits. It applies the result before
+  // this test continues, including when the scoped record is absent.
+  await readCache.mock.results[indexOfRead()].value;
+}
+
+const waitForChildren = async (...titles) => {
+  await painted(holds(() => expect(childTitles("p-1")).toEqual(titles)), host);
+  await waitForParentRead();
+  expect(childTitles("p-1")).toEqual(titles);
+};
 const showPress = () => host.querySelector("[data-task-show-subtasks]");
-const savedUi = async () => (await (await import("../src/core/localUiStore.js")).readUiRecord(filtersAddress()))?.value;
+const savedUi = async () => (await uiStore.readUiRecord(filtersAddress()))?.value;
+const waitForSavedUi = (assertion) => announced(
+  (heard) => uiStore.subscribeUiRecords(filtersAddress(), heard), holds(async () => assertion(await savedUi())),
+);
 
 beforeEach(async () => {
   vi.resetModules();
@@ -109,11 +132,17 @@ beforeEach(async () => {
   document.body.innerHTML = '<div id="pane"></div>';
   host = document.querySelector("#pane");
   cache = await import("../src/core/localCache.js");
+  const readCached = cache.readCached;
+  readCache = vi.spyOn(cache, "readCached").mockImplementation(readCached);
   trackerCache = await import("../src/core/trackerCache.js");
   ui = await import("../src/core/localUiState.js");
+  uiStore = await import("../src/core/localUiStore.js");
   ({ mountTasksPane } = await import("../src/core/trackerTasksPane.js"));
 });
-afterEach(() => pane?.dispose());
+afterEach(() => {
+  pane?.dispose();
+  readCache?.mockRestore();
+});
 
 describe("a bridge that lists sub-tasks", () => {
   it("paints an opened parent cold from the cache: top-level cards, progress, and its scoped children", async () => {
@@ -121,7 +150,9 @@ describe("a bridge that lists sub-tasks", () => {
     // children are seen to come from the parent's own list.
     const scoped = [{ ...childDone, title: "First piece, as its scope says" }, childLater];
     await seed({ saved: { view: "board", expandedCards: ["p-1"] }, scopedChildren: scoped });
-    await mount();
+    mount();
+    await waitForChildren("First piece, as its scope says", "Someday");
+    await called(durable.register, (register) => register.mock.calls.some(([entry]) => entry.queryParams?.parent_task_id === "p-1"));
 
     expect(cards().sort()).toEqual(["p-1", "t-4"]);
     expect(card("p-1").querySelector(".task-progress-count").textContent).toBe("1/2");
@@ -136,14 +167,13 @@ describe("a bridge that lists sub-tasks", () => {
 
   it("opens from the whole cached list until the parent's own list lands", async () => {
     await seed({ saved: { view: "board", expandedCards: ["p-1"] } });
-    await mount();
-    expect(childTitles("p-1")).toEqual(["First piece", "Someday"]);
+    mount();
+    await waitForChildren("First piece", "Someday");
 
     const landed = task({ id: "c-5", number: 5, title: "From the scope", links: { parent_task_id: "p-1" } });
     await cache.writeCached(trackerCache.tasksQueryAddress("dev-1", "proj-1", childParams),
       trackerCache.tasksRecord([landed], columns(), 100));
-    await flush();
-    expect(childTitles("p-1")).toEqual(["From the scope"]);
+    await waitForChildren("From the scope");
   });
 
   it("opens a card under a filter from the whole project list, from the first frame", async () => {
@@ -152,7 +182,8 @@ describe("a bridge that lists sub-tasks", () => {
       query: { params: await labelQuery(), tasks: [labelled(parent), labelled(childDone)] },
     });
     const frames = watchFrames();
-    await mount();
+    await mountBoard();
+    await waitForParentRead();
     expect(frames.length).toBeGreaterThan(0);
     for (const frame of frames) {
       expect(frame.children).toEqual(["First piece", "Someday"]);
@@ -166,7 +197,8 @@ describe("a bridge that lists sub-tasks", () => {
       saved: { view: "board", filters: { label: "x" }, expandedCards: ["p-1"] },
       query: { params: await labelQuery(), tasks: [labelled(parent), labelled(childDone)] },
     });
-    await mount();
+    await mountBoard();
+    await waitForParentRead();
     expect(card("p-1").querySelector(".task-card-children")).not.toBeNull();
     expect(childTitles("p-1")).toEqual([]);
     expect(host.querySelector(".task-subtask-empty")).toBeNull();
@@ -175,7 +207,9 @@ describe("a bridge that lists sub-tasks", () => {
   it("gives the child scopes to open cards on the board, not to cards nobody can see", async () => {
     const gone = ["g-1", "g-2", "g-3", "g-4"];
     await seed({ saved: { view: "board", expandedCards: ["p-1", ...gone] } });
-    await mount();
+    mount();
+    await waitForChildren("First piece", "Someday");
+    await called(durable.register, (register) => register.mock.calls.some(([entry]) => entry.queryParams?.parent_task_id === "p-1"));
     const scoped = durable.register.mock.calls.map(([one]) => one.queryParams?.parent_task_id).filter(Boolean);
     expect(scoped).toContain("p-1");
     for (const id of gone) expect(scoped).not.toContain(id);
@@ -193,9 +227,10 @@ describe("a bridge that lists sub-tasks", () => {
     vi.resetModules();
     ({ mountTasksPane } = await import("../src/core/trackerTasksPane.js"));
     const frames = watchFrames();
-    await mount();
-    release();
+    mount();
     await flush();
+    release();
+    await waitForCards();
     vi.doUnmock("../src/core/taskSubtaskSupport.js");
     expect(frames.length).toBeGreaterThan(0);
     for (const frame of frames) expect(frame.cards).toEqual(["p-1", "t-4"]);
@@ -203,50 +238,49 @@ describe("a bridge that lists sub-tasks", () => {
 
   it("opens and closes a card in place, keeping the other cards and saving the choice at once", async () => {
     await seed();
-    await mount();
+    await mountBoard();
     const other = card("t-4");
     const toggle = card("p-1").querySelector("[data-subtasks-toggle]");
     toggle.focus();
     toggle.click();
-    await flush();
+    await waitForChildren("First piece", "Someday");
 
     expect(card("t-4")).toBe(other);
     expect(card("p-1").querySelector("[data-subtasks-toggle]")).toBe(toggle);
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(childTitles("p-1")).toEqual(["First piece", "Someday"]);
-    expect((await savedUi()).expandedCards).toEqual(["p-1"]);
+    await waitForSavedUi((saved) => expect(saved?.expandedCards).toEqual(["p-1"]));
 
     toggle.click();
-    await flush();
-    expect(card("p-1").querySelector(".task-card-children")).toBeNull();
-    expect((await savedUi()).expandedCards).toEqual([]);
+    await painted(holds(() => expect(card("p-1").querySelector(".task-card-children")).toBeNull()), host);
+    await waitForSavedUi((saved) => expect(saved?.expandedCards).toEqual([]));
     expect(durable.release).toHaveBeenCalled();
   });
 
   it("shows sub-tasks as cards when asked, and remembers it", async () => {
     await seed();
-    await mount();
+    await mountBoard();
     expect(showPress().hidden).toBe(false);
     expect(showPress().getAttribute("aria-pressed")).toBe("false");
 
     showPress().click();
-    await flush();
-    expect(cards().sort()).toEqual(["c-2", "c-3", "p-1", "t-4"]);
+    await painted(holds(() => expect(cards().sort()).toEqual(["c-2", "c-3", "p-1", "t-4"])), host);
     expect(showPress().getAttribute("aria-pressed")).toBe("true");
-    expect((await savedUi()).showSubtasks).toBe(true);
+    await waitForSavedUi((saved) => expect(saved?.showSubtasks).toBe(true));
   });
 
   it("draws the List top-level too", async () => {
     await seed({ saved: { view: "list" } });
-    await mount();
+    mount();
+    await painted((root) => root.querySelector(".task-title"), host);
     const rows = [...host.querySelectorAll(".task-title")].map((one) => one.textContent);
     expect(rows.sort()).toEqual(["A loose task", "The ask"]);
   });
 
   it("keeps an arrow on the disclosure from moving the card", async () => {
     await seed();
-    await mount();
+    await mountBoard();
     const toggle = card("p-1").querySelector("[data-subtasks-toggle]");
     const pressed = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
     toggle.dispatchEvent(pressed);
@@ -257,7 +291,7 @@ describe("a bridge that lists sub-tasks", () => {
 describe("a bridge that does not list sub-tasks", () => {
   it("keeps today's flat board: every task a card, no progress, no toggle", async () => {
     await seed({ support: false, saved: { view: "board", expandedCards: ["p-1"] } });
-    await mount();
+    await mountBoard();
     expect(cards().sort()).toEqual(["c-2", "c-3", "p-1", "t-4"]);
     expect(host.querySelector(".task-card-subtasks")).toBeNull();
     expect(showPress().hidden).toBe(true);
@@ -274,7 +308,7 @@ it("repaints all three progress rows from cached summaries with no related task 
   } };
   await seed({ catalogue: [main], saved: { view: "board", filters: { label: "x" } },
     query: { params: await labelQuery(), tasks: [main] } });
-  await mount();
+  await mountBoard();
 
   const rows = () => [...card(main.id).querySelectorAll("[data-progress-kind]")];
   const states = (row) => [...row.querySelectorAll("[data-progress-state]")].map((dash) => dash.dataset.progressState);

@@ -74,6 +74,10 @@ impl AttentionIndex {
         self.entries.get(entity_id)
     }
 
+    pub(in crate::app) fn replace_entry(&mut self, entity_id: &str, attention: Attention) {
+        self.entries.insert(entity_id.to_owned(), attention);
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn set_legacy_dismissed_through(&mut self, entity_id: &str, line: u64) {
         self.ensure_attention(entity_id).dismissed_through = line;
@@ -215,22 +219,16 @@ impl AttentionIndex {
         self.ensure_attention(entity_id).interact(now);
     }
 
-    /// Applies one already-validated seen operation. State visibility and every
-    /// selected agent cursor move together; the adapter persists exactly once
-    /// after this returns.
-    pub(in crate::app) fn mark_seen(
-        &mut self,
+    /// Prepare a seen operation for persistence before it can reach live rows.
+    pub(in crate::app) fn seen_candidate(
+        &self,
         entity_id: &str,
         state_changed_at: Option<&str>,
         cursors: &[(String, u64)],
-    ) {
-        let attention = self.ensure_attention(entity_id);
-        if let Some(state_changed_at) = state_changed_at {
-            attention.see(state_changed_at);
-        }
-        for (agent_id, sequence) in cursors {
-            attention.read_through(agent_id, *sequence);
-        }
+    ) -> Attention {
+        let mut next = self.attention(entity_id).cloned().unwrap_or_default();
+        next.mark_seen(state_changed_at, cursors);
+        next
     }
 
     /// The adapter supplies whether this is the primary agent, preserving the

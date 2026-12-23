@@ -20,6 +20,7 @@ import {
   composerPartIds,
   mountComposerAttachments,
   paintPrimaryButton,
+  keepFieldFocusOnSend,
 } from "./composer.js";
 import { primaryAction } from "./composerAction.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
@@ -317,6 +318,10 @@ export function createThreadCache() {
   let deliveredSequence = 0;
   // How long the conversation is, where the wire has said.
   let knownTotalItems = null;
+  // What the record knows about where the stored conversation starts: the
+  // bridge's retained floor, and the floor a check found nothing before
+  // (core/historyStart.js).
+  let historyBounds = {};
 
   const highestCursorSequence = (items) =>
     items.reduce(
@@ -330,6 +335,7 @@ export function createThreadCache() {
     olderItemsRemain = false;
     deliveredSequence = 0;
     knownTotalItems = null;
+    historyBounds = {};
   };
 
   return {
@@ -358,7 +364,7 @@ export function createThreadCache() {
     // The window as it stands.
     readWindow() {
       if (!accumulatedItems.length) return null;
-      return { items: accumulatedItems, olderItemsRemain, deliveredSequence, knownTotalItems, activityDigests };
+      return { items: accumulatedItems, olderItemsRemain, deliveredSequence, knownTotalItems, activityDigests, ...historyBounds };
     },
     // Open a record's window. The record is the conversation, so this replaces
     // whatever was held rather than merging into it — including the reader's
@@ -374,6 +380,7 @@ export function createThreadCache() {
       deliveredSequence = saved.deliveredSequence || highestCursorSequence(accumulatedItems);
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
+      historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom };
       return true;
     },
   };
@@ -2153,6 +2160,9 @@ export function timelineEntries(
     // Whether the bridge holds conversation above everything passed in, which
     // keeps the row that shows more standing once the held entries run out.
     olderOnBridge,
+    // The row that says why the conversation starts where it does, once there
+    // is nothing above to show (core/historyStart.js), or nothing.
+    historyStartEntry,
     // Who the two sides are (`speakersOf`), and the moment the times and day
     // names are read against: now, unless a caller holds the clock.
     speakers,
@@ -2187,7 +2197,7 @@ export function timelineEntries(
   const entries = foldActivityRuns(rowsOfTimeline(timeline, firstItemOf(sliced), threadId, view), digests, view);
   return {
     entries: [
-      ...earlierRow(slice, sliced, olderOnBridge),
+      ...topRow(slice, sliced, olderOnBridge, historyStartEntry),
       ...withDateLines(withUnreadLine(entries, unreadFrom, sourceItems), view.now),
     ],
     userTicks: userMessageTicksOf(timeline.topLevelItems),
@@ -2218,8 +2228,13 @@ function slicedSpans(spans, slice, unreadFrom, folding, duplicateOf) {
 /// Where in the timeline's items the drawn entries start.
 const firstItemOf = (sliced) => sliced.entries[0]?.start ?? 0;
 
-/// The row that shows more, over a slice that has more above it to show.
-const earlierRow = (slice, sliced, olderOnBridge) => (slice && (sliced.hidden || olderOnBridge) ? [EARLIER_ENTRY] : []);
+/// The row over a slice: the one that shows more while there is more above it,
+/// and then whatever there is to say about where the conversation starts.
+function topRow(slice, sliced, olderOnBridge, historyStartEntry) {
+  if (!slice) return [];
+  if (sliced.hidden || olderOnBridge) return [EARLIER_ENTRY];
+  return historyStartEntry ? [historyStartEntry] : [];
+}
 
 const minFinite = (...values) => {
   const finite = values.filter((value) => value != null).map(Number).filter(Number.isFinite);
@@ -3225,6 +3240,7 @@ export function wireThreadComposer(root, {
     "stop-recording": () => voice.stop(),
     "stop-agent": () => onInterrupt && attempt(onInterrupt),
   };
+  keepFieldFocusOnSend(send, input);
   send.onclick = () => (send.disabled ? undefined : (presses[send.dataset.action] || submit)());
 
   /// Record whether the active turn can be stopped. A request already in

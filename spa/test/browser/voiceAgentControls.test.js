@@ -116,14 +116,34 @@ it("keeps desktop voice beside cache-backed navigation and fences a press on too
     await page.mouse.up();
     expect(await events(page)).toEqual(["start", "press", "release", "press", "release"]);
     await page.evaluate(async () => {
+      await window.__layoutModules.cache.writeCached({
+        deviceId: "flow-device", entityId: "", kind: "workspace-lock-support",
+      }, { setLocked: true });
       await window.__flowNavigate({
         name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "changes", sourceId: "code",
       });
       window.__layoutModules.toolbar.toolbarRouteChanged();
     });
-    await header.locator('[data-select="workspace-actions"]').waitFor({ state: "attached" });
+    await header.locator("[data-workspace-lock]").waitFor();
+    const actionSelectors = [
+      "[data-workspace-lock]", '[data-select="workspace-actions"]', '[data-voice-action="stop"]',
+    ];
+    expect(await header.evaluate((bar, actionSelectors) => [
+      ".chat-head-device", ".tb-workspace-link", '[data-select="agents"]', ...actionSelectors,
+    ].filter((selector) => {
+      const control = bar.querySelector(selector);
+      if (!control) return true;
+      const { left, top, width, height } = control.getBoundingClientRect();
+      if (!width || !height) return true;
+      const points = [[left + width / 2, top + height / 2]];
+      if (actionSelectors.includes(selector)) {
+        points.push([left + 2, top + 3], [left + width - 2, top + height - 3]);
+      }
+      return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
+    }), actionSelectors)).toEqual([]);
     expect(await action(controls, "stop").isVisible()).toBe(true);
-    await action(controls, "stop").click();
+    await captureLayout(page, "voice-desktop-workspace-toolbar.png");
+    await action(controls, "stop").click({ position: { x: 2, y: 3 } });
     expect(await events(page)).toEqual(["start", "press", "release", "press", "release", "stop"]);
   }, { width: 1280, height: 800 });
 }, 40_000);

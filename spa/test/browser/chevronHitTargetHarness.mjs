@@ -37,7 +37,7 @@ export async function mountWorkspaceSwitcher(page, basePath, { panel = "open", b
     button.querySelector(".inbox-open-count").textContent = badge ? "99+" : "";
   }, badge);
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  return page.locator(".tb-workspace");
+  return page.locator(".tb-sel");
 }
 
 export async function targetPixels(switcher) {
@@ -76,7 +76,7 @@ async function recordInput(page) {
     window.__switcherInput = [];
     for (const type of ["pointerdown", "pointerup", "click"]) {
       document.addEventListener(type, (event) => window.__switcherInput.push({
-        type, switcher: Boolean(event.target.closest(".tb-workspace")),
+        type, switcher: Boolean(event.target.closest(".tb-sel")),
         railHead: Boolean(event.target.closest(".rail-head")),
         target: event.target.id || event.target.className || event.target.tagName,
       }), { capture: true });

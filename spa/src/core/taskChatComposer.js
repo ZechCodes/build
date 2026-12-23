@@ -22,7 +22,7 @@ import { notifyError } from "./notify.js";
 import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { trackDraftInput } from "./draftEdits.js";
-import { autoGrow, mountComposerAttachments } from "./composer.js";
+import { autoGrow, keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
 import { taskAttachmentRefusal } from "./taskAttachments.js";
@@ -334,10 +334,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     event.preventDefault();
     if (worthSubmitting()) form.requestSubmit();
   };
-  // Pressing send keeps the keyboard up on a phone: the field never blurs.
-  send.onmousedown = (event) => {
-    if (form.ownerDocument.activeElement === field) event.preventDefault();
-  };
+  keepFieldFocusOnSend(send, field);
   form.onsubmit = (event) => {
     event.preventDefault();
     if (state.disposed || terminal()) return;

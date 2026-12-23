@@ -9,7 +9,6 @@ import {
   projectMenuModel,
   toolbarIdentity,
   toolbarDestinationModel,
-  workspaceMenuModel,
 } from "../src/core/toolbarModel.js";
 import { deviceKey, workspaceKey } from "../src/core/deviceKey.js";
 import { stampWorkspace } from "../src/core/feedMerge.js";
@@ -287,52 +286,8 @@ describe("workspace navigation", () => {
     { id: "ws-3", project_id: "p2", name: "mascot work" },
   ].map((workspace) => stampWorkspace(workspace, "dev-1"));
 
-  it("lists only the scoped project's workspaces and normalizes their ids", () => {
-    const scope = { workspaces, projectKey: deviceKey("dev-1", "p1") };
-    expect(workspaceMenuModel({ ...scope, workspaceKey: workspaceKey("dev-1", "ws-2") }).map((row) => [row.id, row.current])).toEqual([
-      ["ws-1", false],
-      ["ws-2", true],
-    ]);
-    expect(workspaceMenuModel({ ...scope, query: "pay" }).map((row) => row.id)).toEqual(["ws-1"]);
-  });
-
-  it("groups workspaces by status with ready first and finished last, preserving order within groups", () => {
-    const entries = [
-      ["Alpha", "finished"],
-      ["Beta", "ready"],
-      ["Delta", "failed"],
-      ["Echo", "provisioning"],
-      ["Foxtrot", "ready"],
-      ["Golf", "paused"],
-      ["Hotel", "finished"],
-      ["India", "failed"],
-      ["Juliet", "paused"],
-    ].map(([name, status]) => ({ name, status }));
-
-    expect(workspaceMenuModel({ workspaces: entries }).map((row) => row.name)).toEqual([
-      "Beta", "Foxtrot", "Echo", "Delta", "India", "Golf", "Juliet", "Alpha", "Hotel",
-    ]);
-    expect(entries.map((row) => row.name)).toEqual([
-      "Alpha", "Beta", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet",
-    ]);
-  });
-
-  it("keeps filtered results grouped by status and ranks matches within each group", () => {
-    const entries = [
-      { name: "Old payment", status: "ready" },
-      { name: "Payment", status: "finished" },
-      { name: "Payment work", status: "ready" },
-      { name: "Release", status: "ready" },
-    ];
-
-    expect(workspaceMenuModel({ workspaces: entries, query: "payment" }).map((row) => row.name)).toEqual([
-      "Payment work", "Old payment", "Payment",
-    ]);
-  });
-
-  it.each(["", "  ", "Bridge wire interface / 🦊"])("preserves the chosen workspace name %j in the menu and toolbar", (name) => {
+  it.each(["", "  ", "Bridge wire interface / 🦊"])("preserves the chosen workspace name %j in the toolbar", (name) => {
     const workspace = { ...workspaces[0], name };
-    expect(workspaceMenuModel({ workspaces: [workspace] })[0].name).toBe(name);
     expect(toolbarIdentity(
       { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1" },
       { items: [], projects, workspaces: [workspace] },
@@ -347,7 +302,6 @@ describe("workspace navigation", () => {
       { id: "ws-7", project_id: "p1", name: "Bridge wire interface", root: "/w/proj-1/bridge-wire-interface" },
       "dev-1",
     );
-    expect(workspaceMenuModel({ workspaces: [named] })[0].name).toBe("Bridge wire interface");
     expect(toolbarIdentity(
       { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-7" },
       { items: [], projects, workspaces: [named] },
@@ -359,18 +313,11 @@ describe("workspace navigation", () => {
   // is called after its folder, not its path.
   it("stands in for a name the machine has not given yet", () => {
     const nameless = stampWorkspace({ id: "ws-8", project_id: "p1", root: "/w/proj-1/build-login" }, "dev-1");
-    expect(workspaceMenuModel({ workspaces: [nameless] })[0].name).toBe("build-login");
+    expect(navigationCatalog({ projects, workspaces: [nameless] }).destinations.find((row) => row.kind === "workspace").name).toBe("build-login");
     expect(toolbarIdentity(
       { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-8" },
       { items: [], projects, workspaces: [] },
     ).label).toBe("ws-8");
-  });
-
-  it("leaves another machine's workspaces out of the menu", () => {
-    const elsewhere = stampWorkspace({ id: "ws-9", project_id: "p1", name: "payment-work" }, "dev-2");
-    expect(
-      workspaceMenuModel({ workspaces: [...workspaces, elsewhere], projectKey: deviceKey("dev-1", "p1") }).map((row) => row.id),
-    ).toEqual(["ws-1", "ws-2"]);
   });
 
   it("names the project and the workspace from the canonical route, and nothing else of the workspace", () => {
@@ -393,24 +340,6 @@ describe("workspace navigation", () => {
   });
 });
 
-
-describe("environment workspaceMenuModel", () => {
-  const rows = [
-    { id: "current", last_activity_ms: 1, status: "failed" },
-    { id: "activity", last_activity_ms: 20, status: "provisioning" },
-    { id: "visit", last_activity_ms: 10, status: "ready" },
-    { id: "created", last_activity_ms: 10, created_at: "2026-01-03", status: "ready" },
-    { id: "old", last_activity_ms: 10, created_at: "2026-01-01", status: "failed" },
-    { id: "done", last_activity_ms: 50, status: "finished" },
-  ].map(row => stampWorkspace({ ...row, project_id: "p", name: row.id }, "dev-1"));
-  it("puts current first, then activity, visit and creation, with Finished last", () => {
-    const ordered = workspaceMenuModel({ workspaces: rows, projectKey: "dev-1/p", workspaceKey: "dev-1/current", environmentsSupported: true,
-      visits: [{ kind: "workspace", key: "dev-1/visit", at: 30 }] });
-    expect(ordered.map(row => row.id)).toEqual(["current", "activity", "visit", "created", "old", "done"]);
-    expect(ordered[0].current).toBe(true);
-    expect(workspaceMenuModel({ workspaces: rows, workspaceKey: "dev-1/done", environmentsSupported: true })[0].id).toBe("done");
-  });
-});
 
 it("counts extra folders from the actual project.list effective sources without added_sources", () => {
   const environments = [

@@ -422,8 +422,10 @@ const sourceFingerprintParts = {
   // #220: the model settings say when they open; no new RPC method.
   // #356: Merges the older-page walk (#328) with the cache-scope guards and draft ranges; no new RPC method or producer.
   // #1884: The toolbar and the agent rail share the device chip renderer.
-  "core/agentRail.js": ["4de1a488", "ba20387c", "bf5bfe59", "70e7dc8f", "74cfabe8", "d72a9c54", "d04dd968", "e66b7e41"],
-  "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
+  // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
+  "core/agentRail.js": ["d679005c", "d9502e55", "27a285cc", "99912914", "959d3d9d", "882eef30", "467c4bc1", "45284dda"],
+  // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
+  "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
@@ -620,7 +622,8 @@ const sourceFingerprintParts = {
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/taskChatComposer.js": ["90be43a9", "830b58b2", "bd2620a3", "fa2248a7", "6d240e0b", "d6711063", "8f8e4c12", "2429c8a7"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/taskChatComposer.js": ["907e0bf7", "29a2a613", "cbb01807", "35ba910a", "9fb3bd8d", "80cc5253", "129e7206", "b735e97c"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
@@ -662,7 +665,8 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["4e5bfbc0", "8ed72a1e", "d7575d80", "7315d427", "9cecfa84", "73196d0e", "98f6f975", "433c2e81"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/trackerTaskPage.js": ["4e210a7b", "521a6559", "5618a7b9", "e463fe97", "5fff8e96", "4cfc47ba", "413d5b8c", "78c05d56"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

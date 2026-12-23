@@ -62,7 +62,7 @@ import { anchorTop, followConversation, paintKeepingPlace, wireReaderMotion } fr
 import { createOpeningPosition } from "./openingPosition.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
-import { mountComposerAttachments } from "./composer.js";
+import { keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
 import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
 import { carriesWatching, watchStateOf } from "./trackerWatch.js";
@@ -1537,10 +1537,7 @@ export function mountTaskPage(host, options) {
       if (!hasCommentDraft()) return;
       form.requestSubmit();
     };
-    const send = form.querySelector('button[type="submit"]');
-    send.onmousedown = (event) => {
-      if (form.ownerDocument.activeElement === field) event.preventDefault();
-    };
+    keepFieldFocusOnSend(form.querySelector('button[type="submit"]'), field);
     form.onsubmit = (event) => {
       event.preventDefault();
       if (state.disposed || !voice) return;

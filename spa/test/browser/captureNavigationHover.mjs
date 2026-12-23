@@ -10,8 +10,8 @@ await mkdir(output, { recursive: true });
 const session = await openLayoutSession({ plugins: [navigationAppShim] });
 const measurements = [];
 const collapsedStates = [["rest", null], ["inbox-hover", "#inbox-open"], ["inbox-focus", "#inbox-open"], ["project-hover", ".tb-project"],
-  ["tasks-hover", ".tb-tasks"], ["leaf-hover", ".tb-leaf"], ["workspace-hover", ".tb-workspace"],
-  ["keyboard-focus", ".tb-workspace"]];
+  ["tasks-hover", ".tb-tasks"], ["leaf-hover", ".tb-leaf"], ["workspace-hover", ".tb-sel"],
+  ["keyboard-focus", ".tb-sel"]];
 function captureStates(width) {
   // The docked head's own controls. The faces' switch stands at the list's
   // foot now, outside the bar, and the pin gave way to the layout menu.
@@ -29,7 +29,7 @@ try {
       await mountNavigationBreadcrumbs(page, basePath, { theme, kind: "projectTask", inboxHeader: true, layout: "workspace" });
       await page.waitForTimeout(300);
       const spacing = await page.evaluate(() => {
-        const switcher = document.querySelector(".tb-workspace");
+        const switcher = document.querySelector(".tb-sel");
         const icon = switcher.querySelector("svg").getBoundingClientRect();
         const crumb = document.querySelector("[data-project-return]").getBoundingClientRect();
         const target = switcher.getBoundingClientRect();

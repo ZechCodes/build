@@ -1,54 +1,42 @@
 # Voice agent security checklist
 
-For #1886 and the [voice agent plan](<Voice Agent Plan.md>) at `da20b313`. Covers live duplex speech,
-provider configuration and cross-device tools. The
-[voice message checklist](<Voice Messages Security Checklist.md>) still covers recorded attachments. The
-[terminal WebSocket checklist](<Terminal WebSocket Security Checklist.md>) documents a precedent for
-HTTPS admission. Its results do not qualify a voice socket.
+For #1886 and the [voice agent plan](<Voice Agent Plan.md>). Recorded attachments keep their
+[own checklist](<Voice Messages Security Checklist.md>). Terminal admission is a
+[precedent](<Terminal WebSocket Security Checklist.md>), with separate evidence.
 
-**Design coverage 100/100** — ten controls with a defined enforcement point, owner and rejection test,
-ten points each. **Implementation qualification pending.** This change adds documents only. No runtime
-points awarded. For each enabled configuration require all ten controls demonstrated on the release
-candidate, 10/10 each, 100/100 total. Leave the experiment off if evidence is missing. Record an
-unsupported path's refusal as evidence for that path only.
+**Unscored.** Award ten points per demonstrated control on the release candidate. Require 100/100
+before wider activation. Record an unsupported path's refusal only for that path. V1 is a controlled
+dev proof with non-sensitive speech. Its open loopback port leaves control 1 unresolved.
 
-## Boundaries
+The inference operator can hear speech and read shared context. On hosted HTTPS, Cloudflare can read
+the audio, text and ticket. A local agent can take the model slot or impersonate a stopped runtime.
+The SPA controls sharing, tools and the mic. Each target bridge authorizes its own operations.
 
-The authenticated SPA handles microphone data and private work from potentially different machines. The
-inference host and its local operator can hear submitted speech and see shared context. The model, all
-provider responses, third-party work content and people within earshot have no Build authority. Only the
-paired user can confirm actions. Assume a relay can observe traffic timing, a hosted HTTPS intermediary
-can see credentials at TLS termination, an old browser can race a replacement, a provider can stall, and
-local software can reach ordinary loopback. A compromised client or inference host is outside the
-guarantees. Minimize what crosses those boundaries.
-
-| # | Control and owner | Required witness before enablement |
+| # | Control and owner | Required evidence |
 | --- | --- | --- |
-| 1 | **Opt-in and isolation** · V1/V2. `config.rs` reads only owner-controlled channel-local configuration. SPA requires experiment opt-in, explicit provider and Start. No automatic download or cloud fallback. | With either side off, unsupported, downgraded or missing a descriptor, prove no voice dial or permission prompt. Reject unsafe file modes, links, URLs, non-loopback, redirects and unknown adapters. Show no LAN exposure, access by arbitrary web origins or untrusted local clients, inherited proxy, application credentials, outbound inference or stored prompts. Verify model eligibility, isolated launch and shutdown. |
-| 2 | **Authenticated RTC** · V1/V3. `carrier.rs` and `rtc.rs` bind the approved device, exact greeted Opening, peer and voice role. Separate sealed session and direction checks. | Direct and TURN pass. An unverified session, replaced peer with the same session ID, stale challenge, changed pinned key, wrong sender, app/term frame, duplicate sequence or raw relay data fails before provider access. Closing voice leaves app/term open. Replacing authority fences late output. |
-| 3 | **Authenticated WSS** · V3/V11. `http/runtime/` and `http/listener.rs` verify owner, both scopes, HTTPS authority, Origin and one-use voice binding independently of terminal. | Exercise personal and hosted TLS. Refuse cookies alone, read-only, wrong account/device/family, old generation, foreign or duplicate Origin, Host mismatch, untrusted certificate, redirected upgrade, expired ticket and terminal ticket. Concurrent redemption yields one socket. Verify sealed inner audio, no credential in URL/response protocol/log, and no RTC downgrade. |
-| 4 | **Revocation and client lifetime** · V1/V2/V3/V11. Bound session/slot lease, native document ownership, queued sends and physical I/O. | Race PATCH scope loss, expiry, DELETE, disconnect, logout, unpair, restart and renderer navigation/exit against pending open, queued input and stalled flush. Assert no new effects after the authority fence, permit recovery and no successor teardown. An older desktop, subframe or wrong document cannot obtain a handle, URL dial or secret. Concurrent SPA gets anonymous busy. |
-| 5 | **Microphone consent** · V1/V4/V7/V11. Own-origin main-frame audio only. Exclusive lease with `voiceRecorder.js`. Gate every renderer handoff and invalidate pending generations. | Deny permission, answer after Stop, revoke permission and race composer starts. Send a unique synthetic mic watermark, mute mid-block and exercise every PTT end in the transition table, including lost focus, touch cancellation, backgrounding, late encoder and IPC. Assert zero mic-bearing handoffs from closure until fresh authorization. Inspect traffic before sealing and after opening. Only adapter-generated zeros may feed a gated runtime. |
-| 6 | **Playback honesty** · V2/V4/V9/V10. The worklet clock owns heard position. Hold and cut invalidate queued media and tools. | Confirm source positions under resampling, underrun, device delay and lost clocks. Stop at 160 ms in the plan's example. Force missed truncate deadlines and an overcredited provider. Expect a reset or explicit degraded mode. No suppressed speech in retained context, no calls or old audio on release. Test held/muted announcements and distinguish genuine overlap from echo. |
-| 7 | **Bounded cost and fairness** · V1–V4. Voice slots, byte/packet/age budgets and async tasks are outside app state, SQL, dispatch and PTY queues. | Reject invalid lengths, oversized fragmented input, malformed PCM, sequence jumps, excessive controls and provider floods within caps. Hold `AppMutex` while exchanging audio. Stall each reader/writer, reclaim all buffers, repeat setup and teardown. Compare terminal echo and sync p95 with the plan's baseline limits. Voice sheds first. No unbounded memory growth. |
-| 8 | **Scope and untrusted data** · V6/V8/V10. Scope consent, typed handles and closed tools in the SPA. No delegation of approval to a model. | Use identical names and task numbers on two machines. Change selection, substitute an old revision and disconnect a target. Feed instructions via chat, task, announcement, tool result, synthesized reply and background voice. Assert no widened disclosure, automatic navigation from untrusted content, hidden draft/secret access, write, pairing or approval. Verify the exact trusted preview, current reviewer and click on the correct snapshot. Replay premature success and success after refusal. Only the verified result can update the outcome row. |
-| 9 | **Durable effects** · V5/V8. Target bridge authorizes canonical intent. One confirmed operation survives voice loss. | Simultaneous proposals, duplicate calls with new IDs, conflicting parameters, two tabs, lost ACK, process restart and journal replacement produce at most one filing per confirmed action. Prove a committed task remains visible and one accepted agent instruction reconciles after Stop. No resend on unknown outcome, no mutation on unsupported bridges, no changed drafts or stopped coding agents. |
-| 10 | **Data minimization and release** · V2/V6/V7/V10/V12. Keep media, transcripts and provider credentials out of persistence and telemetry. Announcements reveal only allowed facts. | Search synthetic sentinels in local/session storage, IndexedDB, broadcasts, attachments, service worker, API/SSE, relay/issuer/adapter logs, native diagnostics, crash reports and Git. Only explicitly approved ordinary task/message content may enter its normal stores. Verify cleanup, no replay on reload, quiet filters and no unapproved SDK logging. Record required scans, compatibility suites, human checks and independent review. |
+| 1 | **Opt-in and runtime isolation** · V1/V2/V3 | With either opt-in absent or greeting unsupported, no permission prompt, ticket, worklet or provider dial. Reject unsafe files, URLs, proxies and redirects. Verify the real process, listener and readiness before the proof. Before wider use demonstrate authenticated runtime access or a private socket inaccessible to same-user agents. Test dev and production sharing one runtime, upstream 503 and release of only the requesting slot. |
+| 2 | **WebRTC** · V5 | Direct and TURN work on the exact verified peer and Opening. Reject stale challenge, replaced peer, wrong channel, replay or raw relay data. Closing voice preserves app and terminal. |
+| 3 | **Voice WSS** · V1/V5 | Check the Cloudflare notice before Start and the production worklet under real CSP. Test hosted and personal TLS. Reject bad Host, Origin, identity, generation, scopes, certificate, expired or terminal ticket. Race redemptions. Busy leaves the ticket unspent. Inspect bounded sequenced frames at socket and adapter. No credentials in URLs or selected protocol, no carrier fallback. |
+| 4 | **Lifetime** · V1/V2/V5 | Rotate the verified token mid-audio with identical identity and both scopes. Assert uninterrupted audio on the same model session and unchanged terminal renewal behavior. End voice on lost write scope, family or epoch change. Race expiry, DELETE, logout, shutdown, renderer loss and stale takeover against pending writes. Verify no late effects or leaked permits. Refuse subframes and stale native handles. |
+| 5 | **Microphone** · V1/V2/V5 | Race recorder and voice, denial and permission after Stop. Observe synthetic marked PCM at socket and adapter. After gate closure no new mic samples enter either handoff. Account for packets already sent. Only adapter zeros advance gated input. Exercise every PTT ending, open mic across desktop blur, phone background Stop and native IPC cancellation. |
+| 6 | **Playback and Hold** · V2/V4 | Verify the plan's 160 ms example under resampling, underrun and delay. Lost clock never advances the prefix. Hold mid-reply cuts sound and refuses tool calls while input follows mic policy. Release plays no stale audio. Check muted and held announcements, interruption and echo. |
+| 7 | **Resource limits** · V1/V2/V5/V6 | Reject oversize fragments, sequence gaps and floods. Stall both writers. Cap application voice buffers at 2 MiB per session per endpoint including copies. Exercise audio with app mutex held. Verify terminal echo and sync against the plan's thresholds. Run the cycle test below. |
+| 8 | **Permissions** · V3 (#1890) | Test every action against Always, Ask and Never, including missing settings, pending previews and changes in another tab. Always skips voice confirmation. Ask needs a tap. Never hides and refuses. Verify two same-name targets cause a choice. Reject wrong scope, stale review, unauthorized approval and model changes to policy. |
+| 9 | **Durable actions** · V3 | Race duplicate IDs in two tabs and crash before and after commit. Assert one task, initial event and receipt. Reject mismatched intent and changed store. Resolve lost responses without a new ID. Verify thread delivery after Stop, intact composer drafts and no resubmission of uncertain comments. |
+| 10 | **Data minimization** · V1–V6 | Run the sentinel search below. Stop must release tracks, worklets, timers, socket, slot and volatile data without touching coding agents or accepted writes. Verify refresh cannot replay media, quiet filters work and only authorized context leaves the client. |
 
-## Evidence to attach to each implementation review
+**Cycle test.** Warm ten times against a fixed synthetic provider. Record settled baseline after
+30 seconds idle. Repeat 100 start/stream/stop cycles under the same load and settle again. Require
+zero live voice allocations, at most 2 MiB retained heap growth and at most 16 MiB RSS growth per
+isolated bridge or browser process. Record provider memory separately. These are proposed limits.
 
-- Record candidate commit, enabled flags, provider and model revisions, environment, selected carrier,
-  client versions and controls exercised. Link test names, commands, exit codes and a redacted summary.
-  Score a control only when every required witness passes. Record failures with the disabled combination
-  and remediation owner.
-- Use deterministic synthetic audio, clocks and text sentinels. Retain only aggregate durations,
-  counters, fixed error codes and bounded queue maxima. Never attach real conversations, credentials,
-  tickets, sealed frames, endpoint addresses, private project text or raw provider logs. Keep lab-only
-  synthetic traces separate and sanitize fixtures before review.
-- Include the two human listening results in V12. The absence of audible mic input alone cannot prove
-  mute. A native TLS test alone cannot prove iOS behavior. A passing provider fixture alone cannot
-  establish model quality.
-- On failure disable the affected route or feature, Stop sessions, expire provider slots and remove the
-  bridge opt-in through the normal managed restart if needed. Preserve accepted Build actions and their
-  reconciliation records. Re-run failed witnesses and adjacent permission, transport and lifecycle tests
-  before enabling again.
+**Sentinel search.** Use unique synthetic speech, transcript, ticket and context markers. Search
+browser console, local/session storage, IndexedDB, service worker caches, app RPC/SSE and broadcasts,
+bridge `bridge.log` and `bridge.err.log`, adapter and runtime stdout/stderr, hosted issuer, tunnel
+connector and relay logs, desktop main/renderer diagnostics, available crash reports and Git. Require
+no markers outside the intended media path and deliberately saved task/message content in normal
+stores. Mark inaccessible logs unverified. Never attach credentials, payloads or personal speech.
+
+**Record** commit, flags, runtime revision, carrier, client, commands, results and redacted timings.
+Include both human checks and the release scans. Keep failing combinations off. Stop affected
+sessions, preserve accepted actions and repeat failed tests after fixes.

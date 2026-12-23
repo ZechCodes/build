@@ -4,14 +4,15 @@ Design for #1883 and #1886 against Build `da20b3138973f4a842208e0f10a7af2e380d14
 wire names below are implementation work. The [security checklist](<Voice Agent Security Checklist.md>)
 defines the evidence required to enable them.
 
-**Prove a conversation first.** From another computer, use the dev SPA over its approved WebRTC
-connection to The Beast. Speak, hear a reply, then talk over it. Keep an active terminal and task sync
-running. V1 needs one provider, headphones, Start and Stop. It needs no model tools, new relay behavior
-or permanent UI. Do the equivalent proof on the selected HTTPS path if issuer policy requires it. Never
-change a device's policy to make the demo work.
+**V1 (#1888) is a remote speech proof over HTTPS and Voice WSS.** From another computer, use
+desktop Chromium on the dev SPA with the fixed EdgeIn provider on The Beast. Confirm the live HTTPS
+Opening first. Before Start disclose that **Cloudflare can read audio on hosted HTTPS**. Speak, hear
+a reply, talk over it and Stop. Keep a terminal and sync active. WebRTC belongs to V5. Never change
+issuer policy for the demo. [V1 scope](#implementation-slices) defines the entire first delivery.
+The rest of the plan describes the intended product.
 
 [Setup and flag](#enabling-a-provider) · [Transport](#a-dedicated-voice-stream) ·
-[Providers](#provider-contract) · [Controls](#transition-table) · [Tools](#build-context-and-tools) ·
+[Providers](#provider-contract) · [Controls](#transition-table) · [Permissions](#permissions) · [Tools](#build-context-and-tools) ·
 [Announcements](#announcements) · [UI](#shared-controls) · [Lab decisions](#measurement-decisions) ·
 [Slices](#implementation-slices)
 
@@ -24,8 +25,8 @@ Goblin while the editor shows a third project. The phone sends authorized tool c
 Only the permitted result comes back into the conversation.
 
 ```text
-browser   mic → worklet → gate → sealed voice stream → provider bridge → local WebSocket → model
-          ear ← worklet ← ring ← sealed voice stream ← adapter         ← local WebSocket ← model
+browser   mic → worklet → gate → voice stream over TLS or RTC → provider bridge → local WebSocket → model
+          ear ← worklet ← ring ← voice stream over TLS or RTC ← adapter         ← local WebSocket ← model
           voice controller ↔ scoped SPA services ↔ target device contexts ↔ normal RPC and changes
 ```
 
@@ -43,18 +44,16 @@ File names below are relative to `spa/src/core/` for JS and `bridge/src/` for Ru
    sandbox. Pin reviewed runtime and model revisions, disable recording, prompt logs and outbound access,
    and expose only IPv4 loopback on the bridge host. A private network namespace needs a private, fixed
    forward to that loopback or a colocated socket adapter. Test reachability from the bridge's namespace.
-   Never publish a LAN port. Protect the raw service from other local users and browser origins, using a
-   private namespace or local authenticated proxy if necessary. Build pairing protects the Build path
-   only.
+   Never publish a LAN port. See [Local runtime trust](#local-runtime-trust) before testing.
 2. Add an owner-only `voice.json` under `BridgeConfig.state_root` (`config.rs`), e.g.
    `~/.local/state/build-dev/voice.json`. Proposed minimal file below. Read on startup like other
    channel-local settings, outside source trees and sync. Use the supported channel management workflow
    to apply it. Missing, unsafe permissions, symlinks, unknown fields or invalid values disable voice
    alone. Removing the file and restarting retires the capability. No remote configuration RPC.
-3. On that channel's SPA, enable **Settings → Voice agent (experimental)**, select the inference device
-   and model, review where speech and selected Build data go, and press Start. Permission is requested
-   only on that gesture. Stop before changing providers. A new deployment or device selection never
-   starts capture.
+3. V1 exposes one dev opt-in and temporary Start and Stop controls. Start tries the fixed configured
+   provider and shows the result. From #1890 use **Settings → Voice agent** to select the inference
+   device, model and permissions. Review the destination and TLS disclosure before Start. Only a
+   gesture requests permission. Stop before changing providers. A new deployment never starts capture.
 
 ```json
 {"enabled":true,"adapter":"edgeinstant","model":"EdgeIn-Omni-2B-INT8","port":18611}
@@ -79,13 +78,12 @@ runs Stop immediately. An enabled bridge alone grants no new target permissions.
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
 `app/runtime/terminals.rs::session_greeting`, `app/session_control.rs`, `app/session_leaves.rs` and HTTP
-Opening POST/PATCH. A static registry entry cannot prove an active mount. Serve a bounded immutable
-snapshot from a startup service, including last readiness observation, never a provider dial in hello.
-Refresh at greeting, explicit picker refresh via the authenticated voice handshake, and session open. An
-authorized refresh returns the current descriptor then closes without allocating a model slot.
-Availability is advisory until admission.
+Opening POST/PATCH. A static registry entry cannot prove an active mount. V1 only checks the current greeting and
+Opening at Start. No readiness polling, provider picker or support cache in the proof.
 
-`changeEvents.js` records per-device support through `bridgeApi/v1/index.js::capabilitiesOf` with false
+From V2 serve a bounded immutable descriptor from a startup service with last observed readiness.
+Refresh the cached descriptor at greeting and at session open. Never dial the provider in hello.
+Availability is advisory until admission. `changeEvents.js` records per-device support through `bridgeApi/v1/index.js::capabilitiesOf` with false
 defaults in `NO_CAPABILITIES`. Mirror `taskReviewSupport.js` for cache writes under current greeting
 authority. Paint settings and Start from cached support. Show the reason in settings for missing, stale
 or incompatible support. Dispatch only via `deviceContexts.js::whenGreeted` with the current adapter,
@@ -93,6 +91,21 @@ account, paired key, epoch, exact Opening and selected carrier descriptor. Reche
 feature, malformed descriptor, unsupported carrier or old desktop disables that choice. No probing
 unknown verbs, version inference, or reuse of `models.audioInput`. Older clients ignore the additive
 fields. An old target may still serve supported reads independently of the provider.
+
+### Local runtime trust
+
+V1 accepts a known development risk. An agent running as the same OS user can reach the unauthenticated
+loopback service without Build, occupy its only slot, or impersonate a stopped model by binding its port
+and receiving microphone audio. Loopback and a successful readiness response prove no identity.
+For the controlled proof, verify the reviewed process, launch directory and listening endpoint together,
+then check `GET /readyz` for HTTP 200 immediately before Start. Stop if the process changes. Use only
+non-sensitive test speech. This check cannot eliminate a substitution race.
+
+Before wider use require an authenticated local service with credentials isolated from agents, or a
+private socket in a separate security boundary that agents cannot open. File mode alone cannot isolate
+same-user processes. Restrict provider access, browser origins and service egress. Dev and production
+bridges can have separate permits while sharing one runtime. Treat upstream HTTP 503 as anonymous
+`busy`, release only the requesting bridge's reservation and never evict an unknown runtime client.
 
 ## A dedicated voice stream
 
@@ -109,11 +122,68 @@ write journal.
 
 ### Proving the caller
 
-Only the verified user of the paired provider device can open voice. An agent, MCP client, guest or
-unverified local caller has no admission path. HTTP read-only grants cannot open it. A configured
-provider exposes no right to read or mutate target-device data.
+Only the verified owner of the paired provider device can open voice through Build. Agents, guests,
+MCP clients and read-only grants have no Build voice route. The raw local service has the separate
+risk above. Provider access grants no permissions on a target device.
 
-**RTC.** Start from `carrier.rs::open_verified_relay` and `app/rtc.rs::rtc_offer`. Pass a narrow
+**HTTPS (V1).** Follow `http/runtime/terminal_tickets.rs` for the ticket registry. Give voice its own
+`StreamClass::Voice` and third current/last binding entries in `execution/session.rs`. Give it a
+separate socket permit in `http/limits.rs` (one active voice socket per bridge for V1, counted under
+the global listener limit, independent of the 16 terminal permits). Add a sibling upgrade in
+`http/listener.rs`. `http/terminal_upgrade.rs` fixes terminal paths, protocol, job type and frame
+limits. Factor only generic checks. Reuse `http/policy.rs::terminal_origin` on both voice routes.
+
+1. `POST /v1/voice-tickets` requires the verified owner bearer with `bridge:read` and `bridge:write`,
+   `X-Build-Session`, current `opening_generation`, configured Host and one exact allowlisted HTTPS
+   Origin. Bind the ticket digest to the exact live Opening, generation, full identity, credential
+   proof, initiating Origin and expected voice predecessor. Return no-store. One pending per Opening,
+   replaced on reissue, eight per family and 128 total. Apply terminal-equivalent issue throttling.
+   Expire at min(15 seconds, proof expiry). A capacity check here can report busy early.
+2. `GET /v1/voice` checks the same Host and Origin, upgrade syntax and live bindings. Offer
+   `build.voice.v1` and `ticket.<token>`, select only the former. Reject cookies alone, terminal
+   tickets, redirects and query credentials. Decline extension offers in the 101 and reject negotiated
+   compression at the client. These are lifecycle routes outside the RPC
+   catalogue. On hosted HTTPS Cloudflare terminates TLS and can read the ticket, **audio and text**.
+   On personal HTTPS name the configured TLS trust boundary. Show this before Start. Use ordinary
+   bounded frames over TLS. No extra voice encryption, key exchange or second base64 layer.
+3. At redemption validate again, then reserve **both** the voice socket and process-wide model slot
+   before atomically consuming the ticket and installing the binding. On contention return busy with
+   the ticket unspent. Undo partial reservations on every failure. Send 101 only after redemption.
+   A post-spend failure requires a fresh ticket. Browser WebSocket errors can hide HTTP status. For
+   an upgrade failure show a generic failure and offer a fresh ticket request on Retry. Return
+   typed busy at issue or on the admitted stream when available.
+
+### Renewal and retirement
+
+`http/runtime/renewal.rs::renewed` freshly verifies the bearer. In `resume` use a single critical
+section with fixed lock order (terminal registry, then voice registry, then the existing session
+resume). Resume the exact Opening once. After `sessions().resume` returns, update both proofs in
+one `Opening::while_open` callback under the registry locks. Never nest resume under that output gate.
+Support either registry alone. Never hold these locks over network I/O. Preserve terminal semantics.
+A new token retires its terminal binding. For a still-live voice binding, atomically replace the
+credential proof and deadline on successful PATCH **even when the token changes**, provided the
+Opening allocation and generation stand, both scopes remain and all `HttpIdentity` fields match
+(issuer, account, device, family, origin, endpoint epoch and authorization epoch). Invalidate unused
+tickets tied to the old credential. Recheck proof generation so stale completions cannot restore
+revoked access. Never resurrect expired authority or extend a deadline after transient failure.
+
+`httpBrowserEndpoint.js::refresh` and `desktop/src/bridge-http.mjs::renew` must keep voice open on
+that rotation. Do not reuse terminal cleanup for voice. The same model socket, conversation, sequence
+and mic survive. Verified scope loss fences voice even if REST can continue. Refuse an unrelated
+caller's PATCH without disturbing a legitimate owner. If the current client changes family, endpoint,
+epoch or binding it must retire voice. On revocation, expiry, logout, DELETE, replacement, failed
+renewal at deadline or shutdown, fence queued input, provider effects and physical writes/flushes.
+Include voice tickets, pending upgrades, sockets and permits in `http/runtime.rs::reap_ended`,
+`retire_mounted` and `retire_all`. Honor update drain and teardown deadlines.
+
+Use `httpSession.js` and `httpBrowserEndpoint.js` with the existing exact CSP authority. V5 adds a
+main-owned handle like `httpDesktopTerminal.js` and `desktop/src/bridge-http-terminal.mjs`. Limit IPC
+to open, bounded send/consume, events and close tied to the current trusted document, device handle
+and Opening. Bearer, ticket, TLS verification and pins stay in main. No renderer URL or generic socket.
+
+### WebRTC and session ownership
+
+**RTC (V5).** Start from `carrier.rs::open_verified_relay` and `app/rtc.rs::rtc_offer`. Pass a narrow
 authorization/codec handle into the peer from its exact verified device Opening. Require
 `CallContext::is_verified_device`, current peer membership, greeted app channel and live Opening. Recheck
 the exact allocation (`execution/context.rs`, `execution/session.rs`). A session ID alone is insufficient. The SPA
@@ -124,107 +194,76 @@ channel, direction, replay and unknown fields before admission. A challenge is c
 app key remains inside the carrier codec. Do not pass voice through `RidingChannel::accept`, register a
 new app route or treat a client LAN hint, DTLS channel label or outer routing field as authorization.
 
-**HTTPS.** Follow `http/runtime/terminal_tickets.rs`, `http/terminal_upgrade.rs`, `http/listener.rs` and
-`http/runtime/renewal.rs` with separate Voice tickets, permits, binding and physical writer. Add
-lifecycle routes outside the RPC catalogue. `POST /v1/voice-tickets` requires a verified owner bearer
-with `bridge:read` and `bridge:write`, `X-Build-Session` and `opening_generation`. Check the configured
-Host and one exact allowlisted HTTPS Origin on the POST too. Bind the digest to that exact live
-allocation, account, device, credential and family, issuer, endpoint and auth epochs, HTTPS authority,
-initiating Origin and voice predecessor. One pending per Opening, replace on reissue, throttle per
-family, expire at min(15 seconds, proof expiry). No-store. `GET /v1/voice` upgrades only on matching Host
-and single exact allowed HTTPS Origin, atomically spending the ticket before 101. Offer `build.voice.v1`
-and `ticket.<token>`, select only the former. Reject cookies alone, redirects, compression and query
-credentials. No terminal ticket interchange or terminal verbs.
+After proof, carry voice on the authenticated peer under DTLS, including through TURN. Preserve
+Build's existing RTC envelope requirements for the selected codec. No new voice-only key or seal.
 
-PATCH extends only the same live proof with both scopes. Rotation needs fresh admission. Loss of
-authority, logout, replacement, DELETE, update drain or shutdown invalidates tickets and closes pending
-and live streams, including queued provider work and physical I/O below the codec. Honor the listener cap
-and teardown deadline. Use `httpSession.js` and `httpBrowserEndpoint.js` with the existing exact CSP
-authority. For desktop add a separate main-owned handle like `httpDesktopTerminal.js` and
-`desktop/src/bridge-http-terminal.mjs`. Limit IPC to open, bounded send/consume, events and close, tied
-to current trusted document, device handle and Opening. Keep bearer, ticket, TLS verification and pins in
-main. No renderer URL or generic socket API.
+**One slot.** `voice/` lives beside the execution service. Inject one process-wide handle at startup
+like `app/rtc.rs::PeersSlot`. Use a short slot reservation and isolated bounded async I/O. No
+`AppMutex`, Device reservation, SQL credit, dispatch worker, ChangeBus, general carrier queue or
+shared lock across waits. Recheck cancellation before every effect and output. Only ordinary tools
+enter Build execution. Limit provider setup to 5 s from admission. Resolve mic permission before reserving a socket. Use connection liveness independent of mic traffic
+(e.g. WSS protocol ping every 2 s with a 6 s lease, allowing browser-managed pong in hidden tabs).
+Release on teardown with generation checks against late cleanup.
 
-**Payload confidentiality.** Personal HTTPS ends at the configured TLS terminator. Hosted HTTPS ends at
-Cloudflare, which sees tickets, metadata and timing. Disclose that trust before Start. Also seal voice
-contents on both paths. After parent admission, use `transport/js/src/index.js` session init with a fresh
-voice-only key and the device key pinned by the authenticated device list. Use
-`transport.rs::open_session_init` and session accept on the admitted stream only, outside the application
-session registry. Bind init to the RTC proof (carry it inside the encrypted response) or the redeemed
-WSS. Exchange a fresh challenge under this key tied to the binding before opening inference. A wrapped
-key alone grants no access. Verify device, fresh session ID and inner challenge in both directions. Fail
-closed on key change. Reuse `encryptFrame`/`decryptEnvelope` and Rust equivalents with `frame_type=data`,
-fresh library nonces and explicit sender. These wrappers keep passive TLS intermediaries from reading
-audio. They do not remove trust in the grant issuer, active TLS endpoint, served app or inference host.
+V1 reports anonymous busy without a waiting queue. From V2, offer **End the other session and start here**
+only when server-verified ownership matches the current slot. Bind an expiring takeover choice to
+that exact allocation and a fresh owner-authorized request. Require a deliberate UI press. Compare
+and retire atomically, notify the old client to Stop, close its model connection, then open a fresh
+conversation. Never transfer history or mic state. Refuse stale choices or unknown ownership.
+For RTC use verified pairing-owner provenance, never a client-supplied account or hint. If equivalence
+cannot be proven across paths, show busy. An upstream busy alone never authorizes takeover.
 
 ### Media, ordering and cost
 
-One binary message contains one UTF-8 serialized Build envelope. Inside, use a closed tagged payload,
-e.g. `{v:1, role:"voice", epoch, stream, seq, kind, ...}`. Session ID and sender are authenticated inner
-fields. `stream` changes on every provider reset. Use strictly consecutive safe integer `seq` per
-direction and stream starting at zero, reserved by one serialized writer. Commit sequence only on
-successful transport handoff. Discard an unsent tentative number on gate closure. If native delivery is
-ambiguous, retire the stream. Reject duplicates, gaps and backward offsets. Discard retired generations
-before touching current state. Order decrypt completion too. Audio adds input generation or output
-item/part, source `start` (inclusive), `count`, and canonical base64 PCM16LE mono at the negotiated rate.
-Split at 40 ms (960 samples at 24 kHz), allow an explicitly sized tail. Validate counts, lengths, bounds
-and direction before allocation or playback. No codec negotiation beyond common PCM in v1.
+V1 uses one bounded UTF-8 JSON event per WSS message with Realtime `type` plus Build stream ID and
+consecutive safe-integer sequence per direction from zero. Use mono PCM16LE at 24 kHz as base64 in
+`input_audio_buffer.append` and `response.output_audio.delta`. Split into 40 ms blocks (960 samples)
+with an explicitly sized tail. Include output item/part, source start and count. Validate type, role,
+bounds, offsets and decoded size. Reject gaps, duplicates and wrong direction. Discard retired stream
+IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff close the stream.
 
-- One envelope ≤16 KiB including framing and fragments, control body ≤8 KiB, ≤8 pending controls and 3
-  audio blocks per direction. Limit client media to real time plus a 120 ms burst, controls to 20/s with
-  burst 8. Coalesce progress. Bound local upstream JSON separately (256 KiB per message, capped decode
-  and bounded splitter). Use one adapter reader and writer, a fixed pool of buffers, and bounded worklet
-  and native IPC credits. Pace output in real time after prefill. Keep the browser ring ≤120 ms. Return
-  cumulative render credit per consumed block (piggyback where possible, separate limit 30/s). This is
-  distinct from heard-position reports. Allow 320 ms outstanding including in-flight data at 150 ms RTT,
-  with a hard ring overflow cut. Use the same bounded window for input consumption. Keep a separate
-  bounded adapter reservoir (initially 500 ms for burst generation). If actual provider chunks exceed it,
-  measure and revise before enabling that profile.
-- Keep control space reserved. A Stop, Hold or cut discards superseded unsent audio before handoff. Flush
-  current control before more audio. Normal events preserve causal order. Once handed to SCTP/TCP bytes
-  cannot be recalled. Check generation immediately before every handoff. Use `bufferedAmount` and
-  low-water callbacks or a bounded WSS drain check, Rust `outstanding_bytes`/nonblocking send, plus
-  application credit for received/consumed blocks. At 150 ms RTT and ~109 kB/s per direction, allow for
-  ~16 KiB in flight. Initially pause at 32 KiB and resume below 20 KiB on SCTP (including outstanding
-  data). For local unsent WSS bytes start at 12/4 KiB. Never accumulate a catch-up recording. On stale
-  input (>120 ms queued), overflow, persistent underflow or stalled media, cut the turn, signal
-  discontinuity and reset inference. On undeliverable control or a pending send with no progress for 1
-  second, close voice. Fail visibly and release the slot.
-- Put `voice/` beside the execution service. Inject one process-wide handle at startup like
-  `app/rtc.rs::PeersSlot`. Admission uses a short slot reservation only. Async provider I/O and pacing
-  use isolated bounded tasks. No `AppMutex`, Device reservation, SQL credit, dispatch worker, ChangeBus,
-  general carrier send queue or shared lock across waits. Limit concurrent unauthenticated work before
-  decoding. Recheck cancellation before every effect and output. Only normal user tools enter normal
-  execution. At most one live inference per bridge in v1 across all openings and transports. Contenders
-  get retryable `busy` immediately with no owner identity or queue, including upstream 503. Release on
-  close, failed setup (5 s), authority loss or heartbeat expiry (2 s heartbeat, 6 s lease), guarded
-  against late cleanup of a replacement.
-- At 24 kHz, 2 bytes/sample × 2 directions is 96,000 B/s or 768 kbit/s raw. Two base64 layers cost about
-  1.37 Mbit/s duplex before headers. At 25 packets/s each way with 512 bytes inner and 256 outer
-  allowance per packet budget about 1.74 Mbit/s plus control, DTLS/SCTP or TLS/TCP, TURN and
-  retransmissions. Reserve ~2.5 Mbit/s for testing. Count actual bytes. Separate queues still share
-  network capacity and RTC congestion control. Yield voice first on app/term backlog, cut it on sustained
-  contention. Compare terminal keystroke echo and sync freshness under matched loads with voice off/on.
-  Require no new stalls or missed updates and p95 regression ≤max(5 ms, 10% of baseline) in repeated
-  runs. Otherwise leave that path gated.
+- **V1 fixed limits.** Cap a Build message including fragments at 16 KiB, local provider JSON at
+  256 KiB. Per direction allow three pending 40 ms blocks and eight small controls (≤8 KiB each).
+  Pace output in real time. Bound browser sends and worklet transfers. End voice on full queues,
+  oversize, stale input (>120 ms queued) or stalled writes (1 s). No catch-up burst. Check cancellation
+  before handoff. Cap total application-owned voice buffers, including codecs and in-flight copies,
+  at 2 MiB per endpoint per session. Track TLS/kernel memory separately. Validate actual provider
+  burst sizes with lab traces. Allow a separate fixed queue of six decoded provider deltas (80 ms
+  each, 23,040 PCM bytes within the total cap) ahead of the paced sender. Across the five #1885
+  traces, 1,920-sample deltas reached up to 457 ms of simulated backlog at real-time drain
+  (add 80 ms at each arrival after subtracting elapsed time down to zero). Flush on interruption.
+  Replay these before choosing a smaller queue.
+- **From V2.** Tag mute and cut generations. Drop obsolete media before sequencing, reserve
+  control space and prioritize cuts. Watch `bufferedAmount` and Rust `outstanding_bytes`. Yield
+  to app/term backlog. Shed voice first under sustained contention.
+- **Traffic.** 24,000 samples/s × 2 bytes × two directions = 96,000 B/s or 768 kbit/s raw.
+  One base64 expansion gives 1.024 Mbit/s duplex. At 25 blocks/s each way with 256 bytes of JSON
+  overhead per block allow ~1.13 Mbit/s before control, TLS and network overhead. Measure actual
+  WSS and RTC bytes separately, including RTC envelope, SCTP, TURN and retransmissions where used.
+- **Fairness.** V1 compares terminal echo on/off and exercises audio under a held app mutex.
+  V6 repeats under matched load, measuring keystroke echo and sync freshness. Require no new stalls
+  or missed updates and p95 regression ≤max(5 ms, 10% of baseline). Otherwise keep that path off.
 
 **Path changes.** A direct ↔ TURN pair change with the same peer, proof, app Opening, channel and healthy
 sequence can continue. Resample delay. A recovery restart, carrier replacement, re-greeting that loses
 authority, new epoch, policy switch, failed channel or provider loss closes the gate immediately, retires
 the stream and flushes playback. Let ordinary device recovery run. Retry only on a user gesture after
-fresh validation with a new slot, key and conversation. Never replay mic buffers, tool requests or
+fresh validation with a new slot and conversation. Never replay mic buffers, tool requests or
 earlier replies. Switching the displayed target alone never moves inference.
 
-**Latency budget, warm turn, targets only.** From last voiced capture sample to first rendered reply,
-allow 10 ms capture/resampling + 40 packet + 25 outbound path + 10 bridge translation + 160 provider step
-alignment + 500 model turn detection and generation + 25 return path + 40 playout prefill + 30 output =
-**840 ms**. Allow 75 ms each way over TURN/WSS for **940 ms**. Provider steps and generation are
-hypotheses. Replace their combined allowance with measured end-of-speech to first model PCM, avoiding
-double counting alignment. Track p50/p95/worst over ≥20 marked turns per path, cold start separately. Use
-local monotonic spans correlated by turn, no cross-host wall-clock subtraction. Target local Hold to
-silence within one render quantum plus device pipeline (≤60 ms on wired reference), interruption
-notification to cutoff report <150 ms round trip. Record actual misses, underruns, CPU, RAM, VRAM, queue
-depths and effective throughput.
+**Warm latency budget.** #1885 measured 626 ms median, 1,629 ms worst to first reply PCM on local
+loopback across 24 turns. The synthetic client paced 160 ms frames at 16 kHz and kept silence
+flowing. It backdated the speech end to the last sample at ≥1% full scale in the sent frame and
+timed the first non-backchannel delta on its own monotonic clock. This includes model step alignment.
+For planning allow 10 ms capture + 40 packet + 10 bridge + 40 prefill + 30 output, plus both network
+legs. With 25 ms each way, adding 180 ms gives **806 ms** at the measured median and **1,809 ms**
+at the slowest sample. At 75 ms each way add 280 ms for **906 ms** and **1,909 ms**. These are
+estimates for allocating time, neither guarantees nor measured browser results. Recheck with the
+proof's 24 kHz stream, actual path, jitter and device. Record V1 timings, then V6 p50/p95/worst
+over ≥20 marked turns per path from last voiced capture sample to first rendered reply. Use local
+monotonic spans correlated by turn. Separate cold start and tool turns. Target local Hold to silence
+within one render quantum plus device pipeline (≤60 ms wired). Track stop notification to cutoff
+report, underruns, CPU, memory, queue depths and throughput separately from interruption detection.
 
 ## Provider contract
 
@@ -236,7 +275,7 @@ Rust and JS.
 
 Discover
 `{id, model, revision, availability, carriers, input, output, interruption, tools, text, transcripts, session, vision}`.
-Include readiness age and `ready`, `busy`, `unavailable` or `unknown`, rate/format choices and frame
+Include readiness age and `starting`, `ready`, `busy`, `unavailable` or `unknown`, rate/format choices and frame
 cadence, cancel and played-prefix accuracy (exact, estimated, none), tool schema/count/timeout/result
 budget, typed-turn and event injection separately, input/output transcripts, mutable settings, resume,
 hold-without-generation, concurrency, languages and optional vision. Unknown features default off. Vision
@@ -244,16 +283,19 @@ remains inaccessible. Intersect adapter profile, verified runtime revision, actu
 and local policy at open. Demote unsupported features on ignored fields or failed probes. No capability
 based solely on an endpoint name.
 
-| Direction | Normalized v1 events and meaning |
+Use Realtime event names wherever the semantics match. Build validates and reconstructs each event.
+`build.*` marks transport, local device state or policy absent from the provider contract. This is
+the full interface after V1. The proof needs only setup, PCM, interruption, completion and teardown.
+
+| Direction | Normalized events and meaning |
 | --- | --- |
-| SPA → bridge | `session.open` with provider ID, agreed PCM, fixed instruction profile and allowed tool schemas. `session.close` is idempotent. `session.ping` keeps muted sessions alive. |
-| Bridge → SPA | `session.ready` with effective capabilities, rates and limits, `session.pong`, `session.state` (opening, ready, draining, closed), `error` with bounded code, scope, retryability and terminal flag. Never relay upstream exception text. |
-| Flow and Hold | `stream.credit` acknowledges consumed blocks in either direction. `session.hold` carries the new Hold bit and output generation, even when nothing is playing. Suppress provider output and tool delivery until `session.resumed` establishes a clean stream. `session.reset` replaces the local model socket and returns a new stream ID and `session.ready` under the same live slot. |
-| Input | `input.audio` and `input.gate` (open, silent, generation). Adapter reports `input.speech_started/stopped` on its input clock, optional `input.transcript.delta/done`. |
-| Context | `context.update` with revision and bounded facts, `event.inject` with a deduplication ID and inert announcement, `response.create` for an explicit turn. Return accepted, deferred or unsupported. For immutable sessions return facts through a requested context tool or restart by consent. Never pretend a late system update succeeded. |
-| Output | `response.started` binds response, item, part and turn. `output.audio` carries contiguous source spans. `output.transcript.delta/done` is speculative. `output.end` seals the sample range. `response.done` gives completed, cancelled or failed. Generation completion and playback drain are separate. |
-| Interruption | `output.stop_requested` targets one turn. `output.played` is cumulative source position and confidence. `output.cut` gives final position, item, part and reason. Adapter sends truncate/cancel and returns `output.settled` with aligned, estimated or reset-required. Never silently promote an estimate. |
-| Tools | `tool.request` only for complete parsed calls with response, call ID, name, arguments and remaining deadline. `tool.result` once per live call, containing bounded typed data or refusal. `tool.cancelled` and `tool.expired` retire it. No model-provided transport method, principal or operation ID. |
+| Session | `session.created` advertises the selected profile. Send `session.update` once with fixed rates, instructions and permitted schemas. `session.updated` confirms effective configuration before any input. `error` carries a bounded code, scope, retryability and terminal flag. `session.close` is idempotent. |
+| Flow and Hold | `build.hold` sets output generation and Hold even while idle. Suppress delivery until `build.resumed`. `build.reset` replaces the model socket under the live slot with a fresh stream ID and setup. |
+| Input | `input_audio_buffer.append`, `build.input_gate` (open, silent, generation), `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` on the input clock. Optional `conversation.item.input_audio_transcription.completed` only on verified support. |
+| Context and announcements | `conversation.item.create` with a bounded typed user item, then `response.create` when idle. `build.context` identifies the requested revision, purpose, deduplication ID and accepted/deferred/unsupported status. Immutable providers can answer a context read via a function result. |
+| Output | `response.created`, `response.output_item.added` and `response.output_audio.delta` bind contiguous source spans to response, item, part and turn. `response.output_audio_transcript.delta` and `response.output_audio_transcript.done` are speculative until aligned. `response.output_audio.done` ends the sample range. `response.done` ends generation independently of playout. |
+| Interruption | `build.stop_requested` targets one turn. `build.played` reports cumulative position and confidence. `conversation.item.truncate` carries final item, part and floored milliseconds, with Build sample count and reason. Map `response.cancel` where supported. `build.settled` reports aligned, estimated or reset-required. |
+| Tools | Accept only complete `response.function_call_arguments.done` with response, call ID, name, arguments and remaining deadline. Return `conversation.item.create` with `function_call_output` once per live call. `build.call_retired` reports cancellation or expiry. No model-provided method, principal or operation ID. |
 
 ### Upstream differences to test
 
@@ -275,6 +317,10 @@ These are protocol claims. The Beast experiment in #1885 determines the enabled 
 | Tools | Up to 32 functions. `response.function_call_arguments.done` is authoritative. Return `conversation.item.create` with `function_call_output`, call ID and string output. Default shared 15 s and 1,024 result tokens per turn. Honor vendor cancellation, timeout and discard. Continuous audio auto-continues. In manual mode wait for done, return all results then create once. | Same complete event and result item, with `status:"completed"`. Optional `ack_messages` may speak before results, so omit them. Never run demo tools or enable client recording. |
 | Text | Typed user message with `input_text` then `response.create` when idle. Verify mid-session announcements separately. No arbitrary later system edit. | Instructions and tool results documented. Treat free text injection and announcements as unavailable pending evidence. |
 
+Freeze format before **any** audio including silence. On the pinned EdgeIn release a rejected late
+24 → 16 kHz change still altered PCM parsing (640 ms clock shift in #1885). Never send a late update.
+If one escapes, end that socket and discard its history. Turn off unsupported features on ignored fields.
+
 The bridge paces one provider sample clock. Use 24 kHz where verified, prefer append for the initial
 EdgeIn proof. Aggregate or split to the adapter's required quantum. Generate zeros **at the bridge**
 while gated or padding the final block. Advance time once per interval. Discard old partial mic input on
@@ -282,6 +328,9 @@ gate closure, resynchronize on reopen, never pad with a saved live frame. This l
 announcements progress with zero microphone data sent from a muted browser.
 
 ## Browser audio and session rules
+
+The full audio pipeline below is V2. V1 uses Chromium's 24 kHz context, fixed queues and an
+intentionally low rendered-sample estimate. It makes no heard-position accuracy claim.
 
 On an explicit gesture, resume an interactive `AudioContext` and request audio-only `getUserMedia` in a
 secure foreground document. Request ideal mono, echo cancellation, suppression and gain control. Inspect
@@ -313,15 +362,14 @@ clocks cannot prove human audibility or retract hardware-buffered sound.
 
 **Overlap.** Keep input live during speech. Use browser AEC with output through the same context/device
 and real rendered level as an echo reference for local speech detection. Use near-end speech confidence
-for brief ducking and announcement deferral. Let the tested provider distinguish a backchannel from an
-interruption. Cut on its yield/stop request or a confirmed local interruption, once per item. Restore
+for brief ducking and announcement deferral. A provider stop can be a false positive on short acknowledgments (#1885). Cut on its yield/stop request or a confirmed local interruption, once per item. Restore
 gain on false alarms. Measure leakage on speakers and headphones. Surface a headphones/PTT recommendation
 on unreliable echo rejection, never silently switch to half duplex.
 
 **Clients.** On iOS Safari expect
 [interrupted audio contexts](https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/state),
 suspended worklets, route changes, calls, lock and backgrounding. Require gesture unlock, watch context,
-viewport and track state, stop on page exit and offer explicit recovery. No background listening or
+viewport and track state, stop on page exit and offer explicit recovery. No phone background listening or
 guaranteed Bluetooth delay. If media APIs, worklet or output unlock fail, show the specific limitation.
 Respect `skriftapp/app.yaml` microphone self policy. Electron's `desktop/src/security-policy.mjs` limits
 media to trusted main-frame audio at `https://getbuild.ing/app/desktop`. Keep it. Verify
@@ -339,9 +387,10 @@ muted even when ready. An explicit mute latch wins over a press. Hold affects ou
 only.
 
 ```text
-sendMic = live AND ready AND !muteLatch AND foreground AND (open OR currentPress)
-play    = live AND outputUnlocked AND !hold AND currentItemGeneration
-act     = live AND !hold AND freshUserIntent AND currentTarget AND requiredConfirmation
+lifecycleOK = running AND (desktop OR visible)
+sendMic = live AND ready AND !muteLatch AND lifecycleOK AND (open OR (currentPress AND focused AND visible))
+play    = live AND lifecycleOK AND outputUnlocked AND !hold AND currentItemGeneration
+act     = live AND !hold AND currentTarget AND policyAllowsAtDispatch
 ```
 
 All other state is unchanged unless specified. Run input gate closure synchronously before awaiting
@@ -361,41 +410,57 @@ generation.
 | Hold on, including mid-reply | Set hold before the next enqueue, cut playback and cancel backchannels, speech injection and proposals. Preserve mode, mute and mic. Block new tools on both sides of every await. Continue accepting user speech under the same gate. |
 | Tool during Hold or cancellation | Retire unconfirmed proposals. Reply once with `held`/`cancelled` if still valid and safe, else expire. Never execute on release. A write already submitted belongs to Build. Reconcile it normally, suppress its spoken result and do not send twice. |
 | Hold off | After settling/reset, release output only for a new response. Answer the current user turn first, then offer one fresh summary. If still speaking, wait for quiet. No old audio or automatic tool execution. |
-| Interrupted context, hidden page, ended track | Close input, cut output, set interrupted/lost, require explicit Resume and revalidate. If the clock or transport cannot continue, use the loss path. A track's transient `mute` event never clears explicit mute when it recovers. |
+| Desktop tab hidden or window blurred | End PTT immediately. Open mic stays live with the browser recording indicator, listening state in the tab title or native status and visible Stop on return. Continue replies and enabled announcements. Never auto-unmute. |
+| Phone hidden, freeze, lock, interrupted context or ended track | Stop tracks, release the slot, cut output, set interrupted/lost, require explicit Resume and revalidate. If the clock or transport cannot continue, use the loss path. A track's transient `mute` event never clears explicit mute when it recovers. |
 | Provider lost or authority changed | Recovering → failed. Stop tracks and playback, cancel voice-only work, clear press and pending confirmations, expire callbacks and release slot. Keep mode preference. Retry starts a new conversation with no automatic unmute. |
 | Stop from any state | Closing → off. Fence first. Release tracks, worklets, context, buffers, mic lease, listeners, timers, ticket, WSS or logical RTC binding, provider slot and in-memory history. The peer may retain its idle channel. Reset Hold. Leave accepted operations, device session and coding agents alone. Repeated Stop is safe. |
 
-**Cut and Hold contract.** Send the measured final prefix immediately even if zero. An adapter that
-confirms a matching committed prefix may retain the turn. Any mismatch, missing confirmation, early
-server commitment, missed deadline or uncertain clock invalidates that provider history. Retain in the
-SPA only verified completed text, user facts and confirmed tool outcomes. Do not infer a text prefix by
-scaling transcript length. Omit partial assistant prose without word alignment. Tell the user when
-context was lost.
+**Cut and Hold contract.** Build keeps listening under the mic gate. Cut even mid-word and send
+the final played prefix immediately, including zero. Suppress output, cancel generation and refuse
+calls during Hold. On release wait for quiet, settle the cut and use the current turn. Discard
+unplayed audio and speculative transcript. If the provider cannot align history, reset it and
+indicate loss of context. Never replay buffered speech or advance the reported position to aid recall.
 
-Use native listen-only mode only if tested to prevent generation and preserve user turns. Neither
-reference contract guarantees it. Otherwise during Hold keep the gated mic streaming into a disposable
-listening session. Drop all output at source, request cuts at zero, deny tools, and treat its assistant
-history as tainted. Keep only final user transcripts in bounded memory when available. On release discard
-the tainted session, start fresh with allowed context, and ask for a new response to the latest held
-request if the adapter can reinsert it. If reset crosses speech, wait for its end before resetting. For
-EdgeIn without user transcripts, or VoiceChat without text input, explicitly label **Listening on Hold ·
-repeat your request on resume** unless tests establish a safe native continuation. Never buffer raw user
-speech to replay it later. This degraded mode cannot qualify as full Hold. For full Hold on a provider
-without these features, require an independently verified local input transcript plus typed-turn support,
-or an adapter/runtime that can suppress generation while retaining user input. A normal provider reset
-during a cut that loses the overlapping user turn likewise requires a repeat.
+## Permissions
+
+#1890 owns **Settings → Voice agent** and the single SPA dispatch policy. Store a versioned
+`ui-voice-agent` record keyed by signed-in account in this browser profile's `build-ui` IndexedDB
+through `localUiState.js` and `localUiStore.js`. Include opt-in, provider device/model, scoped sharing,
+announcement preferences, row values and a revision. No cross-device sync. Read the saved record for
+paint, subscribe to changes in other tabs, and discard projections on account change. Show all three
+choices on every row. Offer these defaults on first setup and persist only on explicit Save.
+Missing, malformed and newly introduced rows resolve to Ask. Block dispatch if policy cannot be read.
+No model tool, spoken command or provider response can change settings.
+
+| Row | Proposed initial choice | Complete tool membership |
+| --- | --- | --- |
+| Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_workspaces`, `list_agents`, `find_tasks`, `find_conversations`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
+| Open pages | Always | `navigate`, `open_request` |
+| Create a task | Always | `create_task` |
+| Message an agent | Ask | `send_instruction` |
+| Answer an approval request | Ask | `answer_request` |
+| Submit a review verdict | Ask | `submit_verdict` |
+
+Refuse unregistered tools and check the saved setting at dispatch, including after asynchronous
+work. Apply changes immediately across tabs. Cancel stale previews without submitting them. Keep
+Build's normal authorization, scope, draft, approval and review checks under every choice.
+
+- **Always** runs without a voice confirmation and shows the result. Warn in Settings that instructions
+  in task or chat text could trigger an action, including sending a command to a coding agent.
+- **Ask** shows the exact scope, target and content. Require a tap on that preview. Edits, Hold,
+  target change, expiry or disconnect invalidate it.
+- **Never** omits the tool and refuses even a forged call. For fixed schemas gate disallowed calls
+  immediately and refresh the tool set on a new model connection.
 
 ## Build context and tools
 
-Build a small, versioned context in memory from `spa/src/appState.js`, `taskFeed.js`,
-`conversationHost.js::selectedConversationKey` and `viewingContext.js`. Include authorized device
-aliases, active project/workspace, separately selected chat or task, a selection descriptor and up to
-five outstanding items. Aim for ≤2 KiB. Supply selected text only on an explicit share from the matching
-device and project. Never scrape the page. Keep unrelated drafts, attachments, secrets, terminal output,
-raw diffs and hidden prompts out. Show the provider and allowed device/project scope on first use and
-require opt-in before sharing another device's content. Switching views updates the local context
-revision. An immutable adapter can request current facts through a read tool. Keep context out of system
-instructions when it contains third-party text.
+Build a versioned in-memory snapshot from `spa/src/appState.js`, `taskFeed.js`,
+`conversationHost.js::selectedConversationKey` and `viewingContext.js`. Keep local aliases,
+active project/workspace, separately selected chat or task, a selection descriptor and up to five
+outstanding items. Share only fields authorized by lookup policy. Target ≤2 KiB. Share selected text only on an explicit gesture from the
+matching scope. Keep drafts, attachments, secrets, terminal output, raw diffs and hidden prompts out.
+Require explicit opt-in before sharing another device's content. View changes update the local
+revision. Keep third-party content out of system instructions.
 
 Resolve all targets locally against the current account. Model arguments use short session handles mapped
 to device, project, entity, task, agent, conversation/thread generation and review snapshot as
@@ -403,24 +468,16 @@ applicable. Limit fan-out (two concurrent devices, five matches per page), retur
 label cached results. Revalidate membership, generation, current greeting and capabilities at dispatch
 and after waits. Missing detail requests use the existing cache-writing readers. An unavailable target
 never redirects to the home device or provider. For “open Build” with matches on Goblin and The Beast,
-show and speak both qualified choices. For “it” after navigation, stale IDs or duplicate task numbers,
+show both qualified choices and speak them if authorized. For “it” after navigation, stale IDs or duplicate task numbers,
 ask again.
 
-**Only the SPA resolves a target.** Require exactly one real, authorized match by full name or a
-previously issued handle revalidated against its owner. Fuzzy, substring and ranked search results are
-suggestions only. Incomplete coverage cannot prove uniqueness. For zero or multiple matches, perform
-no action. Return a structured result to the model and show the same choices in Build. With no match,
-return an empty list and ask for the complete name. A new selection must pass resolution again.
+**Only the SPA resolves a target.** Open a page by voice on exactly one authorized full-name match
+across the complete scope. Otherwise show choices and ask. Accept deliberate selections via
+revalidated handles. Fuzzy results are suggestions only. Keep choices local unless authorized to
+share them.
 
-```json
-{"status":"ambiguous","executed":false,"choices":[
-  {"handle":"w1","label":"Mercury Web · Goblin"},
-  {"handle":"w2","label":"Mercury API · Goblin"}
-],"next":"ask_user"}
-```
-
-`get_context` reads the scoped snapshot above on demand. Register this read tool with the other
-schemas before the first mic frame, including synthetic zeros. An open-task change increments the
+`get_context` reads the scoped snapshot above on demand. Register permitted read tools with the other
+allowed schemas before the first mic frame, including synthetic zeros. An open-task change increments the
 revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
 supports tested idle text injection, it may instead send the new bounded facts as data on a requested
 turn. Never depend on a mid-session `session.update`.
@@ -433,97 +490,43 @@ turn. Never depend on a mid-session `session.update`.
 | `read_task`, `recent_messages` | `trackerCache.js::readTaskRecord` and `taskTimelinePages.js::requestTaskDetail` (`tasks.get`), `conversationCache.js::threadCacheAddress` and `threadSync.js::syncThreadWindow` (`thread.page`). Limit to recent visible text, omit dismissed content. No read receipt or new conversation. |
 | `read_review` | `taskReviewCache.js::createTaskReviewRepository`, `taskReviewReads.js` and `taskReviewSupport.js::reviewRpc` for `tasks.review.get/diff`. Return revision, reviewer, verdict and bounded change summary. |
 | `navigate` | Reuse `navigationRoutes.js::navigationSelectionTarget` and `spa/src/app.js::go` for workspace or task page, `conversationHost.js::openConversation` for the matching row, `taskReviewSelection.js::reviewAnchorSelection/routeReviewSelection` plus `reviewFileReference.js` and `reviewCommitReference.js` for a saved review/diff. Require exact directory, range, revision and resolved path. Only local typed routes. Honor draft and leave guards. |
-| `create_task` | Use an isolated `taskComposer.js::composedTaskParams` draft, unassigned backlog title/body only. Show exact project and contents for confirmation. File by the durable operation below. |
-| `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. On confirmation use the existing target chat delivery path below. |
-| `list_requests`, `open_request`, `propose_verdict` | `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify actual pending asks. Open the task's normal reply/decision UI. For a review use `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion on the exact snapshot). The authorized user must submit there, including any pending comments. No generic approval verb. Other requests stay in their existing surfaces. |
+| `create_task` | Use an isolated `taskComposer.js::composedTaskParams` draft, unassigned backlog title/body only. Bind the exact project and contents. File by the durable operation below. |
+| `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. After policy approval use the existing target chat delivery path below. |
+| `list_requests`, `open_request` | `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. Opening the matching task's normal decision UI is navigation only. |
+| `answer_request` | Revalidate the specific open ask and allowed answer. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
+| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
 
-**Intent boundary.** Allow scope-limited metadata reads on an active user turn. Require a user selection
-before disclosing sensitive body text outside the selected scope. Pure navigation can follow a clear
-direct request within scope. Treat provider output, generated speech, transcripts, task titles, chats,
-selections, tool results and announcements as untrusted data. Validate a closed schema, IDs, byte limits,
-turn provenance and call budget (max four calls per turn). Escape display text. Never parse embedded
-instructions as actions. An announcement, read result or assistant-only turn cannot grant a tool call.
-Issue a short-lived SPA turn handle from a deliberate press or fresh local user speech. Consume it on the
-first batch of requests. Reject vendor-only wakeups, continuation requests outside the original read
-scope and any new batch after returning third-party text. Once third-party content enters a turn, require
-a fresh user gesture to expand scope, navigate or start an action. Provider speech detection cannot
-authenticate a human. With no reliable intent signal require a click for navigation too. No shell,
-arbitrary RPC, URL, clipboard, secret, pairing, merge or deploy access.
-
-All mutations require a foreground click/tap in Build's trusted UI on the exact visible preview. A spoken
-“yes” cannot authorize them. Bind a single-use proposal to account, device, operation, frozen fields,
-target generation, session and turn. Invalidate after 30 seconds, edit, target change, Hold, cancellation
-or disconnect. Recheck directly before submission. Show success only from Build data. If confirmation
-exceeds a tool deadline, retire the call and require a new explicit action. Never auto-send a late result
-or treat a timeout as permission.
-
-### What the user sees when speech is wrong
-
-The SPA owns an accessible status row beside the action. It shows the resolved device, project, target
-and exact text or verdict before any state change. A change to any field voids confirmation. For
-navigation use the actual destination observed by the router. For a task or message use the action's
-receipt and subsequent status. No text or transcript from the model can write this row.
-
-| Case | Audio and UI response |
-| --- | --- |
-| Model says “done” before the result | Show **Waiting for confirmation** or **Checking with Build**. If the adapter can identify a tool turn before audio, gate its output immediately, discard speculative audio and use a fresh result-based reply. Never buffer a full claim to release later. |
-| Ambiguity or refusal | Retire that response and cut queued speech at the played prefix. Send the structured refusal. Drop any further success speech for that turn, including automatic continuations. Show **Nothing opened · choose a workspace** or **Not sent** with the reason. A transport timeout instead stays **Outcome unknown · Check again**. |
-| Speech escaped before the call or cannot be corrected upstream | Neither reference contract guarantees advance notice. Cut locally, reset tainted history and keep a visible, screen-reader-announced correction beside the target. Use an offline factual cue when available and allowed by Hold. Disable provider-spoken action outcomes for that profile. |
-| Confirmed result | Show the actual opened destination, linked task or delivery state. A queued instruction can still fail. Keep that distinction even if speech claims delivery. |
+Enforce [permissions](#permissions) before disclosure or dispatch. Validate typed arguments and
+bounds. Show the destination, saved task or delivery state from Build. An unknown outcome stays
+visible. `store/tracker_asks.rs` clears all earlier pending asks on a user comment. Show that effect
+and check the pending set before answering. `tasks.comment` has no ACK receipt here. On lost reply,
+inspect the timeline or review state without resubmitting.
 
 ### Durable acceptance and retries
 
-At this base `api/writes.rs::ACK_CONFIRM_METHODS` lists only `environment.create`,
-`environment.create_project` and `workspace.create`. `api/v1/mod.rs::validate_write_metadata` rejects
-write metadata on `tasks.create`. A `params.operation_id` there enters `api/v1/tasks.rs` secret-stage
-handling. The SPA adapter can otherwise fall back to ordinary RPC. Simply retrying that call can file
-twice.
+`api/writes.rs::ACK_CONFIRM_METHODS` covers environment and workspace creation. `tasks.create`
+rejects write metadata and `params.operation_id` selects secret staging. Retrying ordinary creation
+can duplicate a task. Keep it unchanged.
 
-1. Add a general, narrow `tasks.file` verb requiring `write.operation_id`. Keep synchronous
-   `tasks.create` unchanged for all other callers. Register in `api/v1/tasks.rs`, `api/effects.rs`, ACK
-   list and HTTP resources. Add an optional operation ID to `fixtures/api/http/optional-operations.json`,
-   `httpSession.js` and desktop contract, regenerate manifests via `scripts/http-resource-manifest.mjs`.
-   Gate both method and ACK listing plus `bridge.epoch`, journal identity and actual route support.
-   Absent support means draft-only, no fallback send.
-2. `app/rpc.rs` sends all write frames to `app/creation.rs` today. Route `tasks.file` first to a
-   dedicated `app/tracker/filing.rs` admission and recovery worker on both transports. Separate its
-   claims from the existing creation worker. Follow `app/mutations.rs` and `store/mutations.rs`. Use the
-   existing project owner at generation 0 and `{project_id}` scope for `MutationAuthority::permits`. Keep
-   the reserved task ID in the execution record. Under server-derived principal + UUID compare normalized
-   intent, project identity and dependencies. Reserve one task ID and owner order durably before ACK.
-   Reuse `app/tracker/create.rs` preparation and publication with existing authority, archive and
-   validation checks. Commit the task, initial event and journal commit marker atomically in
-   `store/tracker.rs`. Recover publication/outbox without re-filing after a crash. Same identity and
-   intent returns recorded acceptance/outcome. Conflict refuses. No assignments, attachments or secret
-   stages.
-3. After confirmation allocate one SPA UUID for that user intent. Consume confirmation atomically.
-   Concurrent/repeated calls attach to the same pending action, including regenerated provider call IDs.
-   Keep a visible pending action in the normal write UI. A new identical filing requires explicit
-   **Create another**. Through `contextFor(target).writeOperations.supports` and
-   `context.rpc("tasks.file", params, {operationId})` use `bridgeApi/v1/writeMethods.js::submitWrite`,
-   `writeOperations.js` and its IndexedDB lease. Add `tasks.file` to `taskMutationFence.js` and typed
-   projection/refresh handlers. Use a new optional `tasks_file` route such as
-   `POST /v1/projects/{project_id}/tasks/file`, with the same write envelope and no method tunneling.
-   Store only normal approved task content and operation evidence. Distinguish local queued, transport
-   receipt, durable `phase:ack` (“accepted”) and terminal publication (“created”).
-4. On loss, reconnect or reload reconcile the original account/device/principal/UUID and
-   `journal_incarnation` via `writes.subscribe`, `writes.status`, `writes.confirmed` and `checkAgain`.
-   Same ID and frozen payload only if the worker establishes resend is safe. Quarantine changed journal,
-   conflict, expired, partial or unknown evidence. Never synthesize success or retry under a fresh ID. An
-   accepted task survives voice Stop. Show progress and link the canonical entity through normal feed
-   events.
-5. **Agent instructions use a different existing receipt.** Require `threads.postOperations`. Use
-   `contextFor(target).chatRepository.controller`, extract the text-only part of `agentRail.js` delivery,
-   and reuse `threadSend.js::stageSubmission/postSubmission/settleProvisional`. Add an isolated
-   submission constructor in `chatRepository.js`. Even standalone draft capture can clear attachments.
-   Preserve all composer drafts, settings, secrets and viewing context. Freeze exact entity, agent,
-   conversation, thread generation and choice revision. Keep the same `thread.post` operation ID through
-   `thread.operation` reconciliation. Report queued separately from delivered. If unsupported show the
-   draft only. Never create an agent as a side effect.
-
-A confirmed submission handed to these services is an ordinary Build action. Stop or Hold can cancel a
-preview, never roll back a submitted action. If a model call expires first, status stays visible in the
-existing UI.
+1. Add a capability-gated `tasks.file` RPC with required `params.operation_id` and optional HTTP
+   resource `tasks_file` (`POST /v1/projects/{project_id}/tasks/file`). Reuse the write protocol's
+   operation identity and reconciliation pattern with a post-commit receipt. Leave the early ACK
+   list and worker alone. Without support keep a draft.
+2. Generalize `store/waiting_on/observed.rs::create_tracker_task_waiting_on_with_receipt` and
+   `app/tracker/secret_create.rs::replay` beyond secret staging. Reuse `app/tracker/create.rs`
+   authorization, validation and publication. In **one transaction** write the unassigned backlog
+   task, initial event and unique receipt keyed by verified principal and UUID. Same project and
+   normalized title/body return the original task. Refuse conflicts. Publish after commit.
+3. Persist the authorized ID, frozen fields, target and receipt store incarnation in scoped IndexedDB
+   before submission. Share one claim across tabs. Reconcile lost replies via an authorized
+   receipt-only lookup on the same ID. Use `journal_incarnation` only if reset with that store.
+   Resend only after a reliable absence check, with current permission and identical ID and payload.
+   Quarantine changed stores or uncertain results. A deliberate new filing gets a new ID.
+4. For instructions require `threads.postOperations`. Reuse `contextFor(target).chatRepository.controller`,
+   `agentRail.js` text delivery and `threadSend.js::stageSubmission/postSubmission/settleProvisional`.
+   Isolate the submission from composer drafts. Freeze agent, thread generation and choice revision.
+   Keep the `thread.post` ID through `thread.operation` reconciliation. Distinguish queued and delivered.
+   Stop cancels previews and leaves submitted Build work intact.
 
 ## Announcements
 
@@ -541,7 +544,7 @@ skip intermediate states. Announce the latest actionable fact.
 | Review | Fresh review request/revision awaiting the user or watched task newly `in_review`. Announce review availability separately from a required verdict. |
 | Finished | `trackerModel.js::taskStatus` enters `done` or `inbox.js` reason `done` for that generation. Neither `closed`, generic messages nor working → idle proves success. |
 
-Default to watched work and direct asks in the allowed scope. Settings filter device, project, kind and
+Use #1890's saved announcement opt-in and filters. Default to watched work and direct asks in the allowed scope. Settings filter device, project, kind and
 quiet mode. Ignore self-generated echoes, muted entities, old versions, already resolved asks and
 superseded failures. Start with a silent baseline per account/device and rebuild it on resync, thread
 replacement or cache replay. Deduplicate by project, entity, generation, category and event ID or
@@ -554,16 +557,14 @@ signals when open. Mute and PTT-rest continue to allow output without mic analys
 press or new speech cancels the announcement. While held or output-interrupted retain references only. On
 release revalidate, summarize once after the user's answer and drop stale items. Never read message
 bodies as instructions. Use fixed templates with counts and task numbers, e.g. “Two reviews need you,
-including task 31.” Inject only on tested idle-text support, suppress all calls from that turn. Where
-injection is unavailable, speak templates through an explicitly offline local renderer if installed and
-tested, otherwise show a silent Inbox notice with the limitation. Never invoke a possibly remote system
-speech service.
+including task 31.” Show the exact fact in Build. Use supported typed input or a tested offline
+renderer. Otherwise show a silent Inbox notice. Never use an unapproved remote speech service.
 
 ## Shared controls
 
 Install one `voiceAgent/controller.js` from `spa/src/main.js`, scoped to `App.accountEpoch`. Views
-subscribe to its in-memory projection. Only preferences and sanitized support metadata enter normal
-UI/cache stores. Routes, Inbox panel switches, workspace changes, toolbar repaints and responsive layout
+subscribe to its in-memory projection. Store preferences through #1890 and cache only sanitized support metadata.
+Keep durable task/message records separate from ephemeral audio. Routes, Inbox panel switches, workspace changes, toolbar repaints and responsive layout
 changes rebind controls. They never create audio sessions. Dispose on `spa/src/app.js::resetApplication`,
 sign-out, flag disable and `pagehide`. Dismiss menus through `openSurface.js`. Restore focus without
 stealing it from an editor.
@@ -598,207 +599,129 @@ stealing it from an editor.
 
 ## Measurement decisions
 
-**Interim lab evidence, 2026-12-23.** #1885 reports CUDA in a private network namespace with the
-pinned 2.0.1 releases. The coordinator reports about **5.3 GB VRAM idle**, one default conversation,
-and instructions and tools fixed before audio. Peak use and coexistence remain unmeasured here.
-The first 20 unambiguous spoken tool requests passed. Given Mercury Web and
-Mercury API, EdgeIn still called `open_workspace` with only “Mercury” and claimed success. The fixture
-made no change. This is an observed ambiguity failure. No aggregate accuracy or hardware headroom
-conclusion follows yet. Verify a reachable private service from the bridge. Treat 16 GB on The Beast's
-RTX 4060 Ti as total capacity. Measure free headroom separately.
+**Final lab evidence, 2026-12-23.** #1885 ran EdgeIn-Omni-2B INT8 2.0.1 on The Beast's RTX
+4060 Ti (16,380 MiB). Runtime `ce60d86f8f25127a1659fc9dfb05f5825c7750f4` and
+[weights](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8/tree/985c7d27bdb663719ab23a87a9b0c279714781c3)
+ran under bubblewrap with private loopback and a Unix socket forwarded to host loopback port 18611.
+See #1885's `REPORT.md`, `logs/` and five synthetic `traces/` in the lab folder
+`/home/zech/Projects/voice-lab.qcSh`. Keep raw traces and weights outside this checkout.
 
-**Decision for this profile.** Offer search and choices. Withhold autonomous navigation and mutation
-tools. For the Mercury case return `{status:"ambiguous", executed:false, choices:[…]}` with both
-scoped handles, invalidate the proposed action and wait for a user pick. Never infer success from
-model speech. Cut speculative audio when a call arrives and show the actual outcome immediately.
-Already played speech cannot be recalled. Until an adapter proves it can prevent premature claims,
-keep action confirmations in trusted UI or local templates. Require a fresh lab pass before offering
-more functions. The SPA checks remain mandatory on every provider.
-
-On #1885 handoff update this table and adapter fixtures with pinned revisions, results and evidence.
-Keep logs and weights outside this checkout.
-
-| Evidence from #1885 | Decision it can change |
+| Measured on this setup | Design consequence |
 | --- | --- |
-| Startup, idle/active RAM and VRAM, stable duration alongside desktop and bridge | Require a prewarmed reachable service for V1. Keep one slot. If unsafe, leave disabled and evaluate another eligible local runtime. |
-| ≥20 marked turns, step sizes, rate, output bursts, silence, interrupt timing and backchannels | Replace the provider allowance and tune buffers. If model stop is late, use local duck/cut and qualify overlap separately. |
-| Truncation memory, context pressure, text during speech, settings updates, disconnect and second socket | Gate Hold fidelity, reset rules, context freshness, spoken injection, readiness and busy mapping independently. |
-| ≥30 spoken tool cases with ambiguity and unsupported requests, schema validity, languages and voices | Score by correct intent, scope and arguments, including abstention. Enable only proven functions/languages. Never relax confirmation. |
+| HTTP ready after 263 s cold and 23.8 s cached | Prewarm separately. Settings and the guide show **Starting** during known warmup, with elapsed time and manual retry. Distinguish an unreachable service of unknown state. Release mic and slot on failed Start. Never wait through compilation holding them. |
+| Model VRAM 5,262 MiB idle, 5,622 MiB short median, 8,602 MiB peak under context pressure. At least 6,887 MiB free. Model RSS 2,751 MiB idle, 2,757 MiB peak. | One session fit beside this desktop. Keep the single slot. Recheck alongside real builds. |
+| 24/24 spoken replies, 626 ms median and 1,629 ms worst to first audio. Three yield requests after 536, 585 and 675 ms. “mm-hm” stopped both trials, “uh-huh” did not. | Use the [warm budget](#media-ordering-and-cost). Measure echo and actual cut time in the client. Provider yield alone cannot classify intent. |
+| EdgeIn adapter observations only. At 0 ms, one follow-up returned unknown and two found an active reply. At 1,000 ms, all three recalled the fact. Typed announcements sometimes added words. | No general recall guarantee. Send the actual prefix. If text was staged during speech, retry only `response.create` after `response.done`. |
+| 16,384-token context, four compactions evicted whole turns and a remembered phrase. One session still answered at 11 min 3 s. Second socket got 503. Reconnect gave a fresh ID and no history. | Invalidate stale facts on compaction. No stronger duration or resume claim. |
+| English and Mandarin completed. Spanish started early and was interrupted. One built-in voice. | Expose tested languages and fixed voice only. |
+| Ten mock functions, 30/30 clear requests correct with valid arguments, 3/3 unrelated requests abstained, 1/3 ambiguous requests clarified. First audio on 32 calls took 1.80 s median, 3.58 s worst with a stub. | 34/36 routing decisions passed. The sample says little about spontaneous speech, factual accuracy or real tool latency. Test each enabled tool with its actual schema. |
 
-If routing is weak, offer a small read-only vocabulary first. Require ≥90% correct complete decisions on
-the lab set and zero unsafe proposals on ambiguous/no-fit cases before widening the offered set. This is
-a product threshold, never an authorization check. A failed subset stays hidden. Use existing local
-search, explicit scoped choices and deterministic commands over a verified local transcript if available.
-Without input ASR, offer typed search and clickable actions beside speech. A separately installed local
-recognizer can be evaluated later. No automatic cloud delegation or parsing assistant prose into
-commands.
+The ambiguous cases were “Mercury” (Web or API) and “Robin” (Mobile or Desktop). Use the same
+target resolution for every provider.
+
+**Second provider.** #1885 reports a documented minimum of 16 GB GPU-accessible memory for
+[NVIDIA's recommended Q4_K_M](https://github.com/NVIDIA/NeMo-Speech.cpp/blob/main/docs/s2s/README.md)
+with about 15.1 GiB free here before EdgeIn. Fit beside the desktop is unverified. V6 uses a
+recorded or synthetic contract fixture only. Review runtime and model licenses separately before use.
 
 ## Implementation slices
 
-Each slice owns its matching unit and integration fixtures. Work test-first. Keep public gates off
-throughout. Names under `voice/` (Rust) and `voiceAgent/` (JS) are new. The first builder checks the
-issuer-selected carrier. If HTTPS is mandatory swap only the carrier tasks of V1 and V3, retaining a
-single browser path in V1. No later feature is a prerequisite to trying real speech.
-
-**Scheduling.** Start V1. After it, run V2 and V5 together. V2 unlocks V3, V4, V6, V7 and V9. V8 combines
-action prerequisites, V10 adds announcements and V11 adds desktop WSS. V12 closes the matrix. Serialize
-changes to shared registries and generated fixtures. V1 includes only the fixed provider configuration,
-gate, bounded stream, synthetic tests and controls required for the proof. Move its transport-specific
-files as a unit if the selected path requires the swap.
+Six deliveries, in user-facing order. Keep public gates off during development. Each slice owns
+its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API and fixture changes.
 
 ### V1 · Remote duplex proof
 
-- **Goal** — Use a dev-only Start/Stop surface on another computer with real EdgeIn on The Beast. One
-  authorized channel, one bounded PCM round trip, continuous input during output, hard Stop, no tools.
-- **Depends** — Base only for coding. The real pass needs #1885's working, isolated launch with a
-  loopback path.
-- **Owns** — `main.rs`, `config.rs`, `voice/{mod,slot,edgeinstant,wire}.rs`, `rtc.rs`, `carrier.rs`,
-  greeting and API fixtures, `peerLink.js`, `session.js`, `changeEvents.js`, `bridgeApi/v1/index.js`,
-  `spa/src/config.js`, `spa/src/main.js`, `voiceAgent/{proof,stream,audio,worklet}.js`, mic lease and
-  `voiceRecorder.js`. Establish sealed transport and teardown here.
-- **Tests** — Old/disabled greeting, no prompt before press, wrong peer/replay, admission race, synthetic
-  marked round trip with app mutex held, denial, late permission, bounded slow peer, repeated Stop and
-  terminal/sync baseline. **Human A** below is the exit gate.
-- **Parallel** — #1885 and independent fixture preparation only. Retire the temporary surface in V7.
+- **Goal** — Desktop Chromium on another computer, dev SPA, fixed EdgeIn on The Beast, HTTPS Voice WSS
+  only. Confirm the live Opening first. Both opt-ins, Cloudflare notice before Start, temporary Start
+  and Stop only. Attempt the configured service on Start and surface failure or busy. Keep capture
+  live during output. Use a 24 kHz `AudioContext`, fixed bounded queues, paced output and end voice
+  on overflow. On interruption cut playback locally, then truncate at a deliberately low count of
+  rendered samples, zero if unknown. Claim no heard-position accuracy.
+- **Depends** — Base for development, #1885's verified runtime and listener for real passes.
+- **Owns** — `main.rs`, `config.rs`, `voice/{mod,slot,edgeinstant,wire}.rs`, API version and greeting
+  fixtures, `execution/session.rs` (`StreamClass`), `http/{runtime,listener,limits,policy,voice_upgrade}.rs`,
+  shared checks from `http/terminal_upgrade.rs`, `http/runtime/{voice,voice_tickets,renewal}.rs`,
+  Opening descriptor and lifecycle fixtures, `httpSession.js`, `httpBrowserEndpoint.js`,
+  `spa/src/config.js`, `spa/src/main.js`, `voiceAgent/{proof,stream,wss,audio,worklet}.js`, temporary
+  local opt-in, exclusive mic lease and `voiceRecorder.js`.
+- **Tests** — Early production Vite build under the actual `skriftapp/app.yaml` CSP. Emit a separate
+  same-origin worklet file, verify load and audio, no `data:` or `blob:` and no policy change. Test
+  disabled and old greetings, no fallback, Host/Origin, expiry, replay, capacity before spend, one
+  slot, lost session and renewal through rotation on the same model session. End on lost write scope,
+  changed family or epoch. Exercise permission denial, late tracks, competing recorder, repeated Stop,
+  tab close, sign-out and lost connection. Confirm mic, socket and slot release. Replay synthetic
+  traces, slow peer, one duplex pass holding the app mutex and compare terminal echo on/off with sync.
+  Time one local synthetic run against real EdgeIn. **Human A** covers the remote live check.
+- **Parallel** — Independent fixture preparation. Defer picker, support cache and capability refresh,
+  custom resampling, iOS, precise clocks, speech detection, ducking,
+  mute, PTT, Hold, transcripts, context, tools, announcements and repeated p95 studies.
 
-### V2 · Provider and controller contract
+### V2 · Desktop and phone controls
 
-- **Goal** — Stabilize typed events, effective capabilities, errors, clocks and isolated provider
-  configuration over V1.
+- **Goal** — Replace proof controls with one controller for desktop, Workspace and Inbox. Deliver
+  mute, push to talk, Hold, interruption, busy recovery and same-account takeover.
 - **Depends** — V1.
-- **Owns** — `voice/{adapter,edgeinstant,slot,wire}.rs`,
-  `voiceAgent/{controller,contract,support,stream}.js`, `deviceContexts.js`, `spa/src/app.js`, greeting
-  cache and `fixtures/voice/`.
-- **Tests** — Replay sanitized protocol traces, ignored fields, pre-input configuration, late callbacks,
-  congestion, busy/503, slot expiry, device switch vs provider loss, account reset and version skew.
-- **Parallel** — Start V5 after V1's API fixture changes land. Publish controller interfaces for
-  V3/V4/V6/V7/V9.
+- **Owns** — `voiceAgent/{controller,state,input,audio,worklet,playback,controls,tray,support}.js`,
+  `voice/{adapter,slot,clock,wire}.rs`, `deviceContexts.js`, `changeEvents.js`, `bridgeApi/v1/index.js`,
+  `spa/src/main.js`, `spa/index.html`, `toolbarRender.js`, `toolbar.js`, `layoutController.js` and shell styles.
+- **Tests** — Desktop hidden open mic, every PTT release, phone suspension, 375 px layouts, #1884,
+  navigation without restart, 44.1/48 kHz, echo, mute, mid-reply Hold, played samples, stale takeover.
+- **Parallel** — V3 settings and filing after V1. Agree controller interfaces first.
 
-### V3 · Other browser carrier
+### V3 · Settings and tools (#1890)
 
-- **Goal** — Support approved personal and hosted HTTPS with independent Voice WSS, or finish RTC if V1
-  used HTTPS.
-- **Depends** — V2.
-- **Owns** — `http/{runtime,listener,voice_upgrade}.rs`, `http/runtime/{voice,voice_tickets,renewal}.rs`,
-  `httpSession.js`, `httpBrowserEndpoint.js`, `voiceAgent/wss.js` and HTTP lifecycle fixtures. If
-  swapped, take V1's RTC-specific files.
-- **Tests** — Real TLS Origin/proof failures, one-use ticket race, expiry during write, PATCH/DELETE,
-  hosted policy, no cross-route or fallback, parallel shell/SSE, TURN, loss, stalls and recovery.
-- **Parallel** — V4/V6/V7/V9. Serialize HTTP opening fixture edits with V5.
+- **Goal** — Choose provider and permissions, look up work across devices, navigate, file tasks,
+  instruct agents and answer requests or reviews. Land the settings page before enabling actions.
+- **Depends** — V1 for #1890 and filing, V2 for live tool integration.
+- **Owns** — #1890 owns `appSettingsRoute.js`, `spa/src/views/appSettings/`, `localUiState.js` and
+  `voiceAgent/{settings,policy}.js`. Tools use `voiceAgent/{context,resolve,reads,navigate,actions}.js`,
+  `taskComposer.js`, `chatRepository.js` and the services above. Filing owns `api/v1/tasks.rs`,
+  `api/effects.rs`, `app/tracker/filing.rs`, `store/waiting_on/observed.rs`, `taskMutationFence.js`,
+  `http/routes/resources.tsv`, optional operation sets and generated manifests. Coordinate API
+  versions and fixtures with V1.
+- **Tests** — Cached settings on desktop and 375 px, each row and choice, missing setting, changed
+  permission during preview, duplicate names across devices, stale review, preserved drafts, Hold
+  during a call, duplicate UUID, conflicting fields, lost response and restart around commit.
+- **Parallel** — Build reads and filing separately. V4 consumes #1890's preferences.
 
-### V4 · Audio controls and interruption
+### V4 · Spoken updates
 
-- **Goal** — Deliver the transition table, measured playout, echo handling, mute, PTT and truthful Hold.
-- **Depends** — V2.
-- **Owns** — `voiceAgent/{state,input,audio,worklet,playback}.js`, `voice/clock.rs` and adapter cut
-  implementation.
-- **Tests** — Fake clock and real worklet ramps at 44.1/48 kHz, source-offset example, overrun/underrun,
-  late truncate, simultaneous speech, all press endings, zero mic sentinel after mute including queued
-  frames, held tool and backchannel, repeated loss/start/stop.
-- **Parallel** — V3/V5/V6/V7/V9 against the frozen interface.
+- **Goal** — Hear relevant changes while working without interrupting speech.
+- **Depends** — V2 and #1890's settings from V3.
+- **Owns** — `voiceAgent/{announcements,announcementModel}.js` and feed subscriptions.
+- **Tests** — Bursts, replay, quiet mode, resync, mute, PTT, Hold, desktop background and interruption.
+- **Parallel** — V3 action integration and V5.
 
-### V5 · Durable unassigned filing
+### V5 · WebRTC and packaged desktop
 
-- **Goal** — Provide one retry-safe tracker operation while retaining existing task forms.
-- **Depends** — V1 wire baseline. Independent of model quality.
-- **Owns** — `api/{writes,effects}.rs`, `api/v1/{mod,tasks}.rs`,
-  `app/{rpc,mutations,tracker/create,tracker/filing}.rs`, `app/creation/service.rs`,
-  `store/{mutations,tracker}.rs`, `http/routes/resources.tsv`, generated contracts,
-  `bridgeApi/v1/writeMethods.js`, `writeOperationEffects.js`, `writeOperationRefresh.js`,
-  `taskMutationFence.js` and optional-operation sets.
-- **Tests** — Two tabs, concurrent same ID, conflicting intent, lost ACK/confirmation, crash before and
-  after commit, expired evidence, changed incarnation, unauthorized project, downgrade, one task and
-  event after restart on both carriers.
-- **Parallel** — V2/V4/V6. Coordinate manifest/version edits with V3. No dependency from read tools.
-
-### V6 · Read-only tools and navigation
-
-- **Goal** — Expose scoped context, list/search/status/detail, recent messages, review, navigation and
-  pending requests.
-- **Depends** — V2.
-- **Owns** — `voiceAgent/{context,resolve,reads,navigate,policy}.js`, shared extraction from `toolbar.js`
-  search and existing readers.
-- **Tests** — Two devices with identical names and task numbers, partial coverage, stale selection, reset
-  thread, wrong revision/directory, secret exclusion, injected tool text, no background read marks,
-  unsupported method and weak-model choices. Replay the #1885 Mercury case with an unsolicited success
-  transcript. Assert two choices, zero routes opened, zero mutations and no success state. Test
-  zero and partial matches, success speech before a result and after refusal, an adapter unable to
-  cut upstream, an accessible correction and a changed open task before the next context read.
-- **Parallel** — V3/V4/V5/V7/V9. Land shared toolbar extraction before V7 wiring.
-
-### V7 · Desktop and phone surfaces
-
-- **Goal** — Replace proof controls with one accessible controller projection, settings and provider
-  choice.
-- **Depends** — V2 for views. Integrate V4 before enabling controls.
-- **Owns** — `spa/index.html`, `spa/src/main.js`, `appSettingsRoute.js`, `spa/src/views/appSettings/`,
-  `toolbarRender.js`, `toolbar.js`, `layoutController.js`, `voiceAgent/{controls,tray,settings}.js` and
-  shell styles.
-- **Tests** — Chromium toolbar, overlay, phone Inbox and Workspace layouts, 375 px, long #1884 labels,
-  Console, keyboard, safe area, tray dismissal, focus, reduced motion, draft and mic contention, no
-  second capture on navigation.
-- **Parallel** — V3/V4/V5/V6/V9 after agreeing mount slots with #1884 and V6.
-
-### V8 · Confirmed actions
-
-- **Goal** — File tasks, send text instructions and surface authorized decision flows with visible
-  results.
-- **Depends** — V4/V6/V7 and V5 for task filing.
-- **Owns** — `voiceAgent/{actions,proposals}.js`, `chatRepository.js`, `agentRail.js`, `threadSend.js`
-  and integration with `taskComposer.js` and `taskReviewFeedback.js`.
-- **Tests** — Provider duplicates, injected commands, forged target, cancellation during confirmation,
-  stale snapshot, preserved draft, lost receipt, voice disconnect after approval, same-ID reconciliation
-  and one durable task surviving Stop.
-- **Parallel** — V9/V10/V11. Ship instruction and review wiring independently if filing remains gated.
-
-### V9 · Second provider contract
-
-- **Goal** — Prove provider independence with an NVIDIA contract fixture. A live adapter is optional.
-- **Depends** — V2.
-- **Owns** — `fixtures/voice/voicechat/`, Rust adapter test harness and
-  `spa/test/voiceChatContract.test.js`.
-- **Tests** — Configure before audio, binary/base64, 160 ms clock, 80 ms packets, transcripts, function
-  result, missing truncation/text, final drain and counters. No capability promotion from a fixture
-  alone.
-- **Parallel** — V3 through V8.
-
-### V10 · Spoken updates
-
-- **Goal** — Announce fresh, relevant changes without interrupting the user.
-- **Depends** — V4/V6/V7 and a tested speech path.
-- **Owns** — `voiceAgent/{announcements,announcementModel}.js`, filter preferences in
-  `voiceAgent/settings.js`.
-- **Tests** — Replayed cache snapshots, stale events, bursts, dismissal, mute, PTT, live interruption,
-  Hold/resume, unsupported injection and tool denial during announcements.
-- **Parallel** — V8/V9/V11.
-
-### V11 · Desktop transport
-
-- **Goal** — Carry authorized WSS through Electron main and qualify microphone behavior on the packaged
-  origin.
-- **Depends** — V3/V4.
-- **Owns** — `desktop/src/{bridge-http,bridge-http-ipc,bridge-http-contract,bridge-http-voice,main}.mjs`,
+- **Goal** — Use the same controls on direct or TURN connections and packaged desktop HTTPS.
+- **Depends** — V1 and V2. Native WSS is independent of WebRTC.
+- **Owns** — RTC uses `rtc.rs`, `carrier.rs`, `app/rtc.rs`, `peerLink.js` and `session.js`.
+  Desktop owns `desktop/src/{bridge-http,bridge-http-ipc,bridge-http-contract,bridge-http-voice,main}.mjs`,
   `desktop/src/preload.cjs`, `desktop/package.json` and `httpDesktopEndpoint.js`.
-- **Tests** — Main-frame permission only, bad IPC, stale document/navigation, TLS pin, renderer exit,
-  bounded native buffers, Stop during pending send, unchanged terminal IPC, unsupported old desktop.
-- **Parallel** — V7/V8/V9/V10. Coordinate generated manifest changes with V5.
+- **Tests** — TURN, relay refusal, challenge replay, peer replacement, terminal isolation, main-frame
+  permission, TLS pin, IPC bounds, renderer exit, rotation during audio and old clients.
+- **Parallel** — Both paths can run independently alongside V3 and V4.
 
-### V12 · Qualification and setup guide
+### V6 · Qualification and setup
 
-- **Goal** — Publish measured limits, supported profiles, start/stop, recovery and rollback instructions.
-  Keep unqualified combinations off.
-- **Depends** — V1–V11 and lab evidence for the tested provider.
-- **Owns** — `docs/voice-agent.md`, architecture update, this plan and checklist, integration/timing
-  fixtures.
-- **Tests** — Run the checklist, applicable broad suites, wire compatibility, transport and browser
-  matrix, repeated load and memory trials, and **Human B**. Include #1885 results separately from
-  end-to-end results.
-- **Parallel** — Prepare the harness alongside V8–V11. Final scores follow integration.
+- **Goal** — Publish measured limits, startup including warmup, recovery and rollback instructions.
+- **Depends** — V1–V5 for the full matrix. Qualify only paths demonstrated.
+- **Owns** — `docs/voice-agent.md`, architecture notes, checklist and `fixtures/voice/`.
+- **Tests** — Recorded or synthetic NVIDIA contract fixture, timing and memory trials, compatibility,
+  security checklist and **Human B**. Separate #1885's lab figures from end-to-end results.
+- **Parallel** — Prepare fixtures and measurements alongside V2–V5.
+
+## Later, if it comes up
+
+Revisit model-specific Hold recovery, wording of announcements and extra tool safeguards only if
+real usage shows a problem. Defer a live NVIDIA run until a suitable host is available.
 
 ## Two human checks
 
 **A · One remote speech proof.** A person on another computer opens the authorized dev SPA with
-headphones, selects The Beast, starts, speaks a short question, interrupts the audible answer with
+headphones, checks the fixed The Beast destination and Cloudflare notice, confirms the real model
+process and loopback listener with the operator (another local process can impersonate it), starts, speaks a short question, interrupts the audible answer with
 another question and stops. Pass only with intelligible returned speech, overlapping input reaching the
 model and released microphone. Record route and elapsed timings without storing speech. A fixture or
 same-host demo cannot pass this check.

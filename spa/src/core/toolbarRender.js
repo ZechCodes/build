@@ -89,7 +89,7 @@ export function toolbarHtml(shown) {
     ? selectorHtml("Workspaces", `Switch workspace in ${shown.project}`) : "";
   const actions = route.name === "workspace" ? workspaceActionsHtml()
     : '<div class="tb-right"><span class="tb-verb" id="tb-verb"></span></div>';
-  return `<div class="toolbar">${identity}${localShortcut}${workspaceLockHtml(shown.workspaceLock)}${actions}</div>`;
+  return `<div class="toolbar">${identity}${localShortcut}${workspaceLockHtml(shown.workspaceLock)}${actions}<div data-voice-toolbar hidden></div></div>`;
 }
 
 /** Shared badge vocabulary, quiet when there is nothing unread. */

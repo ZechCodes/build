@@ -1,0 +1,114 @@
+import playIcon from "lucide-static/icons/play.svg?raw";
+import micIcon from "lucide-static/icons/mic.svg?raw";
+import micOffIcon from "lucide-static/icons/mic-off.svg?raw";
+import handIcon from "lucide-static/icons/hand.svg?raw";
+import chevronIcon from "lucide-static/icons/chevron-down.svg?raw";
+import alertIcon from "lucide-static/icons/circle-alert.svg?raw";
+import { mountPressControl } from "./pressControl.js";
+
+const holdHelp = "Keep listening but wait to speak until I release Hold.";
+const button = (action, label, icon, attributes = "") =>
+  `<button type="button" class="voice-iconbtn" data-voice-action="${action}" aria-label="${label}" title="${label}" ${attributes}>${icon}</button>`;
+const waveHtml = `<span class="voice-wave" aria-hidden="true">${"<span></span>".repeat(8)}</span>`;
+const micHtml = `<span class="voice-mic" aria-hidden="true">
+  <span class="voice-mic-outline">${micIcon}</span><span class="voice-mic-fill">${micIcon}</span>
+  <span class="voice-mic-off">${micOffIcon}</span></span>`;
+const stopHtml = '<span class="voice-stop-square" aria-hidden="true"></span>';
+
+function controlsHtml(phone) {
+  const pressed = 'aria-pressed="false"';
+  return `<div class="voice-controls" role="group" aria-label="Voice agent">
+    ${button("start", "Start voice", playIcon)}
+    ${button("error", "Voice session ended. Show details", alertIcon, 'aria-haspopup="dialog" hidden')}
+    <div class="voice-active" hidden>
+      ${waveHtml}
+      <span class="voice-input-control">
+        ${button("mute", "Mute microphone", micHtml, pressed)}
+        ${phone ? "" : button("press", "Hold to talk", micHtml, "hidden")}
+        ${button("settings", "Voice input settings", chevronIcon, 'aria-haspopup="dialog" aria-expanded="false"')}
+      </span>
+      ${button("hold", "Hold voice", handIcon, `${pressed} aria-description="${holdHelp}"`)}
+      ${button("stop", "Stop voice", stopHtml)}
+    </div></div>
+    ${phone ? `<button type="button" class="voice-talk" data-voice-action="ptt-mode" hidden>${micIcon} Push to talk</button>
+      <button type="button" class="voice-talk" data-voice-action="press-large" hidden>${micIcon} Hold to talk</button>` : ""}`;
+}
+
+const running = (state) => state.connection === "live" || state.connection === "opening";
+const level = (value) => Math.max(0, Math.min(1, Number(value) || 0));
+const barShape = [0.45, 0.8, 0.63, 1, 0.87, 0.54, 0.71, 0.36];
+
+function accessibleLabel(button, label) {
+  if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+  if (button.title !== label) button.title = label;
+}
+
+function paintButtons(controls, state, phone) {
+  const { start, error, mute, press, hold, settings } = controls;
+  const active = running(state);
+  start.hidden = active || state.connection === "failed";
+  start.disabled = state.canStart === false;
+  accessibleLabel(start, start.disabled ? "Voice provider unavailable" : "Start voice");
+  error.hidden = state.connection !== "failed";
+  mute.hidden = !phone && state.mode === "ptt";
+  if (press) press.hidden = state.mode !== "ptt";
+  const muted = state.muted || state.mode === "open" && state.mic === "muted";
+  mute.setAttribute("aria-pressed", String(muted));
+  accessibleLabel(mute, muted ? "Unmute microphone" : "Mute microphone");
+  hold.setAttribute("aria-pressed", String(state.hold));
+  hold.title = holdHelp;
+  mute.disabled = hold.disabled = settings.disabled = state.connection === "opening";
+}
+
+function moveFocus(active, controls, fallback) {
+  if (!active?.closest("[hidden]") || ![active, document.body].includes(document.activeElement)) return;
+  const target = [controls.start, controls.error, fallback].find(button => !button.disabled && !button.closest("[hidden]"));
+  target?.focus({ preventScroll: true });
+}
+
+export function mountControlView(host, controller, { phone = false, openMenu }) {
+  host.innerHTML = controlsHtml(phone);
+  const controls = Object.fromEntries([...host.querySelectorAll("[data-voice-action]")]
+    .map(element => [element.dataset.voiceAction, element]));
+  const active = host.querySelector(".voice-active");
+  const bars = [...host.querySelectorAll(".voice-wave span")];
+  const press = controls.press || controls["press-large"];
+  const pressBinding = mountPressControl(press, controller);
+  const click = (name, action) => controls[name].addEventListener("click", action);
+  click("start", () => openMenu("start", controls.start));
+  click("error", () => openMenu("error", controls.error));
+  click("settings", () => openMenu("settings", controls.settings));
+  click("stop", () => controller.stop());
+  click("hold", () => controller.setHold(!controller.state().hold));
+  click("mute", () => {
+    const state = controller.state();
+    controller.setMuted(!(state.muted || state.mode === "open" && state.mic === "muted"));
+  });
+  if (phone) click("ptt-mode", () => controller.setMode("ptt"));
+
+  return {
+    firstControl: () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]")),
+    paint(state) {
+      const focused = host.contains(document.activeElement) ? document.activeElement : null;
+      const ptt = state.mode === "ptt";
+      pressBinding.sync(state.pressed);
+      active.hidden = !running(state);
+      active.dataset.connection = state.connection;
+      paintButtons(controls, state, phone);
+      if (phone) {
+        controls["ptt-mode"].hidden = !running(state) || ptt;
+        press.hidden = !running(state) || !ptt;
+      }
+      press.disabled = state.muted || state.connection !== "live";
+      press.dataset.pressed = String(state.pressed);
+      active.dataset.gated = String(state.mic === "muted");
+      active.dataset.playing = String(state.playback === "playing" && state.outputLevel > 0);
+      active.style.setProperty("--voice-input", level(state.inputLevel));
+      for (const [index, bar] of bars.entries()) {
+        bar.style.setProperty("--voice-level", level(state.outputLevel) * barShape[index]);
+      }
+      moveFocus(focused, controls, focused === controls["ptt-mode"] && ptt ? press : controls.stop);
+    },
+    dispose() { pressBinding.dispose(); host.replaceChildren(); },
+  };
+}

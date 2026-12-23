@@ -1,0 +1,245 @@
+import { expect, it } from "vitest";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
+import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
+import { deviceShim } from "./taskIdentityHarness.mjs";
+import { sidePanelAtRest } from "./hostedChatShell.mjs";
+
+const modules = {
+  ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
+  voice: "src/core/voiceAgent/controls.js",
+};
+const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
+
+function mountVoiceFixture() {
+  const { voice } = window.__layoutModules;
+  const listeners = new Set();
+  const events = [];
+  let state = {
+    enabled: true, canStart: true, canTakeOver: false, connection: "off", mic: "released",
+    playback: "idle", mode: "open", hold: false, muted: false, pressed: false, inputLevel: 0,
+    outputLevel: 0, error: null, shortcut: null, destination: null,
+  };
+  const update = (patch) => {
+    state = { ...state, ...patch };
+    for (const listen of listeners) listen(state);
+  };
+  const controller = {
+    state: () => state,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    start(options) {
+      events.push(["start", options]);
+      update({ connection: "live", mic: "ready", error: null, canTakeOver: false });
+    },
+    stop() { events.push(["stop"]); update({ connection: "off", hold: false, mic: "released" }); },
+    setMode(mode) { update({ mode, mic: mode === "ptt" ? "muted" : "ready" }); },
+    setShortcut(shortcut) { update({ shortcut }); },
+    setMuted(muted) { update({ muted, mic: muted || state.mode === "ptt" ? "muted" : "ready" }); },
+    setHold(hold) { update({ hold, playback: "idle", outputLevel: 0 }); },
+    press(owner) { events.push(["press", owner]); update({ pressed: true, mic: "ready" }); return true; },
+    release(owner) {
+      if (!state.pressed) return;
+      events.push(["release", owner]);
+      update({ pressed: false, mic: state.mode === "ptt" ? "muted" : "ready" });
+    },
+  };
+  window.__voiceFixture = { update, events, dispose: voice.mountVoiceControls(controller) };
+}
+
+async function voiceFixture(page, basePath) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mountProjectFlow(page, basePath, { modules, greeting: false });
+  await page.evaluate(() => window.__layoutModules.toolbar.initToolbar());
+  await clearFlowPage(page);
+  await page.evaluate(mountVoiceFixture);
+}
+
+const update = (page, state) => page.evaluate(state => window.__voiceFixture.update(state), state);
+const events = (page) => page.evaluate(() => window.__voiceFixture.events.map(([action]) => action));
+const action = (panel, name) => panel.locator(`[data-voice-action="${name}"]`);
+
+function swipe(page, selector, y) {
+  return page.locator(selector).evaluate((element, y) => {
+    const pointerId = 7;
+    const make = (type, clientY) => new PointerEvent(type, {
+      bubbles: true, pointerId, pointerType: "touch", isPrimary: true, button: 0, clientY,
+    });
+    element.dispatchEvent(make("pointerdown", 100));
+    element.dispatchEvent(make("pointerup", 100 + y));
+  }, y);
+}
+
+it("keeps desktop voice beside cache-backed navigation and fences a press on toolbar replacement", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const header = page.locator("#toolbar .toolbar");
+    const controls = header.locator("[data-voice-toolbar]");
+    const start = action(controls, "start");
+    await start.waitFor();
+    expect(await header.locator(".chat-head-device").textContent()).toBe("Fixture computer");
+    expect(await controls.getByRole("button").count()).toBe(1);
+    await captureLayout(page, "voice-desktop-stopped.png");
+    await start.click();
+    expect(await events(page)).toEqual(["start"]);
+    expect(await controls.locator(".voice-wave span").count()).toBe(8);
+    await captureLayout(page, "voice-desktop-listening.png");
+    await update(page, { playback: "playing", outputLevel: 0.7, inputLevel: 0.5 });
+    await captureLayout(page, "voice-desktop-speaking.png");
+    await action(controls, "mute").click();
+    expect(await action(controls, "mute").getAttribute("aria-pressed")).toBe("true");
+    await captureLayout(page, "voice-desktop-muted.png");
+    await action(controls, "hold").click();
+    expect(await action(controls, "hold").getAttribute("aria-pressed")).toBe("true");
+    await captureLayout(page, "voice-desktop-held.png");
+    await action(controls, "hold").click();
+    await action(controls, "mute").click();
+    await action(controls, "settings").click();
+    await page.getByRole("button", { name: "Set shortcut", exact: true }).click();
+    await page.keyboard.press("Alt+V");
+    expect(await page.getByRole("button", { name: "Alt+V", exact: true }).isVisible()).toBe(true);
+    await page.getByRole("button", { name: "Push to talk", exact: true }).click();
+    await captureLayout(page, "voice-desktop-push-to-talk.png");
+    const press = action(controls, "press");
+    const box = await press.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    expect(await events(page)).toEqual(["start", "press"]);
+    await page.evaluate(() => window.__layoutModules.toolbar.toolbarRouteChanged());
+    expect(await events(page)).toEqual(["start", "press", "release"]);
+    expect(await press.evaluate(el => el === document.activeElement)).toBe(true);
+    await page.mouse.up();
+    await page.mouse.down();
+    await page.mouse.move(box.x - 30, box.y + box.height / 2);
+    await page.mouse.up();
+    expect(await events(page)).toEqual(["start", "press", "release", "press", "release"]);
+    await page.evaluate(async () => {
+      await window.__flowNavigate({
+        name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "changes", sourceId: "code",
+      });
+      window.__layoutModules.toolbar.toolbarRouteChanged();
+    });
+    await header.locator('[data-select="workspace-actions"]').waitFor({ state: "attached" });
+    expect(await action(controls, "stop").isVisible()).toBe(true);
+    await action(controls, "stop").click();
+    expect(await events(page)).toEqual(["start", "press", "release", "press", "release", "stop"]);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+it("shares one phone tray between Workspace and the full-screen Inbox", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const phone = page.locator("#voice-mobile");
+    const strip = phone.locator(".voice-strip");
+    const tray = phone.getByRole("dialog", { name: "Voice controls" });
+    const controls = tray.locator(".voice-controls");
+    await strip.waitFor();
+    expect(await page.locator("#toolbar .chat-head-device").textContent()).toBe("Fixture computer");
+    expect(await page.locator("[data-voice-toolbar]").isVisible()).toBe(false);
+    const visual = strip.locator(".voice-strip-track");
+    expect((await visual.boundingBox()).height).toBe(12);
+    expect((await strip.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    expect((await page.locator("#console-region").boundingBox()).y
+      + (await page.locator("#console-region").boundingBox()).height).toBeLessThanOrEqual((await strip.boundingBox()).y);
+    await captureLayout(page, "voice-phone-workspace-stopped.png");
+    await swipe(page, ".voice-strip", -44);
+    await tray.waitFor();
+    await action(controls, "start").tap();
+    await captureLayout(page, "voice-phone-workspace-listening.png");
+    await update(page, { playback: "playing", outputLevel: 0.75, inputLevel: 0.5 });
+    await captureLayout(page, "voice-phone-workspace-speaking.png");
+    await action(controls, "mute").tap();
+    await captureLayout(page, "voice-phone-workspace-muted.png");
+    await action(controls, "hold").tap();
+    await captureLayout(page, "voice-phone-workspace-held.png");
+    await swipe(page, ".voice-tray-grip", 44);
+    expect(await tray.isVisible()).toBe(false);
+    await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(true));
+    await page.locator("body[data-panel-fills]").waitFor({ state: "attached" });
+    await page.evaluate(sidePanelAtRest);
+    expect(await page.locator("#view[inert]").count()).toBe(1);
+    await captureLayout(page, "voice-phone-inbox-held-strip.png");
+    await strip.tap();
+    expect(await tray.isVisible()).toBe(true);
+    await action(controls, "hold").tap();
+    await action(controls, "mute").tap();
+    await update(page, { mode: "ptt", mic: "muted" });
+    await captureLayout(page, "voice-phone-inbox-push-to-talk.png");
+    const press = action(tray, "press-large");
+    const box = await press.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await press.dispatchEvent("lostpointercapture", { pointerId: 1, pointerType: "mouse" });
+    expect(await events(page)).toEqual(["start", "press", "release"]);
+    await page.mouse.up();
+    await page.keyboard.press("Escape");
+    expect(await tray.isVisible()).toBe(false);
+    expect(await page.locator("body[data-panel-fills]").count()).toBe(1);
+    await strip.tap();
+    await action(controls, "stop").tap();
+    expect(await events(page)).toEqual(["start", "press", "release", "stop"]);
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
+const destination = { label: "Fixture computer", model: "Fixture voice", trust: "hosted", hostname: "voice.example.test" };
+
+it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const phone = width === 375;
+    const prefix = phone ? "voice-phone" : "voice-desktop";
+    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    if (phone) await page.locator(".voice-strip").tap();
+    await update(page, { destination });
+    await action(controls, "start").click();
+    const disclosure = page.getByRole("dialog", { name: "Start voice" });
+    expect(await disclosure.textContent()).toContain("Cloudflare terminates hosted HTTPS and can read voice audio and text.");
+    expect(await events(page)).toEqual([]);
+    await captureLayout(page, `${prefix}-disclosure.png`);
+    await disclosure.getByRole("button", { name: "Cancel" }).click();
+    await update(page, { connection: "opening", mic: "requesting" });
+    await captureLayout(page, `${prefix}-starting.png`);
+    await update(page, { connection: "failed", mic: "released", error: "busy" });
+    await action(controls, "error").click();
+    const recovery = page.getByRole("dialog", { name: "Voice session" });
+    const takeover = recovery.getByRole("button", { name: "End the other session and start here" });
+    expect(await recovery.textContent()).toContain("The voice model is already in use.");
+    expect(await takeover.count()).toBe(0);
+    await captureLayout(page, `${prefix}-busy.png`);
+    await recovery.getByRole("button", { name: "Cancel" }).click();
+    await update(page, { error: "takeover_available", canTakeOver: true });
+    await action(controls, "error").click();
+    await captureLayout(page, `${prefix}-takeover.png`);
+    expect(await events(page)).toEqual([]);
+    await takeover.click();
+    const calls = await page.evaluate(() => window.__voiceFixture.events);
+    expect(calls).toEqual([["start", { takeover: true, destination }]]);
+  }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+it("lifts the phone footer above an overlay keyboard and makes it inert behind sheets", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const host = page.locator("#voice-mobile");
+    const strip = host.locator(".voice-strip");
+    const tray = host.getByRole("dialog", { name: "Voice controls" });
+    await strip.tap();
+    await tray.waitFor();
+    await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      Object.defineProperty(viewport, "height", { value: 572 });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    expect(await strip.locator(".voice-strip-track").evaluate(element =>
+      Math.round(element.getBoundingClientRect().bottom))).toBe(572);
+    const consoleBottom = await page.locator("#console-region").evaluate(element => element.getBoundingClientRect().bottom);
+    expect(consoleBottom).toBeLessThanOrEqual((await strip.boundingBox()).y);
+    await captureLayout(page, "voice-phone-overlay-keyboard.png");
+    await page.evaluate(() => document.querySelector("#scrim").classList.add("show"));
+    await page.locator("#voice-mobile[inert]").waitFor({ state: "attached" });
+    expect(await tray.isVisible()).toBe(false);
+    await page.evaluate(() => document.querySelector("#scrim").classList.remove("show"));
+    await strip.waitFor();
+    await strip.tap();
+    expect(await tray.isVisible()).toBe(true);
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);

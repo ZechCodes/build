@@ -651,10 +651,12 @@ async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
         );
     }
     crate::voice::send_synthetic_response(&mut provider, 1).await;
-    assert_eq!(
-        voice_packet(&mut socket).await["kind"],
-        "response.output_audio.delta"
-    );
+    for _ in 0..2 {
+        assert_eq!(
+            voice_packet(&mut socket).await["kind"],
+            "response.output_audio.delta"
+        );
+    }
 
     let confirmed = bridge
         .request_ticket(&other, "foreign", APP, Some(takeover))

@@ -153,14 +153,18 @@ test("failed-message dismissal is available on new openings and optional on olde
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
-test("desktop opens the 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
+test("desktop opens the 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 185);
+  const inboxActions = ["conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze"];
+  assert.equal(current.transport.operation_ids.length, 190);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutMetrics = current.transport.operation_ids.filter((id) => id !== "device_metrics");
+  const withoutInboxActions = current.transport.operation_ids.filter((id) => !inboxActions.includes(id));
+  assert.equal(withoutInboxActions.length, 185);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutInboxActions }));
+  const withoutMetrics = withoutInboxActions.filter((id) => id !== "device_metrics");
   assert.equal(withoutMetrics.length, 184);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutMetrics }));
   const before = withoutMetrics.filter((id) => !riftInstall.includes(id));

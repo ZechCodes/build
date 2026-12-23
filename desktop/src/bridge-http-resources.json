@@ -38,8 +38,11 @@
       "capture_reroute",
       "changes_subscribe",
       "changes_unsubscribe",
+      "conversation_complete",
       "conversation_reset",
       "conversation_settings",
+      "conversation_snooze",
+      "conversation_unsnooze",
       "conversation_unwatch",
       "conversation_watch",
       "device_metrics",
@@ -161,6 +164,8 @@
       "tasks_review_snapshot",
       "tasks_review_update",
       "tasks_secretDetail",
+      "tasks_snooze",
+      "tasks_unsnooze",
       "tasks_unwatch",
       "tasks_update",
       "tasks_waiting_on_add",
@@ -644,6 +649,26 @@
       }
     },
     {
+      "method": "conversation.complete",
+      "operationId": "conversation_complete",
+      "verb": "POST",
+      "path": "/v1/entities/{entity_id}/conversation-completions",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "AgentRemoveParams",
+        "result": "ConversationCompleted"
+      }
+    },
+    {
       "method": "conversation.reset",
       "operationId": "conversation_reset",
       "verb": "POST",
@@ -681,6 +706,46 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ConversationSettingsParams",
         "result": "ConversationSettings"
+      }
+    },
+    {
+      "method": "conversation.snooze",
+      "operationId": "conversation_snooze",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/conversation-snooze",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "ConversationSnoozeParams",
+        "result": "ConversationSnoozed"
+      }
+    },
+    {
+      "method": "conversation.unsnooze",
+      "operationId": "conversation_unsnooze",
+      "verb": "DELETE",
+      "path": "/v1/entities/{entity_id}/conversation-snooze",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/thread.rs",
+        "params": "AgentRemoveParams",
+        "result": "ConversationSnoozed"
       }
     },
     {
@@ -3039,6 +3104,46 @@
         "source": "bridge/src/api/v1/tasks.rs",
         "params": "TasksSecretDetailParams",
         "result": "TaskSecretDetail"
+      }
+    },
+    {
+      "method": "tasks.snooze",
+      "operationId": "tasks_snooze",
+      "verb": "PUT",
+      "path": "/v1/tasks/{task_id}/snooze",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TasksSnoozeParams",
+        "result": "TaskAnswer"
+      }
+    },
+    {
+      "method": "tasks.unsnooze",
+      "operationId": "tasks_unsnooze",
+      "verb": "DELETE",
+      "path": "/v1/tasks/{task_id}/snooze",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/tasks.rs",
+        "params": "TaskIdParams",
+        "result": "TaskAnswer"
       }
     },
     {

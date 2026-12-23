@@ -76,6 +76,7 @@ mod secret_create;
 mod secret_receipts;
 mod secret_update;
 mod selections;
+mod snoozed_unread;
 mod stall_service;
 mod subtask_notices;
 mod summaries;

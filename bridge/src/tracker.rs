@@ -352,6 +352,10 @@ pub struct Task {
     /// another agent must not put a row in front of the user.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watched: bool,
+    /// The user's request for no alerts from this task. The watch and the
+    /// unread records stand as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     /// Non-essential: backlog kept for later rather than work the task (or
     /// its parent) needs before it is done (#1217). A Later task with no
     /// parent sits in the project's Later list, off the board.
@@ -580,6 +584,7 @@ impl Task {
             identities: std::collections::BTreeMap::new(),
             attachments: Vec::new(),
             watched: false,
+            snooze: None,
             later: false,
             watch_started_after: None,
             read_through: None,

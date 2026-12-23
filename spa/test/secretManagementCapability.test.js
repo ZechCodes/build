@@ -7,7 +7,7 @@ const managementNames = [
   "secrets.create", "secrets.list", "secrets.revoke", "secrets.audit",
 ];
 const complete = {
-  api_version: "3.60.0",
+  api_version: "3.61.0",
   capabilities: [...managementNames, "secrets.environmentScope", "tasks.secretAttachments", "tasks.secretDetail"],
   events: ["secrets.changed"],
 };

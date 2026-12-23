@@ -23,7 +23,7 @@ const TASK: &str = "task";
 
 /// A notifier whose sends go nowhere: a sync test has no runtime to spawn one
 /// on, and what it would have sent is on `sent_notifies` either way.
-fn listening(state: AppState) -> AppState {
+pub(super) fn listening(state: AppState) -> AppState {
     let identity = crate::transport::generate_identity_keypair();
     state.with_notifier(crate::notify::Notifier::new(
         "http://127.0.0.1:9",
@@ -32,7 +32,7 @@ fn listening(state: AppState) -> AppState {
     ))
 }
 
-fn sent(state: &mut AppState) -> Vec<(String, &'static str)> {
+pub(super) fn sent(state: &mut AppState) -> Vec<(String, &'static str)> {
     state.sent_push_contents.clear();
     std::mem::take(&mut state.sent_notifies)
 }
@@ -50,7 +50,9 @@ fn sealed(state: &mut AppState, kind: &str) -> Vec<Option<PushContent>> {
 }
 
 /// A project with one workspace conversation, as `(state, project, owner)`.
-fn project_with_workspace(root: &std::path::Path) -> (tempfile::TempDir, AppState, String, String) {
+pub(super) fn project_with_workspace(
+    root: &std::path::Path,
+) -> (tempfile::TempDir, AppState, String, String) {
     let (home, state, project_id, _workspace_id, owner) = workspace_conversation(root);
     (home, state, project_id, owner)
 }
@@ -75,7 +77,7 @@ fn workspace_conversation(
 }
 
 /// One more agent on `owner`, watched unless `watched` says otherwise.
-fn agent_on(state: &mut AppState, owner: &str, watched: bool) -> String {
+pub(super) fn agent_on(state: &mut AppState, owner: &str, watched: bool) -> String {
     let added = state.handle(req(
         "agent.add",
         json!({ "entity_id": owner, "notify_user": watched }),
@@ -85,7 +87,7 @@ fn agent_on(state: &mut AppState, owner: &str, watched: bool) -> String {
 }
 
 /// An agent speaking in its own conversation, the way the pump records it.
-fn agent_says(state: &mut AppState, owner: &str, agent_id: &str, body: &str) {
+pub(super) fn agent_says(state: &mut AppState, owner: &str, agent_id: &str, body: &str) {
     state
         .edit_agent_conversation(owner, agent_id, |thread, _| {
             thread.post_agent(body, None, now_rfc3339());
@@ -95,7 +97,7 @@ fn agent_says(state: &mut AppState, owner: &str, agent_id: &str, body: &str) {
 }
 
 /// Nothing a debounce window remembers: each case below is its own news.
-fn forget_debounce(state: &mut AppState) {
+pub(super) fn forget_debounce(state: &mut AppState) {
     state.device_signals.forget_notify_windows();
 }
 
@@ -286,17 +288,17 @@ fn coding_agent(state: &mut AppState, project_id: &str, name: &str) -> (String, 
     (owner, agent)
 }
 
-fn act(state: &mut AppState, who: &(String, String), action: BridgeAction) -> Value {
+pub(super) fn act(state: &mut AppState, who: &(String, String), action: BridgeAction) -> Value {
     state
         .on_agent_mcp_action(&who.0, &who.1, action)
         .unwrap_or_else(|error| panic!("the agent's tool call lands: {error}"))
 }
 
-fn agent_comments(state: &mut AppState, who: &(String, String), task_id: &str) {
+pub(super) fn agent_comments(state: &mut AppState, who: &(String, String), task_id: &str) {
     act(state, who, agent_comment_action(task_id, None));
 }
 
-fn agent_comment_action(task_id: &str, mention_user: Option<bool>) -> BridgeAction {
+pub(super) fn agent_comment_action(task_id: &str, mention_user: Option<bool>) -> BridgeAction {
     BridgeAction::TrackerCommentTask {
         task_id: task_id.into(),
         body: "a question for you".into(),
@@ -308,7 +310,12 @@ fn agent_comment_action(task_id: &str, mention_user: Option<bool>) -> BridgeActi
     }
 }
 
-fn agent_moves(state: &mut AppState, who: &(String, String), task_id: &str, status: &str) {
+pub(super) fn agent_moves(
+    state: &mut AppState,
+    who: &(String, String),
+    task_id: &str,
+    status: &str,
+) {
     act(
         state,
         who,
@@ -322,7 +329,9 @@ fn agent_moves(state: &mut AppState, who: &(String, String), task_id: &str, stat
 
 /// A task the user filed (so watched), with an agent to act on it and the
 /// agents' own conversation pushes already drained.
-fn watched_task(root: &std::path::Path) -> (tempfile::TempDir, AppState, (String, String), String) {
+pub(super) fn watched_task(
+    root: &std::path::Path,
+) -> (tempfile::TempDir, AppState, (String, String), String) {
     let (home, state, project_id) = tracked(root);
     let mut state = listening(state);
     let id = filed(&mut state, &project_id, "push me")["id"]

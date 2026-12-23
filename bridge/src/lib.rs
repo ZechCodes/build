@@ -114,6 +114,7 @@ pub mod secret_cli;
 pub mod secrets;
 pub mod service;
 pub mod session_summary;
+pub mod snooze;
 pub mod source_sync;
 pub mod staging_ledger;
 pub mod store;

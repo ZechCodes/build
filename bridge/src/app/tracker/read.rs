@@ -19,6 +19,8 @@ pub(in crate::app) struct TaskReadContext {
     user_session: Presence,
     deleting: std::collections::HashSet<String>,
     edits: EditAdmission,
+    /// The clock that ends snoozes, shared with the pushes they withhold.
+    pub(super) snoozes: crate::snooze::SnoozeGate,
 }
 
 /// What an off-lock board move checks before its first save. A workspace
@@ -98,6 +100,7 @@ impl AppState {
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
             edits: self.edit_admission(),
+            snoozes: self.device_signals.snoozes().clone(),
         }
     }
     /// Producer-only capture. Path aliases are resolved here, never by a read.
@@ -128,6 +131,7 @@ impl AppState {
             user_session: self.user_session.clone(),
             deleting: self.deletion_pending_addresses(),
             edits: self.edit_admission(),
+            snoozes: self.device_signals.snoozes().clone(),
         }
     }
 }

@@ -1,0 +1,18 @@
+{
+  "method": "conversation.complete",
+  "since": "3.61.0",
+  "params": {
+    "entity_id": "run-7",
+    "agent_id": "agent-2"
+  },
+  "result": {
+    "agent_id": "agent-2",
+    "ended_at": "2026-09-19T10:12:00Z"
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "conflict",
+    "internal"
+  ]
+}

@@ -258,6 +258,7 @@ mod github;
 mod harness_inventory;
 mod harness_models;
 mod inbox_message_facts;
+mod inbox_snooze;
 mod installed_models;
 mod lifecycle_compat;
 mod mcp_generation;

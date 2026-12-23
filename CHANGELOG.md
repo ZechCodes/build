@@ -10,6 +10,12 @@ protocol versions; see
 
 ### Added
 
+- Snooze a task or an agent until a time you pick, or until you end it. The
+  bridge sends no push about it meanwhile, on any device, and does not send the
+  missed ones later. Messages, unread counts and Watch are unchanged (#344, wire
+  3.61.0).
+- `conversation.complete` ends a chat by hand. The next message reopens it
+  (#344, wire 3.61.0).
 - Claude agents, headless and terminal, start with Claude Code's artifact tools
   turned on. Your Claude settings and managed policy still apply (#308).
 - `models.list` says which models listen to recordings, `audio_input`. None do
@@ -31,6 +37,10 @@ protocol versions; see
 
 ### Rolling back
 
+- A bridge older than wire 3.61.0 ignores snoozes and alerts as before. When it
+  saves a snoozed task or conversation it can drop the snooze, and a chat you
+  ended by hand can show as open again. Set them again after upgrading. This
+  comes from inspecting the older code, not from running a rollback (#344).
 - A bridge older than wire 3.58.0 ignores Harness default and can compact at a
   number again: the nearest one set, or 200,000. If it saves its config or a
   conversation, it can drop the Harness default choices on projects, workspaces

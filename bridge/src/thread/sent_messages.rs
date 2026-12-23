@@ -31,6 +31,13 @@ impl SentMessageFacts {
     }
 }
 
+/// When the user ended the chat, and how far it had got.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct UserCompletion {
+    at: String,
+    after_sequence: u64,
+}
+
 impl Thread {
     /// The newest sent message, resident or not. A resident message wins a tie
     /// with the stored summary, since an outcome is marked on it in place.
@@ -53,12 +60,32 @@ impl Thread {
         self.latest_sent_message().map(|facts| facts.created_at)
     }
 
-    /// When the agent finished, while its Complete is still the newest sent
-    /// message. Anything sent after it supersedes it.
+    /// When the chat ended: the agent's Complete while it is still the newest
+    /// sent message, or else the user's own ending. Anything sent after
+    /// supersedes either.
     pub fn completed_at(&self) -> Option<String> {
-        self.latest_sent_message()
-            .filter(|facts| facts.completed)
-            .map(|facts| facts.created_at)
+        let latest = self.latest_sent_message();
+        if let Some(complete) = latest.as_ref().filter(|facts| facts.completed) {
+            return Some(complete.created_at.clone());
+        }
+        let last_word = latest.map_or(0, |facts| facts.sequence);
+        self.user_completion
+            .as_ref()
+            .filter(|ending| last_word <= ending.after_sequence)
+            .map(|ending| ending.at.clone())
+    }
+
+    /// The user says this chat is finished. Answers when it ended, which for a
+    /// chat already over is when it first did.
+    pub fn complete_for_user(&mut self, now: &str) -> String {
+        if let Some(ended) = self.completed_at() {
+            return ended;
+        }
+        self.user_completion = Some(UserCompletion {
+            at: now.to_string(),
+            after_sequence: self.last_sequence(),
+        });
+        now.to_string()
     }
 
     /// Install what the store read below the resident tail.
@@ -116,6 +143,31 @@ mod tests {
         assert_eq!(thread.completed_at().as_deref(), Some(LATER));
         thread.post_user("one more thing", None, "2026-12-14T13:00:00Z");
         assert_eq!(thread.completed_at(), None);
+    }
+
+    #[test]
+    fn the_users_ending_stands_until_the_next_sent_message() {
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_agent("which one?", None, AT);
+        assert_eq!(thread.complete_for_user(LATER), LATER);
+        assert_eq!(thread.complete_for_user("2026-12-14T12:00:00Z"), LATER);
+        thread.post_user_from_build("Build restarted", "2026-12-14T12:00:00Z");
+        assert_eq!(thread.completed_at().as_deref(), Some(LATER));
+        let mut saved: Thread =
+            serde_json::from_value(serde_json::to_value(&thread).unwrap()).unwrap();
+        assert_eq!(saved.completed_at().as_deref(), Some(LATER));
+        saved.post_user("actually", None, "2026-12-14T13:00:00Z");
+        assert_eq!(saved.completed_at(), None);
+    }
+
+    #[test]
+    fn a_chat_the_agent_ended_keeps_the_agents_time() {
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_outcome(MessageOutcome::Completed, "done", None, AT);
+        assert_eq!(thread.complete_for_user(LATER), AT);
+        let mut silent = Thread::for_agent("agent-b");
+        assert_eq!(silent.complete_for_user(LATER), LATER);
+        assert_eq!(silent.completed_at().as_deref(), Some(LATER));
     }
 
     #[test]

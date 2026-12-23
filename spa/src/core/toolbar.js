@@ -27,7 +27,9 @@
 import { $ } from "../dom.js";
 import { esc } from "./text.js";
 import { App, go } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { subscribeFeed } from "./taskFeed.js";
+import { shownDeviceName } from "./devicePolicy.js";
 import { notifyError } from "./notify.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets } from "./createWorkspaceTargets.js";
@@ -93,7 +95,7 @@ let verbRender = null; // (host) => void, the standing view's own verb-slot pain
 let scopeRecord = null;
 let menuRecord = null;
 let scopeReady = false;
-let unsubscribeFeed = null;
+let sourceSubscriptions = [];
 let toolbarReady = Promise.resolve();
 let toolbarRun = 0;
 let lockDeviceId = null;
@@ -321,7 +323,7 @@ function scopeToRoute(key) {
 }
 
 function drawToolbar(host, shown, entering) {
-  const { environmentIdentity, workspaceLock, ...structure } = shown;
+  const { deviceName, environmentIdentity, workspaceLock, ...structure } = shown;
   const signature = JSON.stringify(structure);
   if (!entering && signature === paintedIdentity && host.querySelector(".toolbar")) return;
   paintedIdentity = signature;
@@ -344,7 +346,8 @@ const shownIdentity = (standing) => ({
   label: standing.label,
   route: App.route,
   currentHash: currentHash(),
-  deviceTag: projectDeviceTag(standing.projectKey),
+  deviceName: shownDeviceName(App.devices, App.route.deviceId),
+  deviceTag: App.route.name === "project" ? "" : projectDeviceTag(standing.projectKey),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
 });
@@ -837,7 +840,7 @@ export function initToolbar() {
   void visitTracker.visit(App.route);
   scopedProjectKey = null;
   scopeReady = false;
-  unsubscribeFeed = subscribeFeed((next) => {
+  const unsubscribeFeed = subscribeFeed((next) => {
     feed = next;
     watchedTasks.follow(globalCatalog().projects.map((group) => group.destination.project));
     shownFeed = filterByDevice(next, App.deviceFilter);
@@ -847,6 +850,11 @@ export function initToolbar() {
     paint();
     search?.refresh();
   });
+  const unsubscribeDevices = onDevicesChanged(() => {
+    paint();
+    search?.refresh();
+  });
+  sourceSubscriptions = [unsubscribeFeed, unsubscribeDevices];
   scopeRecord = watchUiState(SCOPE_ADDRESS, (saved) => {
     // An active gesture owns its scope; an older/cross-tab echo cannot steal it.
     if (open) return;
@@ -911,8 +919,8 @@ export function stopToolbar() {
   menuRecord = null;
   scopeReady = false;
   scopedProjectKey = null;
-  unsubscribeFeed?.();
-  unsubscribeFeed = null;
+  sourceSubscriptions.forEach(unsubscribe => unsubscribe());
+  sourceSubscriptions = [];
   workspacesByProject.clear();
   closeWorkspaceActions();
   closeMenu({ persist: false });

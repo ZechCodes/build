@@ -39,7 +39,7 @@
 /* Names that share a line share it fairly: each takes the width of its own
    text while the line has room, and an equal part of it when it has not. A
    short name beside a long one is therefore never the one cut. */
-.chat-head-identity, .chat-head-scope, .chat-head-project, .chat-head-device, .task-chat-crumb-project {
+.chat-head-identity, .chat-head-scope, .chat-head-project, .task-chat-crumb-project {
   flex:1 1 0; min-width:0; max-inline-size:max-content; }
 /* The scope is the way to the conversation's page: a link that reads as the
    line it sits in until it is hovered or focused. */
@@ -84,11 +84,6 @@
 .chat-head-project { color:var(--text, var(--ink)); font-weight:650; text-decoration:none;
   border-radius:4px; }
 .chat-head-project:hover { color:var(--accent); text-decoration:underline; }
-/* The machine the conversation runs on, as a compact chip after the project. */
-.chat-head-device { overflow:hidden; text-overflow:ellipsis;
-  align-self:center; padding:1px 7px; border:1px solid var(--line); border-radius:999px;
-  color:var(--secondary, var(--ink2)); font-size:12px; font-weight:500; line-height:16px; }
-.chat-head-device[hidden] { display:none; }
 :is(.chat-head-project, .chat-head-scope):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .chat-head-back:hover { background:var(--hover, var(--row-hover)); }
 .chat-head-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }

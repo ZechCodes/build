@@ -92,7 +92,8 @@ const { routeFromHash } = await import("../src/core/router.js");
 const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
 const { rememberDeviceFilter } = await import("../src/core/deviceFilter.js");
 const { stampWorkspace } = await import("../src/core/feedMerge.js");
-const { writeCached, wipeCache } = await import("../src/core/localCache.js");
+const { DEVICES_ADDRESS, writeCached, wipeCache } = await import("../src/core/localCache.js");
+const { cacheRenamedDevice, readCachedDevices } = await import("../src/devices.js");
 const { writeUiRecord, wipeUiRecords } = await import("../src/core/localUiStore.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { rememberProjectRailRoute } = await import("../src/core/projectRailState.js");
@@ -264,9 +265,39 @@ describe("the project's pages", () => {
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
       expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
+      const chip = project.nextElementSibling;
+      expect(chip?.textContent).toBe("workshop");
+      expect(chip?.title).toBe("Device: workshop");
       expect(bar().querySelectorAll("button")).toHaveLength(1);
       expect(bar().querySelector('[data-select="workspace"]').getAttribute("aria-label")).toBe("Switch workspace in relaydb");
     }
+  });
+
+  it("uses the cached name on first paint, updates it in place, and takes the name from the next route", async () => {
+    await stopToolbar();
+    await writeCached(DEVICES_ADDRESS, [
+      { id: "dev-1", name: "  Goblin  ", status: "offline" },
+      { id: "dev-2", name: "The Beast", status: "online" },
+    ]);
+    await readCachedDevices();
+    App.route = { name: "project", deviceId: "dev-1", projectId: "p1" };
+    await initToolbar();
+
+    const chip = () => bar().querySelector(".chat-head-device");
+    expect(chip()?.textContent).toBe("Goblin");
+    const firstChip = chip();
+    const switcher = bar().querySelector('[data-select="workspace"]');
+    switcher.focus();
+    await cacheRenamedDevice("dev-1", "Goblin Studio");
+    expect(chip()).toBe(firstChip);
+    expect(chip().textContent).toBe("Goblin Studio");
+    expect(chip().title).toBe("Device: Goblin Studio");
+    expect(document.activeElement).toBe(switcher);
+
+    standOn({ ...App.route, deviceId: "dev-2" });
+    expect(chip()?.textContent).toBe("The Beast");
+    standOn({ ...App.route, deviceId: "unknown-device" });
+    expect(chip()?.hidden).toBe(true);
   });
 
   it("keeps face tabs in the rail while offering a local workspace shortcut", async () => {

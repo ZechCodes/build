@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout, conversationScope, syncChatHeaderDevice } from "../src/core/chatHeader.js";
+import { chatHeadPlace, chatHeaderHtml, chatHeaderLayout, conversationScope } from "../src/core/chatHeader.js";
+import { syncDeviceChip } from "../src/core/deviceChip.js";
 
 // The rules alone: a comment may name a token to say why it is not used.
 const styles = readFileSync(resolve(process.cwd(), "src/styles/chat.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -90,11 +91,11 @@ describe("the conversation's header on a panel of its own", () => {
     const device = head.querySelector(".chat-head-crumbs .chat-head-device");
     expect(device.previousElementSibling.matches(".chat-head-project")).toBe(true);
     expect(device.hidden).toBe(true);
-    syncChatHeaderDevice(head.parentElement, "Studio <Mac>");
+    syncDeviceChip(head.parentElement, "Studio <Mac>");
     expect(device.hidden).toBe(false);
     expect(device.textContent).toBe("Studio <Mac>");
     expect(device.title).toBe("Device: Studio <Mac>");
-    syncChatHeaderDevice(head.parentElement, "");
+    syncDeviceChip(head.parentElement, "");
     expect(device.hidden).toBe(true);
   });
 

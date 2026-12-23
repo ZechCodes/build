@@ -1,0 +1,7 @@
+.chat-head-device {
+  flex:1 1 0; min-width:0; max-inline-size:max-content; align-self:center;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  padding:1px 7px; border:1px solid var(--line); border-radius:999px;
+  color:var(--secondary, var(--ink2)); font-size:12px; font-weight:500; line-height:16px;
+}
+.chat-head-device[hidden] { display:none; }

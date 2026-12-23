@@ -6,6 +6,7 @@ import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS } from "./icons.js";
 import { identityBadgeHtml, projectIdentityText } from "./environmentIdentity.js";
 import { deviceKey } from "./deviceKey.js";
 import { patchElement } from "./domPatch.js";
+import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 
 const selectorHtml = (name, label, current = false) =>
   `<button class="tb-sel tb-workspace" data-select="workspace" type="button" aria-haspopup="dialog" aria-expanded="false"
@@ -26,7 +27,8 @@ const itemHtml = (html, className, separated = true) =>
 
 function ancestryHtml(shown) {
   const { project, workspace, tasks, leaf } = toolbarBreadcrumbs(shown);
-  const items = [itemHtml(projectCrumbHtml(project, shown), "tb-project-item", false)];
+  const device = shown.route.name === "project" ? deviceChipHtml(shown.deviceName) : "";
+  const items = [itemHtml(projectCrumbHtml(project, shown) + device, "tb-project-item", false)];
   if (workspace) items.push(itemHtml(selectorHtml(workspace.label,
     `Switch workspace in ${shown.project}; current: ${workspace.label}`, workspace.current), "tb-workspace-item"));
   if (leaf && !tasks) items.push(itemHtml(linkHtml(leaf, `tb-leaf${shown.kind === "branch" ? " mono" : ""}`), "tb-leaf-item"));
@@ -51,11 +53,11 @@ function projectCrumbHtml(project, { environmentIdentity, deviceTag }) {
     ${identityBadgeHtml({ key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(name)}</span></a>`;
 }
 
-/** Capability and environment changes only patch the existing project link.
- * The badge and control nodes stay mounted while the cached labels change. */
+/** Keep the existing link, badge, and chip mounted while cached labels change. */
 export function patchToolbarProjectIdentity(host, shown) {
   const link = host.querySelector("[data-project-return]");
   if (!link) return;
+  syncDeviceChip(link.parentElement, shown.deviceName || "");
   const template = host.ownerDocument.createElement("template");
   template.innerHTML = projectCrumbHtml(toolbarBreadcrumbs(shown).project, shown);
   const next = template.content.firstElementChild;

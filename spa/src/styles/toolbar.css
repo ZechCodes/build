@@ -27,6 +27,10 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   font-size:13px; text-decoration:none;
 }
 .tb-project { min-width:44px; gap:5px; color:var(--accent); font-weight:600; }
+.tb-project-item:has(> .chat-head-device:not([hidden])) { gap:6px; }
+.tb-project-item:has(> .chat-head-device:not([hidden])) > .tb-project {
+  flex:1 1 0; max-inline-size:max-content;
+}
 .tb-project[aria-current="page"], .tb-leaf, .tb-surface-title { color:var(--ink); }
 .tb-leaf { overflow:hidden; }
 .tb-tasks { min-width:44px; justify-content:center; color:var(--accent); }
@@ -50,6 +54,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   color:var(--ink); background:none; cursor:pointer; font:600 13px var(--sans);
 }
 .tb-sel { flex:0 1 auto; }
+.toolbar:has(.chat-head-device) > .tb-sel { flex:none; }
 .tb-breadcrumbs .tb-workspace { padding:0 4px; }
 .tb-workspace-actions { flex:none; width:44px; color:var(--ink2); }
 .tb-workspace-actions[hidden] { display:none; }

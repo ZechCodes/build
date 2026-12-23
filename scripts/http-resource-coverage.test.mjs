@@ -397,7 +397,7 @@ const sourceFingerprintParts = {
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
   // #220: the model settings say when they open; no new RPC method.
   // #356: Merges the older-page walk (#328) with the cache-scope guards and draft ranges; no new RPC method or producer.
-  "core/agentRail.js": ["6827cfac", "c94eeb32", "5680cb06", "c83f6bb4", "ba579701", "e1edb022", "d603c10b", "37d4a1c3"],
+  "core/agentRail.js": ["4de1a488", "ba20387c", "bf5bfe59", "70e7dc8f", "74cfabe8", "d72a9c54", "d04dd968", "e66b7e41"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.

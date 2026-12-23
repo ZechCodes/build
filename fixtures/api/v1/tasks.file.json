@@ -18,6 +18,7 @@
     "invalid_params",
     "conflict",
     "not_found",
+    "project_archived",
     "unavailable",
     "busy",
     "internal"

@@ -1,12 +1,12 @@
 {
-  "sourceTask": 276,
-  "sourceCommit": "f06ac1a0385042a8349db0c5e9a6d9dc856850f9",
+  "sourceTask": 1892,
+  "sourceCommit": "f5d8fcf8536d3718b3f7d278086593831689847e",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "af0db556c36ff4907ab6a31706096839fd6441602c951f2b8d70352975b98479",
+  "sha256": "47f1816146ec93b167ccf010592c825e21e044674decfa17ec4b9d0c8611a95b",
   "predecessor": {
-    "sourceTask": 284,
-    "sourceCommit": "102e35d849873c46305b770357883a6d37fa935f",
-    "sha256": "e51199db53f56ba5219eada55a4a096ebbf7152f88c7cc2084460ce50b4e2a8c"
+    "sourceTask": 276,
+    "sourceCommit": "f06ac1a0385042a8349db0c5e9a6d9dc856850f9",
+    "sha256": "af0db556c36ff4907ab6a31706096839fd6441602c951f2b8d70352975b98479"
   },
-  "scope": "#276 packages the 190-operation manifest with metric history, project activity and disk use."
+  "scope": "#1892 packages the 191-operation manifest with durable voice task filing."
 }

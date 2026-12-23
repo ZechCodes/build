@@ -1900,7 +1900,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.62.0 advertises `tasks.file` and its optional HTTP resource for
+  retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,

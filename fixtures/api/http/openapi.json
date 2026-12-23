@@ -17331,7 +17331,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.61.0",
+                        "api_version": "3.62.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -17543,6 +17543,7 @@
                           "tasks.create",
                           "tasks.createdUserMentions",
                           "tasks.dismiss_ask",
+                          "tasks.file",
                           "tasks.doneSinceLeft",
                           "tasks.filterChoices",
                           "tasks.get",

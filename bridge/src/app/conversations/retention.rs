@@ -1,4 +1,5 @@
 use super::AppState;
+use crate::app::scopes::ScopeKey;
 use crate::store::RetentionBoundary;
 
 impl AppState {
@@ -24,6 +25,13 @@ impl AppState {
             boundary.high_watermark,
             deleted,
         );
+        let key = if self.plans.contains_key(&owner) {
+            ScopeKey::Plan(owner.clone())
+        } else {
+            ScopeKey::Run(owner.clone())
+        };
+        self.committed_entities
+            .apply_retention_boundary(&key, conversation_id, &boundary, deleted);
         self.publish_owner_snapshot_projection(&owner);
         self.changes.note_entity(&owner);
     }

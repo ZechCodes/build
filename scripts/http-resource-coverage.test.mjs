@@ -328,22 +328,7 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
-// #344 adds these five routes to the manifest. Once it has, the exclusion test
-// fails until these entries go.
-const awaitingSnoozeRoutes = "#345: capability-gated Inbox actions; their HTTP resources arrive with #344.";
-const stagedConsumerExclusions = {
-  "core/inboxRowActions.js": [
-    { use: ["tasks.snooze", "( SNOOZE_WORDS , [\"tasks.snooze\"] , untilOf )", "44d3ab88d8e629c4d10111671d7a21277f91022d72e7c207a7e427b41f17d47e"], reason: awaitingSnoozeRoutes },
-    { use: ["tasks.unsnooze", "( UNSNOOZE_WORDS , [\"tasks.unsnooze\"] ) , }", "44d3ab88d8e629c4d10111671d7a21277f91022d72e7c207a7e427b41f17d47e"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.complete", "( COMPLETE_WORDS , [\"conversation.complete\"] , endedOf )", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.snooze", "( SNOOZE_WORDS , [\"conversation.snooze\"] , snoozeOf ,", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.unsnooze", "( UNSNOOZE_WORDS , [\"conversation.unsnooze\"] , snoozeOf )", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-  ],
-  "core/taskMutationFence.js": [
-    { use: ["tasks.snooze", ", \"tasks.reopen\" , [\"tasks.snooze\"] , \"tasks.unsnooze\" ,", "48529ad29d935bc77ae0aaa5ff25b6ee37422254fa091efafe58ae8fdaa6ad98"], reason: awaitingSnoozeRoutes },
-    { use: ["tasks.unsnooze", ", \"tasks.snooze\" , [\"tasks.unsnooze\"] , \"tasks.unwatch\" ,", "48529ad29d935bc77ae0aaa5ff25b6ee37422254fa091efafe58ae8fdaa6ad98"], reason: awaitingSnoozeRoutes },
-  ],
-};
+const stagedConsumerExclusions = {};
 
 // Conservatively pin source containing method-shaped producers, recognized
 // RPC calls or audited metadata. This catches changed alias/assignment edges

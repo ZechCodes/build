@@ -1,3 +1,4 @@
+import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
@@ -91,8 +92,7 @@ for (const width of [761, 1280]) {
       await mountAgentHeader(page, basePath);
       const inset = () => page.locator(".rail-head").evaluate((head) => parseFloat(getComputedStyle(head).paddingLeft));
       expect(await inset()).toBe(16);
-      // The page's own way to its agents; the old strip's overview bubble is gone.
-      await page.locator("#agents-open").click();
+      await openAgentsOverview(page);
       await page.locator(".rail-overview-list").waitFor();
       expect(await inset()).toBe(16);
     }, { width, height: 844 });

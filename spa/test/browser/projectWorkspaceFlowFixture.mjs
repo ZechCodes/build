@@ -1,3 +1,4 @@
+import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { mountLayout } from "./layoutHarness.mjs";
 import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { settled } from "./chatMenuSeed.mjs";
@@ -30,7 +31,8 @@ export const projectFlowModules = {
   assignee: "src/core/trackerAssignee.js", picker: "src/core/trackerAssigneePicker.js",
   returnRoute: "src/core/projectRailState.js", router: "src/core/router.js",
   // The page as it ships since #1667: the inbox shell starts the layout, the
-  // conversation host and the page's Agents button.
+  // conversation host. The toolbar provides the Agents menu.
+  toolbar: "src/core/toolbar.js",
   inboxShell: "src/core/inboxShell.js",
 };
 
@@ -59,11 +61,10 @@ export async function clearFlowPage(page) {
   await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
 }
 
-/** The page's own way to its agents (#1667): the Agents button opens their
- *  overview in the conversation host. The old strip of bubbles is gone. */
+/** Open the current page’s overview through the header menu. */
 export async function openFlowOverview(page) {
   await clearFlowPage(page);
-  await page.locator("#agents-open").click();
+  await openAgentsOverview(page);
   await page.locator(".rail-overview-list").waitFor();
   // The list stands before its rows are read from the cache.
   await page.locator("[data-overview-agent]").first().waitFor();
@@ -327,6 +328,7 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
   app.App.gated = false;
   await inboxShell.initInboxRail();
   await feed.startFeed();
+  await window.__layoutModules.toolbar.initToolbar();
   shell.standShell(app.App.route);
   inboxShell.inboxRouteChanged();
   await project.renderProject();
@@ -334,6 +336,7 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
     app.App.viewDispose?.(); app.App.viewDispose = null;
     app.App.route = route;
     history.replaceState(null, "", window.__layoutModules.router.hashFromRoute(route));
+    window.__layoutModules.toolbar.toolbarRouteChanged();
     shell.standShell(route);
     inboxShell.inboxRouteChanged();
     if (route.name === "project") await project.renderProject();

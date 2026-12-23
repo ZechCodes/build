@@ -1,3 +1,4 @@
+import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { agentHeaderModuleGroups } from "./agentHeaderSeed.mjs";
@@ -6,13 +7,10 @@ import { assertCoveredByChat, assertEdgeInput, mountWorkspaceSwitcher, standPane
 
 // The conversation floats over the page in the Workspace layout (#1667). Open,
 // its head lies just under the toolbar, where the old rail's did; closed, the
-// page is clear. The Agents overview is the page's own Agents button: the
-// strip's bubble is gone. On a phone the open panel covers that button, so the
-// panel is put away first, as a press on the page would. A phone's open chat
-// fills the screen (#1720): the switcher is covered until the chat's X.
+// page is clear. Close the panel before using the header menu on a phone.
 const openOverview = async (page) => {
   await standPanel(page, "closed");
-  await page.locator("#agents-open").click();
+  await openAgentsOverview(page);
   await page.locator(".rail-overview-section-head h2").first().waitFor();
   await page.locator("body.panel-open").waitFor({ state: "attached" });
 };

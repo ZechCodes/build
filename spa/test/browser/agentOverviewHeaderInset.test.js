@@ -1,3 +1,4 @@
+import { openAgentsOverview } from "./openAgentsOverview.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
@@ -22,7 +23,7 @@ const overviewHead = (page) => page.evaluate(() => {
 });
 
 async function openOverview(page) {
-  await page.locator("#agents-open").click();
+  await openAgentsOverview(page);
   await page.locator(".rail-overview-section-head h2").first().waitFor();
   expect(await page.locator(".rail-head .rail-who-name").textContent()).toBe("Agents");
   expect(await page.locator(".rail-head .rail-harness-icon").count()).toBe(0);

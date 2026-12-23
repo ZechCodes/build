@@ -29,10 +29,10 @@ const agentFact = (over = {}) => ({ id: AGENT, name: "Menu agent", watched: true
   last_message_at: at(-HOUR), ...over });
 const TASK_KEY = taskInboxKey(PROJECT_KEY, TASK.id);
 const AGENT_KEY = chatRowKey(PROJECT_KEY, AGENT);
-const GREETING = { api_version: "3.61.0", push_events: true,
+const GREETING = { api_version: "3.62.0", push_events: true,
   capabilities: ["tasks.watching", "workspace.set_locked", "inbox.snooze", "inbox.completeChat"],
   tasks: { watching: true }, workspaces: { setLocked: true } };
-const OLDER = { ...GREETING, api_version: "3.60.0", capabilities: ["tasks.watching"], workspaces: {} };
+const OLDER = { ...GREETING, api_version: "3.61.0", capabilities: ["tasks.watching"], workspaces: {} };
 
 let modules, answers, greeting;
 const call = vi.fn((method, params) => {

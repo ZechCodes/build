@@ -757,7 +757,14 @@ async fn terminal_echo_and_application_delivery_continue_during_voice() {
     let voice = tokio::spawn(async move {
         let permit = service.reserve().unwrap();
         let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
-        service.run(&mut socket, permit, || true).await;
+        service
+            .run(
+                &mut socket,
+                permit,
+                crate::voice::ToolDefinitions::default(),
+                || true,
+            )
+            .await;
     });
     let mut browser = WebSocketStream::from_raw_socket(browser, Role::Client, None).await;
     let ready = voice_message(&mut browser).await;

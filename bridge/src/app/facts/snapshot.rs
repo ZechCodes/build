@@ -29,6 +29,25 @@ pub(in crate::app) struct PushFacts {
     pub(super) summaries: BTreeMap<String, (String, Vec<PathBuf>)>,
 }
 
+impl PushFacts {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 6] {
+        let mut tail_items = 0;
+        let mut edited_items = 0;
+        for thread in self.threads.values().flatten() {
+            tail_items += thread.items.len();
+            edited_items += thread.external.len();
+        }
+        [
+            ("push_checkout_subjects", self.subjects.len()),
+            ("push_checkout_observations", self.observed.len()),
+            ("push_state_rows", self.states.len()),
+            ("push_terminal_rows", self.terminals.len()),
+            ("push_thread_items", tail_items),
+            ("push_edited_thread_items", edited_items),
+        ]
+    }
+}
+
 #[cfg(test)]
 impl PushFacts {
     pub(in crate::app) fn state_for_test(&self, owner: &str) -> Option<SharedJson> {

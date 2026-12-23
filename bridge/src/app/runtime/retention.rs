@@ -243,6 +243,162 @@ mod tests {
         AppState::new_unrooted_configured(root.join("worktrees"), "main", true, context)
     }
 
+    const OWNER: &str = "retention-run";
+    const AT: &str = "2026-12-14T12:00:00Z";
+    const POLICY: super::RetentionConfig = super::RetentionConfig {
+        enabled: true,
+        min_messages: 4,
+        max_messages: 4,
+        window_days: 7,
+    };
+
+    fn history_fixture(root: &std::path::Path) -> (super::AppMutex, super::Store, String) {
+        let store = super::Store::new(root.join("store")).unwrap();
+        let mut agent = crate::agent::Agent::new("agent", OWNER, Default::default(), 0, "now");
+        for _ in 0..6 {
+            agent
+                .thread
+                .post_agent("words", None, "2026-12-01T12:00:00Z");
+        }
+        let conversation = agent.thread.agent.id.clone();
+        let mut record: crate::store::PersistedRun = serde_json::from_value(json!({
+            "id":OWNER, "goal":"test", "project_path":root, "base_branch":"main",
+            "state":"Created", "branch":"retention", "worktree_name":"retention",
+            "worktree_path":root, "created_at":"now", "updated_at":"now"
+        }))
+        .unwrap();
+        record.agents = vec![agent];
+        store.save_run(&record).unwrap();
+
+        // Model a restored owner whose earlier rows are in the Store only.
+        let thread = &mut record.agents[0].thread;
+        thread.adopt_stored_tail(thread.items[4..].to_vec(), 4, thread.last_sequence());
+        let mut app = fixture(root);
+        app.store = Some(store.clone());
+        app.runs.insert(
+            OWNER.into(),
+            crate::orchestrator::ActiveRun::reattach(&record, ".build/plan.md".into()),
+        );
+        app.initialize_snapshot_projection();
+        (super::AppMutex::new(app), store, conversation)
+    }
+
+    fn sequences(page: &serde_json::Value) -> Vec<u64> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["data"]["sequence"].as_u64().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_in_flight_page_consistent_and_next_page_stops_at_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, store, conversation) = history_fixture(dir.path());
+        let context = state.lock().unwrap().thread_read_context();
+        let previous = state.read_view().load();
+        let mut reader = store.read_pool().acquire().await;
+        let page = |tx: &crate::store::ReadTransaction<'_>, params: &serde_json::Value| {
+            context.read(Some(tx), "thread.page", params).unwrap()
+        };
+        let tip = reader
+            .read(|tx| page(tx, &json!({"entity_id":OWNER, "limit":2})))
+            .unwrap();
+        assert_eq!(sequences(&tip), [5, 6]);
+        assert_eq!(tip["has_more"], true);
+
+        let earlier =
+            json!({"entity_id":OWNER, "before_sequence":tip["oldest_sequence"], "limit":10});
+        reader
+            .read(|tx| {
+                let started = page(tx, &earlier);
+                assert_eq!(sequences(&started), [1, 2, 3, 4]);
+
+                let batch = store
+                    .prune_conversation_batch(&conversation, POLICY.policy(), AT)
+                    .unwrap();
+                assert_eq!(batch.items_deleted, 2);
+                AppState::publish_pruned_boundary(
+                    &state,
+                    &conversation,
+                    batch.boundary.unwrap(),
+                    batch.items_deleted,
+                );
+                assert_eq!(
+                    page(tx, &earlier),
+                    started,
+                    "the open SQLite snapshot is consistent"
+                );
+            })
+            .unwrap();
+
+        let next = reader.read(|tx| page(tx, &earlier)).unwrap();
+        assert_eq!(sequences(&next), [3, 4]);
+        assert_eq!(next["history_start_sequence"], 3);
+        assert_eq!(next["has_more"], false);
+        let at_floor =
+            json!({"entity_id":OWNER, "before_sequence":next["oldest_sequence"], "limit":10});
+        let oldest = reader.read(|tx| page(tx, &at_floor)).unwrap();
+        assert!(sequences(&oldest).is_empty());
+
+        let latest = state.read_view().load();
+        assert_eq!(
+            sequences(&latest.history(&conversation).unwrap().render(&json!({}))),
+            [3, 4, 5, 6]
+        );
+        assert_eq!(
+            sequences(&previous.history(&conversation).unwrap().render(&json!({}))),
+            [1, 2, 3, 4, 5, 6]
+        );
+    }
+
+    #[tokio::test]
+    async fn retention_rollback_after_delete_leaves_published_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, store, conversation) = history_fixture(dir.path());
+        let state = std::sync::Arc::new(state);
+        let previous = state.read_view().load();
+        let stored = store.thread_items(&conversation).unwrap();
+        store
+            .writer_for_test()
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_retention_floor BEFORE INSERT ON conversation_retention
+                 WHEN NOT EXISTS (
+                     SELECT 1 FROM thread_items WHERE agent_id=NEW.agent_id AND sequence<3
+                 )
+                 BEGIN SELECT RAISE(ABORT, 'injected failure after retention delete'); END;",
+            )
+            .unwrap();
+
+        let failure = super::prune(
+            &std::sync::Arc::downgrade(&state),
+            &store,
+            &conversation,
+            POLICY,
+            AT,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .contains("injected failure after retention delete"),
+            "{failure}",
+        );
+        assert_eq!(store.thread_items(&conversation).unwrap(), stored);
+        assert!(store
+            .thread_retention_boundary(&conversation)
+            .unwrap()
+            .is_none());
+        let latest = state.read_view().load();
+        assert!(std::sync::Arc::ptr_eq(&latest, &previous));
+        assert_eq!(
+            sequences(&latest.history(&conversation).unwrap().render(&json!({}))),
+            [1, 2, 3, 4, 5, 6]
+        );
+    }
+
     #[test]
     fn config_is_preserved_by_settings_persistence_and_invalid_config_refused() {
         let dir = tempfile::tempdir().unwrap();

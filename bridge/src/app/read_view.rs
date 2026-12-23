@@ -78,6 +78,24 @@ pub(in crate::app) struct ReadView {
 }
 
 impl ReadView {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 4] {
+        let items = self
+            .histories
+            .values()
+            .filter_map(|history| history.value.as_deref())
+            .map(history::SharedHistory::item_count)
+            .sum::<usize>();
+        [
+            ("published_chunk_keys", self.chunks.len()),
+            ("published_history_keys", self.histories.len()),
+            ("published_history_items", items),
+            (
+                "published_history_inline_bytes",
+                items.saturating_mul(history::HISTORY_ITEM_INLINE_BYTES),
+            ),
+        ]
+    }
+
     pub fn get_shared(&self, method: &'static str, owner: &str) -> Option<&SharedJson> {
         self.chunks
             .get(&ReadKey::new(method, owner))?

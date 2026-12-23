@@ -395,7 +395,7 @@ const sourceFingerprintParts = {
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
   // #289: The combined rail also paints the cached Secrets panel before the roster read (#1817); no new RPC method or producer.
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
-  "core/agentRail.js": ["5b09011a", "5d25cb71", "5f56ebec", "03ed4535", "fcb797dc", "c8d6edb2", "e7b03607", "73cd924e"],
+  "core/agentRail.js": ["14098fe4", "a716bf97", "d9815cce", "6fed5d4a", "bcfa76c6", "3220b519", "12e89a91", "eef13386"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.

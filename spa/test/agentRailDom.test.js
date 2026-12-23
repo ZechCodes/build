@@ -4577,7 +4577,7 @@ describe("the conversation panel", () => {
 
     /** The first agent's words are drawn, however many turns the disk took. */
     const firstWords = async () => {
-      await vi.waitFor(() => expect(panel().textContent).toContain("words from ag-1"));
+      await waitForRailPaint(() => expect(panel().textContent).toContain("words from ag-1"));
       await flush();
     };
 

@@ -355,8 +355,8 @@ const sourceFingerprintParts = {
   // and environment edits require a fresh capable greeting and publish cache
   // projections. Archive retries retain only an opening-owned in-flight latch;
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
-  // #261: only composer selectors changed; RPC call sites and params are unchanged.
-  "core/archivedProjectView.js": ["718238af", "4904c18b", "8f88c30a", "459a8235", "b797839f", "0ef5d1e3", "c16df600", "25b9e355"],
+  // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
+  "core/archivedProjectView.js": ["e19327af", "ce98f93f", "8ef66156", "ca8f485a", "c619bb03", "0fd1ddb8", "33c445ed", "c5df52fc"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -366,7 +366,8 @@ const sourceFingerprintParts = {
   "core/sourceOwnership.js": ["4dc6b96f", "5e384a49", "1765f57d", "c78540f8", "5cb6e253", "d7e82c0f", "80b93292", "b28dfe55"],
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
-  "app.js": ["9a9d7194", "1e621f3d", "1e91292d", "405e317c", "ba2b727b", "2557c955", "cb0b5d77", "92d58ba7"],
+  // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
+  "app.js": ["a8e48f57", "380c3e5d", "db85d32f", "61dcc2b5", "87b6750f", "9084a6e2", "b0c625b4", "302e6894"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -393,7 +394,8 @@ const sourceFingerprintParts = {
   // #261: The composer, activity pill and voice recipient read cached state; sends keep the existing post route.
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
   // #289: The combined rail also paints the cached Secrets panel before the roster read (#1817); no new RPC method or producer.
-  "core/agentRail.js": ["25e43cae", "6fcdd8d6", "327e834b", "bfc6a258", "cd8d1438", "cb42615e", "3b0d728b", "58d8fc84"],
+  // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
+  "core/agentRail.js": ["5b09011a", "5d25cb71", "5f56ebec", "03ed4535", "fcb797dc", "c8d6edb2", "e7b03607", "73cd924e"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
@@ -439,7 +441,8 @@ const sourceFingerprintParts = {
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
-  "core/chatRepository.js": ["97c488ca", "62940765", "04fa7b32", "928626b2", "865451c9", "300e6772", "b1dc68a8", "acc55c44"],
+  // #296: draft joining and local delivery flags only; request methods and params are unchanged.
+  "core/chatRepository.js": ["e6d6205b", "9ded0694", "0e43e5ea", "886416e0", "a8dc3cfa", "eb17fcee", "cc8cc4a0", "a7c3d081"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["4e4482a7", "24057b98", "0a358b45", "3beeb686", "8c8c7388", "79aecece", "7b4cc21b", "75595548"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -459,7 +462,8 @@ const sourceFingerprintParts = {
   "core/deviceContexts.js": ["4bb9621e", "02c2486f", "11845c0d", "b232ee1b", "9f9b68b2", "bb315daa", "7919bd10", "5fc6006b"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
-  "core/fileDiffs.js": ["708cce52", "81bbdc00", "82791bce", "f9d05524", "b3b3b017", "d283e106", "e977da82", "b3b2707e"],
+  // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
+  "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   "core/fileDownload.js": ["e53778d8", "5f5c1cd3", "b3911bd3", "f6077ecf", "e0ca80d7", "a7c15c52", "6a9e47fb", "0a3df067"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
@@ -469,7 +473,8 @@ const sourceFingerprintParts = {
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
   "core/githubRepos.js": ["4526fb16", "bfe42e0f", "57b963ea", "fe623873", "0fe9ccce", "521ecc83", "b9117e59", "af64462f"],
-  "core/gitPane.js": ["07a15fd6", "fb3ec216", "a88b9ed9", "43db9f19", "f10f794a", "e09d35a3", "64a470cb", "9e47aabe"],
+  // #304: file rows come from one list builder; no RPC change.
+  "core/gitPane.js": ["fce28f31", "deb53fdd", "3631772f", "d17d682c", "8bd69922", "f5fbe941", "e2aad4f5", "f6464cbd"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   "core/httpBrowserEndpoint.js": ["d81dce96", "00741928", "90ab0049", "5e22803d", "f523aff7", "ed84fb4d", "c767ff20", "8145014d"],
@@ -482,9 +487,11 @@ const sourceFingerprintParts = {
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
-  "core/inboxCreate.js": ["775593a0", "6f0cc5f9", "5dbf9ae8", "afd98f0e", "612599d2", "041e23f9", "81db1987", "b3527fa8"],
+  // #283: other-draft list and local draft store wiring only; no request changed.
+  "core/inboxCreate.js": ["42cfc15c", "2f7c0fbd", "489dda35", "68631652", "2b86e3f2", "8391ff6d", "4e596e55", "aa90bf9d"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
-  "core/inboxCreateAgent.js": ["8dfd4ece", "01ecd78f", "0146ca9d", "c86add7f", "77ec53e1", "de323cc4", "5ba9a957", "56c3d66a"],
+  // #296: keeps agent.add's answer in memory; the request is unchanged.
+  "core/inboxCreateAgent.js": ["07d24092", "015bcc94", "15012145", "0168ae3b", "eec13aac", "84acd2cb", "7d0b448c", "e2449b98"],
   "core/inboxCreateTaskPanel.js": ["a0bf6120", "2b515165", "b912185c", "708dc902", "e9f80a5e", "7c54cc52", "420f6b58", "321774b2"],
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
   "core/inboxCreateWorkspace.js": ["485295b1", "f83cb24a", "3083c57d", "68ce95c2", "72cbaf60", "debeac06", "d9223f3d", "d853d385"],
@@ -575,7 +582,8 @@ const sourceFingerprintParts = {
   // Inbox marking uses existing thread seen and tasks.read_through operations.
   // Task chat shares its page's read cursors, ask, comment, body and attachment routes.
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
-  "core/conversationHost.js": ["6dc0de07", "33228c01", "1e8baec8", "76be2a71", "bc81b379", "ea5fa704", "9ee4e7ad", "9e718e6d"],
+  // #303: the unread Back badge follows a local count; no RPC or method producer.
+  "core/conversationHost.js": ["51821759", "988a3c41", "d6a9db57", "bbd0b024", "64b1fe25", "f0ac4f0b", "6e70264c", "83f52755"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

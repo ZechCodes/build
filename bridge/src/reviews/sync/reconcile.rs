@@ -28,11 +28,21 @@ pub fn reconcile(store: &Store, task_id: &str) -> Result<SyncResult, String> {
 
 /// Explicit publication records the authenticated caller as snapshot author.
 pub fn reconcile_as(store: &Store, task_id: &str, actor: Actor) -> Result<SyncResult, String> {
-    reconcile_with_wait(store, task_id, Duration::from_secs(2), &actor)
+    reconcile_with_wait(store, task_id, Duration::from_secs(2), &actor, |_| {})
 }
 
-pub(crate) fn reconcile_background(store: &Store, task_id: &str) -> Result<SyncResult, String> {
-    reconcile_with_wait(store, task_id, Duration::ZERO, &Actor::Build)
+pub(crate) fn reconcile_background(
+    store: &Store,
+    task_id: &str,
+    before_changes: impl FnOnce(&SyncResult),
+) -> Result<SyncResult, String> {
+    reconcile_with_wait(
+        store,
+        task_id,
+        Duration::ZERO,
+        &Actor::Build,
+        before_changes,
+    )
 }
 
 fn reconcile_with_wait(
@@ -40,6 +50,7 @@ fn reconcile_with_wait(
     task_id: &str,
     wait: Duration,
     actor: &Actor,
+    before_changes: impl FnOnce(&SyncResult),
 ) -> Result<SyncResult, String> {
     let task = store
         .load_tracker_task(task_id)
@@ -66,6 +77,9 @@ fn reconcile_with_wait(
         }
         return Ok(result);
     }
+    // A panic after a durable change can leave the next reconciliation a
+    // no-op. Give the worker enough identity to reread and publish that save.
+    before_changes(&result);
     let (mut journal, current, recovered) = match prepare(store, &review, wait) {
         Ok(prepared) => prepared,
         Err(error) => return preparation_failure(store, &review, result, error),

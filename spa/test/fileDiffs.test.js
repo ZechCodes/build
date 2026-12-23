@@ -366,4 +366,121 @@ describe("createFileDiffs", () => {
     expect(diffs.bodyOf("a.js")).toBeUndefined();
     diffs.dispose();
   });
+
+  // Two files whose native names display alike share one readable path, and a
+  // bridge that cannot tell which is meant says so instead of picking one.
+  describe("a path more than one file displays as", () => {
+    const CAFE = "caf\ufffd.txt";
+    const ambiguousFile = (path) => ({ path, content_key: "", patch: "", truncated: false, ambiguous: true });
+    const AMBIGUOUS_BODY = { content_key: "", patch: "", truncated: false, ambiguous: true };
+    const open = new Set([CAFE, "a.js"]);
+    const shape = (statusKey, files) => ({ ...status(files), status_key: statusKey });
+    const oneRow = (statusKey, contentKey = "key-one") =>
+      shape(statusKey, [statusFile(CAFE, contentKey), statusFile("a.js", "key-a")]);
+
+    /** A bridge whose collision a test clears by naming the file left. */
+    const collidingWire = (calls, left = { key: null }) =>
+      vi.fn(async (_method, params) => {
+        calls.push(params);
+        return {
+          files: params.paths.map((path) => {
+            if (path !== CAFE) return { path, ...bodyFor(path, "key-a") };
+            return left.key ? { path, ...bodyFor(path, left.key) } : ambiguousFile(path);
+          }),
+        };
+      });
+
+    it("replaces a stale cached patch with the bridge's ambiguous answer, and keeps the rest of the batch", async () => {
+      await cache.writeCached(address(CAFE), bodyFor(CAFE, "older"));
+      const calls = [];
+      const diffs = mountDiffs(collidingWire(calls));
+      await diffs.sync({ status: oneRow("s1"), openPaths: open });
+      expect(diffs.bodyOf(CAFE)).toEqual(AMBIGUOUS_BODY);
+      expect((await cache.readCached(address(CAFE))).value).toEqual(AMBIGUOUS_BODY);
+      expect(diffs.bodyOf("a.js")).toEqual(bodyFor("a.js", "key-a"));
+      diffs.dispose();
+    });
+
+    it("asks once per status, then reads the file afresh when the collision clears", async () => {
+      const calls = [];
+      const left = { key: null };
+      const diffs = mountDiffs(collidingWire(calls, left));
+      const asked = () => calls.filter((params) => params.paths.includes(CAFE)).length;
+      for (let poll = 0; poll < 3; poll++) await diffs.sync({ status: { ...oneRow("s1") }, openPaths: open });
+      expect(asked()).toBe(1);
+
+      await diffs.sync({ status: oneRow("s2"), openPaths: open }); // moved, still colliding
+      await diffs.sync({ status: oneRow("s2"), openPaths: open });
+      expect(asked()).toBe(2);
+
+      left.key = "key-one";
+      await diffs.sync({ status: oneRow("s3"), openPaths: open });
+      expect(diffs.bodyOf(CAFE)).toEqual(bodyFor(CAFE, "key-one"));
+      await diffs.sync({ status: oneRow("s3"), openPaths: open });
+      expect(asked()).toBe(3);
+      diffs.dispose();
+    });
+
+    it("asks afresh over an ambiguous answer an earlier session cached", async () => {
+      await cache.writeCached(address(CAFE), AMBIGUOUS_BODY);
+      const calls = [];
+      const diffs = mountDiffs(collidingWire(calls, { key: "key-one" }));
+      await diffs.sync({ status: oneRow("s1"), openPaths: new Set([CAFE]) });
+      expect(calls).toHaveLength(1);
+      expect(diffs.bodyOf(CAFE)).toEqual(bodyFor(CAFE, "key-one"));
+      diffs.dispose();
+    });
+
+    it("never asks for a path the status itself shows twice, and drops the patch cached under it", async () => {
+      await cache.writeCached(address(CAFE), bodyFor(CAFE, "key-one"));
+      const calls = [];
+      const diffs = mountDiffs(collidingWire(calls, { key: "key-one" }));
+      const twoRows = shape("s1", [statusFile(CAFE, "key-one"), statusFile(CAFE, "key-two"), statusFile("a.js", "key-a")]);
+      expect(fileDiffs.pathsToFetch(twoRows, { openPaths: open })).toEqual(["a.js"]);
+      await diffs.sync({ status: twoRows, openPaths: open });
+      expect(calls.map((params) => params.paths)).toEqual([["a.js"]]);
+      expect(diffs.bodyOf(CAFE)).toEqual(AMBIGUOUS_BODY);
+
+      // The row left keeps its content key, which the dropped patch also wore.
+      await diffs.sync({ status: oneRow("s2"), openPaths: open });
+      expect(calls.at(-1).paths).toEqual([CAFE]);
+      expect(diffs.bodyOf(CAFE)).toEqual(bodyFor(CAFE, "key-one"));
+      diffs.dispose();
+    });
+
+    it("takes an answer with no flag from an older bridge as the body it always was", async () => {
+      const calls = [];
+      const diffs = mountDiffs(wireOver({ [CAFE]: "key-one" }, calls));
+      await diffs.sync({ status: oneRow("s1"), openPaths: new Set([CAFE]) });
+      await diffs.sync({ status: oneRow("s1"), openPaths: new Set([CAFE]) });
+      expect(calls).toHaveLength(1);
+      expect(diffs.bodyOf(CAFE)).toEqual(bodyFor(CAFE, "key-one"));
+      diffs.dispose();
+    });
+
+    it("drops the pages held when the next page is refused as ambiguous", async () => {
+      const whole = `${patchFor(CAFE, "first")}+second line\n+third line\n`;
+      let collides = false;
+      const calls = [];
+      const call = vi.fn(async (_method, params) => {
+        calls.push(params);
+        if (collides) return { files: [ambiguousFile(CAFE)] };
+        if (!params.range) return { files: [{ path: CAFE, content_key: "key-one", patch: whole.slice(0, 40), truncated: true }] };
+        const page = pagedAnswer(whole, params.range.offset, { version: "v-1", pageBytes: 60 });
+        return { files: [{ path: CAFE, content_key: "key-one", patch: page.patch, truncated: false, range: page.range }] };
+      });
+      const diffs = fileDiffs.createFileDiffs({ deviceId: "dev-1", entityId: "run-1", scope: { run_id: "run-1" }, call, canPage: () => true });
+      await diffs.sync({ status: oneRow("s1"), openPaths: new Set([CAFE]) });
+      expect(diffs.bodyOf(CAFE).pages.complete).toBe(false);
+
+      collides = true;
+      expect(await diffs.more(CAFE)).toBe(false);
+      expect(diffs.bodyOf(CAFE)).toEqual(AMBIGUOUS_BODY);
+      const asked = calls.length;
+      expect(await diffs.more(CAFE)).toBe(false);
+      await diffs.sync({ status: oneRow("s1"), openPaths: new Set([CAFE]) });
+      expect(calls).toHaveLength(asked);
+      diffs.dispose();
+    });
+  });
 });

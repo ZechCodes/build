@@ -132,10 +132,6 @@
 }
 .composer-previews .composer-chip.uploading > * { opacity:.35; }
 .composer-previews .composer-chip.failed { border-color:var(--red); box-shadow:inset 0 0 0 1px var(--red); }
-/* A picture's Remove stands beside its tile, never over it, so a tap meant for
-   the preview cannot take the file off. */
-.composer-previews .composer-chip-remove[data-remove-index] { width:24px; height:34px; margin-left:-4px; }
-.composer-previews .composer-chip-remove[data-remove-index]:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
 @keyframes composer-chip-turn { to { transform:rotate(360deg); } }
 .thread-composer > .hint { flex:none; padding:0 6px 4px; color:var(--dim); font-size:11.5px; line-height:1.35; overflow-wrap:anywhere; }
 .thread-composer > .hint:empty { display:none; }
@@ -170,7 +166,6 @@
 @media (pointer:coarse) {
   .composer-option { min-height:44px; }
   .composer-popover .btn.mini { min-height:36px; }
-  .composer-previews .composer-chip-remove[data-remove-index] { width:36px; height:36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-voice, .composer-tip, .composer-row .composer-send svg, .composer-voice-dot, .composer-previews .composer-chip.uploading::after { animation:none; }

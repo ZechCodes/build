@@ -210,17 +210,21 @@ fn git_finish_blockers(summary: &Value, has_repositories: bool) -> Vec<&'static 
 /// exists on that branch, and no run owns its lifecycle.
 pub(in crate::app) const CHECKOUT_IDLE_STATE: &str = "idle";
 
+pub(in crate::app) fn elapsed_now() -> time::OffsetDateTime {
+    #[cfg(test)]
+    if let Some(now) = crate::app::snapshot_projection::work_counts::elapsed_clock::now() {
+        return now;
+    }
+    time::OffsetDateTime::now_utc()
+}
+
 /// Whole seconds between an RFC 3339 timestamp and now, never negative.
 /// `None` when the timestamp cannot be parsed.
-pub(in crate::app) fn seconds_since(started_at: &str) -> Option<u64> {
+pub(in crate::app) fn seconds_since_at(started_at: &str, now: time::OffsetDateTime) -> Option<u64> {
     let started =
         time::OffsetDateTime::parse(started_at, &time::format_description::well_known::Rfc3339)
             .ok()?;
-    Some(
-        (time::OffsetDateTime::now_utc() - started)
-            .whole_seconds()
-            .max(0) as u64,
-    )
+    Some((now - started).whole_seconds().max(0) as u64)
 }
 
 impl WorkItemStat {
@@ -1048,10 +1052,10 @@ impl AppState {
             unread: self.unread_for(run_id, thread),
             working,
             working_time: working
-                .then(|| self.working_since_for(run_id, thread))
+                .then(|| self.snapshot_branch_working_since(run_id))
                 .flatten()
                 .map(|since| {
-                    let seconds = seconds_since(&since);
+                    let seconds = seconds_since_at(&since, self.snapshot_elapsed_now());
                     (since, seconds)
                 }),
             resume_at: self.branch_resume_at(run_id),
@@ -1216,6 +1220,14 @@ impl AppState {
             .filter_map(|agent| agent.working_since.as_deref())
             .min()
             .map(str::to_string)
+    }
+
+    pub(in crate::app) fn snapshot_branch_working_since(&self, owner: &str) -> Option<String> {
+        let sample = || self.working_since_for(owner, None);
+        match self.snapshot_ownership_context() {
+            Some(context) => context.rendering.working_clock(owner, sample),
+            None => sample(),
+        }
     }
 
     pub(in crate::app) fn entity_agents_working(&self, entity_id: &str) -> bool {

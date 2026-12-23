@@ -21,6 +21,8 @@ use std::time::Duration;
 
 const METHOD: &str = "secrets.edit";
 const SECRET_ID: &str = "sec_44444444-4444-4444-8444-444444444444";
+// Durable fixture writes and dispatcher scheduling share the test host.
+const RTC_EDIT_WATCHDOG: Duration = Duration::from_secs(30);
 
 async fn edit_request(router: &Router, session: &str, body: Body) -> Response {
     let mut request = Request::post(format!("/v1/secrets/{SECRET_ID}/edits"))
@@ -320,14 +322,14 @@ impl Fixture {
             .request(&self.rtc, sink, None)
             .unwrap();
         let mut call = self.execution.submit(request, invocation).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), call.reply())
+        tokio::time::timeout(RTC_EDIT_WATCHDOG, call.reply())
             .await
-            .unwrap()
-            .unwrap();
+            .expect("RTC secret edit exceeded the test watchdog")
+            .expect("RTC secret edit closed before delivering a reply");
         serde_json::from_slice(
             received
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
+                .recv_timeout(RTC_EDIT_WATCHDOG)
+                .expect("RTC secret edit completed without a reply in the sink")
                 .bytes(),
         )
         .unwrap()

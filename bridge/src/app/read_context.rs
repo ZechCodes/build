@@ -72,6 +72,14 @@ impl ReadContext {
         self.scope_owners.workspace_owner(id)
     }
 
+    pub(in crate::app) fn conversation_target(
+        &self,
+        owner: &str,
+        agent: &str,
+    ) -> Option<IssuedCodingAddress> {
+        Some(self.addresses.resolve(owner, Some(agent)).ok()?.issued)
+    }
+
     /// Discover from one published revision. A collision, retired sibling
     /// with the same bare ID or inconsistent binding requires Device.
     pub(in crate::app) fn delivery_owners(
@@ -252,15 +260,20 @@ impl AppState {
         self.publish_read_metadata_only();
     }
 
-    pub(in crate::app) fn publish_read_metadata_observed(&self, timing: &mut BoardNoticeTiming) {
+    pub(in crate::app) fn publish_read_metadata_observed(
+        &self,
+        timing: &mut BoardNoticeTiming,
+        refill: Option<&str>,
+    ) -> bool {
         let ownership = timing.measure(BoardNoticePhase::SnapshotPrepare, || {
             self.begin_snapshot_ownership()
         });
-        self.publish_snapshot_projection_observed(timing);
+        let published = self.publish_snapshot_projection_observed(timing, refill);
         timing.measure(BoardNoticePhase::ReadMetadata, || {
             self.publish_read_metadata_only();
             drop(ownership);
         });
+        published
     }
 
     /// Refresh admission metadata after a separately prepared publication.

@@ -426,6 +426,46 @@ impl Store {
             .filter_map(|(id, raw)| serde_json::from_str(&raw).ok().map(|value| (id, value)))
             .collect()
     }
+
+    /// Commit a scoped read without replacing timestamps from the off-lock
+    /// terminal writer. Device-sync reads this same transaction's row.
+    pub(crate) fn save_seen_attention(
+        &self,
+        owner: &str,
+        seen: &Attention,
+        reader: Option<&str>,
+    ) -> Result<Attention, StoreError> {
+        self.in_transaction(|tx| {
+            let raw: Option<String> = tx
+                .query_row(
+                    "SELECT record FROM attention WHERE entity_id = ?1",
+                    [owner],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let previous: Option<Attention> = raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            let mut next = previous.as_ref().unwrap_or(seen).clone();
+            next.seen_state_at.clone_from(&seen.seen_state_at);
+            if let Some(agent) = reader {
+                next.read_through(agent, seen.cursor_for(agent));
+            }
+            if previous.as_ref() != Some(&next) {
+                super::sync::touch_device_owner(tx, owner)?;
+                tx.execute(
+                    "INSERT INTO attention (entity_id, record) VALUES (?1, ?2) \
+                     ON CONFLICT(entity_id) DO UPDATE SET record = excluded.record",
+                    rusqlite::params![
+                        owner,
+                        serde_json::to_string(&next).expect("attention serializes")
+                    ],
+                )?;
+            }
+            Ok(next)
+        })
+    }
+
     /// Persist the attention map, pruned to `live` — ids that no longer exist
     /// (a deleted run, a removed worktree) drop out, so the table tracks the
     /// world rather than growing forever.

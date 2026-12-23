@@ -47,7 +47,7 @@ import { createCommentLayer } from "./changesComments.js";
 import { changedSinceChangeset, stampChangeset } from "./reviewMemory.js";
 import { createFileFolds, fileKey, pathOf } from "./diff.js";
 import { fileFoldOf, pagesNoticeHtml, stackClaims } from "./diffRender.js";
-import { fileStackEntries, fileViewFromStatus } from "./fileEntries.js";
+import { fileStackEntries, fileViewsFromStatus } from "./fileEntries.js";
 import { watchEditedTimes } from "./editedTime.js";
 import { createFileDiffs } from "./fileDiffs.js";
 import { timedPaint } from "./paintTiming.js";
@@ -961,7 +961,7 @@ export function mountGitPane(
     const files = lastStatus.files || [];
     if (files === uncommittedSource) return uncommittedSourceViews;
     uncommittedSource = files;
-    uncommittedSourceViews = files.map(fileViewFromStatus);
+    uncommittedSourceViews = fileViewsFromStatus(files);
     return uncommittedSourceViews;
   };
 

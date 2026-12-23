@@ -620,6 +620,59 @@ mod tests {
     }
 
     #[test]
+    fn file_save_fences_a_delayed_probe_from_an_aliased_nested_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = init_repo_named(dir.path(), "repo");
+        let nested = repo.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("notes.txt"), "before").unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&nested, &alias).unwrap();
+        let mut app = test_app(dir.path());
+        let project = app.add_project(repo, "main".into());
+        let mut sources = app.projects.get(&project).unwrap().sources.clone();
+        sources.push(crate::app::projects::ProjectSource::added(
+            "source-2".into(),
+            "Nested source".into(),
+            "nested".into(),
+            alias.clone(),
+            false,
+            "main".into(),
+        ));
+        assert!(app.projects.set_sources(&project, sources));
+        let source = app
+            .projects
+            .get(&project)
+            .unwrap()
+            .sources
+            .iter()
+            .find(|source| source.id == "source-2")
+            .expect("nested source is registered");
+        let entity = crate::changes::project_source_entity_id(
+            &project,
+            &source.id,
+            &source.path.display().to_string(),
+        );
+        let state = app.shared();
+        let handler = AppState::handler(Arc::clone(&state));
+        let (sink, delayed) = paused_observation(&state, &entity);
+
+        call(
+            &handler,
+            "fs.write",
+            json!({
+                "project_id": project, "path": "nested/notes.txt",
+                "content_b64": crate::encoding::b64encode(b"after"),
+                "expected_revision": crate::scoped_file::revision_hex(b"before"),
+            }),
+        );
+
+        assert!(!delayed.request.is_current(&sink.view.load().facts));
+        sink.apply(vec![delayed]);
+        assert!(!sink.view.load().facts.observed.contains_key(&entity));
+    }
+
+    #[test]
     fn mutating_a_workspace_dependency_rejects_an_older_summary_probe() {
         let dir = tempfile::tempdir().unwrap();
         let first = init_repo_named(dir.path(), "first");

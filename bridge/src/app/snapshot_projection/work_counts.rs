@@ -5,6 +5,7 @@ use std::cell::Cell;
 pub(in crate::app) struct Counts {
     pub branches: usize,
     pub run_rows: usize,
+    pub workspace_list_rows: usize,
     pub watched_tasks: usize,
     pub watched_at_review_load: Option<usize>,
     pub agents: usize,
@@ -14,7 +15,7 @@ pub(in crate::app) struct Counts {
     pub workspace_details_full: usize,
     pub workspace_details_scoped: usize,
 }
-thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts { branches: 0, run_rows: 0, watched_tasks: 0, watched_at_review_load: None, agents: 0, owner_candidates: 0, external_candidates: 0, history_updates: 0, workspace_details_full: 0, workspace_details_scoped: 0 }) }; }
+thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts { branches: 0, run_rows: 0, workspace_list_rows: 0, watched_tasks: 0, watched_at_review_load: None, agents: 0, owner_candidates: 0, external_candidates: 0, history_updates: 0, workspace_details_full: 0, workspace_details_scoped: 0 }) }; }
 
 pub(in crate::app) fn workspace_details(full: bool) {
     COUNTS.with(|held| {
@@ -37,6 +38,38 @@ pub(in crate::app) fn run_row() {
     let mut count = COUNTS.get();
     count.run_rows += 1;
     COUNTS.set(count);
+}
+
+pub(in crate::app) fn workspace_list_row() {
+    let mut count = COUNTS.get();
+    count.workspace_list_rows += 1;
+    COUNTS.set(count);
+}
+
+pub(in crate::app) mod elapsed_clock {
+    use std::cell::Cell;
+    use time::OffsetDateTime;
+
+    thread_local! {
+        static NOW: Cell<Option<OffsetDateTime>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::app) fn now() -> Option<OffsetDateTime> {
+        NOW.get()
+    }
+
+    pub(in crate::app) fn at<T>(now: OffsetDateTime, work: impl FnOnce() -> T) -> T {
+        struct Restore(Option<OffsetDateTime>);
+
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                NOW.set(self.0);
+            }
+        }
+
+        let _restore = Restore(NOW.replace(Some(now)));
+        work()
+    }
 }
 
 pub(in crate::app) fn watched_task() {

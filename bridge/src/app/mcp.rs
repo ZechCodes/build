@@ -261,10 +261,14 @@ pub(in crate::app) async fn apply_off_the_socket(
     let dispatch_scope = deferred.dispatch_scope();
     loop {
         let waiting = WaitTimer::start();
+        #[cfg(test)]
+        let scope_trace = super::scopes::ScopeTraceContext::current();
         let (done, pool_wait) = turn
             .aside(
                 timer,
                 tokio::task::spawn_blocking(move || {
+                    #[cfg(test)]
+                    let _scope_trace = scope_trace.map(|context| context.enter());
                     let waited = waiting.elapsed();
                     (deferred.run(), waited)
                 }),
@@ -377,6 +381,15 @@ async fn answer_off_the_workers(
     let waiting = WaitTimer::start();
     off_the_workers(move || {
         timer.record_pool_wait(waiting.elapsed());
+        #[cfg(test)]
+        let _scope_trace = state.scopes().trace_enabled().then(|| {
+            use super::scopes::{ScopeTraceContext, ScopeTracePhase};
+            ScopeTraceContext {
+                request_id: crate::timing::mcp_reservation_request_id(),
+                phase: ScopeTracePhase::Action,
+            }
+            .enter()
+        });
         crate::timing::driving_runtime(|| {
             runtime.block_on(handle_authenticated_mcp_frame(
                 &state, &frame, &timer, &mut turn,

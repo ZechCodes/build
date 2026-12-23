@@ -330,9 +330,18 @@ fn same_identity(left: &Metadata, right: &Metadata) -> bool {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::reviews::sync) static PANIC_AFTER_COMMIT: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 pub(super) fn checkpoint(task_id: &str, phase: &str) {
     #[cfg(test)]
     {
+        if phase == "after-db" && PANIC_AFTER_COMMIT.replace(false) {
+            panic!("injected panic after review sync commit");
+        }
         if std::env::var("BUILD_REVIEW_SYNC_TEST_TASK").as_deref() != Ok(task_id) {
             return;
         }

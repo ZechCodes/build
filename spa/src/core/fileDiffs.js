@@ -34,6 +34,20 @@ export function bodyMatches(body, contentKey) {
   return Boolean(body && body.content_key === contentKey);
 }
 
+/** What is held for a path more than one file displays as: no patch, and a
+ *  key no row wears, so it never reads as any one file's body. */
+const AMBIGUOUS_BODY = Object.freeze({ content_key: "", patch: "", truncated: false, ambiguous: true });
+
+/** The paths more than one of the shape's files display as. A name that is not
+ *  UTF-8 is shown with its odd bytes replaced, so two can read the same, and
+ *  asking by path cannot say which is meant. */
+export function ambiguousPaths(status) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const path of statusPaths(status)) (seen.has(path) ? repeated : seen).add(path);
+  return repeated;
+}
+
 const nothingCached = () => undefined;
 const isOpen = (openPaths, path) => Boolean(openPaths && openPaths.has(path));
 
@@ -41,13 +55,16 @@ const isOpen = (openPaths, path) => Boolean(openPaths && openPaths.has(path));
  *
  *  An open file with no body, or one whose content moved, is fetched eagerly:
  *  it is on screen. A collapsed file waits for the reader to expand it or for
- *  the warmer to reach it in idle time.
+ *  the warmer to reach it in idle time. A path several files display as is
+ *  never worth asking for: no answer could say whose body it is.
  *
  *  `openPaths` is a Set of paths; `cached` answers the body held for a path. */
 export function pathsToFetch(status, options = {}) {
   const bodyOf = options.cached || nothingCached;
+  const ambiguous = ambiguousPaths(status);
   return filesOf(status)
-    .filter((file) => isOpen(options.openPaths, file.path) && !bodyMatches(bodyOf(file.path), file.content_key))
+    .filter((file) => isOpen(options.openPaths, file.path) && !ambiguous.has(file.path))
+    .filter((file) => !bodyMatches(bodyOf(file.path), file.content_key))
     .map((file) => file.path);
 }
 
@@ -86,6 +103,10 @@ function createFillQueue() {
  * complete }`. `more(path)` reads the page after the last one held, which only
  * a bridge announcing `bodies.pages` can answer (`canPage`); one that cannot
  * is never sent a `range`, and the cut body stays what its answer carried.
+ *
+ * A path the bridge refuses as `ambiguous` — more than one file displays as it,
+ * even where a cut or stale shape shows only one — holds a body that says so
+ * and no patch. It is asked for again once the shape moves, never before.
  */
 export function createFileDiffs({
   deviceId,
@@ -118,21 +139,41 @@ export function createFileDiffs({
   /** The page of `path`'s diff the bridge cuts from `offset`, named by the
    *  version the bridge gives the whole patch; null where the bridge cannot
    *  cut one — asked as the page is wanted, so a bridge greeted after this
-   *  checkout mounted is read on from — or where its answer is no page. */
+   *  checkout mounted is read on from — or where its answer is no page. A path
+   *  refused as ambiguous answers a page of no version, which is news the body
+   *  moved, so the reader asks for it whole and holds the refusal. */
   const readPage = async (path, offset) => {
     if (!canPage()) return null;
     const answer = await readDiff({ ...scope, paths: [path], range: { offset, bytes: BODY_PAGE_BYTES } });
     const file = (answer.files || [])[0];
+    if (file?.ambiguous) return { of: null };
     return file?.range ? pageFromAnswer(file, "patch") : null;
+  };
+
+  /** What names the shape being filled: its key, or itself where it has none. */
+  let shape = null;
+  const refusedUnder = new Map(); // path → the shape it was answered ambiguous under
+  const refused = (path) => refusedUnder.has(path) && refusedUnder.get(path) === shape;
+
+  const fetchMissing = async (paths) => {
+    const under = shape;
+    const files = (await readDiff({ ...scope, paths })).files || [];
+    for (const file of files) {
+      if (file.ambiguous) refusedUnder.set(file.path, under);
+      else refusedUnder.delete(file.path);
+    }
+    return files;
   };
 
   const bodies = createCachedBodies({
     addressOf: (path) =>
       deviceId && entityId ? { deviceId, entityId, kind: FILE_DIFF_RECORD_KIND, sub: path } : null,
-    fetchMissing: async (paths) => (await readDiff({ ...scope, paths })).files || [],
+    fetchMissing,
     valueOf: (file) => ({
       key: file.path,
-      value: { content_key: file.content_key, patch: file.patch, truncated: Boolean(file.truncated) },
+      value: file.ambiguous
+        ? AMBIGUOUS_BODY
+        : { content_key: file.content_key, patch: file.patch, truncated: Boolean(file.truncated) },
     }),
     cacheable: (body) => !body.truncated && withinBytes(body.patch, FILE_DIFF_MAX_BYTES),
     // A body over the cap, or cut, is kept in pages named by the version the
@@ -158,21 +199,32 @@ export function createFileDiffs({
     return filled;
   }
 
-  /** Which of `paths` the shape still has no matching body for. */
-  const stillWanted = (status, paths) => {
-    const wanted = new Set(pathsToFetch(status, { openPaths: new Set(paths), cached: bodyOf }));
-    return paths.filter((path) => wanted.has(path));
+  /** The open paths the shape has no matching body for, less those already
+   *  refused under it. */
+  const wantedPaths = (status, openPaths) =>
+    pathsToFetch(status, { openPaths, cached: bodyOf }).filter((path) => !refused(path));
+
+  /** Hold no patch for a path the shape itself shows more than once. Once one
+   *  file is left its key can match the patch held before, which may have been
+   *  the other's. */
+  const dropAmbiguousBodies = async (status) => {
+    for (const path of ambiguousPaths(status)) {
+      if (!bodyOf(path)?.ambiguous) await bodies.replace(path, AMBIGUOUS_BODY);
+    }
   };
 
   /** One pass over a shape: fetch what the pass is about, then — because the
    *  local cache can answer with the body a file held before its last edit —
    *  fetch again whatever came back stale. A body from the wire matches by
-   *  definition, so two goes are always enough. */
+   *  definition, or is refused, so two goes are always enough. */
   async function fill(status, { openPaths = null, budget = Infinity }) {
-    const wanted = pathsToFetch(status, { openPaths, cached: bodyOf }).slice(0, budget);
+    if (disposed) return 0;
+    shape = status?.status_key ?? status;
+    await dropAmbiguousBodies(status);
+    const wanted = wantedPaths(status, openPaths).slice(0, budget);
     if (!wanted.length || disposed) return 0;
     const filled = await fetchBatches(wanted);
-    const stale = stillWanted(status, wanted);
+    const stale = wantedPaths(status, new Set(wanted));
     return stale.length && !disposed ? filled + (await fetchBatches(stale)) : filled;
   }
 

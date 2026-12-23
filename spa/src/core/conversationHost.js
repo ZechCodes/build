@@ -12,6 +12,7 @@ import { go } from "../app.js";
 import { $ } from "../dom.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { routeProjectKey } from "./deviceKey.js";
+import { followBackBadges } from "./backBadge.js";
 import { CHAT_HEAD_LINK } from "./chatHeader.js";
 import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
 import { panelEndHtml } from "./hostedChatHead.js";
@@ -385,7 +386,7 @@ export function initConversationHost({ mountTaskChat = builtInTaskChat, navigate
   if (!element) return () => {};
   element.tabIndex = -1;
   element.addEventListener("click", onHeaderPress);
-  const stops = [subscribeLayout(sync), subscribeChat(sync)];
+  const stops = [subscribeLayout(sync), subscribeChat(sync), followBackBadges(element)];
   host = { element, mountTaskChat, navigate, showProjects };
   sync();
   return () => {

@@ -4,6 +4,7 @@
 use super::project_agent::{added_project, workspace};
 use super::tracker::{filed, tracked};
 use super::*;
+use crate::app::read_view::{ReadView, ReadViewSlot, SnapshotDelta};
 use crate::mcp::{DoneReport, DoneStatus};
 
 fn task_id(task: &Value) -> String {
@@ -196,9 +197,23 @@ fn a_change_reaches_every_tracker_but_the_agent_that_made_it() {
     for who in [&actor, &watcher] {
         set_task_tracking(&mut state, &id, &who.1, true);
     }
+    state.initialize_snapshot_projection();
+    let before_notice = std::rc::Rc::new(std::cell::Cell::new(false));
+    state.before_tracker_notice_save_for_test(&watcher.1, {
+        let before_notice = before_notice.clone();
+        let view = state.read_view.clone();
+        let id = id.clone();
+        let actor = actor.1.clone();
+        move || {
+            let root = view.load();
+            assert_eq!(published_task(&root, &id)["status"], "in_review");
+            assert!(published_task_action(&root, &actor, &id, "moved"));
+            before_notice.set(true);
+        }
+    });
 
     // The actor moves it through its own tool, so the bridge knows who acted.
-    state
+    let reply = state
         .on_agent_mcp_action(
             &actor.0,
             &actor.1,
@@ -209,6 +224,11 @@ fn a_change_reaches_every_tracker_but_the_agent_that_made_it() {
             },
         )
         .expect("the actor moves its task");
+    assert!(
+        before_notice.get(),
+        "the recipient's notice reached its save"
+    );
+    assert_eq!(reply["task"]["status"], "in_review");
 
     let told = notices(&mut state, &watcher.0, &watcher.1);
     assert_eq!(told.len(), 1, "one notice per change: {told:?}");
@@ -1026,6 +1046,60 @@ fn a_complete_holding_a_different_set_reminds_again() {
 
 // ------------------------------------------ the agent says what it did ---
 
+fn published_task(root: &ReadView, task: &str) -> Value {
+    let board = root.get("board.list", "").unwrap();
+    board["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task_id"] == task)
+        .unwrap_or_else(|| panic!("task {task} missing from the published board"))
+        .clone()
+}
+
+fn published_task_action(root: &ReadView, agent: &str, task: &str, action: &str) -> bool {
+    let page = root.history(agent).unwrap().render(&json!({"limit": 50}));
+    page["items"].as_array().unwrap().iter().any(|item| {
+        let recorded = &item["data"]["task_action"];
+        recorded["action"] == action && recorded["task_id"] == task
+    })
+}
+
+fn task_installs<T>(state: &mut AppState, write: impl FnOnce(&mut AppState) -> T) -> (T, u64) {
+    let clock = state.frame_clock.clone();
+    let samples = clock.capture_phases();
+    let timer = clock.frame("test.task_write");
+    let reply = timer.sample_read_work(|| write(state));
+    let installs = samples.snapshot()["test.task_write"]["publication.install"]["count"]
+        .as_u64()
+        .unwrap_or(0);
+    (reply, installs)
+}
+
+fn agent_task_tool_with_one_install(
+    state: &mut AppState,
+    agent: &(String, String),
+    action: crate::mcp::BridgeAction,
+    expected: &str,
+) -> Value {
+    let (reply, installs) = task_installs(state, |state| {
+        state.on_agent_mcp_action(&agent.0, &agent.1, action)
+    });
+    let reply = reply.unwrap_or_else(|why| panic!("{expected}: {why}"));
+    assert_eq!(installs, 1, "{expected}");
+    reply
+}
+
+fn reject_next_owner_snapshot(view: ReadViewSlot) {
+    crate::app::transactions::save_probe::on_next_save(move || {
+        let root = view.load();
+        // The inline finisher prepared its candidate before reaching SQLite.
+        // Advance its base so the candidate's whole install is rejected.
+        assert!(view
+            .publish_delta(SnapshotDelta::new(view.next_version()).set_facts(root.facts.clone())));
+    });
+}
+
 /// The `task_action` messages on one agent's own conversation.
 fn said(state: &mut AppState, entity_id: &str, agent_id: &str) -> Vec<Value> {
     let page = state.handle(req(
@@ -1051,26 +1125,38 @@ fn each_tool_posts_one_message_saying_what_the_agent_did() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
+    // Show the created task on the board using the device preference.
+    // An explicit notify_user also writes a separate watch event.
+    state.watch_agent_filed_tasks = true;
+    state.initialize_snapshot_projection();
 
-    let filed_by_agent = state
-        .on_agent_mcp_action(
-            &who.0,
-            &who.1,
-            crate::mcp::BridgeAction::TrackerCreateTask {
-                title: "Kanban drag".into(),
-                body: None,
-                status: None,
-                labels: Vec::new(),
-                priority: None,
-                track: None,
-                attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
-                placement: Default::default(),
-            },
-        )
-        .expect("an agent files a task");
+    let filed_by_agent = agent_task_tool_with_one_install(
+        &mut state,
+        &who,
+        crate::mcp::BridgeAction::TrackerCreateTask {
+            title: "Kanban drag".into(),
+            body: None,
+            status: None,
+            labels: Vec::new(),
+            priority: None,
+            // Match the timing cohort and measure the create without a
+            // separate tracking write.
+            track: Some(false),
+            attachments: Vec::new(),
+            notify_user: None,
+            mention_user: None,
+            placement: Default::default(),
+        },
+        "created",
+    );
     let id = filed_by_agent["task"]["id"].as_str().unwrap().to_string();
+    let root = state.read_view.load();
+    assert_eq!(published_task(&root, &id)["title"], "Kanban drag");
+    assert_eq!(
+        root.get("project.list", "").unwrap()["projects"][0]["total_tasks"],
+        1
+    );
+    assert!(published_task_action(&root, &who.1, &id, "created"));
 
     for (action, expected) in [
         (
@@ -1102,9 +1188,9 @@ fn each_tool_posts_one_message_saying_what_the_agent_did() {
             "closed",
         ),
     ] {
-        state
-            .on_agent_mcp_action(&who.0, &who.1, action)
-            .unwrap_or_else(|why| panic!("{expected}: {why}"));
+        agent_task_tool_with_one_install(&mut state, &who, action, expected);
+        let root = state.read_view.load();
+        assert!(published_task_action(&root, &who.1, &id, expected));
     }
 
     let messages = said(&mut state, &who.0, &who.1);
@@ -1129,6 +1215,389 @@ fn each_tool_posts_one_message_saying_what_the_agent_did() {
     assert_eq!(first["task_action"]["number"], 1);
     assert_eq!(first["task_action"]["title"], "Kanban drag");
     assert_eq!(first["body"], "Created #1 Kanban drag");
+}
+
+#[test]
+fn a_failed_actor_message_still_publishes_the_committed_move() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    let actor = coding_agent(&mut state, &project, "actor");
+    let id = task_id(&filed(&mut state, &project, "Committed move"));
+    state.initialize_snapshot_projection();
+    let store = state.tracker_store().unwrap().clone();
+    crate::app::transactions::save_probe::on_next_save({
+        let store = store.clone();
+        move || store.fail_next_write()
+    });
+    let (reply, installs) = task_installs(&mut state, |state| {
+        state.on_agent_mcp_action(
+            &actor.0,
+            &actor.1,
+            crate::mcp::BridgeAction::TrackerMoveTask {
+                task_id: id.clone(),
+                status: "in_review".into(),
+                track: None,
+            },
+        )
+    });
+    assert_eq!(reply.unwrap()["task"]["status"], "in_review");
+    let root = state.read_view.load();
+    assert_eq!(published_task(&root, &id)["status"], "in_review");
+    assert!(!published_task_action(&root, &actor.1, &id, "moved"));
+    assert!(said(&mut state, &actor.0, &actor.1).is_empty());
+    assert_eq!(installs, 1);
+}
+
+#[tokio::test]
+async fn two_claim_releases_rebuild_the_move_before_notice() {
+    check_move_publication_after_claim_releases(2, true, ActorThread::Current);
+}
+
+#[tokio::test]
+async fn publication_recovers_after_the_write_exhausts_its_rebuilds() {
+    check_move_publication_after_claim_releases(4, false, ActorThread::Current);
+}
+
+#[tokio::test]
+async fn queued_publication_skips_the_replaced_actor_thread() {
+    check_move_publication_after_claim_releases(4, false, ActorThread::Reset);
+}
+
+#[tokio::test]
+async fn queued_publication_skips_the_removed_actor_thread() {
+    check_move_publication_after_claim_releases(4, false, ActorThread::Removed);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActorThread {
+    Current,
+    Reset,
+    Removed,
+}
+
+impl ActorThread {
+    fn change(self, app: &mut AppState, project: &str, actor: &(String, String)) {
+        match self {
+            Self::Current => {}
+            Self::Reset => {
+                let generation = app.mcp_conversation_generation(&actor.0, &actor.1).unwrap();
+                let reply = app.handle(req(
+                    "conversation.reset",
+                    json!({
+                        "project_id": project,
+                        "entity_id": actor.0,
+                        "agent_id": actor.1,
+                        "conversation_id": actor.1,
+                        "expected_thread_id": generation.thread_id,
+                    }),
+                ));
+                assert_eq!(reply["ok"], true, "{reply}");
+                assert_ne!(reply["result"]["thread_id"], generation.thread_id);
+            }
+            Self::Removed => {
+                let reply = app.handle(req(
+                    "agent.remove",
+                    json!({"entity_id": actor.0, "agent_id": actor.1}),
+                ));
+                assert_eq!(reply["ok"], true, "{reply}");
+            }
+        }
+    }
+}
+
+fn release_claims_during_task_publication(app: &AppState, project: &str, count: usize) {
+    let slot = &app.read_view;
+    let claims = (0..count)
+        .map(|index| {
+            app.lifecycle_claims
+                .reserve(
+                    crate::lifecycle::PendingRow::creating(
+                        format!("pending-{index}"),
+                        Some(project.to_owned()),
+                        format!("Pending {index}"),
+                    ),
+                    None,
+                    slot,
+                    &app.changes,
+                )
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    app.publish_snapshot_projection();
+    assert_eq!(
+        slot.load().get("board.list", "").unwrap()["pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        count
+    );
+    let board_revision = app.changes.board_revision();
+    for (index, claim) in claims.into_iter().enumerate() {
+        let changes = app.changes.clone();
+        crate::app::transactions::save_probe::before_next_snapshot_install(move || {
+            if index < 3 {
+                assert_eq!(
+                    changes.board_revision(),
+                    board_revision + index as u64,
+                    "only the released claims have notified before a rebuild"
+                );
+            }
+            drop(claim);
+        });
+    }
+}
+
+fn move_task_under_publication_contention(
+    app: &mut AppState,
+    actor: &(String, String),
+    watcher: &str,
+    task: &str,
+    before_notice: bool,
+) {
+    let observed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let expected_status = if before_notice {
+        "in_review"
+    } else {
+        "backlog"
+    };
+    app.before_tracker_notice_save_for_test(watcher, {
+        let observed = observed.clone();
+        let slot = app.read_view.clone();
+        let task = task.to_owned();
+        let agent = actor.1.clone();
+        move || {
+            let root = slot.load();
+            assert_eq!(published_task(&root, &task)["status"], expected_status);
+            assert_eq!(
+                published_task_action(&root, &agent, &task, "moved"),
+                before_notice
+            );
+            observed.set(true);
+        }
+    });
+    let (reply, installs) = task_installs(app, |app| {
+        app.on_agent_mcp_action(
+            &actor.0,
+            &actor.1,
+            crate::mcp::BridgeAction::TrackerMoveTask {
+                task_id: task.to_owned(),
+                status: "in_review".into(),
+                track: None,
+            },
+        )
+    });
+    assert_eq!(reply.unwrap()["task"]["status"], "in_review");
+    assert!(observed.get());
+    assert_eq!(
+        installs, 4,
+        "actor candidate, two rebuilds, recipient notice"
+    );
+    assert!(app.lifecycle_claims.pending_rows().is_empty());
+    assert_eq!(
+        published_task(&app.read_view.load(), task)["status"],
+        expected_status
+    );
+}
+
+fn check_move_publication_after_claim_releases(
+    rejections: usize,
+    before_notice: bool,
+    actor_thread: ActorThread,
+) {
+    use crate::changes::{Kind, Scope, SubscriptionSpec};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    state = state.with_change_window(Duration::ZERO);
+    let actor = coding_agent(&mut state, &project, "actor");
+    let watcher = coding_agent(&mut state, &project, "watcher");
+    let id = task_id(&filed(&mut state, &project, "Rebuild the move"));
+    set_task_tracking(&mut state, &id, &watcher.1, true);
+    state.initialize_snapshot_projection();
+    let store = state.tracker_store().unwrap().clone();
+    let slot = state.read_view.clone();
+    release_claims_during_task_publication(&state, &project, rejections);
+
+    let (browser, mut updates, key) = SessionSender::observable("queued-actor-thread");
+    let changes = state.changes.clone();
+    changes.subscribe(
+        &browser,
+        SubscriptionSpec {
+            id: "actor-thread".into(),
+            scope: Scope::Entity(actor.0.clone()),
+            kinds: [Kind::Thread].into_iter().collect(),
+            mode: Default::default(),
+            priority: Default::default(),
+        },
+    );
+    let clock = state.frame_clock.clone();
+
+    // Enable only the queued retry. Other publishers cannot catch up the view.
+    let state = Arc::new(crate::app::AppMutex::new(state));
+    let timer = clock.frame("test.queued_tracker_publish");
+    let mut grant = {
+        let mut app = timer.lock(&state);
+        app.self_handle = Some(Arc::downgrade(&state));
+        assert!(app
+            .facts_handle
+            .set(crate::app::facts::FactsSource::new(
+                slot.clone(),
+                Arc::downgrade(&state),
+            ))
+            .is_ok());
+        move_task_under_publication_contention(&mut app, &actor, &watcher.1, &id, before_notice);
+        crate::app::scopes::Reservation::from(app)
+    };
+
+    // Drain the notice from the write before the worker can take Device.
+    assert_eq!(changes.flush(), 1);
+    let early = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+    let early_tip = &early["items"][0]["thread"][0];
+    assert_eq!(early_tip["agent_id"], actor.1);
+    if actor_thread != ActorThread::Current {
+        let mut app = timer.lock_reserved(&state, grant);
+        actor_thread.change(&mut app, &project, &actor);
+        grant = crate::app::scopes::Reservation::from(app);
+        // Discard the reset or removal's own notification, if it sent one.
+        assert_eq!(changes.flush(), usize::from(updates.try_recv().is_ok()));
+    }
+
+    // Put the worker ahead of this test in admission order before releasing
+    // Device. The next guard is a barrier after the install and its notices.
+    state
+        .scopes()
+        .wait_for_queue_len(usize::from(!before_notice));
+    let board_revision = changes.board_revision();
+    drop(grant);
+    drop(state.lock().unwrap());
+    assert_eq!(
+        changes.board_revision(),
+        board_revision + u64::from(!before_notice)
+    );
+    let root = slot.load();
+    assert_eq!(published_task(&root, &id)["status"], "in_review");
+    let action_visible =
+        root.history(&actor.1).is_some() && published_task_action(&root, &actor.1, &id, "moved");
+    assert_eq!(action_visible, actor_thread == ActorThread::Current);
+
+    let fresh_notice = !before_notice && actor_thread == ActorThread::Current;
+    assert_eq!(changes.has_pending(), fresh_notice);
+    assert_eq!(
+        changes.flush(),
+        usize::from(fresh_notice),
+        "the open thread receives a fresh tip only for the same generation"
+    );
+    if fresh_notice {
+        let fresh = SessionSender::decrypt_push(&key, &updates.try_recv().unwrap());
+        assert_eq!(fresh["items"][0]["thread"][0]["agent_id"], actor.1);
+        assert!(
+            fresh["items"][0]["thread"][0]["last_sequence"].as_u64()
+                > early_tip["last_sequence"].as_u64()
+        );
+    }
+    let saved = store.thread_items(&watcher.1).unwrap();
+    assert_eq!(
+        saved
+            .iter()
+            .filter(|item| {
+                matches!(item, crate::thread::ThreadItem::Message(message)
+                if message.task_notice.as_ref().is_some_and(|notice| notice.action == "moved")
+                    && message.from_task.as_ref().is_some_and(|source| source.task_id == id))
+            })
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn delaying_inline_notices_keeps_the_change_bus_quiet_through_the_rebuild() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    let actor = coding_agent(&mut state, &project, "actor");
+    state.initialize_snapshot_projection();
+    let revision = state.changes.board_revision();
+    reject_next_owner_snapshot(state.read_view.clone());
+
+    state.with_delayed_mutation_notices(|state| {
+        state
+            .edit_agent_conversation(&actor.0, &actor.1, |thread, _| {
+                thread.post_agent("ordinary message", None, crate::store::now_rfc3339());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(state.changes.board_revision(), revision);
+        assert!(!state.snapshot_observations.pending_owners.is_empty());
+        state.publish_task_snapshot_projection();
+        assert!(state.snapshot_observations.pending_owners.is_empty());
+        assert_eq!(state.changes.board_revision(), revision);
+    });
+    assert!(state.changes.board_revision() > revision);
+}
+
+#[test]
+fn an_ordinary_inline_edit_keeps_its_notice_after_a_rejected_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    let actor = coding_agent(&mut state, &project, "actor");
+    state.initialize_snapshot_projection();
+    let revision = state.changes.board_revision();
+    reject_next_owner_snapshot(state.read_view.clone());
+    let (saved, installs) = task_installs(&mut state, |state| {
+        state.edit_agent_conversation(&actor.0, &actor.1, |thread, _| {
+            thread.post_agent("ordinary message", None, crate::store::now_rfc3339());
+            Ok(())
+        })
+    });
+    saved.unwrap();
+    assert_eq!(
+        installs, 1,
+        "the ordinary finisher still attempts one install"
+    );
+    assert!(state.changes.board_revision() > revision, "ordinary notice");
+    assert!(state
+        .tracker_store()
+        .unwrap()
+        .thread_items(&actor.1)
+        .unwrap()
+        .iter()
+        .any(|item| matches!(item, crate::thread::ThreadItem::Message(message) if message.body == "ordinary message")));
+}
+
+#[test]
+fn tracking_and_a_persons_move_publish_without_an_actor_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, mut state, project) = tracked(tmp.path());
+    let actor = coding_agent(&mut state, &project, "actor");
+    let id = task_id(&filed(&mut state, &project, "Tracked move"));
+    state.initialize_snapshot_projection();
+    let (tracked, installs) = task_installs(&mut state, |state| {
+        state.on_agent_mcp_action(
+            &actor.0,
+            &actor.1,
+            crate::mcp::BridgeAction::TrackerTrackTask {
+                task_id: id.clone(),
+            },
+        )
+    });
+    assert_eq!(tracked.unwrap()["task"]["trackers"], json!([actor.1]));
+    assert_eq!(
+        trackers(&mut state, &id).as_slice(),
+        std::slice::from_ref(&actor.1)
+    );
+    assert_eq!(installs, 1);
+    assert!(said(&mut state, &actor.0, &actor.1).is_empty());
+
+    let (reply, installs) = task_installs(&mut state, |state| {
+        state.handle(req(
+            "tasks.update",
+            json!({"task_id": id, "status": "in_review"}),
+        ))
+    });
+    assert_eq!(reply["result"]["task"]["status"], "in_review");
+    let root = state.read_view.load();
+    assert_eq!(published_task(&root, &id)["status"], "in_review");
+    assert_eq!(installs, 2, "task publication and the tracker's notice");
+    assert!(said(&mut state, &actor.0, &actor.1).is_empty());
 }
 
 /// A comment's message carries the id that deep-links the comment itself.

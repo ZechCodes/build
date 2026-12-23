@@ -18,6 +18,7 @@ mod anchor_commits;
 mod mcp_lists;
 mod mcp_reads;
 mod reconnect;
+mod writers_40;
 
 const WORKTREES: usize = 190;
 const CONVERSATIONS: usize = 200;
@@ -48,6 +49,21 @@ const MAX_BUSY_LOCK_WAIT_MS: f64 = 5000.0;
 const MAX_BUSY_RESPONSE_MS: f64 = 5000.0;
 const BUSY_MCP_READ_METHOD: &str = "mcp.control:get_task";
 const MAX_BUSY_MCP_READ_RESPONSE_MS: f64 = 100.0;
+
+#[derive(Clone, Copy)]
+struct BusySeed {
+    conversations: usize,
+    worktrees: usize,
+    tasks: usize,
+    maintenance_interval: Option<Duration>,
+}
+
+const STANDARD_SEED: BusySeed = BusySeed {
+    conversations: CONVERSATIONS,
+    worktrees: WORKTREES,
+    tasks: TASKS,
+    maintenance_interval: None,
+};
 
 struct Busy {
     _home: tempfile::TempDir,
@@ -87,10 +103,23 @@ impl Busy {
         history_items: usize,
         seed_reads: impl FnOnce(&mut AppState, &[(String, String)], &[String]) -> T,
     ) -> (Self, T) {
+        Self::with_seed_size(agents, body, history_items, STANDARD_SEED, seed_reads)
+    }
+
+    fn with_seed_size<T>(
+        agents: usize,
+        body: &str,
+        history_items: usize,
+        size: BusySeed,
+        seed_reads: impl FnOnce(&mut AppState, &[(String, String)], &[String]) -> T,
+    ) -> (Self, T) {
         let root = tempfile::tempdir().unwrap();
         let (home, mut app, project) = tracked(root.path());
+        if let Some(interval) = size.maintenance_interval {
+            app = app.with_snapshot_maintenance_interval_for_test(interval);
+        }
         let repo = app.project_at(0).repo_path.clone();
-        let tasks: Vec<String> = (0..TASKS)
+        let tasks: Vec<String> = (0..size.tasks)
             .map(|i| {
                 let created = app.handle(req(
                     "tasks.create",
@@ -121,9 +150,9 @@ impl Busy {
         let source = app.project_at(0).sources[0].id.clone();
         // Seed directly through persisted records. Every owner has a distinct
         // conversation and checkout; Git worktrees themselves are real.
-        for i in 1..CONVERSATIONS {
+        for i in 1..size.conversations {
             let owner = format!("run-busy-{i:03}");
-            let path = if i < WORKTREES {
+            let path = if i < size.worktrees {
                 let path = root.path().join(format!("busy-{i:03}"));
                 repository
                     .worktree(&format!("busy-{i:03}"), &path, None)
@@ -143,7 +172,7 @@ impl Busy {
             let mut record = template.clone();
             record.id = owner.clone();
             record.goal = format!("busy conversation {i}");
-            record.branch = if i < WORKTREES {
+            record.branch = if i < size.worktrees {
                 format!("busy-{i:03}")
             } else {
                 "main".into()
@@ -192,7 +221,7 @@ impl Busy {
                 )
                 .unwrap();
         }
-        assert_eq!(app.runs.len(), CONVERSATIONS);
+        assert_eq!(app.runs.len(), size.conversations);
         let seeded = seed_reads(&mut app, &owners, &tasks);
         let conversation_count = app.runs.len();
         // These sessions accept turns without spawning provider processes.
@@ -249,7 +278,7 @@ impl Busy {
                     .worktrees()
                     .unwrap()
                     .len(),
-                WORKTREES,
+                size.worktrees,
                 "actual Git worktrees exclude compatibility workspace aliases"
             );
             assert_eq!(
@@ -257,7 +286,7 @@ impl Busy {
                     .iter()
                     .filter(|(owner, _)| app.runs[owner].agents.primary().unwrap().watched)
                     .count(),
-                CONVERSATIONS
+                size.conversations
             );
         }
         let sessions = {
@@ -320,6 +349,7 @@ async fn control_agent(
     start: Arc<tokio::sync::Barrier>,
     completed: Arc<AtomicUsize>,
     samples: PhaseSamples,
+    rounds: usize,
 ) {
     let ControlIdentity {
         owner,
@@ -332,7 +362,7 @@ async fn control_agent(
     let server = tokio::spawn(handle_done_stream(state, daemon, plane));
     let mut client = tokio::io::BufReader::new(client);
     start.wait().await;
-    for round in 0..ROUNDS {
+    for round in 0..rounds {
         let actions = [
             BridgeAction::TrackerCreateTask {
                 title: format!("busy MCP task {round}"),
@@ -438,72 +468,84 @@ fn busy_rpc(
     samples: PhaseSamples,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut wire = ChannelWire::open();
-        let key = crate::transport::generate_session_key();
-        let session = format!("busy-{method}");
-        wire.open_session(
-            &intake,
-            &session,
-            &session_init(&session, intake.transport_public_key(), &key),
-        )
-        .unwrap();
-        assert!(matches!(
-            wire.outbound.try_recv(),
-            Ok(OutboundEnvelope::SessionAccept { .. })
-        ));
-        start.wait().await;
-        let mut submitted = std::collections::BTreeMap::<u64, Instant>::new();
-        for i in 0..RPC_SAMPLES {
-            let mut params = params.clone();
-            match method {
-                "tasks.review.get" => {
-                    let tasks = params.as_object_mut().unwrap().remove("task_ids").unwrap();
-                    params["task_id"] = tasks[i].clone();
-                }
-                "git.show" => params["max_bytes"] = json!(1024 + i),
-                "fs.write" => params["path"] = json!(busy_write_name(i)),
-                _ => (),
-            }
-            assert!(submitted.insert(i as u64, Instant::now()).is_none());
-            wire.accept(
-                &intake,
-                client_request(
-                    &key,
-                    &session,
-                    "data",
-                    json!({"id":i,"method":method,"params":params}),
-                ),
-            )
-            .await
-            .unwrap();
-        }
-        let mut answers = 0;
-        while answers < RPC_SAMPLES {
-            let outbound = tokio::time::timeout(REQUEST_PATIENCE, wire.outbound.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            let reply = SessionSender::decrypt_push(&key, &outbound);
-            if reply.get("accepted").is_none() {
-                let id = reply["id"]
-                    .as_u64()
-                    .expect("a final reply names its request");
-                let requested_at = submitted
-                    .remove(&id)
-                    .expect("each submitted request has exactly one reply");
-                samples.record_client_total(method, requested_at.elapsed());
-                assert_eq!(reply["ok"], true, "{method}: {reply}");
-                if method == "tasks.review.get" {
-                    assert!(
-                        reply["result"]["review"].is_object(),
-                        "saved review read: {reply}"
-                    );
-                }
-                answers += 1;
-            }
-        }
-        assert!(submitted.is_empty(), "every submitted RPC completed");
+        sample_busy_rpcs(&intake, &start, method, params, &samples, 0..RPC_SAMPLES).await;
     })
+}
+
+async fn sample_busy_rpcs(
+    intake: &FrameIntake,
+    start: &tokio::sync::Barrier,
+    method: &'static str,
+    params: Value,
+    samples: &PhaseSamples,
+    requests: std::ops::Range<usize>,
+) -> std::collections::BTreeMap<u64, Duration> {
+    let mut wire = ChannelWire::open();
+    let key = crate::transport::generate_session_key();
+    let session = format!("busy-{method}-{}", requests.start);
+    wire.open_session(
+        intake,
+        &session,
+        &session_init(&session, intake.transport_public_key(), &key),
+    )
+    .unwrap();
+    assert!(matches!(
+        wire.outbound.try_recv(),
+        Ok(OutboundEnvelope::SessionAccept { .. })
+    ));
+    start.wait().await;
+    let mut submitted = std::collections::BTreeMap::new();
+    for i in requests {
+        let mut params = params.clone();
+        match method {
+            "tasks.review.get" => {
+                let tasks = params.as_object_mut().unwrap().remove("task_ids").unwrap();
+                params["task_id"] = tasks[i].clone();
+            }
+            "git.show" => params["max_bytes"] = json!(1024 + i),
+            "fs.write" => params["path"] = json!(busy_write_name(i)),
+            _ => (),
+        }
+        assert!(submitted.insert(i as u64, Instant::now()).is_none());
+        wire.accept(
+            intake,
+            client_request(
+                &key,
+                &session,
+                "data",
+                json!({"id":i,"method":method,"params":params}),
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    let mut answers = std::collections::BTreeMap::new();
+    while !submitted.is_empty() {
+        let outbound = tokio::time::timeout(REQUEST_PATIENCE, wire.outbound.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let reply = SessionSender::decrypt_push(&key, &outbound);
+        if reply.get("accepted").is_none() {
+            let id = reply["id"]
+                .as_u64()
+                .expect("a final reply names its request");
+            let requested_at = submitted
+                .remove(&id)
+                .expect("each submitted request has exactly one reply");
+            let elapsed = requested_at.elapsed();
+            samples.record_client_total(method, elapsed);
+            assert_eq!(reply["ok"], true, "{method}: {reply}");
+            if method == "tasks.review.get" {
+                assert!(
+                    reply["result"]["review"].is_object(),
+                    "saved review read: {reply}"
+                );
+            }
+            answers.insert(id, elapsed);
+        }
+    }
+    answers
 }
 
 /// One ordinary owner mutation for phase diagnosis between full acceptance
@@ -622,6 +664,105 @@ fn diagnose_maintenance_install_phases() {
     );
 }
 
+fn control_writers(
+    busy: &Busy,
+    start: &Arc<tokio::sync::Barrier>,
+    completed: &Arc<AtomicUsize>,
+    rounds: usize,
+) -> Vec<tokio::task::JoinHandle<()>> {
+    let agents = busy.sessions.len();
+    let plane = ControlPlane::new(&busy.state.lock().unwrap());
+    let mut calls = Vec::new();
+    for (i, ((owner, agent), task)) in busy.owners.iter().take(agents).zip(&busy.tasks).enumerate()
+    {
+        calls.push(tokio::spawn(control_agent(
+            Arc::clone(&busy.state),
+            Arc::clone(&plane),
+            ControlIdentity {
+                owner: owner.clone(),
+                agent: agent.clone(),
+                task: task.clone(),
+                recipient: busy.owners[(i + 1) % agents].1.clone(),
+                view: busy.view.clone(),
+            },
+            Arc::clone(start),
+            Arc::clone(completed),
+            busy.samples.clone(),
+            rounds,
+        )));
+    }
+    calls
+}
+
+fn busy_rpc_cases(busy: &Busy) -> [(&'static str, Value); RPC_METHODS.len()] {
+    let (owner, agent) = &busy.owners[0];
+    let thread_id = busy
+        .state
+        .lock()
+        .unwrap()
+        .agent_conversation(owner, Some(agent))
+        .unwrap()
+        .id
+        .clone();
+    [
+        (
+            "entity.seen",
+            json!({"entity_id":owner,"agent_id":agent,"thread_id":thread_id}),
+        ),
+        (
+            "thread.post",
+            json!({"entity_id":owner,"agent_id":agent,"thread_id":thread_id,"body":"busy user turn"}),
+        ),
+        ("user.present", json!({})),
+        (
+            "tasks.review.get",
+            json!({"task_ids":busy.tasks.iter().take(RPC_SAMPLES).collect::<Vec<_>>()}),
+        ),
+        ("git.show", json!({"run_id":owner,"hash":busy.hash})),
+    ]
+}
+
+fn assert_drained_handoffs(busy: &Busy, rounds: usize) {
+    {
+        let app = busy.state.lock().unwrap();
+        assert!(
+            busy.owners.iter().all(|(owner, _)| !app
+                .delivery_queue
+                .has_in_flight_at_root(&app.runs[owner].worktree.path)),
+            "all delivery callbacks drained before capture"
+        );
+        assert!(app.delivery_queue.fixture_is_drained());
+        for (key, session) in &busy.sessions {
+            let tab = app
+                .session_registry
+                .test_tab(key)
+                .expect("simulated warm session retained");
+            assert!(
+                Arc::ptr_eq(session, &tab.session) && tab.session_is_live(),
+                "all exact warm sessions remain live"
+            );
+        }
+        for (_, agent) in busy.owners.iter().take(busy.sessions.len()) {
+            assert!(
+                app.session_registry
+                    .token_matches(agent, &format!("busy-token-{agent}")),
+                "no fixture capability was replaced"
+            );
+        }
+    }
+    for log in &busy.logs {
+        let turns = log.turns();
+        for round in 0..rounds {
+            assert!(
+                turns
+                    .iter()
+                    .any(|text| text.contains(&format!("busy handoff {round}"))),
+                "every recipient consumed every queued handoff"
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "realistic 200-conversation/190-worktree/700-task hold-time fixture"]
 async fn busy_writers_keep_app_lock_holds_below_budget() {
@@ -652,7 +793,6 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
     assert_eq!(isolated["ok"], true, "{isolated}");
     println!("TASK709_ISOLATED {}", busy.samples.snapshot());
     busy.samples.clear();
-    let plane = ControlPlane::new(&busy.state.lock().unwrap());
     let intake = FrameIntake::with_pool(
         AppState::handler(Arc::clone(&busy.state)),
         crate::transport::generate_transport_keypair(),
@@ -665,70 +805,16 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
         AGENTS * 2 + RPC_METHODS.len() + 1,
     ));
     let status_calls = status_observers(&busy, &start);
-    let mut calls = Vec::new();
-    for (i, ((owner, agent), task)) in busy.owners.iter().take(AGENTS).zip(&busy.tasks).enumerate()
-    {
-        calls.push(tokio::spawn(control_agent(
-            Arc::clone(&busy.state),
-            Arc::clone(&plane),
-            ControlIdentity {
-                owner: owner.clone(),
-                agent: agent.clone(),
-                task: task.clone(),
-                recipient: busy.owners[(i + 1) % AGENTS].1.clone(),
-                view: busy.view.clone(),
-            },
-            Arc::clone(&start),
-            Arc::clone(&completed),
-            busy.samples.clone(),
-        )));
-    }
-    let (owner, agent) = &busy.owners[0];
-    let thread_id = busy
-        .state
-        .lock()
-        .unwrap()
-        .agent_conversation(owner, Some(agent))
-        .unwrap()
-        .id
-        .clone();
-    let rpcs = [
+    let calls = control_writers(&busy, &start, &completed, ROUNDS);
+    let rpcs = busy_rpc_cases(&busy).map(|(method, params)| {
         busy_rpc(
             Arc::clone(&intake),
             Arc::clone(&start),
-            "entity.seen",
-            json!({"entity_id":owner,"agent_id":agent,"thread_id":thread_id}),
+            method,
+            params,
             busy.samples.clone(),
-        ),
-        busy_rpc(
-            Arc::clone(&intake),
-            Arc::clone(&start),
-            "thread.post",
-            json!({"entity_id":owner,"agent_id":agent,"thread_id":thread_id,"body":"busy user turn"}),
-            busy.samples.clone(),
-        ),
-        busy_rpc(
-            Arc::clone(&intake),
-            Arc::clone(&start),
-            "user.present",
-            json!({}),
-            busy.samples.clone(),
-        ),
-        busy_rpc(
-            Arc::clone(&intake),
-            Arc::clone(&start),
-            "tasks.review.get",
-            json!({"task_ids":busy.tasks.iter().take(8).collect::<Vec<_>>()}),
-            busy.samples.clone(),
-        ),
-        busy_rpc(
-            Arc::clone(&intake),
-            Arc::clone(&start),
-            "git.show",
-            json!({"run_id":owner,"hash":busy.hash}),
-            busy.samples.clone(),
-        ),
-    ];
+        )
+    });
     start.wait().await;
     let mut failures = Vec::new();
     for call in calls {
@@ -754,44 +840,7 @@ async fn busy_writers_keep_app_lock_holds_below_budget() {
     }
 
     let measurements = wait_for_fixture_idle(&busy).await;
-    {
-        let app = busy.state.lock().unwrap();
-        assert!(
-            busy.owners.iter().all(|(owner, _)| !app
-                .delivery_queue
-                .has_in_flight_at_root(&app.runs[owner].worktree.path)),
-            "all delivery callbacks drained before capture"
-        );
-        assert!(app.delivery_queue.fixture_is_drained());
-        for (key, session) in &busy.sessions {
-            let tab = app
-                .session_registry
-                .test_tab(key)
-                .expect("simulated warm session retained");
-            assert!(
-                Arc::ptr_eq(session, &tab.session) && tab.session_is_live(),
-                "all twelve exact warm sessions remain live"
-            );
-        }
-        for (_, agent) in busy.owners.iter().take(AGENTS) {
-            assert!(
-                app.session_registry
-                    .token_matches(agent, &format!("busy-token-{agent}")),
-                "no fixture capability was replaced"
-            );
-        }
-    }
-    for log in &busy.logs {
-        let turns = log.turns();
-        for round in 0..ROUNDS {
-            assert!(
-                turns
-                    .iter()
-                    .any(|text| text.contains(&format!("busy handoff {round}"))),
-                "every recipient consumed every queued handoff"
-            );
-        }
-    }
+    assert_drained_handoffs(&busy, ROUNDS);
     done.store(true, Ordering::Relaxed);
     logger.abort();
     let (worst_wait_method, overall_lock_wait_max_ms) =
@@ -1156,6 +1205,10 @@ fn assert_acknowledged_snapshot(
 }
 
 async fn wait_for_fixture_idle(busy: &Busy) -> Value {
+    at_fixture_idle(busy, || busy.samples.snapshot()).await
+}
+
+async fn at_fixture_idle<T>(busy: &Busy, capture: impl FnOnce() -> T) -> T {
     tokio::time::timeout(REQUEST_PATIENCE, async {
         loop {
             {
@@ -1163,7 +1216,7 @@ async fn wait_for_fixture_idle(busy: &Busy) -> Value {
                 if app.delivery_queue.fixture_is_drained() && busy.samples.active_frames() == 0 {
                     // Freeze the report at the proven quiet cut. Periodic task
                     // polling may start another harmless frame after this guard.
-                    return busy.samples.snapshot();
+                    return capture();
                 }
             }
             tokio::time::sleep(Duration::from_millis(10)).await;

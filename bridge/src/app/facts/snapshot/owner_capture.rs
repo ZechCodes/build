@@ -4,7 +4,7 @@ use super::*;
 
 impl AppState {
     /// The caller has checked the complete entity/checkout layout and includes
-    /// aliases plus every owner with live session or clock inputs in `owners`.
+    /// aliases plus every owner with changed live session or clock inputs in `owners`.
     /// Registry and lifecycle changes use the full capture instead.
     pub(in crate::app) fn push_facts_incremental_snapshot(
         &self,
@@ -94,6 +94,10 @@ impl AppState {
         if changed.is_some() {
             self.refresh_push_thread_sessions(&mut snapshot);
         }
+        #[cfg(test)]
+        if let Some(changed) = changed {
+            self.verify_reused_push_threads(&snapshot, previous, changed);
+        }
         let checkouts = self.capture_push_checkouts(&mut snapshot, state);
         let aliases = self.capture_terminal_aliases(previous);
         let tabs = crate::app::runtime::terminals::capture_shell_tab_rows(
@@ -143,9 +147,54 @@ impl AppState {
             }
         }
     }
+
+    #[cfg(test)]
+    fn verify_reused_push_threads(
+        &self,
+        snapshot: &PushFacts,
+        previous: &PushFacts,
+        changed: &BTreeSet<String>,
+    ) {
+        use crate::app::snapshot_projection::incremental::verify;
+        if verify::enabled() {
+            verify::without_counts(|| {
+                for (owner, threads) in &snapshot.threads {
+                    if !changed.contains(owner) {
+                        let fresh = self.push_thread_tails(owner, previous);
+                        assert_eq!(threads.len(), fresh.len(), "push roster for {owner}");
+                        for (old, new) in threads.iter().zip(fresh) {
+                            // An external receipt can already be present in the live
+                            // thread. Recapture may change where it is tracked while
+                            // producing the same tip and cursor response.
+                            let cursor = [(old.tip.agent_id.clone(), old.floor.min(new.floor))];
+                            assert_eq!(
+                                old.render(&cursor),
+                                new.render(&cursor),
+                                "push tail for {owner}"
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    }
 }
 
 impl PushFacts {
+    pub(in crate::app) fn patch_working_times(
+        &mut self,
+        owners: &BTreeSet<String>,
+        patch: &mut crate::app::read_view::shared_json::WorkingTimePatch,
+    ) {
+        for owner in owners {
+            if let Some(state) = self.states.get_mut(owner) {
+                if let Some(updated) = patch.apply(state) {
+                    *state = updated;
+                }
+            }
+        }
+    }
+
     pub(in crate::app) fn set_board_state(&mut self, owner: String, row: SharedJson) {
         self.states.insert(owner, row);
     }

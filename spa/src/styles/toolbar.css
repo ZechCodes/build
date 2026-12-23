@@ -54,7 +54,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   color:var(--ink); background:none; cursor:pointer; font:600 13px var(--sans);
 }
 .tb-sel { flex:0 1 auto; }
-.toolbar:has(.chat-head-device) > .tb-sel { flex:none; }
+.toolbar > .tb-sel { flex:none; }
 .tb-breadcrumbs .tb-workspace { padding:0 4px; }
 .tb-workspace-actions { flex:none; width:44px; color:var(--ink2); }
 .tb-workspace-actions[hidden] { display:none; }
@@ -86,9 +86,17 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 @media (max-width:760px) {
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
 }
+@container toolbar-shell (min-width:650px) {
+  .tb-breadcrumbs .tb-project-item { max-width:65cqi; }
+}
 @container toolbar-shell (max-width:420px) {
   .toolbar { gap:3px; padding-right:6px; }
   .tb-breadcrumbs .tb-project-item:has(+ .tb-workspace-item) { max-width:45%; }
+  .tb-breadcrumbs .tb-project-item:has(+ .tb-leaf-item) { max-width:55%; }
+  /* Preserve room for both parts of the project identity beside another crumb. */
+  .tb-project-item:has(> .chat-head-device:not([hidden])):has(+ :is(.tb-workspace-item, .tb-leaf-item)) {
+    min-width:clamp(102px, 33cqi, 116px);
+  }
   .tb-breadcrumbs ol, .tb-breadcrumbs li { gap:2px; }
   .tb-breadcrumbs .tb-sep { width:4px; }
   .tb-breadcrumbs .tb-workspace-item { min-width:50px; }

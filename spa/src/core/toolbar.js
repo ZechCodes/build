@@ -33,7 +33,7 @@ import { shownDeviceName } from "./devicePolicy.js";
 import { notifyError } from "./notify.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets } from "./createWorkspaceTargets.js";
-import { toolbarIdentity, toolbarDestinationModel, workspaceMenuModel } from "./toolbarModel.js";
+import { toolbarIdentity, workspaceMenuModel } from "./toolbarModel.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { filterByDevice } from "./deviceFilter.js";
 import { deviceKey, routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
@@ -95,7 +95,7 @@ let verbRender = null; // (host) => void, the standing view's own verb-slot pain
 let scopeRecord = null;
 let menuRecord = null;
 let scopeReady = false;
-let sourceSubscriptions = [];
+let unsubscribeFeed = null;
 let toolbarReady = Promise.resolve();
 let toolbarRun = 0;
 let lockDeviceId = null;
@@ -347,16 +347,9 @@ const shownIdentity = (standing) => ({
   route: App.route,
   currentHash: currentHash(),
   deviceName: shownDeviceName(App.devices, App.route.deviceId),
-  deviceTag: App.route.name === "project" ? "" : projectDeviceTag(standing.projectKey),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
 });
-
-function projectDeviceTag(key) {
-  const group = toolbarDestinationModel(App.route, feed, { devices: App.devices }).groups
-    .find((group) => group.projectKey === key);
-  return group?.clash ? group.deviceName || group.deviceId : "";
-}
 
 const standingProject = () => ({ id: App.route.projectId, deviceId: App.route.deviceId });
 const plainActivation = (event) => !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0;
@@ -823,7 +816,7 @@ export function initToolbar() {
     environmentNavigation = context;
     paint();
     search?.refresh();
-  });
+  }, { subscribeDevices: onDevicesChanged });
   watchedTasks = followNavigationTaskUnread({ onChange: () => {
     if (!mounted || run !== toolbarRun) return;
     if (open) paintMenu();
@@ -840,7 +833,7 @@ export function initToolbar() {
   void visitTracker.visit(App.route);
   scopedProjectKey = null;
   scopeReady = false;
-  const unsubscribeFeed = subscribeFeed((next) => {
+  unsubscribeFeed = subscribeFeed((next) => {
     feed = next;
     watchedTasks.follow(globalCatalog().projects.map((group) => group.destination.project));
     shownFeed = filterByDevice(next, App.deviceFilter);
@@ -850,11 +843,6 @@ export function initToolbar() {
     paint();
     search?.refresh();
   });
-  const unsubscribeDevices = onDevicesChanged(() => {
-    paint();
-    search?.refresh();
-  });
-  sourceSubscriptions = [unsubscribeFeed, unsubscribeDevices];
   scopeRecord = watchUiState(SCOPE_ADDRESS, (saved) => {
     // An active gesture owns its scope; an older/cross-tab echo cannot steal it.
     if (open) return;
@@ -919,8 +907,8 @@ export function stopToolbar() {
   menuRecord = null;
   scopeReady = false;
   scopedProjectKey = null;
-  sourceSubscriptions.forEach(unsubscribe => unsubscribe());
-  sourceSubscriptions = [];
+  unsubscribeFeed?.();
+  unsubscribeFeed = null;
   workspacesByProject.clear();
   closeWorkspaceActions();
   closeMenu({ persist: false });

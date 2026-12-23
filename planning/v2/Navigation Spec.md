@@ -28,10 +28,11 @@ The project breadcrumb restores the saved face, and browser Back restores the
 exact previous URL. Workspace actions beside the lock use the actual workspace
 and its cached review capabilities. Navigation draws from cache on every device.
 
-On Tasks, Changes, Files and Workspaces, the project toolbar puts the chat
-header's device chip beside the project name. It uses the route's machine and
-its cached name, updates when the device is renamed, and truncates long labels
-to keep the toolbar controls in reach.
+The project toolbar puts the chat header's device chip beside the project name
+on every page in the project, including task, review, workspace and branch
+pages. The project link's tooltip and accessible name also say the device
+name. The toolbar uses the route's machine and its cached name, updates when
+the device is renamed, and truncates long labels to keep the controls in reach.
 
 The #523 planning record below documents the original switcher and its
 acceptance matrix. #1618 supersedes its up-arrow, Last visited and toolbar

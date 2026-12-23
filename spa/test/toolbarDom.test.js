@@ -264,7 +264,7 @@ describe("the project's pages", () => {
       standOn({ name: "project", deviceId: "dev-1", projectId: "p1", tab });
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
-      expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
+      expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
       const chip = project.nextElementSibling;
       expect(chip?.textContent).toBe("workshop");
       expect(chip?.title).toBe("Device: workshop");
@@ -289,9 +289,10 @@ describe("the project's pages", () => {
     const switcher = bar().querySelector('[data-select="workspace"]');
     switcher.focus();
     await cacheRenamedDevice("dev-1", "Goblin Studio");
+    await vi.waitFor(() => expect(chip().textContent).toBe("Goblin Studio"));
     expect(chip()).toBe(firstChip);
-    expect(chip().textContent).toBe("Goblin Studio");
     expect(chip().title).toBe("Device: Goblin Studio");
+    expect(chip().previousElementSibling.title).toBe("relaydb · Goblin Studio");
     expect(document.activeElement).toBe(switcher);
 
     standOn({ ...App.route, deviceId: "dev-2" });
@@ -348,7 +349,7 @@ describe("the workspace breadcrumbs", () => {
     expect(picker().querySelector(".tb-name").textContent).toBe("payment-work");
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
     expect([...bar().querySelectorAll("button:not([hidden]), a")]).toEqual([project, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
-    expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
+    expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
     expect(picker().getAttribute("aria-label")).toBe("Switch workspace in relaydb; current: payment-work");
   });
 
@@ -1032,7 +1033,8 @@ describe("an account with more than one device", () => {
     openSearch();
     expect(foundKeys("project").sort()).toEqual(["dev-1/p1", "dev-1/p2", "dev-2/p1"]);
     expect(App.route).toBe(standing);
-    expect(names()).toEqual(["relaydb · workshop", "build/login"]);
+    expect(names()).toEqual(["relaydb", "build/login"]);
+    expect(bar().querySelector(".chat-head-device").textContent).toBe("workshop");
   });
 
   it("opens a project on its own device when wire IDs collide", async () => {

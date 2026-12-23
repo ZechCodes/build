@@ -1,13 +1,114 @@
 import { expect, it } from "vitest";
+import reviewFixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
-const modules = { ...projectFlowModules, toolbar: "src/core/toolbar.js", devices: "src/devices.js" };
+const modules = {
+  ...projectFlowModules, toolbar: "src/core/toolbar.js", devices: "src/devices.js",
+  tracker: "src/core/trackerCache.js", reviews: "src/core/taskReviewCache.js", reviewSupport: "src/core/taskReviewSupport.js",
+};
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 const longDevice = "Goblin remote development machine with a very long display name";
 const longProject = "Build project for the application with a very long display name";
+const branch = "fix/chip";
+
+async function seedProjectChildren({ review, branch }) {
+  const { app, cache, devices, feed, merge, tracker, reviews, reviewSupport, toolbar } = window.__layoutModules;
+  const scope = { deviceId: "flow-device", projectId: "p", taskId: "task-1" };
+  const task = { id: "project-task", project_id: scope.projectId, title: "Keep machine identity on every project page",
+    number: 1884, status: "in_progress", state: "open", created_at: "2026-10-02T16:00:00Z" };
+  for (const device of app.App.devices) {
+    const { id: deviceId } = device;
+    const projects = { deviceId, entityId: "", kind: "projects" };
+    const { value: records } = await cache.readCached(projects);
+    await cache.writeCached(projects, [
+      { ...records[0], name: "Build", environment_id: "main-env" },
+      merge.stampProject({ id: "docs", name: "Docs", environment_id: "main-env" }, deviceId),
+    ]);
+    await cache.writeCached({ deviceId, entityId: "", kind: "environment-support" }, { list: true });
+    await cache.writeCached({ deviceId, entityId: "", kind: "environments" }, [
+      { environment_id: "main-env", name: "Development", project_ids: ["p", "docs"] },
+    ]);
+  }
+  await devices.cacheRenamedDevice(scope.deviceId, "Goblin");
+  const reviewTask = { ...task, id: scope.taskId, title: "Review the machine label", number: 1887 };
+  for (const entry of [task, reviewTask]) {
+    await tracker.writeTaskRecord(scope.deviceId, scope.projectId, entry.id, tracker.taskRecord(entry, []));
+  }
+  await tracker.writeTasksRecord(scope.deviceId, scope.projectId, tracker.tasksRecord([task, reviewTask], []));
+  await reviews.writeReviewRecord(scope, { ...review, workspace_id: "child" }, 1);
+  await reviewSupport.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true, snapshot: true } });
+  const checkout = { deviceId: scope.deviceId, entityId: "branch-run" };
+  await cache.writeCached({ ...checkout, kind: "row" }, {
+    kind: "branch", entity_id: "branch-run", run_id: "branch-run", project_id: "p", branch, is_git: true, agents: [],
+  });
+  const status = window.__flowDevices[scope.deviceId].statuses.get("code");
+  await cache.writeCached({ ...checkout, kind: "status" }, { ...status, branch });
+  await cache.writeCached({ ...checkout, kind: "log" }, { commits: [] });
+  await feed.startFeed();
+  await toolbar.initToolbar();
+}
+
+function navigateToChild({ name, details }) {
+  const { app, router } = window.__layoutModules;
+  const hash = router.hashFromRoute({ deviceId: "flow-device", projectId: "p", name, ...details });
+  history.replaceState(null, "", hash);
+  app.App.route = router.routeFromHash(hash);
+  return app.render();
+}
+
+function childHeaderLayout(bar, nameSelector) {
+  const chip = bar.querySelector(".chat-head-device");
+  const name = bar.querySelector(nameSelector);
+  const box = bar.getBoundingClientRect();
+  const labels = [chip, name];
+  return {
+    oneRow: box.height === 44,
+    labelsFit: labels.every(label => {
+      if (!label) return false;
+      const bounds = label.getBoundingClientRect();
+      return bounds.left >= box.left && bounds.right <= box.right && bounds.width >= 40 &&
+        bounds.top >= box.top && bounds.bottom <= box.bottom;
+    }),
+    chipFits: chip?.scrollWidth <= chip?.clientWidth,
+  };
+}
+
+const children = [
+  { label: "task", name: "trackerTask", details: { taskId: "project-task" }, body: ".task-page-head", selector: ".tb-workspace .tb-name" },
+  { label: "review", name: "trackerTask", details: { taskId: "task-1", review: { revision: 1, mode: "all" } },
+    body: ".task-review-header", selector: ".tb-workspace .tb-name" },
+  { label: "workspace", name: "workspace", details: { workspaceId: "child", tab: "changes" }, body: "#tabbody", selector: ".tb-workspace .tb-name" },
+  { label: "branch", name: "branch", details: { branch, tab: "changes" }, body: "#tabbody .csbox", selector: ".tb-leaf .tb-name" },
+];
+
+it.each([1280, 375])("names the machine on each project child with environments enabled at %i px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false });
+    await page.evaluate(seedProjectChildren, { review: reviewFixture.result.review, branch });
+    const bar = page.locator("#toolbar .toolbar");
+    const crumb = bar.locator("[data-project-return]");
+    for (const child of children) {
+      await page.evaluate(navigateToChild, child);
+      await clearFlowPage(page);
+      await page.locator(child.body).waitFor();
+      expect(await crumb.locator(".tb-environment").textContent()).toBe("Development");
+      expect(await crumb.locator(".tb-name").textContent()).toBe("Build");
+      const chip = bar.locator(".chat-head-device");
+      expect.soft(await chip.count(), child.label).toBe(1);
+      expect.soft(await crumb.getAttribute("title"), child.label).toContain("Goblin");
+      expect.soft(await crumb.getAttribute("aria-label"), child.label).toContain("Goblin");
+      if (await chip.count()) {
+        expect.soft(await chip.textContent(), child.label).toBe("Goblin");
+        expect.soft(await bar.evaluate(childHeaderLayout, child.selector), child.label)
+          .toEqual({ oneRow: true, labelsFit: true, chipFits: true });
+      }
+      await captureLayout(page, `project-machine-${child.label}-${width}.png`);
+    }
+  }, { width, height: width === 375 ? 812 : 800, hasTouch: width === 375 });
+}, 40_000);
 
 function measureHeader(bar) {
   const chip = bar.querySelector(".chat-head-device");
@@ -25,6 +126,7 @@ function measureHeader(bar) {
     nameTruncates: project.scrollWidth > project.clientWidth && getComputedStyle(project).textOverflow === "ellipsis",
     chipTruncates: chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow === "ellipsis",
     chipShowsText: chip.clientWidth > 23,
+    identityWidth: chip.parentElement.getBoundingClientRect().width,
     rightRoom: header.right - button.right,
     slotEmpty: right.querySelector("#tb-verb").childElementCount === 0,
   };
@@ -64,6 +166,7 @@ it.each([1280, 375])("keeps the machine and the controls in the project toolbar 
     if (width === 375) {
       expect(layout).toMatchObject({ nameTruncates: true, chipTruncates: true });
     } else {
+      expect(layout.identityWidth).toBeGreaterThan(280);
       expect(layout.rightRoom).toBeGreaterThan(150);
     }
     await captureLayout(page, `project-machine-long-${width}.png`);

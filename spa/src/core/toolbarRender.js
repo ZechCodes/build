@@ -27,8 +27,7 @@ const itemHtml = (html, className, separated = true) =>
 
 function ancestryHtml(shown) {
   const { project, workspace, tasks, leaf } = toolbarBreadcrumbs(shown);
-  const device = shown.route.name === "project" ? deviceChipHtml(shown.deviceName) : "";
-  const items = [itemHtml(projectCrumbHtml(project, shown) + device, "tb-project-item", false)];
+  const items = [itemHtml(projectCrumbHtml(project, shown) + deviceChipHtml(shown.deviceName), "tb-project-item", false)];
   if (workspace) items.push(itemHtml(selectorHtml(workspace.label,
     `Switch workspace in ${shown.project}; current: ${workspace.label}`, workspace.current), "tb-workspace-item"));
   if (leaf && !tasks) items.push(itemHtml(linkHtml(leaf, `tb-leaf${shown.kind === "branch" ? " mono" : ""}`), "tb-leaf-item"));
@@ -41,16 +40,15 @@ export function toolbarTaskAncestryHtml(shown) {
   return `<nav class="tb-task-ancestry" aria-label="Task breadcrumb">${linkHtml(tasks, "tb-tasks", "data-tasks-parent")}${separator}</nav>`;
 }
 
-function projectCrumbHtml(project, { environmentIdentity, deviceTag }) {
+function projectCrumbHtml(project, { environmentIdentity, deviceName }) {
   const { deviceId, projectId } = project.route;
   const identity = environmentIdentity || { key: deviceKey(deviceId, projectId), projectName: project.label };
-  const name = deviceTag && !environmentIdentity ? `${project.label} · ${deviceTag}` : project.label;
-  const label = environmentIdentity ? projectIdentityText(identity) : name;
+  const label = [projectIdentityText(identity), deviceName].filter(Boolean).join(" · ");
   const environment = identity.showEnvironment
     ? `<span class="tb-environment dim">${esc(identity.environmentName)}</span><span class="tb-environment-sep dim"> › </span>` : "";
   return `<a class="tb-project${environmentIdentity ? " tb-environment-project" : ""}" href="${esc(project.hash || "#/inbox")}" data-project-return
     aria-label="${esc(`Open project workspace ${label}`)}" title="${esc(label)}"${project.current ? ' aria-current="page"' : ""}>
-    ${identityBadgeHtml({ key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(name)}</span></a>`;
+    ${identityBadgeHtml({ key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(project.label)}</span></a>`;
 }
 
 /** Keep the existing link, badge, and chip mounted while cached labels change. */

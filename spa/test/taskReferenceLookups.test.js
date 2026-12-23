@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { task } from "./trackerWireFixture.js";
+import { called, holds, painted } from "./waits.js";
 
 const live = vi.hoisted(() => ({}));
 vi.mock("../src/core/deviceContexts.js", async (original) => ({ ...await original(),
@@ -57,6 +58,7 @@ beforeEach(async () => {
   feed = await import("../src/core/referenceIndexFeed.js");
   reads = await import("../src/core/taskAggregateReads.js");
   fence = await import("../src/core/taskMutationFence.js");
+  await import("../src/core/trackerTaskPage.js");
   host = document.createElement("div"); document.body.append(host);
   stop = feed.feedReferenceIndex({ subscribeFeed(listener) {
     listener({ projects: [{ id: scope.projectId, deviceId: scope.deviceId, projectKey }], workspaces: [], items: [] }); return () => {};
@@ -67,15 +69,34 @@ afterEach(() => { page?.dispose(); page = null; for (const one of running) one.d
 it("admits four fixed unknown refs from actual mounted task-page content and never refills on index paints", async () => {
   const held = task({ id: "task-own", project_id: scope.projectId, body: "#11 #12 #13 #14 #15 `#16`", watched: false });
   await tracker.writeTaskRecord(scope.deviceId, scope.projectId, held.id, tracker.taskRecord(held, []));
-  const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
-  page = mountTaskPage(host, { ...scope, projectKey, taskId: held.id, callRpc: live.context.rpc,
-    catalog: () => ({ providers: [] }), feed: () => ({ projects: [], workspaces: [], items: [] }) });
-  await vi.waitFor(() => expect(lookupCalls()).toHaveLength(4));
-  await vi.waitFor(() => expect(host.querySelectorAll('.task-page-body a.md-ref')).toHaveLength(4));
+  const lookups = await import("../src/core/taskReferenceLookups.js");
+  const mountLookups = lookups.mountTaskReferenceLookups;
+  const updates = [];
+  const watchMount = vi.spyOn(lookups, "mountTaskReferenceLookups").mockImplementation((...args) => {
+    const follower = mountLookups(...args);
+    return { ...follower, update(content) {
+      const settled = follower.update(content);
+      updates.push(settled);
+      return settled;
+    } };
+  });
+  try {
+    const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
+    page = mountTaskPage(host, { ...scope, projectKey, taskId: held.id, callRpc: live.context.rpc,
+      catalog: () => ({ providers: [] }), feed: () => ({ projects: [], workspaces: [], items: [] }) });
+  } finally {
+    watchMount.mockRestore();
+  }
+
+  await called(live.context.rpc, () => lookupCalls().length >= 4);
+  await painted(holds(() => expect(host.querySelectorAll(".task-page-body a.md-ref")).toHaveLength(4)), host);
   expect(lookupCalls().map(([, params]) => params.number)).toEqual([11, 12, 13, 14]);
-  expect(host.querySelector('.task-page-body').textContent).toContain("#15");
+  expect(host.querySelector(".task-page-body").textContent).toContain("#15");
+  const updateCount = updates.length;
   await tracker.writeTaskRecord(scope.deviceId, scope.projectId, held.id, tracker.taskRecord({ ...held, title: "Other title" }, []));
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await painted((root) => root.querySelector(".task-page-title")?.textContent === "Other title", host);
+  expect(updates.length).toBeGreaterThan(updateCount);
+  await Promise.all(updates);
   expect(lookupCalls()).toHaveLength(4);
 });
 

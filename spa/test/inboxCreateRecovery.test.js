@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
+import { announced, holds, painted } from "./waits.js";
 
 const mocks = vi.hoisted(() => ({ call: null, service: null, navigate: vi.fn() }));
 vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
@@ -969,86 +970,121 @@ describe("typing in two tabs on one draft", () => {
   };
   const nameIn = (dialog) => dialog.querySelector("[name=agent-label]").value;
   const othersIn = (dialog) => [...dialog.querySelectorAll("[data-other-draft]")];
-  const otherNames = (dialog = field("form").closest(".inbox-create")) =>
-    othersIn(dialog).map((row) => row.querySelector("[data-other-name]").textContent);
-  const press = async (dialog, action) => {
-    othersIn(dialog)[0].querySelector(`[data-other-${action}]`).click();
-    await saved();
-  };
   const here = () => field("form").closest(".inbox-create");
+  const otherName = (row) => row.querySelector("[data-other-name]").textContent;
+  const otherNames = (dialog = here()) => othersIn(dialog).map(otherName);
+  const namedDraft = (dialog, name) => othersIn(dialog).find((row) => otherName(row) === name);
+  const seeOtherNames = (dialog, names) =>
+    painted(holds(() => expect(otherNames(dialog)).toEqual(names)), dialog);
+  const waitForDraftRecord = (sub, hasName) => {
+    const { readUiRecord, subscribeUiRecords, uiAddress } = page;
+    const address = uiAddress({ view: "inbox-create", kind: "draft", sub });
+    return announced(
+      (hear) => subscribeUiRecords(address, hear),
+      async () => hasName((await readUiRecord(address))?.value),
+    );
+  };
+  const savedInSlot = (name) => waitForDraftRecord("agent", (value) => value?.agent?.name === name);
+  const savedOnShelf = (name) => waitForDraftRecord(
+    "agent-shelf",
+    (value) => Object.values(value?.drafts ?? {}).some((draft) => draft.agent?.name === name),
+  );
+
+  const press = async (dialog, action, name) => {
+    const button = await painted((root) => {
+      const available = namedDraft(root, name)?.querySelector(`[data-other-${action}]`);
+      return available && !available.disabled ? available : null;
+    }, dialog);
+    const form = dialog.querySelector("form");
+    button.click();
+    if (action === "discard") {
+      await painted((root) => !namedDraft(root, name), dialog);
+    } else {
+      await painted((root) => root.querySelector("form") !== form
+        && root.querySelector("[name=agent-label]")?.value === name, dialog);
+    }
+  };
 
   /** "Rail" is open in both tabs. This one then saves "Newer". */
   const behindNewer = async () => {
     await open({ projectKey: "dev-1/proj-1" });
     fill("project");
-    await saved();
+    await savedInSlot("Rail");
     const { form, opened: modal } = await openTab();
     await open();
     type("[name=agent-label]", "Newer");
-    await saved();
-    return { modal, dialog: form.closest(".inbox-create") };
+    await savedInSlot("Newer");
+    const dialog = form.closest(".inbox-create");
+    await seeOtherNames(dialog, ["Newer"]);
+    return { modal, dialog };
   };
 
   it("keeps the newer draft and the stale tab's edit, across a reload", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
+    await savedOnShelf("Stale edit");
     expect(nameIn(stale.dialog)).toBe("Stale edit");
     expect(otherNames(stale.dialog)).toEqual(["Newer"]);
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await seeOtherNames(here(), ["Stale edit"]);
     expect(otherNames()).toEqual(["Stale edit"]);
   });
 
   it("goes on keeping both as each tab types", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale one");
-    await saved();
+    await savedOnShelf("Stale one");
     type("[name=agent-label]", "Newer two");
-    await saved();
+    await savedInSlot("Newer two");
     rename(stale.dialog, "Stale two");
-    await saved();
+    await savedOnShelf("Stale two");
+    await seeOtherNames(stale.dialog, ["Newer two"]);
     expect(otherNames(stale.dialog)).toEqual(["Newer two"]);
+    await seeOtherNames(here(), ["Stale two"]);
     expect(otherNames()).toEqual(["Stale two"]);
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer two");
+    await seeOtherNames(here(), ["Stale two"]);
     expect(otherNames()).toEqual(["Stale two"]);
   });
 
   it("moves the form between the drafts without losing either", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
-    await press(stale.dialog, "show");
+    await savedOnShelf("Stale edit");
+    await press(stale.dialog, "show", "Newer");
     expect(nameIn(stale.dialog)).toBe("Newer");
+    await seeOtherNames(stale.dialog, ["Stale edit"]);
     expect(otherNames(stale.dialog)).toEqual(["Stale edit"]);
-    await press(stale.dialog, "show");
+    await press(stale.dialog, "show", "Stale edit");
     expect(nameIn(stale.dialog)).toBe("Stale edit");
     rename(stale.dialog, "Stale edit, longer");
-    await saved();
+    await savedOnShelf("Stale edit, longer");
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await seeOtherNames(here(), ["Stale edit, longer"]);
     expect(otherNames()).toEqual(["Stale edit, longer"]);
   });
 
   it("keeps an edit made just before another draft is shown", async () => {
     const stale = await behindNewer();
-    await flush();
+    await seeOtherNames(stale.dialog, ["Newer"]);
     expect(otherNames(stale.dialog)).toEqual(["Newer"]);
     rename(stale.dialog, "Last words");
-    await press(stale.dialog, "show");
+    await press(stale.dialog, "show", "Newer");
     expect(nameIn(stale.dialog)).toBe("Newer");
+    await seeOtherNames(stale.dialog, ["Last words"]);
     expect(otherNames(stale.dialog)).toEqual(["Last words"]);
   });
 
   it("discards only the draft it is asked to", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
-    await press(here(), "discard");
+    await press(here(), "discard", "Stale edit");
     expect(otherNames()).toEqual([]);
     await reload();
     await open();
@@ -1073,7 +1109,7 @@ describe("typing in two tabs on one draft", () => {
     const stale = await behindNewer();
     const saveNewest = async () => {
       type("[name=agent-label]", "Newest");
-      await saved();
+      await savedInSlot("Newest");
     };
     if (when === "after") await saveNewest();
     const replay = await loseWrite(stale);
@@ -1082,6 +1118,7 @@ describe("typing in two tabs on one draft", () => {
     replay();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newest");
+    await seeOtherNames(here(), ["Unsaved edit"]);
     expect(otherNames()).toEqual(["Unsaved edit"]);
   });
 
@@ -1099,7 +1136,7 @@ describe("typing in two tabs on one draft", () => {
     await opened.close();
     await open();
     type("[name=agent-label]", "Newer still");
-    await saved();
+    await savedInSlot("Newer still");
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer still");
@@ -1109,7 +1146,7 @@ describe("typing in two tabs on one draft", () => {
   it("makes the stale tab's agent and keeps the newer draft", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
+    await savedOnShelf("Stale edit");
     stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
     await saved();
     expect(paramsOf("agent.add").map((params) => params.name)).toEqual(["Stale edit"]);
@@ -1122,23 +1159,24 @@ describe("typing in two tabs on one draft", () => {
   it("keeps an unfinished create recoverable from a draft that was set aside", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
+    await savedOnShelf("Stale edit");
     answers["agent.add"] = () => Promise.reject(Object.assign(new Error("Connection lost"), { uncertain: true }));
     await pressCreate();
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
     expect(recovery().hidden).toBe(false);
-    await press(here(), "show");
+    await press(here(), "show", "Stale edit");
     expect(field("[name=agent-label]").value).toBe("Stale edit");
     expect(recovery().hidden).toBe(false);
+    await seeOtherNames(here(), ["Newer"]);
     expect(otherNames()).toEqual(["Newer"]);
   });
 
   it("sets a failed create aside when a newer draft took the slot meanwhile", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
+    await savedOnShelf("Stale edit");
     answers["agent.add"] = () => Promise.reject(new Error("No room"));
     stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
     await saved();
@@ -1146,6 +1184,7 @@ describe("typing in two tabs on one draft", () => {
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await seeOtherNames(here(), ["Stale edit"]);
     expect(otherNames()).toEqual(["Stale edit"]);
   });
 
@@ -1154,7 +1193,7 @@ describe("typing in two tabs on one draft", () => {
     await pressCreate();
     await open();
     fill("project", "Second");
-    await saved();
+    await savedInSlot("Second");
     rename(stale.dialog, "Late edit");
     stale.dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
     await saved();
@@ -1162,27 +1201,29 @@ describe("typing in two tabs on one draft", () => {
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Second");
+    await seeOtherNames(here(), ["Late edit"]);
     expect(otherNames()).toEqual(["Late edit"]);
   });
 
   it("keeps both edits when two tabs show the same draft set aside", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Aside");
-    await saved();
+    await savedOnShelf("Aside");
     await stale.modal.close();
-    await press(here(), "show");
+    await press(here(), "show", "Aside");
     const { form } = await openTab();
     const first = form.closest(".inbox-create");
     await open();
-    await press(here(), "show");
+    await press(here(), "show", "Aside");
     expect([nameIn(first), nameIn(here())]).toEqual(["Aside", "Aside"]);
     rename(first, "Aside one");
-    await saved();
+    await savedOnShelf("Aside one");
     type("[name=agent-label]", "Aside two");
-    await saved();
+    await savedOnShelf("Aside two");
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await painted(holds(() => expect(otherNames().sort()).toEqual(["Aside one", "Aside two"])), here());
     expect(otherNames().sort()).toEqual(["Aside one", "Aside two"]);
   });
 
@@ -1190,21 +1231,22 @@ describe("typing in two tabs on one draft", () => {
   const showingAside = async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Aside");
-    await saved();
+    await savedOnShelf("Aside");
     await stale.modal.close();
     await reload();
     await open();
-    await press(here(), "show");
+    await press(here(), "show", "Aside");
     expect(nameIn(here())).toBe("Aside");
   };
   const renameAndSave = async (dialog, name) => {
     rename(dialog, name);
-    await saved();
+    await savedOnShelf(name);
   };
   const expectAfterReload = async (names) => {
     await reload();
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await painted(holds(() => expect(otherNames().sort()).toEqual(names)), here());
     expect(otherNames().sort()).toEqual(names);
   };
 
@@ -1221,7 +1263,7 @@ describe("typing in two tabs on one draft", () => {
     const { form } = await openTab();
     const first = form.closest(".inbox-create");
     await open();
-    await press(here(), "show");
+    await press(here(), "show", "Aside, edited");
     await renameAndSave(here(), "Aside, edited twice");
     await renameAndSave(first, "Aside");
     await expectAfterReload(["Aside", "Aside, edited twice"]);
@@ -1232,9 +1274,10 @@ describe("typing in two tabs on one draft", () => {
     const { form } = await openTab();
     const first = form.closest(".inbox-create");
     await open();
-    await press(here(), "show");
+    await press(here(), "show", "Aside");
     await renameAndSave(here(), "Aside, edited");
-    await renameAndSave(first, "Aside");
+    rename(first, "Aside");
+    await saved();
     await expectAfterReload(["Aside, edited"]);
   });
 
@@ -1255,10 +1298,10 @@ describe("typing in two tabs on one draft", () => {
   it("discards the newer draft from the stale tab, which then saves its own", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
-    await press(stale.dialog, "discard");
+    await savedOnShelf("Stale edit");
+    await press(stale.dialog, "discard", "Newer");
     rename(stale.dialog, "Stale edit two");
-    await saved();
+    await savedInSlot("Stale edit two");
     await opened.close();
     await reload();
     await open();
@@ -1276,14 +1319,16 @@ describe("typing in two tabs on one draft", () => {
       JSON.stringify({ at: Date.now() + 1000, source: "old-page", sequence: 1, value: old }));
     await open();
     expect(field("[name=agent-label]").value).toBe("Newer");
+    await seeOtherNames(here(), ["Old edit"]);
     expect(otherNames()).toEqual(["Old edit"]);
   });
 
   it("does not swap drafts while a create is running", async () => {
     const stale = await behindNewer();
     rename(stale.dialog, "Stale edit");
-    await saved();
+    await savedOnShelf("Stale edit");
     answers["agent.add"] = never;
+    await seeOtherNames(here(), ["Stale edit"]);
     await pressCreate();
     const buttons = [...here().querySelectorAll("[data-other-draft] button")];
     expect(buttons.length).toBeGreaterThan(0);

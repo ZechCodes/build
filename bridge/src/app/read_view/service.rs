@@ -82,6 +82,7 @@ impl SnapshotService {
         }
         if method == "models.list" {
             overlay_catalog(&self.readings, &mut answer)?;
+            self.readings.catalog_was_read();
         }
         crate::api::v1::check_read_result(method, answer)
     }

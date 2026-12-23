@@ -10,12 +10,15 @@
 //! Nothing that answers a client waits on a CLI: [`Readings::reading`] answers
 //! from what it holds and asks again in the background once the answer is
 //! older than [`READING_TTL`], sooner after a failed ask or an executable
-//! change. A periodic refresh keeps cached clients current, and a session
+//! change. A client reading the published catalog brings that down to
+//! [`CATALOG_FRESHNESS`], behind its answer ([`Readings::catalog_was_read`]).
+//! A periodic refresh keeps cached clients current, and a session
 //! that reports its own version ([`observe_version`]) asks again at once when
 //! it differs. Every change is
 //! counted on [`Readings::changes`], which the `models.changed` push follows.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -39,6 +42,11 @@ pub use probe::{CliProbe, CLAUDE_MODELS, CODEX_MODEL_LIST, NO_PROBE, VERSION_FLA
 
 /// How long an answer stands before the next ask for it asks the CLI again.
 pub const READING_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// How old an answer may be when a client reads the catalog: an older one is
+/// asked again behind that read. Also what ends the round trip from
+/// `models.changed` to `models.list`, which finds a new answer.
+pub const CATALOG_FRESHNESS: Duration = Duration::from_secs(60);
 
 /// Initial retry delay after a failed or incomplete answer, doubled after
 /// each further failure up to the TTL. Also the periodic refresh interval.
@@ -216,6 +224,27 @@ impl Drop for PendingAsk {
     }
 }
 
+/// A look at how old the answers are, waiting for its thread. Starting it, or
+/// losing it before it starts, lets the next catalog read schedule another.
+struct PendingCheck(Arc<Readings>);
+
+impl PendingCheck {
+    fn run(self) {
+        let readings = Arc::clone(&self.0);
+        drop(self);
+        for provider in AgentProvider::ALL {
+            let harness = harness_for(provider);
+            readings.ask_if_older(harness.binary(), harness.cli_probe(), CATALOG_FRESHNESS);
+        }
+    }
+}
+
+impl Drop for PendingCheck {
+    fn drop(&mut self) {
+        self.0.checking.store(false, Ordering::Release);
+    }
+}
+
 /// Every CLI's last usable answer, or its latest answer until one succeeds.
 pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
@@ -225,6 +254,8 @@ pub struct Readings {
     now: Clock,
     claude_account: Option<ClaudeAccount>,
     changed: watch::Sender<u64>,
+    /// A catalog read's check is scheduled and has not started.
+    checking: AtomicBool,
     /// Asked in place of every CLI's own probe, in a test.
     #[cfg(test)]
     stand_in: Option<&'static dyn CliProbe>,
@@ -286,6 +317,7 @@ impl Readings {
             now,
             claude_account: None,
             changed: watch::channel(0).0,
+            checking: AtomicBool::new(false),
             #[cfg(test)]
             stand_in: None,
         })
@@ -308,25 +340,7 @@ impl Readings {
         binary: &'static str,
         probe: &'static dyn CliProbe,
     ) -> (Option<Arc<CliReading>>, Option<Duration>) {
-        self.update_claude_account(binary);
-        let executable = executable::identify(binary);
-        let stale = {
-            let mut entries = self.entries.lock().unwrap();
-            let entry = entries.entry(binary).or_default();
-            entry.probe = Some(probe);
-            let lifetime = if entry.retry {
-                entry.retry_delay
-            } else {
-                self.ttl
-            };
-            let expired = entry
-                .read_at
-                .is_none_or(|read_at| (self.now)().duration_since(read_at) >= lifetime);
-            self.claim_ask(entry, expired || entry.attempted_executable != executable)
-        };
-        if let Some(generation) = stale {
-            self.ask(binary, probe, executable.clone(), generation);
-        }
+        let executable = self.ask_if_older(binary, probe, self.ttl);
         let entries = self.entries.lock().unwrap();
         let Some(entry) = entries.get(binary) else {
             return (None, None);
@@ -336,6 +350,37 @@ impl Readings {
             .filter(|_| entry.current_for(binary, &executable))
             .map(|read_at| (self.now)().duration_since(read_at));
         (entry.reading.clone(), age)
+    }
+
+    /// Ask `binary` again in the background when its executable changed or its
+    /// answer has stood for `most`, or for a failed ask's shorter delay.
+    /// Returns the executable looked at.
+    fn ask_if_older(
+        self: &Arc<Self>,
+        binary: &'static str,
+        probe: &'static dyn CliProbe,
+        most: Duration,
+    ) -> Option<Executable> {
+        self.update_claude_account(binary);
+        let executable = executable::identify(binary);
+        let stale = {
+            let mut entries = self.entries.lock().unwrap();
+            let entry = entries.entry(binary).or_default();
+            entry.probe = Some(probe);
+            let lifetime = if entry.retry {
+                entry.retry_delay.min(most)
+            } else {
+                most
+            };
+            let expired = entry
+                .read_at
+                .is_none_or(|read_at| (self.now)().duration_since(read_at) >= lifetime);
+            self.claim_ask(entry, expired || entry.attempted_executable != executable)
+        };
+        if let Some(generation) = stale {
+            self.ask(binary, probe, executable.clone(), generation);
+        }
+        executable
     }
 
     /// What `binary` says, asked again here and now unless its answer is
@@ -408,6 +453,21 @@ impl Readings {
     /// Published catalogs without a probe, filesystem observation or reader lock.
     pub fn catalog_snapshot(&self) -> Arc<Vec<crate::models::ProviderCatalog>> {
         self.catalog.load_full()
+    }
+
+    /// A client was answered with the published catalog: ask again behind it
+    /// each CLI whose answer is older than [`CATALOG_FRESHNESS`]. Even finding
+    /// that out is left to the background, so the read touches no file and
+    /// waits for no lock, and reads that arrive together share one look.
+    pub fn catalog_was_read(self: &Arc<Self>) {
+        let Some(schedule) = &self.schedule else {
+            return;
+        };
+        if self.checking.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let check = PendingCheck(Arc::clone(self));
+        schedule(Box::new(move || check.run()));
     }
 
     /// Schedule initial observations before clients read the published catalog.

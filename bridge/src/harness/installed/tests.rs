@@ -1285,3 +1285,153 @@ fn an_old_answer_is_checked_before_a_model_is_said_not_to_listen() {
     assert!(!listens(&readings, &chosen));
     assert!(listens_when_asked_again(&readings, &chosen));
 }
+
+/// How many CLIs the harnesses run between them: two carriers share one.
+fn installed_clis() -> usize {
+    AgentProvider::ALL
+        .iter()
+        .map(|provider| harness_for(*provider).binary())
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
+type Jobs = std::sync::mpsc::Receiver<Box<dyn FnOnce() + Send>>;
+
+/// Readings whose background work waits for the test to run it.
+fn queued(clock: &'static HandClock, cli: &'static dyn CliProbe) -> (Arc<Readings>, Jobs) {
+    let (schedule, jobs) = std::sync::mpsc::channel();
+    let mut readings = Readings::with(
+        Some(Arc::new(move |job| schedule.send(job).unwrap())),
+        Arc::new(move || clock.now()),
+        READING_TTL,
+    );
+    Arc::get_mut(&mut readings).expect("just made").stand_in = Some(cli);
+    (readings, jobs)
+}
+
+#[test]
+fn reading_the_catalog_asks_again_once_an_answer_is_a_minute_old() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let readings = inline_standing_in(clock, cli);
+    let every = installed_clis();
+    readings.warm();
+    assert_eq!(cli.asked(), every);
+
+    clock.advance(CATALOG_FRESHNESS - Duration::from_secs(1));
+    readings.catalog_was_read();
+    assert_eq!(cli.asked(), every, "a minute has not passed");
+
+    clock.advance(Duration::from_secs(1));
+    readings.catalog_was_read();
+    assert_eq!(cli.asked(), 2 * every, "each CLI is asked once");
+    readings.catalog_was_read();
+    assert_eq!(cli.asked(), 2 * every, "and not again at once");
+}
+
+#[test]
+fn concurrent_catalog_reads_share_one_ask_and_never_do_it_themselves() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let (readings, jobs) = queued(clock, cli);
+
+    readings.catalog_was_read();
+    readings.catalog_was_read();
+    let check = jobs.try_recv().expect("the check is scheduled");
+    assert!(jobs.try_recv().is_err(), "both reads share one check");
+
+    check();
+    readings.catalog_was_read();
+    jobs.iter().take(installed_clis()).for_each(|ask| ask());
+    // The read that came while the CLIs were being asked checked again, and
+    // found every answer new.
+    while let Ok(job) = jobs.try_recv() {
+        job();
+    }
+    assert_eq!(cli.asked(), installed_clis());
+}
+
+#[test]
+fn a_catalog_read_does_not_wait_for_probe_state() {
+    let (readings, jobs) = queued(HandClock::leaked(), ListedCli::leaked());
+    let guard = readings.entries.lock().unwrap();
+    let (sent, received) = std::sync::mpsc::channel();
+    let reading = Arc::clone(&readings);
+    let reader = std::thread::spawn(move || {
+        reading.catalog_was_read();
+        sent.send(()).unwrap();
+    });
+    let answered = received.recv_timeout(Duration::from_secs(1));
+    drop(guard);
+    reader.join().unwrap();
+    answered.expect("the read waited for probe state");
+    assert!(jobs.try_recv().is_ok());
+}
+
+#[test]
+fn a_dropped_catalog_check_lets_the_next_read_try_again() {
+    let cli = ListedCli::leaked();
+    let (readings, jobs) = queued(HandClock::leaked(), cli);
+
+    readings.catalog_was_read();
+    drop(jobs.try_recv().unwrap());
+    readings.catalog_was_read();
+
+    assert!(jobs.try_recv().is_ok());
+    assert_eq!(cli.asked(), 0);
+}
+
+#[test]
+fn following_a_change_with_a_read_does_not_ask_in_a_loop() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let readings = inline_standing_in(clock, cli);
+    readings.warm();
+    let changes = readings.changes();
+    let before = *changes.borrow();
+
+    cli.set(codex_listing("gpt-next"));
+    clock.advance(CATALOG_FRESHNESS);
+    readings.catalog_was_read();
+    let after = *changes.borrow();
+    assert!(after > before, "a changed catalog is news");
+
+    // Every client answers `models.changed` by reading the catalog, and this
+    // CLI has something new to say each time it is asked.
+    for model in ["gpt-a", "gpt-b", "gpt-c"] {
+        cli.set(codex_listing(model));
+        readings.catalog_was_read();
+    }
+    assert_eq!(cli.asked(), 2 * installed_clis());
+    assert_eq!(*changes.borrow(), after);
+}
+
+#[test]
+fn a_catalog_read_whose_ask_fails_keeps_the_models_quietly() {
+    let cli = ListedCli::leaked();
+    let clock = HandClock::leaked();
+    let readings = inline_standing_in(clock, cli);
+    readings.warm();
+    let before = *readings.changes().borrow();
+    let held = readings.catalog_snapshot();
+
+    cli.set(CliReading::default());
+    clock.advance(CATALOG_FRESHNESS);
+    readings.catalog_was_read();
+
+    assert_eq!(cli.asked(), 2 * installed_clis());
+    assert_eq!(*readings.changes().borrow(), before);
+    let models = |rows: &[crate::models::ProviderCatalog]| {
+        rows.iter()
+            .map(|row| serde_json::to_value(&row.models).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(models(&readings.catalog_snapshot()), models(&held));
+}
+
+#[test]
+fn a_catalog_read_asks_nothing_of_readings_that_never_ask() {
+    let readings = Readings::inert();
+    readings.catalog_was_read();
+    assert!(readings.entries.lock().unwrap().is_empty());
+}

@@ -3363,7 +3363,8 @@ preserves the week count when imported timestamps are out of sequence; batches
 and later cycles cannot shrink the target by deleting their own counting evidence.
 The summary holds at most max_messages Julian-day values, expires logically with
 the configured window, and resets with the conversation. Stale resident saves
-cannot reinsert rows below the floor.
+cannot reinsert rows below the floor. Each committed floor trims the live
+thread and the saved roster that a failed owner save restores.
 The published shared history prunes the same prefix by creation sequence,
 including rows outside the resident tail. The retained floor also rejects late
 row updates below it. Unchanged history items remain shared.

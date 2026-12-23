@@ -6,6 +6,7 @@ use super::*;
 use crate::notify::content::{task_url, PendingContent};
 use crate::notify::seal::{open, Binding};
 use crate::notify::{notify_challenge_for, NotifyRequest, TASK_KIND};
+use crate::snooze::{Snooze, SnoozeGate};
 use crate::transport;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -43,6 +44,7 @@ fn deferred_delivery(content: Option<PendingContent>) -> Delivery {
         entity_id: ENTITY.to_string(),
         kind: TASK_KIND,
         content,
+        departure: SnoozeGate::default().departure(ENTITY),
     }
 }
 
@@ -53,11 +55,15 @@ struct Api {
 }
 
 async fn api(reply: ResponseTemplate) -> Api {
+    api_expecting(1, reply).await
+}
+
+async fn api_expecting(posts: u64, reply: ResponseTemplate) -> Api {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/push/notify"))
         .respond_with(reply)
-        .expect(1)
+        .expect(posts)
         .mount(&server)
         .await;
     let identity = transport::generate_identity_keypair();
@@ -116,6 +122,39 @@ fn stored_sids(store: &Store) -> Vec<String> {
         .collect();
     sids.sort();
     sids
+}
+
+/// A push snoozed while its content was still being read never leaves; the
+/// same push after an early unsnooze does.
+#[tokio::test]
+async fn a_push_snoozed_while_it_was_prepared_is_dropped() {
+    let (_dir, store) = store();
+    let (_, public) = recipient();
+    store.upsert_push_key(&sid(1), &public, 1).unwrap();
+    let gate = SnoozeGate::default();
+    let snoozed_meanwhile = {
+        let gate = gate.clone();
+        PendingContent::Deferred(Box::new(move || {
+            gate.record(ENTITY, Some(Snooze { until: None }));
+            Some(content())
+        }))
+    };
+    let pending = Delivery {
+        departure: gate.departure(ENTITY),
+        ..deferred_delivery(Some(snoozed_meanwhile))
+    };
+    let silent = api_expecting(0, accepted()).await;
+    silent.notifier.deliver(pending, Some(store)).await.unwrap();
+    silent.server.verify().await;
+
+    gate.record(ENTITY, None);
+    let resumed = Delivery {
+        departure: gate.departure(ENTITY),
+        ..delivery(None)
+    };
+    let heard = api(accepted()).await;
+    heard.notifier.deliver(resumed, None).await.unwrap();
+    heard.server.verify().await;
 }
 
 /// Control 1: the api sees sids and ciphertext. The title, the body and the

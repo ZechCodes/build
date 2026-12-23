@@ -1900,11 +1900,18 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
+  `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
+  on task records, task summaries, Inbox rows and agent digests. It also adds
+  `inbox.completeChat`: `conversation.complete` sets a chat's `ended_at` for
+  the user (#344), and `tasks.counts` gains `snoozed_unread`. Clients keep the five operations optional, because older
+  bridges have none; the opening lists all
+  195. See [Snoozes](#snoozes-344).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,
-  because older bridges have none. The opening lists all 190 operations. See
+  because older bridges have none. The 3.61.0 opening listed 190 operations. See
   [Machine history](#machine-history) and
   [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
@@ -2583,6 +2590,48 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Snoozes (#344)
+
+A snooze stops one task or one agent from alerting the user. It changes nothing
+else: messages, unread records, read marks, Watch and the agent's work go on.
+
+- **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
+  or agent record, so it survives restarts and reaches every paired client
+  through the usual rows and pushes. `null` lasts until the user ends it.
+  Absent means not snoozed. It is present whether or not the item is watched,
+  so a client can list every snoozed item. An agent's snooze sits on the same
+  owner and agent record as its Watch. Done, Close, unwatching and a
+  conversation reset all keep it.
+- **The verbs.** `until` must be named: leaving it out is refused, so a client's
+  slip cannot silence an item for good. A malformed time, or one that isn't in
+  the future on the bridge's clock, is `invalid_params`. Snoozing again
+  replaces the end, and ending a snooze that isn't there succeeds.
+- **The end.** A snooze is over at `until` itself. No timer runs: the bridge
+  compares clocks when there is news, nothing is pushed at the deadline, and
+  the expired value can stay on the record. Clients compare `until` with their
+  own clock and refresh at the deadline and on resume.
+- **Suppression.** The bridge sends the web pushes, so it withholds them there
+  and a closed browser stays quiet too. `bridge/src/app/board/attention.rs`
+  (agents) and `bridge/src/app/tracker/push.rs` (tasks, mentions included) ask
+  before a push starts. `bridge/src/notify/delivery.rs` asks `SnoozeGate`
+  (`bridge/src/snooze.rs`) again just before the POST, so a push already being
+  prepared stops when the user snoozes its item. A withheld push is dropped and
+  never queued, so nothing is replayed when the snooze ends. Alerts a client
+  raises itself are the client's to withhold.
+- **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
+  `snoozed_unread` beside it (project level only, always present) says how much
+  of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
+  Clients subtract the entries still ahead on their own clock. Past 256 finite
+  ends, the latest share one entry under the earliest of them, so a badge can
+  show news early but never hide it too long. Snoozing advances the task query
+  basis like any task write.
+
+`conversation.complete` records the user's own ending of a chat beside the
+agent's Complete (`user_completion` in `bridge/src/thread/conversation.rs`). It
+returns the chat's `ended_at`, and an already ended chat keeps the one it has.
+It answers `conflict` while the agent is working. The next sent message or a
+reset clears it; Build's own notices do not.
 
 ### Task custody
 

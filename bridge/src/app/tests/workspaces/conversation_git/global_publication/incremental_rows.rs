@@ -376,6 +376,7 @@ mod compaction_policies;
 
 mod mcp_metadata_work;
 mod mcp_state_root;
+mod snoozed_agent;
 
 mod item_order;
 mod random_publications;

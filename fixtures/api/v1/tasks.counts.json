@@ -14,6 +14,16 @@
     "project_id": "proj-1",
     "unfinished_open_count": 12,
     "watched_unread_total": 5,
+    "snoozed_unread": [
+      {
+        "until": "2026-08-01T13:00:00Z",
+        "unread": 2
+      },
+      {
+        "until": null,
+        "unread": 1
+      }
+    ],
     "agents": [
       {
         "agent_id": "agent-1",
@@ -29,7 +39,7 @@
     "unavailable",
     "internal"
   ],
-  "note": "Exact materialized project and explicit agent buckets, including zero-valued unknown agents. Agent IDs are deduplicated and sorted. Basis is consistent across persisted projection reads only. Mutation replies do not return this basis; clients retain immediate effects using a local mutation epoch and refresh authoritative aggregates after acknowledgment, without arithmetic overlays.",
+  "note": "Exact materialized project and explicit agent buckets, including zero-valued unknown agents. Agent IDs are deduplicated and sorted. Basis is consistent across persisted projection reads only. Mutation replies do not return this basis; clients retain immediate effects using a local mutation epoch and refresh authoritative aggregates after acknowledgment, without arithmetic overlays. Since 3.62.0, snoozed_unread is always present and says how much of the project's raw watched_unread_total sits on snoozed tasks, one entry per distinct end, earliest first and the endless (null) entry last; clients subtract entries still ahead on their own clock. Past 256 finite ends the latest share one entry under the earliest of them.",
   "basis_fencing": {
     "comparison": "Opaque persisted store-incarnation/projection-generation basis. Compare equality only within the same store; foreign-store tokens are incomparable. Never parse, lexically order, increment, subtract or perform arithmetic on a basis.",
     "mutation_reply": "No query basis is returned by mutation acknowledgment.",

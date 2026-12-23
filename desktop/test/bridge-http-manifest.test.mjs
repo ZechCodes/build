@@ -16,8 +16,10 @@ const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 // Since 3.61.0: metric history, project activity and disk use.
 const detailOperations = ["device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk"];
+// Since 3.62.0: snoozes and chats ended by hand.
+const inboxActions = ["conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze"];
 const expectedHash =
-  "af0db556c36ff4907ab6a31706096839fd6441602c951f2b8d70352975b98479";
+  "525e50e039e41d30716fec4dd77954b71fc00e056dab2fe33d65ad53312d09bb";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -33,20 +35,20 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 284,
-    sourceCommit: "102e35d849873c46305b770357883a6d37fa935f",
-    sha256: "e51199db53f56ba5219eada55a4a096ebbf7152f88c7cc2084460ce50b4e2a8c",
+    sourceTask: 276,
+    sourceCommit: "f06ac1a0385042a8349db0c5e9a6d9dc856850f9",
+    sha256: "af0db556c36ff4907ab6a31706096839fd6441602c951f2b8d70352975b98479",
   });
-  assert.equal(provenance.sourceTask, 276);
-  assert.equal(provenance.sourceCommit, "f06ac1a0385042a8349db0c5e9a6d9dc856850f9");
+  assert.equal(provenance.sourceTask, 344);
+  assert.equal(provenance.sourceCommit, "f633f6234fae5572c1eec63da25eece26e2e98d7");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 190 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 195 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 190);
+  assert.equal(m.operations.length, 195);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -102,7 +104,7 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", ...detailOperations, ...inboxActions, "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -130,7 +132,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 18);
+  assert.equal(accepted.length, 23);
 });
 
 test("management operations are optional when admitting desktop transport", () => {
@@ -155,14 +157,17 @@ test("failed-message dismissal is available on new openings and optional on olde
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids }));
 });
 
-test("desktop opens the 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
+test("desktop opens the 195-operation 3.62, 190-operation 3.61, 185-operation 3.59, 184-operation 3.57, 182-operation 3.56 and 178-operation 3.54 openings", () => {
   const current = manifest();
   const webhooks = ["webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
   const riftInstall = ["bridge_install_rift", "bridge_rift_install_status"];
-  assert.equal(current.transport.operation_ids.length, 190);
+  assert.equal(current.transport.operation_ids.length, 195);
   for (const id of webhooks) assert.ok(current.transport.operation_ids.includes(id), id);
   assert.doesNotThrow(() => compatibleTransport(current, current.transport));
-  const withoutDetails = current.transport.operation_ids.filter((id) => !detailOperations.includes(id));
+  const withoutInboxActions = current.transport.operation_ids.filter((id) => !inboxActions.includes(id));
+  assert.equal(withoutInboxActions.length, 190);
+  assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutInboxActions }));
+  const withoutDetails = withoutInboxActions.filter((id) => !detailOperations.includes(id));
   assert.equal(withoutDetails.length, 185);
   assert.doesNotThrow(() => compatibleTransport(current, { ...current.transport, operation_ids: withoutDetails }));
   const withoutMetrics = withoutDetails.filter((id) => id !== "device_metrics");

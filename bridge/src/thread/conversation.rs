@@ -129,6 +129,10 @@ pub struct Thread {
     /// generation. Kept in the durable skeleton, independent of the loaded tail.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) managed_compaction_failure_reported: bool,
+    /// The user's own word that this chat is finished, which the next sent
+    /// message supersedes. Kept apart from the agent's Complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) user_completion: Option<super::sent_messages::UserCompletion>,
     #[serde(default = "empty_agent")]
     pub agent: AgentIdentity,
     #[serde(default)]
@@ -218,6 +222,7 @@ impl Thread {
             id,
             generation_revision,
             managed_compaction_failure_reported,
+            user_completion,
             agent,
             sessions,
             items: _,
@@ -241,6 +246,7 @@ impl Thread {
             id: id.clone(),
             generation_revision: *generation_revision,
             managed_compaction_failure_reported: *managed_compaction_failure_reported,
+            user_completion: user_completion.clone(),
             agent: agent.clone(),
             sessions: sessions.clone(),
             items: Vec::new(),

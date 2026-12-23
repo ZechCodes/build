@@ -328,22 +328,7 @@ const metadataUses = {
 
 // Staged consumers remain real methods. Exclude only an audited occurrence
 // until its bridge wire/HTTP owner lands; mapped methods must retire the entry.
-// #344 adds these five routes to the manifest. Once it has, the exclusion test
-// fails until these entries go.
-const awaitingSnoozeRoutes = "#345: capability-gated Inbox actions; their HTTP resources arrive with #344.";
-const stagedConsumerExclusions = {
-  "core/inboxRowActions.js": [
-    { use: ["tasks.snooze", "( SNOOZE_WORDS , [\"tasks.snooze\"] , untilOf )", "44d3ab88d8e629c4d10111671d7a21277f91022d72e7c207a7e427b41f17d47e"], reason: awaitingSnoozeRoutes },
-    { use: ["tasks.unsnooze", "( UNSNOOZE_WORDS , [\"tasks.unsnooze\"] ) , }", "44d3ab88d8e629c4d10111671d7a21277f91022d72e7c207a7e427b41f17d47e"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.complete", "( COMPLETE_WORDS , [\"conversation.complete\"] , endedOf )", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.snooze", "( SNOOZE_WORDS , [\"conversation.snooze\"] , snoozeOf ,", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-    { use: ["conversation.unsnooze", "( UNSNOOZE_WORDS , [\"conversation.unsnooze\"] , snoozeOf )", "4f9410a40b883732f9346de49f4cde1ba185b11bb3b7c13ccd09412f37535b79"], reason: awaitingSnoozeRoutes },
-  ],
-  "core/taskMutationFence.js": [
-    { use: ["tasks.snooze", ", \"tasks.reopen\" , [\"tasks.snooze\"] , \"tasks.unsnooze\" ,", "48529ad29d935bc77ae0aaa5ff25b6ee37422254fa091efafe58ae8fdaa6ad98"], reason: awaitingSnoozeRoutes },
-    { use: ["tasks.unsnooze", ", \"tasks.snooze\" , [\"tasks.unsnooze\"] , \"tasks.unwatch\" ,", "48529ad29d935bc77ae0aaa5ff25b6ee37422254fa091efafe58ae8fdaa6ad98"], reason: awaitingSnoozeRoutes },
-  ],
-};
+const stagedConsumerExclusions = {};
 
 // Conservatively pin source containing method-shaped producers, recognized
 // RPC calls or audited metadata. This catches changed alias/assignment edges
@@ -511,7 +496,8 @@ const sourceFingerprintParts = {
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
+  // #344: The snooze and chat-completion operations join them; dispatch is unchanged.
+  "core/httpSession.js": ["13d5c7c4", "0014a85c", "108486d7", "49ef5209", "205f0e9d", "56736a5b", "c5056aa6", "d732a652"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -1648,7 +1634,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /190 explicit resource routes; generated artifacts current/);
+  assert.match(output, /195 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1675,7 +1661,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 190);
+  assert.equal(manifest.operations.length, 195);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

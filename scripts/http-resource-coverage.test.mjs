@@ -13,13 +13,26 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["585bfb19", "23f171c8", "2055efd1", "5c3a6b27", "fad4b739", "f914feae", "ea0a9cc8", "05731dbd"].join("");
+const baseCapabilitiesFingerprint = ["2f6f53d5", "e7c3541e", "4005f6dd", "531c0e1a", "bccf6ee0", "99bdf7b7", "f055e034", "c52d138c"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
 // count, never every same-valued string in a file or namespace. Changed uses
 // must be reviewed, and direct RPC arguments always remain consumers.
 const metadataUses = {
+  // #1888: Voice greeting capability and WebSocket subprotocol.
+  "core/voiceAgent/descriptor.js": [
+    ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
+    ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const displayModel","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
+  ],
+  // #1888: Frame kinds on the verified Voice socket.
+  "core/voiceAgent/wss.js": [
+    ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame )","90f476ad02c490ecc590b34d8a747192ab4c51c53dddbe199bb4aa6c4efc793b"],
+    ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
+    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn :","9093705fbb8825bcc7b53d3186da11463cde3b84ca9d0cea103464409955cda0"],
+    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","c752679247ad8776bccd0d70843690d9b3c9fdef097d2694b44ef87c15de6449"],
+    ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
+  ],
   "app.js": [
     ["build.deviceFilter","const DEVICE_FILTER_KEY = [\"build.deviceFilter\"] ; export function","ce4105673b2f83267b13e07a659c6113b27d2a2a76f323beaf02d57b56a00ec8"],
   ],
@@ -409,7 +422,7 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
   // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
-  "core/bridgeApi/v1/index.js": ["873664f2", "a1cc0c38", "7c5b1f4e", "7811b7c9", "715389b1", "b779cd50", "386e05be", "ba1c0073"],
+  "core/bridgeApi/v1/index.js": ["cead7d27", "bfb83513", "0f716e78", "173e6170", "04c3a1bd", "491740db", "b327e1bc", "bceb5b79"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -436,7 +449,7 @@ const sourceFingerprintParts = {
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
   // #205: The harness-default capability starts false; event dispatch is unchanged.
   // #275: Keeps the methods a greeting names for cached device reads; event dispatch is unchanged.
-  "core/changeEvents.js": ["ff49e397", "60efab9b", "6d76531d", "d58a2233", "2fa2bf69", "021f8509", "159c58a5", "6aab3b24"],
+  "core/changeEvents.js": ["7edfbbe4", "79ee8df9", "0e1b10ee", "bd738067", "1f244520", "d8744c7f", "deb5b009", "3a95721c"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -481,14 +494,14 @@ const sourceFingerprintParts = {
   "core/gitPane.js": ["fce28f31", "deb53fdd", "3631772f", "d17d682c", "8bd69922", "f5fbe941", "e2aad4f5", "f6464cbd"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
-  "core/httpBrowserEndpoint.js": ["d81dce96", "00741928", "90ab0049", "5e22803d", "f523aff7", "ed84fb4d", "c767ff20", "8145014d"],
+  "core/httpBrowserEndpoint.js": ["ea3d9462", "df5960fb", "36d106ae", "a2802d96", "a8fb0927", "16ed37fb", "23f1d733", "96623f10"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
+  "core/httpSession.js": ["dab9eed9", "946d65d3", "d27118e8", "f9bda601", "8cbfd083", "cebb4562", "4580d450", "f5ee99dd"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -643,6 +656,9 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["b25e5d32", "56695f90", "ca76865f", "50308a2c", "1b86ee66", "7daf46e9", "c8c9c187", "0fb74b20"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
+  "core/voiceAgent/browserAccess.js": ["01477435", "2d170377", "47a6fc16", "8a879b48", "b82b6128", "67e54e26", "941d1328", "c3bfbc46"],
+  "core/voiceAgent/descriptor.js": ["dda83583", "840b8598", "18e0a215", "6fffda98", "90f1396b", "5f8c7d0a", "e64d0181", "de4a23ad"],
+  "core/voiceAgent/wss.js": ["0969ebc6", "6cea80cc", "df7a559b", "d93e5933", "068ee731", "c404257d", "dcc35d8e", "b70dfa48"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
@@ -754,6 +770,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #1888: The ticket is presented as a Voice WebSocket subprotocol.
+  "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
   // S2.5: exact project.delete / environment.delete, using the saved params and operationId.
   "core/settingsDeletion.js": ["callRpc ( method )"],
   // #1073: transparent refusal observation; concrete methods stay owned by
@@ -1352,7 +1370,8 @@ function stagedConsumerCovered(file, method, uses) {
 }
 
 // The browser lifecycle sends direct HTTP requests outside the resource map.
-const browserLifecycleSources = new Set(["core/httpBrowserEndpoint.js", "core/httpSse.js"]);
+// #1888 requests the Voice ticket with POST /v1/voice-tickets on the verified Opening.
+const browserLifecycleSources = new Set(["core/httpBrowserEndpoint.js", "core/httpSse.js", "core/voiceAgent/browserAccess.js"]);
 
 function requiresSourceReview(record, file) {
   return record.methods.size > 0 || record.hasRpcCalls || record.dynamic.length > 0

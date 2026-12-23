@@ -8328,6 +8328,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   the same walk once per visit, until it fills the panel (#327). One walk
   runs at a time per rail: an opening that finds another under way, even the
   previous conversation's, waits for its end and has not spent its fill.
+  With nothing above, `core/historyStart.js` reads the record for why the chat
+  starts there. A start at sequence 1 draws nothing. A start at the bridge's
+  retained floor says older messages were removed. Any later start nothing
+  explains offers a check: the same walk, made only on a press and never on
+  open or scroll. An empty answer with `has_more: false` is kept as
+  `historyCheckedFrom` for that floor and generation, so the offer is not
+  repeated; without a retained floor it says only that none are stored (#368).
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any

@@ -90,6 +90,7 @@ import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
 import { WALK, walkOlderPages } from "./olderPageWalk.js";
+import { historyStartOf } from "./historyStart.js";
 import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
@@ -3182,10 +3183,10 @@ function mountRailOnContext(host, context, swap) {
   /// every other write to the conversation lands. One page in flight at a time:
   /// a scroll gesture fires the handler many times over, and each of those
   /// would otherwise be a round trip for the same history.
-  const olderReadRequest = () => {
+  const olderReadRequest = (checking = false) => {
     if (!panelVisible) return null;
     const seek = threadCache.olderPageParam();
-    if (!seek || !threadCache.hasOlderItems() || !entity.entityId) return null;
+    if (!seek || !(threadCache.hasOlderItems() || checking) || !entity.entityId) return null;
     const call = chatRepository.currentCall();
     const addressed = controllerForAgent(agentOf(selectedId));
     return { seek, call, addressed, asked: selectedId, address: bindConversationCache().address() };
@@ -3255,8 +3256,8 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /// One page of older history, read and painted. False when it did not land.
-  const readOlderPage = async (asked) => {
-    const request = asked === selectedId ? olderReadRequest() : null;
+  const readOlderPage = async (asked, checking) => {
+    const request = asked === selectedId ? olderReadRequest(checking) : null;
     const page = request && await fetchOlderPage(request);
     if (!page || !standing() || asked !== selectedId) return false;
     // The record is what the page went into; this is the paint that keeps the
@@ -3275,16 +3276,16 @@ function mountRailOnContext(host, context, swap) {
 
   const olderPageFloor = () => threadCache.olderPageParam()?.before_sequence ?? null;
 
-  const canReadOlder = () => !loadingOlderItems && !!olderReadRequest();
+  const canReadOlder = (checking) => !loadingOlderItems && !!olderReadRequest(checking);
 
   /// Read older pages until `reached`, one walk at a time (core/olderPageWalk.js).
-  const readOlderItems = async (reached, limit) => {
-    if (!canReadOlder()) return;
+  const readOlderItems = async (reached, { limit, checking = false } = {}) => {
+    if (!canReadOlder(checking)) return;
     const asked = selectedId;
     const visit = openingVisit;
     loadingOlderItems = true;
     const ended = await walkOlderPages({
-      readPage: () => readOlderPage(asked),
+      readPage: () => readOlderPage(asked, checking),
       reached,
       floor: olderPageFloor,
       hasOlder: () => threadCache.hasOlderItems(),
@@ -3301,9 +3302,17 @@ function mountRailOnContext(host, context, swap) {
 
   /// An ask for earlier messages is answered by a row the reader did not have.
   /// A page that only raised a folded run's count is read past (#327).
-  const readToEarlierRow = () => {
+  const readToEarlierRow = (options) => {
     const floor = olderPageFloor();
-    void readOlderItems(() => timelineSlice.drawsRowAbove(floor));
+    void readOlderItems(() => timelineSlice.drawsRowAbove(floor), options);
+  };
+
+  /// The reader asking whether the record is wrong that nothing is above it
+  /// (core/historyStart.js). The same bounded walk, and only ever on a press:
+  /// scrolling and opening go by what the record says.
+  const historyStart = () => historyStartOf(threadCache.readWindow());
+  const checkForEarlierMessages = () => {
+    if (historyStart().offersCheck) readToEarlierRow({ checking: true });
   };
 
   /// The chat tab of a work item with no agent: which harness to make one on,
@@ -3530,7 +3539,7 @@ function mountRailOnContext(host, context, swap) {
       detailLevel: detailLevel(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}`,
       secretMetadata: secretMetadataSignature(),
-      slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}`,
+      slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}`,
       ...threadOfferState(controller.threadState),
     }) + `|${controller.canDismissFailed()}`;
   };
@@ -3608,6 +3617,7 @@ function mountRailOnContext(host, context, swap) {
       hiddenByLevel: held.length - shown.length,
       slice: timelineSlice.request(),
       olderOnBridge: threadCache.hasOlderItems(),
+      historyStartEntry: historyStart().entry,
     });
     if (opening && runs.preparePreview(built.previewDigests)) {
       chatLanding.reset();
@@ -3720,7 +3730,7 @@ function mountRailOnContext(host, context, swap) {
     if (!canReadOlder()) return;
     if (chatLanding.active() && openingNeedsOlderPage()) {
       // As many pages as it takes: the read cursor is a place, and near.
-      void readOlderItems(() => !openingNeedsOlderPage(), Infinity);
+      void readOlderItems(() => !openingNeedsOlderPage(), { limit: Infinity });
     } else if (!openingVisit.fillAsked && timelineStopsShort()) {
       openingVisit.fillAsked = true;
       void readOlderItems(() => !timelineStopsShort());
@@ -3992,6 +4002,10 @@ function mountRailOnContext(host, context, swap) {
         return;
       }
       if (jumpToUserMessage(event, { reveal: drawDownTo })) return;
+      if (event.target.closest?.("[data-history-check]")) {
+        checkForEarlierMessages();
+        return;
+      }
       if (event.target.closest?.(".thread-earlier")) {
         showEarlierEntries();
         return;

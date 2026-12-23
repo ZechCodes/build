@@ -1,5 +1,5 @@
 use super::wire::{ClientFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
-use super::{Failure, Uplink};
+use super::{Failure, Output, Uplink};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use std::time::Duration;
@@ -81,6 +81,23 @@ fn persistent_input_flood_exhausts_the_separate_arrival_budget() {
         }
     }
     assert_eq!(denied, Some(15));
+}
+
+#[test]
+fn interruption_discards_only_audio_through_the_cutoff_turn() {
+    let mut output = Output::new();
+    output.enqueue(1, 0, vec![31; 2 * BLOCK_BYTES]).unwrap();
+    output.enqueue(2, 0, vec![32; BLOCK_BYTES]).unwrap();
+    let (sequence, first) = output.take().unwrap();
+    assert_eq!((sequence, first.turn), (0, 1));
+    output.sent(first);
+
+    output.discard_through(1);
+
+    let (sequence, resumed) = output.take().unwrap();
+    assert_eq!((sequence, resumed.turn, resumed.start), (1, 2, 0));
+    assert_eq!(resumed.pcm, vec![32; BLOCK_BYTES]);
+    assert!(output.take().is_none());
 }
 
 #[tokio::test(start_paused = true)]

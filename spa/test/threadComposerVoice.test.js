@@ -1,20 +1,24 @@
 // @vitest-environment jsdom
+// The chat composer and its recorder over the real cached model catalog, so a
+// machine's answer reaches the button the way it does in the app.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { composerHtml } from "../src/core/composer.js";
 import { voiceAvailability } from "../src/core/voiceAvailability.js";
 import { fakeRecorder, mockVoiceBrowser, READY, RECORDING } from "./voiceRecorderFake.js";
 
-const settings = vi.hoisted(() => ({ paint: null }));
-vi.mock("../src/core/settingsRecords.js", async (original) => ({
-  ...await original(),
-  watchSettingsRecord: (_address, paint) => { settings.paint = paint; return { dispose: () => {} }; },
-}));
+globalThis.indexedDB = new IDBFactory();
+globalThis.IDBKeyRange = IDBKeyRange;
+
 const { wireThreadComposer } = await import("../src/core/thread.js");
+const { wipeCache, writeCached } = await import("../src/core/localCache.js");
+const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
 
 const IDS = { input: "ci", send: "cs", hint: "ch" };
-const CATALOG = { providers: [{ id: "codex", models: [
-  { id: "astra", label: "Astra", audio_input: true }, { id: "sol", label: "Sol" },
-] }] };
+const catalogWith = (astra) => ({ providers: [{ id: "codex", models: [
+  { id: "astra", label: "Astra", ...astra }, { id: "sol", label: "Sol" },
+] }] });
+const CATALOG = catalogWith({ audio_input: true });
 const VOICE = { name: "voice-message.webm", path: "/store/voice", mime: "audio/webm", size: 5 };
 const SHOT = { name: "shot.png", path: "/store/shot", mime: "image/png", size: 1 };
 
@@ -23,9 +27,12 @@ const send = () => host.querySelector("#cs");
 const field = () => host.querySelector("#ci");
 const action = () => [send().dataset.action, send().disabled];
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => { setTimeout(resolve, 0); }); };
+const mic = () => host.querySelector(".composer-mic");
+/** The machine answers with its models, as `modelCatalog.js` keeps them. */
+const offer = (catalog) => writeCached(deviceModelsAddress("dev-1"), catalog);
 const type = (text) => { field().value = text; field().dispatchEvent(new Event("input")); };
 
-const mount = ({ voice = true, canInterrupt = false } = {}) => {
+const mount = async ({ voice = true, canInterrupt = false } = {}) => {
   control?.dispose();
   document.body.innerHTML = `<div id="host">${composerHtml({
     inputId: "ci", sendId: "cs", hintId: "ch", placeholder: "Message", attachable: true, voice, canInterrupt,
@@ -38,10 +45,12 @@ const mount = ({ voice = true, canInterrupt = false } = {}) => {
     upload: async (file) => (file.type.startsWith("audio/") ? VOICE : SHOT),
     voice: voice ? { key: "chat-1", deviceId: "dev-1", availability: (catalog) => voiceAvailability(catalog, agent), recorder } : null,
   });
-  if (voice) settings.paint(CATALOG);
+  if (voice) await vi.waitFor(() => expect(mic().getAttribute("aria-disabled")).toBe("false"));
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await wipeCache();
+  await offer(CATALOG);
   mockVoiceBrowser();
   recorder = fakeRecorder();
   agent = { provider: "codex", model: "astra" };
@@ -50,7 +59,7 @@ beforeEach(() => {
   onSubmit = vi.fn(async () => {});
   onInterrupt = vi.fn(async () => {});
   onError = vi.fn();
-  mount();
+  await mount();
 });
 afterEach(() => { control.dispose(); control = null; });
 
@@ -89,7 +98,7 @@ describe("the chat composer's primary button", () => {
   });
 
   it("works the same without voice", async () => {
-    mount({ voice: false });
+    await mount({ voice: false });
     expect(action()).toEqual(["send", true]);
     type("hello");
     send().click();
@@ -152,14 +161,27 @@ describe("a recording in the chat composer", () => {
     expect(action()).toEqual(["send", false]);
   });
 
-  it("stays when the conversation moves to a model that cannot listen", () => {
+  it("stays when the conversation moves to a model that cannot listen", async () => {
     recorder.move(READY);
     agent = { provider: "codex", model: "sol" };
-    settings.paint(CATALOG);
-    expect(action()).toEqual(["send", true]);
+    await offer(CATALOG);
+    await vi.waitFor(() => expect(action()).toEqual(["send", true]));
     expect(send().title).toBe("Recordings can’t reach Sol.");
     expect(recorder.discard).not.toHaveBeenCalled();
     expect(control.holdsRecording()).toBe(true);
+  });
+
+  it("follows the machine's catalog as it changes under it", async () => {
+    recorder.move(READY);
+    expect(action()).toEqual(["send", false]);
+    await offer(catalogWith({}));
+    await vi.waitFor(() => expect(action()).toEqual(["send", true]));
+    expect(control.holdsRecording()).toBe(true);
+    await offer(CATALOG);
+    await vi.waitFor(() => expect(action()).toEqual(["send", false]));
+    send().click();
+    await settle();
+    expect(onSubmit).toHaveBeenCalledWith("", [VOICE], { standalone: true });
   });
 });
 

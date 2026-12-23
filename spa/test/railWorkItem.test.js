@@ -11,6 +11,7 @@ const { createRailWorkItem } = await import("../src/core/railWorkItem.js");
 const { createConversationCache } = await import("../src/core/conversationCache.js");
 const { createThreadCache } = await import("../src/core/thread.js");
 const { wipeCache, writeCached } = await import("../src/core/localCache.js");
+const { clearCacheScope, releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
 const { writeRailBoard, writeRailThread, writeRailWorkItem } = await import("./railCacheFixture.js");
 
 const DEVICE = "dev-1";
@@ -176,5 +177,57 @@ describe("a workspace whose cached records arrive independently", () => {
 
     expect(standing).toHaveLength(1);
     expect(standing[0].agents[0].id).toBe("ag-first");
+  });
+});
+
+// The board's `runs` are asked for only after the row's own read came back
+// empty, and the device can be retired while that read is out. Its scope then
+// has no address to give, so there is nothing left to read.
+describe("a workspace whose agents are only on the board's runs", () => {
+  const run = { run_id: "run-3", kind: "branch", agents: [{ id: "ag-1", ordinal: 1 }] };
+
+  beforeEach(async () => {
+    records.unwatch();
+    clearCacheScope();
+    await writeCached({ deviceId: DEVICE, entityId: "", kind: "feed", sub: "" }, { items: [], runs: [run] });
+    records = createRailWorkItem({
+      context: { kind: "workspace", deviceId: DEVICE },
+      railContext: { kind: "workspace" },
+      cacheScope: scopeFor(DEVICE),
+      callFor: () => async () => ({}),
+      named: () => {},
+      standOn: () => {},
+      reread: () => {},
+      redrawConversation: () => {},
+      alive: () => true,
+    });
+  });
+
+  afterEach(() => clearCacheScope());
+
+  it("reads the row, and the write it holds, while the device is paired", async () => {
+    expect((await records.read("run-3")).agents[0].id).toBe("ag-1");
+    expect(await records.rowWrite("run-3")).toMatchObject({
+      entityId: "run-3", runs: true, written: expect.any(String),
+      address: { deviceId: DEVICE, entityId: "", kind: "feed" },
+    });
+  });
+
+  it("answers no row when the device retires during the read", async () => {
+    const reading = records.read("run-3");
+    releaseScope(DEVICE);
+
+    await expect(reading).resolves.toBeNull();
+  });
+
+  it("captures no write when the device retires during the capture, and patches nothing", async () => {
+    const capturing = records.rowWrite("run-3");
+    releaseScope(DEVICE);
+
+    const captured = await capturing;
+    expect(captured).toBeNull();
+    const rewrite = vi.fn();
+    await records.patchAgentIfUnwritten(captured, "ag-1", rewrite);
+    expect(rewrite).not.toHaveBeenCalled();
   });
 });

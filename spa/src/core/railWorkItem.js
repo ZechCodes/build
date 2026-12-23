@@ -86,6 +86,8 @@ export function createRailWorkItem({
       ? cacheScope?.address(taskAddress(context.deviceId, entityId, "get"))
       : cacheScope?.address({ entityId, kind: ROW_RECORD_KIND }))) || null;
 
+  /// Null once the device is retired, like every address its scope gives. A
+  /// caller that asks after an await must expect that.
   const feedAddress = () => cacheScope.address({ entityId: "", kind: "feed" });
 
   /// The row itself, or nothing where this device holds none — a checkout
@@ -123,7 +125,9 @@ export function createRailWorkItem({
   };
 
   const cachedRun = async (entityId) => {
-    const feed = (await readCached(feedAddress()))?.value;
+    const address = feedAddress();
+    if (!address) return null;
+    const feed = (await readCached(address))?.value;
     return (feed?.runs || []).find((run) => entityIdOf(run) === entityId) || null;
   };
 
@@ -141,6 +145,7 @@ export function createRailWorkItem({
     const record = await (readsRuns ? captureCachedRecord(address) : readCached(address));
     if (record?.value || !readsRuns) return { entityId, address, written: cachedWriteOf(record) };
     const feed = feedAddress();
+    if (!feed) return null;
     return {
       entityId, address: feed, written: cachedWriteOf(await readCached(feed)), runs: true,
       // The null row must stay the same write too: a push may create a row

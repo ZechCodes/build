@@ -217,6 +217,24 @@ describe("the slice a conversation is drawn from", () => {
     expect(sliced.floor).toBe(2);
   });
 
+  it("tells a row above the old floor from a run that only grew upwards", () => {
+    const slice = createTimelineSlice();
+    const calls = (from, count) => Array.from({ length: count }, (_, index) => call(from + index));
+    const settle = (items) => {
+      slice.showEarlier(); // as the rail does for every page it reads
+      slice.settle(timelineEntries(items, "Claude Code", "th-1", [], { slice: slice.request() }).sliced);
+    };
+    settle([...calls(21, 5), said(26)]);
+
+    settle([...calls(11, 15), said(26)]);
+    expect(slice.drawsRowAbove(21)).toBe(false);
+
+    settle([said(10), ...calls(11, 15), said(26)]);
+    expect(slice.drawsRowAbove(21)).toBe(true);
+    slice.reset();
+    expect(slice.drawsRowAbove(21)).toBe(false);
+  });
+
   it("reaches down to the unread line, wherever the floor stood", () => {
     const slice = createTimelineSlice();
     const built = paint(messages(200), slice, { unreadFrom: 50 });

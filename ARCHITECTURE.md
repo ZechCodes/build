@@ -8205,6 +8205,16 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   Legacy cold reads and warm catch-up retain 100; repairs retain 50.
   A detail filter hiding the entire held window still renders Earlier when
   the cached window says older items remain, so older dialogue stays reachable.
+  Pages count messages and the panel draws rows, so a page can fold into the
+  leading run, or be filtered out, and show nothing new. One ask for earlier
+  messages is therefore a walk (`core/olderPageWalk.js`): it reads on until a
+  row stands wholly above the old floor, and a higher count on a folded run is
+  not one. It ends early when history is exhausted, the floor does not move, a
+  read fails, or it has read `OLDER_PAGES_PER_ASK` (10) pages; while older items
+  remain, Earlier stays for another ask. A timeline too short to scroll makes
+  the same walk once per visit, until it fills the panel (#327). One walk
+  runs at a time per rail: an opening that finds another under way, even the
+  previous conversation's, waits for its end and has not spent its fill.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any

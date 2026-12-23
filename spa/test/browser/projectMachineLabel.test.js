@@ -64,8 +64,11 @@ function childHeaderLayout(bar, nameSelector) {
   const chip = bar.querySelector(".chat-head-device");
   const name = bar.querySelector(nameSelector);
   const box = bar.getBoundingClientRect();
-  const labels = [chip, name];
+  // On a phone an open workspace reduces its project to an icon, chip included.
+  const chipShown = chip.getClientRects().length > 0;
+  const labels = chipShown ? [chip, name] : [name];
   return {
+    chipShown,
     oneRow: box.height === 44,
     labelsFit: labels.every(label => {
       if (!label) return false;
@@ -104,7 +107,7 @@ it.each([1280, 375])("names the machine on each project child with environments 
       if (await chip.count()) {
         expect.soft(await chip.textContent(), child.label).toBe("Goblin");
         expect.soft(await bar.evaluate(childHeaderLayout, child.selector), child.label)
-          .toEqual({ oneRow: true, labelsFit: true, chipFits: true });
+          .toEqual({ chipShown: width === 1280 || child.label !== "workspace", oneRow: true, labelsFit: true, chipFits: true });
       }
       await captureLayout(page, `project-machine-${child.label}-${width}.png`);
     }

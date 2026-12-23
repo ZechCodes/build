@@ -1,8 +1,5 @@
-// A workspace's navigation, on the shell's rail (#dir-rail): Changes, Files and
-// the Tasks its agents hold, with the workspace's Settings at the foot (#174).
-//
-// "Tasks moved to the rail as an icon along with the settings. Making the left
-// rail the workspace navigation." The rail is workspace scoped: it stands on the
+// A workspace's navigation, in the header (#dir-rail): Changes, Files and the
+// Tasks its agents hold, then the workspace's Settings (#174). It is workspace scoped: it stands on the
 // route alone, before the workspace's record has landed, and which directory
 // Changes or Files is looking at is said inside the pane, below it.
 //
@@ -10,7 +7,7 @@
 // — the Tasks count (core/trackerWorkspaceTasksView.js), kept on the cell
 // across repaints, and the settings sheet the toolbar's cog used to open.
 
-import { WORKSPACE_TABS, paintDirectoryRail } from "./directoryRail.js";
+import { WORKSPACE_TABS, paintDirectoryRail, releaseDirectoryRail } from "./directoryRail.js";
 import { mountWorkspaceTasks } from "./trackerWorkspaceTasksView.js";
 import { workspaceAgents } from "./trackerAssignee.js";
 import { routeProjectKey, routeWorkspaceKey } from "./deviceKey.js";
@@ -82,12 +79,12 @@ export function mountWorkspaceRail(host, { route, feed, workspace, onSelect, nav
       keepTasksCount();
     },
     feedMoved: () => tasks?.refresh(),
-    // The rail is the shell's column, lent to whichever surface is standing on
+    // The rail is the shell's, lent to whichever surface is standing on
     // it: leaving hands it back empty.
     dispose() {
       tasks?.dispose();
       tasks = null;
-      host.innerHTML = "";
+      releaseDirectoryRail(host);
     },
   };
 }

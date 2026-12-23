@@ -7495,6 +7495,30 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 | `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles |
 | `spa/public/` | `theme-boot.js`, service worker, manifest, icons |
 
+### Header navigation
+
+`#view-head` in `spa/index.html` holds the breadcrumb toolbar and
+`nav#dir-rail`, the faces of the project or workspace on screen with its
+Settings. `spa/src/core/directoryRail.js` paints the navigation once, as one set
+of buttons, and the sheets choose its shape by container queries on the head's
+own width, so a docked panel counts and no script measures anything:
+
+| head width | navigation | breadcrumbs |
+| --- | --- | --- |
+| 760px and up | icons with labels | project and workspace names |
+| 560 to 760px | icons, named by tooltip and accessible name | the same |
+| under 560px | one trigger (`[data-rail-menu]`) opening `.dirmenu`, icons with labels | the project's name, or its icon beside the workspace's name |
+
+At 420px and under with a workspace open, the Agents button is an icon and caret
+so the workspace's name keeps its room. The project crumb stays a link at every
+width, named "Open project {name} · {machine}"; under 560px an open workspace
+hides the machine's chip with the project's name, and that name and the tooltip
+still say it. `directoryRailMenu.js` owns the menu:
+opening, closing on a choice, Escape, an outside press or a wider head, and
+where focus goes. The list column's toggle stands at the navigation's end and
+hides where that column is a drawer. The shapes and widths are held by
+`spa/test/browser/headerNavigationLayout.test.js`.
+
 ### Project workspace surfaces
 
 The project view (`spa/src/views/projectView.js`) has Tasks, Changes and Files
@@ -7565,7 +7589,7 @@ conversation and console. The project-worker rail is described below.
 
 The project and its project-hosted task pages share `console: {kind: "project"}`
 in `shell.js`. The bottom Console tray opens the existing console and never
-creates a shell; the project rail has no separate Terminal entry.
+creates a shell; the header navigation has no separate Terminal entry.
 `projectConsole.js` paints source-labelled tabs from each
 source's `terminals` cache record at device/project/source/captured-path addresses.
 Every source in the routed project requests realtime terminal delivery at
@@ -9480,8 +9504,8 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
-| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents and + links go through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
-| Project navigation | the rail down the left edge (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
+| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents and + links go through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |

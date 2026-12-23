@@ -15,8 +15,8 @@ await mkdir(output, { recursive: true });
 
 // The inbox is a drawer on a phone, and shut until it is asked for.
 const shellHtml = (desktop) => `<div id="shell">${desktop ? '<aside id="inbox-rail"></aside>' : ""}<div id="view">
-  <header id="toolbar">Skrift · Tasks</header>
-  <div id="view-body"><nav id="dir-rail"></nav>
+  <div id="view-head"><header id="toolbar">Skrift · Tasks</header><nav id="dir-rail"></nav></div>
+  <div id="view-body">
     <main id="root"><h1>Tasks</h1><p>Board</p></main>
     <aside id="agent-rail" aria-label="Agents"></aside>
   </div><div id="console-region"></div>

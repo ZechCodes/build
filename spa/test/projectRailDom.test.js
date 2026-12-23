@@ -38,16 +38,16 @@ describe("the project rail, wired", () => {
     rail = mountProjectRail(host(), { route, context, onSelect: vi.fn(), navigate: vi.fn() });
     rail.paint("tasks");
     const tabs = [...host().querySelectorAll('[role="tab"]')];
-    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual(["Tasks", "Changes", "Files", "Workspaces"]);
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual(["Tasks", "Changes", "Files"]);
     expect(host().querySelector("[data-rail-terminal]")).toBeNull();
     const settings = host().querySelector("[data-rail-settings]");
     expect(settings.getAttribute("aria-label")).toBe("Project settings");
     expect(settings.title).toBe("Project settings");
   });
 
-  it("offers Changes and Files between Tasks and Workspaces with their sidebar toggle", () => {
+  it("offers Changes and Files after Tasks with their sidebar toggle", () => {
     rail.paint("files");
-    expect([...host().querySelectorAll("[data-tab]")].map((tab) => tab.dataset.tab)).toEqual(["tasks", "changes", "files", "workspaces"]);
+    expect([...host().querySelectorAll("[data-tab]")].map((tab) => tab.dataset.tab)).toEqual(["tasks", "changes", "files"]);
     expect(host().querySelector("[data-tab=files]").getAttribute("aria-selected")).toBe("true");
     expect(host().querySelector("[data-sidebar-toggle]")).not.toBeNull();
     rail.paint("changes");
@@ -68,8 +68,11 @@ describe("the project rail, wired", () => {
     rail.paint("tasks");
     await vi.waitFor(() => expect(count()).toBe("2"));
 
-    rail.paint("changes");
+    // Settings is no face of the project; the count stands anyway.
+    rail.paint("settings");
     expect(count()).toBe("2");
+    expect(host().querySelector("[data-tab][aria-selected=true]")).toBeNull();
+    expect(host().querySelector("[data-rail-menu] .dirtab-count").textContent).toBe("2");
 
     await writeTasksRecord("dev-1", "p-1", { tasks: [task({ number: 1, id: "i1", watched: true, unread_count: 0 })], columns: columns() });
     await vi.waitFor(() => expect(count()).toBe(""));
@@ -77,18 +80,8 @@ describe("the project rail, wired", () => {
 
   it("hands a press on a face to the surface", () => {
     rail.paint("tasks");
-    host().querySelector("[data-tab=changes]").click();
-    expect(selected).toEqual(["changes"]);
-    expect(navigate).not.toHaveBeenCalled();
-  });
-
-  it("opens the project's workspaces in its settings, which is no face of the page", () => {
-    rail.paint("tasks");
-    host().querySelector("[data-tab=workspaces]").click();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith({
-      name: "project", projectId: "p-1", deviceId: "dev-1", tab: "settings", section: "workspaces",
-    });
-    expect(selected).toEqual([]);
+    host().querySelector("[data-tab=files]").click();
+    expect(selected).toEqual(["files"]);
   });
 
   it("opens the project's settings on the route's machine", () => {
@@ -97,6 +90,13 @@ describe("the project rail, wired", () => {
     cog.click();
     expect(navigate).toHaveBeenCalledWith({ name: "project", projectId: "p-1", deviceId: "dev-1", tab: "settings" }, { trigger: cog });
     expect(selected).toEqual([]);
+  });
+
+  it("keeps Settings in the row on the settings page, marked as the page", () => {
+    rail.paint("settings");
+    const cog = host().querySelector("[data-rail-settings]");
+    expect(cog.getAttribute("aria-current")).toBe("page");
+    expect(cog.getAttribute("aria-label")).toBe("Project settings");
   });
 
   // A task's page is a page OF the Tasks face, so an arrow there navigates to
@@ -117,7 +117,7 @@ describe("the project rail, wired", () => {
     });
     rail.paint("tasks");
     host().querySelector("[data-tab=tasks]").focus();
-    document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    document.activeElement.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     expect(next).toBe("changes");
 
     rail.dispose();

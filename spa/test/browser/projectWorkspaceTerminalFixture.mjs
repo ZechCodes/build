@@ -1,7 +1,7 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
-const SHELL = `<div id="shell"><div id="view"><div id="toolbar">Build</div>
-  <div id="view-body"><nav id="dir-rail" aria-label="Project views"></nav><main id="root"></main></div>
+const SHELL = `<div id="shell"><div id="view"><div id="view-head"><div id="toolbar">Build</div><nav id="dir-rail" aria-label="Project views"></nav></div>
+  <div id="view-body"><main id="root"></main></div>
   <div id="console-region"></div></div></div>`;
 
 // Production ownership/rendering with the terminal transport and WASM replaced.

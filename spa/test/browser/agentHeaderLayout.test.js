@@ -66,7 +66,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
       expect(facts).toMatchObject({ layout: "workspace", face: "detail", open: true });
       expect(facts.name).toBeGreaterThanOrEqual(40);
       expect(facts.controlsInHead).toBe(true);
-      expect(facts.inbox).toBe(21.5 + (directory ? 0 : inset));
+      expect(facts.inbox).toBe(21.5 + inset);
       expect(facts.panelLeft).toBe(0);
       expect(facts.panelRight).toBeLessThanOrEqual(390);
       expect(facts.panelTop).toBe(0);

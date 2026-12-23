@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, openLayoutSession, pressFace } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountProjectTerminal, terminalShim } from "./projectWorkspaceTerminalFixture.mjs";
 
@@ -179,7 +179,7 @@ for (const width of [390, 1280]) {
         await page.getByRole("button", { name: "Code · Terminal 1", exact: true }).click();
         await page.locator(".project-terminal-screen").waitFor();
         await page.evaluate(() => { window.__keptTerminal = document.querySelector(".console-pane"); });
-        await page.locator('[data-tab="files"]').click();
+        await pressFace(page, "files");
         await page.waitForFunction(() => window.__layoutModules.app.App.route.tab === "files");
         expect(await page.locator("#console-region").getAttribute("data-size")).toBe("half");
         expect(await page.getByLabel("Terminal source", { exact: true }).inputValue()).toBe("notes");

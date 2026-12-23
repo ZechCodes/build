@@ -143,7 +143,8 @@ async function captureWidth(page, basePath, { name, theme, phone = false }) {
   }
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${output}/${name}-files-${theme}.png` });
-  // The rail's Changes, as a reader would press it, then the directory's tab.
+  // The header's Changes, as a reader would press it, then the directory's tab.
+  if (phone) await page.locator("[data-rail-menu]").tap();
   await page.locator("#dir-rail [data-tab=changes]").click();
   await page.locator('.workspace-dirtab[data-directory="build"]').click();
   await page.waitForSelector(".gitpane .crail-host");

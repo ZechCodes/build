@@ -414,9 +414,9 @@ describe("the project's two tabs", () => {
   });
 });
 
-// #274: "The project view should use a left rail the way a workspace does,
-// with three entries only: Workspaces, Tasks and the project's Settings."
-describe("the project's rail", () => {
+// The project's faces and its settings stand in the header (#402). Its
+// workspaces are switched from the Agents menu.
+describe("the project's navigation", () => {
   const faces = () => [...rail().querySelectorAll("[data-tab]")].map((cell) => [cell.dataset.tab, cell.getAttribute("aria-selected")]);
 
   it.each(["terminal", "term-2"])("renders Tasks for a retired %s route object", async (tab) => {
@@ -427,11 +427,11 @@ describe("the project's rail", () => {
     expect(rail().querySelector('[data-tab="tasks"]').getAttribute("aria-selected")).toBe("true");
   });
 
-  it("stands Tasks, Changes, Files, Workspaces and Settings on the shell's rail", async () => {
+  it("stands Tasks, Changes, Files and Settings in the shell's header", async () => {
     await openProject();
     await flush();
-    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"], ["workspaces", "false"]]);
-    expect(rail().querySelectorAll("button")).toHaveLength(5);
+    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"]]);
+    expect(rail().querySelectorAll(".dirmenu button")).toHaveLength(4);
     expect(rail().querySelector("[data-rail-terminal]")).toBeNull();
     expect(rail().querySelector("[data-rail-settings]").getAttribute("aria-label")).toBe("Project settings");
     expect(rail().querySelector("[data-sidebar-toggle]")).toBeNull();
@@ -441,10 +441,10 @@ describe("the project's rail", () => {
     App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "changes" };
     await openProject();
     await flush();
-    expect(faces()).toEqual([["tasks", "false"], ["changes", "true"], ["files", "false"], ["workspaces", "false"]]);
+    expect(faces()).toEqual([["tasks", "false"], ["changes", "true"], ["files", "false"]]);
     pressProjectTab("tasks");
     await flush();
-    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"], ["workspaces", "false"]]);
+    expect(faces()).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"]]);
     expect(location.hash).toBe("#/device/dev-1/project/proj-1");
   });
 
@@ -768,16 +768,6 @@ describe("the Workspaces section inside the settings page", () => {
     App.viewDispose();
     App.viewDispose = null;
     expect(subscribers).toHaveLength(0);
-  });
-
-  it("opens the section from the rail's Workspaces cell", async () => {
-    try {
-      await render();
-      pressProjectTab("workspaces");
-      await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/proj-1/settings/workspaces"));
-    } finally {
-      unmountView();
-    }
   });
 });
 

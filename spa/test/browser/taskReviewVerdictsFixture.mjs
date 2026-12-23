@@ -32,7 +32,7 @@ const detail = {
 const directoryRailHtml = '<nav id="dir-rail" aria-label="Directory views"><div class="dirtabs"><button class="dirtab active" type="button" aria-label="Tasks"></button></div></nav>';
 
 export async function mountVerdictReviewTask(page, basePath, { directoryRail = false, reviewSupport = {}, bindings } = {}) {
-  await mountLayout(page, `<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body">${directoryRail ? directoryRailHtml : ""}<main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>`, {
+  await mountLayout(page, `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar">Build · Review</header>${directoryRail ? directoryRailHtml : ""}</div><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>`, {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
   });

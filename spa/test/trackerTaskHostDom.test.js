@@ -151,12 +151,10 @@ describe("the task route", () => {
     await flush();
     const rail = document.querySelector("#dir-rail");
     const faces = [...rail.querySelectorAll("[data-tab]")].map((cell) => [cell.dataset.tab, cell.getAttribute("aria-selected")]);
-    expect(faces).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"], ["workspaces", "false"]]);
+    expect(faces).toEqual([["tasks", "true"], ["changes", "false"], ["files", "false"]]);
     expect(rail.querySelector("[data-rail-settings]")).not.toBeNull();
     rail.querySelector("[data-tab=changes]").click();
     expect(location.hash).toBe("#/device/dev-1/project/proj-1/changes");
-    rail.querySelector("[data-tab=workspaces]").click();
-    expect(location.hash).toBe("#/device/dev-1/project/proj-1/settings/workspaces");
     App.viewDispose();
     App.viewDispose = null;
     expect(rail.children).toHaveLength(0);

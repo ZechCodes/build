@@ -102,7 +102,7 @@ afterEach(() => {
 describe("the shell's markup", () => {
   it("carries the side panel, the page, the console slot and the chrome that outlives views", () => {
     const regions = ["shell", "side-panel", "inbox-rail", "inbox-list", "conversation-host", "agent-rail", "task-chat",
-      "view", "toolbar", "view-body", "dir-rail", "root", "console-region", "status-tools"];
+      "view", "view-head", "toolbar", "dir-rail", "view-body", "root", "console-region", "status-tools"];
     for (const id of regions) {
       expect([id, !!document.getElementById(id)]).toEqual([id, true]);
     }
@@ -126,11 +126,12 @@ describe("the shell's markup", () => {
     expect(document.getElementById("task-chat").parentElement).toBe(host);
     expect([...document.getElementById("side-panel").children].map((child) => child.id))
       .toEqual(["inbox-rail", "conversation-host"]);
-    // The page is the toolbar, the body and the console, with the page's own
+    // The page is the head, the body and the console, with the page's own
     // status over the console's bar. No conversation is a column of it.
     expect([...document.getElementById("view").children].map((child) => child.id))
-      .toEqual(["toolbar", "view-body", "console-region", "status-tools"]);
-    expect([...document.getElementById("view-body").children].map((child) => child.id)).toEqual(["dir-rail", "root"]);
+      .toEqual(["view-head", "view-body", "console-region", "status-tools"]);
+    expect([...document.getElementById("view-head").children].map((child) => child.id)).toEqual(["toolbar", "dir-rail"]);
+    expect([...document.getElementById("view-body").children].map((child) => child.id)).toEqual(["root"]);
   });
 
   it("gives the panel's opener a name, a target and a state before any script runs", () => {
@@ -145,8 +146,8 @@ describe("the shell's grid", () => {
     expect(shellCss).toMatch(/#shell \{[^}]*display:grid/);
     expect(shellCss).toMatch(/#shell \{[^}]*grid-template-columns:var\(--side-space, 0px\) minmax\(0, 1fr\)/);
     expect(shellCss).toMatch(/#view \{[^}]*grid-template-rows:auto minmax\(0, 1fr\) auto/);
-    // The directory rail and the work: no third track for a rail on the right.
-    expect(shellCss).toMatch(/#view-body \{[^}]*grid-template-columns:auto minmax\(0, 1fr\);/);
+    // The work and nothing beside it: the navigation is in the head.
+    expect(shellCss).toMatch(/#view-body \{[^}]*grid-template-columns:minmax\(0, 1fr\);/);
   });
 
   it("pins each region to its own track, so the page never lands in the panel's", () => {
@@ -204,7 +205,7 @@ describe("the shell's grid", () => {
 
   it("gives the gate the whole frame", () => {
     const hidden = shellCss.match(/body\.gated[^{]*\{[^}]*display:none[^}]*\}/g).join("\n");
-    for (const region of ["#global-controls", "#side-panel", "#toolbar", "#status-tools", "#console-region"]) {
+    for (const region of ["#global-controls", "#side-panel", "#view-head", "#status-tools", "#console-region"]) {
       expect([region, hidden.includes(region)]).toEqual([region, true]);
     }
     // One track, not a panel's track at zero: a change in the number of tracks
@@ -251,10 +252,10 @@ describe("render dispatch", () => {
     expect(root().querySelector(".gitpane")).toBeTruthy();
     const tabs = [...document.querySelectorAll("#dir-rail [data-tab]")].map((cell) => cell.dataset.tab);
     expect(tabs).toEqual(["changes", "files"]);
-    // Icon-only at every width: the words are the tooltip and the accessible
-    // name, and the rail is a tablist rather than a row of links.
-    expect(document.querySelector("#dir-rail [role='tablist']").getAttribute("aria-orientation")).toBe("vertical");
-    expect(document.querySelector('#dir-rail [data-tab="files"]').textContent.trim()).toBe("");
+    // Icons with words, which the sheet takes away where the header is narrow,
+    // and the navigation is a tablist rather than a row of links.
+    expect(document.querySelector("#dir-rail [role='tablist']").getAttribute("aria-orientation")).toBe("horizontal");
+    expect(document.querySelector('#dir-rail [data-tab="files"]').textContent.trim()).toBe("Files");
     expect(document.querySelector("#conversation-host #agent-rail .rail-strip")).not.toBeNull();
     expect(root().classList.contains("surface")).toBe(true);
     // The console is reserved and shut.

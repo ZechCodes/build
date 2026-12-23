@@ -266,7 +266,7 @@ describe("the project's pages", () => {
       standOn({ name: "project", deviceId: "dev-1", projectId: "p1", tab });
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
-      expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
+      expect(project.getAttribute("aria-label")).toBe("Open project relaydb · workshop");
       const chip = project.nextElementSibling;
       expect(chip?.textContent).toBe("workshop");
       expect(chip?.title).toBe("Device: workshop");
@@ -355,7 +355,7 @@ describe("the workspace breadcrumbs", () => {
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
     expect([...bar().querySelectorAll("button:not([hidden]), a")])
       .toEqual([project, workspace, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
-    expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb · workshop");
+    expect(project.getAttribute("aria-label")).toBe("Open project relaydb · workshop");
     expect(picker().getAttribute("aria-label")).toBe("Agents in relaydb");
   });
 

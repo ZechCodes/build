@@ -11,7 +11,7 @@ with the project's serial gate.
 
 | Surface | Copy and accessible-name contract | Source checked |
 | --- | --- | --- |
-| Project bar and inbox head | The project name; breadcrumb accessible name `Open project workspace <name>` | `spa/src/core/toolbarRender.js`, `inboxProjects.js` |
+| Project bar and inbox head | The project name; breadcrumb accessible name `Open project <name>` | `spa/src/core/toolbarRender.js`, `inboxProjects.js` |
 | Original-source navigation destination | `Project workspace` in sibling and global switchers, including Last visited; the project name remains the group context | `spa/src/core/toolbar.js`, `navigationPickerRender.js` |
 | Global and sibling controls | `Switch project or workspace`; `Agents in <project>` for the project's Agents menu, whose workspace links are named `Open workspace <name>` and whose + links are named `Add an agent to <name>` | `spa/src/core/toolbarRender.js` |
 | Named workspace rows and bars | Given workspace name, shared `workspaceDisplayName` fallback; no added `isolated` prefix | `spa/src/core/workspaceModel.js`, `toolbarModel.js`, `navigationModel.js`, `projectPageModel.js` |

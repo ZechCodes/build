@@ -185,7 +185,7 @@ const PAGE_CONTENT = {
 const pageContent = (place) => document.querySelector(`#root ${PAGE_CONTENT[place]}`);
 const strip = () => document.querySelector("#agent-rail .rail-strip");
 const separators = () => document.querySelectorAll("#agent-rail .rail-sep");
-const regions = () => ["shell", "toolbar", "view-body", "root", "agent-rail", "console-region"].map((id) => document.getElementById(id));
+const regions = () => ["shell", "view-head", "toolbar", "view-body", "root", "agent-rail", "console-region"].map((id) => document.getElementById(id));
 
 beforeEach(async () => {
   await wipeCache();

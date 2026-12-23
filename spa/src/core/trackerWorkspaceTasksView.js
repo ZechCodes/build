@@ -8,9 +8,8 @@
 // its tooltip, which is where the count it wore before #104 went.
 //
 // It used to open an overlay of those tasks (#16), then became a word in the
-// bar beside the directory tabs (#47). It is an icon on the rail now (#174):
-// "Tasks moved to the rail as an icon along with the settings. Making the left
-// rail the workspace navigation." The press is the rail's — a face like
+// bar beside the directory tabs (#47). It is a face of the header navigation now
+// (#174). The press is the rail's — a face like
 // Changes and Files, going to the workspace's Tasks TAB (#29,
 // core/workspaceTasksTab.js) — so this module knows the count and nothing
 // about where it leads.
@@ -24,6 +23,7 @@
 // its count come straight off the cached list (#104 review). Only a route that
 // names no project has no face to draw.
 
+import { paintFaceCount } from "./directoryRail.js";
 import { subscribeCache } from "./localCache.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
 import { workspaceTasksTitle, workspaceTasksUnread, workspaceOpenTaskCount } from "./trackerWorkspaceTasks.js";
@@ -43,8 +43,7 @@ export function mountWorkspaceTasks(button, { deviceId, projectId, agents }) {
     if (state.disposed || !button) return;
     const unread = named ? workspaceTasksUnread(state.tasks, agents()) : 0;
     const open = named ? workspaceOpenTaskCount(state.tasks, agents()) : 0;
-    const badge = button.querySelector(".dirtab-count");
-    if (badge) badge.textContent = unread ? String(unread) : "";
+    paintFaceCount(button, unread);
     // The entry stays whether or not anything is waiting — it is how the view
     // is reached — but its bubble says nothing when nothing is unread.
     button.hidden = !named;

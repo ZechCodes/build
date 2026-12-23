@@ -34,6 +34,13 @@ async function mountToolbar(page, basePath, { theme, docked = false, route, name
   }, { theme, route, names });
 }
 
+// At 320px the project's icon, the lock and the actions give up a little of
+// their width so the workspace keeps its name.
+const minimumWidth = (page, selector) => {
+  if (page.viewportSize().width > 320) return 44;
+  return selector === "[data-project-return]" ? 32 : 36;
+};
+
 async function checkRow(page, selectors) {
   const boxes = await page.evaluate((selectors) => {
     const box = (selector) => {
@@ -47,7 +54,7 @@ async function checkRow(page, selectors) {
   expect(boxes.pageWidth).toBeLessThanOrEqual(page.viewportSize().width);
   for (const control of boxes.controls) {
     expect(control.height).toBe(44);
-    expect(control.width, JSON.stringify(boxes)).toBeGreaterThanOrEqual(44);
+    expect(control.width, JSON.stringify(boxes)).toBeGreaterThanOrEqual(minimumWidth(page, control.selector));
     expect(control.y).toBe(boxes.bar.y);
     expect(control.hit, JSON.stringify(boxes)).toBe(true);
   }

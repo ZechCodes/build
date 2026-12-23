@@ -129,7 +129,7 @@ also superseded only as #522's behavior ships.
 | --- | --- | --- |
 | Inbox / Projects rail | Account-wide activity, optionally device-filtered | Project heads and visible workspace rows open their destinations |
 | Device | Machine holding the sources; settings/filter context | Keep existing device picker/settings; not a required stop between projects |
-| Project workspace | The project's own workspace over its original sources; `project` route | Project settings → Workspaces manages named children; Switch reaches other projects |
+| Project workspace | The project's own workspace over its original sources; `project` route | The header navigation holds Tasks, Changes, Files and Settings; Project settings → Workspaces manages named children; Agents and Switch reach other places |
 | Named workspace | Existing `workspace_id`, under a project and device; `workspace` route | Project breadcrumb goes up; workspace selector lists siblings |
 | Branch checkout | `branch` route, Changes/Files; a checkout view, not a new workspace entity | Project link goes up; Switch reaches workspaces |
 | Task detail | `trackerTask`, or `workspace` with `tab: tasks, taskId` | Tasks crumb opens the host's Tasks list; host comes only from the URL |
@@ -190,7 +190,7 @@ leading control; none of its Switch entries imply a trailing label.
 | Inbox/account/device settings | Keep the surface's own title; no invented active project breadcrumb | Global `↑` remains available |
 
 The current workspace button announces “Switch workspace in Build; current:
-navigation-plan.” The project link announces “Open project workspace Build.”
+navigation-plan.” The project link announces “Open project Build.”
 The task leaf links to its current URL and uses its number; its heading carries
 the full title. Until task metadata arrives, use a task-ID fallback, not a made-up
 number. A branch leaf is a self-link to the current branch URL (slashes remain

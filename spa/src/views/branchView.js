@@ -25,7 +25,7 @@ import { $ } from "../dom.js";
 import { esc } from "../core/text.js";
 import { App, go, markRoute } from "../app.js";
 import { deviceFeedNow } from "../core/feedRows.js";
-import { paintDirectoryRail } from "../core/directoryRail.js";
+import { paintDirectoryRail, releaseDirectoryRail } from "../core/directoryRail.js";
 import { setToolbarVerb, clearToolbarVerb } from "../core/toolbar.js";
 import { dropShell, refineShell, shellSelection } from "../core/shell.js";
 import { mountGitPane, taskAgentCommitOptions } from "../core/gitPane.js";
@@ -501,7 +501,7 @@ export async function renderBranch() {
     if (unwatch) unwatch();
     unwatch = null;
     const dirRail = $("#dir-rail");
-    if (dirRail) dirRail.innerHTML = "";
+    if (dirRail) releaseDirectoryRail(dirRail);
     clearToolbarVerb(paintFinish);
     if (pane) pane.dispose();
     pane = null;

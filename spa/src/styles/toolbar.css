@@ -72,6 +72,7 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .toolbar :is(button, a[href]):not(.splitmenu *):hover:not(:disabled, [aria-disabled="true"]) {
   color:var(--accent); background:transparent; box-shadow:none;
 }
+.tb-sel .tb-control-icon { display:none; }
 .tb-sel:hover .tb-caret { color:inherit; }
 .toolbar :is(.tb-sel, .tb-workspace-actions, .workspace-lock-toggle, .tb-breadcrumbs a):focus-visible,
 .tb-task-ancestry a:focus-visible {
@@ -88,31 +89,35 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 @media (max-width:760px) {
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
 }
-@container toolbar-shell (min-width:650px) {
+@container view-head (min-width:650px) {
   .tb-breadcrumbs .tb-project-item { max-width:65cqi; }
 }
-@container toolbar-shell (max-width:420px) {
+/* Beside the navigation's menu trigger there is room for one name. A project
+   page's is the project's; with a workspace open it is the workspace's, and the
+   project is its icon, still the way back. Its machine stays in the link's name
+   and title. */
+@container view-head (max-width:559.98px) {
+  .tb-project-item:has(+ .tb-workspace-item) :is(.tb-name, .tb-environment, .tb-environment-sep, .chat-head-device) { display:none; }
+  .tb-breadcrumbs .tb-project-item:has(+ .tb-workspace-item) { flex:none; }
+  .tb-project-item:has(+ .tb-workspace-item) .tb-project { justify-content:center; }
+}
+@container view-head (max-width:420px) {
   .toolbar { gap:3px; padding-right:6px; }
-  .tb-breadcrumbs .tb-project-item:has(+ .tb-workspace-item) { max-width:45%; }
   .tb-breadcrumbs .tb-project-item:has(+ .tb-leaf-item) { max-width:55%; }
   /* Preserve room for both parts of the project identity beside another crumb. */
   .tb-project-item:has(> .chat-head-device:not([hidden])):has(+ .tb-leaf-item) {
     min-width:clamp(102px, 33cqi, 116px);
-  }
-  .toolbar:not(:has(> [data-workspace-lock])) .tb-project-item:has(> .chat-head-device:not([hidden])):has(+ .tb-workspace-item) {
-    min-width:clamp(44px, calc(100% - 52px), clamp(102px, 33cqi, 116px));
-    overflow:hidden;
-  }
-  /* The lock uses space the workspace name needs on a narrow toolbar. */
-  .toolbar:has(> [data-workspace-lock]) {
-    & .tb-project-item > .tb-project { flex:initial; max-inline-size:none; }
-    & .chat-head-device { display:none; }
   }
   .tb-breadcrumbs ol, .tb-breadcrumbs li { gap:2px; }
   .tb-breadcrumbs .tb-sep { width:4px; }
   .tb-breadcrumbs .tb-workspace-item { min-width:50px; }
   .tb-workspace-link { padding-inline:2px; }
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
+  .tb-breadcrumbs:not(:has(.tb-workspace-item)) ~ .tb-sel { margin-left:4px; }
+  /* The workspace's name needs the room more than the word Agents does. */
+  .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel { gap:1px; padding-inline:4px; }
+  .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-name { display:none; }
+  .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-control-icon { display:flex; }
   /* Leave room for the branch title when the Done split button shares the bar. */
   .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
     & > .tb-sel { gap:3px; padding-inline:4px; }
@@ -124,17 +129,18 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
     & .tb-verb .btn:not(.caret) { padding-inline:8px; }
   }
 }
-@container toolbar-shell (max-width:340px) {
+@container view-head (max-width:340px) {
   .toolbar { gap:0; padding-right:2px; }
   .tb-breadcrumbs ol, .tb-breadcrumbs li { gap:0; }
   .tb-breadcrumbs .tb-workspace-item { min-width:48px; }
-  .tb-project > .identity-kind { display:none; }
+  .tb-breadcrumbs .tb-project-item:has(+ .tb-workspace-item), .tb-project-item:has(+ .tb-workspace-item) .tb-project { min-width:32px; }
+  .toolbar > .workspace-lock-toggle, .tb-workspace-actions { width:36px; min-width:36px; padding:0; }
   .toolbar > .tb-sel { gap:3px; padding-inline:4px; }
   .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
     & .tb-project-item { min-width:44px; }
     & .chat-head-device { display:none; }
   }
 }
-@container toolbar-shell (max-width:260px) {
+@container view-head (max-width:260px) {
   .toolbar { flex-wrap:wrap; }
 }

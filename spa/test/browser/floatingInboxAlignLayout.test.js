@@ -5,7 +5,7 @@ import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } fro
 import { savedLayoutModules, standSavedLayout } from "./hostedChatShell.mjs";
 
 // The floating Inbox meets the viewport edge under the toolbar. The opener
-// keeps its alignment with the directory rail and its safe-area clearance. On a
+// keeps its place and its safe-area clearance, whatever navigation stands. On a
 // phone it fills the screen instead (phoneInboxPanelLayout.test.js).
 
 const shellMarkup = readFileSync(resolve("index.html"), "utf8")
@@ -77,26 +77,25 @@ async function expectCardHung(page, label) {
 
 for (const layout of layouts) {
   for (const inset of [0, 20]) {
-    const label = `${layout.width}px ${layout.directory ? "with" : "without"} directory rail, safe-area ${inset}px`;
+    const label = `${layout.width}px ${layout.directory ? "with" : "without"} navigation, safe-area ${inset}px`;
     it(`hangs the floating inbox under its opener at ${label}`, async () => {
       await session.withPage(async ({ page, basePath }) => {
         await mountFloatingInbox(page, basePath, { ...layout, inset });
         const hung = await expectCardHung(page, label);
-        const safeArea = layout.directory ? 0 : inset;
         expect(hung.card.width).toBe(Math.min(472, layout.width - 24 - inset));
-        expect(hung.toggle).toBe(30 + safeArea);
+        expect(hung.toggle).toBe(30 + inset);
         await captureLayout(page, `floating-inbox-${layout.width}-${layout.directory ? "rail" : "no-rail"}-${inset}.png`);
       }, { width: layout.width, height: 820 });
     });
   }
 }
 
-it("keeps the left edge through geometry changes and removal of the standing directory rail", async () => {
+it("keeps the left edge through geometry changes and removal of the navigation", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountFloatingInbox(page, basePath, { directory: true, inset: 20 });
     await page.evaluate(() => {
       document.querySelector("#shell").style.setProperty("--region-gap", "14px");
-      document.documentElement.style.setProperty("--dir-rail", "48px");
+      document.documentElement.style.setProperty("--inbox-open-slot", "48px");
       document.documentElement.style.setProperty("--inbox-toggle", "32px");
     });
     await settle(page);
@@ -105,6 +104,6 @@ it("keeps the left edge through geometry changes and removal of the standing dir
     await settle(page);
     const withoutRail = await expectCardHung(page, "changed shared sizes, without rail");
     expect(withoutRail.card).toEqual(withRail.card);
-    expect(withoutRail.toggle - withRail.toggle).toBe(20);
+    expect(withoutRail.toggle).toBe(withRail.toggle);
   }, { width: 1280, height: 820 });
 });

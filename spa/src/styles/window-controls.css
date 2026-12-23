@@ -77,7 +77,7 @@
   content:""; position:fixed; top:0; left:0; right:0; height:44px;
   pointer-events:none; -webkit-app-region:drag;
 }
-:root[data-window-controls-overlay] :is(.toolbar, .inbox-head, .rail-head, .task-chat-header) {
+:root[data-window-controls-overlay] :is(.toolbar, #dir-rail, .inbox-head, .rail-head, .task-chat-header) {
   -webkit-app-region:drag;
 }
 /* Portalled menus, panels and dialogs live outside the bar. Mark the full popup and every child,

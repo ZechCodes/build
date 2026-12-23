@@ -8,11 +8,7 @@
    Tokens only — this file states geometry, styles.css states the palette. */
 :root {
   --global-head:48px;
-  /* The directory rail on the other side of the work: Changes and Files as
-     icons, the same column at every width, so the work's left edge never
-     moves between a phone and a desktop. */
-  --dir-rail:40px;
-  --inbox-glyph-inset:calc((var(--dir-rail) - 17px) / 2);
+  --inbox-open-slot:40px;  /* the head's first cell, which the inbox opener is centred in */
   --console-bar:34px;   /* the collapsed console bar, and the open one's head */
   --console-half:38vh;  /* the console at half the view */
   --toolbar-h:44px;     /* the view column's top row — what a full console clears */
@@ -24,7 +20,7 @@
   --surface-head:46px;
   --inbox-toggle:28px;  /* the inbox opener's width */
   /* Default collapsed toolbar inset, including the safe area. Project chevrons
-     split the space between the two rail-aligned glyphs instead. Badges
+     split the space between the two slot-centred glyphs instead. Badges
      may cover target padding visually, while pointer events pass through. */
   --inbox-open-clear:calc(48px + env(safe-area-inset-left, 0px));
   --inbox-chevron-gap:12px;
@@ -77,12 +73,7 @@
 #global-controls { position:absolute; z-index:48;
   top:var(--region-gap, 10px); left:var(--global-controls-left);
   height:var(--toolbar-h); display:flex; align-items:center;
-  padding:0 calc((var(--dir-rail) - var(--inbox-toggle)) / 2); pointer-events:none; }
-/* A standing directory rail owns this column's centre, including on devices
-   with a left safe-area inset. The toolbar keeps its own safe-area clearance. */
-body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
-  --global-controls-left:var(--region-gap);
-}
+  padding:0 calc((var(--inbox-open-slot) - var(--inbox-toggle)) / 2); pointer-events:none; }
 #global-controls > * { pointer-events:auto; }
 
 /* ---- the list pane (the inbox, or the projects) ---- */
@@ -102,7 +93,7 @@ body.inbox-collapsed #shell:has(#dir-rail:not(:empty)) {
   padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
   margin:0; background:inherit; border-radius:inherit; }
 .inbox-head[hidden] { display:none; }
-/* The global controls centre the opener's box in --dir-rail. */
+/* The global controls centre the opener's box in --inbox-open-slot. */
 #inbox-open { width:var(--inbox-toggle); }
 #inbox-open svg { display:block; width:17px; height:17px;
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
@@ -545,65 +536,83 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
   grid-template-rows:auto minmax(0, 1fr) auto;
   min-width:0; min-height:0; overflow:hidden; position:relative;
 }
-/* The toolbar is the work region's head, not a region of its own: same fill,
-   rounded at the top, and no rule under it — the 16px of quiet below its text
-   is what ends it. */
-#toolbar { flex:none; background:var(--panel); --dim:var(--shell-chrome-dim);
+/* The work region's head, not a region of its own: the breadcrumbs, then the
+   surface's navigation. Same fill, rounded at the top, and no rule under it.
+   It is the container both of them measure themselves by, so what the row can
+   hold is one question with one answer at any width of the window or panel. */
+#view-head { display:flex; align-items:flex-start; min-width:0;
+  background:var(--panel); --dim:var(--shell-chrome-dim);
   border-radius:10px 10px 0 0; z-index:31;
-  container:toolbar-shell / inline-size; }
-#view-body { display:grid; grid-template-columns:auto minmax(0, 1fr);
+  container:view-head / inline-size; }
+#toolbar { flex:1 1 0; min-width:0; }
+#view-body { display:grid; grid-template-columns:minmax(0, 1fr);
   background:transparent;
   min-width:0; min-height:0; overflow:hidden; }
-/* ---- the directory rail: a checkout's two faces, as icons ----
-   A column of the SHELL, between the inbox and the work, at every width — the
-   one number (--dir-rail) is stated here and nothing else sizes it. It was a
-   row of words inside the pane's list column, which on a phone is a drawer:
-   the switch between Changes and Files lived at the bottom of something you
-   had to open to reach it. A column of the shell is never inside what it
-   switches.
-   Icon-only, so the rail costs the work a glyph's width rather than a word's,
-   and the words become the tooltip and the accessible name
-   (core/directoryRail.js). Its cells sit at the TOP of the column. The one
-   control at the foot — the sidebar toggle — is drawn only where the list
-   column is a column, never where it is a drawer (see .dirtoggle below). */
+/* ---- the navigation in the head: a surface's pages ----
+   Beside the breadcrumbs, never inside the pane it switches and never a column
+   of its own, so the work keeps the whole width (core/directoryRail.js). The
+   same cells take three shapes by the head's width alone: icons with their
+   words, icons, and one trigger that drops icons and words as a menu. Nothing
+   is measured, so a width has one shape and never flickers between two. */
 #dir-rail:empty { display:none; }
-#dir-rail { width:var(--dir-rail); min-height:0; border:0;
-  padding:6px 4px; display:flex; flex-direction:column;
-  align-items:center; justify-content:flex-start; gap:4px; }
-.dirtab { position:relative; display:flex; align-items:center; justify-content:center;
-  width:32px; height:32px; padding:0;
-  border:0; border-radius:0; background:none; color:var(--ink2); cursor:pointer;
-  font:inherit; }
+#dir-rail { flex:none; position:relative; height:44px; padding-right:6px;
+  display:flex; align-items:center; gap:2px; }
+.dirmenu, .dirtabs { display:flex; align-items:center; gap:2px; }
+.dirtab { position:relative; display:flex; flex:none; align-items:center; justify-content:center; gap:6px;
+  min-width:36px; height:32px; padding:0 9px;
+  border:0; border-radius:6px; background:none; color:var(--ink2); cursor:pointer;
+  font:600 13px var(--sans); white-space:nowrap; }
 .dirtab:hover { color:var(--ink); }
-.dirtab:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.dirtab:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .dirtab.active { color:var(--accent); }
+/* The count is written beside the glyph it counts for, so with a word shown the
+   wrapper steps aside and the count reads after the word. */
+.dirtab-icon { display:contents; }
 .dirtab svg { width:18px; height:18px; display:block; }
 /* A face the surface hides (Tasks, on a bridge that carries none) — the cell's
    own display beats the UA's [hidden] rule, so it needs one of its own. */
 .dirtab[hidden] { display:none; }
-/* The open tasks the workspace's agents hold, as the bubble the inbox rows
-   wear, on the icon's shoulder. Nothing waiting draws nothing. */
-.dirtab-count { position:absolute; top:1px; right:-3px; line-height:14px; }
+/* What waits on a face, as the bubble the inbox rows wear: after the word, or
+   on the shoulder of an icon alone. Nothing waiting draws nothing. */
+.dirtab-count { order:1; line-height:14px; }
 .dirtab-count:empty { display:none; }
-/* The faces are the tablist; the rail is the tablist plus the toggle. */
-.dirtabs { display:flex; flex-direction:column; align-items:center; gap:4px; }
-/* The sidebar toggle: a cell of the same idiom, parked at the very foot of the
-   rail. It folds the list column beside the rail (styles.css, "the list
-   column, folded away"), so it stands only at the widths where that column is
-   a column: the drawer's own media query takes it away where the drawer is the
-   answer. */
-.dirtoggle { margin-top:auto; flex:none; }
-/* A workspace's Settings stand at the foot too, directly above the toggle. */
-.dirsettings { margin-top:auto; flex:none; }
-.dirsettings + .dirtoggle { margin-top:0; }
+.dirtrigger { display:none; }
+@container view-head (max-width:759.98px) {
+  .dirtab { padding:0; }
+  .dirtab-label { display:none; }
+  .dirtab-icon { position:relative; display:flex; flex:none; }
+  .dirtab-count { position:absolute; top:-7px; left:10px; }
+}
+@container view-head (max-width:559.98px) {
+  #dir-rail { padding-right:2px; }
+  .dirtrigger { display:flex; min-width:44px; height:44px; gap:3px; }
+  .dirtrigger .dirtab-count { top:-11px; }  /* above the caret */
+  .dirtab-caret svg { width:14px; height:14px; color:var(--dim); }
+  .dirmenu { display:none; }
+  #dir-rail[data-menu="open"] .dirmenu { display:flex; }
+  .dirmenu { position:absolute; top:100%; right:4px; flex-direction:column; align-items:stretch;
+    min-width:200px; max-height:calc(100dvh - 72px); overflow-y:auto; padding:6px;
+    border:1px solid var(--line); border-radius:12px; background:var(--raised);
+    box-shadow:0 10px 30px var(--shadow); }
+  .dirtabs { flex-direction:column; align-items:stretch; }
+  .dirmenu .dirtab { justify-content:flex-start; gap:12px; height:44px; padding:0 14px; color:var(--ink); }
+  .dirmenu .dirtab:hover, .dirmenu .dirtab.active { background:var(--accent-soft); }
+  .dirmenu .dirtab.active { color:var(--accent); }
+  .dirmenu .dirtab-label { display:block; }
+  .dirmenu .dirtab-icon { display:contents; }
+  .dirmenu .dirtab-count { position:static; margin-left:auto; }
+}
+@container view-head (max-width:340px) {
+  .dirtrigger { min-width:40px; }
+}
 /* #root is a grid cell now, not a flex child: it fills its share. A reading
    page scrolls itself; a view that wants the full-height tab shell adds
    `.surface` and hands scrolling to its own body (that geometry lives in
    styles.css, beside the panes that read it), so it keeps its clip. */
-#shell main#root { grid-column:2; min-width:0; min-height:0;
+#shell main#root { min-width:0; min-height:0;
   background:var(--panel); border-radius:0 0 10px 10px; }
-/* Project and workspace pages share the page background across all rail tabs. */
-#view:has(#dir-rail:not(:empty)) :is(#toolbar, main#root) { background:transparent; border-radius:0; }
+/* Project and workspace pages share the page background across all their pages. */
+#view:has(#dir-rail:not(:empty)) :is(#view-head, main#root) { background:transparent; border-radius:0; }
 #shell main#root:not(.surface) { overflow-y:auto; }
 
 /* The machine this surface is about went while it was open (core/deviceNotice.js
@@ -1273,12 +1282,12 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 
 /* A region no view has filled yet must not pay a row of the grid. Last, so it
    beats the display each region states above. */
-#toolbar:empty, #console-region:empty:not([data-size]) { display:none; }
+#view-head:has(> #toolbar:empty):has(> #dir-rail:empty), #console-region:empty:not([data-size]) { display:none; }
 
 /* ---- the gate owns the whole frame ---- */
 body.gated #global-controls,
 body.gated #side-panel,
-body.gated #toolbar,
+body.gated #view-head,
 body.gated:not(.gate-settings) #status-tools,
 body.gated #console-region { display:none !important; }
 /* One track, not the panel's track at zero: a change in the number of tracks

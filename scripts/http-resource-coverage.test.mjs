@@ -604,7 +604,8 @@ const sourceFingerprintParts = {
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
-  "core/taskMutationFence.js": ["8fc6118d", "0a181d23", "1500081f", "13028d1e", "76a00e03", "b134ec62", "91472ba0", "5c77ddae"],
+  // #344: tasks.snooze and tasks.unsnooze join the fenced writes; no dispatch changed.
+  "core/taskMutationFence.js": ["1407a7ad", "8e013093", "ee6e3ae4", "d0bcbf65", "5e0f3a9b", "153eefe7", "f37cd2ee", "d470f91e"],
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   "core/taskReviewBatch.js": ["f53c5d6b", "7d8e4f80", "243d1b95", "2cd3b64d", "1d4e69da", "a1dd21f4", "92ab491a", "486fe95d"],

@@ -25,12 +25,16 @@ const metadataUses = {
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const displayModel","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888: Frame kinds on the verified Voice socket.
+  // #1888 and #1891: Media and control frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
-    ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame )","90f476ad02c490ecc590b34d8a747192ab4c51c53dddbe199bb4aa6c4efc793b"],
+    ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame )","11a38f6092eea9055be0a0f75893aef9133557891498e8701489a256f0e2bbee"],
     ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
-    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn :","9093705fbb8825bcc7b53d3186da11463cde3b84ca9d0cea103464409955cda0"],
-    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","c752679247ad8776bccd0d70843690d9b3c9fdef097d2694b44ef87c15de6449"],
+    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn ,","4eed38e43d71ac7787650a8322afa0a377d5f50956a4b39c1d9f6a0c5fa4f8c7"],
+    ["build.resumed","; } , [\"build.resumed\"] ( frame )","c2cdb1402c11f69f2f91f09905711ab53cdbdb0b1b45af51f840553d55f1f91b"],
+    ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start :","011faf97e856b7009647e3c16661e4aaea725a415ff8d63ce24795616d4fbb3f"],
+    ["build.input_gate","{ kind : [\"build.input_gate\"] , open }","b533d6fea875eb13587d83b92e80719835f439e013b5da94a5288b6fd4c0ee8f"],
+    ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
+    ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
   ],
   "app.js": [
@@ -380,7 +384,7 @@ const sourceFingerprintParts = {
   // #1065: accepted navigation notifies only opted-in project settings; RPC edges are unchanged.
   // #275: Device settings and the dashboard are pages with their own history entries; no RPC edge changed.
   // #1851: Tests dispose their router listeners between cases. No RPC edge changed.
-  "app.js": ["a8e48f57", "380c3e5d", "db85d32f", "61dcc2b5", "87b6750f", "9084a6e2", "b0c625b4", "302e6894"],
+  "app.js": ["f23c51f5", "1abd763e", "a68f9c80", "f9ea62b4", "28780d70", "20a1dfcf", "495a117d", "52e7b08a"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -656,9 +660,9 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["b25e5d32", "56695f90", "ca76865f", "50308a2c", "1b86ee66", "7daf46e9", "c8c9c187", "0fb74b20"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
-  "core/voiceAgent/browserAccess.js": ["01477435", "2d170377", "47a6fc16", "8a879b48", "b82b6128", "67e54e26", "941d1328", "c3bfbc46"],
-  "core/voiceAgent/descriptor.js": ["dda83583", "840b8598", "18e0a215", "6fffda98", "90f1396b", "5f8c7d0a", "e64d0181", "de4a23ad"],
-  "core/voiceAgent/wss.js": ["0969ebc6", "6cea80cc", "df7a559b", "d93e5933", "068ee731", "c404257d", "dcc35d8e", "b70dfa48"],
+  "core/voiceAgent/browserAccess.js": ["35fd4fc2", "4feb7b26", "0f59519e", "5d68d461", "a7774cfe", "d48a4705", "74582ceb", "857b6122"],
+  "core/voiceAgent/descriptor.js": ["cdc5348f", "40cb32fa", "4be3e6bd", "3eb0b2fa", "a12d8f96", "870dbbc0", "e6538f39", "7e814f8b"],
+  "core/voiceAgent/wss.js": ["a09c8113", "fb8476f4", "00929d8d", "36478fe5", "1b6e24db", "cda2ab53", "ebc9a881", "f496e5ff"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

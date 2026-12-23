@@ -85,6 +85,7 @@
 
 .pa-day:not(:empty) { margin-top: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; }
 .pa-day-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.pa-day-head button { flex: none; }
 .pa-commits { padding: 0; list-style: none; }
 .pa-commits > li + li { border-top: 1px solid var(--line); }
 .pa-commit { display: grid; gap: .15rem; width: 100%; padding: .55rem .4rem; border: 0; background: none; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }

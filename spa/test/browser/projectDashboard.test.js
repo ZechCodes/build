@@ -69,6 +69,12 @@ it.each(LOOKS)("opens a linked day from the cache and fits at $width px in $them
     .filter((element) => element.clientWidth && element.scrollWidth > element.clientWidth + 1)
     .map((element) => `${element.className || element.tagName} ${element.scrollWidth} > ${element.clientWidth}`));
   expect(wide).toEqual([]);
+  const closeLines = await page.locator("[data-close-day]").evaluate((button) => {
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    return new Set([...text.getClientRects()].map((line) => Math.round(line.top))).size;
+  });
+  expect(closeLines).toBe(1);
   await captureLayout(page, `project-dashboard-${width}-${theme}.png`);
   await page.locator(".pa-total").evaluate((total) => total.scrollIntoView({ block: "center" }));
   // Only the page scrolls: hidden text left loose in it would let what holds it slide too.

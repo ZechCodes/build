@@ -1397,7 +1397,7 @@ function mountRailOnContext(host, context, swap) {
   void readResetSupport();
   let threadAgentId = null; // whose conversation the cache holds
   let loadingOlderItems = false; // a walk of older pages is in flight
-  let openingFillAsked = false; // this visit has read to fill a short timeline
+  let openingVisit = { fillAsked: false }; // one stay in a conversation: whether it has read to fill a short timeline
   let olderItemsAwaitingPaint = false;
   let activityRuns = null; // the open runs of the conversation in the panel
   let activityRunsFor = null; // whose conversation those runs belong to
@@ -3259,17 +3259,21 @@ function mountRailOnContext(host, context, swap) {
     // entries would have been from the cache.
     timelineSlice.showEarlier();
     await bindConversationCache().reread();
-    if (!standing()) return false;
+    // Another conversation's rows are not history arriving above this one's.
+    if (!standing() || asked !== selectedId) return false;
     paintChat({ olderItemsPrepended: true });
     return true;
   };
 
   const olderPageFloor = () => threadCache.olderPageParam()?.before_sequence ?? null;
 
+  const canReadOlder = () => !loadingOlderItems && !!olderReadRequest();
+
   /// Read older pages until `reached`, one walk at a time (core/olderPageWalk.js).
   const readOlderItems = async (reached, limit) => {
-    if (loadingOlderItems || !olderReadRequest()) return;
+    if (!canReadOlder()) return;
     const asked = selectedId;
+    const visit = openingVisit;
     loadingOlderItems = true;
     const ended = await walkOlderPages({
       readPage: () => readOlderPage(asked),
@@ -3281,8 +3285,10 @@ function mountRailOnContext(host, context, swap) {
     loadingOlderItems = false;
     if (!standing()) return;
     // The conversation gone to meanwhile may owe a read this one held back.
-    if (asked !== selectedId) paintChat();
+    if (asked !== selectedId || visit !== openingVisit) paintChat();
     else if (ended === WALK.reached) loadOpeningHistory();
+    // A capped or failed walk is the reader's to carry on, not the next paint's.
+    else if (limit !== Infinity) visit.fillAsked = true;
   };
 
   /// An ask for earlier messages is answered by a row the reader did not have.
@@ -3416,7 +3422,7 @@ function mountRailOnContext(host, context, swap) {
       unreadMarker = unreadMarkers.get(runsFor);
       readReporter = createChatReadReporter();
       timelineSlice.reset();
-      openingFillAsked = false;
+      openingVisit = { fillAsked: false };
     }
     return activityRuns;
   };
@@ -3700,12 +3706,15 @@ function mountRailOnContext(host, context, swap) {
     if (!chatLanding.waiting()) reportRead(body);
   };
 
+  /// What the opening still lacks. A walk under way holds this back, and its
+  /// end asks again, so only a fill that starts spends the visit's one.
   const loadOpeningHistory = () => {
+    if (!canReadOlder()) return;
     if (chatLanding.active() && openingNeedsOlderPage()) {
       // As many pages as it takes: the read cursor is a place, and near.
       void readOlderItems(() => !openingNeedsOlderPage(), Infinity);
-    } else if (!openingFillAsked && timelineStopsShort()) {
-      openingFillAsked = true;
+    } else if (!openingVisit.fillAsked && timelineStopsShort()) {
+      openingVisit.fillAsked = true;
       void readOlderItems(() => !timelineStopsShort());
     }
   };

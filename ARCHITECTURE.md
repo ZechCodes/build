@@ -8190,7 +8190,9 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   not one. It ends early when history is exhausted, the floor does not move, a
   read fails, or it has read `OLDER_PAGES_PER_ASK` (10) pages; while older items
   remain, Earlier stays for another ask. A timeline too short to scroll makes
-  the same walk once per visit, until it fills the panel (#327).
+  the same walk once per visit, until it fills the panel (#327). One walk
+  runs at a time per rail: an opening that finds another under way, even the
+  previous conversation's, waits for its end and has not spent its fill.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any

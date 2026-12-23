@@ -565,11 +565,23 @@ stealing it from an editor.
 
 ## Measurement decisions
 
-The #1885 lab has reported CUDA initialization in a private network namespace and version 2.0.1 for the
-pinned releases. That establishes neither model fit nor a reachable host service. Treat 16 GB on The
-Beast's RTX 4060 Ti as total capacity. Measure free headroom separately. The lab is independent of this design. On
-handoff update this table and adapter fixtures with pinned revisions, actual results and links to
-evidence. Keep logs and weights outside this checkout.
+**Interim lab evidence, 2026-12-23.** #1885 reports CUDA in a private network namespace with the
+pinned 2.0.1 releases. The first 20 unambiguous spoken tool requests passed. Given Mercury Web and
+Mercury API, EdgeIn still called `open_workspace` with only “Mercury” and claimed success. The fixture
+made no change. This is an observed ambiguity failure. No aggregate accuracy or hardware headroom
+conclusion follows yet. Verify a reachable private service from the bridge. Treat 16 GB on The Beast's
+RTX 4060 Ti as total capacity. Measure free headroom separately.
+
+**Decision for this profile.** Offer search and choices. Withhold autonomous navigation and mutation
+tools. For the Mercury case return `{status:"ambiguous", executed:false, choices:[…]}` with both
+scoped handles, invalidate the proposed action and wait for a user pick. Never infer success from
+model speech. Cut speculative audio when a call arrives and show the actual outcome immediately.
+Already played speech cannot be recalled. Until an adapter proves it can prevent premature claims,
+keep action confirmations in trusted UI or local templates. Require a fresh lab pass before offering
+more functions. The SPA checks remain mandatory on every provider.
+
+On #1885 handoff update this table and adapter fixtures with pinned revisions, results and evidence.
+Keep logs and weights outside this checkout.
 
 | Evidence from #1885 | Decision it can change |
 | --- | --- |
@@ -673,7 +685,8 @@ files as a unit if the selected path requires the swap.
   search and existing readers.
 - **Tests** — Two devices with identical names and task numbers, partial coverage, stale selection, reset
   thread, wrong revision/directory, secret exclusion, injected tool text, no background read marks,
-  unsupported method and weak-model choices.
+  unsupported method and weak-model choices. Replay the #1885 Mercury case with an unsolicited success
+  transcript. Assert two choices, zero routes opened, zero mutations and no success state.
 - **Parallel** — V3/V4/V5/V7/V9. Land shared toolbar extraction before V7 wiring.
 
 ### V7 · Desktop and phone surfaces

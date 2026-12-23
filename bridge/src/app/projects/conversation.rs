@@ -310,6 +310,10 @@ impl AppState {
         self.runs
             .iter()
             .find(|(run_id, active)| {
+                #[cfg(test)]
+                if observed {
+                    crate::app::snapshot_projection::work_counts::project_capture::run_candidate();
+                }
                 !active.run.state.is_terminal()
                     && self
                         .projects

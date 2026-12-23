@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { holds, painted } from "./waits.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -29,6 +30,7 @@ const sectionNamed = (name) => sections().find((section) => section.getAttribute
 const row = (agentId) => host().querySelector(`[data-overview-agent="${agentId}"]`);
 const rowIds = (section) => [...section.querySelectorAll("[data-overview-agent]")].map((node) => node.dataset.overviewAgent);
 const navigated = () => new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
+const overviewPainted = (assertion) => painted(holds(assertion), host());
 
 beforeEach(async () => {
   document.body.innerHTML = markup;
@@ -38,9 +40,9 @@ beforeEach(async () => {
   await wipeCache();
   await fixture.writeAgentsOverviewFixture({ writeCached, stampWorkspace, writeTasksRecord });
   rail = mountAgentRail(host(), fixture.overviewRailContext());
-  await vi.waitFor(() => expect(host().querySelector(".rail-overview-toggle")).toBeTruthy());
+  await overviewPainted(() => expect(host().querySelector(".rail-overview-toggle")).toBeTruthy());
   host().querySelector(".rail-overview-toggle").click();
-  await vi.waitFor(() => expect(sectionNames()).toHaveLength(5));
+  await overviewPainted(() => expect(sectionNames()).toHaveLength(5));
 });
 
 afterEach(() => {
@@ -132,15 +134,15 @@ describe("the agents overview (#186)", () => {
       ...fixture.overviewRailContext(), kind: "workspace", workspaceId: "ws-fixes", entityId: "run-fixes",
       projectAgent: { projectId: fixture.OVERVIEW_PROJECT, entityId: "project-run" },
     });
-    await vi.waitFor(() => expect(host().querySelector(".rail-overview-toggle")).toBeTruthy());
+    await overviewPainted(() => expect(host().querySelector(".rail-overview-toggle")).toBeTruthy());
     host().querySelector(".rail-overview-toggle").click();
     // The workspace page names its section from the feed, which this fixture
     // does not carry; the section is the one whose + adds to ws-fixes.
-    await vi.waitFor(() => expect(sectionNames()).toHaveLength(2));
-    const section = () => host().querySelector('.rail-overview-add[data-overview-add="ws-fixes"]').closest(".rail-overview-section");
-    expect(section().querySelector('[data-overview-agent="fixer"]')).toBeTruthy();
-    const chip = () => section().querySelector(".rail-overview-task");
-    await vi.waitFor(() => expect(chip()).toBeTruthy());
+    await overviewPainted(() => expect(sectionNames()).toHaveLength(2));
+    const section = () => host().querySelector('.rail-overview-add[data-overview-add="ws-fixes"]')?.closest(".rail-overview-section");
+    await overviewPainted(() => expect(section()?.querySelector('[data-overview-agent="fixer"]')).toBeTruthy());
+    const chip = () => section()?.querySelector(".rail-overview-task");
+    await overviewPainted(() => expect(chip()).toBeTruthy());
     expect(chip().querySelector(".rail-overview-task-number").textContent).toBe("#183");
     expect(chip().querySelector(".rail-overview-task-title").textContent).toBe("Worker shutdown cancels running jobs on SIGTERM");
 
@@ -148,7 +150,7 @@ describe("the agents overview (#186)", () => {
     const retitled = fixture.OVERVIEW_TASKS.map((task) => (task.number === 183
       ? { ...task, title: "Worker shutdown: cancel on SIGTERM", updated_at: "2026-09-27T16:00:00Z" } : task));
     await writeTasksRecord(fixture.OVERVIEW_DEVICE, fixture.OVERVIEW_PROJECT, { tasks: retitled, columns: [] });
-    await vi.waitFor(() => expect(chip().querySelector(".rail-overview-task-title").textContent)
+    await overviewPainted(() => expect(chip()?.querySelector(".rail-overview-task-title")?.textContent)
       .toBe("Worker shutdown: cancel on SIGTERM"));
   });
 

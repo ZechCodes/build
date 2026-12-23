@@ -9,13 +9,14 @@ pub(in crate::app) struct Counts {
     pub base_renders: usize,
     pub variant_renders: usize,
     pub tombstone_keys: usize,
+    pub elapsed_keys: usize,
     pub indexed_values: usize,
     pub materialized_nodes: usize,
 }
 
 thread_local! { static COUNTS: Cell<Counts> = const { Cell::new(Counts {
     registry_scans: 0, registry_rows: 0, previous_bases: 0,
-    base_renders: 0, variant_renders: 0, tombstone_keys: 0,
+    base_renders: 0, variant_renders: 0, tombstone_keys: 0, elapsed_keys: 0,
     indexed_values: 0, materialized_nodes: 0,
 }) }; }
 
@@ -54,6 +55,9 @@ pub(in crate::app) fn variant_render() {
 }
 pub(in crate::app) fn tombstone_key() {
     count(|value| value.tombstone_keys += 1);
+}
+pub(in crate::app) fn elapsed_key() {
+    count(|value| value.elapsed_keys += 1);
 }
 
 // Count actual SharedJson work only inside an explicit measured test region.

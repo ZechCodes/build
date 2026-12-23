@@ -56,6 +56,10 @@ pub(in crate::app) struct ReadService {
 }
 
 impl ReadContext {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 3] {
+        self.scope_owners.memory_counts()
+    }
+
     pub(in crate::app) fn reclaim_probe_claims(&self, id: &str) -> Option<ScopeSet> {
         self.scope_owners.reclaim_probe_claims(id)
     }

@@ -68,6 +68,7 @@ impl Clone for VersionedHistory {
 pub(in crate::app) struct ReadView {
     chunks: imbl::OrdMap<ReadKey, VersionedChunk>,
     histories: imbl::OrdMap<String, VersionedHistory>,
+    pub workspace_details: super::workspaces::WorkspaceDetailIndex,
     pub facts: Arc<super::facts::PushFacts>,
     pub facts_version: u64,
     pub observations: Option<Arc<super::observation_reads::ObservationContext>>,
@@ -77,6 +78,24 @@ pub(in crate::app) struct ReadView {
 }
 
 impl ReadView {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 4] {
+        let items = self
+            .histories
+            .values()
+            .filter_map(|history| history.value.as_deref())
+            .map(history::SharedHistory::item_count)
+            .sum::<usize>();
+        [
+            ("published_chunk_keys", self.chunks.len()),
+            ("published_history_keys", self.histories.len()),
+            ("published_history_items", items),
+            (
+                "published_history_inline_bytes",
+                items.saturating_mul(history::HISTORY_ITEM_INLINE_BYTES),
+            ),
+        ]
+    }
+
     pub fn get_shared(&self, method: &'static str, owner: &str) -> Option<&SharedJson> {
         self.chunks
             .get(&ReadKey::new(method, owner))?
@@ -114,6 +133,14 @@ impl ReadView {
             .iter()
             .filter(|(_, chunk)| chunk.value.is_some())
             .map(|(key, _)| key)
+    }
+
+    #[cfg(test)]
+    pub(super) fn applied_for_test(&self, delta: &SnapshotDelta) -> Self {
+        assert!(self.accepts(delta));
+        let mut reference = self.clone();
+        reference.apply(delta);
+        reference
     }
 
     fn accepts(&self, delta: &SnapshotDelta) -> bool {
@@ -156,6 +183,11 @@ impl ReadView {
 
     fn apply(&mut self, delta: &SnapshotDelta) {
         for (key, value) in &delta.updates {
+            if key.method == "workspace.get" {
+                let before = self.chunks.get(key).and_then(|chunk| chunk.value.as_ref());
+                self.workspace_details
+                    .update(&key.owner, before, value.as_ref());
+            }
             self.chunks.insert(
                 key.clone(),
                 VersionedChunk {

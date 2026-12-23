@@ -7,8 +7,10 @@ use crate::workspace::Workspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod dependencies;
 mod fields;
 use super::snapshot_base::WorkspaceFields;
+pub(in crate::app) use dependencies::WorkspaceDetailIndex;
 use fields::Cursor;
 
 #[cfg(test)]
@@ -70,17 +72,14 @@ impl AppState {
         if owners.is_empty() {
             return delta;
         }
-        for key in previous.keys().filter(|key| key.method == "workspace.get") {
-            let Some(row) = previous.get_shared(key.method, &key.owner) else {
-                continue;
-            };
-            let owner = Cursor::shared(row)
-                .field("entity_id")
-                .and_then(Cursor::as_str);
-            if owner.is_some_and(|id| owners.contains(id)) {
-                if let Some(updated) = patch.apply(row) {
-                    delta = delta.put_shared(key.method, key.owner.clone(), updated);
-                }
+        for key in previous.workspace_details.owner_keys(owners) {
+            #[cfg(test)]
+            detail_scans::elapsed_key();
+            if let Some(updated) = previous
+                .get_shared("workspace.get", key)
+                .and_then(|row| patch.apply(row))
+            {
+                delta = delta.put_shared("workspace.get", key, updated);
             }
         }
         delta
@@ -224,19 +223,36 @@ impl AppState {
         #[cfg(test)]
         let _scan_phase = crate::timing::phase_samples::phase("publication.workspace_details.scan");
         let changed = self.snapshot_changed_agent_ids(previous, owners);
-        let mut affected = BTreeSet::new();
-        for key in previous
-            .keys()
-            .filter(|key| key.method == "workspace.get" && !key.owner.contains('/'))
-        {
-            #[cfg(test)]
+        let mut affected = match owners {
+            Some(owners) => previous
+                .workspace_details
+                .affected_bases(owners, &changed)
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>(),
+            None => previous
+                .workspace_details
+                .workspaces()
+                .map(str::to_owned)
+                .collect(),
+        };
+        #[cfg(test)]
+        for _ in &affected {
             detail_scans::previous_base();
-            if previous
-                .get_shared(key.method, &key.owner)
-                .is_some_and(|row| depends_on_owners(Cursor::shared(row), owners, &changed))
-            {
-                affected.insert(key.owner.clone());
-            }
+        }
+        if let (Some(owners), Some(context)) = (owners, self.snapshot_ownership_context()) {
+            context.extend_detail_dependencies(owners, &changed, &mut affected);
+            let mut selected = affected
+                .iter()
+                .filter_map(|id| {
+                    #[cfg(test)]
+                    detail_scans::registry_row();
+                    self.workspaces.get(id)
+                })
+                .collect::<Vec<_>>();
+            selected.sort_unstable_by(|left, right| {
+                left.name.cmp(&right.name).then(left.id.cmp(&right.id))
+            });
+            return (affected, selected);
         }
         #[cfg(test)]
         detail_scans::registry_scan();
@@ -368,12 +384,13 @@ where
     #[cfg(test)]
     let _tombstone_phase =
         crate::timing::phase_samples::phase("publication.workspace_details.tombstones");
-    for key in previous.keys().filter(|key| key.method == "workspace.get") {
-        #[cfg(test)]
-        detail_scans::tombstone_key();
-        let workspace = key.owner.split('/').next().unwrap_or_default();
-        if affected.contains(workspace) && !retained.contains(&key.owner) {
-            delta = delta.remove("workspace.get", key.owner.clone());
+    for workspace in affected {
+        for key in previous.workspace_details.workspace_keys(&workspace) {
+            #[cfg(test)]
+            detail_scans::tombstone_key();
+            if !retained.contains(key) {
+                delta = delta.remove("workspace.get", key);
+            }
         }
     }
     delta
@@ -838,35 +855,13 @@ fn diff_stats(view: &ReadView) -> [Value; 2] {
     })
 }
 
-fn depends_on_owners(
-    row: Cursor<'_>,
-    owners: Option<&BTreeSet<String>>,
-    changed: &BTreeSet<String>,
-) -> bool {
-    let Some(owners) = owners else {
-        return true;
-    };
-    row.field("entity_id")
-        .and_then(Cursor::as_str)
-        .is_some_and(|owner| owners.contains(owner))
-        || row
-            .field("thread")
-            .and_then(|thread| thread.field("agent"))
-            .and_then(|agent| agent.field("id"))
-            .and_then(Cursor::as_str)
-            .is_some_and(|id| changed.contains(id))
-        || row
-            .field("agents")
-            .into_iter()
-            .flat_map(Cursor::array)
-            .filter_map(|agent| agent.field("conversation_id").and_then(Cursor::as_str))
-            .any(|id| changed.contains(id))
-}
-
 #[cfg(test)]
 fn depends_on_owner(row: &Value, owner: Option<&str>, changed: &BTreeSet<String>) -> bool {
-    let owners = owner.map(|owner| BTreeSet::from([owner.to_owned()]));
-    depends_on_owners(Cursor::value(row), owners.as_ref(), changed)
+    let row = Cursor::value(row);
+    owner.is_none_or(|id| {
+        dependencies::owner(row) == Some(id)
+            || dependencies::conversations(row).any(|id| changed.contains(id))
+    })
 }
 
 #[cfg(test)]

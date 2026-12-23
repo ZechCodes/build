@@ -48,6 +48,24 @@ it("writes mutation replies to detail and every cached list without losing timel
   }
 });
 
+it("a reply for a task whose history was never read leaves its unread to the list", async () => {
+  const content = await import("../src/core/taskContentAuthority.js");
+  const { taskUnreadCount } = await import("../src/core/taskUnread.js");
+  const watched = wireTask({ ...task, watched: true, unread_count: 2 });
+  await tracker.writeTasksRecord(device, project, tracker.tasksRecord([watched], []));
+  const address = tracker.taskAddress(device, project, task.id);
+  const contentRead = await content.captureTaskContentRead(address, { revalidate: "full" });
+  await edges.cacheTaskWaitingOnResponse(device, project, { task: watched }, { contentRead, issuedRead: contentRead.readOrder });
+  const unread = async () => taskUnreadCount((await tracker.readTasksRecord(device, project)).tasks[0],
+    await tracker.readTaskRecord(device, project, task.id));
+  expect(await unread()).toBe(2);
+
+  const detailRead = await content.captureTaskContentRead(address, { revalidate: "full" });
+  await tracker.writeTaskRecord(device, project, task.id, tracker.taskRecord(watched, []), { contentRead: detailRead });
+  expect((await tracker.readTaskRecord(device, project, task.id)).stale).toBeUndefined();
+  expect(await unread()).toBe(0);
+});
+
 it("a page asked before the mutation cannot undo its dependency facts", async () => {
   const content = await import("../src/core/taskContentAuthority.js");
   const fullTask = wireTask(task);

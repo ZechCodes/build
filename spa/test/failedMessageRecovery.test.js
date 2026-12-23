@@ -278,3 +278,82 @@ const page = { version: 1, items: [{ kind: "file", path: "README.md" }] };
     expect(controller.readDraft().body).toBe(message.body);
   });
 });
+
+describe("Copy to draft, for a recording the agent may already have", () => {
+  const recording = { path: "voice.webm", name: "voice-message-2026-12-22-10-00-00.webm", size: 5, mime: "audio/webm" };
+  const row = (over = {}) => ({ type: "message", data: {
+    sequence: 7, role: "user", body: "Look at this", attachments: [attachment, recording], operation_id: "heard-maybe",
+    delivery_status: "uncertain", ...over,
+  } });
+  const hold = (item) => cache.writeCached(threadAddress, { items: [item, reply] });
+  const copy = (controller) => controller.resolveFailedPost({ operationId: "heard-maybe", sequence: 7, edit: true });
+
+  it("puts the message in the draft, keeps the row and sends nothing", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    await expect(copy(controller)).resolves.toBe(true);
+    expect(controller.readDraft()).toMatchObject({
+      body: "Look at this", attachments: [{ descriptor: attachment, status: "ready" }, { descriptor: recording, status: "ready" }],
+    });
+    expect(await items()).toEqual([row(), reply]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("copies once however often it is pressed, from any view", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    const other = open();
+    await copy(controller);
+    await expect(copy(controller)).resolves.toBe(true);
+    await vi.waitFor(() => expect(other.controller.readDraft().body).toBe("Look at this"));
+    await expect(copy(other.controller)).resolves.toBe(true);
+    for (const view of [controller, other.controller]) {
+      expect(view.readDraft().body).toBe("Look at this");
+      expect(view.readDraft().attachments.map(({ descriptor }) => descriptor)).toEqual([attachment, recording]);
+    }
+    expect(await items()).toEqual([row(), reply]);
+    expect(call).not.toHaveBeenCalled();
+    expect(other.call).not.toHaveBeenCalled();
+  });
+
+  it("can copy again after the draft is cleared", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    await copy(controller);
+    controller.writeDraft({ body: "", attachments: [] });
+    await expect(copy(controller)).resolves.toBe(true);
+    expect(controller.readDraft().body).toBe("Look at this");
+    expect(controller.readDraft().attachments.map(({ descriptor }) => descriptor)).toEqual([attachment, recording]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("leaves a draft the reader already has as it is", async () => {
+    await hold(row());
+    const { controller, call } = open();
+    controller.writeDraft({ body: "newer draft" });
+    const before = controller.readDraft();
+    await expect(copy(controller)).rejects.toThrow("Send or clear the current draft");
+    expect(controller.readDraft()).toEqual(before);
+    expect(await items()).toEqual([row(), reply]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a confirmed recording", { delivery_status: "seen" }],
+    ["an unconfirmed message without one", { attachments: [attachment] }],
+    ["an unconfirmed upload named like one", { attachments: [{ ...recording, name: "voice-message-notes.mp3", mime: "audio/mpeg" }] }],
+  ])("does nothing for %s", async (_name, over) => {
+    await hold(row(over));
+    const { controller } = open();
+    await expect(copy(controller)).resolves.toBe(false);
+    expect(controller.readDraft().body).toBe("");
+  });
+
+  it("never dismisses the row", async () => {
+    await hold(row());
+    const { controller, call } = open(vi.fn(), ["threads.postOperations", "threads.dismissFailed"]);
+    await expect(controller.resolveFailedPost({ sequence: 7, edit: false })).resolves.toBe(false);
+    expect(call).not.toHaveBeenCalled();
+    expect(await items()).toEqual([row(), reply]);
+  });
+});

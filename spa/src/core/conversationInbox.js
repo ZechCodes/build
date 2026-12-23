@@ -49,10 +49,11 @@ function nextChange(result, notice) {
  * device filter passes `onDeviceFilter` and hands the chosen devices back on
  * every `update`; without it the Inbox keeps the choice itself.
  * `refreshTaskDetail(row)` may warm a task whose read bound the cache has not
- * proven; `readPass` replaces the Mark all read pass whole.
+ * proven; `readPass` replaces the Mark all read pass whole. `rowActions` is
+ * what the rows' menus offer and do (core/inboxRowActions.js).
  */
 export function createConversationInbox({ redraw, open, create, renderTask, mountSearch = null, onDeviceFilter = null,
-  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, onUnwatch }) {
+  refreshTaskDetail, readPass = null, onGrouping, onProjectToggle, rowActions = null }) {
   const grouping = createInboxGroups();
   const expanded = new Set(["unread"]);
   const bulk = readPass || createInboxMarkAllRead({ io: cachedReadSources({ refreshTask: refreshTaskDetail }) });
@@ -122,11 +123,17 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     if (Number.isFinite(notice?.until) && notice.until <= (shell.now ?? Date.now())) notice = null;
   }
 
+  /** The menu of the row a button names, while that row is still listed. */
+  const rowMenuFor = (openRows) => ({
+    optionsFor: (key, now) => (openRows.has(key) ? rowActions.optionsFor(openRows.get(key), now) : []),
+    onChoose: (key, action) => openRows.has(key) && rowActions.act(openRows.get(key), action),
+  });
+
   function drawGroups(list, options, result, metadata, openRows) {
     targets = Object.values(result.groups).flat().filter(isBulkReadTarget);
     bulk.prepare(targets);
     renderInboxGroups(list, { ...options, ...result, metadata, notice, onClear, onToggle, onMarkRead, renderTask,
-      onUnwatch: onUnwatch && (key => onUnwatch(openRows.get(key))), markRead: { count: targets.length, busy: bulk.isRunning() },
+      rowMenu: rowActions && rowMenuFor(openRows), markRead: { count: targets.length, busy: bulk.isRunning() },
       onOpen: (key) => open(openRows.get(key)) });
     return nextChange(result, notice);
   }

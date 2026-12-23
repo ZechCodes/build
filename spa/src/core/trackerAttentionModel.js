@@ -18,6 +18,7 @@ import { projectCoordinatorAgent, projectRosterRows } from "./projectRosterFeed.
 import { changedSince, isFinished } from "./trackerModel.js";
 import { latestTaskMark } from "./trackerUnread.js";
 import { partialTimelineCount, timelineAskResolution, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
+import { snoozeActive } from "./snooze.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
 
 /** Tasks held by an agent the feed lists for this project, mid-turn or not
@@ -213,8 +214,11 @@ function hasTransientMention(task, detail) {
 const finishedAttention = (task, detail) => isFinished(task)
   || (isFinished(detail?.task) && changedSince(detail.task, { task }));
 
+// A snoozed task asks for nothing until its snooze ends (#343).
+const attentionIsSettled = (task, detail) => snoozeActive(task) || finishedAttention(task, detail);
+
 const attentionReasonsOf = (task, detail, inboxRow, askedOnly, reviewSupport) =>
-  finishedAttention(task, detail) ? []
+  attentionIsSettled(task, detail) ? []
     : reasonsOf(task, hasUnreadAsk(task, detail, inboxRow, askedOnly, reviewSupport), askedOnly,
         requiresReply(task, detail, reviewSupport), reviewSupport);
 
@@ -226,7 +230,7 @@ const requiresReply = (task, detail, reviewSupport) => task?.has_pending_asks ==
  *  read from the cached task records alone. The task's own `watched` is the
  *  watch, so no feed row is consulted. None for a task nobody watches. */
 export function watchedTaskReasons(task, detail, askedOnly = false, reviewSupport = {}) {
-  if (task?.watched !== true || finishedAttention(task, detail)) return [];
+  if (task?.watched !== true || attentionIsSettled(task, detail)) return [];
   const narrowRule = askedOnly || usesStickyAsks(task);
   return reasonsOf(task, hasUnreadTimelineAsk(task, detail, narrowRule, reviewSupport), narrowRule,
     requiresReply(task, detail, reviewSupport), reviewSupport);

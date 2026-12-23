@@ -172,8 +172,11 @@ pub(in crate::app) fn lock_settlement<'a>(
             | DeliveryOutcome::RetryBeforeHandoff { .. }
             | DeliveryOutcome::WaitingForTurnEnd,
         ) => lock_turn(state, timer, turn),
-        Ok(DeliveryOutcome::Delivered(None) | DeliveryOutcome::Refused(_)) | Err(_) => {
-            timer.lock(state)
-        }
+        Ok(
+            DeliveryOutcome::Delivered(None)
+            | DeliveryOutcome::Refused(_)
+            | DeliveryOutcome::Unheard(_),
+        )
+        | Err(_) => timer.lock(state),
     }
 }

@@ -42,6 +42,22 @@ impl FrozenLegacyDelivery {
             .any(|message| !message.attachments.is_empty())
     }
 
+    /// This delivery without the voice messages in it, and those messages.
+    pub(in crate::app) fn withholding_voice_messages(
+        mut self,
+    ) -> (Option<Self>, Vec<ThreadMessage>) {
+        let (withheld, handed_over) = std::mem::take(&mut self.payload.messages)
+            .into_iter()
+            .partition::<Vec<_>, _>(crate::voice_message::must_be_heard);
+        let Some((first, last)) = handed_over.first().zip(handed_over.last()) else {
+            return (None, withheld);
+        };
+        self.payload.start_sequence = first.sequence;
+        self.payload.end_sequence = last.sequence;
+        self.payload.messages = handed_over;
+        (Some(self), withheld)
+    }
+
     fn is_current(&self, app: &AppState, owner: &str, agent: &str) -> bool {
         let Ok(address) = app.resolve_conversation_address(owner, Some(agent)) else {
             return false;

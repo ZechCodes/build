@@ -71,6 +71,10 @@ function menuGroupsHtml(groups) {
     .join("");
 }
 
+/** Rows and headed groups in the order given; an entry with `options` is a group. */
+const menuEntriesHtml = (entries) => entries
+  .map((entry) => (entry.options ? menuGroupsHtml([entry]) : menuItemsHtml([entry]))).join("");
+
 const menuGroupControl = (group) => group.control === "slider" ? menuSliderMarkup(group) : menuItemsHtml(group.options);
 
 const menuHtml = (rowsHtml, name) =>
@@ -99,9 +103,9 @@ function menuButtonHtml(label, rowsHtml, { title = "", icon = false, iconHtml = 
  *  than a verb — there is no default action to press, so there is no primary
  *  button to press it with. Wire it with `mountSplitMenu`.
  *  `shape.iconHtml` is trusted icon markup (an SVG from core/icons.js) drawn
- *  in place of the label. */
+ *  in place of the label. A group `{ id, label, options }` may stand among the rows. */
 export function menuButtonMarkup(label, options, shape = {}) {
-  return menuButtonHtml(label, menuItemsHtml(options), shape);
+  return menuButtonHtml(label, menuEntriesHtml(options), shape);
 }
 
 /** `menuButtonMarkup` for a menu in sections: `groups` in place of options,

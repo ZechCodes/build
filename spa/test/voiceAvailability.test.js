@@ -14,15 +14,19 @@ describe("whether a recipient can take a recording", () => {
 
   it("goes by the model that is running, not the one chosen for later", () => {
     expect(voiceAvailability(catalog, agent({ active_model: "gpt-6-sol" })))
-      .toEqual({ enabled: false, reason: "GPT-6 Sol can’t listen to recordings." });
+      .toEqual({ enabled: false, reason: "Recordings can’t reach GPT-6 Sol through Codex." });
   });
 
   it.each([
-    ["an unlisted model", agent({ model: "gpt-9" }), "gpt-9 can’t listen to recordings."],
-    ["an unnamed model", agent({ model: "" }), "This agent’s model can’t listen to recordings."],
-    ["another provider's model of the same name", agent({ provider: "pi" }), "gpt-6.3-astra can’t listen to recordings."],
+    ["an unlisted model", agent({ model: "gpt-9" }), "Recordings can’t reach gpt-9 through Codex."],
+    ["an unnamed model", agent({ model: "" }), "Recordings can’t reach this agent’s model through Codex."],
+    ["another provider's model of the same name", agent({ provider: "pi" }), "Recordings can’t reach gpt-6.3-astra."],
   ])("refuses %s", (_name, recipient, reason) => {
     expect(voiceAvailability(catalog, recipient)).toEqual({ enabled: false, reason });
+  });
+
+  it("speaks of the connection and never of what the model can hear", () => {
+    expect(voiceAvailability(catalog, agent({ model: "gpt-6-sol" })).reason).not.toMatch(/listen|hear/);
   });
 
   it("refuses until the machine has said what it offers", () => {
@@ -41,7 +45,7 @@ describe("who hears a recording left on a task", () => {
   const on = (assignee) => taskVoiceAvailability({ catalog, feed, projectKey: "dev-1:proj-1", task: { assignee } });
 
   it("asks the model of the agent that holds the task", () => {
-    expect(on({ kind: "agent", agent_id: "agent-worker" }).reason).toBe("GPT-6 Sol can’t listen to recordings.");
+    expect(on({ kind: "agent", agent_id: "agent-worker" }).reason).toBe("Recordings can’t reach GPT-6 Sol through Codex.");
     expect(on({ kind: "agent", agent_id: "agent-main" }).enabled).toBe(true);
   });
 

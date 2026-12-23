@@ -125,9 +125,9 @@ export function modelWord(agent) {
 
 export function overviewRows(entries, threads) {
   return entries.map(({ agent, state: executionState = agent, source }, index) => {
-    // The roster owns the displayed watch and its scoped unread news;
+    // The roster owns the displayed watch, snooze and scoped unread news;
     // an execution alias supplies the current working and model metadata.
-    const state = { ...executionState, watched: agent.watched,
+    const state = { ...executionState, watched: agent.watched, snooze: agent.snooze,
       unread_count: agent.unread_count, unread_reason: agent.unread_reason };
     const standing = overviewState(state);
     return {

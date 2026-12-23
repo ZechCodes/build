@@ -92,7 +92,8 @@ it("shuts on an outside press, a scroll that moves the ⋯, a repaint that drops
 });
 
 it("keeps one menu open at a time between a row and its project", () => {
-  model.onUnwatch = vi.fn();
+  const option = { id: "unwatch", label: "Watch", toggled: true, description: "" };
+  model.rowMenu = { optionsFor: (key) => (key === "t" ? [option] : []), onChoose: vi.fn() };
   model.groups[ID] = [row, { kind: "task", key: "t", name: "#7 Ship it", title: "Ship it", number: 7, project: "Build" }];
   renderInboxGroups(list, model);
   tools().click();

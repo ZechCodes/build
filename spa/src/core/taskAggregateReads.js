@@ -48,6 +48,7 @@ function validateEnvelope(scope, result) {
 function validateCounts(scope, agentIds, result) {
   validateEnvelope(scope, result);
   validateBucket(result);
+  validateSnoozedUnread(result.snoozed_unread);
   if (!Array.isArray(result.agents) || result.agents.length !== agentIds.length) {
     throw new Error("Expected exactly the requested task-count agent buckets");
   }
@@ -62,6 +63,16 @@ function validateCounts(scope, agentIds, result) {
 function validateBucket(bucket) {
   if (!natural(bucket?.unfinished_open_count) || !natural(bucket?.watched_unread_total)) {
     throw new Error("Expected exact nonnegative task counts");
+  }
+}
+
+const snoozeEnd = (until) => until === null || (typeof until === "string" && Number.isFinite(Date.parse(until)));
+
+/** How much of the total each snooze holds back (#343); older bridges omit it. */
+function validateSnoozedUnread(entries) {
+  if (entries === undefined) return;
+  if (!Array.isArray(entries) || !entries.every((entry) => object(entry) && snoozeEnd(entry.until) && natural(entry.unread))) {
+    throw new Error("Expected snoozed unread by snooze end");
   }
 }
 

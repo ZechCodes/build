@@ -1,5 +1,9 @@
-// Watched conversations grouped as Unread, Working, Idle, Done and Closed,
-// narrowed by device, project and type together (#1666).
+// Watched conversations grouped as Unread, Working, Idle, Snoozed, Done and
+// Closed, narrowed by device, project and type together (#1666).
+//
+// Snoozed holds everything snoozed, whatever else is true of it and whether or
+// not it is still watched, until its snooze ends (#343). Nothing announces the
+// end, so it is one of the moments `nextAt` names.
 //
 // Pure over its inputs except for one piece of memory: a row that would move
 // out of the expanded group it was shown in, into a collapsed group or out of
@@ -10,8 +14,9 @@
 // a redraw at `nextAt`.
 
 import { accepts } from "./inboxFilters.js";
+import { nextSnoozeEnd, snoozeActive } from "./snooze.js";
 
-export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "done", "closed"]);
+export const GROUP_NAMES = Object.freeze(["unread", "working", "idle", "snoozed", "done", "closed"]);
 export const DONE_VISIBLE_MS = 72 * 3600 * 1000;
 export const HOLD_MS = 5000;
 
@@ -22,10 +27,21 @@ function finishExpiry(row) {
   return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
 }
 
+/** A snoozed row's `unreadCount` is already 0 (core/conversationUnread.js,
+ *  core/taskUnread.js), so no total here asks about snoozes. */
 export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
-/** The row's own group at `now`, or null once a finished row has aged out. */
+/** Rows nobody watches are listed only for their snooze. */
+const unwatched = (row) => row.watched === false;
+
+/** The row's own group at `now`, or null once it has none: a finished row
+ *  that aged out, or an unwatched one whose snooze ended. */
 function naturalGroup(row, now) {
+  if (snoozeActive(row, now)) return "snoozed";
+  return unwatched(row) ? null : watchedGroup(row, now);
+}
+
+function watchedGroup(row, now) {
   if (countsAsUnread(row)) return "unread";
   if (finished(row)) {
     if ((finishExpiry(row) ?? -Infinity) <= now) return null;
@@ -99,9 +115,7 @@ export function createInboxGroups() {
 
   function place(row, options) {
     const natural = naturalGroup(row, options.now);
-    // A navigation hold cannot retain a finished row in Unread or a discarded row in Done.
-    const previous = shownIn.get(row.key);
-    if (finished(row) && previous === "unread" || row.closed && previous === "done") {
+    if (endsHold(row, natural, shownIn.get(row.key))) {
       heldIn.delete(row.key);
       return natural;
     }
@@ -111,6 +125,12 @@ export function createInboxGroups() {
     heldIn.set(row.key, shownIn.get(row.key));
     return shownIn.get(row.key);
   }
+
+  /** Snoozing and unsnoozing move a row at once: both are the user's own press,
+   *  or the end they chose. A navigation hold also cannot retain a finished row
+   *  in Unread or a discarded row in Done. */
+  const endsHold = (row, natural, previous) => natural === "snoozed" || previous === "snoozed"
+    || finished(row) && previous === "unread" || row.closed && previous === "done";
 
   function project(rows, options) {
     trackNavigation(options);
@@ -144,7 +164,7 @@ export function createInboxGroups() {
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
       unreadConversations: all.filter(countsAsUnread).length,
-      nextAt: earliest([...finishExpiries, ...holdExpiries]),
+      nextAt: earliest([...finishExpiries, ...holdExpiries, nextSnoozeEnd(all, options.now)]),
     };
   }
 
@@ -160,8 +180,9 @@ const includesEmptyProject = (project, filters) => !filters.kinds?.length && mat
 /** The project grouping lists a task only while it is watched and still open
  *  (#201): watched is what made it a row, and a Done or Closed task has left
  *  the project's work. Agent rows stay whatever their state. No hold keeps a
- *  finished task, even a selected one. */
-const activeInProject = (row) => row.kind !== "task" || !finished(row);
+ *  finished task, even a selected one. A row nobody watches is listed only
+ *  under Snoozed. */
+const activeInProject = (row) => !unwatched(row) && (row.kind !== "task" || !finished(row));
 
 export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();

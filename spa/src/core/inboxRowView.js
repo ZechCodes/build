@@ -5,9 +5,10 @@
 
 import { ICON_ELLIPSIS, ICON_SQUARE_CHECK } from "./icons.js";
 import { harnessIconHtml } from "./harnessIcon.js";
+import { snoozeLabel } from "./snooze.js";
 import { esc } from "./text.js";
 
-export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working", idle: "Idle", done: "Done", closed: "Closed" });
+export const GROUP_LABELS = Object.freeze({ unread: "Unread", working: "Working", idle: "Idle", snoozed: "Snoozed", done: "Done", closed: "Closed" });
 
 const numbered = (number) => (Number.isSafeInteger(number) ? `#${number}` : null);
 const taskNumbers = (row) => [numbered(row.parent?.number), numbered(row.number)].filter(Boolean).join(" › ");
@@ -32,12 +33,13 @@ function statusOf(row) {
   return row.working ? "Working" : "Idle";
 }
 
-/** Where the row lives. A row held in a group its status no longer names says
- *  so first, and a task's column does not repeat that status. */
-function contextOf(row, group, status, showProject) {
+/** Where the row lives. A snooze says its end first. A row held in a group its
+ *  status no longer names says so first, and a task's column does not repeat
+ *  that status. */
+function contextOf(row, { group, showProject, now }, status) {
   const kind = kindOf(row.kind);
-  const held = showProject && row.unreadCount === 0 && status !== GROUP_LABELS[group];
-  return [held && status, showProject && row.project, showProject && row.deviceName, ...kind.place(row, held && status)].filter(Boolean).join(" · ");
+  const held = showProject && group !== "snoozed" && row.unreadCount === 0 && status !== GROUP_LABELS[group];
+  return [snoozeLabel(row, now), held && status, showProject && row.project, showProject && row.deviceName, ...kind.place(row, held && status)].filter(Boolean).join(" · ");
 }
 
 function markHtml(unread, working) {
@@ -47,11 +49,11 @@ function markHtml(unread, working) {
   return working ? '<span class="conversation-working" aria-hidden="true"></span>' : "";
 }
 
-/** The menu holds the watch switch, which a finished task no longer offers. */
-const hasMenu = (row, unwatch) => unwatch && row.kind === "task" && !row.done && !row.closed;
+const noOptions = () => [];
 
-/** All values used by the template. Keep destinations and read bounds on the live row. */
-export function inboxRowPresentation(row, { group, activeKey, showProject = true, unwatch = false }) {
+/** All values used by the template. Keep destinations and read bounds on the live row.
+ *  `optionsFor(key, now)` lists what the row's menu offers. */
+export function inboxRowPresentation(row, { group, activeKey, showProject = true, now = Date.now(), optionsFor = noOptions }) {
   const status = statusOf(row);
   return {
     key: row.key,
@@ -59,11 +61,11 @@ export function inboxRowPresentation(row, { group, activeKey, showProject = true
     provider: row.kind === "task" ? null : row.provider,
     name: kindOf(row.kind).name(row),
     status,
-    context: contextOf(row, group, status, showProject),
+    context: contextOf(row, { group, showProject, now }, status),
     current: row.key === activeKey,
     unread: row.unreadCount > 0 ? row.unreadCount : 0,
     working: Boolean(row.working),
-    menu: hasMenu(row, unwatch),
+    menu: optionsFor(row.key, now).length > 0,
   };
 }
 

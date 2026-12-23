@@ -58,7 +58,7 @@ describe("classification", () => {
       row("i"),
     ];
     expect(keys(createInboxGroups().project(rows, opts()))).toEqual({
-      unread: ["u"], working: ["w"], idle: ["i"], done: ["d"], closed: [],
+      unread: ["u"], working: ["w"], idle: ["i"], snoozed: [], done: ["d"], closed: [],
     });
   });
 
@@ -68,7 +68,7 @@ describe("classification", () => {
     const old = { ...finished, key: "old", doneAtMs: NOW - DONE_VISIBLE_MS };
     const rows = [finished, old, row("open", { unreadCount: 2, projectKey: "p2" })];
     const result = groups.project(rows, opts({ projectKeys: ["p1"] }));
-    expect(keys(result)).toEqual({ unread: [], working: [], idle: [], done: ["finished"], closed: [] });
+    expect(keys(result)).toEqual({ unread: [], working: [], idle: [], snoozed: [], done: ["finished"], closed: [] });
     expect(result.totalUnread).toBe(2);
     expect(result.hiddenUnread).toBe(2);
     expect(result.nextAt).toBe(NOW + DONE_VISIBLE_MS);
@@ -141,7 +141,7 @@ describe("filters and counts", () => {
 
   it("filters by project", () => {
     const result = createInboxGroups().project(rows, opts({ projectKeys: ["p2"] }));
-    expect(keys(result)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [], closed: [] });
+    expect(keys(result)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], snoozed: [], done: [], closed: [] });
     expect(result.totalUnread).toBe(9);
     expect(result.hiddenUnread).toBe(5);
   });
@@ -162,10 +162,10 @@ describe("filters and counts", () => {
     const mixed = [...rows.map(one => ({ ...one, deviceId: "d1" })),
       row("d2chat", { deviceId: "d2", unreadCount: 1 }), row("d2task", { deviceId: "d2", kind: "task" })];
     const onDevice = createInboxGroups().project(mixed, opts({ deviceIds: ["d2"] }));
-    expect(keys(onDevice)).toEqual({ unread: ["d2chat"], working: [], idle: ["d2task"], done: [], closed: [] });
+    expect(keys(onDevice)).toEqual({ unread: ["d2chat"], working: [], idle: ["d2task"], snoozed: [], done: [], closed: [] });
     expect(onDevice.hiddenUnread).toBe(9);
     const combined = createInboxGroups().project(mixed, opts({ deviceIds: ["d1"], projectKeys: ["p2"], kinds: ["chat"] }));
-    expect(keys(combined)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], done: [], closed: [] });
+    expect(keys(combined)).toEqual({ unread: ["p2chat"], working: [], idle: ["p2idle"], snoozed: [], done: [], closed: [] });
   });
 
   it("counts the conversations that match the filters, whichever groups are open", () => {
@@ -198,7 +198,7 @@ describe("active-row hold", () => {
     groups.project([working("a")], at(NOW));
     for (const now of [NOW + 100, NOW + 30_000, NOW + 600_000]) {
       const held = groups.project([row("a")], at(now));
-      expect(keys(held)).toEqual({ unread: [], working: ["a"], idle: [], done: [], closed: [] });
+      expect(keys(held)).toEqual({ unread: [], working: ["a"], idle: [], snoozed: [], done: [], closed: [] });
       expect(held.nextAt).toBeNull();
     }
   });
@@ -212,7 +212,7 @@ describe("active-row hold", () => {
     expect(navigated.nextAt).toBe(NOW + 40_000 + HOLD_MS);
     expect(keys(groups.project([row("a")], at(NOW + 40_000 + HOLD_MS - 1, "b"))).working).toEqual(["a"]);
     const released = groups.project([row("a")], at(NOW + 40_000 + HOLD_MS, "b"));
-    expect(keys(released)).toEqual({ unread: [], working: [], idle: ["a"], done: [], closed: [] });
+    expect(keys(released)).toEqual({ unread: [], working: [], idle: ["a"], snoozed: [], done: [], closed: [] });
     expect(released.nextAt).toBeNull();
   });
 
@@ -260,7 +260,7 @@ describe("active-row hold", () => {
     groups.project([previous], at(NOW + 1, "b", { expanded }));
     const closed = { ...previous, done: false, closed: true, closedAtMs: NOW + 2 };
     const result = groups.project([closed], at(NOW + 2, "b", { expanded }));
-    expect(keys(result)).toEqual({ unread: [], working: [], idle: [], done: [], closed: ["a"] });
+    expect(keys(result)).toEqual({ unread: [], working: [], idle: [], snoozed: [], done: [], closed: ["a"] });
     expect(result.totalUnread).toBe(0);
   });
 
@@ -352,7 +352,7 @@ describe("active-row hold", () => {
     groups.project([working("a")], at(NOW, "a", { expanded }));
     groups.project([row("a")], at(NOW + 1, "a", { expanded }));
     const promoted = groups.project([row("a", { unreadCount: 1 })], at(NOW + 2, "a", { expanded }));
-    expect(keys(promoted)).toEqual({ unread: ["a"], working: [], idle: [], done: [], closed: [] });
+    expect(keys(promoted)).toEqual({ unread: ["a"], working: [], idle: [], snoozed: [], done: [], closed: [] });
     expect(promoted.revealUnread).toBe(true);
     const next = groups.project([row("a", { unreadCount: 2 })], at(NOW + 3, "a", { expanded }));
     expect(next.revealUnread).toBe(false);

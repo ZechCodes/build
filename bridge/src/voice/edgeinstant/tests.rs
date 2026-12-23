@@ -5,7 +5,14 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
-use tokio_tungstenite::{accept_hdr_async, tungstenite, WebSocketStream};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        self,
+        handshake::server::{Callback, ErrorResponse, Request, Response},
+    },
+    WebSocketStream,
+};
 
 fn settings(rate: u64) -> Value {
     json!({
@@ -37,6 +44,25 @@ async fn listener() -> TcpListener {
         .unwrap()
 }
 
+struct ProviderUpgrade {
+    busy: bool,
+}
+
+impl Callback for ProviderUpgrade {
+    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+        assert_eq!(request.uri(), "/v1/realtime");
+        assert!(!request.headers().contains_key("authorization"));
+        assert!(!request.headers().contains_key("cookie"));
+        if self.busy {
+            return Err(tungstenite::http::Response::builder()
+                .status(503)
+                .body(None)
+                .unwrap());
+        }
+        Ok(response)
+    }
+}
+
 // A synthetic fixed-address provider with the media sizes and event order seen
 // in the lab's spoken overlap trace. Only generated marker PCM enters the test.
 async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
@@ -45,17 +71,9 @@ async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>
     let task = tokio::spawn(async move {
         readiness(&listener, "200 OK").await;
         let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = accept_hdr_async(
-            stream,
-            |request: &tungstenite::handshake::server::Request, response| {
-                assert_eq!(request.uri(), "/v1/realtime");
-                assert!(!request.headers().contains_key("authorization"));
-                assert!(!request.headers().contains_key("cookie"));
-                Ok(response)
-            },
-        )
-        .await
-        .unwrap();
+        let mut socket = accept_hdr_async(stream, ProviderUpgrade { busy: false })
+            .await
+            .unwrap();
         send(
             &mut socket,
             json!({"type":"session.created","session":settings(24000)}),
@@ -287,13 +305,7 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
     let upstream = tokio::spawn(async move {
         readiness(&listener, "200 OK").await;
         let (stream, _) = listener.accept().await.unwrap();
-        let result = accept_hdr_async(stream, |_: &tungstenite::handshake::server::Request, _| {
-            Err(tungstenite::http::Response::builder()
-                .status(503)
-                .body(None)
-                .unwrap())
-        })
-        .await;
+        let result = accept_hdr_async(stream, ProviderUpgrade { busy: true }).await;
         assert!(result.is_err());
     });
     assert!(matches!(connect(port).await, Err(ProviderError::Busy)));

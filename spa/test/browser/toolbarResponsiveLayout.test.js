@@ -9,6 +9,8 @@ const workspace = { ...project, name: "workspace", workspaceId: "navigation-refr
 const agentsSelector = '[data-select="agents"]';
 const workspaceSelector = ".tb-workspace-link";
 const actionsSelector = '[data-select="workspace-actions"]';
+const workspaceControls = ["[data-project-return]", workspaceSelector, agentsSelector, "[data-workspace-lock]", actionsSelector];
+const names = { project: "Build with a very long project name", workspace: "navigation refresh with a very long workspace name" };
 afterAll(retainLayoutFixturesForFile());
 
 // `docked` saves One column, which docks the inbox from 901px; otherwise the
@@ -84,11 +86,18 @@ it("keeps Agents readable in the mobile toolbar", async () => {
   }, { width: 390, height: 240, hasTouch: true });
 }, 30_000);
 
+it("keeps Agents beside a long workspace name on desktop", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountToolbar(page, basePath, { theme: "dark", route: workspace, names });
+    await checkRow(page, workspaceControls);
+    await captureLayout(page, "toolbar-desktop-long-names-dark.png");
+  }, { width: 1280, height: 240 });
+}, 30_000);
+
 it.each([320, 390])("fits a long workspace task in a %i px touch viewport", async (width) => {
   await withLayoutPage(async ({ page, basePath }) => {
-    const names = { project: "Build with a very long project name", workspace: "navigation refresh with a very long workspace name" };
     await mountToolbar(page, basePath, { theme: "dark", route: workspace, names });
-    const controls = ["[data-project-return]", workspaceSelector, agentsSelector, "[data-workspace-lock]", actionsSelector];
+    const controls = workspaceControls;
     await checkRow(page, controls);
     const projectCrumb = page.locator(controls[0]);
     expect(await projectCrumb.getAttribute("title")).toBe(names.project);
@@ -101,7 +110,7 @@ it.each([320, 390])("fits a long workspace task in a %i px touch viewport", asyn
     expect(inbox.x + inbox.width).toBeLessThanOrEqual((await projectCrumb.boundingBox()).x);
     expect(await page.locator("#toolbar [data-tasks-parent]").count()).toBe(0);
     expect(await page.locator("#root").getByRole("link", { name: "Tasks" }).isVisible()).toBe(true);
-    if (width === 390) await captureLayout(page, "toolbar-phone-dark.png");
+    await captureLayout(page, `toolbar-phone-${width}-dark.png`);
     await projectCrumb.focus();
     for (const selector of controls.slice(1)) {
       await page.keyboard.press("Tab");

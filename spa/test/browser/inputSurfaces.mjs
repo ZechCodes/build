@@ -9,6 +9,7 @@ import { settled } from "./chatMenuSeed.mjs";
 export const INPUT_SOURCES = {
   "core/inboxCreateAgentForm.js": "workspace and agent labels (covered by groupedInbox)",
   "commentPop.js": "comment popover",
+  "core/agentMenuView.js": "toolbar agents",
   "core/agentRail.js": "new conversation",
   "core/agentRolesPanel.js": "device settings",
   "core/captureDecision.js": "task controls",
@@ -40,7 +41,6 @@ export const INPUT_SOURCES = {
   "core/taskSubtaskSectionRender.js": "task controls / Add sub-task title",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite search",
   "core/thread.js": "sending message editor",
-  "core/toolbar.js": "toolbar agents",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
@@ -73,6 +73,7 @@ export const INPUT_NONVISUAL_SOURCES = {
 // Mixed modules remain in INPUT_SOURCES; these controls keep native semantics
 // and are excluded from the text-entry CSS selector and browser paint checks.
 export const INPUT_TOGGLE_SOURCES = {
+  "core/agentMenuView.js": "Show background agents checkbox",
   "core/agentRolesPanel.js": "role checkboxes",
   "core/changesReview.js": "Only changes since my review checkbox",
   "core/diffRender.js": "file selection checkboxes",

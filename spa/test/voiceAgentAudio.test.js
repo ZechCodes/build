@@ -201,6 +201,21 @@ it("keeps input live while output is queued and returns played and discarded cre
   expect(audio.play(pcm, 12)).toBe(true);
 });
 
+it("stops the hardware-clock prefix at a missing block even if later audio reached the device", async () => {
+  await start().ready;
+  const pcm = new Uint8Array(1920);
+  audio.play(pcm, 0, { turn: 1, start: 0 });
+  audio.play(pcm, 2, { turn: 1, start: 1920 });
+  FakeContext.instance.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: performance.now() });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0, spans: [
+    { id: 0, startFrame: 20_160, endFrame: 21_120, phase: 0, complete: true },
+    { id: 2, startFrame: 21_120, endFrame: 22_080, phase: 0, complete: true },
+  ] });
+  audio.cut();
+  expect(audio.playedSamples(2)).toBe(960);
+  expect(audio.heardPrefix(1)).toBe(960);
+});
+
 it("stops a track granted after an abandoned request and releases the lease for the next gesture", async () => {
   const permission = Promise.withResolvers();
   media.getUserMedia.mockReturnValueOnce(permission.promise);
@@ -264,12 +279,31 @@ it("drops expired capture without sending it or ending a briefly delayed session
   const onFailure = vi.fn();
   await start({ onCapture, onFailure }).ready;
   audio.startCapture();
-  captured({ capturedAt: 0.8 });
+  const expired = captured({ capturedAt: 0.8 });
+  expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: expired }, [expired]);
   expect(onCapture).not.toHaveBeenCalled();
   expect(onFailure).not.toHaveBeenCalled();
   expect(track.stop).not.toHaveBeenCalled();
   captured();
   expect(onCapture).toHaveBeenCalledOnce();
+});
+
+it("ends after one second without fresh capture but disables the watchdog while muted", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const onFailure = vi.fn();
+  await start({ onFailure }).ready;
+  audio.startCapture();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  audio.setCapture(false);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(onFailure).not.toHaveBeenCalled();
+  audio.setCapture(true);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onFailure).toHaveBeenCalledExactlyOnceWith("audio_stalled");
+  expect(track.stop).toHaveBeenCalledOnce();
 });
 
 it.each(["sustained capture stall", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {

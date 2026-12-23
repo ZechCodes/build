@@ -4,7 +4,10 @@ const FRAME_BYTES = 16 * 1024;
 const SEND_BYTES = 12 * 1024;
 const MEDIA_SEND_BYTES = 10 * 1024;
 const BLOCK_SAMPLES = 960;
+// Match the audio graph’s 440 ms playback queue.
 const WORKLET_BLOCKS = 11;
+const MEDIA_STALL_MS = 1000;
+const DROPPED_MEDIA = Symbol("dropped voice input");
 const LEASE_MS = 6000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -44,7 +47,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, finish, controls }) {
+function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
   let inputNext = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -76,6 +79,7 @@ function wireState({ onAudio, onCut, finish, controls }) {
       // Sequence the full reply even if the local playback queue is full.
       if (pending.length >= WORKLET_BLOCKS) return;
       pending.push({ block, turn, start, end: output.end });
+      if (pending.length === 1) watchPlayback(true);
       const accepted = controls ? onAudio(pcm, block, { turn, start }) : onAudio(pcm, block);
       if (accepted !== true) finish("slow_peer");
     },
@@ -114,7 +118,7 @@ function wireState({ onAudio, onCut, finish, controls }) {
       if (!(pcm instanceof Uint8Array) || pcm.length !== BLOCK_SAMPLES * 2) return finish("protocol");
       const audio = btoa(String.fromCharCode(...pcm));
       const handedOff = send({ kind: "input_audio_buffer.append", start: inputNext, audio }, current);
-      if (handedOff) inputNext += BLOCK_SAMPLES;
+      if (handedOff === true) inputNext += BLOCK_SAMPLES;
       return handedOff !== false;
     },
     setInputGate(open, send) {
@@ -140,6 +144,7 @@ function wireState({ onAudio, onCut, finish, controls }) {
     consumed(block, played, samples) {
       const current = pending.shift();
       if (!current || block !== current.block || typeof played !== "boolean") return finish("protocol");
+      watchPlayback(pending.length > 0);
       const prefix = current.turn === rendered.turn ? rendered.end : 0;
       if (prefix !== current.start) return true;
       const heard = Number.isSafeInteger(samples) ? samples : (played ? current.end - current.start : 0);
@@ -169,6 +174,8 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, c
   let outgoing = 0;
   let heartbeat;
   let watchdog;
+  let playbackWatchdog;
+  let sendWatchdog;
   socket.binaryType = "arraybuffer";
 
   function finish(code, notify = true) {
@@ -176,6 +183,8 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, c
     closed = true;
     clearInterval(heartbeat);
     clearTimeout(watchdog);
+    clearTimeout(playbackWatchdog);
+    clearTimeout(sendWatchdog);
     signal?.removeEventListener("abort", abort);
     socket.removeEventListener("open", opened);
     socket.removeEventListener("message", message);
@@ -187,7 +196,11 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, c
     return false;
   }
 
-  const state = wireState({ onAudio, onCut, finish, controls });
+  const watchPlayback = (pending) => {
+    clearTimeout(playbackWatchdog);
+    if (pending) playbackWatchdog = setTimeout(() => finish("slow_peer"), MEDIA_STALL_MS);
+  };
+  const state = wireState({ onAudio, onCut, finish, controls, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const abort = () => finish("scope_ended");
   const lost = () => finish("connection_lost");
@@ -195,12 +208,23 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, c
     clearTimeout(watchdog);
     watchdog = setTimeout(lost, LEASE_MS);
   };
+  const dropWhileBlocked = (needed) => {
+    sendWatchdog ??= setTimeout(() => {
+      sendWatchdog = undefined;
+      if (socket.bufferedAmount + needed > MEDIA_SEND_BYTES) finish("slow_peer");
+    }, MEDIA_STALL_MS);
+    return DROPPED_MEDIA;
+  };
   const send = (body, mediaCurrent) => {
     if (!live() || socket.readyState !== 1) return abort();
     const bytes = encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
-    const limit = mediaCurrent ? MEDIA_SEND_BYTES : SEND_BYTES;
-    if (socket.bufferedAmount + bytes.byteLength > limit) return finish("slow_peer");
-    if (mediaCurrent && !mediaCurrent()) return null;
+    const buffered = socket.bufferedAmount + bytes.byteLength;
+    if (mediaCurrent) {
+      if (!mediaCurrent()) return DROPPED_MEDIA;
+      if (buffered > MEDIA_SEND_BYTES) return dropWhileBlocked(bytes.byteLength);
+      clearTimeout(sendWatchdog);
+      sendWatchdog = undefined;
+    } else if (buffered > SEND_BYTES) return finish("slow_peer");
     try { socket.send(bytes); } catch { return lost(); }
     outgoing += 1;
     return true;

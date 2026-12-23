@@ -5,6 +5,11 @@ import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 const ticket = "A".repeat(43);
 const streamId = "c95a77b5-fe48-4e52-820e-0e11c58acb01";
 const frame = (seq, body) => ({ v: 1, stream: streamId, seq, ...body });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const silenceDelta = btoa(String.fromCharCode(...new Uint8Array(1920)));
+const outputFrame = (block) => frame(block + 1, {
+  kind: "response.output_audio.delta", block, turn: 1, start: block * 960, delta: silenceDelta,
+});
 
 class Socket extends EventTarget {
   protocol = "build.voice.v1";
@@ -87,13 +92,64 @@ describe("Voice WSS", () => {
     expect(stream.sendAudio(pcm)).toBe(false);
   });
 
-  it("closes when physical output is blocked and drops the captured block", async () => {
+  it("drops captured audio during a 300 ms send stall and resumes at the next wire offset", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    const pcm = new Uint8Array(1920);
+    f.socket.bufferedAmount = 13 * 1024;
+    expect(stream.sendAudio(pcm)).toBe(true);
+    await pause(300);
+    f.socket.bufferedAmount = 0;
+    expect(stream.sendAudio(pcm)).toBe(true);
+    expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "input_audio_buffer.append", start: 0 }]);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("closes when physical output stays blocked", async () => {
     const f = fixture();
     const stream = await handshake(f);
     f.socket.bufferedAmount = 13 * 1024;
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    await pause(1050);
     expect(stream.sendAudio(new Uint8Array(1920))).toBe(false);
     expect(f.onEnd).toHaveBeenCalledWith("slow_peer");
     expect(f.socket.sent).toHaveLength(0);
+  });
+
+  it("plays every delayed block after a 300 ms downlink pause", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    await pause(300);
+    for (let block = 0; block < 8; block++) f.socket.receive(outputFrame(block));
+    expect(f.onAudio.mock.calls.map(([, block]) => block)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    for (let block = 0; block < 8; block++) expect(stream.consumed(block, true)).toBe(true);
+    f.socket.receive(frame(9, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.socket.sent[0]).toMatchObject({ kind: "playback.cut_ack", turn: 1, samples: 7680 });
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("bounds playback and excludes a dropped block from the rendered prefix", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    for (let block = 0; block < 12; block++) f.socket.receive(outputFrame(block));
+    expect(f.onAudio).toHaveBeenCalledTimes(11);
+    for (let block = 0; block < 11; block++) expect(stream.consumed(block, true)).toBe(true);
+    f.socket.receive(outputFrame(12));
+    expect(stream.consumed(12, true)).toBe(true);
+    f.socket.receive(frame(14, { kind: "output_audio_buffer.cleared", turn: 1 }));
+    expect(f.socket.sent[0]).toMatchObject({ kind: "playback.cut_ack", turn: 1, samples: 10560 });
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
+  it("closes when queued playback never reports progress", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.receive(outputFrame(0));
+    await vi.waitFor(() => expect(f.onEnd).toHaveBeenCalledWith("slow_peer"), { timeout: 1600 });
+    expect(stream.consumed(0, true)).toBe(false);
   });
 
   it("reports zero before any render and accepts a fresh reply after the cut", async () => {

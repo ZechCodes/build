@@ -664,7 +664,7 @@ const sourceFingerprintParts = {
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["35fd4fc2", "4feb7b26", "0f59519e", "5d68d461", "a7774cfe", "d48a4705", "74582ceb", "857b6122"],
   "core/voiceAgent/descriptor.js": ["cdc5348f", "40cb32fa", "4be3e6bd", "3eb0b2fa", "a12d8f96", "870dbbc0", "e6538f39", "7e814f8b"],
-  "core/voiceAgent/wss.js": ["a09c8113", "fb8476f4", "00929d8d", "36478fe5", "1b6e24db", "cda2ab53", "ebc9a881", "f496e5ff"],
+  "core/voiceAgent/wss.js": ["351d376c", "f97dd55f", "7a3a8817", "ee4aab53", "501ce56f", "c81d8077", "f963fee3", "7e060c77"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

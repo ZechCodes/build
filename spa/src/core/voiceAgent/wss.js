@@ -77,6 +77,7 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
       if (turn <= serverRetiredTurn) badFrame();
       if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
       if (turn <= retiredTurn) return;
+      // Sequence the full reply even if the local playback queue is full.
       if (pending.length >= WORKLET_BLOCKS) return;
       pending.push({ block, turn, start, end: output.end });
       if (pending.length === 1) watchPlayback(true);

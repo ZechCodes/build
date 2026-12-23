@@ -1,6 +1,7 @@
 export const PCM_RATE = 24_000;
 
-const RETAINED_BLOCKS = 12;
+// Retain render spans for the catch-up queue plus samples still in the output device.
+const RETAINED_BLOCKS = 24;
 const TIMESTAMP_MAX_AGE = 250;
 
 function hardwareFrame(context) {

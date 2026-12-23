@@ -106,6 +106,7 @@ it("keeps desktop voice beside cache-backed navigation and fences a press on too
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     expect(await events(page)).toEqual(["start", "press"]);
+    await captureLayout(page, "voice-desktop-push-to-talk-pressed.png");
     await page.evaluate(() => window.__layoutModules.toolbar.toolbarRouteChanged());
     expect(await events(page)).toEqual(["start", "press", "release"]);
     expect(await press.evaluate(el => el === document.activeElement)).toBe(true);
@@ -145,6 +146,7 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await captureLayout(page, "voice-phone-workspace-stopped.png");
     await swipe(page, ".voice-strip", -44);
     await tray.waitFor();
+    await captureLayout(page, "voice-phone-workspace-stopped-tray.png");
     await action(controls, "start").tap();
     await captureLayout(page, "voice-phone-workspace-listening.png");
     await update(page, { playback: "playing", outputLevel: 0.75, inputLevel: 0.5 });
@@ -170,6 +172,7 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     const box = await press.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
+    await captureLayout(page, "voice-phone-inbox-push-to-talk-pressed.png");
     await press.dispatchEvent("lostpointercapture", { pointerId: 1, pointerType: "mouse" });
     expect(await events(page)).toEqual(["start", "press", "release"]);
     await page.mouse.up();

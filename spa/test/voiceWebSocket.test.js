@@ -289,3 +289,23 @@ describe("Voice tool frames", () => {
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
   });
 });
+
+it("keeps an ordered playback burst and drops only overflow without inventing a heard prefix", async () => {
+  const f = fixture({ controls: true });
+  const stream = await handshake(f);
+  const delta = btoa(String.fromCharCode(...new Uint8Array(1920)));
+  const receive = (block) => f.socket.receive(frame(block + 1, {
+    kind: "response.output_audio.delta", block, turn: 1, start: block * 960, delta,
+  }));
+  for (let block = 0; block < 12; block++) receive(block);
+  expect(f.onAudio.mock.calls.map(([, block]) => block)).toEqual([...Array(11).keys()]);
+  expect(f.onEnd).not.toHaveBeenCalled();
+  expect(stream.consumed(0, true, 960)).toBe(true);
+  receive(12);
+  expect(f.onAudio).toHaveBeenLastCalledWith(expect.any(Uint8Array), 12, { turn: 1, start: 11_520 });
+  for (let block = 1; block < 11; block++) expect(stream.consumed(block, true, 960)).toBe(true);
+  expect(stream.consumed(12, true, 960)).toBe(true);
+  expect(stream.interrupt()).toBe(true);
+  expect(f.socket.sent).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 10_560 }]);
+  stream.close();
+});

@@ -8981,7 +8981,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
 | Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
-| Device overview | `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit

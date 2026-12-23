@@ -1853,7 +1853,13 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.60.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.61.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
+  `project.activity_commits`, `project.disk` and `project.measure_disk`
+  (#277). Each method name is its capability and each operation is optional,
+  because older bridges have none. The opening lists all 190 operations. See
+  [Machine history](#machine-history) and
+  [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
   the answer delivery itself uses, and is absent on every other model.
@@ -1862,8 +1868,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
-  operation optional, because older bridges have none. The opening lists all
-  185 operations. See [Machine readings](#machine-readings).
+  operation optional, because older bridges have none. See [Machine readings](#machine-readings).
   3.58.0 adds the `compaction.harnessDefault` capability: device, project and
   workspace compaction maps and `conversation.settings` /
   `conversation.reset` `max_context_tokens` accept `"harness_default"`
@@ -3400,6 +3405,61 @@ one `statvfs` per drive. Only Linux is supported; elsewhere each group answers
   knows a UUID could confirm it. Replies carry no path, mount point, device
   name or UUID. Labels are "System drive", the filesystem's own label with
   path-like text removed, or what the drive holds.
+
+#### Machine history
+
+`bridge/src/device_metrics/history/` keeps past readings in `metrics.db`, a
+SQLite file of its own beside the bridge's other state. Losing it costs only
+history. `spa/src/core/deviceMetricHistory.js` caches a reply per device and
+range, and `views/deviceDashboard/metricHistory.js` draws it.
+
+- **Recording is memory only.** The sampler and `device.metrics` hold each fresh
+  reading in a bucket for its second. The sampler writes finished work about once
+  a minute on a blocking thread, so a stuck or broken file cannot delay a live
+  reading. A restart can lose the last minute. Up to 4096 buckets wait for a
+  file that cannot be written; past that the oldest are dropped.
+- **Only what was read.** A bucket holds the first and last sample times, the
+  average, the maximum and the sample count. Reused, stale or failed readings
+  are not recorded, and a span with none has no bucket. Clients show it as a gap.
+- **Drives** enter history only when a client reads them, because nothing else
+  reads them.
+- **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31
+  days. A reply widens them to 1 minute (5 for drives), 15 minutes, 2 hours or 8
+  hours for `1h`, `24h`, `7d` and `30d`, weighted by sample count.
+- **Clock jumps:** wall time is compared with a steady clock. After a jump of
+  more than a minute nothing is deleted until the two have agreed for an hour,
+  so a wrong clock cannot erase history. A reply leaves out every reading dated
+  after now. The 15-minute bucket that holds now can mix those with real ones,
+  so it is then worked out again from its seconds.
+- **Failures:** an unreadable file is left where it is and opened again later,
+  a newer schema is refused, and the reply says `storage_failed`.
+
+#### Project activity and disk usage
+
+`bridge/src/project_details/` answers what one project has been doing and what
+it occupies. Callers capture its inputs under the app mutex; every repository
+and directory is opened after it is released.
+
+`project.activity` counts non-merge commits reachable from local branches by
+author time, in 15-minute UTC buckets the app folds into local days. Each
+commit ID counts once across a project's sources. A rebased commit counts
+again while a local branch still reaches the old copy. Remote and review refs
+are excluded. `project.activity_commits` pages through one range; its cursor
+carries the history's revision, so a page after the branches moved is refused
+as a `conflict` and the app reads the day again. A source is `ok`, `partial`,
+`not_tracked` (not Git) or `unavailable`.
+
+`project.measure_disk` is the only method that starts a walk, and
+`project.disk` reports its state and result. One walk runs at a time, on a
+low-priority thread, and requests for a project already waiting join it. Sizes
+are allocated blocks. A file counts once by device and inode, and a nested root
+belongs to its deepest owner. Storage several projects use is listed apart
+with the projects using it and never added to a total. A place that cannot be
+measured keeps its last size and date, and the total is `partial`. It is also
+partial when a workspace location is away, since that drive's workspaces are
+missing from the list. Results live in memory; after a restart the app keeps
+painting its cached, dated measurement until a new one replaces it. Build
+output outside the workspaces is not attributed to any project.
 
 #### Compaction policy configuration
 

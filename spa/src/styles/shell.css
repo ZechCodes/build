@@ -551,8 +551,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 #toolbar { flex:none; background:var(--panel); --dim:var(--shell-chrome-dim);
   border-radius:10px 10px 0 0; z-index:31;
   container:toolbar-shell / inline-size; }
-/* The body carries no fill of its own: the work column paints --panel and
-   the directory rail a step of --panel2. */
 #view-body { display:grid; grid-template-columns:auto minmax(0, 1fr);
   background:transparent;
   min-width:0; min-height:0; overflow:hidden; }
@@ -569,12 +567,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    control at the foot — the sidebar toggle — is drawn only where the list
    column is a column, never where it is a drawer (see .dirtoggle below). */
 #dir-rail:empty { display:none; }
-/* Continue the toolbar's fill down the icon rail so the chrome is one surface.
-   The work's leftmost column (.crail-host, .ftree) still takes the --panel2
-   step beside it. */
 #dir-rail { width:var(--dir-rail); min-height:0; border:0;
-  background:var(--panel);
-  border-radius:0 0 0 10px;
   padding:6px 4px; display:flex; flex-direction:column;
   align-items:center; justify-content:flex-start; gap:4px; }
 .dirtab { position:relative; display:flex; align-items:center; justify-content:center;
@@ -584,8 +577,6 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .dirtab:hover { color:var(--ink); }
 .dirtab:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .dirtab.active { color:var(--accent); }
-.dirtab.active::before { content:""; position:absolute; left:-5px; top:6px; bottom:6px;
-  width:3px; border-radius:0 3px 3px 0; background:var(--accent-fill, var(--accent)); }
 .dirtab svg { width:18px; height:18px; display:block; }
 /* A face the surface hides (Tasks, on a bridge that carries none) — the cell's
    own display beats the UA's [hidden] rule, so it needs one of its own. */
@@ -611,8 +602,8 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    styles.css, beside the panes that read it), so it keeps its clip. */
 #shell main#root { grid-column:2; min-width:0; min-height:0;
   background:var(--panel); border-radius:0 0 10px 10px; }
-/* With the directory rail standing, the work's left corner is the rail's. */
-#view-body:has(#dir-rail:not(:empty)) main#root { border-bottom-left-radius:0; }
+/* Project and workspace pages share the page background across all rail tabs. */
+#view:has(#dir-rail:not(:empty)) :is(#toolbar, main#root) { background:transparent; border-radius:0; }
 #shell main#root:not(.surface) { overflow-y:auto; }
 
 /* The machine this surface is about went while it was open (core/deviceNotice.js

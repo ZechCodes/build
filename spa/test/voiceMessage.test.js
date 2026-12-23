@@ -73,7 +73,7 @@ describe("the primary button of a conversation", () => {
   it("does not stop a running agent for a recording its model cannot hear", () => {
     agent = { provider: "codex", model: "sol" };
     recorder.move(READY);
-    expect(paint({ agentRunning: true })).toEqual(["send", "Sol can’t listen to recordings.", true]);
+    expect(paint({ agentRunning: true })).toEqual(["send", "Recordings can’t reach Sol.", true]);
   });
 });
 
@@ -104,7 +104,7 @@ describe("sending a recording", () => {
 
   it("follows the recipient: the recording stays when the model changes and can go once it listens again", async () => {
     agent = { provider: "codex", model: "sol" };
-    await expect(voice.send()).rejects.toThrow("Sol can’t listen to recordings.");
+    await expect(voice.send()).rejects.toThrow("Recordings can’t reach Sol.");
     expect(voice.ready()).toBe(true);
     agent = { provider: "codex", model: "astra" };
     await expect(voice.send()).resolves.toBe("taken");

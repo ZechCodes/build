@@ -32,6 +32,7 @@ import { isAtLeastAsFresh, withCacheFreshness } from "./cacheFreshness.js";
 import { feedReferenceIndex } from "./referenceIndexFeed.js";
 import { AGENT_LINEAGE_SUPPORT_KIND } from "./agentLineageSupport.js";
 import { withFeedAgentRollups } from "./agentLineageFeedModel.js";
+import { createSnoozeClock } from "./snoozeClock.js";
 import { snapshotThreadReaders, subscribeThreadReaders } from "./syncVisibleScopes.js";
 
 const subscribers = new Set();
@@ -67,12 +68,20 @@ const merged = () => {
   return mergeFeeds(displayed, App.devices.map((device) => device.id));
 };
 
+/** Everything in the merge that can be snoozed: the rows and their agents. */
+const feedConversations = ({ items = [], projects = [], runs = [] }) => [...items, ...projects, ...runs].flatMap((row) =>
+  [row, ...[row, row.run, row.projectRoster].flatMap((holder) => holder?.agents || [])]);
+
+/** A snooze's end changes what every surface counts, with nothing written. */
+const snoozes = createSnoozeClock(() => deliverFeed());
+
 /** Hand every subscriber the merge as it stands, with nothing read. The cache
  *  reads deliver after they land; this is for the other reason a surface's
  *  answer changes — the home device moved, so the slice each here-surface keeps
  *  is about a different machine now. */
 export function deliverFeed() {
   const snapshot = merged();
+  if (running) snoozes.follow(feedConversations(snapshot));
   subscribers.forEach((fn) => fn(snapshot));
 }
 
@@ -239,6 +248,7 @@ export function stopFeed() {
   watchers.clear();
   readers.clear();
   running = false;
+  snoozes.dispose();
   if (unwatchDevices) unwatchDevices();
   unwatchDevices = null;
   unwatchReaders?.();

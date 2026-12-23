@@ -460,7 +460,7 @@ pub(super) fn notice_envelope(task: &Task) -> TaskEnvelope {
 /// made it, so the notice and the timeline cannot disagree about what
 /// happened: they are reading the same record. `None` is a write the timeline
 /// records nothing for — which is not news.
-fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice> {
+pub(super) fn notice_of(write: &TaskWrite, actor_name: Option<String>) -> Option<TaskNotice> {
     let plain = |action: &str| TaskNotice {
         actor: crate::thread::NoticeActor {
             who: write.actor.clone(),
@@ -665,7 +665,7 @@ fn comment_recordings(write: &TaskWrite) -> Vec<MessageAttachment> {
         .comments
         .iter()
         .flat_map(|comment| &comment.attachments)
-        .filter(|attachment| crate::operation::is_recording(attachment))
+        .filter(|attachment| crate::voice_message::is_recording(attachment))
         .cloned()
         .collect()
 }

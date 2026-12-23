@@ -1339,6 +1339,7 @@ impl AppState {
             return Err("unknown id".to_string());
         };
         self.note_entity_changed(entity_id);
+        self.wake_held_recordings(entity_id, agent_id);
         Ok(revision)
     }
 

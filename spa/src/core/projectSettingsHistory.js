@@ -1,7 +1,7 @@
 import { randomToken } from "./idbRecords.js";
 import { chatPlaceOf, hasChatPlace, hashWithChatPlace, routeFromHash } from "./router.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
-import { returnFocus } from "./returnFocus.js";
+import { elementById, returnFocus } from "./returnFocus.js";
 
 export const sameProjectSettings = (a, b) => isProjectSettings(a) && isProjectSettings(b)
   && a.projectId === b.projectId && a.deviceId === b.deviceId;
@@ -102,11 +102,12 @@ export function returnToSettingsIndex() {
   return true;
 }
 
-export function restoreProjectSettingsTrigger() {
+export function restoreProjectSettingsTrigger(surface) {
   const returned = projectSettingsReturn();
-  if (!returned) return;
+  if (!returned) return false;
   const { id, railCog } = returned;
-  returnFocus(() => (id && document.getElementById(id)) || (railCog && document.querySelector(RAIL_COG)));
+  returnFocus(() => elementById(id, surface) || (railCog ? document.querySelector(RAIL_COG) : null), surface);
+  return true;
 }
 
 export function focusSettingsHeading() {

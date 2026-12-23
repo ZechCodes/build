@@ -1357,6 +1357,15 @@ impl AppState {
         );
     }
 
+    /// A turn was not sent because its voice message could not be heard. The
+    /// agent is as it was, so nothing is recorded against it.
+    pub(in crate::app) fn record_recording_withheld(&mut self, turn: &PendingAgentTurn) {
+        self.retire_undelivered_clock(turn);
+        if turn.reads_unread_thread() {
+            self.tell_held_recordings(&turn.owner, &turn.agent_id);
+        }
+    }
+
     /// The current delivery's ticket still exists at settlement. Only a live
     /// session, a new launch claim, or a separate queued resume can carry work.
     fn retire_undelivered_clock(&mut self, turn: &PendingAgentTurn) {

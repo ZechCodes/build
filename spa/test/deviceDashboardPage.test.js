@@ -20,13 +20,14 @@ const project = (day) => ({ name: "deviceDashboard", id: "laptop", page: "projec
 
 let App;
 let go;
+let unmountView;
 let writeDeviceMetrics;
 let rememberDeviceMethodSupport;
 let writeProjects;
 let stopListening;
-const root = () => document.querySelector("#root");
+const root = () => document.querySelector(".device-dialog");
 const settled = () => new Promise((done) => setTimeout(done, 20));
-const titled = (text) => vi.waitFor(() => expect(root().querySelector("h1")?.textContent).toBe(text));
+const titled = (text) => vi.waitFor(() => expect(root()?.querySelector("h1").textContent).toBe(text));
 const mounted = (mount, times = 1) => vi.waitFor(() => expect(mount).toHaveBeenCalledTimes(times));
 const pasteLink = (hash) => { location.hash = hash; };
 
@@ -51,7 +52,7 @@ beforeEach(async () => {
   history.replaceState(null, "", "#/inbox");
   Object.assign(features, { metricHistory: null, projectActivity: null });
   const app = await import("../src/app.js");
-  ({ App, go } = app);
+  ({ App, go, unmountView } = app);
   ({ writeDeviceMetrics } = await import("../src/core/deviceMetrics.js"));
   ({ rememberDeviceMethodSupport } = await import("../src/core/deviceMethodSupport.js"));
   const { writeCached, DEVICES_ADDRESS } = await import("../src/core/localCache.js");
@@ -62,12 +63,12 @@ beforeEach(async () => {
   await writeCached(DEVICES_ADDRESS, [laptop]);
   Object.assign(App, { devices: [laptop], gated: false, route: { name: "inbox" } });
   app.initRouter();
+  await app.render();
 });
 
 afterEach(() => {
   stopListening();
-  App.viewDispose?.();
-  App.viewDispose = null;
+  unmountView();
   vi.unstubAllGlobals();
 });
 
@@ -81,21 +82,20 @@ describe("a device's dashboard", () => {
   it("shows a reading cached earlier while the device is away", async () => {
     await writeDeviceMetrics("laptop", reading);
     await go(overview());
-    await vi.waitFor(() => expect(root().querySelector('[data-reading="cpu"]')).toBeTruthy());
+    await vi.waitFor(() => expect(root()?.querySelector('[data-reading="cpu"]')).toBeTruthy());
     expect(root().querySelector(".device-reading-age").textContent).toMatch(/ago|just now/i);
   });
 
   it("says no reading has arrived, or that the bridge is too old for one", async () => {
     await go(overview());
-    await vi.waitFor(() => expect(root().textContent).toContain("No reading yet"));
+    await vi.waitFor(() => expect(root()?.textContent).toContain("No reading yet"));
     await rememberDeviceMethodSupport("laptop", ["tasks.list"]);
-    await vi.waitFor(() => expect(root().textContent).toContain("Update the bridge to see usage"));
+    await vi.waitFor(() => expect(root()?.textContent).toContain("Update the bridge to see usage"));
   });
 
   it("offers nothing that has not been built", async () => {
     await go(project("2026-01-02"));
     await vi.waitFor(() => expect(location.hash).toBe("#/device/laptop/overview"));
-    expect(App.route).toMatchObject({ page: "overview" });
     await titled("Laptop");
     for (const section of root().querySelectorAll("section")) expect(section.childElementCount).toBeGreaterThan(0);
     for (const heading of root().querySelectorAll("h1, h2, a")) expect(heading.textContent.trim()).not.toBe("");
@@ -105,7 +105,7 @@ describe("a device's dashboard", () => {
   it("links a project to its ordinary page until projects have a page here", async () => {
     await writeProjects();
     await go(overview());
-    await vi.waitFor(() => expect(root().querySelector('[data-dashboard-project="p1"]')).toBeTruthy());
+    await vi.waitFor(() => expect(root()?.querySelector('[data-dashboard-project="p1"]')).toBeTruthy());
     expect(root().querySelector('[data-dashboard-project="p1"]').getAttribute("href")).toMatch(/^#\/device\/laptop\/project\/p1/);
     expect(root().querySelector("a.projsettings").getAttribute("href")).toBe("#/device/laptop/project/p1/settings");
   });
@@ -114,17 +114,17 @@ describe("a device's dashboard", () => {
     features.projectActivity = feature().mount;
     await writeProjects();
     await go(overview());
-    await vi.waitFor(() => expect(root().querySelector('[data-dashboard-project="p1"]')?.getAttribute("href")).toBe("#/device/laptop/projects/p1"));
+    await vi.waitFor(() => expect(root()?.querySelector('[data-dashboard-project="p1"]')?.getAttribute("href")).toBe("#/device/laptop/projects/p1"));
   });
 
   it("says how the device is reached", async () => {
     await go(overview());
-    await vi.waitFor(() => expect(root().querySelector("[data-device-connection]")?.textContent.trim()).toBeTruthy());
+    await vi.waitFor(() => expect(root()?.querySelector("[data-device-connection]")?.textContent.trim()).toBeTruthy());
   });
 
   it("offers nothing about a device the account does not have", async () => {
     await go({ ...overview(), id: "gone" });
-    const unpaired = () => root().querySelector("[data-dashboard-unpaired]");
+    const unpaired = () => root()?.querySelector("[data-dashboard-unpaired]");
     await vi.waitFor(() => expect(unpaired()?.hidden).toBe(false));
     expect(root().querySelector("[data-dashboard-body]").hidden).toBe(true);
     expect(root().querySelector(".device-dashboard-nav").hidden).toBe(true);
@@ -138,7 +138,7 @@ describe("a device's dashboard", () => {
     const field = root().querySelector("[data-feature]");
     field.value = "kept";
     await writeDeviceMetrics("laptop", reading);
-    await vi.waitFor(() => expect(root().querySelector('[data-reading="cpu"]')).toBeTruthy());
+    await vi.waitFor(() => expect(root()?.querySelector('[data-reading="cpu"]')).toBeTruthy());
     expect(root().querySelector("[data-feature]")).toBe(field);
     expect(field.value).toBe("kept");
     expect(history.mount).toHaveBeenCalledTimes(1);
@@ -212,10 +212,10 @@ describe("a device's dashboard", () => {
 
   it("draws nothing once the reader has left, though the devices were still being read", async () => {
     const { renderDeviceDashboard } = await import("../src/views/deviceDashboard/page.js");
-    App.route = { ...overview(), id: "gone" };
-    renderDeviceDashboard(null, features);
-    const unpaired = root().querySelector("[data-dashboard-unpaired]");
-    App.viewDispose();
+    const host = document.querySelector("#root");
+    const page = renderDeviceDashboard(host, { ...overview(), id: "gone" }, { move() {}, features });
+    const unpaired = host.querySelector("[data-dashboard-unpaired]");
+    page.dispose();
     await settled();
     expect(unpaired.hidden).toBe(true);
   });

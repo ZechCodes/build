@@ -221,7 +221,7 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     await expect.poll(names).toEqual(["Coordinator", "Draft review", "Task on the-beast", "Quiet agent"]);
     await captureLayout(page, `inbox-${width}-by-project.png`);
 
-    const coordinator = beast.getByRole("button", { name: /Coordinator/ });
+    const coordinator = beast.locator("button[data-conversation-key]").filter({ hasText: "Coordinator" });
     await coordinator.focus();
     const focused = await coordinator.elementHandle();
     await page.evaluate(async () => {

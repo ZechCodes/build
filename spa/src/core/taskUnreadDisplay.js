@@ -4,7 +4,7 @@ import { readCachedMany, mergeCachedRecordsTogether, recordWriteOf, subscribeCac
 import { taskWatchIntentAddress, TASK_CONTENT_GENERATION_ADDRESS, taskContentScopeAddress,
   taskWatchControlAddress, TASK_READS_KIND } from "./taskReadOrder.js";
 import { randomToken } from "./idbRecords.js";
-import { taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
+import { taskSpeaksUp, taskUnreadCount, taskUnreadDisplayCount } from "./taskUnread.js";
 import { timelineNeedsCounters } from "./taskTimelineWindow.js";
 import { changedSince } from "./trackerModel.js";
 import { TASK_FAMILY_CACHE, TASK_WATCH_CACHE, hasTaskWatchSnapshot } from "./taskWatchFacts.js";
@@ -101,7 +101,7 @@ const scopedTask = (scope, task) => nonempty(task?.id)
 const listedTask = (record, id) => record?.value?.tasks?.find((task) => task.id === id);
 const sameSelection = (left, right) => same([left?.total, left?.lineage, left?.origin], [right?.total, right?.lineage, right?.origin]);
 const noteSlot = (record, consumer) => record?.value?.[DISPLAY]?.[consumer];
-const canRecord = (task, detail, total, previous) => task.watched === true
+const canRecord = (task, detail, total, previous) => taskSpeaksUp(task)
   && !unknownTotal(task, detail, previous) && Boolean(sourceOrigin(task, detail)) && count(total);
 const shouldWrite = (slot, selected, context) => validLifetime(context)
   && !sameSelection(slot, selected);

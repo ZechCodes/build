@@ -1,4 +1,5 @@
 import { hide, reveal, settleHidden } from "./motion.js";
+import { revealWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
 
 export function modalDialogHtml(innerHtml, { className = "", labelledBy = "" } = {}) {
@@ -26,11 +27,12 @@ function wrapTab(dialog, event) {
   event.preventDefault();
   const next = event.shiftKey ? stops.at(-1) : stops[0];
   (next || dialog).focus({ preventScroll: true });
+  if (next) revealWithin(dialog, next);
 }
 
 export function openModal({
   dialogHtml, scrimId = "", onClose = null, canDismiss = () => true,
-  host = document.body, initialFocus = "button", trap = false, restoreFocus = null,
+  host = document.body, initialFocus = "button", trap = false, restoreFocus = null, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
   const dialog = scrim.firstElementChild;
@@ -58,7 +60,7 @@ export function openModal({
     return closing;
   };
   const onKeydown = (event) => {
-    if (document.querySelector("dialog:modal")) return;
+    if (document.querySelector("dialog:modal") || isCovered()) return;
     if ([...openScrims].findLast((open) => open.isConnected) !== scrim) return;
     if (trap && event.key === "Tab") wrapTab(dialog, event);
     if (event.key !== "Escape") return;

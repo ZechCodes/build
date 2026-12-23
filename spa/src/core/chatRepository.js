@@ -1,7 +1,7 @@
 import { mergeCachedAtomically, readCached, readCanonicalCached, subscribeCache } from "./localCache.js";
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
-import { createThreadCache, createThreadState, isDismissedPost, isUndeliveredPost } from "./thread.js";
+import { createThreadCache, createThreadState, isDismissedPost, isRecoverableRecording, isUndeliveredPost } from "./thread.js";
 import { createOptimisticStore } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
@@ -914,7 +914,7 @@ class ChatController {
 
   async resolveFailedPost(request) {
     const address = this.#repository.postCacheAddress(this.identity);
-    if (!address || (request.sequence != null && !this.canDismissFailed())) return false;
+    if (!address) return false;
     const resolve = () => this.#resolveFailedPost(address, request);
     return withFailedPostWrite(address, () => request.sequence == null
       ? withFailedPostWrite(address, resolve, request.operationId) : resolve());
@@ -922,13 +922,30 @@ class ChatController {
 
   async #resolveFailedPost(address, { operationId, sequence, edit }) {
     if (!this.#repository.active || !this.#repository.isCurrentConversation(this.identity)) return false;
-    const posts = sequence == null ? await this.#readLocalPosts(address) : await this.#readCachedPosts(address);
-    const row = posts.find((post) => sequence == null ? post.operation_id === operationId : post.sequence === sequence);
-    if (!isUndeliveredPost(row)) return false;
+    const row = await this.#findPost(address, { operationId, sequence });
+    if (edit && isRecoverableRecording(row)) return this.#copyRecordingToDraft(row);
+    if (!this.#canResolve(row, sequence)) return false;
     if (edit) await this.#restoreFailedDraft(row);
     const removed = sequence == null ? await removeFailedPost(address, operationId) : await this.#dismissStoredPost(address, sequence);
     if (removed) this.forgetLocalPost({ operationId: row.operation_id });
     return removed;
+  }
+
+  async #findPost(address, { operationId, sequence }) {
+    return sequence == null
+      ? (await this.#readLocalPosts(address)).find((post) => post.operation_id === operationId)
+      : (await this.#readCachedPosts(address)).find((post) => post.sequence === sequence);
+  }
+
+  #canResolve(row, sequence) {
+    return isUndeliveredPost(row) && (sequence == null || this.canDismissFailed());
+  }
+
+  /// The message stays: the agent may have had it, so only the reader's own
+  /// Send says it again.
+  async #copyRecordingToDraft(row) {
+    await this.#restoreFailedDraft(row);
+    return true;
   }
 
   async #dismissStoredPost(address, sequence) {

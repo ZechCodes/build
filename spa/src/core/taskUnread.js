@@ -9,6 +9,8 @@
 // first, and otherwise the `unread_count` the bridge puts on each watched row
 // of `tasks.list` (wire 1.29.0), by the same rule.
 //
+// A snoozed task has none until its snooze ends (#343), whatever its records say.
+//
 // Where the count is worn:
 //   • the task's own bubble, on the board, the list and the dashboard;
 //   • the Tasks tab: the project's carries every watched task's, a
@@ -20,6 +22,7 @@
 // No DOM, no app imports.
 
 import { isFinished } from "./trackerAgentTasks.js";
+import { snoozeActive } from "./snooze.js";
 import { esc } from "./text.js";
 import { changedSince } from "./trackerModel.js";
 import { timelineRows } from "./trackerTimeline.js";
@@ -37,10 +40,18 @@ function timelineUnread(task, detail) {
   return taskUnreadReading(rows, mark).unreadCount;
 }
 
+/** Whether news in the task may ask for the user's attention now. */
+export const taskSpeaksUp = (task) => task?.watched === true && !snoozeActive(task);
+
 /** How much of one task is unread: `task` as the cached list holds it,
  *  `detail` its cached `tasks.get` record when there is one. */
-export function taskUnreadCount(task, detail = null) {
-  if (task?.watched !== true) return 0;
+export const taskUnreadCount = (task, detail = null) => (taskSpeaksUp(task) ? storedUnread(task, detail) : 0);
+
+/** The unread a snooze holds back, which a bridge's own totals still include. */
+export const taskSnoozedUnread = (task, detail = null) =>
+  (task?.watched === true && snoozeActive(task) ? storedUnread(task, detail) : 0);
+
+function storedUnread(task, detail) {
   if (timelineNeedsCounters(detail)) return summarizedTimelineUnread(task, detail);
   const listed = listedCount(task);
   const timelineIsCurrent = Array.isArray(detail?.timeline) && !changedSince(task, detail);
@@ -52,7 +63,7 @@ const summarizedTimelineUnread = (task, detail) => partialTimelineCount(task, de
 
 /** Per-task display only. Totals and rail arithmetic retain taskUnreadCount. */
 export function taskUnreadDisplayCount(task, detail, { unknown = false, previous } = {}) {
-  if (task?.watched !== true) return 0;
+  if (!taskSpeaksUp(task)) return 0;
   if (unknown && Number.isSafeInteger(previous) && previous >= 0) return previous;
   return taskUnreadCount(task, detail);
 }

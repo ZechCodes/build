@@ -17,36 +17,13 @@
 import { projectAgentsAddress, projectAgentsSupportAddress, readProjectAgents, readProjectAgentsSupport } from "./projectAgentsCache.js";
 import { ROW_RECORD_KIND, cachedRouteEntry } from "./cachedRows.js";
 import { entityIdOf } from "./entityId.js";
-import {
-  cachedWriteOf,
-  captureCachedRecord,
-  isCachedWrite,
-  mergeCachedIfUnwritten,
-  readCached,
-  subscribeCache,
-  updateCachedFeed,
-} from "./localCache.js";
+import { READS_BOARD_RUNS, captureAgentRow, patchAgentIfUnwritten } from "./agentRowRecord.js";
+import { readCached, subscribeCache } from "./localCache.js";
 import { taskAddress, readTaskRecord } from "./taskCache.js";
 
 /** The other record read here: the machine's workspace list, which is the only
  *  thing that says what a workspace is mounted out of. */
 const WORKSPACES_RECORD_KIND = "workspaces";
-
-/** Kinds whose row, where the device holds none of its own, is read off the
- *  board's `runs` instead (`cachedRow`). */
-const READS_BOARD_RUNS = ["workspace", "project"];
-
-/** A row with one agent rewritten, or null where the row does not name it or
- *  `rewrite` leaves it alone. The agents are on the row, or on its run. */
-function rowWithAgent(row, agentId, rewrite) {
-  const holder = Array.isArray(row?.agents) ? row : Array.isArray(row?.run?.agents) ? row.run : null;
-  const index = holder ? holder.agents.findIndex((agent) => agent?.id === agentId) : -1;
-  if (index < 0) return null;
-  const rewritten = rewrite(holder.agents[index]);
-  if (!rewritten) return null;
-  const agents = holder.agents.map((agent, at) => (at === index ? rewritten : agent));
-  return holder === row ? { ...row, agents } : { ...row, run: { ...row.run, agents } };
-}
 
 /**
  * One rail's reading of the cache.
@@ -138,63 +115,11 @@ export function createRailWorkItem({
   };
 
   /// The record `cachedRow` reads this rail's row from, and the write it holds
-  /// right now: the row's own, else the board's `runs`. Taken before a verb is
-  /// sent, for `patchAgentIfUnwritten` to find unchanged after its answer.
-  const legacyRowWrite = async (entityId) => {
-    const address = scopeLive() && rowAddress(entityId);
-    if (!address) return null;
-    const readsRuns = READS_BOARD_RUNS.includes(context.kind);
-    const record = await (readsRuns ? captureCachedRecord(address, scopeLive) : readCached(address));
-    if (!scopeLive()) return null;
-    if (record?.value || !readsRuns) return { entityId, address, written: cachedWriteOf(record) };
-    const feed = feedAddress();
-    if (!feed) return null;
-    const written = cachedWriteOf(await readCached(feed));
-    if (!scopeLive()) return null;
-    return {
-      entityId, address: feed, written, runs: true,
-      // The null row must stay the same write too: a push may create a row
-      // while the feed stays unchanged, and cleanup may then delete that row.
-      row: { address, written: cachedWriteOf(record) },
-    };
-  };
-
-  const rowWrite = async (entityId) => {
-    if (!scopeLive()) return null;
-    if (context.kind !== "project" || !await readProjectAgents(context.deviceId, entityId)) {
-      return legacyRowWrite(entityId);
-    }
-    if (!scopeLive()) return null;
-    const address = projectAgentsAddress(context.deviceId, entityId);
-    const written = cachedWriteOf(await captureCachedRecord(address, scopeLive));
-    return scopeLive() ? { entityId, address, written } : null;
-  };
-
-  /// Lay `rewrite(agent)` over one agent of this rail's row, in the record
-  /// `rowWrite` named — only while that record still holds the write it saw.
-  /// Whatever was written since — a push, another tab's answer — may be newer
-  /// word than this answer, and nothing on a row says which, so the answer
-  /// stands down and the record keeps what came. So does one stored before
-  /// writes were named, which nothing can tell unchanged: the push brings it.
-  /// The record's watch hands the rail the row again.
-  const patchAgentIfUnwritten = async (seen, agentId, rewrite) => {
-    if (!seen || !scopeLive()) return;
-    if (!seen.runs) {
-      await mergeCachedIfUnwritten(seen.address, seen.written, (row) => scopeLive() ? rowWithAgent(row, agentId, rewrite) : null);
-      return;
-    }
-    await updateCachedFeed(seen.address, (feed, record) => {
-      if (!scopeLive() || !isCachedWrite(record, seen.written)) return null;
-      let moved = false;
-      const runs = (feed?.runs || []).map((run) => {
-        if (entityIdOf(run) !== seen.entityId) return run;
-        const rewritten = rowWithAgent(run, agentId, rewrite);
-        moved ||= Boolean(rewritten);
-        return rewritten || run;
-      });
-      return moved ? { ...feed, runs } : null;
-    }, { unchanged: [seen.row] });
-  };
+  /// right now, for `patchAgentIfUnwritten` to find unchanged after an answer.
+  const rowWrite = async (entityId) => (scopeLive() ? captureAgentRow({
+    deviceId: context.deviceId, entityId, kind: context.kind, address: rowAddress(entityId),
+    feed: feedAddress() || null, live: scopeLive,
+  }) : null);
 
   /// What the workspace list says about the workspace this rail is standing on:
   /// the name a message sent from here wears, and the sources its conversation's

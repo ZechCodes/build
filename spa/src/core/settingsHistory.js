@@ -1,4 +1,4 @@
-// The history entries App settings, a device's settings and its dashboard write.
+// The history entries App settings and a device's settings write.
 //
 // A visit opens on its own entry, so Back returns to the page that was left.
 // `steps` counts the entries between here and that page; it is missing when a
@@ -9,23 +9,19 @@
 
 import { isAppSettings, isAppSettingsIndex } from "./appSettingsRoute.js";
 import { isDeviceSettings, isDeviceSettingsIndex, sameDeviceSettings } from "./deviceSettingsRoute.js";
-import { returnFocus } from "./returnFocus.js";
+import { elementById, returnFocus } from "./returnFocus.js";
 
 export const isSettingsEntry = (route) => isAppSettings(route) || isDeviceSettings(route);
 
 const visit = () => history.state?.settings;
 const oneMore = (count) => count && count + 1;
 
-function pushFrom(trigger, hash, entry) {
+/** Push an entry, and have the one left remember the control to focus again. */
+export function pushFrom(trigger, hash, entry) {
   // Only the latest way out of an entry says where coming back to it lands.
   const { projectSettingsReturn: _earlier, ...state } = history.state || {};
   history.replaceState({ ...state, settingsReturn: { id: trigger?.id } }, "");
   history.pushState(entry, "", hash);
-}
-
-/** A dashboard page opens on its own entry too, so Back finds what it left. */
-export function writeDashboardHistory(hash, trigger = document.activeElement) {
-  if (hash !== location.hash) pushFrom(trigger, hash, null);
 }
 
 const opensCategory = (previous, route) =>
@@ -87,8 +83,11 @@ export function returnToCategoryIndex() {
 
 export const settingsReturn = () => history.state?.settingsReturn;
 
-export function restoreSettingsTrigger() {
+/** `surface` is where the control is, when that is a dialog over the page.
+ *  Answers whether this entry remembers one. */
+export function restoreSettingsTrigger(surface) {
   const returned = settingsReturn();
-  if (!returned) return;
-  returnFocus(() => returned.id ? document.getElementById(returned.id) : null);
+  if (!returned) return false;
+  returnFocus(() => elementById(returned.id, surface), surface);
+  return true;
 }

@@ -111,6 +111,42 @@ it.each([1280, 375])("names the machine on each project child with environments 
   }, { width, height: width === 375 ? 812 : 800, hasTouch: width === 375 });
 }, 40_000);
 
+it("preserves workspace name space when the lock button is visible on a phone", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false });
+    await page.evaluate(seedProjectChildren, { review: reviewFixture.result.review, branch });
+    await page.evaluate(() => window.__layoutModules.cache.writeCached(
+      { deviceId: "flow-device", entityId: "", kind: "workspace-lock-support" }, { setLocked: true },
+    ));
+    await page.evaluate(navigateToChild, { name: "workspace", details: { workspaceId: "child", tab: "changes" } });
+    await clearFlowPage(page);
+    const bar = page.locator("#toolbar .toolbar");
+    await bar.locator("[data-workspace-lock]").waitFor();
+
+    for (const width of [375, 390, 412, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      const layout = await bar.evaluate(element => {
+        const chip = element.querySelector(".chat-head-device");
+        const name = element.querySelector(".tb-workspace-link .tb-name");
+        const shown = { nameWidth: name.clientWidth, chipVisible: chip.getClientRects().length > 0,
+          barHeight: element.clientHeight };
+        chip.hidden = true;
+        const widthWithoutChip = name.clientWidth;
+        chip.hidden = false;
+        return { ...shown, widthWithoutChip };
+      });
+      await captureLayout(page, `project-machine-locked-${width}.png`);
+      expect.soft(layout.nameWidth, `${width}px`).toBeGreaterThanOrEqual(layout.widthWithoutChip);
+      expect.soft(layout, `${width}px`).toMatchObject({ chipVisible: false, barHeight: 44 });
+      expect(await bar.locator(".tb-project").getAttribute("title")).toContain("Goblin");
+      expect(await bar.locator(".tb-project").getAttribute("aria-label")).toContain("Goblin");
+    }
+
+    await page.setViewportSize({ width: 1280, height: 844 });
+    expect(await bar.locator(".chat-head-device").isVisible()).toBe(true);
+  }, { width: 430, height: 844, hasTouch: true });
+}, 30_000);
+
 function measureBranchHeader(bar) {
   const header = bar.getBoundingClientRect();
   const nodes = [...bar.querySelectorAll(".tb-project, .chat-head-device, .tb-leaf, .tb-sel, #tb-verb .splitbtn")];

@@ -35,6 +35,8 @@ on every page in the project, including task, review, workspace and branch
 pages. The project link's tooltip and accessible name also say the device
 name. The toolbar uses the route's machine and its cached name, updates when
 the device is renamed, and truncates long labels to keep the controls in reach.
+When the lock control shares a narrow workspace toolbar, the machine chip gives
+its space to the breadcrumbs. The project link still carries the machine name.
 
 The #523 planning record below documents the original switcher and its
 acceptance matrix. #1618 supersedes its up-arrow, Last visited and toolbar

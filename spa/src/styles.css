@@ -1125,9 +1125,7 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    (.crow .csubject below), which is what they are marked up for. */
 /* The rail head floats over .crail, which owns the scroll and starts its rows
    below that head before letting them pass underneath it. */
-/* The seam with the detail pane is a STEP, not a line: the rail takes the
-   panel's inner tone and the divider disappears into the change of ground. */
-.crail-host { position:relative; flex:0 1 var(--pane-rail); min-width:0; background:var(--panel2);
+.crail-host { position:relative; flex:0 1 var(--pane-rail); min-width:0;
   display:flex; flex-direction:column; min-height:0; }
 .crail { flex:1 1 auto; min-height:0; overflow-y:auto; }
 .crail-host:has(> .workspace-refbar) .crail { padding-top:var(--surface-head); }
@@ -1192,10 +1190,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
    column is paid — the same line the toolbar's project name and the tab labels
    stand on. The right side keeps the rail's own tighter inset; nothing is
    aligned against it. */
-/* The section label uses the surrounding panel's ground to separate the
-   commit list from the change views above it. */
 .crail .rhead { font-family:var(--mono); font-size:11px; letter-spacing:.08em; color:var(--dim); font-weight:650;
-  text-transform:uppercase; background:var(--panel); padding:18px 13px 6px var(--pane-gutter); }
+  text-transform:uppercase; padding:18px 13px 6px var(--pane-gutter); }
 .crail .rhead:first-child { padding-top:10px; }
 .crail .empty { padding:6px 13px 10px var(--pane-gutter); }
 /* No rule between rows: space separates them, the hover fill answers the
@@ -1713,8 +1709,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
    preview readable, where taking it from the preview leaves the tree listing
    files there is nowhere to read. */
 /* A flex column: .ftree-list (what the tree repaints) scrolls inside it. */
-/* Same seam, same answer as the commit rail: a background step, no divider. */
-.ftree { flex:0 1 var(--pane-rail); min-width:0; background:var(--panel2);
+.ftree { flex:0 1 var(--pane-rail); min-width:0;
   display:flex; flex-direction:column; min-height:0; }
 .ftree-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:8px 0 6px; }
 /* The floor is the preview's share of that squeeze, and it is deliberately

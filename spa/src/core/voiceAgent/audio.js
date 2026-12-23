@@ -1,6 +1,7 @@
 import { acquireMicrophone } from "../microphoneLease.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
+const PCM_RATE = 24_000;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 3;
 const CAPTURE_MAX_AGE = 0.12;
@@ -147,7 +148,9 @@ export function startVoiceAudio(options = {}) {
   }
 
   function connectGraph() {
-    capture = new WorkletNode(context, "build-voice-capture", { outputChannelCount: [1] });
+    capture = new WorkletNode(context, "build-voice-capture", {
+      channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
+    });
     playback = new WorkletNode(context, "build-voice-playback", { numberOfInputs: 0, outputChannelCount: [1] });
     capture.port.onmessage = onCaptureMessage;
     playback.port.onmessage = onPlaybackMessage;
@@ -166,8 +169,8 @@ export function startVoiceAudio(options = {}) {
     const attempt = acquireMicrophone("voice session");
     if (attempt.busy) throw new VoiceAudioError("mic_busy");
     lease = attempt;
-    context = new Context({ latencyHint: "interactive" });
-    if (!context.audioWorklet) throw new VoiceAudioError("audio_unavailable");
+    context = new Context({ latencyHint: "interactive", sampleRate: PCM_RATE });
+    if (context.sampleRate !== PCM_RATE || !context.audioWorklet) throw new VoiceAudioError("audio_unavailable");
     context.addEventListener("statechange", contextChanged);
   }
 

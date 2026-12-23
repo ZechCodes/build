@@ -1,3 +1,4 @@
+import { voiceProofBrowser } from "../config.js";
 import { APP_SETTINGS_CATEGORIES } from "./appSettingsRoute.js";
 import { setting, settingsSearch } from "./settingsSearch.js";
 
@@ -20,6 +21,7 @@ const SETTINGS = [
   setting("diagnostics", "Connection diagnostics", "#diagcopy", "log events sync debug troubleshoot copy share clear"),
   setting("diagnostics", "Build version", "#buildversioncopy", "sha release about"),
   setting("diagnostics", "Local cache", null, "storage indexeddb offline"),
+  ...(voiceProofBrowser() ? [setting("account", "Voice agent (experimental)", "#voice-proof-enabled", "microphone speech duplex")] : []),
 ];
 
 export const searchAppSettings = settingsSearch(APP_SETTINGS_CATEGORIES, SETTINGS);

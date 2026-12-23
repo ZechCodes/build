@@ -5,6 +5,7 @@ import { httpFailure } from "./httpEndpoint.js";
 import { httpRequest } from "./httpFetch.js";
 import { createLargeCallLane } from "./httpLargeCalls.js";
 import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
+import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 
 const taskSecretDetailOperation = "tasks_secretDetail";
 const managementOperations = ["secrets_inventory", "secrets_edit"];
@@ -74,6 +75,39 @@ function terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListener
         signal: signal ? AbortSignal.any([terminal.signal, signal]) : terminal.signal,
         ...(retry === true && { retry: true }),
       });
+    },
+  };
+}
+
+function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }) {
+  let accepted;
+  let previous;
+  const voiceSupport = () => accepted && current() && endpoint.voiceCurrent?.(opening) ? accepted : null;
+  return {
+    voiceSupport,
+    async openVoice(options) {
+      if (!voiceSupport()) throw httpFailure("voice_unavailable");
+      options.signal?.throwIfAborted();
+      if (previous && !previous.signal.aborted) throw httpFailure("busy");
+      const attempt = new AbortController();
+      const signal = options.signal ? AbortSignal.any([attempt.signal, options.signal]) : attempt.signal;
+      const retire = () => attempt.abort(httpFailure("scope_ended"));
+      const dispose = () => closeListeners.delete(retire);
+      closeListeners.add(retire);
+      signal.addEventListener("abort", dispose, { once: true });
+      previous = { signal, retire };
+      const finish = (code) => { retire(); options.onEnd?.(code); };
+      try {
+        return await endpoint.openVoice(opening, { ...options, signal, onEnd: finish });
+      } catch (error) {
+        retire(); throw error;
+      }
+    },
+    acceptGreeting(greeting, options) {
+      if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
+      previous?.retire();
+      accepted = voiceOpeningSupport(opening, greeting);
+      return true;
     },
   };
 }
@@ -252,6 +286,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   return {
     deviceId: endpoint.identity.deviceId, sessionId: opening.session_id, transport: "http",
     ...terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListeners, wssOnly }),
+    ...voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }),
     bridgeEpoch, rawCall,
     allowRefresh: refreshRelease,
     onClose(fn) { if (closed) fn(); else closeListeners.add(fn); return () => closeListeners.delete(fn); },
@@ -267,7 +302,6 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       gateRelease(); return adapter;
     },
     adapter: () => adapter,
-    acceptGreeting: (greeting, options) => bridgeEpoch.acceptGreeting(greeting, options),
     onPush: (fn) => { pushListeners.add(fn); return () => pushListeners.delete(fn); },
     onWriteFrame: (fn) => { writeListeners.add(fn); return () => writeListeners.delete(fn); },
     fail: close, close,

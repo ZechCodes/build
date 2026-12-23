@@ -3,19 +3,19 @@ import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 
 const browser = await useLayoutSession();
 
-it.each([44100, 48000])("moves synthetic audio through real worklets at %s Hz", async (rate) => {
+it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
-    await page.evaluate((rate) => {
+    await page.evaluate(() => {
       const { startVoiceAudio } = window.__layoutModules.voiceAudio;
       const button = document.createElement("button");
       button.textContent = "Start";
       document.body.append(button);
 
       let context, tone, track, analyser;
-      class FixedRateContext extends AudioContext {
+      class MeasuredContext extends AudioContext {
         constructor(options) {
-          super({ ...options, sampleRate: rate });
+          super(options);
           context = this;
         }
       }
@@ -46,7 +46,7 @@ it.each([44100, 48000])("moves synthetic audio through real worklets at %s Hz", 
           const credits = [];
           const done = Promise.withResolvers();
           const audio = startVoiceAudio({
-            Context: FixedRateContext, WorkletNode: MeasuredWorklet, mediaDevices,
+            Context: MeasuredContext, WorkletNode: MeasuredWorklet, mediaDevices,
             onFailure: (code) => done.reject(new Error(code)),
             onCapture(pcm) {
               const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
@@ -78,7 +78,7 @@ it.each([44100, 48000])("moves synthetic audio through real worklets at %s Hz", 
             await done.promise;
             tone.stop();
             audio.stop();
-            resolve({ captureDuringPlayback, observedOutput, credits, trackState: track.readyState });
+            resolve({ captureDuringPlayback, observedOutput, credits, rate: context.sampleRate, trackState: track.readyState });
           } catch (error) {
             reject(error);
           } finally {
@@ -88,10 +88,11 @@ it.each([44100, 48000])("moves synthetic audio through real worklets at %s Hz", 
           }
         };
       });
-    }, rate);
+    });
     await page.getByRole("button", { name: "Start" }).click();
     await expect(page.evaluate(() => globalThis.voiceTest)).resolves.toEqual({
-      captureDuringPlayback: true, observedOutput: true, credits: [[0, true], [1, true], [2, true]], trackState: "ended",
+      captureDuringPlayback: true, observedOutput: true, credits: [[0, true], [1, true], [2, true]],
+      rate: 24_000, trackState: "ended",
     });
   });
 }, 20_000);

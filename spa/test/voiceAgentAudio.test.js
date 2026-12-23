@@ -3,6 +3,7 @@ import { startVoiceAudio } from "../src/core/voiceAgent/audio.js";
 import { createVoiceRecorder } from "../src/core/voiceRecorder.js";
 
 class FakeContext extends EventTarget {
+  static requested = [];
   destination = {};
   state = "suspended";
   currentTime = 1;
@@ -11,6 +12,12 @@ class FakeContext extends EventTarget {
   createMediaStreamSource = vi.fn(() => this.source);
   resume = vi.fn(async () => { this.state = "running"; });
   close = vi.fn(async () => { this.state = "closed"; });
+
+  constructor(options) {
+    super();
+    FakeContext.requested.push(options);
+    this.sampleRate = options.sampleRate;
+  }
 }
 
 class FakeNode extends EventTarget {
@@ -46,6 +53,7 @@ function captured({ capturedAt = 1, byte = 9 } = {}) {
 }
 
 beforeEach(() => {
+  FakeContext.requested = [];
   FakeNode.nodes.clear();
   track = Object.assign(new EventTarget(), { stop: vi.fn(), readyState: "live" });
   stream = { getTracks: () => [track], getAudioTracks: () => [track] };
@@ -59,6 +67,7 @@ afterEach(() => audio?.stop());
 it("requests once at Start and holds capture until the voice stream is ready", async () => {
   const onCapture = vi.fn();
   start({ onCapture });
+  expect(FakeContext.requested).toEqual([{ latencyHint: "interactive", sampleRate: 24_000 }]);
   expect(media.getUserMedia).toHaveBeenCalledOnce();
   await audio.ready;
   expect(captureNode().port.postMessage).not.toHaveBeenCalled();
@@ -71,6 +80,16 @@ it("requests once at Start and holds capture until the voice stream is ready", a
   expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: workletBuffer }, [workletBuffer]);
   new Uint8Array(workletBuffer)[0] = 253;
   expect(onCapture.mock.calls[0][0][0]).toBe(9);
+});
+
+it("does not prompt or load worklets if the audio context cannot supply 24 kHz", async () => {
+  class MismatchedContext extends FakeContext {
+    sampleRate = 48_000;
+  }
+  const unsupported = start({ Context: MismatchedContext });
+  await expect(unsupported.ready).rejects.toThrow("audio_unavailable");
+  expect(media.getUserMedia).not.toHaveBeenCalled();
+  expect(FakeNode.nodes.size).toBe(0);
 });
 
 it("keeps input live while output is queued and returns played and discarded credits in order", async () => {

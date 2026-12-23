@@ -452,7 +452,8 @@ const sourceFingerprintParts = {
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
   "core/composeView.js": ["fb7163d8", "3fe42e99", "fde99794", "a40974c3", "29737a90", "dae2e9ec", "c18b53c2", "f10f3885"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
-  "core/connectionMenuRows.js": ["3a0f3384", "e2dd41fd", "e12f786d", "6b7286e0", "0e360bc1", "777cd5be", "c1effa8d", "63be4622"],
+  // 609270510 dropped the overview link's title attribute; markup only.
+  "core/connectionMenuRows.js": ["d9d5aa27", "c43ae1f7", "bef4b63e", "66d5f613", "63caede0", "05076b05", "514fd467", "815fda6b"],
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],

@@ -49,6 +49,14 @@ it.each([390, 1280])("keeps the open day in the address through Back, Forward an
   await page.goBack();
   await page.waitForFunction((hash) => location.hash === hash, OVERVIEW);
   await page.locator('[data-dashboard-project="project"]').waitFor();
+
+  await page.locator('[data-dashboard-project="project"]').click();
+  await shows(page, null);
+  await press(TODAY);
+  await shows(page, TODAY);
+  await page.locator("[data-device-dialog-close]").click();
+  await page.locator(".device-dialog").waitFor({ state: "detached" });
+  expect(await page.evaluate(() => location.hash)).not.toContain("#/device/");
 }, { width, height: 900, hasTouch: width === 390 }), 45_000);
 
 const LOOKS = [320, 390, 760, 1280].flatMap((width) => ["light", "dark"].map((theme) => ({ width, theme })));
@@ -57,13 +65,15 @@ it.each(LOOKS)("opens a linked day from the cache and fits at $width px in $them
   await openProjectDashboard(page, basePath, { theme, hash: `${PROJECT}?day=${TODAY}` });
   await shows(page, TODAY);
   await page.locator(".pa-commit").first().waitFor();
-  const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("#view, .device-dashboard, .project-activity, .project-activity > *")]
+  const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("#view, .device-dialog, .device-dialog-page, .device-dashboard, [data-dashboard-body], .project-activity, .project-activity > *")]
     .filter((element) => element.clientWidth && element.scrollWidth > element.clientWidth + 1)
     .map((element) => `${element.className || element.tagName} ${element.scrollWidth} > ${element.clientWidth}`));
   expect(wide).toEqual([]);
   await captureLayout(page, `project-dashboard-${width}-${theme}.png`);
   await page.locator(".pa-total").evaluate((total) => total.scrollIntoView({ block: "center" }));
-  // Only the page scrolls: hidden text left loose in it would let the shell slide too.
-  expect(await page.locator("#view").evaluate((shell) => shell.scrollTop)).toBe(0);
+  // Only the page scrolls: hidden text left loose in it would let what holds it slide too.
+  const slid = await page.evaluate(() => ["#view", ".device-dialog", ".device-dialog-page", ".device-dashboard"]
+    .filter((holder) => document.querySelector(holder).scrollTop));
+  expect(slid).toEqual([]);
   await captureLayout(page, `project-dashboard-disk-${width}-${theme}.png`);
 }, { width, height: 900, hasTouch: width <= 760 }), 30_000);

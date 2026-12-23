@@ -60,13 +60,19 @@ export function mountVoiceMessage(root, {
 
   /** A message took the recording, and the files that went with it. A file
    *  added since then is not one of them. */
-  const settle = (attachments) => {
+  const settle = (attachments, clearTray = true) => {
     if (!holds(attachments)) return;
-    const files = tray();
+    const files = clearTray ? tray() : null;
     const taken = new Set(attachments.map(({ path }) => path));
     if (files && !files.busy() && files.attachments().every(({ path }) => taken.has(path))) files.clear();
     voice.discard();
   };
+
+  const filesForSend = context => context?.files?.map(file => file.descriptor) ?? tray()?.attachments() ?? [];
+  const deliverRecording = (attachments, context) => context === undefined ? deliver(attachments) : deliver(attachments, {
+    ...context,
+    onAdmitted() { settle(attachments, false); context.unlock(); },
+  });
 
   return {
     active: () => voice.phase() !== "idle",
@@ -94,18 +100,18 @@ export function mountVoiceMessage(root, {
     },
     /** Send the recording with the tray's files, as a message of its own. It
      *  is given up only once the message is taken or queued. */
-    async send() {
+    async send({ context, clearTray = true } = {}) {
       const { enabled, reason } = availability();
       if (!enabled) throw new Error(reason);
-      const files = tray()?.attachments() || [];
+      const files = filesForSend(context);
       if (files.length >= ATTACHMENTS_MAX) throw new Error(`A ${noun} takes ${ATTACHMENTS_MAX} files. Remove one to send the recording.`);
       const attachments = [...files, await voice.attachment()];
       try {
-        const result = await deliver(attachments);
-        settle(attachments);
+        const result = await deliverRecording(attachments, context);
+        settle(attachments, clearTray);
         return result;
       } catch (error) {
-        if (queued(error)) settle(attachments);
+        if (queued(error)) settle(attachments, clearTray);
         throw error;
       }
     },

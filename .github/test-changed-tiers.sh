@@ -178,6 +178,14 @@ done
 change_case "an edit to relay-sources alone runs the guard that checks it" \
     .github/relay-sources "$MOVED_BRIDGE" relay-sources-list
 
+change_case "the Cargo wrapper config runs bridge checks" \
+    .cargo/config.toml "$MOVED_BRIDGE" cargo-config
+for path in scripts/rustc-guard.sh scripts/heavy-build.sh; do
+    change_case "the compiler wrapper runs bridge checks: $path" \
+        "$path" "app=false relay=false bridge=true e2e=true desktop=false scripts=true shell=true transport=false" \
+        "wrapper-$(basename "$path")"
+done
+
 # Transport has an independent checks baseline: an unchanged relay cannot
 # certify Python/fixture checks, since those paths deploy no image.
 MOVED_TRANSPORT="app=false relay=false bridge=false e2e=false desktop=false scripts=false shell=false transport=true"

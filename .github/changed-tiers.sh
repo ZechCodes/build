@@ -36,8 +36,8 @@ RELAY_PATHS="$(grep -Ev '^(#|$)' "$SCRIPT_DIR/relay-sources" \
 # Both images read fixtures/api/http at build time (the bridge crate
 # include_str!s it), but relay-sources lists only what the Rust code reaches.
 RELAY_PATHS="$RELAY_PATHS|^fixtures/api/http/"
-# relay-sources is checked by a bridge test, so an edit to the list alone runs it.
-BRIDGE_PATHS='^bridge/|^\.github/relay-sources$'
+# Bridge tests check relay-sources and run through the root Cargo wrapper.
+BRIDGE_PATHS='^bridge/|^\.github/relay-sources$|^\.cargo/config\.toml$|^scripts/(rustc-guard|heavy-build)\.sh$'
 E2E_HARNESS_PATHS='^web/|^deploy/compose\.real\.yml$'
 # Transport evidence may ship in neither image. Its checks cannot borrow the
 # bridge tier's forgiveness of an unchanged relay (see transport_base below).

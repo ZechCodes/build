@@ -269,8 +269,9 @@ const withBridgeGeneration = (address, record) => address.kind === "bridge-updat
 
 /** Capture a record before a conditional mutation. An absent record gets a
  * stamped null placeholder, so a write followed by deletion cannot look
- * unchanged. Readers continue to treat its null value as absent. */
-export function captureCachedRecord(address) {
+ * unchanged. Readers continue to treat its null value as absent. A caller
+ * with a device scope can check it inside the transaction before stamping. */
+export function captureCachedRecord(address, active) {
   const key = recordKey(address);
   let record;
   return wroteStore((store) => {
@@ -278,6 +279,7 @@ export function captureCachedRecord(address) {
     const request = store.get(key);
     request.onsuccess = () => {
       try {
+        if (active?.() === false) return;
         if (request.result) {
           record = request.result;
           return;

@@ -26,13 +26,15 @@ export function mountTaskVoice(form, { state, post, ...composer }) {
     availability: (catalog) => taskVoiceAvailability({
       catalog, feed: state.feed(), projectKey: state.projectKey, task: state.task,
     }),
-    deliver: (attachments) => post(
+    deliver: (attachments, context) => post(
       { task_id: state.taskId, body: "", attachments },
       { body: "", attachments, files: attachments.map(readyFile) },
+      context,
     ),
   });
   return {
     ...voice,
+    send: context => voice.send({ context, clearTray: context === undefined }),
     paintSend: (send, { takesComments, ...wanted }) => voice.paintSend(send, { ...wanted, offered: takesComments }),
   };
 }

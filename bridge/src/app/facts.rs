@@ -5,6 +5,8 @@
 //! observations run independently, and their cache updates belong to a separate
 //! producer which cannot delay a flush on the application mutex.
 
+#[cfg(test)]
+pub(in crate::app) mod checkout_work;
 mod observations;
 mod snapshot;
 pub(in crate::app) use snapshot::{entity_facts, FactsHandle, FactsSource, PushFacts};
@@ -27,13 +29,14 @@ use std::time::Duration;
 /// [`ReadSubject`] the run and worktree diff reads render, so
 /// a pushed diff and a pulled one are one shape and a client keeps them in
 /// one cache slot.
+#[derive(Clone)]
 pub(in crate::app) struct CheckoutSubject {
     root: PathBuf,
     /// The cached physical root when this checkout is also a registered source.
     source_sync_root: Option<PathBuf>,
     base_branch: Option<String>,
     /// `None` for a plain folder: files and terminals, and no Git to read.
-    diff: Option<ReadSubject>,
+    diff: Option<Arc<ReadSubject>>,
     /// The cache namespace the scope's own `git.*` verbs key under, so a
     /// pushed key is the key a pull would answer.
     namespace: Option<String>,
@@ -58,10 +61,12 @@ impl CheckoutSubject {
             source.source_id.clone(),
             source.source_path.clone(),
         );
-        let diff = source.is_git.then(|| ReadSubject::Project {
-            project_id: source.project_id,
-            repo_path: source.root.clone(),
-            key_namespace: Some(namespace.clone()),
+        let diff = source.is_git.then(|| {
+            Arc::new(ReadSubject::Project {
+                project_id: source.project_id,
+                repo_path: source.root.clone(),
+                key_namespace: Some(namespace.clone()),
+            })
         });
         Self {
             root: source.root,
@@ -200,7 +205,7 @@ impl BoardListFacts {
 /// A run's diffstat, walked off the app lock; `None` for a subject that is
 /// no run, whose row carries no stat of this shape.
 fn run_stat_of(subject: &CheckoutSubject) -> Option<Value> {
-    let Some(ReadSubject::Run { .. }) = subject.diff else {
+    let Some(ReadSubject::Run { .. }) = subject.diff.as_deref() else {
         return None;
     };
     let base_branch = subject.base_branch.as_deref()?;
@@ -415,11 +420,11 @@ impl AppState {
                     root: root.clone(),
                     source_sync_root: None,
                     base_branch: Some(base_branch.clone()),
-                    diff: Some(ReadSubject::Run {
+                    diff: Some(Arc::new(ReadSubject::Run {
                         worktree_path: root,
                         base_sha: active.base_sha.clone(),
                         base_branch,
-                    }),
+                    })),
                     namespace: None,
                     terminal_source: None,
                 },
@@ -432,11 +437,11 @@ impl AppState {
                     root: project.repo_path.clone(),
                     source_sync_root: None,
                     base_branch: None,
-                    diff: Some(ReadSubject::Project {
+                    diff: Some(Arc::new(ReadSubject::Project {
                         project_id: project.id.clone(),
                         repo_path: project.repo_path.clone(),
                         key_namespace: None,
-                    }),
+                    })),
                     namespace: None,
                     terminal_source: None,
                 },
@@ -451,10 +456,10 @@ impl AppState {
                         root: checkout.path.clone(),
                         source_sync_root: None,
                         base_branch: Some(project.base_branch.clone()),
-                        diff: Some(ReadSubject::Worktree {
+                        diff: Some(Arc::new(ReadSubject::Worktree {
                             external: Box::new(checkout.clone()),
                             base_branch: project.base_branch.clone(),
-                        }),
+                        })),
                         namespace: None,
                         terminal_source: None,
                     },
@@ -493,6 +498,14 @@ impl AppState {
                 .unwrap_or(Value::Null);
             Some(self.snapshot_named_branch_row(entity_id, &stat))
         } else {
+            if !self.runs.contains_key(entity_id) {
+                if let Some(Some(row)) = self
+                    .snapshot_ownership_context()
+                    .and_then(|context| context.rendering.external_shared_row(entity_id))
+                {
+                    return Some(row);
+                }
+            }
             self.entity_state_item(entity_id).map(SharedJson::value)
         }
     }

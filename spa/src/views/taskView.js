@@ -10,6 +10,7 @@ import { mountArchivedProjectView } from "../core/archivedProjectView.js";
 
 import { $ } from "../dom.js";
 import { App, go } from "../app.js";
+import { replacePage } from "../core/deviceDialogHistory.js";
 import { hashFromRoute } from "../core/router.js";
 import { mountDeviceNotice, mountDeviceStrip } from "../core/deviceNotice.js";
 import { surfaceContext } from "../core/surfaceContext.js";
@@ -62,7 +63,7 @@ export async function renderTask() {
       id,
       ...(selectedStageId ? { stage: selectedStageId } : {}),
     };
-    history.replaceState(null, "", hashFromRoute(App.route));
+    replacePage(null, hashFromRoute(App.route));
   };
 
   // A task carries exactly one agent session, and the rail beside this page is

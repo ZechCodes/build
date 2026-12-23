@@ -167,3 +167,140 @@ fn physical_capture_and_install_collect_tab_paths_without_polling_agent_status()
     assert!(state.snapshot_path_exists(&root));
     assert_eq!((before.statuses, after.statuses), (0, 0));
 }
+
+fn periodic_publish(app: &AppState) {
+    let candidate = {
+        let _ownership = app.begin_snapshot_ownership();
+        app.capture_periodic_projection().unwrap()
+    };
+    app.publish_prepared_snapshot_projection(candidate.assemble());
+}
+
+fn published_summaries(app: &AppState) -> Value {
+    app.read_view.load().get_owned("board.list", "").unwrap()["workspace_summaries"].clone()
+}
+
+fn check_summary_work(app: &AppState, visits: usize, publish: impl FnOnce()) -> Value {
+    let (_, work) = summary_counts::measure(publish);
+    let published = published_summaries(app);
+    assert_eq!(published, app.board_snapshot()["workspace_summaries"]);
+    assert_eq!((work.inputs, work.renders), (visits, visits), "{work:?}");
+    published
+}
+
+fn summary_row<'a>(summaries: &'a Value, id: &str) -> &'a Value {
+    summaries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["workspace_id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn summary_cache_changes_visit_only_the_changed_workspace() {
+    let (_tmp, mut app, _) = ownership_fixture(16, false);
+    app.initialize_snapshot_projection();
+    let workspace = "workspace-03";
+    let memberships = app.workspace_summary_memberships();
+    let repositories = memberships
+        .iter()
+        .find(|(id, _)| id == workspace)
+        .unwrap()
+        .1
+        .clone();
+    let summary = json!({"pushes": 7, "dirty": false});
+    let entry = || crate::app::board_index::DiffCacheEntry::WorkspaceSummary {
+        workspace_id: workspace.into(),
+        repositories: repositories.clone(),
+        summary: summary.clone(),
+    };
+
+    check_summary_work(&app, 0, || app.publish_owner_snapshot_projection("run-00"));
+    let previous = app.read_view.load();
+    app.install_diff_entry(entry());
+    let installed = check_summary_work(&app, 1, || periodic_publish(&app));
+    assert_eq!(summary_row(&installed, workspace)["work_summary"], summary);
+    let retained = previous.get_owned("board.list", "").unwrap();
+    assert_ne!(
+        summary_row(&retained["workspace_summaries"], workspace)["work_summary"],
+        summary,
+    );
+
+    // Timing a cache entry again does not alter its published input.
+    app.install_diff_entry(entry());
+    check_summary_work(&app, 0, || app.publish_owner_snapshot_projection("run-00"));
+    let keep = memberships
+        .into_iter()
+        .filter(|(id, _)| id != workspace)
+        .collect::<Vec<_>>();
+    app.sync_workspace_summaries(&keep);
+    let evicted = check_summary_work(&app, 1, || app.publish_owner_snapshot_projection("run-00"));
+    assert!(summary_row(&evicted, workspace)["work_summary"].is_null());
+}
+
+fn has_working_blocker(summaries: &Value, workspace: &str) -> bool {
+    summary_row(summaries, workspace)["finish_blockers"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(crate::workspace::FINISH_BLOCKER_AGENT_WORKING))
+}
+
+#[test]
+fn summary_working_roots_track_shared_workspaces_and_layout_fallback() {
+    use crate::harness::{AgentStatus, SessionStatusSnapshot};
+
+    let (_tmp, mut app, _) = ownership_fixture(8, false);
+    let root = app.runs["run-00"].worktree.path.clone();
+    let project = app.projects.project_id_of("run-00").unwrap().to_owned();
+    let (sender, receiver) =
+        tokio::sync::watch::channel(SessionStatusSnapshot::new(AgentStatus::Waiting));
+    app.session_registry.test_insert_tab(
+        crate::app::TabKey::agent(&root, "shared-root-agent"),
+        dictated_agent_tab(
+            &root,
+            "run-00",
+            "shared-root-agent",
+            DictatedSession::reporting(AgentStatus::Waiting).watching_status(receiver),
+        ),
+    );
+    app.initialize_snapshot_projection();
+    let alias = "summary-root-alias";
+    app.workspaces.adopt_root(
+        &project,
+        alias.into(),
+        alias.into(),
+        root,
+        "source-1".into(),
+        false,
+    );
+    let count = app.workspaces.iter().len();
+    check_summary_work(&app, count, || {
+        app.publish_owner_snapshot_projection("run-07")
+    });
+    sender.send_replace(SessionStatusSnapshot::new(AgentStatus::Working));
+
+    let working = check_summary_work(&app, 2, || app.publish_owner_snapshot_projection("run-07"));
+    assert!(has_working_blocker(&working, "workspace-00"));
+    assert!(has_working_blocker(&working, alias));
+    assert!(!has_working_blocker(&working, "workspace-01"));
+    let mut moved = app.workspaces.get(alias).unwrap().clone();
+    moved.root = app.runs["run-01"].worktree.path.clone();
+    moved.directories[0].path = moved.root.clone();
+    app.workspaces.forget(alias);
+    app.workspaces.install_prepared_root_adoption(moved);
+    let moved = check_summary_work(&app, count, || periodic_publish(&app));
+    assert!(has_working_blocker(&moved, "workspace-00"));
+    assert!(!has_working_blocker(&moved, alias));
+
+    sender.send_replace(SessionStatusSnapshot::new(AgentStatus::Waiting));
+    let waiting = check_summary_work(&app, 1, || periodic_publish(&app));
+    assert!(!has_working_blocker(&waiting, "workspace-00"));
+    app.workspaces.forget(alias);
+    let removed = check_summary_work(&app, count - 1, || periodic_publish(&app));
+    assert!(removed
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["workspace_id"] != alias));
+}

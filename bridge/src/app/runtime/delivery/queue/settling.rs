@@ -47,6 +47,10 @@ pub(super) struct SettlingTurns {
 }
 
 impl SettlingTurns {
+    pub(super) fn len(&self) -> usize {
+        self.waiting.len()
+    }
+
     pub(super) fn take_conversation(&mut self, conversation_id: &str) -> Self {
         let (taken, remaining) = std::mem::take(&mut self.waiting)
             .into_iter()

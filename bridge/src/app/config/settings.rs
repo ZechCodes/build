@@ -22,6 +22,8 @@ impl AppState {
     }
 
     pub(in crate::app) fn settings_get_observed(&self, availability: Value) -> Value {
+        #[cfg(test)]
+        crate::app::snapshot_projection::work_counts::settings_render();
         json!({
             "projects_dir": self.projects_dir.display().to_string(),
             "default_harness": self.default_harness,

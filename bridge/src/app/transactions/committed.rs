@@ -1,7 +1,7 @@
 use super::notices::MutationNotice;
 use crate::agent::Agent;
 use crate::app::scopes::ScopeKey;
-use crate::store::{PersistedPlan, PersistedRun, RESIDENT_CONVERSATION_TAIL};
+use crate::store::{PersistedPlan, PersistedRun, RetentionBoundary, RESIDENT_CONVERSATION_TAIL};
 use std::collections::{HashMap, HashSet};
 
 /// Durable owner fields are independent of process lifetime. These records
@@ -80,6 +80,32 @@ impl CommittedEntities {
             for agent in agents {
                 delta.apply_to(&mut agent.thread);
             }
+        }
+    }
+
+    /// A committed prune survives rollback of the next owner save.
+    pub(in crate::app) fn apply_retention_boundary(
+        &mut self,
+        owner: &ScopeKey,
+        conversation_id: &str,
+        boundary: &RetentionBoundary,
+        deleted: usize,
+    ) {
+        let agents = match owner {
+            ScopeKey::Plan(id) => self.plans.get_mut(id).map(|record| &mut record.agents),
+            ScopeKey::Run(id) => self.runs.get_mut(id).map(|record| &mut record.agents),
+            _ => unreachable!("only a plan or run has a checkpoint"),
+        };
+        if let Some(agent) = agents.and_then(|agents| {
+            agents
+                .iter_mut()
+                .find(|agent| agent.id == conversation_id && agent.thread.id == boundary.thread_id)
+        }) {
+            agent.thread.apply_retention_boundary(
+                boundary.history_start_sequence,
+                boundary.high_watermark,
+                deleted,
+            );
         }
     }
 

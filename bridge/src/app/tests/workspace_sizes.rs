@@ -213,6 +213,31 @@ fn a_walk_out_of_budget_can_be_asked_for_again() {
     );
 }
 
+#[test]
+fn an_on_demand_size_walk_bypasses_sweep_backoff() {
+    let (_tmp, state, _project, ws, _task) = linked_workspace();
+    let (_root, checkout) = root_and_checkout(&state, &ws);
+    let output = build_output_in(&checkout);
+    for index in 0..128 {
+        std::fs::write(output.join(index.to_string()), "x").unwrap();
+    }
+    let now = now_ms();
+    let tight = ReclaimPolicy {
+        measure_entries: 100,
+        ..impatient()
+    };
+    AppState::sweep_workspaces(&state, &tight, now);
+    AppState::sweep_workspaces(&state, &impatient(), now + 1);
+    assert!(lifecycle(&state, &ws)["size_bytes"].is_null());
+
+    assert_eq!(
+        queued(&measure_sizes(&state, json!({ "workspace_ids": [ws] }))),
+        vec![ws.clone()]
+    );
+    assert_eq!(walk_everything_queued(&state), 1);
+    assert!(lifecycle(&state, &ws)["size_bytes"].as_u64().unwrap() > 0);
+}
+
 /// A sweep that does not size the workspace keeps the size the tab asked
 /// for, and when it was measured.
 #[test]

@@ -171,10 +171,12 @@ beforeEach(async () => {
   }]));
   holdNext = null;
   held = null;
+  // Start with the sync module so its reads use the mocked device registry
+  // even when this is the first test to load the modules.
+  sync = await import("../src/core/cacheSync.js");
   cache = await import("../src/core/localCache.js");
   changeEvents = await import("../src/core/changeEvents.js");
   trackerCache = await import("../src/core/trackerCache.js");
-  sync = await import("../src/core/cacheSync.js");
 });
 
 afterEach(() => {
@@ -286,7 +288,7 @@ describe("a tracker synced from a bridge that pages", () => {
   it("pulls the list page by page and lands every row in the cache, in order", async () => {
     const seen = watchTheList();
     await boot(PAGING_GREETING);
-    await settle();
+    await passesSettled(sync, "dev-1");
 
     expect(changeEvents.bridgeCapabilities("dev-1").tasks.listPaged).toBe(true);
     expect(lists()).toEqual([

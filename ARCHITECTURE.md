@@ -1896,6 +1896,12 @@ A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
 the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
+Voice tool negotiation uses `voice.tools.v1`. The client can include a
+bounded tool schema in the ticket request. The provider confirms that exact
+schema before the bridge accepts audio. Tool calls use complete arguments
+and a call ID with a deadline. The bridge forwards at most one result for
+each live call. A cancelled or expired call retires its ID on the voice
+stream, and the SPA checks saved permissions before dispatch.
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
 or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.

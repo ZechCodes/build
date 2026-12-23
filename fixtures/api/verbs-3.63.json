@@ -1,6 +1,6 @@
 {
-  "api_version": "3.62.0",
-  "commit": "91531349",
+  "api_version": "3.63.0",
+  "commit": "24b5a63d",
   "generated_by": "scripts/api-verbs-manifest.mjs",
   "verbs": [
     "agent.add",
@@ -130,6 +130,7 @@
     "tasks.counts",
     "tasks.create",
     "tasks.dismiss_ask",
+    "tasks.file",
     "tasks.filterChoices",
     "tasks.get",
     "tasks.list",
@@ -400,6 +401,7 @@
     "tasks.createdUserMentions",
     "tasks.dismiss_ask",
     "tasks.doneSinceLeft",
+    "tasks.file",
     "tasks.filterChoices",
     "tasks.get",
     "tasks.list",

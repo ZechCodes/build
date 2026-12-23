@@ -8,6 +8,82 @@ use super::project_agent::{added_project, rooted, workspace};
 use super::*;
 
 #[test]
+fn ordinary_task_create_keeps_checkpoint_io_off_the_app_lock() {
+    use crate::app::AppMutex;
+    use rusqlite::Connection;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (_repo, app, project) = tracked(directory.path());
+    let store = app.store.clone().unwrap();
+    let wal_state = |connection: &Connection| -> (i64, i64, i64) {
+        connection
+            .query_row("PRAGMA main.wal_checkpoint(NOOP)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+    };
+    let initial_frames = {
+        let writer = store.writer_for_test();
+        writer
+            .execute_batch(
+                "CREATE TABLE checkpoint_fixture (data BLOB);
+                 CREATE TEMP TABLE create_durability (mode INTEGER NOT NULL);
+                 CREATE TEMP TRIGGER observe_create_durability AFTER INSERT ON main.tracker_tasks
+                 BEGIN
+                    INSERT INTO create_durability SELECT synchronous FROM pragma_synchronous;
+                 END;",
+            )
+            .unwrap();
+        let checkpoint: (i64, i64, i64) = writer
+            .query_row("PRAGMA main.wal_checkpoint(TRUNCATE)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(checkpoint, (0, 0, 0));
+        let page_size: i64 = writer
+            .pragma_query_value(None, "page_size", |row| row.get(0))
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO checkpoint_fixture VALUES (zeroblob(?1))",
+                [page_size * 900],
+            )
+            .unwrap();
+        let (busy, frames, backfilled) = wal_state(&writer);
+        assert_eq!((busy, backfilled), (0, 0));
+        assert!((900..1000).contains(&frames), "seeded {frames} WAL frames");
+        frames
+    };
+
+    let app = AppMutex::new(app);
+    let mut app = app.lock().unwrap();
+    let mut previous_frames = initial_frames;
+    for index in 0..40 {
+        filed(&mut app, &project, &format!("WAL probe task {index}"));
+        let writer = store.writer_for_test();
+        let mode: i64 = writer
+            .query_row(
+                "SELECT mode FROM create_durability ORDER BY rowid DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (busy, frames, backfilled) = wal_state(&writer);
+        assert_eq!(mode, 1, "task creation uses synchronous=NORMAL");
+        assert_eq!(busy, 0);
+        assert!(
+            backfilled == 0 && frames >= previous_frames,
+            "app-lock-held NORMAL task create checkpointed the WAL: {previous_frames} → {frames} frames, {backfilled} backfilled"
+        );
+        if frames >= 1000 {
+            return;
+        }
+        previous_frames = frames;
+    }
+    panic!("tasks did not cross SQLite's default auto-checkpoint threshold");
+}
+
+#[test]
 fn task_timeline_cursor_refusals_have_a_typed_recovery_reason() {
     let dir = tempfile::tempdir().unwrap();
     let (_repo, mut app, project_id) = tracked(dir.path());

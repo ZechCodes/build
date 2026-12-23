@@ -8,10 +8,10 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const { createRailWorkItem } = await import("../src/core/railWorkItem.js");
+const { clearCacheScope, releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
 const { createConversationCache } = await import("../src/core/conversationCache.js");
 const { createThreadCache } = await import("../src/core/thread.js");
-const { wipeCache, writeCached } = await import("../src/core/localCache.js");
-const { clearCacheScope, releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
+const { readCanonicalCached, wipeCache, writeCached } = await import("../src/core/localCache.js");
 const { writeRailBoard, writeRailThread, writeRailWorkItem } = await import("./railCacheFixture.js");
 
 const DEVICE = "dev-1";
@@ -65,6 +65,83 @@ beforeEach(async () => {
 });
 
 afterEach(() => records.unwatch());
+
+it.each([
+  ["read", false],
+  ["read", true],
+  ["rowWrite", false],
+])("drops a pending %s when its cache scope retires (cached row: %s)", async (method, hasRow) => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind: "workspace", deviceId: DEVICE };
+  const workspace = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closed";
+  try {
+    await writeCached(scope.address({ entityId: "", kind: "feed" }), { runs: [rowRecord(id)] });
+    if (hasRow) await writeRow(id);
+    const rowAddress = scope.address({ entityId: id, kind: "row" });
+    const before = await readCanonicalCached(rowAddress);
+    const pending = workspace[method](id);
+    releaseScope(DEVICE);
+    await expect(pending).resolves.toBeNull();
+    expect(await readCanonicalCached(rowAddress)).toEqual(before);
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
+
+it("leaves a captured row unchanged when its scope retires before the reply", async () => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind: "workspace", deviceId: DEVICE };
+  const workspace = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closed";
+  const address = scope.address({ entityId: id, kind: "row" });
+  try {
+    await writeCached(address, { ...rowRecord(id), agents: [{ id: "agent", watched: false }] });
+    const before = await readCanonicalCached(address);
+    const captured = await workspace.rowWrite(id);
+    expect(captured).not.toBeNull();
+    releaseScope(DEVICE);
+
+    await workspace.patchAgentIfUnwritten(captured, "agent", (agent) => ({ ...agent, watched: true }));
+
+    expect(await readCanonicalCached(address)).toEqual(before);
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
+
+it.each([
+  { name: "branch row", kind: "branch", recordKind: "row" },
+  { name: "workspace row", kind: "workspace", recordKind: "row" },
+  { name: "workspace board run", kind: "workspace", recordKind: "feed" },
+  { name: "project roster", kind: "project", recordKind: "project-agents" },
+])("leaves the $name unchanged when its scope retires during the patch", async ({ kind, recordKind }) => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind, deviceId: DEVICE };
+  const rail = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closing";
+  const fromFeed = recordKind === "feed";
+  const address = scope.address({ entityId: fromFeed ? "" : id, kind: recordKind });
+  try {
+    const row = { ...rowRecord(id), kind, entity_id: id, agents: [{ id: "agent", watched: false }] };
+    if (recordKind === "project-agents") {
+      row.pinned_agent_id = "agent";
+      await writeCached(scope.address({ entityId: "", kind: "project-agents-support" }), { projectWorkers: true });
+    }
+    await writeCached(address, fromFeed ? { runs: [row] } : row);
+    const before = await readCanonicalCached(address);
+    const captured = await rail.rowWrite(id);
+    expect(captured?.address).toEqual(address);
+
+    const pending = rail.patchAgentIfUnwritten(captured, "agent", (agent) => ({ ...agent, watched: true }));
+    releaseScope(DEVICE);
+    await pending;
+
+    expect(await readCanonicalCached(address)).toEqual(before);
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
 
 describe("a rail waiting for a row of its own", () => {
   // The device-wide watch is the fallback for a route this machine holds no row

@@ -8,10 +8,11 @@ impl AppState {
     /// Registry and lifecycle changes use the full capture instead.
     pub(in crate::app) fn push_facts_incremental_snapshot(
         &self,
+        previous: &Arc<PushFacts>,
         lists: SharedJson,
         owners: &BTreeSet<String>,
     ) -> PushFacts {
-        self.capture_owner_facts(&self.read_view.load().facts, lists, Some(owners), &|id| {
+        self.capture_owner_facts(previous, lists, Some(owners), &|id| {
             self.entity_state_shared_item(id)
         })()
     }
@@ -49,71 +50,18 @@ impl AppState {
             lists,
             ..PushFacts::default()
         };
-        let all;
-        let owners = if let Some(changed) = changed {
-            #[cfg(test)]
-            let _phase = crate::timing::phase_samples::phase("publication.push_facts.clone");
-            snapshot.states = previous.states.clone();
-            snapshot.threads = previous.threads.clone();
-            // External checkout state can reflect a changed agent on the same root.
-            snapshot
-                .states
-                .retain(|owner, _| self.plans.contains_key(owner) || self.runs.contains_key(owner));
-            changed
-        } else {
-            all = self.plans.keys().chain(self.runs.keys()).cloned().collect();
-            &all
-        };
-        #[cfg(test)]
-        let owners_phase = crate::timing::phase_samples::phase("publication.push_facts.owners");
-        for owner in owners {
-            snapshot.states.remove(owner);
-            snapshot.threads.remove(owner);
-            if self.plans.contains_key(owner) || self.runs.contains_key(owner) {
-                {
-                    #[cfg(test)]
-                    let _source = self.runs.contains_key(owner).then(|| {
-                        crate::app::snapshot_projection::work_counts::named_branch::source(
-                            owner,
-                            crate::app::snapshot_projection::work_counts::named_branch::Source::RunState,
-                        )
-                    });
-                    if let Some(state) = state(owner) {
-                        snapshot.states.insert(owner.clone(), state);
-                    }
-                }
-                {
-                    snapshot
-                        .threads
-                        .insert(owner.clone(), self.push_thread_tails(owner, previous));
-                }
-            }
-        }
-        #[cfg(test)]
-        drop(owners_phase);
-        if changed.is_some() {
-            self.refresh_push_thread_sessions(&mut snapshot);
-        }
-        #[cfg(test)]
-        if let Some(changed) = changed {
-            self.verify_reused_push_threads(&snapshot, previous, changed);
-        }
-        let checkouts = self.capture_push_checkouts(&mut snapshot, state);
+        let thread_changes = self.capture_owner_rows(&mut snapshot, previous, changed, state);
+        let layout_reusable = changed.is_some();
+        let checkouts =
+            self.capture_push_checkouts(&mut snapshot, previous, layout_reusable, state);
         let aliases = self.capture_terminal_aliases(previous);
         let tabs = crate::app::runtime::terminals::capture_shell_tab_rows(
             self.session_registry.shell_tabs(),
         );
-        let registry = self
-            .plans
-            .keys()
-            .chain(self.runs.keys())
-            .chain(self.projects.iter().map(|project| &project.id))
-            .chain(self.workspaces.iter().map(|workspace| &workspace.id))
-            .cloned()
-            .collect();
+        let registry = self.capture_entity_registry(previous, layout_reusable);
         let previous = Arc::clone(previous);
         move || {
-            snapshot.assemble_push_checkouts(&previous, checkouts, &tabs);
+            let subject_changes = snapshot.assemble_push_checkouts(&previous, checkouts, &tabs);
             // A checkout with an explicit source wins over a root-only alias.
             for (entity, scope) in aliases {
                 snapshot
@@ -121,9 +69,74 @@ impl AppState {
                     .entry(entity)
                     .or_insert_with(|| Arc::new(json!({"tabs": tabs(&scope)})));
             }
-            snapshot.assemble_push_entities(&previous, registry);
+            snapshot.assemble_push_entities(&previous, registry, thread_changes, subject_changes);
             snapshot
         }
+    }
+
+    fn capture_owner_rows(
+        &self,
+        snapshot: &mut PushFacts,
+        previous: &PushFacts,
+        changed: Option<&BTreeSet<String>>,
+        state: &dyn Fn(&str) -> Option<SharedJson>,
+    ) -> BTreeSet<String> {
+        let all;
+        let owners = if let Some(changed) = changed {
+            snapshot.retain_canonical_owner_rows(previous);
+            changed
+        } else {
+            all = self.plans.keys().chain(self.runs.keys()).cloned().collect();
+            &all
+        };
+        {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("publication.push_facts.owners");
+            for owner in owners {
+                snapshot.states.remove(owner);
+                snapshot.threads.remove(owner);
+                if self.plans.contains_key(owner) || self.runs.contains_key(owner) {
+                    self.capture_owner_row(snapshot, previous, owner, state);
+                }
+            }
+        }
+        let Some(changed) = changed else {
+            return BTreeSet::new();
+        };
+        self.refresh_push_thread_sessions(snapshot);
+        #[cfg(test)]
+        self.verify_reused_push_threads(snapshot, previous, changed);
+        changed
+            .iter()
+            .filter(|owner| {
+                !same_threads(previous.threads.get(*owner), snapshot.threads.get(*owner))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn capture_owner_row(
+        &self,
+        snapshot: &mut PushFacts,
+        previous: &PushFacts,
+        owner: &str,
+        state: &dyn Fn(&str) -> Option<SharedJson>,
+    ) {
+        {
+            #[cfg(test)]
+            let _source = self.runs.contains_key(owner).then(|| {
+                crate::app::snapshot_projection::work_counts::named_branch::source(
+                    owner,
+                    crate::app::snapshot_projection::work_counts::named_branch::Source::RunState,
+                )
+            });
+            if let Some(state) = state(owner) {
+                snapshot.states.insert(owner.to_owned(), state);
+            }
+        }
+        snapshot
+            .threads
+            .insert(owner.to_owned(), self.push_thread_tails(owner, previous));
     }
 
     fn refresh_push_thread_sessions(&self, snapshot: &mut PushFacts) {
@@ -181,6 +194,20 @@ impl AppState {
 }
 
 impl PushFacts {
+    fn retain_canonical_owner_rows(&mut self, previous: &Self) {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("publication.push_facts.clone");
+        self.states = previous.states.clone();
+        self.threads = previous.threads.clone();
+        // External checkout state can reflect a changed agent on the same root.
+        // A checked layout preserves the previously published run and plan IDs.
+        for owner in &previous.checkout_state_ids {
+            #[cfg(test)]
+            tail_tests::record_checkout_state_visit();
+            self.states.remove(owner);
+        }
+    }
+
     pub(in crate::app) fn patch_working_times(
         &mut self,
         owners: &BTreeSet<String>,
@@ -196,6 +223,9 @@ impl PushFacts {
     }
 
     pub(in crate::app) fn set_board_state(&mut self, owner: String, row: SharedJson) {
+        if !self.threads.contains_key(&owner) {
+            self.checkout_state_ids.insert(owner.clone());
+        }
         self.states.insert(owner, row);
     }
 }

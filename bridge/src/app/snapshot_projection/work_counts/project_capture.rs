@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 pub(in crate::app) struct Counts {
     pub captures: usize,
     pub projects: BTreeMap<String, usize>,
+    pub workspace_candidates: usize,
+    pub run_candidates: usize,
 }
 
 thread_local! {
@@ -42,4 +44,20 @@ pub(in crate::app) fn measure<T>(work: impl FnOnce() -> T) -> (T, Counts) {
     let counts = ACTIVE.take().unwrap();
     drop(restore);
     (result, counts)
+}
+
+pub(in crate::app) fn workspace_candidate() {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.workspace_candidates += 1;
+        }
+    });
+}
+
+pub(in crate::app) fn run_candidate() {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.run_candidates += 1;
+        }
+    });
 }

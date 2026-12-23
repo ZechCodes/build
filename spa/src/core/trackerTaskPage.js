@@ -83,7 +83,9 @@ import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadat
 import { patchInnerHtml } from "./domPatch.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
+import { trackDraftInput } from "./draftEdits.js";
 import { createTaskTimelineVisit, createTaskViewportRead, unreadJumpBelow, taskReadingViewport, taskTimelineLandingTop, taskTimelineLandingSpace, clearTaskTimelineLanding } from "./taskTimelineReading.js";
 import { mountTaskCommentBar } from "./taskCommentBar.js";
 import { mountTaskVoice } from "./taskVoice.js";
@@ -273,8 +275,9 @@ export function mountTaskPage(host, options) {
     ...secretFormScope, target: "comment", eligible: () => Boolean(state.task) && !isFinished(state.task) && !archiveView.readOnly(),
     onChange: () => { syncCommentSecrets(); paint(); },
     onAccepted: async (_answer, attempt, current) => {
-      if (state.draft.trim() === attempt.params.body && current()) await clearCommentDraft();
-      void refresh();
+      if (attempt.formDraft?.comment) await commentDraft.settle(attempt.formDraft.comment, current);
+      else if (state.draft.trim() === attempt.params.body && current()) await clearCommentDraft();
+      if (!state.disposed) void refresh();
     },
   });
   const bodyReadingPolicy = anchorTop(".task-timeline > .task-entry[data-key]");
@@ -312,18 +315,12 @@ export function mountTaskPage(host, options) {
     header.reposition();
     scheduleRead();
   });
-  const commentDraft = watchUiState(uiAddress({
-    deviceId: state.deviceId,
-    entityId: state.taskId,
-    view: "tracker-task",
-    kind: "draft",
-    sub: state.projectId,
-  }), (saved) => {
+  const commentDraft = watchTaskCommentDraft(state, state, () => comments, (saved) => {
     if (typeof saved?.body !== "string" || state.disposed) return;
     state.draft = saved.body;
     state.draftOperationId = saved.submittedOperationId || null;
     paint();
-  }, { debounceMs: 180 });
+  });
 
   const groups = () => assignableAgents(state.feed(), state.projectKey);
   const projectWorkspaces = () => (state.feed()?.workspaces || [])
@@ -761,7 +758,7 @@ export function mountTaskPage(host, options) {
     const pending = Boolean(commentSecretsForm.pending());
     const busy = state.sending || commentSecretsForm.busy();
     field.readOnly = terminal || busy || pending;
-    const hasAttachments = state.files.length > 0 || commentSecretsForm.hasContent();
+    const hasAttachments = commentDraft.availableFiles().length > 0 || commentSecretsForm.hasContent();
     voice?.paintSend(send, {
       label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || Boolean(comments?.busy()),
       hasText: Boolean(state.draft.trim()), hasAttachments, takesComments: !terminal,
@@ -1259,7 +1256,7 @@ export function mountTaskPage(host, options) {
   function commentToSend() {
     if (isFinished(state.task) || commentUnavailable()) return null;
     const body = state.draft.trim();
-    const files = comments?.attachments() || [];
+    const files = commentDraft.availableFiles().map(file => file.descriptor);
     if (!body && !files.length && !commentSecretsForm.hasContent()) return null;
     return {
       task_id: state.taskId,
@@ -1268,59 +1265,51 @@ export function mountTaskPage(host, options) {
     };
   }
 
-  async function prepareCommentDraft() {
-    try {
-      await commentDraft.flush();
-    } catch (error) {
-      notifyError("Could not add this comment", messageOf(error));
-      return false;
-    }
-    if (comments?.hasFailed()) {
-      notifyError("Remove the failed attachment before sending this comment.");
-      return false;
-    }
-    return true;
-  }
-
   /** The recording goes with the files; words and secrets stay a draft. */
-  async function sendRecording() {
-    const result = await voice.send();
-    if (!state.draft.trim()) await clearCommentDraft();
-    return result;
+  function sendRecording(recording, send) {
+    if (state.disposed || recording !== voice || !recording.ready()) return false;
+    return recording.send(commentDraft.recording(send));
   }
 
-  /** Answers false when the comment went with its secrets, which refreshes
-   *  the task itself. */
-  async function sendWords(params) {
-    if (await commentSecretsForm.submit(params)) return false;
-    const result = await postComment(params);
-    await clearCommentDraft();
+  async function sendWords(send, params, draft, previousOperation, expectsSecrets, clearUnstored) {
+    const available = await availableCommentDraft(send, draft);
+    const outgoing = withCommentFiles(params, available);
+    if (expectsSecrets || await commentSecretsForm.hasSavedDraft()) {
+      if (state.disposed || !send.accept()) return false;
+      if (await commentSecretsForm.submit(outgoing, { formDraft: { comment: available } }) || expectsSecrets) return false;
+    }
+    if (!outgoing.body && !outgoing.attachments?.length) return false;
+    const submission = await prepareTaskCommentPost(send, available, previousOperation);
+    const result = await postComment(outgoing, commentRecoveryDraft(outgoing, available), submission);
+    await submission.clear(clearUnstored);
+    await commentDraft.sync();
     return result;
   }
 
   function commentDelivery() {
-    if (voice.active()) return voice.ready() && !commentUnavailable() ? sendRecording : null;
+    const recording = voice;
+    if (recording?.active()) return recording.ready() && !commentUnavailable() ? send => sendRecording(recording, send) : null;
     const params = commentToSend();
-    return params && (() => sendWords(params));
+    if (!params) return null;
+    const files = state.files, draft = commentDraft.capture();
+    const operationId = state.draftOperationId, expectsSecrets = commentSecretsForm.hasContent();
+    return (send) => sendWords(send, params, draft, operationId, expectsSecrets, () => {
+      if (!state.disposed && state.files === files && state.draft === draft.body) return clearCommentDraft();
+    });
   }
 
-  async function sendComment() {
-    if (isFinished(state.task) || !await prepareCommentDraft()) return;
+  function sendComment() {
+    if (state.disposed || isFinished(state.task)) return;
+    if (comments?.hasFailed()) {
+      notifyError("Remove the failed attachment before sending this comment.");
+      return;
+    }
     const deliver = commentDelivery();
     if (!deliver) return;
-    state.sending = true;
-    paint();
-    try {
-      const result = await deliver();
-      if (result === false) return;
-      if (result?.phase === "ack") void refresh();
-      else await refresh();
-    } catch (error) {
-      if (!state.disposed) reportCommentFailure(error);
-    } finally {
-      state.sending = false;
-      paint();
-    }
+    return sendTaskComment(state, {
+      flush: commentDraft.flush, deliver, refresh, refused: reportCommentFailure,
+      sending(value) { state.sending = value; if (!state.disposed) paint(); },
+    });
   }
 
   function reportCommentFailure(error) {
@@ -1329,28 +1318,36 @@ export function mountTaskPage(host, options) {
     if (terminal) void refresh();
   }
 
-  async function postComment(params, draft = null) {
-    const operationId = crypto.randomUUID();
-    if (state.draft.trim() === params.body) {
-      await commentDraft.write({ body: state.draft, submittedOperationId: operationId });
-    }
+  async function postComment(params, draft = null, submission = null) {
+    const operationId = submission?.operationId || crypto.randomUUID();
+    if (!submission) await markCurrentComment(params.body, operationId);
     try {
+      submission?.assertCurrent();
+      if (isFinished(state.task)) throw new Error(taskCommentRestriction(state.task));
       return await state.callRpc("tasks.comment", params, {
         operationId,
         owner: { kind: "task-comment", taskId: state.taskId, projectId: state.projectId },
-        draft: draft || {
-          body: params.body,
-          attachments: params.attachments || [],
-          files: state.files.map(({ name, size, mime, descriptor }) => ({ name, size, mime, descriptor, status: "ready" })),
-        },
+        draft: draft || commentRecoveryDraft(params, taskCommentDraftValue(state.draft, state.files)),
       });
     } catch (error) {
-      const operation = commentOperation(operationId);
-      if (!operation || unappliedComment(operation)) await releaseCommentDraft(operationId);
-      const failure = error instanceof Error ? error : new Error(String(error));
-      commentFailures.set(failure, operation);
-      throw failure;
+      throw await releaseFailedComment(error, operationId, submission);
     }
+  }
+
+  function markCurrentComment(body, operationId) {
+    if (state.draft.trim() !== body) return;
+    return commentDraft.mark(operationId);
+  }
+
+  async function releaseFailedComment(error, operationId, submission) {
+    const operation = commentOperation(operationId);
+    if (!operation || unappliedComment(operation)) {
+      if (submission) await submission.release();
+      else await releaseCommentDraft(operationId);
+    }
+    const failure = error instanceof Error ? error : new Error(String(error));
+    commentFailures.set(failure, operation);
+    return failure;
   }
 
   function ownsCommentOperation(row) {
@@ -1395,23 +1392,23 @@ export function mountTaskPage(host, options) {
   }
 
   async function clearCommentDraft() {
-    if (state.draft || state.draftOperationId) await commentDraft.write({ body: "" });
-    if (state.files.length) comments?.clear();
+    if (state.draft || state.draftOperationId || state.files.length) await commentDraft.write({ body: "" });
+    if (!state.disposed && state.files.length) comments?.clear({ saveDraft: false });
   }
 
   async function releaseCommentDraft(operationId) {
     if (state.draftOperationId !== operationId) return;
-    await commentDraft.write({ body: state.draft }).catch(() => {});
+    await commentDraft.release(operationId);
   }
 
   function consumeSubmittedCommentDraft() {
     const operation = submittedComment();
-    if (!operation || consumingCommentDraft) return;
+    if (!operation || consumingCommentDraft || state.sending) return;
     const operationId = operation.operationId;
     consumingCommentDraft = operationId;
     void commentDraft.ready.then(async () => {
-      if (state.disposed || state.draftOperationId !== operationId || !submittedComment()) return;
-      await clearCommentDraft();
+      const current = () => !state.disposed && !state.sending && state.draftOperationId === operationId && Boolean(submittedComment());
+      if (current()) await consumeTaskCommentDraft(state, operation, current);
     }).finally(() => { consumingCommentDraft = null; }).catch(() => {});
   }
 
@@ -1422,7 +1419,7 @@ export function mountTaskPage(host, options) {
     if (state.disposed || !saved || occupied || voice.holds(saved.attachments)) return true;
     state.files = saved.files || [];
     comments?.restoreDraft();
-    await commentDraft.write({ body: saved.body || "" });
+    await commentDraft.write(taskCommentDraftValue(saved.body || "", state.files));
     return true;
   }
 
@@ -1431,16 +1428,15 @@ export function mountTaskPage(host, options) {
     if (isFinished(state.task)) throw new Error("Change the task status before retrying.");
     const draft = row.draft || {};
     const params = { task_id: state.taskId, body: draft.body || "", ...(draft.attachments?.length ? { attachments: draft.attachments } : {}) };
+    const sent = commentDraft.capture();
     try {
       await postComment(params, draft);
     } catch (error) {
       if (!state.disposed) reportCommentFailure(error);
       throw error;
     }
-    voice?.landed(params.attachments);
-    if (state.draft === draft.body) {
-      await clearCommentDraft();
-    }
+    voice?.landed(params.attachments, false);
+    await commentDraft.settle({ body: sent.body, files: draft.files, parts: sent.body.trim() === params.body ? sent.parts : [] });
     void refresh();
   }
 
@@ -1504,8 +1500,9 @@ export function mountTaskPage(host, options) {
       projectOnlySecrets: true, onSecret: commentSecretsForm.open, extraChipsHtml: commentSecretsForm.chipsHtml,
       wireExtraChips: commentSecretsForm.wireChips, hasExtra: commentSecretsForm.hasContent,
       readAttachments: () => state.files,
-      writeAttachments: (entries) => {
+      writeAttachments: (entries, { saveDraft = true } = {}) => {
         state.files = entries;
+        if (saveDraft && !state.disposed) commentDraft.files(entries);
       },
       // The send press turns on once the files in the tray have landed, and
       // off again when the last one is taken out.
@@ -1526,10 +1523,11 @@ export function mountTaskPage(host, options) {
     status.onclick = () => header.openStatus(status);
     form.querySelector("[data-task-comment-discard]").onclick = () => void discardSecretComment();
     syncCommentSecrets();
-    field.oninput = () => {
+    const inputRange = trackDraftInput(field);
+    field.oninput = (event) => {
       state.draft = field.value;
       state.draftOperationId = null;
-      commentDraft.schedule({ body: field.value });
+      commentDraft.type(field.value, inputRange(event));
       syncCommentBox();
     };
     const hasCommentDraft = () => field.value.trim() || comments?.attachments().length || comments?.hasFailed() || commentSecretsForm.hasContent();
@@ -1545,6 +1543,7 @@ export function mountTaskPage(host, options) {
     };
     form.onsubmit = (event) => {
       event.preventDefault();
+      if (state.disposed || !voice) return;
       if (voice.recording()) {
         void voice.stop();
         return;
@@ -1552,10 +1551,13 @@ export function mountTaskPage(host, options) {
       if (!voice.active()) field.focus({ preventScroll: true });
       void sendComment();
     };
+    const queued = error => Boolean(commentFailures.get(error)) && !unappliedComment(commentFailures.get(error));
     voice = mountTaskVoice(form, {
-      inputId: COMMENT_INPUT_ID, state, upload: uploadCommentFile, post: postComment, tray: () => comments,
+      inputId: COMMENT_INPUT_ID, state, upload: uploadCommentFile,
+      post: (params, draft, send) => postTaskRecording(send, params, draft, postComment),
+      tray: () => state.disposed ? null : comments,
       onChange: syncCommentBox,
-      queued: (error) => Boolean(commentFailures.get(error)) && !unappliedComment(commentFailures.get(error)),
+      queued,
     });
   }
 

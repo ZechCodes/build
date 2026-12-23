@@ -106,7 +106,7 @@ describe("sending a recording on a task", () => {
     expect(params).toEqual({ task_id: "task-1", body: "", attachments: [FILE, VOICE] });
     expect(draft.files.map(({ name, status }) => [name, status])).toEqual([["shot.png", "ready"], ["voice-message.webm", "ready"]]);
     expect(upload.mock.calls[0][0]).toBe(voiceFile);
-    expect(tray.clear).toHaveBeenCalledOnce();
+    expect(tray.attachments()).toEqual([]);
     expect(voice.active()).toBe(false);
   });
 
@@ -130,7 +130,7 @@ describe("sending a recording on a task", () => {
     post.mockRejectedValueOnce(new Error("no answer"));
     await expect(voice.send()).rejects.toThrow("no answer");
     expect(voice.active()).toBe(false);
-    expect(tray.clear).toHaveBeenCalledOnce();
+    expect(tray.attachments()).toEqual([]);
   });
 
   it("keeps the recording when its upload fails", async () => {

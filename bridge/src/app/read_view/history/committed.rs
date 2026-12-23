@@ -23,6 +23,9 @@ impl SharedHistory {
         }
         let mut next = self.clone();
         for item in &delta.items {
+            if item.sequence() < next.retained_from {
+                continue;
+            }
             if next
                 .item(item.sequence())
                 .is_none_or(|previous| previous.latest_sequence() < item.latest_sequence())

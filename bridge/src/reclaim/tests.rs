@@ -377,6 +377,102 @@ fn a_size_walk_out_of_budget_is_unmeasured() {
     assert!(record.size_bytes.is_none());
 }
 
+#[test]
+fn a_sweep_does_not_repeat_a_budget_exhausted_size_walk() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let output = checkout.join("node_modules");
+    std::fs::create_dir(&output).unwrap();
+    for index in 0..128 {
+        std::fs::write(output.join(index.to_string()), "x").unwrap();
+    }
+    let now = tomorrow();
+    let policy = ReclaimPolicy::default();
+    let mut subject = subject(&root, &checkout);
+    let first = subject.measure(now, &policy, &tight(100));
+    assert!(first.size_bytes.is_none(), "{first:?}");
+    assert!(!first.reclaimable, "{first:?}");
+    subject.previous = Some(first);
+
+    // With more than enough entries this time, a recorded size would prove
+    // that the second sweep repeated the walk.
+    let nudged = subject.measure(now + 1, &policy, &budget());
+    assert!(nudged.size_bytes.is_none(), "{nudged:?}");
+    assert!(!nudged.reclaimable, "{nudged:?}");
+    assert!(nudged.holds.iter().any(|hold| hold == HOLD_UNMEASURED));
+    subject.previous = Some(nudged);
+
+    // The first retry is after one hour. A second exhausted walk doubles
+    // the wait, so another hourly sweep stays held without walking size.
+    let retry = subject.measure(now + HOUR_MS, &policy, &tight(100));
+    subject.previous = Some(retry);
+    let skipped = subject.measure(now + 2 * HOUR_MS, &policy, &budget());
+    assert!(skipped.size_bytes.is_none(), "{skipped:?}");
+    subject.previous = Some(skipped);
+
+    let later = subject.measure(now + 3 * HOUR_MS, &policy, &budget());
+    assert!(later.size_bytes.is_some(), "{later:?}");
+    assert!(later.reclaimable, "{later:?}");
+}
+
+#[test]
+fn size_backoff_clears_after_a_successful_walk() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let now = tomorrow();
+    let mut record = LifecycleRecord {
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(now - 1), now)),
+        ..LifecycleRecord::default()
+    };
+
+    assert!(subject(&root, &checkout).resize(&mut record, &budget(), now + 1));
+
+    assert_eq!(record.size_measured_at_ms, Some(now + 1));
+    assert!(record.size_retry.is_none(), "successful walk left a retry");
+}
+
+#[test]
+fn size_backoff_allows_a_sweep_after_new_workspace_activity() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let now = tomorrow();
+    let mut subject = subject(&root, &checkout);
+    subject.previous = Some(LifecycleRecord {
+        last_activity_ms: Some(now),
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(now), now)),
+        ..LifecycleRecord::default()
+    });
+    subject.conversation_activity_ms = Some(now + 1);
+    let policy = ReclaimPolicy {
+        idle_after: std::time::Duration::ZERO,
+        ..ReclaimPolicy::default()
+    };
+
+    let record = subject.measure(now + 1, &policy, &budget());
+
+    assert_eq!(record.last_activity_ms, Some(now + 1));
+    assert_eq!(
+        record.size_measured_at_ms,
+        Some(now + 1),
+        "new activity should allow an early size walk: {record:?}"
+    );
+}
+
+#[test]
+fn size_backoff_from_an_older_sweep_yields_to_a_newer_on_demand_size() {
+    let mut swept = LifecycleRecord {
+        size_bytes: Some(10),
+        size_measured_at_ms: Some(100),
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(80), 150)),
+        ..LifecycleRecord::default()
+    };
+    let mut on_demand = LifecycleRecord::default();
+    on_demand.record_size(20, 200);
+
+    swept.keep_newer_size(Some(&on_demand));
+
+    assert_eq!(swept.size_bytes, Some(20));
+    assert_eq!(swept.size_measured_at_ms, Some(200));
+    assert!(swept.size_retry.is_none(), "older sweep left a retry");
+}
+
 /// A stopped daemon stops a walk at its next entry.
 #[test]
 fn a_stop_ends_a_walk() {

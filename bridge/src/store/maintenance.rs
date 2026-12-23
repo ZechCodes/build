@@ -1,8 +1,9 @@
 //! Bounded storage housekeeping on the existing writer, outside application locks.
 
-use super::{StoreError, StoreWriter};
-use rusqlite::{Connection, OptionalExtension, Transaction};
+use super::{Store, StoreError, StoreWriter};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::time::Duration;
+use tokio::sync::watch;
 
 const OPERATION_BATCH: usize = 1000;
 const VACUUM_PAGES: u32 = 32;
@@ -103,7 +104,7 @@ impl StoreWriter {
     pub fn maintain_storage_batch(&self) -> Result<StorageMaintenanceProgress, StoreError> {
         let sync = self.sync_gc_batch(super::sync::now_ms())?;
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (scanned_operations, cleared_deliveries, cleanup_complete) =
             cleanup_batch(&transaction)?;
         transaction.commit()?;
@@ -128,30 +129,38 @@ impl StoreWriter {
             remaining_free_pages,
         })
     }
+}
 
-    /// Owns only the existing writer handle; no application mutex is captured.
+impl Store {
+    /// Capture the store handles before sharing application state. Checkpoint
+    /// scheduling is independent of housekeeping waiting on its writer.
     pub fn spawn_storage_maintenance(&self) -> StorageMaintenanceHandle {
-        let writer = self.clone();
-        let (stop, mut stopped) = tokio::sync::oneshot::channel();
+        let writer = self.writer();
+        let writer_lifetime = writer.connection.clone();
+        let database = self.checkpoint_database.to_path_buf();
+        let (stop, stopped) = watch::channel(());
         let task = tokio::spawn(async move {
-            loop {
-                if stopped.try_recv() != Err(tokio::sync::oneshot::error::TryRecvError::Empty) {
-                    return;
-                }
-                let batch_writer = writer.clone();
-                let result =
-                    tokio::task::spawn_blocking(move || batch_writer.maintain_storage_batch())
-                        .await;
-                let delay = maintenance_delay(result);
-                tokio::select! {
-                    _ = &mut stopped => return,
-                    _ = tokio::time::sleep(delay) => {}
-                }
-            }
+            tokio::join!(
+                run_housekeeping(writer, stopped.clone()),
+                super::wal_checkpoint::run(database, writer_lifetime, stopped),
+            );
         });
         StorageMaintenanceHandle {
             stop: Some(stop),
             task: Some(task),
+        }
+    }
+}
+
+async fn run_housekeeping(writer: StoreWriter, mut stopped: watch::Receiver<()>) {
+    while matches!(stopped.has_changed(), Ok(false)) {
+        let batch_writer = writer.clone();
+        let result =
+            tokio::task::spawn_blocking(move || batch_writer.maintain_storage_batch()).await;
+        let delay = maintenance_delay(result);
+        tokio::select! {
+            _ = stopped.changed() => return,
+            _ = tokio::time::sleep(delay) => {}
         }
     }
 }
@@ -222,7 +231,7 @@ fn maintenance_delay(
 
 /// Dropping cancels future batches; explicit stop gives the current batch a short grace period.
 pub struct StorageMaintenanceHandle {
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    stop: Option<watch::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -608,7 +617,7 @@ mod tests {
     async fn maintenance_worker_can_stop_without_taking_the_application_lock() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::new(directory.path()).unwrap();
-        let worker = store.writer().spawn_storage_maintenance();
+        let worker = store.spawn_storage_maintenance();
         tokio::time::timeout(std::time::Duration::from_secs(2), worker.stop())
             .await
             .unwrap();
@@ -644,7 +653,7 @@ mod tests {
         held.await.unwrap();
         let batch_writer = store.writer();
         let (started, batch_started) = tokio::sync::oneshot::channel();
-        let (stop, mut stopped) = tokio::sync::oneshot::channel();
+        let (stop, stopped) = watch::channel(());
         let task = tokio::spawn(async move {
             let _ = tokio::task::spawn_blocking(move || {
                 let _ = started.send(());
@@ -663,10 +672,7 @@ mod tests {
             Duration::from_secs(4),
             crate::app::shut_down_with_storage_maintenance(&live, Some(worker), || {
                 children_stopped = ResumeRoster::path(directory.path()).exists();
-                children_before_cancel = matches!(
-                    stopped.try_recv(),
-                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-                );
+                children_before_cancel = matches!(stopped.has_changed(), Ok(false));
             }),
         )
         .await

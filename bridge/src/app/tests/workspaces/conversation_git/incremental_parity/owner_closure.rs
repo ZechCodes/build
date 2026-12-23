@@ -326,7 +326,7 @@ fn incremental_owner_closure_actual_source_probe_covers_full_seed() {
     assert_eq!(retained, image(&old, &requests));
 }
 
-fn measure_owner_and_task(size: usize) -> (work::Counts, work::Counts) {
+fn measure_owner_task_and_periodic(size: usize) -> [work::Counts; 3] {
     let (_tmp, mut app) = count_fixture(size);
     let requests = requests(&app);
     let old = app.read_view.load();
@@ -360,80 +360,108 @@ fn measure_owner_and_task(size: usize) -> (work::Counts, work::Counts) {
         .iter()
         .any(|row| row["task_id"] == "closure-task" && row["title"] == "new closure task"));
     assert_global_reference(&app, &root, &requests);
-    (owner, task)
+    let (_, periodic) = work::measure(|| {
+        let context = app.begin_snapshot_ownership();
+        let projection = app.capture_periodic_projection().unwrap();
+        drop(context);
+        app.publish_prepared_snapshot_projection(projection.assemble());
+    });
+    assert!(output(&periodic).dirty.is_empty());
+    assert_eq!(output(&periodic).active, ids(&["run-01", "run-02"]));
+    assert_global_reference(&app, &app.read_view.load(), &requests);
+    [owner, task, periodic]
 }
 
-fn assert_complete_source_coverage(size: usize, label: &str, count: &work::Counts) {
-    eprintln!("{size} {label}: {count:?}");
-    assert!(count.index_builds > 0 && count.discoveries > 0);
-    let index_visits = (0..size)
-        .map(|number| (format!("run-{number:02}"), count.index_builds))
-        .collect::<BTreeMap<_, _>>();
-    let discovery_visits = (0..size)
-        .map(|number| (format!("run-{number:02}"), count.discoveries))
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(count.indexed_by_owner, index_visits);
-    assert_eq!(count.discovered_by_owner, discovery_visits);
-    assert_eq!(count.index_owners, size * count.index_builds);
-    assert_eq!(count.discovery_owners, size * count.discoveries);
-    assert_eq!(count.registry_tabs, count.discoveries);
-}
-
-fn assert_once_only_work(size: usize, label: &str, count: &work::Counts) {
-    assert!(count.index_owners > 0 && count.discovery_owners > 0 && count.registry_tabs > 0);
-    assert_eq!(
-        count.index_builds, 1,
-        "{size} {label}: repeated actual index construction"
-    );
-    assert_eq!(
-        count.index_owners, size,
-        "{size} {label}: actual index source owner visits"
-    );
-    assert_eq!(
-        count.discoveries, 1,
-        "{size} {label}: repeated active discovery"
-    );
-    assert_eq!(
-        count.discovery_owners, size,
-        "{size} {label}: actual active-source owner visits"
-    );
-    assert_eq!(
-        count.registry_tabs, 1,
-        "{size} {label}: actual retained-tab source visits"
-    );
-    let expected_visits = (0..size)
+fn assert_one_live_discovery(size: usize, count: &work::Counts) {
+    assert_eq!(count.discoveries, 1);
+    assert_eq!(count.discovery_owners, size);
+    assert_eq!(count.registry_tabs, 1);
+    let expected = (0..size)
         .map(|number| (format!("run-{number:02}"), 1))
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(
-        count.indexed_by_owner, expected_visits,
-        "complete actual index-owner traversal"
-    );
-    assert_eq!(
-        count.discovered_by_owner, expected_visits,
-        "complete actual discovery-owner traversal"
-    );
+    assert_eq!(count.discovered_by_owner, expected);
 }
 
 #[test]
-fn incremental_owner_closure_builds_and_discovers_once_for_owner_and_task() {
-    let mut measured = Vec::new();
-    for size in [32, 200] {
-        let (owner, task) = measure_owner_and_task(size);
-        measured.push((size, owner, task));
-    }
-    // Print and prove complete source coverage for ALL cohorts before any
-    // optimization bound can fail the RED run at its first cohort.
-    for (size, owner, task) in &measured {
-        for (label, count) in [("owner", owner), ("task", task)] {
-            assert_complete_source_coverage(*size, label, count);
+fn incremental_owner_closure_reuses_indexes_for_owner_task_and_periodic() {
+    let measured = [32, 200].map(|size| (size, measure_owner_task_and_periodic(size)));
+    // Run every producer and validate its wire results before asserting the
+    // bounds so the baseline records all measured cohorts.
+    for (size, counts) in measured {
+        for (label, count) in ["owner", "task", "periodic"].into_iter().zip(counts) {
+            eprintln!("{size} {label}: {count:?}");
+            assert_one_live_discovery(size, &count);
+            assert_eq!(
+                count.index_builds, 0,
+                "{size} {label}: rebuilt accepted index"
+            );
+            assert_eq!(
+                count.index_owners, 0,
+                "{size} {label}: reindexed unrelated owners"
+            );
+            assert!(count.indexed_by_owner.is_empty());
         }
     }
-    // Both sizes and both real producer semantics are checked before work RED.
-    for (size, owner, task) in measured {
-        for (label, count) in [("owner", owner), ("task", task)] {
-            assert_once_only_work(size, label, &count);
-        }
-    }
+}
+
+fn assert_rebuilt_owner_index(app: &AppState, expected_active: &[&str]) {
+    let (_, rebuilt) = work::measure(|| app.publish_owner_snapshot_projection("run-00"));
+    assert!(
+        rebuilt.outputs.is_empty(),
+        "owner shape must use full publication"
+    );
+    assert_eq!(rebuilt.index_builds, 1);
+    assert_eq!(rebuilt.index_owners, app.runs.len());
+    assert_eq!(active(&app.read_view.load()), &ids(expected_active));
+
+    let warm = publish(app, "run-00");
+    assert_eq!(output(&warm).active, ids(expected_active));
+    assert_eq!(warm.index_builds, 0, "the fallback seeds the next index");
+    assert_eq!(warm.index_owners, 0);
+    assert_global_reference(app, &app.read_view.load(), &requests(app));
+}
+
+#[test]
+fn owner_layout_indexes_follow_added_moved_aliased_and_removed_owners() {
+    let (_tmp, mut app) = count_fixture(4);
+    let owner = "run-added";
+    let project = app.projects.project_id_of("run-02").unwrap().to_owned();
+    let mut added = crate::orchestrator::ActiveRun::workspace_conversation(
+        crate::run::RunId::new(owner),
+        "owner sharing the working root".into(),
+        app.runs["run-02"].worktree.path.clone(),
+        Default::default(),
+    );
+    added.agents.add(owner, Default::default(), CLOCK);
+    app.board.attention_mut().restore_entity_clocks(
+        owner.into(),
+        CLOCK.into(),
+        CLOCK.into(),
+        CLOCK.into(),
+        crate::app::run_state_str(&added.run.state),
+    );
+    app.projects.bind_entity(owner.into(), project);
+    app.runs.insert(owner.into(), added);
+    assert_rebuilt_owner_index(&app, &["run-01", "run-02", owner]);
+
+    let moved = app.runs["run-03"].worktree.path.clone();
+    app.runs.get_mut(owner).unwrap().worktree.path = moved;
+    assert_rebuilt_owner_index(&app, &["run-01", "run-02"]);
+
+    let canonical = agent_id(&app, "run-02");
+    app.runs
+        .get_mut(owner)
+        .unwrap()
+        .agents
+        .iter_mut()
+        .next()
+        .unwrap()
+        .bind_conversation(&canonical);
+    assert_rebuilt_owner_index(&app, &["run-01", "run-02", "run-03", owner]);
+
+    app.runs.remove(owner).unwrap();
+    assert_rebuilt_owner_index(&app, &["run-01", "run-02"]);
+    assert!(app.read_view.load().facts.state_for_test(owner).is_none());
 }
 
 #[test]

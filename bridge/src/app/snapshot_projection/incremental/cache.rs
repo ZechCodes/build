@@ -1,20 +1,30 @@
+use super::super::task_observations::TaskSources;
+use super::item_order::ItemOrder;
 use super::layout::Layout;
 use super::owner_inputs::OwnerInputs;
-use super::rows::{self, Row, TaskRow};
+use super::rows::{self, Row};
 use super::*;
+
+mod workspace_join;
+use workspace_join::WorkspaceJoin;
 
 #[derive(Clone, Default)]
 pub(in crate::app) struct GlobalProjection {
     pub(super) layout: Option<Arc<Layout>>,
     pub(super) structure: Option<Arc<crate::app::workspaces::ProjectionStructure>>,
+    pub(super) external_rows: Option<Arc<crate::app::board::views::ExternalRows>>,
     pub(super) board_fields: BTreeMap<String, SharedJson>,
     pub(super) runs: Vec<Row>,
     pub(super) winners: Vec<Row>,
     pub(super) captures: Vec<Row>,
     pub(super) projects: Vec<Row>,
-    pub(super) workspaces: Vec<Row>,
-    pub(super) summaries: Vec<Row>,
-    pub(super) tasks: Vec<TaskRow>,
+    pub(super) workspaces: Arc<Vec<Row>>,
+    pub(super) workspace_join: WorkspaceJoin,
+    pub(super) summaries: Arc<Vec<Row>>,
+    pub(super) summary_array: SharedJson,
+    pub(super) summary_state: Option<Arc<super::summaries::SummaryInputs>>,
+    pub(super) task_sources: TaskSources,
+    pub(super) item_order: ItemOrder,
     pub(super) active_owners: BTreeSet<String>,
     pub(super) owner_inputs: Arc<OwnerInputs>,
     pub(super) owner_sessions: Arc<BTreeMap<String, crate::session_summary::SessionSummary>>,
@@ -23,6 +33,23 @@ pub(in crate::app) struct GlobalProjection {
 }
 
 impl GlobalProjection {
+    pub(super) fn replace_workspace_row(&mut self, position: usize, row: Row) {
+        if self.workspaces[position].id == row.id {
+            self.mark_workspace_join_changed(&row.id);
+        } else {
+            self.invalidate_workspace_join();
+        }
+        Arc::make_mut(&mut self.workspaces)[position] = row;
+    }
+
+    pub(super) fn mark_workspace_join_changed(&mut self, workspace_id: &str) {
+        self.workspace_join.mark_changed(workspace_id);
+    }
+
+    pub(super) fn invalidate_workspace_join(&mut self) {
+        self.workspace_join = WorkspaceJoin::default();
+    }
+
     pub(super) fn patch_working_times(
         &mut self,
         owners: &BTreeSet<String>,
@@ -31,9 +58,16 @@ impl GlobalProjection {
         if owners.is_empty() {
             return;
         }
-        for row in self.runs.iter_mut().chain(&mut self.winners) {
+        for row in self.runs.iter_mut().filter(|row| owners.contains(&row.id)) {
+            *row = row.patch(&mut |value| patch.apply(value).unwrap_or_else(|| value.clone()));
+        }
+        for position in 0..self.winners.len() {
+            let row = &self.winners[position];
             if owners.contains(&row.id) {
-                *row = row.patch(&mut |value| patch.apply(value).unwrap_or_else(|| value.clone()));
+                if let Some(value) = patch.apply(&row.value) {
+                    let updated = row.patch(&mut |_| value.clone());
+                    self.replace_winner(position, updated);
+                }
             }
         }
     }
@@ -80,9 +114,18 @@ impl GlobalProjection {
         &self,
         patch: &mut impl FnMut(&SharedJson) -> SharedJson,
     ) -> Self {
+        let workspace_join = self.workspace_join.patch(patch);
+        let workspaces = self.patch_workspace_rows(patch);
+        let summaries = self.patch_summary_rows(patch);
+        let (summary_array, summary_state) = if Arc::ptr_eq(&summaries, &self.summaries) {
+            (self.summary_array.clone(), self.summary_state.clone())
+        } else {
+            (rows::array(&summaries), None)
+        };
         Self {
             layout: self.layout.clone(),
             structure: self.structure.clone(),
+            external_rows: self.external_rows.clone(),
             board_fields: self
                 .board_fields
                 .iter()
@@ -92,16 +135,13 @@ impl GlobalProjection {
             winners: self.winners.iter().map(|row| row.patch(patch)).collect(),
             captures: self.captures.iter().map(|row| row.patch(patch)).collect(),
             projects: self.projects.iter().map(|row| row.patch(patch)).collect(),
-            workspaces: self.workspaces.iter().map(|row| row.patch(patch)).collect(),
-            summaries: self.summaries.iter().map(|row| row.patch(patch)).collect(),
-            tasks: self
-                .tasks
-                .iter()
-                .map(|row| TaskRow {
-                    value: patch(&row.value),
-                    ..row.clone()
-                })
-                .collect(),
+            workspaces,
+            workspace_join,
+            summaries,
+            summary_array,
+            summary_state,
+            task_sources: self.task_sources.clone(),
+            item_order: self.item_order.patch(patch),
             active_owners: self.active_owners.clone(),
             owner_inputs: self.owner_inputs.clone(),
             owner_sessions: self.owner_sessions.clone(),
@@ -110,49 +150,47 @@ impl GlobalProjection {
         }
     }
 
-    pub(super) fn board(&self) -> SharedJson {
+    fn patch_workspace_rows(
+        &self,
+        patch: &mut impl FnMut(&SharedJson) -> SharedJson,
+    ) -> Arc<Vec<Row>> {
+        let mut workspaces = Arc::clone(&self.workspaces);
+        for (position, row) in self.workspaces.iter().enumerate() {
+            let next = row.patch(patch);
+            if !next.value.ptr_eq(&row.value) {
+                Arc::make_mut(&mut workspaces)[position] = next;
+            }
+        }
+        workspaces
+    }
+
+    pub(super) fn board(&mut self) -> SharedJson {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.board_json");
         let mut fields = self.board_fields.clone();
         fields.insert("runs".into(), rows::array(&self.runs));
-        fields.insert("workspace_summaries".into(), rows::array(&self.summaries));
+        fields.insert("workspace_summaries".into(), self.summary_array.clone());
         #[cfg(test)]
         let _item_order_phase =
             crate::timing::phase_samples::phase("publication.incremental.item_order");
-        let mut items = self
-            .winners
-            .iter()
-            .chain(&self.captures)
-            .map(|row| (row.anchor.as_deref(), row.value.clone()))
-            .chain(
-                self.tasks
-                    .iter()
-                    .map(|row| (row.source["anchor"].as_str(), row.value.clone())),
-            )
-            .collect::<Vec<_>>();
-        items.sort_by(|(left, _), (right, _)| crate::branch::compare_anchors(*left, *right));
+        let items = self.item_order.array();
         #[cfg(test)]
         drop(_item_order_phase);
-        fields.insert(
-            "items".into(),
-            SharedJson::array(items.into_iter().map(|(_, value)| value)),
-        );
+        fields.insert("items".into(), items);
         SharedJson::object(fields)
     }
 
-    pub(super) fn lists(&self) -> SharedJson {
+    pub(super) fn lists(&mut self) -> SharedJson {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.list_json");
+        self.workspace_join = self.workspace_join.refresh(self);
         SharedJson::object([
             ("projects".into(), rows::array(&self.projects)),
             (
                 "environments".into(),
                 self.board_fields["environments"].clone(),
             ),
-            (
-                "workspaces".into(),
-                rows::push_workspaces(&self.workspaces, &self.summaries),
-            ),
+            ("workspaces".into(), self.workspace_join.values()),
             (
                 "usage_limits".into(),
                 self.board_fields["usage_limits"].clone(),
@@ -161,7 +199,7 @@ impl GlobalProjection {
     }
 
     pub(super) fn publish(
-        &self,
+        &mut self,
         inputs: ListInputs,
         mut delta: SnapshotDelta,
         previous: &ReadView,
@@ -285,4 +323,13 @@ pub(super) fn split_items(items: Option<Value>) -> (HashMap<String, Row>, Vec<Ro
         }
     }
     (winners, captures)
+}
+
+impl GlobalProjection {
+    pub(in crate::app) fn memory_counts(&self) -> [(&'static str, usize); 2] {
+        [
+            ("projection_run_rows", self.runs.len() + self.winners.len()),
+            ("projection_workspace_rows", self.workspaces.len()),
+        ]
+    }
 }

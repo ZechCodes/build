@@ -28,13 +28,28 @@ impl AppState {
         crate::app::snapshot_projection::work_counts::project_capture::capture();
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.project_rows.capture");
-        let workspace_counts = self.project_workspace_counts();
+        let ownership = self.snapshot_ownership_context();
+        let mut workspace_counts = None;
         self.projects
             .iter()
             .map(|project| {
                 #[cfg(test)]
                 crate::app::snapshot_projection::work_counts::project_capture::project(&project.id);
-                let conversation = self.project_snapshot_conversation_run(&project.id);
+                let (workspaces, conversation) = ownership
+                    .as_ref()
+                    .and_then(|context| context.project_list_shape(&project.id))
+                    .map(|(workspaces, owner)| (workspaces, owner.map(str::to_owned)))
+                    .unwrap_or_else(|| {
+                        let workspaces = workspace_counts
+                            .get_or_insert_with(|| self.project_workspace_counts())
+                            .get(project.id.as_str())
+                            .copied()
+                            .unwrap_or_default();
+                        (
+                            workspaces,
+                            self.project_snapshot_conversation_run(&project.id),
+                        )
+                    });
                 let scope = crate::compaction::CompactionScope::Project(project.id.clone());
                 let (open_tasks, total_tasks) = self.project_task_counts_of(project);
                 ProjectListRow {
@@ -57,10 +72,7 @@ impl AppState {
                     device: self.device_name.clone(),
                     open_tasks,
                     total_tasks,
-                    workspaces: workspace_counts
-                        .get(project.id.as_str())
-                        .copied()
-                        .unwrap_or_default(),
+                    workspaces,
                     name: project.name.clone(),
                     repo_path: project.home_path.clone(),
                     worktrees_root: self.project_worktrees_root(&project.id),

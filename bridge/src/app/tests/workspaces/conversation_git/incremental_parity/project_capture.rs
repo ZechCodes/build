@@ -266,3 +266,150 @@ fn incremental_project_capture_failed_owner_and_stale_delta_leave_accepted_rows(
     assert_reference(&app, &app.read_view.load(), &requests);
     assert_eq!(retained, image(&old, &requests));
 }
+
+fn scoped_projects(app: &AppState) -> (Vec<Value>, work::Counts) {
+    let _ownership = app.begin_snapshot_ownership();
+    work::measure(|| render_native_projects(app))
+}
+
+fn render_native_projects(app: &AppState) -> Vec<Value> {
+    app.project_list_rows()
+        .iter()
+        .map(|row| row.render_observed(Value::Null, None))
+        .collect()
+}
+
+fn check_project_index(app: &AppState) -> Vec<Value> {
+    // An ad hoc list without a projection scope exercises the original scans.
+    let (fallback, fallback_work) = work::measure(|| render_native_projects(app));
+    assert!(fallback_work.workspace_candidates > 0);
+    assert!(fallback_work.run_candidates > 0);
+
+    let (actual, work) = scoped_projects(app);
+    assert_eq!(actual, fallback);
+    assert_eq!(
+        (work.workspace_candidates, work.run_candidates),
+        (0, 0),
+        "{work:?}"
+    );
+    actual
+}
+
+fn native_project<'a>(rows: &'a [Value], project: &str) -> &'a Value {
+    rows.iter()
+        .find(|row| row["project_id"] == project)
+        .unwrap()
+}
+
+#[test]
+fn project_capture_indexes_canonical_scratch_precedence_across_run_changes() {
+    let (tmp, mut app, _) = ownership_fixture(12, false);
+    let first = app.projects.project_id_of("run-00").unwrap().to_owned();
+    let other = tmp.path().join("second-project");
+    std::fs::create_dir_all(&other).unwrap();
+    let second = app.add_project(other, "main".into());
+    app.initialize_snapshot_projection();
+    let canonical = tmp.path().join("observed-scratch");
+    let alias = tmp.path().join("scratch-alias");
+    app.record_snapshot_root_observation(&alias, &canonical);
+    for id in [&first, &second] {
+        let scratch = crate::app::projects::scratch_dir_for_project(
+            &app.state_root,
+            app.projects.get(id).unwrap(),
+        );
+        app.record_snapshot_root_observation(&scratch, &canonical);
+    }
+    // The original traversal can prefer an earlier unbound run over the
+    // project-bound one. A bound run remains ineligible for other projects.
+    let winners = app.runs.keys().take(3).cloned().collect::<Vec<_>>();
+    for id in &winners {
+        app.runs.get_mut(id).unwrap().worktree.path = alias.clone();
+    }
+    app.projects.bind_entity(winners[0].clone(), second.clone());
+    app.projects.unbind_entity(&winners[1]);
+    app.projects.bind_entity(winners[2].clone(), first.clone());
+    app.publish_snapshot_projection();
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["entity_id"], winners[1]);
+    assert_eq!(native_project(&rows, &second)["entity_id"], winners[0]);
+
+    app.runs.get_mut(&winners[1]).unwrap().worktree.path = tmp.path().join("different-root");
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["entity_id"], winners[2]);
+    assert_eq!(native_project(&rows, &second)["entity_id"], winners[0]);
+    app.publish_snapshot_projection();
+
+    let removed = app.runs.remove(&winners[2]).unwrap();
+    app.runs.get_mut(&winners[0]).unwrap().run.state = crate::run::RunState::Archived;
+    let rows = check_project_index(&app);
+    assert!(native_project(&rows, &first)["entity_id"].is_null());
+    assert!(native_project(&rows, &second)["entity_id"].is_null());
+    app.publish_snapshot_projection();
+
+    app.runs.insert(winners[2].clone(), removed);
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["entity_id"], winners[2]);
+}
+
+#[test]
+fn project_capture_updates_counts_when_workspace_identity_or_membership_changes() {
+    let (tmp, mut app, _) = ownership_fixture(12, false);
+    let first = app.projects.project_id_of("run-00").unwrap().to_owned();
+    let other = tmp.path().join("second-project");
+    std::fs::create_dir_all(&other).unwrap();
+    let second = app.add_project(other, "main".into());
+    let (cold, counts) = scoped_projects(&app);
+    assert_eq!(cold, render_native_projects(&app));
+    assert!(counts.workspace_candidates > 0 && counts.run_candidates > 0);
+    app.initialize_snapshot_projection();
+    let baseline = check_project_index(&app);
+    let count = native_project(&baseline, &first)["workspaces"]
+        .as_u64()
+        .unwrap();
+    let alias = tmp.path().join("own-checkout-alias");
+    let own_root = app.projects.get(&first).unwrap().repo_path.clone();
+    let canonical = app.snapshot_root(&own_root);
+    app.record_snapshot_root_observation(&alias, &canonical);
+    let id = "project-count-alias";
+    let mut workspace = app.workspaces.adopt_root(
+        &first,
+        id.into(),
+        id.into(),
+        alias,
+        "source-1".into(),
+        false,
+    );
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["workspaces"], count);
+    app.publish_snapshot_projection();
+
+    let index = app
+        .projects
+        .iter()
+        .position(|project| project.id == first)
+        .unwrap();
+    app.projects.at_mut(index).repo_path = tmp.path().join("another-checkout-root");
+    let rows = check_project_index(&app);
+    // The initial checkout row and its alias both count when the root moves.
+    assert_eq!(native_project(&rows, &first)["workspaces"], count + 2);
+    app.projects.at_mut(index).repo_path = own_root;
+
+    // A managed workspace counts even at the project's canonical checkout.
+    workspace.managed = true;
+    app.workspaces.forget(id);
+    app.workspaces
+        .install_prepared_root_adoption(workspace.clone());
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["workspaces"], count + 1);
+    app.publish_snapshot_projection();
+
+    workspace.project_id = second.clone();
+    app.workspaces.forget(id);
+    app.workspaces.install_prepared_root_adoption(workspace);
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &first)["workspaces"], count);
+    assert_eq!(native_project(&rows, &second)["workspaces"], 1);
+    app.workspaces.forget(id);
+    let rows = check_project_index(&app);
+    assert_eq!(native_project(&rows, &second)["workspaces"], 0);
+}

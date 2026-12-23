@@ -193,16 +193,25 @@ for (const warmRunCache of [false, true]) {
         const { cache } = window.__layoutModules;
         const address = { deviceId: "directory-refresh", entityId: "workspace-run" };
         if (!warmRunCache) await cache.deleteCached(["status", "log"].map((kind) => ({ ...address, kind })));
-        // A review reply can invalidate history and request it again. Hold it
-        // on the warm path so that refresh cannot mask the optional mount pull.
-        window.__holdReboundReview = warmRunCache;
+        // Keep review refreshes from changing the log while this fixture
+        // checks the mount pull and the two subsequent cache notifications.
+        window.__holdReboundReview = true;
         window.__beta = document.querySelector('[data-surface="b"]');
       }, warmRunCache);
       await page.evaluate(() => window.__writeWorkspace(window.__workspace.directories.filter((dir) => dir.source_id !== "a")));
       await page.locator('[data-directory="a"]').waitFor({ state: "detached" });
-      // Only the deliberately emptied cache guarantees a pull. Let that miss
-      // reach the reader before publishing, so this case stays cold on startup.
-      if (!warmRunCache) await page.waitForFunction(() => window.__calls.some((call) => call.method === "git.log" && call.params.source_id === "b" && call.params.entity_id === "workspace-run"), null, { timeout: 3000 });
+      if (!warmRunCache) {
+        // Let the cold pull commit its reply before publishing fixture history.
+        await page.waitForFunction(async () => {
+          const pulled = window.__calls.some((call) => call.method === "git.log"
+            && call.params.source_id === "b" && call.params.entity_id === "workspace-run");
+          if (!pulled) return false;
+          const { cache } = window.__layoutModules;
+          const address = { deviceId: "directory-refresh", entityId: "workspace-run" };
+          const [status, log] = await Promise.all(["status", "log"].map((kind) => cache.readCached({ ...address, kind })));
+          return Boolean(status && log && !status.value.stale && !log.value.stale);
+        }, null, { timeout: 3000 });
+      }
       // Observe the new cache subscription, rather than a conditional startup
       // RPC. Publish a second log after the first paint to exercise live writes.
       for (const hash of ["b".repeat(40), "c".repeat(40)]) {

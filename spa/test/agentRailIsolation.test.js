@@ -240,17 +240,22 @@ describe("agent rail chat ownership", () => {
     let openedDb;
     const originalTransaction = IDBDatabase.prototype.transaction;
     const transaction = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (...args) {
-      openedDb = this;
+      if (this.name === "build-cache") openedDb = this;
       return originalTransaction.apply(this, args);
     });
+    const waitForChat = (title, reply) => painted(() =>
+      host().querySelector(".rail-who")?.title === title && host().textContent.includes(reply), host());
     try {
       await mountBranch();
+      await waitForChat("Fix login redirect", "Cached first reply");
       expect(host().querySelector(".rail-who").title).toBe("Fix login redirect");
       expect(host().textContent).toContain("Cached first reply");
       expect(openedDb).toBeDefined();
 
       setContextOffline(DEVICE_ID, { offline: true });
+      const closed = new Promise((resolve) => openedDb.addEventListener("close", resolve, { once: true }));
       forceCloseDatabase(openedDb);
+      await closed;
       await flush();
       expect(canAnswer(device())).toBe(false);
       expect(host().querySelector(".rail-who").title).toBe("Fix login redirect");
@@ -263,12 +268,10 @@ describe("agent rail chat ownership", () => {
         { type: "message", data: { sequence: 2, role: "agent", body: "Refilled after reconnect" } },
       );
       await writeRailWorkItem(payload, { deviceId: DEVICE_ID });
-      await flush();
 
-      await vi.waitFor(() => {
-        expect(host().querySelector(".rail-who").title).toBe("Fixed login redirect");
-        expect(host().textContent).toContain("Refilled after reconnect");
-      });
+      await waitForChat("Fixed login redirect", "Refilled after reconnect");
+      expect(host().querySelector(".rail-who").title).toBe("Fixed login redirect");
+      expect(host().textContent).toContain("Refilled after reconnect");
     } finally {
       transaction.mockRestore();
     }

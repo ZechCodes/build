@@ -448,8 +448,12 @@ fn independent_task_dependency_updates_native_reads_without_widening_workspace_w
     eprintln!(
         "independent linked Task selected workspace work: control={control:?} enabled={enabled:?}"
     );
-    assert_eq!(control.registry_scans, 1, "control used a full fallback");
-    assert_eq!(enabled.registry_scans, 1, "enabled used a full fallback");
+    assert_eq!(control.registry_scans, 0, "control scanned the registry");
+    assert_eq!(enabled.registry_scans, 0, "enabled scanned the registry");
+    assert_eq!(
+        enabled.registry_rows, control.registry_rows,
+        "linked Task metadata widened workspace selection"
+    );
     assert_eq!(
         enabled.base_renders, control.base_renders,
         "linked Task metadata widened workspace base rendering"

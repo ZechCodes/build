@@ -142,9 +142,15 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
     parts = draftBodyParts(draft);
     paint(draft);
   }, { debounceMs: 180, active, combine: combineDraftEdits, store: commentDraftStore, observe: syncFiles });
-  const schedule = edit => writer.schedule({ edits: [{ owner, sequence: ++sequence, edit }] });
+  const batch = edit => ({ edits: [{ owner, sequence: ++sequence, edit }] });
+  const schedule = edit => writer.schedule(batch(edit));
   const sync = () => state.disposed ? undefined : writer.refresh();
   const capture = () => ({ ...taskCommentDraftValue(draftState.draft, draftState.files), parts });
+  const editBody = (body, selection) => editDraftBody(parts, body, text => {
+    const start = offset;
+    offset += text.length;
+    return { id: owner, start, text };
+  }, selection);
 
   return {
     ...writer, sync,
@@ -161,12 +167,17 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
         ? { ...held, submittedOperationId: operationId, submittedClaim: { operationId, parts: draft.parts } } : held, active);
     },
     release: operationId => settleDraft(address, active, operationId, [], false).catch(() => {}),
+    write(value) {
+      const nextParts = editBody(value.body, { replace: true });
+      const files = value.files || [];
+      const edit = editConversationDraft({ attachments: known }, { attachments: files }, parts, nextParts);
+      parts = nextParts;
+      known = files;
+      fileEdits.push({ sequence: sequence + 1, edit: edit.attachments });
+      return writer.write(batch(edit), { includePending: true });
+    },
     type(body, selection) {
-      const next = editDraftBody(parts, body, text => {
-        const start = offset;
-        offset += text.length;
-        return { id: owner, start, text };
-      }, selection);
+      const next = editBody(body, selection);
       if (next === parts) return;
       schedule(editConversationDraft({}, {}, parts, next));
       parts = next;

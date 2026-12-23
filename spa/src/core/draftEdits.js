@@ -207,7 +207,7 @@ function applyJoin(held, join) {
 
 function mergeDraft(held = {}, value) {
   if (!value.edits) return value;
-  let draft = value.replacement || held;
+  let draft = held;
   const applied = { ...held.appliedDraftEdits };
   for (const { owner, sequence, edit, join } of value.edits) {
     // Page-exit replay may include an edit already committed before the tab
@@ -220,9 +220,7 @@ function mergeDraft(held = {}, value) {
 }
 
 export function combineDraftEdits(previous, value) {
-  if (!value.edits || value.replacement || !previous) return value;
-  if (!previous.edits) return { ...value, replacement: previous };
-  return { ...previous, edits: [...previous.edits, ...value.edits] };
+  return { edits: [...(previous?.edits || []), ...value.edits] };
 }
 
 export const editDraftFiles = collectionEdit;

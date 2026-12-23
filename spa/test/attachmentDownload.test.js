@@ -13,6 +13,7 @@ import { attachmentListHtml } from "../src/core/attachmentTiles.js";
 import { notifyError } from "../src/core/notify.js";
 import { createThreadState, wireThreadAttachments } from "../src/core/thread.js";
 import { openAttachmentLightbox } from "../src/core/threadAttachmentLightbox.js";
+import { motionBeat, recordAnimations, settleMotion, stopRecordingAnimations } from "./motionRecorder.js";
 
 const SHOT = { name: "before.png", path: "/store/aa-before.png", mime: "image/png", size: 3, text: "one" };
 const CLIP = { name: "drag.mp4", path: "/store/bb-drag.mp4", mime: "video/mp4", size: 3, text: "two" };
@@ -143,6 +144,49 @@ describe("Download in a posted attachment's preview", () => {
     await turn();
     expect(saved).toHaveLength(0);
     expect(lightbox()?.querySelector("[aria-busy]") ?? null).toBeNull();
+  });
+
+  describe("while the preview is still animating away", () => {
+    let animations;
+    beforeEach(() => { animations = recordAnimations(); });
+    afterEach(stopRecordingAnimations);
+
+    const dismissals = [
+      ["Close", () => lightbox().querySelector(".thread-lightbox-close").click()],
+      ["Escape", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))],
+      ["a press on the backdrop", () => lightbox().parentElement.click()],
+    ];
+    const answers = [
+      ["arrives", (slow) => slow.resolve(answerFor(SHOT.path))],
+      ["fails", (slow) => slow.reject(new Error("Connection lost"))],
+    ];
+    const cases = dismissals.flatMap(([how, dismiss]) => answers.map(([outcome, answer]) => [how, outcome, dismiss, answer]));
+
+    it.each(cases)("%s drops a waiting download whose file then %s", async (_how, _outcome, dismiss, answer) => {
+      const slow = deferred();
+      load = vi.fn(() => slow.promise);
+      mountList([SHOT]).querySelector("button.thread-attachment-preview").click();
+      await settleMotion();
+      downloadButton().click();
+      expect(downloadButton().getAttribute("aria-busy")).toBe("true");
+
+      const opened = animations.length;
+      dismiss();
+      await motionBeat();
+      const exits = animations.slice(opened);
+      expect(exits.length, "the exit is under way").toBeGreaterThan(0);
+      const stage = lightbox().querySelector(".thread-lightbox-stage").innerHTML;
+
+      answer(slow);
+      await turn();
+      expect(exits.some((run) => run.over), "and has not finished").toBe(false);
+      expect(saved).toHaveLength(0);
+      expect(lightbox().querySelector(".thread-lightbox-stage").innerHTML, "nor does the stage change").toBe(stage);
+
+      await settleMotion();
+      expect(lightbox()).toBeNull();
+      expect(saved).toHaveLength(0);
+    });
   });
 
   it("saves nothing for an item that will not load, and a later press asks again", async () => {

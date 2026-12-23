@@ -210,6 +210,39 @@ for (const surface of SURFACES) {
     }, SCREENS[1]);
   }, 60_000);
 
+  it(`${surface} drops a waiting download as soon as the preview is dismissed`, async () => {
+    await withPage(async ({ page, basePath }) => {
+      const faults = recordFaults(page);
+      const downloads = recordDownloads(page);
+      const { dialog, download, tile } = parts(page);
+      await mountPostedAttachments(page, basePath, surface, wireOf(FILES));
+      await wirePosted(page, { held: [SHOT.path] });
+      await tile(0).click();
+      await settled(page);
+      await download.click();
+      await expect.poll(() => download.getAttribute("aria-busy")).toBe("true");
+      // One task holds the exit, so the bytes land inside it however slow the machine.
+      const held = await page.evaluate(async (path) => {
+        const box = document.querySelector(".thread-lightbox");
+        box.querySelector(".thread-lightbox-close").click();
+        const exits = () => [box, box.parentElement].flatMap((node) => node.getAnimations());
+        while (!exits().length) await new Promise(requestAnimationFrame);
+        const paused = exits();
+        paused.forEach((animation) => animation.pause());
+        window.__release(path);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const stillThere = box.isConnected;
+        paused.forEach((animation) => animation.play());
+        return stillThere;
+      }, SHOT.path);
+      expect(held, "the bytes landed before the exit finished").toBe(true);
+      await dialog.waitFor({ state: "detached" });
+      await page.waitForTimeout(200);
+      expect(downloads).toHaveLength(0);
+      expect(faults).toEqual([]);
+    }, SCREENS[1]);
+  }, 60_000);
+
   it(`${surface} is downloaded from the keyboard`, async () => {
     await withPage(async ({ page, basePath }) => {
       const { dialog, download, close, tile } = parts(page);

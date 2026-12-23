@@ -334,13 +334,22 @@ pub(super) fn watched_task(
 ) -> (tempfile::TempDir, AppState, (String, String), String) {
     let (home, state, project_id) = tracked(root);
     let mut state = listening(state);
-    let id = filed(&mut state, &project_id, "push me")["id"]
+    let (who, id) = watched_task_in(&mut state, &project_id);
+    (home, state, who, id)
+}
+
+/// The same in a project the caller already has: `(who, task id)`.
+pub(super) fn watched_task_in(
+    state: &mut AppState,
+    project_id: &str,
+) -> ((String, String), String) {
+    let id = filed(state, project_id, "push me")["id"]
         .as_str()
         .unwrap()
         .to_string();
-    let who = coding_agent(&mut state, &project_id, "actor");
-    sent(&mut state);
-    (home, state, who, id)
+    let who = coding_agent(state, project_id, "actor");
+    sent(state);
+    (who, id)
 }
 
 /// A comment an agent leaves on a watched open task is unread news: it

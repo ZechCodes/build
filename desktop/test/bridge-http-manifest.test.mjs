@@ -15,7 +15,7 @@ import { networkOptions } from "../src/bridge-http-network.mjs";
 const artifact = new URL("../src/bridge-http-resources.json", import.meta.url);
 const manifest = () => JSON.parse(readFileSync(artifact));
 const expectedHash =
-  "e51199db53f56ba5219eada55a4a096ebbf7152f88c7cc2084460ce50b4e2a8c";
+  "aeef3a53849b37faf5834141744ffcf0056ea27b4141037dd7fd992093f2c454";
 
 test("packaged manifest is byte-identical to the generated HTTP artifact", () => {
   const generated = new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url);
@@ -35,16 +35,16 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     sourceCommit: "b75e05c7edb067a97d16a13ae48bbc23f704ec31",
     sha256: "19627e67fb3164f57135c6816c2aa912bf998ce824dcaf018d5f040da997c602",
   });
-  assert.equal(provenance.sourceTask, 284);
-  assert.equal(provenance.sourceCommit, "102e35d849873c46305b770357883a6d37fa935f");
+  assert.equal(provenance.sourceTask, 344);
+  assert.equal(provenance.sourceCommit, "7d4a77976b44a0809be16be34414e6e89105b145");
   assert.equal(provenance.sourcePath, "fixtures/api/http/resource-manifest.json");
   assert.equal(provenance.sha256, expectedHash);
 });
 
-test("all 185 generated operations preserve method, path, body, event and byte-limit contracts", () => {
+test("all 190 generated operations preserve method, path, body, event and byte-limit contracts", () => {
   const m = manifest();
   assert.equal(m.version, 1);
-  assert.equal(m.operations.length, 185);
+  assert.equal(m.operations.length, 190);
   assert.deepEqual(
     [...new Set(m.operations.map((o) => o.operationId))].sort(),
     m.transport.operation_ids,
@@ -100,7 +100,8 @@ test("legacy and read-only task secret openings keep baseline operations mandato
   const current = manifest();
   assert.ok(current.transport.operation_ids.includes("tasks_secretDetail"));
   const optionalOperations = ["tasks_secretDetail", "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "bridge_install_rift", "bridge_rift_install_status", "device_metrics", "webhooks_list", "webhooks_calls", "webhooks_delete", "webhooks_rotate",
+    "conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze"];
   const legacyIds = current.transport.operation_ids.filter((id) => !optionalOperations.includes(id));
   assert.equal(legacyIds.length, 172);
   const legacyTransport = { ...current.transport, operation_ids: legacyIds };
@@ -128,7 +129,7 @@ test("desktop admits exactly the optional operations in the fixture shared with 
     }
   });
   assert.deepEqual(accepted, ids.filter((id) => allowed.has(id)));
-  assert.equal(accepted.length, 13);
+  assert.equal(accepted.length, 18);
 });
 
 test("management operations are optional when admitting desktop transport", () => {

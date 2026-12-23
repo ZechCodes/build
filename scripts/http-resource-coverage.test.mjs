@@ -483,7 +483,8 @@ const sourceFingerprintParts = {
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["7788d8ee", "bacf3883", "ffa643e1", "3b36a506", "db9dffd3", "dfa80080", "0c86ca72", "d14069e0"],
+  // #344: The snooze and chat-completion operations join them; dispatch is unchanged.
+  "core/httpSession.js": ["6942f4bb", "1c139d81", "90bcf62a", "528e759c", "1155c66a", "e3b63183", "1e136147", "c366e114"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -1590,7 +1591,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /185 explicit resource routes; generated artifacts current/);
+  assert.match(output, /190 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1617,7 +1618,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 185);
+  assert.equal(manifest.operations.length, 190);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

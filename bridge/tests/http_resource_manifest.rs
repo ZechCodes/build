@@ -101,7 +101,7 @@ fn retired_legacy_writes_keep_http_routes_for_structured_refusals() {
             "missing compatibility route {method}"
         );
     }
-    assert_eq!(manifest["operations"].as_array().unwrap().len(), 185);
+    assert_eq!(manifest["operations"].as_array().unwrap().len(), 190);
 }
 
 #[test]

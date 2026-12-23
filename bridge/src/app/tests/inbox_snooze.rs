@@ -4,10 +4,10 @@
 //! A snooze stops the item's pushes at their source, for exactly as long as it
 //! lasts. It touches nothing else, and what it held back is never sent later.
 
-use super::project_agent::rooted;
+use super::project_agent::{added_project, rooted};
 use super::web_push::{
     act, agent_comment_action, agent_comments, agent_moves, agent_on, agent_says, forget_debounce,
-    listening, project_with_workspace, sent, watched_task,
+    listening, project_with_workspace, sent, watched_task, watched_task_in,
 };
 use super::*;
 use crate::mcp::BridgeAction;
@@ -17,6 +17,15 @@ use time::{Duration, OffsetDateTime};
 const NOON: OffsetDateTime = datetime!(2026-08-01 12:00 UTC);
 const ONE: OffsetDateTime = datetime!(2026-08-01 13:00 UTC);
 const UNTIL_ONE: &str = "2026-08-01T13:00:00Z";
+
+/// A bridge started on `root`'s files, in the order `main` restores them.
+fn booted(root: &Path) -> AppState {
+    listening(rooted(root))
+        .with_config(root.join("config.json"))
+        .unwrap()
+        .with_task_store(root.join("store"))
+        .unwrap()
+}
 
 fn clock(state: &AppState, at: OffsetDateTime) {
     state.device_signals.snoozes().freeze_at(at);
@@ -184,20 +193,17 @@ fn every_way_a_snoozed_task_makes_news_is_silent() {
 fn a_task_snooze_outlives_a_restart_and_unwatching() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let (_home, mut state, who, id) = watched_task(&root);
-    let project = ok(&mut state, "tasks.get", json!({ "task_id": id }))["task"]["project_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let (_home, repo) = init_repo();
+    let mut state = booted(&root);
+    let project = added_project(&mut state, &std::fs::canonicalize(&repo).unwrap());
+    let (who, id) = watched_task_in(&mut state, &project);
     let agent = json!({ "entity_id": who.0, "agent_id": who.1, "until": null });
     ok(&mut state, "conversation.snooze", agent);
     let forever = json!({ "task_id": id, "until": null });
     ok(&mut state, "tasks.snooze", forever);
     drop(state);
 
-    let mut state = listening(rooted(&root))
-        .with_task_store(root.join("store"))
-        .unwrap();
+    let mut state = booted(&root);
     sent(&mut state);
     agent_comments(&mut state, &who, &id);
     agent_says(&mut state, &who.0, &who.1, "after the restart");

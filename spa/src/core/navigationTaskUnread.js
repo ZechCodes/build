@@ -4,6 +4,7 @@
 import { subscribeCache } from "./localCache.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
+import { createSnoozeClock } from "./snoozeClock.js";
 import { countsInTotals, taskUnreadTally } from "./taskUnread.js";
 
 const tasksOf = (record) => record?.tasks || [];
@@ -14,6 +15,8 @@ function followProject(project, onChange) {
   let reads = 0;
   let disposed = false;
   const changed = () => { if (!disposed) onChange(); };
+  // Rereading at an end also sets the clock for the next one.
+  const clock = createSnoozeClock(() => void reread());
   const details = createTrackerTaskDetailsFeed({ deviceId, projectId, onChange: changed });
 
   async function reread() {
@@ -21,6 +24,7 @@ function followProject(project, onChange) {
     const latest = await readTasksRecord(deviceId, projectId);
     if (disposed || read !== reads) return;
     record = latest;
+    clock.follow(tasksOf(record));
     changed();
     await details.updateTasks(tasksOf(record).filter((task) => task.watched === true && countsInTotals(task)));
   }
@@ -34,6 +38,7 @@ function followProject(project, onChange) {
     dispose() {
       disposed = true;
       unsubscribe();
+      clock.dispose();
       details.dispose();
     },
   };

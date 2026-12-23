@@ -13,7 +13,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="inbox-list"></div><div id="inbox-add"></div>';
   list = document.querySelector("#inbox-list");
   change = vi.fn();
-  model = { groups: { unread: [row], working: [], idle: [], done: [], closed: [] }, hiddenUnread: 0,
+  model = { groups: { unread: [row], working: [], idle: [], snoozed: [], done: [], closed: [] }, hiddenUnread: 0,
     activeKey: "a", expanded: new Set(["unread"]),
     onToggle: change, onOpen: change, onClear: change, onMarkRead: change, renderTask: (_, render) => render() };
 });
@@ -274,11 +274,14 @@ it("announces what a Mark all read pass did", () => {
 
 const task = { kind: "task", key: "t", title: "Ship it", name: "#7 Ship it", number: 7, project: "Build", unreadCount: 2, lastMessageMs: 1000 };
 const opener = (key = "t") => list.querySelector(`[data-row-menu="${key}"]`);
+const WATCHING = { id: "unwatch", label: "Watch", toggled: true, description: "Turn off to remove this from your Inbox" };
+/** The task's row alone offers a menu, holding its watch switch. */
+const watchMenu = (onChoose = change) => ({ optionsFor: (key) => (key === "t" ? [WATCHING] : []), onChoose });
 const rowMenu = () => document.querySelector('body > [role="menu"]');
 
 it("keeps the count alone on the first line, and the menu button outside the row's own button", () => {
   model.groups.unread = [task, row];
-  renderInboxGroups(list, { ...model, onUnwatch: change });
+  renderInboxGroups(list, { ...model, rowMenu: watchMenu() });
   expect([...list.querySelector(".conversation-meta").children].map(each => each.className || each.localName))
     .toEqual(["conversation-count"]);
   expect(opener().getAttribute("aria-label")).toBe("Actions for Ship it");
@@ -289,16 +292,16 @@ it("keeps the count alone on the first line, and the menu button outside the row
 });
 
 it("turns Watch off from the row's menu without opening the row", () => {
-  const onUnwatch = vi.fn();
+  const onChoose = vi.fn();
   model.groups.unread = [task];
-  renderInboxGroups(list, { ...model, onUnwatch });
+  renderInboxGroups(list, { ...model, rowMenu: watchMenu(onChoose) });
   opener().click();
   const toggle = rowMenu().querySelector('[role="menuitemcheckbox"]');
   expect(toggle.textContent).toContain("Watch");
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(opener().getAttribute("aria-expanded")).toBe("true");
   toggle.click();
-  expect(onUnwatch).toHaveBeenCalledExactlyOnceWith("t");
+  expect(onChoose).toHaveBeenCalledExactlyOnceWith("t", "unwatch");
   expect(change).not.toHaveBeenCalled();
   expect(rowMenu()).toBeNull();
   expect(opener().getAttribute("aria-expanded")).toBe("false");
@@ -306,7 +309,7 @@ it("turns Watch off from the row's menu without opening the row", () => {
 
 it("shuts the row menu on a second press and on Escape, with focus back on its button", () => {
   model.groups.unread = [task];
-  renderInboxGroups(list, { ...model, onUnwatch: change });
+  renderInboxGroups(list, { ...model, rowMenu: watchMenu() });
   const pressOpener = () => {
     opener().dispatchEvent(new Event("pointerdown", { bubbles: true }));
     opener().click();
@@ -324,7 +327,7 @@ it("shuts the row menu on a second press and on Escape, with focus back on its b
 });
 
 it("keeps the row menu open across a repaint and shuts it when its row leaves or the pane hides", () => {
-  const watching = { ...model, onUnwatch: change };
+  const watching = { ...model, rowMenu: watchMenu() };
   model.groups.unread = watching.groups.unread = [task];
   renderInboxGroups(list, watching);
   opener().click();

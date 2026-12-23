@@ -11,6 +11,8 @@
 
 import { inboxMotion } from "./inboxMotion.js";
 const STOPS = ".conversation-heading, .conversation-row";
+const IN_FLOW = "inbox-anchored-in-flow";
+const ROOM_FOR_ROWS = 120; // px: a heading and one row, at their touch sizes
 
 function put(stack, section, before) {
   if (section.parentNode === stack && section.nextElementSibling === before) return;
@@ -45,16 +47,31 @@ export function placeGroups(frame, expanded, inline = false) {
   fill(frame.anchored, standing(frame.anchored));
 }
 
-/** Focus and scrolling stop short of the groups resting on the foot. */
+/**
+ * Focus and scrolling stop short of the groups resting on the foot. Where
+ * those would leave no room for a row, they scroll with the content instead.
+ */
 export function clearTheFoot(frame) {
-  frame.scroll.style.scrollPaddingBottom = `${frame.anchored.offsetHeight}px`;
+  const height = frame.anchored.offsetHeight;
+  const rests = frame.scroll.clientHeight - height >= ROOM_FOR_ROWS;
+  frame.anchored.classList.toggle(IN_FLOW, !rests);
+  frame.coveredByFoot = rests ? height : 0;
+  frame.scroll.style.scrollPaddingBottom = `${frame.coveredByFoot}px`;
+}
+
+/** Keep that true as the panel or the resting groups change size between paints. */
+export function watchTheFoot(frame) {
+  if (typeof ResizeObserver !== "function") return;
+  const observer = new ResizeObserver(() => clearTheFoot(frame));
+  observer.observe(frame.scroll);
+  observer.observe(frame.anchored);
 }
 
 /** Bring a group that has just opened into the reader's view, heading first. */
 function reveal(frame, section) {
   const view = frame.scroll.getBoundingClientRect();
   const box = section.getBoundingClientRect();
-  const below = box.bottom - (view.bottom - frame.anchored.offsetHeight);
+  const below = box.bottom - (view.bottom - frame.coveredByFoot);
   const room = box.top - view.top;
   if (below > 0 && room > 0) frame.scroll.scrollTop += Math.min(below, room);
 }

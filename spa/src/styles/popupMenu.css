@@ -3,6 +3,7 @@
 .splitmenu.popup-menu { position:fixed; bottom:auto; right:auto; z-index:100; transition:none;
   max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); }
 .popup-menu .mi .md:empty { display:none; }
+.popup-menu .mi + .menu-group { border-top:1px solid var(--line2); }
 .popup-menu .mi[role=menuitemcheckbox] { position:relative; padding-left:34px; }
 .popup-menu .mi[aria-checked=true]::before { content:"✓"; position:absolute; left:13px; color:var(--accent); font-weight:700; }
 @media (any-pointer:coarse) {

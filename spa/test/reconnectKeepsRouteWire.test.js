@@ -29,7 +29,7 @@ import { announced, painted, passesSettled } from "./waits.js";
 const bodyHtml = readFileSync(resolve("index.html"), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 const DEVICE = "dev-1";
-const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/workspaces`;
+const ROUTE_HASH = `#/device/${DEVICE}/project/proj-1/settings/workspaces`;
 
 /** This case's side of the wire, made new for each case:
  *  - listed: what the account lists;

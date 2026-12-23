@@ -55,7 +55,7 @@ import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
 import { setPanelOpen } from "./layoutController.js";
 import { navigationSelectionTarget, projectReturnTarget } from "./navigationRoutes.js";
 import { leaveProjectSettings } from "./projectSettingsHistory.js";
-import { isProjectSettings } from "./projectSettingsRoute.js";
+import { isProjectSettings, projectWorkspacesRoute } from "./projectSettingsRoute.js";
 import { hashFromRoute, routeFromHash } from "./router.js";
 import { mountMeasuredHeight } from "./measuredInset.js";
 import { standsOnProjectCheckout } from "./workspaceModel.js";
@@ -716,7 +716,7 @@ function onMenuKeydown(event) {
 function manageWorkspaces() {
   const project = localProject();
   closeMenu({ restoreFocus: true });
-  if (project) go({ name: "project", deviceId: project.deviceId, projectId: project.id, tab: "workspaces" }, { newEntry: true });
+  if (project) go(projectWorkspacesRoute(project.deviceId, project.id));
 }
 
 function openAgentsOverview() {

@@ -83,7 +83,7 @@ export async function mountProjectTerminal(page, basePath, { theme = "dark", sup
     contexts.adoptBridgeSelection(context, { version: greeting.api_version }, adapter.create(call, greeting));
     await changes.greetBridge(call, { deviceId });
     app.App.devices = [{ id: deviceId, name: "Test device" }];
-    app.App.route = { name: "project", deviceId, projectId: "p", tab: "workspaces" };
+    app.App.route = { name: "project", deviceId, projectId: "p", tab: "changes" };
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
     await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [record]);
     for (const source of sources) await cache.writeCached({ deviceId, entityId: directory.directoryCacheId(scopeOf(source)), kind: "terminals" }, { tabs: [{ term_id: `term-${source.id}` }] });

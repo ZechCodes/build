@@ -68,7 +68,7 @@ describe("the project rail, wired", () => {
     rail.paint("tasks");
     await vi.waitFor(() => expect(count()).toBe("2"));
 
-    rail.paint("workspaces");
+    rail.paint("changes");
     expect(count()).toBe("2");
 
     await writeTasksRecord("dev-1", "p-1", { tasks: [task({ number: 1, id: "i1", watched: true, unread_count: 0 })], columns: columns() });
@@ -77,8 +77,18 @@ describe("the project rail, wired", () => {
 
   it("hands a press on a face to the surface", () => {
     rail.paint("tasks");
+    host().querySelector("[data-tab=changes]").click();
+    expect(selected).toEqual(["changes"]);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("opens the project's workspaces in its settings, which is no face of the page", () => {
+    rail.paint("tasks");
     host().querySelector("[data-tab=workspaces]").click();
-    expect(selected).toEqual(["workspaces"]);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({
+      name: "project", projectId: "p-1", deviceId: "dev-1", tab: "settings", section: "workspaces",
+    });
+    expect(selected).toEqual([]);
   });
 
   it("opens the project's settings on the route's machine", () => {

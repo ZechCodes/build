@@ -156,7 +156,7 @@ describe("the task route", () => {
     rail.querySelector("[data-tab=changes]").click();
     expect(location.hash).toBe("#/device/dev-1/project/proj-1/changes");
     rail.querySelector("[data-tab=workspaces]").click();
-    expect(location.hash).toBe("#/device/dev-1/project/proj-1/workspaces");
+    expect(location.hash).toBe("#/device/dev-1/project/proj-1/settings/workspaces");
     App.viewDispose();
     App.viewDispose = null;
     expect(rail.children).toHaveLength(0);

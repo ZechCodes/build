@@ -4909,8 +4909,8 @@ aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve
 writes made through files opened before reclaim.
 
-**Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces tab
-asks for the rest: opening it calls `workspace.measure_sizes`, which queues a
+**Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces
+section of Project settings asks for the rest: opening it calls `workspace.measure_sizes`, which queues a
 walk per workspace and answers at once (`bridge/src/reclaim/sizes.rs`). A
 workspace already queued or being walked is not queued again, and a size
 measured within five minutes (`SIZE_REUSE_WINDOW`) is reused. The walker is
@@ -4924,13 +4924,12 @@ out of budget writes nothing, and the last size stands. After an automatic
 size walk uses up its budget, the sweep waits an hour before trying it again.
 Each repeated exhaustion in the same quiet period doubles the wait up to a
 day. The sweep still checks Git, activity and holds, and keeps the workspace
-`unmeasured` while a needed size walk is deferred. The Workspaces tab can
+`unmeasured` while a needed size walk is deferred. The Workspaces section can
 request a size during that wait. The delay is kept in memory and a successful
 size walk clears it. A sweep keeps whichever size was measured later
 (`LifecycleRecord::keep_newer_size`).
-In the SPA the tab asks each time it opens, whether from a link to it or
-from the Workspaces cell on the project's rail (`openTab` in
-`spa/src/views/projectView.js`), through `spa/src/core/workspaceSizes.js` (at
+In the SPA the section asks each time it opens
+(`spa/src/views/projectWorkspaces.js`), through `spa/src/core/workspaceSizes.js` (at
 once on a greeted machine that names the verb, else at its next greeting), and
 paints from the cache: the greeting writes whether the machine measures
 (`spa/src/core/workspaceSizeSupport.js`), and a row with no size yet shows a
@@ -7473,11 +7472,16 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 
 ### Project workspace surfaces
 
-The project view (`spa/src/views/projectView.js`) has Tasks, Changes, Files and
-Workspaces faces on one kept shell. Tasks remains project-wide and is the
-canonical project URL's default. Workspaces lists named child workspaces only;
-its lifecycle, size, filtering and Reclaim controls do not describe the original
-sources. The project has no synthetic workspace record. `projectRailState.js`
+The project view (`spa/src/views/projectView.js`) has Tasks, Changes and Files
+faces on one kept shell. Tasks remains project-wide and is the canonical project
+URL's default. The project's workspaces are managed in Project settings →
+Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
+`projectSettingsPage.js`), which lists named child workspaces only; its
+lifecycle, size, filtering, Done and Reclaim controls do not describe the
+original sources. `projectWorkspacesRoute` in `projectSettingsRoute.js` names
+that section for every caller, including **Manage** in the Agents menu, and
+`router.js` reads an old `/project/<id>/workspaces` link as the same place.
+Moving between workspaces stays in the Agents menu. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
 commit. Explicit links take precedence. The toolbar shows the project and workspace,
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
@@ -9445,7 +9449,8 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
 | Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
-| Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
+| Project navigation | the rail down the left edge (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
+| Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |

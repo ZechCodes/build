@@ -1,4 +1,4 @@
-// The project workspace's Workspaces face, as a pure model: its named children
+// The project's Workspaces settings, as a pure model: its named children
 // in their existing management order.
 //
 // Named-child membership, names and open targets come from the same cached
@@ -10,7 +10,7 @@
 // room for the branch and the state, so those are read off the workspace record
 // beside the row.
 //
-// No DOM, no app imports; views/projectView.js renders these.
+// No DOM, no app imports; views/projectWorkspaces.js renders these.
 
 import { workspaceEntries } from "./inbox.js";
 import { navigationCatalog, projectWorkspaceInventory } from "./navigationModel.js";
@@ -26,7 +26,7 @@ const branchOf = (workspace) =>
   (workspace?.directories || []).map((directory) => directory.branch).find(Boolean) || "";
 
 /** What the bridge last measured the workspace at, or null before it has
- *  (#167): a sweep of a quiet workspace, or the Workspaces tab asking (#273). */
+ *  (#167): a sweep of a quiet workspace, or the Workspaces section asking (#273). */
 const sizeOf = (workspace) => {
   const bytes = workspace?.lifecycle?.size_bytes;
   return Number.isFinite(bytes) ? bytes : null;
@@ -107,7 +107,7 @@ const pageName = (catalog, projectKey, route) =>
  * and the page stands empty until the resolve hop supplies one.
  *
  * `measuresSizes` is the cached fact that the machine sends sizes when the
- * tab asks (core/workspaceSizeSupport.js).
+ * section asks (core/workspaceSizeSupport.js).
  */
 export function projectPageModel(feed, route, sizes) {
   const projectKey = routeProjectKey(route);
@@ -124,7 +124,7 @@ export function projectPageModel(feed, route, sizes) {
   };
 }
 
-/** The Workspaces tab's two filters (#167): every workspace, or only those the
+/** The Workspaces section's two filters (#167): every workspace, or only those the
  *  reclaim service found nothing holding. */
 export const ALL_WORKSPACES = "all";
 export const RECLAIMABLE_WORKSPACES = "reclaimable";

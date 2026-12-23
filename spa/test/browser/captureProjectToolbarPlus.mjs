@@ -26,7 +26,7 @@ const session = await openLayoutSession({
   moduleGroups: chatOverviewModuleGroups(modules).map(Object.values),
 });
 
-const workspacesTab = { name: "project", deviceId: "flow-device", projectId: "p", tab: "workspaces" };
+const workspacesTab = { name: "project", deviceId: "flow-device", projectId: "p", tab: "settings", section: "workspaces" };
 const childWorkspace = { name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "files" };
 
 async function toolbarFacts(page) {

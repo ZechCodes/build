@@ -742,11 +742,11 @@ it("keeps a closed grant subview out of the project tab URL after an agent switc
     await pickAgent(page, worker.agent_id);
     await page.locator(".rail-who-name").getByText("Docs worker", { exact: true }).waitFor();
     expect(await panel(page).count()).toBe(0);
-    await page.locator('[data-tab="workspaces"]').click();
+    await page.locator('[data-tab="changes"]').click();
     expect(await page.evaluate(() => {
       const route = window.__layoutModules.router.routeFromHash(location.hash);
       return [route.tab, route.agent, route.agentView];
-    })).toEqual(["workspaces", "project-sibling", undefined]);
+    })).toEqual(["changes", "project-sibling", undefined]);
   }, { width: 1280, height: 800 });
 }, 30_000);
 

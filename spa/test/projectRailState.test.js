@@ -15,10 +15,10 @@ const { projectReturnTarget, navigationSelectionTarget } = await import("../src/
 beforeEach(async () => { await wipeUiRecords(); });
 
 describe("returning to a project's rail", () => {
-  it("falls back to the default project view for a retired saved Terminal face", async () => {
+  it.each(["terminal", "workspaces"])("falls back to the default project view for a retired saved %s face", async (tab) => {
     const saved = watchUiState(uiAddress({ deviceId: "d", entityId: projectLayoutCacheId("p"), view: "project", kind: "rail", sub: "return" }), () => {});
     try {
-      await saved.write({ tab: "terminal", sourceId: "code" });
+      await saved.write({ tab, sourceId: "code" });
       expect(await projectReturnRoute({ id: "p", deviceId: "d" })).toEqual(projectRoute({ id: "p", deviceId: "d" }));
     } finally { saved.dispose(); }
   });

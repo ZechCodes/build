@@ -182,9 +182,9 @@ const SURFACES = {
     painted: () => document.querySelector("#task-pane")?.textContent.includes("The cached task title"),
   },
   project: {
-    route: { name: "project", deviceId: DEVICE, projectId: "p1", tab: "workspaces" },
+    route: { name: "project", deviceId: DEVICE, projectId: "p1", tab: "settings", section: "workspaces" },
     render: renderProject,
-    painted: () => document.querySelector(`#project-pane [data-workspace="${DEVICE}/ws-1"]`)?.textContent.includes("wire-facade"),
+    painted: () => document.querySelector(`[data-settings-workspaces] [data-workspace="${DEVICE}/ws-1"]`)?.textContent.includes("wire-facade"),
   },
   workspace: {
     route: { name: "workspace", deviceId: DEVICE, projectId: "p1", workspaceId: "ws-1", sourceId: "assets", tab: "files" },

@@ -10,7 +10,7 @@ import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 
 const agentsControlHtml = (project) => {
   const label = `Agents in ${project}`;
-  return `<button class="tb-sel" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
+  return `<button class="tb-sel" id="tb-agents" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
      aria-label="${esc(label)}" title="${esc(label)}">
      <span class="tb-name">Agents</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
    </button>`;

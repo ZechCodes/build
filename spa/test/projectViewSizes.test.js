@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-// The Workspaces tab asks for missing or old sizes and paints the cached
+// The Workspaces settings section asks for missing or old sizes and paints the cached
 // values while measurements are queued. A row with no
 // size yet shows a quiet placeholder on a machine that will send one; the
 // greeting that says so is the real one (fixtures/api/v1/session.hello.json),
@@ -81,8 +81,8 @@ beforeEach(() => {
   App.viewDispose = null;
   App.viewingContext = { clear() {} };
   App.devices = [{ id: "dev-1", name: "this machine", status: "online" }];
-  App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "workspaces" };
-  location.hash = "#/device/dev-1/project/proj-1/workspaces";
+  App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", tab: "settings", section: "workspaces" };
+  location.hash = "#/device/dev-1/project/proj-1/settings/workspaces";
   call = vi.fn(async (method) =>
     method === "project.ensure_conversation" ? { project_id: "proj-1", entity_id: "run-7", run_id: "run-7" } : { queued: [] },
   );
@@ -104,8 +104,15 @@ const open = async () => {
   await renderProject();
   await flush();
 };
-// The project's tabs are cells on its rail (#274).
-const pressRailTab = (tab) => document.querySelector(`#dir-rail [data-tab="${tab}"]`).click();
+/** Leave the page on screen and paint the project's `place`, the way the app does. */
+const visit = async (place) => {
+  App.viewDispose?.();
+  App.viewDispose = null;
+  App.route = { name: "project", deviceId: "dev-1", projectId: "proj-1", ...place };
+  await renderProject();
+};
+const TASKS = { tab: "tasks" };
+const WORKSPACES = { tab: "settings", section: "workspaces" };
 const sizeAsks = () => call.mock.calls.filter(([method]) => method === "workspace.measure_sizes");
 const sizes = () => [...document.querySelectorAll("[data-workspace] .project-size")].map((cell) => cell.textContent);
 
@@ -122,14 +129,14 @@ it("paints cached sizes immediately on five fresh returns without a size request
     workspace("ws-5", { deviceId: "dev-2", projectKey: "dev-2/proj-1", workspaceKey: "dev-2/ws-5" }),
   ];
   await greet(greeting);
-  App.route = { ...App.route, tab: "tasks" };
+  App.route = { ...App.route, tab: "tasks", section: undefined };
   await open();
 
-  for (let visit = 0; visit < 5; visit += 1) {
-    pressRailTab("workspaces");
+  for (let round = 0; round < 5; round += 1) {
+    await visit(WORKSPACES);
     expect(sizes().filter(Boolean).sort()).toEqual(["0 B", "3.0 GB"]);
     await flush();
-    pressRailTab("tasks");
+    await visit(TASKS);
   }
   expect(sizeAsks()).toEqual([]);
 });
@@ -183,7 +190,7 @@ it("rechecks cached freshness when the routed device greets", async () => {
   expect(sizeAsks()).toEqual([]);
 });
 
-it("asks the machine once for the project's sizes on a deep link to the tab", async () => {
+it("asks the machine once for the project's sizes on a deep link to the section", async () => {
   await greet(greeting);
   await open();
 
@@ -193,30 +200,31 @@ it("asks the machine once for the project's sizes on a deep link to the tab", as
   expect(sizeAsks()).toEqual([["workspace.measure_sizes", { project_id: "proj-1" }]]);
 });
 
-it("does not ask while the Tasks tab is open, and asks when the rail's Workspaces cell opens the tab", async () => {
+it("does not ask on the Tasks tab or in another settings section, and asks in Workspaces", async () => {
   await greet(greeting);
-  App.route = { ...App.route, tab: "tasks" };
+  App.route = { ...App.route, tab: "tasks", section: undefined };
   await open();
+  await visit({ tab: "settings", section: "general" });
+  await flush();
   expect(sizeAsks()).toEqual([]);
 
-  pressRailTab("workspaces");
+  await visit(WORKSPACES);
   await flush();
 
   expect(sizeAsks()).toEqual([["workspace.measure_sizes", { project_id: "proj-1" }]]);
-  expect(document.querySelector('#dir-rail [data-tab="workspaces"]').getAttribute("aria-selected")).toBe("true");
 });
 
-it("asks again each time the rail opens the Workspaces tab, and not on pressing the open one", async () => {
+it("asks again each time the section opens, and not when its frame repaints", async () => {
   await greet(greeting);
   await open();
   expect(sizeAsks()).toHaveLength(1);
 
-  pressRailTab("workspaces");
+  deliver();
   await flush();
   expect(sizeAsks()).toHaveLength(1);
 
-  pressRailTab("tasks");
-  pressRailTab("workspaces");
+  await visit(TASKS);
+  await visit(WORKSPACES);
   await flush();
   expect(sizeAsks()).toHaveLength(2);
 });

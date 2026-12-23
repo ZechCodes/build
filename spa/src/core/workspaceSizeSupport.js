@@ -1,5 +1,5 @@
 // Whether a machine's bridge measures its workspaces' sizes when asked (#273),
-// held in the cache so the Workspaces tab knows before the bridge answers.
+// held in the cache so the Workspaces settings know before the bridge answers.
 //
 // The fact is the bridge's: one that serves `workspace.measure_sizes` names it
 // in its greeting. A greeting writes it here; the tab reads it from here,

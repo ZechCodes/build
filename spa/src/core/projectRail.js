@@ -10,11 +10,14 @@
 //
 // The project page stands it up and so does a task's page, which is a page OF
 // the Tasks face: the rail is how the reader gets back to the list.
+//
+// Workspaces is not a face of either page: the project's settings hold it
+// (#403), so its cell navigates there. #402 retires the cell.
 
 import { PROJECT_TABS, paintDirectoryRail, releaseDirectoryRail } from "./directoryRail.js";
 import { followProjectTasksUnread } from "./projectTasksUnread.js";
 import { followProjectTaskCounts } from "./taskCountReaderRuntime.js";
-import { PROJECT_SETTINGS, projectSettingsRoute } from "./projectSettingsRoute.js";
+import { PROJECT_SETTINGS, projectSettingsRoute, projectWorkspacesRoute } from "./projectSettingsRoute.js";
 import { projectSettingsLabel } from "./text.js";
 
 /**
@@ -28,6 +31,8 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
     onOpen: trigger => navigate(projectSettingsRoute(route.deviceId, route.projectId), { trigger }),
     label: projectSettingsLabel,
   };
+  const press = tab => tab === "workspaces"
+    ? navigate(projectWorkspacesRoute(route.deviceId, route.projectId)) : onSelect(tab);
   const tasks = followProjectTasksUnread(() => sayCount());
 
   function sayCount() {
@@ -41,7 +46,7 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
 
   return {
     paint(active) {
-      paintDirectoryRail(host, { tabs: PROJECT_TABS, active, onSelect, settings: active === PROJECT_SETTINGS ? null : settings, sidebar: active === "files" || active === "changes" });
+      paintDirectoryRail(host, { tabs: PROJECT_TABS, active, onSelect: press, settings: active === PROJECT_SETTINGS ? null : settings, sidebar: active === "files" || active === "changes" });
       sayCount();
     },
     // The rail is the shell's column, lent to whichever surface is standing on

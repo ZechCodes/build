@@ -262,7 +262,7 @@ describe("the project's pages", () => {
   };
 
   it("keeps the project name on every face while naming the original-source destination", () => {
-    for (const tab of ["tasks", "changes", "files", "workspaces"]) {
+    for (const tab of ["tasks", "changes", "files", "settings"]) {
       standOn({ name: "project", deviceId: "dev-1", projectId: "p1", tab });
       const project = bar().querySelector("[data-project-return]");
       expect(project.textContent.trim()).toBe("relaydb");
@@ -459,6 +459,14 @@ describe("the workspace toolbar", () => {
     expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(workspaces.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
     expect(workspaces.querySelector("[data-manage-workspaces]").hidden).toBe(false);
+  });
+
+  it("manages the workspaces in the project's settings, on its machine", async () => {
+    await standOnWorkspace();
+    openPicker().querySelector("[data-manage-workspaces]").click();
+    await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/p1/settings/workspaces"));
+    expect(menu()).toBeNull();
+    expect(history.state.projectSettings).toBeDefined();
   });
 
   it.each([

@@ -125,9 +125,9 @@ const flush = async () => {
 
 /** Every route that is a place with a conversation, and what the reader calls it. */
 const PLACES = {
-  // #46: a bare project link opens the tracker, and Workspaces names itself.
+  // #46: a bare project link opens the tracker; its settings hold the workspaces.
   project: { name: "project", deviceId: "dev-1", projectId: "p-1" },
-  "project (workspaces tab)": { name: "project", deviceId: "dev-1", projectId: "p-1", tab: "workspaces" },
+  "project (workspaces settings)": { name: "project", deviceId: "dev-1", projectId: "p-1", tab: "settings", section: "workspaces" },
   "task (tracker)": { name: "trackerTask", deviceId: "dev-1", projectId: "p-1", taskId: "i-1" },
   workspace: { name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId: "w-1" },
   // #29: the workspace's own tasks, and one of them open. Both are still

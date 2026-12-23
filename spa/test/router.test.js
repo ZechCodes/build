@@ -499,8 +499,8 @@ describe("hashFromRoute", () => {
       // #1228: the project's Later list names itself; a workspace has none.
       { name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "later" },
       { name: "project", projectId: "a b", tab: "tasks" },
-      { name: "project", projectId: "p", tab: "workspaces" },
-      { name: "project", deviceId: "d1", projectId: "a b", tab: "workspaces" },
+      { name: "project", projectId: "p", tab: "settings", section: "workspaces" },
+      { name: "project", deviceId: "d1", projectId: "a b", tab: "settings", section: "workspaces" },
     ]) {
       expect([route, workRoute(hashFromRoute(route))]).toEqual([route, route]);
     }
@@ -753,18 +753,24 @@ describe("the conversation a URL names", () => {
 // The tracker's own routes. The singular `task` beside them belongs to the
 // retired plan flow and is left exactly as it was: the two are different things
 // that happen to share the English word.
-describe("the project's two tabs", () => {
+describe("the project's Tasks tab and its Workspaces section", () => {
   // #46. Tasks is the first tab and the one a project link opens on, so it is
-  // the tab that writes nothing: `#/project/p` IS the Tasks tab. Workspaces is
-  // second, and names itself because it is the one that is not the default.
+  // the tab that writes nothing: `#/project/p` IS the Tasks tab.
   it("opens Tasks on a bare project link, and writes no tab for it", () => {
     expect(workRoute("#/project/p")).toEqual({ name: "project", projectId: "p", tab: "tasks" });
     expect(hashFromRoute({ name: "project", projectId: "p", tab: "tasks" })).toBe("#/project/p");
   });
 
-  it("names the Workspaces tab in the URL", () => {
-    expect(workRoute("#/project/p/workspaces")).toEqual({ name: "project", projectId: "p", tab: "workspaces" });
-    expect(hashFromRoute({ name: "project", projectId: "p", tab: "workspaces" })).toBe("#/project/p/workspaces");
+  // #403: the workspaces moved into Project settings. Links to the tab they
+  // had still open them, and settle onto the section's own URL.
+  it.each([
+    ["#/project/p/workspaces", "#/project/p/settings/workspaces"],
+    ["#/device/d1/project/p/workspaces", "#/device/d1/project/p/settings/workspaces"],
+    ["#/device/d1/project/p/workspaces?agent=a1", "#/device/d1/project/p/settings/workspaces?agent=a1"],
+  ])("opens a legacy Workspaces link %s in Project settings", (legacy, canonical) => {
+    expect(workRoute(legacy)).toMatchObject({ name: "project", projectId: "p", tab: "settings", section: "workspaces" });
+    expect(hashFromRoute(routeFromHash(legacy))).toBe(canonical);
+    expect(hashFromRoute(routeFromHash(canonical))).toBe(canonical);
   });
 
   // Every link written before the flip says `/tasks`, and they are the same
@@ -780,8 +786,8 @@ describe("the project's two tabs", () => {
     expect(hashFromRoute(routeFromHash(board))).toBe(board);
   });
 
-  it("round-trips both tabs on the machine the project is on", () => {
-    for (const hash of ["#/device/d1/project/p", "#/device/d1/project/p/workspaces"]) {
+  it("round-trips both on the machine the project is on", () => {
+    for (const hash of ["#/device/d1/project/p", "#/device/d1/project/p/settings/workspaces"]) {
       expect([hash, hashFromRoute(routeFromHash(hash))]).toEqual([hash, hash]);
     }
   });

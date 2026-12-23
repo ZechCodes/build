@@ -378,3 +378,4 @@ mod mcp_metadata_work;
 mod mcp_state_root;
 
 mod item_order;
+mod random_publications;

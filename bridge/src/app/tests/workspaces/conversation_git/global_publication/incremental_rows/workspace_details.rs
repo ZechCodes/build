@@ -261,6 +261,9 @@ fn workspace_detail_scopes_keep_previous_aliases_removed_agents_and_tombstones()
     assert!(old
         .get_shared("workspace.get", "removed-workspace")
         .is_some());
+    assert!(old
+        .workspace_details
+        .contains_workspace_for_test("removed-workspace"));
     state
         .runs
         .get_mut("run-00")
@@ -291,6 +294,9 @@ fn workspace_detail_scopes_keep_previous_aliases_removed_agents_and_tombstones()
         .is_none());
     assert!(actual.keys().all(|key| key.method != "workspace.get"
         || (key.owner != "removed-workspace" && !key.owner.starts_with("removed-workspace/"))));
+    assert!(!actual
+        .workspace_details
+        .contains_workspace_for_test("removed-workspace"));
     assert_eq!(
         actual.get_owned("workspace.get", &alias_key).unwrap()["thread"]["agent"]["id"],
         alias

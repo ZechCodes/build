@@ -1,6 +1,6 @@
 // The side panel's chrome (#1661): the button that opens it where it floats,
-// the list's grouping preference, the account entry at its foot and
-// the page's way to its own agents. Where the panel sits and which of its
+// the list's grouping preference and the account entry at its foot.
+// Where the panel sits and which of its
 // panes is on screen is the layout controller's business; the entries are the
 // inbox view's, and the conversation is the conversation host's.
 
@@ -138,8 +138,8 @@ export function initInboxRail() {
   return railReady;
 }
 
-/** Keep the chrome tracking the route: the account entry at the panel's foot,
- *  the page's agents button, and the entry the route stands on in the list. */
+/** Keep the chrome tracking the route: the account entry at the panel's foot
+ *  and the entry the route stands on in the list. */
 export function inboxRouteChanged() {
   $("#nav-account")?.classList.toggle("active", App.route.name === "account");
   inboxListRouteChanged();

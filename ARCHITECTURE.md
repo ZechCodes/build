@@ -7357,6 +7357,8 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project agents and rosters
 
+Use **Agents → Agents overview** in the header to open the current page's
+roster in the conversation pane without leaving the page.
 The Agents overview lists the project's protected agent and its workers,
 including unwatched workers. The Inbox lists watched conversations.
 The pin's identity comes from `pinned_agent_id`, independently of roster

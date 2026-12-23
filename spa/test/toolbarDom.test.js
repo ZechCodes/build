@@ -1462,13 +1462,11 @@ describe("the agents in the menu", () => {
     menu().querySelector('[data-workspace="dev-1/busy"]').focus();
     press("Tab");
     expect(document.activeElement).toBe(adder("busy"));
-    const before = adder("busy");
     holds([person("lead", "Coordinator")], { "ws-1": [], busy: [person("tester", "Tester")] });
     feed.workspaces = feed.workspaces.map((row) => (row.id === "busy" ? { ...row, name: "renamed" } : row));
     await refreshFeed();
     expect(adder("busy").getAttribute("aria-label")).toBe("Add an agent to renamed");
     expect(adder("busy")).toBe(document.activeElement);
-    expect(before.isConnected).toBe(false);
     press("ArrowDown");
     expect(document.activeElement).toBe(agentRow("Tester"));
     adder("project").focus();

@@ -12,7 +12,7 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-const toolbarControls = [".tb-project", ".tb-sel"];
+const toolbarControls = [".tb-project", "#tb-agents"];
 const LAYOUT_BUTTON = "[data-layout-menu]";
 
 // The side panel's three standings beside the navigation bar: floating and

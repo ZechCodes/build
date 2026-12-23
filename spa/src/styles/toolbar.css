@@ -102,9 +102,22 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   .tb-breadcrumbs .tb-workspace-item { min-width:50px; }
   .tb-breadcrumbs .tb-workspace { gap:3px; padding-inline:2px; }
   .tb-project :is(.tb-environment, .tb-environment-sep) { display:none; }
+  /* Leave room for the branch title when the Done split button shares the bar. */
+  .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
+    & > .tb-sel { flex-shrink:1; min-width:68px; }
+    & .tb-project-item { flex-shrink:2; min-width:90px; gap:3px; }
+    & .tb-project { flex:0 1 auto; }
+    & .tb-project > .identity-kind { display:none; }
+    & .chat-head-device { padding-inline:3px; }
+    & .tb-leaf-item { flex-shrink:1; min-width:42px; }
+  }
 }
 @container toolbar-shell (max-width:340px) {
   .tb-project > .identity-kind { display:none; }
+  .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
+    & > .tb-sel, & .tb-project-item { min-width:44px; }
+    & .chat-head-device { display:none; }
+  }
 }
 @container toolbar-shell (max-width:260px) {
   .toolbar { flex-wrap:wrap; }

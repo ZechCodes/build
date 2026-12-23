@@ -7621,7 +7621,11 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display.
+gate attachment display. `attachmentDownload.js` saves them: a chip in one
+press, and a posted picture or video from the lightbox's Download, which always
+means the item showing and drops a press the reader has moved on from. The
+lightbox offers Download only where its opener passes `downloadable`; a
+composer's draft preview passes `onRemove` instead.
 
 User thread posts are ordered per conversation. Existing conversations save
 the post and its captured destination in the thread cache before transport.
@@ -8328,6 +8332,13 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   the same walk once per visit, until it fills the panel (#327). One walk
   runs at a time per rail: an opening that finds another under way, even the
   previous conversation's, waits for its end and has not spent its fill.
+  With nothing above, `core/historyStart.js` reads the record for why the chat
+  starts there. A start at sequence 1 draws nothing. A start at the bridge's
+  retained floor says older messages were removed. Any later start nothing
+  explains offers a check: the same walk, made only on a press and never on
+  open or scroll. An empty answer with `has_more: false` is kept as
+  `historyCheckedFrom` for that floor and generation, so the offer is not
+  repeated; without a retained floor it says only that none are stored (#368).
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any
@@ -9434,9 +9445,12 @@ own submission rules.
 
 At rest it is one line. `composerExpansion.js` opens it while anything in it is
 in use: focus, a press on one of its controls, or a hold taken by a popover or
-a recording. Opening changes one class. The same nodes are laid out
-differently, so focus, caret, undo and an IME composition carry on. Files and
-viewing context stand in a scrolling strip above the box. A file's tile shows
+a recording. Safari gives a pressed button's focus to its nearest focusable
+ancestor (the conversation host), which does not close it. Pressing Send leaves
+the field its focus (`keepFieldFocusOnSend`), so the keyboard stays up and Send
+stays under the finger until the click. Opening changes one class. The same
+nodes are laid out differently, so focus, caret, undo and an IME composition
+carry on. Files and viewing context stand in a scrolling strip above the box. A file's tile shows
 its picture or type, and `composerTip.js` its name. One press on a picture
 opens its preview, which holds its Remove across from Close; the preview of a
 posted picture has none. Any other file, and a picture whose upload failed, opens

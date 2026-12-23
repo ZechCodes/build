@@ -1,5 +1,7 @@
 import { bridgeCapabilities } from "./changeEvents.js";
+import { saveMediaBody } from "./attachmentDownload.js";
 import { bytesOfBase64 } from "./bodyPages.js";
+import { mediaBodyOfBlob } from "./mediaBlob.js";
 
 const PAGE_BYTES = 1048576;
 const incomplete = () => new Error("The file changed or could not be read completely. Try downloading again.");
@@ -39,16 +41,5 @@ async function readWholeFile(callRpc, params, deviceId) {
  * stay outside the viewer so a download cannot disturb its selection/cache. */
 export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
   const blob = await readWholeFile(callRpc, { ...scope, path }, deviceId);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = path.split("/").at(-1) || "download";
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    // Give mobile browsers time to hand the object URL to their download UI.
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
+  saveMediaBody(mediaBodyOfBlob(blob), path.split("/").at(-1) || "download");
 }

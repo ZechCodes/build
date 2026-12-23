@@ -8,13 +8,13 @@
 //
 // Three tiles. A picture is a thumbnail of itself. A video is a thumbnail too —
 // its first frame once the bytes are here, a play mark over it either way. And
-// everything else is a chip that downloads.
+// everything else is a chip that downloads, and wears the mark that says so.
 //
 // Pure: HTML in, no DOM.
 
 import { esc } from "./text.js";
 import { attachmentGlyphHtml, formatAttachmentSize, isImageAttachment } from "./composer.js";
-import { ICON_PLAY } from "./icons.js";
+import { ICON_DOWNLOAD, ICON_PLAY } from "./icons.js";
 
 export const isVideoAttachment = (mime) => String(mime || "").startsWith("video/");
 
@@ -42,12 +42,13 @@ const videoTileHtml = ({ path, name, size, state, bytes }) => `<figure class="th
     ${captionHtml(name, size)}
   </figure>`;
 
-const chipHtml = ({ attachment, path, name, size }) => `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}" title="Download ${name}">
+const chipHtml = ({ attachment, path, name, size }) => `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}" title="Download ${name}" aria-label="Download ${name}, ${size}">
     ${attachmentGlyphHtml(attachment.name, attachment.mime, "thread-attachment-glyph")}
     <span class="thread-attachment-meta">
       <span class="thread-attachment-name">${name}</span>
       <span class="thread-attachment-size">${size}</span>
     </span>
+    <span class="thread-attachment-download" aria-hidden="true">${ICON_DOWNLOAD}</span>
   </button>`;
 
 const tileFor = (mime) => {

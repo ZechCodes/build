@@ -32,10 +32,14 @@ async function standTask({ record, theme }) {
     projects: [{ deviceId, projectKey, project_id: projectId, name: "Build" }], workspaces: [],
     items: [{ kind: "branch", projectKey, run_id: "run-1", agents: [{ id: "chat-agent", ordinal: 1, provider: "codex", model: "astra" }] }],
   };
+  window.__taskReplies = [];
   chat.mountTaskChat(document.querySelector("#task-chat"), {
     deviceId, projectId, projectKey, taskId, feed: () => feed, header: "single", backLabel: "Inbox",
-    callRpc: (method, params) => (method === "tasks.get" ? new Promise(() => {})
-      : Promise.resolve({ name: params.name, mime: params.mime, size: 70, path: `/store/${params.name}` })),
+    callRpc: (method, params) => {
+      if (method === "tasks.comment") window.__taskReplies.push(params);
+      return method === "tasks.get" ? new Promise(() => {})
+        : Promise.resolve({ name: params.name, mime: params.mime, size: 70, path: `/store/${params.name}` });
+    },
   });
 }
 

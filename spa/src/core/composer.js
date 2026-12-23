@@ -624,6 +624,14 @@ export function mountComposerAttachments(root, {
   };
 }
 
+/** Pressing `send` leaves `field` its focus, so a phone's keyboard stays up and
+ *  nothing moves between the press and its click (#369). */
+export function keepFieldFocusOnSend(send, field) {
+  send.onmousedown = (event) => {
+    if (field.ownerDocument.activeElement === field) event.preventDefault();
+  };
+}
+
 /// Grow the box to the text in it. A one-line reply should not sit in a
 /// five-line well, and a paragraph should not be read through a slot.
 ///

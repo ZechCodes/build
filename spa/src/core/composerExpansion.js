@@ -2,9 +2,9 @@
 //
 // Focusing the message field opens it. It stays open while anything of the
 // composer's is in use: focus on any of its controls, a press on one (Safari
-// gives a pressed button no focus), or a hold, which recording and open
-// popovers take. Nothing is remounted: the change is one class, and the
-// stylesheet lays the same nodes out differently.
+// gives a pressed button no focus, or gives it to an ancestor), or a hold,
+// which recording and open popovers take. Nothing is remounted: the change is
+// one class, and the stylesheet lays the same nodes out differently.
 
 import { motionMs, motionEase } from "./motionTokens.js";
 
@@ -70,7 +70,8 @@ export function mountComposerExpansion(root, { box, input, onChange = () => {} }
   };
   const onFocusIn = (event) => {
     if (event.target === input) set(true);
-    else if (!root.contains(event.target)) { pressedInside = false; settle(); }
+    // An ancestor holds the composer too, so focus there has not gone elsewhere.
+    else if (!root.contains(event.target) && !event.target.contains(root)) { pressedInside = false; settle(); }
   };
 
   doc.addEventListener("pointerdown", onPress, true);

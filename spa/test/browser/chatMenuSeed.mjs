@@ -90,6 +90,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   window.__menuSettingsAsked = [];
   window.__menuSettingsAnswered = [];
   window.__conversationResetCalls = [];
+  window.__menuPosts = [];
   window.__setMenuTasks = (tasks) => writeCached({ deviceId, entityId: projectId, kind: "tracker-tasks" }, { tasks, columns: [] });
   window.__repaintMenuAgent = async (patch) => {
     const address = { deviceId, entityId: "menu-run", kind: "row", sub: "" };
@@ -108,6 +109,7 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   // A harness default has no count to report: the harness decides.
   const effectiveTokens = (limit) => limit === "harness_default" ? null : limit ?? 200000;
   const call = async (method, params) => {
+    if (method === "thread.post") window.__menuPosts.push(params);
     if (method === "conversation.settings") {
       window.__menuSettingsAsked.push(params);
       if (holdSettings) await new Promise((resolve, reject) => {

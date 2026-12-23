@@ -1,4 +1,5 @@
 use super::compaction::compact_before_turn;
+use super::voice::{self, Recordings};
 use crate::agent_message::MessageKind;
 use crate::app::conversations::FrozenLegacyDelivery;
 use crate::app::runtime::agents::scoped::spawn::{assert_agent, device};
@@ -488,6 +489,9 @@ pub(in crate::app) fn deliver(
         say,
         ..
     } = turn;
+    if let Some(unheard) = voice::refuse_unheard(state, turn, timer) {
+        return Ok(unheard);
+    }
     let force_fresh = match preflight_delivery(state, turn, timer) {
         DeliveryPreflight::Proceed { force_fresh } => force_fresh,
         DeliveryPreflight::Deferred => return Ok(DeliveryOutcome::Deferred),
@@ -530,7 +534,7 @@ pub(in crate::app) fn deliver(
     // its own business — a protocol write to a full pipe, an ack a harness
     // answers late, the exit-race wait below.
     let mut guard = lock_handoff(state, timer, turn);
-    let (session, instance, legacy_payload, (kind, names), maintenance, cli_readings, clock_stops) = loop {
+    let (session, instance, legacy_payload, (kind, names), maintenance, recordings, clock_stops) = loop {
         let s = guard;
         if !current_target(&s, turn) {
             return Ok(DeliveryOutcome::Delivered(None));
@@ -580,6 +584,11 @@ pub(in crate::app) fn deliver(
             }
             pending
         };
+        let recordings = match Recordings::settle(&s, turn, legacy_payload) {
+            Ok(recordings) => recordings,
+            Err(unheard) => return Ok(unheard),
+        };
+        let legacy_payload = recordings.legacy_payload;
         // Every entry path reaches this point: native and legacy posts,
         // notices, reminders, catch-up, and starts with no existing text.
         // Slash commands must remain unadorned for the provider to parse.
@@ -646,10 +655,14 @@ pub(in crate::app) fn deliver(
             legacy_payload,
             (kind, names),
             maintenance,
-            Arc::clone(&s.cli_readings),
+            (recordings.heard, recordings.withheld),
             s.delivery_queue.clock_stops(&key),
         );
     };
+    let (heard, withheld) = recordings;
+    if withheld {
+        timer.lock(state).tell_held_recordings(owner, agent_id);
+    }
     if *interrupt && spawned == Spawned::Warm {
         if let Err(refused) = session.interrupt() {
             eprintln!("thread.post {owner}: interrupt refused: {refused}");
@@ -670,7 +683,7 @@ pub(in crate::app) fn deliver(
         model_choice.provider,
     );
     let mut native_turn = Turn::with_choice(prompt, model_choice.clone(), *choice_revision);
-    if !recordings.is_empty() && crate::harness::installed::listens(&cli_readings, model_choice) {
+    if heard {
         native_turn.audio = recordings;
     }
     native_turn.operation_id = turn.operation_id.clone().or_else(|| {
@@ -715,6 +728,11 @@ pub(in crate::app) fn deliver(
                 )
             {
                 eprintln!("record legacy delivery failure {owner}/{agent_id}: {record_error}");
+            }
+            if payload.has_attachments() {
+                timer
+                    .lock(state)
+                    .tell_unconfirmed_recordings(Some(&turn.conversation_id));
             }
         }
         return Err(error.to_string());

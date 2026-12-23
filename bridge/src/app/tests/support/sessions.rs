@@ -63,6 +63,8 @@ pub(in crate::app::tests) struct DictatedSession {
     applies_model_before_prompt: bool,
     start_refused: Option<String>,
     recovery_episode: Option<String>,
+    confirms_turns: bool,
+    before_send: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl DictatedSession {
@@ -85,6 +87,8 @@ impl DictatedSession {
             applies_model_before_prompt: false,
             start_refused: None,
             recovery_episode: None,
+            confirms_turns: false,
+            before_send: None,
         }
     }
 
@@ -169,6 +173,23 @@ impl DictatedSession {
         self
     }
 
+    /// Like the Codex app server: a turn is delivered once the session says
+    /// it was seen, not when it was handed over.
+    pub(in crate::app::tests) fn confirming_turns(mut self) -> Self {
+        self.confirms_turns = true;
+        self
+    }
+
+    /// Run `probe` when a turn has been recorded as handed over but has not
+    /// reached the session yet.
+    pub(in crate::app::tests) fn before_each_send(
+        mut self,
+        probe: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        self.before_send = Some(Box::new(probe));
+        self
+    }
+
     pub(in crate::app::tests) fn interruptible(mut self) -> Self {
         self.interruptible = true;
         self
@@ -194,6 +215,9 @@ impl AgentSession for DictatedSession {
         self.activity.as_ref().map(|activity| activity.subscribe())
     }
     fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        if let Some(probe) = &self.before_send {
+            probe();
+        }
         self.log.turns.lock().unwrap().push(turn.text.clone());
         self.log.audio.lock().unwrap().push(turn.audio.clone());
         self.log.choices.lock().unwrap().push(
@@ -244,6 +268,13 @@ impl AgentSession for DictatedSession {
         &self,
     ) -> Option<tokio::sync::watch::Receiver<crate::harness::SessionStatusSnapshot>> {
         self.watched_status.clone()
+    }
+    fn turn_receipt_support(&self) -> crate::harness::TurnReceiptSupport {
+        if self.confirms_turns {
+            crate::harness::TurnReceiptSupport::Seen
+        } else {
+            crate::harness::TurnReceiptSupport::Sent
+        }
     }
     fn turn_receipts(
         &self,

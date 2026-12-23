@@ -263,6 +263,35 @@ impl Store {
     }
 }
 
+impl Store {
+    /// Task notices that were sent, or may have been, and never confirmed:
+    /// one conversation's, or every conversation's.
+    pub fn unconfirmed_task_notices(
+        &self,
+        conversation_id: Option<&str>,
+    ) -> Result<Vec<ThreadMessage>, StoreError> {
+        let connection = self.connection();
+        let mut statement = connection.prepare(UNCONFIRMED_TASK_NOTICES_SQL)?;
+        let rows = statement.query_map([conversation_id], |row| row.get::<_, String>(0))?;
+        Ok(
+            decode_thread_items(conversation_id.unwrap_or("every conversation"), rows)?
+                .into_iter()
+                .filter_map(|item| match item {
+                    ThreadItem::Message(message) => Some(message),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+}
+
+const UNCONFIRMED_TASK_NOTICES_SQL: &str = "SELECT item FROM thread_items
+     WHERE (?1 IS NULL OR agent_id = ?1) AND message = 1
+       AND json_extract(item, '$.data.delivery_status') = 'uncertain'
+       AND json_extract(item, '$.data.task_notice') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM agents WHERE agents.id = thread_items.agent_id)
+     ORDER BY agent_id, sequence";
+
 /// [`ThreadMessage::awaits_legacy_delivery`] as the database reads it, over
 /// the message rows of one conversation.
 const WAITING_LEGACY_MESSAGES_SQL: &str = "SELECT item FROM thread_items

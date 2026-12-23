@@ -130,6 +130,7 @@ pub mod transport;
 pub mod transport_ledger;
 pub mod transport_report;
 pub mod update;
+pub(crate) mod voice_message;
 pub mod watch;
 pub(crate) mod webhook_controls;
 pub mod webhook_crypto;

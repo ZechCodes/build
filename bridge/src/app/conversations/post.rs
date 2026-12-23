@@ -11,6 +11,7 @@ use crate::app::{
     named_agent_id, plan_state_str, require_str, run_state_str, ImplementationTarget,
     PendingAgentTurn, PlanDraftingStarted, TurnText,
 };
+use crate::models::ModelChoice;
 use crate::operation::OperationPayload;
 use crate::operation::{
     thread_post_request_hash, DeliveryIntent, OperationReceipt, OperationRequester,
@@ -514,21 +515,13 @@ impl AgentWrite<'_> {
                 !attachments.is_empty() || origin.secret_claim.is_some(),
             )?,
         };
-        if choice.is_none()
-            && origin.from_agent.is_none()
-            && origin.requested_by.is_none()
-            && origin.from_task.is_none()
-            && messages.len() == 1
-        {
-            let provider = active.agents.turn_choice(&address.agent_id)?.provider;
-            if let Some(command) =
-                crate::harness::unsupported_slash_command(provider, &messages[0].body)
-            {
-                let error = format!("`{command}` isn't supported on Codex agents yet, so it wasn't sent. Use a Claude agent, or write out what you want.");
-                return self
-                    .refuse_local_command(params, address, origin, messages, attachments, error)
-                    .map(Posted::Answer);
-            }
+        let agent_choice = active.agents.turn_choice(&address.agent_id)?;
+        let refused = refused_command(&agent_choice, &origin, choice.as_ref(), &messages)
+            .or_else(|| self.refused_recording(&agent_choice, &origin, &attachments));
+        if let Some(error) = refused {
+            return self
+                .refuse_local_command(params, address, origin, messages, attachments, error)
+                .map(Posted::Answer);
         }
         let is_the_user = origin.is_the_user();
         let resumes_startup =
@@ -663,7 +656,43 @@ impl AppState {
     }
 }
 
+/// Why a command the user typed cannot run on their agent.
+fn refused_command(
+    agent_choice: &ModelChoice,
+    origin: &PostOrigin,
+    choice: Option<&crate::thread::OptionChoice>,
+    messages: &[ReviewerMessage],
+) -> Option<String> {
+    let typed = choice.is_none()
+        && origin.from_agent.is_none()
+        && origin.requested_by.is_none()
+        && origin.from_task.is_none();
+    let [message] = messages else { return None };
+    let command = typed
+        .then(|| crate::harness::unsupported_slash_command(agent_choice.provider, &message.body))
+        .flatten()?;
+    Some(format!("`{command}` isn't supported on Codex agents yet, so it wasn't sent. Use a Claude agent, or write out what you want."))
+}
+
 impl AgentWrite<'_> {
+    /// Why the user's voice message cannot be given to their agent.
+    fn refused_recording(
+        &self,
+        agent_choice: &ModelChoice,
+        origin: &PostOrigin,
+        attachments: &[crate::thread::MessageAttachment],
+    ) -> Option<String> {
+        let spoken = origin.is_the_user()
+            && attachments
+                .iter()
+                .any(crate::voice_message::is_voice_message);
+        spoken
+            .then(|| {
+                crate::harness::installed::held_recording_refusal(&self.cli_readings, agent_choice)
+            })
+            .flatten()
+    }
+
     fn refuse_local_command(
         &mut self,
         params: &Value,

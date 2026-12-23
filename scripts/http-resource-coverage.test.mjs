@@ -621,7 +621,8 @@ const sourceFingerprintParts = {
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: a reply with secrets goes through taskCommentSecrets.js; the attach and comment calls here are unchanged.
-  "core/taskChatComposer.js": ["293fce4e", "08a42e34", "434d9b13", "d7ecd886", "6a2b8875", "0ebf1be3", "979e35f3", "4eea81fa"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/taskChatComposer.js": ["6f5a5e67", "00983e83", "756c8205", "2c4c36ba", "e8fdd789", "a804b4c8", "66614fad", "71514598"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
@@ -666,7 +667,8 @@ const sourceFingerprintParts = {
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
-  "core/trackerTaskPage.js": ["55f240c8", "4d524810", "34d490b3", "4c7437b9", "b8852e0b", "492b922b", "bc19c89b", "778530fd"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/trackerTaskPage.js": ["45dfa496", "2c0635c4", "84bed10f", "2a49c0a4", "de3aa47d", "1636d468", "15db99cb", "1144b9cd"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

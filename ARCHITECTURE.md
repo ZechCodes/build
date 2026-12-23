@@ -9538,9 +9538,12 @@ own submission rules.
 
 At rest it is one line. `composerExpansion.js` opens it while anything in it is
 in use: focus, a press on one of its controls, or a hold taken by a popover or
-a recording. Opening changes one class. The same nodes are laid out
-differently, so focus, caret, undo and an IME composition carry on. Files and
-viewing context stand in a scrolling strip above the box. A file's tile shows
+a recording. Safari gives a pressed button's focus to its nearest focusable
+ancestor (the conversation host), which does not close it. Pressing Send leaves
+the field its focus (`keepFieldFocusOnSend`), so the keyboard stays up and Send
+stays under the finger until the click. Opening changes one class. The same
+nodes are laid out differently, so focus, caret, undo and an IME composition
+carry on. Files and viewing context stand in a scrolling strip above the box. A file's tile shows
 its picture or type, and `composerTip.js` its name. One press on a picture
 opens its preview, which holds its Remove across from Close; the preview of a
 posted picture has none. Any other file, and a picture whose upload failed, opens

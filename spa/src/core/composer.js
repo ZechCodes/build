@@ -571,6 +571,10 @@ export function mountComposerAttachments(root, {
       persist(options);
       render();
     },
+    replaceDraft(files) {
+      entries = files;
+      render();
+    },
     addFiles,
     setSecretAttachable(enabled) {
       const next = enabled === true;

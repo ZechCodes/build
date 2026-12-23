@@ -158,8 +158,11 @@ export const updateUiState = (address, update, active) => updateUiRecord(address
  * the committed write and its announced readback. Drafts use `schedule`, then
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
- * changes, without altering the persisted address. */
-export function watchUiState(address, paint, { debounceMs = 0, active = () => true } = {}) {
+ * changes, without altering the persisted address. Patch writers can combine
+ * pending edits and merge them into the current value in the store. */
+export function watchUiState(address, paint, {
+  debounceMs = 0, active = () => true, combine = (_, value) => value, merge,
+} = {}) {
   const source = uiWriterId();
   let disposed = false;
   let discarded = false;
@@ -172,12 +175,15 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   let dirty = false;
   let unresolved;
   let unresolvedAt;
+  let painted;
   const writerActive = () => !discarded && active();
+  const render = (value) => { painted = value; paint(value); };
+  const renderUnstored = (value) => render(merge ? merge(painted, value) : value);
 
   const read = (mountedRevision = revision) => {
     const next = reads.then(async () => {
       const record = await readUiRecord(address);
-      if (!disposed && active() && !dirty && mountedRevision === revision && record) paint(record.value);
+      if (!disposed && active() && !dirty && mountedRevision === revision && record) render(record.value);
       return record?.value;
     });
     reads = next.catch(() => {});
@@ -195,7 +201,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
     const committedRevision = revision;
     const next = writes.then(async () => {
       if (!writerActive()) return;
-      await writeUiRecord(address, value, { source, sequence: committedRevision, active: writerActive });
+      await writeUiRecord(address, value, { source, sequence: committedRevision, active: writerActive, merge });
       if (!writerActive()) return;
       await reads;
       // Announcements from earlier writes can arrive after a newer local edit.
@@ -214,7 +220,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
       }
       // IndexedDB may be unavailable (private mode). Keep the active control
       // usable for this mount even though nothing can survive a reload there.
-      if (!disposed && cached === undefined) paint(value);
+      if (!disposed && cached === undefined) renderUnstored(value);
     });
     writes = next.catch(() => {});
     return next;
@@ -231,7 +237,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   };
   const schedule = (value) => {
     if (!writerActive()) return;
-    pending = value;
+    pending = combine(pending, value);
     pendingAt = Date.now();
     revision += 1; // an in-flight mount read must not erase active typing
     dirty = true;
@@ -257,7 +263,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
   };
   const flushOnPageExit = () => {
     if (!active()) return;
-    const unfinished = pending === undefined ? unresolved : pending;
+    const unfinished = pending === undefined ? unresolved : combine(unresolved, pending);
     const editAt = pending === undefined ? unresolvedAt : pendingAt;
     if (unfinished !== undefined) holdPending(address, unfinished, source, revision, editAt);
     if (pending !== undefined) void flush();
@@ -294,7 +300,7 @@ export function watchUiState(address, paint, { debounceMs = 0, active = () => tr
       return undefined;
     }
     if (journaled !== undefined && !discarded && active()) {
-      await writeUiRecordIfNewer(address, journaled.value, { ...journaled, active: writerActive });
+      await writeUiRecordIfNewer(address, journaled.value, { ...journaled, active: writerActive, merge });
       releasePending(address);
     }
     return discarded ? undefined : read();

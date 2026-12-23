@@ -19,8 +19,8 @@
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
-import { watchUiState } from "./localUiState.js";
-import { commentRecoveryDraft, prepareTaskCommentPost, sendTaskComment, taskCommentDraftAddress, taskCommentDraftValue, taskCommentFileDraft } from "./taskCommentDraft.js";
+import { commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording, prepareTaskCommentPost,
+  sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft } from "./taskCommentDraft.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
@@ -31,7 +31,6 @@ import { mountTaskChatMentions } from "./taskChatMentions.js";
 import { createTaskChatSelection } from "./taskChatSelection.js";
 
 const SEND_FAILED = "Could not send this reply";
-const DRAFT_SAVE_DELAY_MS = 180;
 
 /** Put text that came from elsewhere into the box without moving the reader:
  *  the caret and the field's own scroll stay where they were. */
@@ -118,14 +117,12 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   let wired = false;
   const changed = () => { if (wired) sync(); };
 
-  const restoreFiles = taskCommentFileDraft();
-  const saved = watchUiState(taskCommentDraftAddress(state), (value) => {
+  const saved = watchTaskCommentDraft(state, reply, () => attachments, (value) => {
     if (typeof value?.body !== "string" || state.disposed) return;
     reply.draft = value.body;
     reply.operationId = value.submittedOperationId || null;
-    restoreFiles(reply, value, attachments);
     changed();
-  }, { debounceMs: DRAFT_SAVE_DELAY_MS });
+  });
 
   const upload = (file, base64) => {
     if (terminal()) throw new Error(taskCommentRestriction(state.task));
@@ -141,7 +138,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     readAttachments: () => reply.files,
     writeAttachments: (entries, { saveDraft = true } = {}) => {
       reply.files = entries;
-      if (saveDraft && !state.disposed) saved.schedule(taskCommentDraftValue(reply.draft, entries));
+      if (saveDraft && !state.disposed) saved.files(entries);
     },
     onChange: changed,
   });
@@ -194,8 +191,8 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     const operationId = operation.operationId;
     consuming = operationId;
     void saved.ready.then(async () => {
-      if (state.disposed || reply.sending || reply.operationId !== operationId || !submitted.current()) return;
-      await clearDraft();
+      const current = () => !state.disposed && !reply.sending && reply.operationId === operationId && Boolean(submitted.current());
+      if (current()) await consumeTaskCommentDraft(state, operation, current);
     }).finally(() => { consuming = null; }).catch(() => {});
   }
 
@@ -252,11 +249,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   /** The recording goes with the files; words in the box stay a draft. */
-  async function sendRecording() {
+  function sendRecording(send) {
     if (state.disposed || !voice.ready()) return false;
-    const result = await voice.send();
-    if (!state.disposed && !reply.draft.trim()) await clearDraft();
-    return result;
+    return voice.send(send);
   }
 
   function delivery() {
@@ -270,7 +265,6 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
       await submission.clear(() => {
         if (!state.disposed && reply.files === files && reply.draft === draft.body) return clearDraft();
       });
-      if (!state.disposed && files.length && reply.files === files) attachments?.clear({ saveDraft: false });
       return result;
     };
   }
@@ -315,7 +309,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (terminal()) return;
     reply.draft = field.value;
     reply.operationId = null;
-    saved.schedule(taskCommentDraftValue(field.value, reply.files));
+    saved.type(field.value);
     sync();
   }
 
@@ -347,9 +341,12 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (!voice.active()) field.focus({ preventScroll: true });
     void sendReply();
   };
+  const queued = error => Boolean(failures.get(error)) && !unapplied(failures.get(error));
   voice = mountTaskVoice(form, {
-    inputId, state, upload, post, tray: () => state.disposed ? null : attachments, onChange: changed,
-    queued: (error) => Boolean(failures.get(error)) && !unapplied(failures.get(error)),
+    inputId, state, upload,
+    post: (params, draft, send) => postTaskRecording(send, params, draft, post, queued),
+    tray: () => state.disposed ? null : attachments, onChange: changed,
+    queued,
   });
   wired = true;
   sync();

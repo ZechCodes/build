@@ -94,14 +94,14 @@ export function mountVoiceMessage(root, {
     },
     /** Send the recording with the tray's files, as a message of its own. It
      *  is given up only once the message is taken or queued. */
-    async send() {
+    async send(context) {
       const { enabled, reason } = availability();
       if (!enabled) throw new Error(reason);
       const files = tray()?.attachments() || [];
       if (files.length >= ATTACHMENTS_MAX) throw new Error(`A ${noun} takes ${ATTACHMENTS_MAX} files. Remove one to send the recording.`);
       const attachments = [...files, await voice.attachment()];
       try {
-        const result = await deliver(attachments);
+        const result = await deliver(attachments, context);
         settle(attachments);
         return result;
       } catch (error) {

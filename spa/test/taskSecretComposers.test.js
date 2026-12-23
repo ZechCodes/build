@@ -204,9 +204,17 @@ it("keeps a secret-only comment pending after reply loss and replays the exact r
   expect(JSON.stringify(writes("tasks.comment"))).not.toContain("synthetic sealed composer value");
 });
 
-it("keeps the words and staged secret when the comment composer closes during the draft flush", async () => {
+it("keeps the words and a saved secret that the composer has not drawn when it closes during the draft flush", async () => {
+  mount("comment");
+  await stage("comment");
+  mounted.dispose();
+  host.replaceChildren();
+  result.resolve({});
+
   const ui = await import("../src/core/localUiState.js");
   const drafts = await import("../src/core/taskCommentDraft.js");
+  const secretSupport = await import("../src/core/secretSupport.js");
+  const readSupport = vi.spyOn(secretSupport, "readSecretSupport").mockImplementation(hold);
   const flush = Promise.withResolvers();
   const started = Promise.withResolvers();
   const watch = ui.watchUiState;
@@ -223,8 +231,8 @@ it("keeps the words and staged secret when the comment composer closes during th
   const dispatch = vi.spyOn(drafts, "sendTaskComment");
   try {
     mount("comment");
-    await stage("comment");
-    type(find("#task-comment"), "Send only with the staged secret");
+    type(await shown("#task-comment"), "Send only with the staged secret");
+    expect(find("[data-secret-remove]")).toBeNull();
     find('[data-task-composer] button[type="submit"]').click();
     await started.promise;
     mounted.dispose();
@@ -234,6 +242,8 @@ it("keeps the words and staged secret when the comment composer closes during th
     expect(writes("tasks.comment")).toEqual([]);
     expect((await journal("comment")).attempt).toBeNull();
     intercept.mockRestore();
+    readSupport.mockRestore();
+    result = deferred();
     mount("comment");
     await shown("[data-secret-remove]");
     await vi.waitFor(() => expect(find("#task-comment").value).toBe("Send only with the staged secret"));
@@ -247,6 +257,7 @@ it("keeps the words and staged secret when the comment composer closes during th
     flush.resolve();
     dispatch.mockRestore();
     intercept.mockRestore();
+    readSupport.mockRestore();
   }
 });
 

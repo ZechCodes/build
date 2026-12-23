@@ -81,7 +81,8 @@ export function createRailWorkItem({
   let rereadAgain = false;
   let rowRead = 0;
 
-  const canRead = () => alive() && Boolean(cacheScope) && cacheScope.active?.() !== false;
+  const scopeLive = () => Boolean(cacheScope) && cacheScope.active?.() !== false;
+  const canRead = () => alive() && scopeLive();
 
   const rowAddress = (entityId) =>
     (entityId && (context.kind === "task"
@@ -138,16 +139,16 @@ export function createRailWorkItem({
   /// right now: the row's own, else the board's `runs`. Taken before a verb is
   /// sent, for `patchAgentIfUnwritten` to find unchanged after its answer.
   const legacyRowWrite = async (entityId) => {
-    const address = canRead() && rowAddress(entityId);
+    const address = scopeLive() && rowAddress(entityId);
     if (!address) return null;
     const readsRuns = READS_BOARD_RUNS.includes(context.kind);
-    const record = await (readsRuns ? captureCachedRecord(address) : readCached(address));
-    if (!canRead()) return null;
+    const record = await (readsRuns ? captureCachedRecord(address, scopeLive) : readCached(address));
+    if (!scopeLive()) return null;
     if (record?.value || !readsRuns) return { entityId, address, written: cachedWriteOf(record) };
     const feed = feedAddress();
     if (!feed) return null;
     const written = cachedWriteOf(await readCached(feed));
-    if (!canRead()) return null;
+    if (!scopeLive()) return null;
     return {
       entityId, address: feed, written, runs: true,
       // The null row must stay the same write too: a push may create a row
@@ -157,14 +158,14 @@ export function createRailWorkItem({
   };
 
   const rowWrite = async (entityId) => {
-    if (!canRead()) return null;
+    if (!scopeLive()) return null;
     if (context.kind !== "project" || !await readProjectAgents(context.deviceId, entityId)) {
       return legacyRowWrite(entityId);
     }
-    if (!canRead()) return null;
+    if (!scopeLive()) return null;
     const address = projectAgentsAddress(context.deviceId, entityId);
-    const written = cachedWriteOf(await captureCachedRecord(address));
-    return canRead() ? { entityId, address, written } : null;
+    const written = cachedWriteOf(await captureCachedRecord(address, scopeLive));
+    return scopeLive() ? { entityId, address, written } : null;
   };
 
   /// Lay `rewrite(agent)` over one agent of this rail's row, in the record
@@ -175,13 +176,13 @@ export function createRailWorkItem({
   /// writes were named, which nothing can tell unchanged: the push brings it.
   /// The record's watch hands the rail the row again.
   const patchAgentIfUnwritten = async (seen, agentId, rewrite) => {
-    if (!seen) return;
+    if (!seen || !scopeLive()) return;
     if (!seen.runs) {
-      await mergeCachedIfUnwritten(seen.address, seen.written, (row) => rowWithAgent(row, agentId, rewrite));
+      await mergeCachedIfUnwritten(seen.address, seen.written, (row) => scopeLive() ? rowWithAgent(row, agentId, rewrite) : null);
       return;
     }
     await updateCachedFeed(seen.address, (feed, record) => {
-      if (!isCachedWrite(record, seen.written)) return null;
+      if (!scopeLive() || !isCachedWrite(record, seen.written)) return null;
       let moved = false;
       const runs = (feed?.runs || []).map((run) => {
         if (entityIdOf(run) !== seen.entityId) return run;

@@ -416,6 +416,28 @@ describe("compaction on the conversation's menu", () => {
     expect(slider().dataset.action).toBe("compact:300000");
   });
 
+  it("lets the bridge push settle a compaction choice after the rail closes", async () => {
+    let release;
+    answerSettings = ({ agent_id, max_context_tokens }) => new Promise((resolve) => {
+      release = () => resolve({ agent_id, max_context_tokens, compact_at_tokens: max_context_tokens });
+    });
+    await mountWorkspaceRail();
+    const before = await cachedAgent();
+
+    await choose("compact:300000");
+    await vi.waitFor(() => expect(settingsAsked).toHaveLength(1));
+    rail.dispose();
+    rail = null;
+    release();
+    await flush();
+
+    expect(contextFor(DEVICE_ID).cacheScope.active()).toBe(true);
+    expect(await cachedAgent()).toEqual(before);
+    digestCompaction = { max_context_tokens: 300000, compact_at_tokens: 300000 };
+    await writeRailWorkItem(workspacePayload(), { deviceId: DEVICE_ID });
+    expect((await cachedAgent()).max_context_tokens).toBe(300000);
+  });
+
   it.each(["answer", "refusal"])("ignores a late compaction %s after the device retires", async (outcome) => {
     let release;
     answerSettings = ({ agent_id, max_context_tokens }) => new Promise((resolve, reject) => {

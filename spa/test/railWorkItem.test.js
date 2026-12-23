@@ -11,7 +11,7 @@ const { createRailWorkItem } = await import("../src/core/railWorkItem.js");
 const { releaseScope, scopeFor } = await import("../src/core/cacheScope.js");
 const { createConversationCache } = await import("../src/core/conversationCache.js");
 const { createThreadCache } = await import("../src/core/thread.js");
-const { wipeCache, writeCached } = await import("../src/core/localCache.js");
+const { readCanonicalCached, wipeCache, writeCached } = await import("../src/core/localCache.js");
 const { writeRailBoard, writeRailThread, writeRailWorkItem } = await import("./railCacheFixture.js");
 
 const DEVICE = "dev-1";
@@ -78,9 +78,33 @@ it.each([
   try {
     await writeCached(scope.address({ entityId: "", kind: "feed" }), { runs: [rowRecord(id)] });
     if (hasRow) await writeRow(id);
+    const rowAddress = scope.address({ entityId: id, kind: "row" });
+    const before = await readCanonicalCached(rowAddress);
     const pending = workspace[method](id);
     releaseScope(DEVICE);
     await expect(pending).resolves.toBeNull();
+    expect(await readCanonicalCached(rowAddress)).toEqual(before);
+  } finally {
+    releaseScope(DEVICE);
+  }
+});
+
+it("leaves a captured row unchanged when its scope retires before the reply", async () => {
+  const scope = scopeFor(DEVICE);
+  const context = { kind: "workspace", deviceId: DEVICE };
+  const workspace = createRailWorkItem({ context, railContext: context, cacheScope: scope, alive: () => true });
+  const id = "run-closed";
+  const address = scope.address({ entityId: id, kind: "row" });
+  try {
+    await writeCached(address, { ...rowRecord(id), agents: [{ id: "agent", watched: false }] });
+    const before = await readCanonicalCached(address);
+    const captured = await workspace.rowWrite(id);
+    expect(captured).not.toBeNull();
+    releaseScope(DEVICE);
+
+    await workspace.patchAgentIfUnwritten(captured, "agent", (agent) => ({ ...agent, watched: true }));
+
+    expect(await readCanonicalCached(address)).toEqual(before);
   } finally {
     releaseScope(DEVICE);
   }

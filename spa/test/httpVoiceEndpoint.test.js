@@ -42,7 +42,7 @@ describe("HTTPS voice endpoint", () => {
     const held = await endpoint.open("range");
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(endpoint.voiceCurrent(held)).toBe(true);
-    expect(await endpoint.openVoice(held, voiceOptions())).toEqual({ token });
+    expect(await endpoint.openVoice(held, { ...voiceOptions(), takeover: null })).toEqual({ token });
     expect(fetchImpl.mock.calls[1]).toEqual([`${origin}/v1/voice-tickets`, expect.objectContaining({
       method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
       headers: expect.objectContaining({ Authorization: "Bearer bearer", "X-Build-Session": "session" }),

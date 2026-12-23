@@ -71,11 +71,11 @@ export function createBrowserVoiceAccess({
   async function dial(held, { takeover, onEnd, ...events }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
-    if (takeover !== undefined && (typeof takeover !== "string" || !canonicalTicket.test(takeover))) {
+    if (takeover != null && (typeof takeover !== "string" || !canonicalTicket.test(takeover))) {
       throw httpFailure("takeover_stale");
     }
     const { session_id, opening_generation } = held;
-    const request = { opening_generation, takeover };
+    const request = { opening_generation, takeover: takeover ?? undefined };
     const issueTicket = (requestSignal) => {
       if (!isCurrent()) throw httpFailure("scope_ended");
       return json("/v1/voice-tickets", "POST", request, {

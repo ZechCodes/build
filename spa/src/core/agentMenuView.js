@@ -19,6 +19,7 @@ export function agentMenuShellHtml(group, query) {
       <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(query)}"
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
     <div class="tbmenu-list"></div>
+    <button type="button" class="mi" data-agents-overview>Agents overview</button>
     <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
     <div class="tbmenu-foot">
       <button class="mi" data-create="workspace" type="button"><span aria-hidden="true">${ICON_PLUS}</span><span class="mt">${esc(createLabel(group))}</span></button>

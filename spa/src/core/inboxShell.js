@@ -9,14 +9,13 @@ import { App, go } from "../app.js";
 import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from "./inboxView.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { subscribeInboxAttentionCount } from "./inboxAttention.js";
-import { ICON_CHAT_OVERVIEW, ICON_SETTINGS } from "./icons.js";
+import { ICON_SETTINGS } from "./icons.js";
 import { anyBridgeUpdateNotifies, onBridgeUpdatesChanged } from "./bridgeUpdates.js";
 import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
 import { panelEndHtml } from "./hostedChatHead.js";
 import { mountLayoutMenu } from "./layoutMenu.js";
 import { mountPushPrompt } from "./pushPrompt.js";
-import { openChatRoute, shellPartsForRoute } from "./shell.js";
 import "../styles/shell.css";
 import "../styles/layout.css";
 
@@ -108,20 +107,6 @@ function wireInboxClose() {
   });
 }
 
-/* The page's own agents: everyone working where the page stands, opened in the
-   conversation pane. The page keeps the control because the old strip of
-   bubbles beside it is gone, and a page with no conversation of its own (the
-   inbox, settings) has no agents to show. */
-const pageAgentsRoute = () => ({ ...App.route, agent: undefined, agentView: "overview", newAgent: undefined });
-
-function wireAgentsButton() {
-  const agents = $("#agents-open");
-  if (!agents) return;
-  agents.innerHTML = `${ICON_CHAT_OVERVIEW}<span>Agents</span>`;
-  agents.title = "Agents working here";
-  agents.onclick = () => openChatRoute(pageAgentsRoute());
-}
-
 function wireOpener() {
   subscribeInboxAttentionCount(paintAttentionCount);
   subscribeLayout(syncOpener);
@@ -143,7 +128,6 @@ export function initInboxRail() {
   mountLayoutMenu();
   initConversationHost({ showProjects });
   wireOpener();
-  wireAgentsButton();
   watchGrouping();
   mountInboxList({ onGrouping: chooseView });
   keepLayoutSlotsFilled();
@@ -158,6 +142,5 @@ export function initInboxRail() {
  *  the page's agents button, and the entry the route stands on in the list. */
 export function inboxRouteChanged() {
   $("#nav-account")?.classList.toggle("active", App.route.name === "account");
-  $("#agents-open")?.toggleAttribute("hidden", !shellPartsForRoute(App.route));
   inboxListRouteChanged();
 }

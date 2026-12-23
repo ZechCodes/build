@@ -32,6 +32,7 @@ async function withPicker({ held = ids(1, 4), model = "model-1", motion = "no-pr
       await cache.wipeCache();
       await cache.writeCached(records.deviceModelsAddress("dev-a"), listing(held));
       window.asks = [];
+      window.applied = [];
       const context = {
         deviceId: "dev-a", active: () => true,
         rpc: () => new Promise((resolve, reject) => window.asks.push({ resolve, reject })),
@@ -39,7 +40,7 @@ async function withPicker({ held = ids(1, 4), model = "model-1", motion = "no-pr
       const catalog = catalogs.createModelCatalog(context);
       let opened = 0;
       const picker = settings.mountComposerSettings(document.querySelector("#slot"), {
-        onChoose: () => {}, onOpen: () => { opened += 1; void catalog.modelPickerOpened(); },
+        onChoose: (choice) => window.applied.push(choice.model), onOpen: () => { opened += 1; void catalog.modelPickerOpened(); },
       });
       const show = (held) => picker.set(held, "claude_adk", { provider: "claude_adk", model, effort: "low" }, model, "low");
       catalog.onModelCatalogChanged((held) => { if (held) show(held); });
@@ -220,6 +221,20 @@ it("keeps the chosen model when its catalog drops it", async () => {
     await answer(page, ["model-1", "model-3"]);
     await page.waitForTimeout(400);
     expect(await rows(page)).toMatchObject({ offered: ["model-1", "model-2", "model-3"], checked: "model-2", focused: "model-2" });
+  });
+}, 30_000);
+
+it("keeps the chosen model, and the focus on it, when the last model goes", async () => {
+  await withPicker({ held: ["model-2"], model: "model-2" }, async (page, button) => {
+    await button.click();
+    await settled(page);
+    await markRows(page);
+    await answer(page, []);
+    await page.waitForTimeout(400);
+    expect(await rows(page)).toMatchObject({ offered: ["model-2"], leaving: [], checked: "model-2", focused: "model-2" });
+    expect(await markedRows(page)).toEqual(["model-2"]);
+    await page.locator(`${POPOVER} [data-settings="apply"]`).click();
+    expect(await page.evaluate(() => window.applied)).toEqual(["model-2"]);
   });
 }, 30_000);
 

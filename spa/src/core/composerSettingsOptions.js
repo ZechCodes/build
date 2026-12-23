@@ -10,6 +10,7 @@
 import { modelMenuNote, modelSelectorOptions, reasoningSelectorOptions } from "./agentChoice.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
 import { isNewModel } from "./modelArrivals.js";
+import { EMPTY_CATALOG } from "./modelCatalog.js";
 import { offCatalogLabel } from "./modelPicker.js";
 import { motionTiming } from "./motionTokens.js";
 import { patchList } from "./patchList.js";
@@ -52,13 +53,18 @@ export function withPinnedModels(rows, pins, shown) {
 /** One row per value: a list naming a model twice still opens. */
 const distinct = (rows) => rows.filter((row, index) => rows.findIndex((other) => other.value === row.value) === index);
 
+/** Whether the machine has said what `provider` runs, even if that is nothing.
+ *  The empty catalog stands for an ask that got no answer. */
+const hasAnswered = (catalog, provider) =>
+  catalog !== EMPTY_CATALOG && Boolean(catalog?.providers?.some(({ id }) => id === provider));
+
 function modelRows({ catalog, provider, choice, activeModel }, draft, shown) {
   const chosen = draft.model || activeModel;
   const offer = catalogForProvider(catalog || {}, provider);
   const fresh = new Set((offer.models || []).filter((model) => isNewModel(model)).map((model) => model.id));
   const rows = distinct(modelSelectorOptions(catalog, provider, { ...draft, model: chosen })
     .map((option) => ({ value: valueOf(option), label: option.label, selected: option.selected, fresh: fresh.has(valueOf(option)) })));
-  if (!rows.length) return rows;
+  if (!rows.length && !hasAnswered(catalog, provider)) return rows;
   const pins = [choice.model, draft.model].filter(Boolean)
     .map((id) => ({ value: id, label: offCatalogLabel(id, offer), selected: id === chosen }));
   return withPinnedModels(rows, pins, shown);

@@ -570,11 +570,11 @@ impl AppState {
         &self,
     ) -> std::collections::HashMap<&str, usize> {
         let mut counts = std::collections::HashMap::new();
-        for workspace in self
-            .workspaces
-            .iter()
-            .filter(|w| !self.is_projects_own_checkout(w))
-        {
+        for workspace in self.workspaces.iter().filter(|w| {
+            #[cfg(test)]
+            crate::app::snapshot_projection::work_counts::project_capture::workspace_candidate();
+            !self.is_projects_own_checkout(w)
+        }) {
             *counts.entry(workspace.project_id.as_str()).or_default() += 1;
         }
         counts

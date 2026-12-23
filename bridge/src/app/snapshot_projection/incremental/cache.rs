@@ -1,6 +1,8 @@
+use super::super::task_observations::TaskSources;
+use super::item_order::ItemOrder;
 use super::layout::Layout;
 use super::owner_inputs::OwnerInputs;
-use super::rows::{self, Row, TaskRow};
+use super::rows::{self, Row};
 use super::*;
 
 mod workspace_join;
@@ -10,6 +12,7 @@ use workspace_join::WorkspaceJoin;
 pub(in crate::app) struct GlobalProjection {
     pub(super) layout: Option<Arc<Layout>>,
     pub(super) structure: Option<Arc<crate::app::workspaces::ProjectionStructure>>,
+    pub(super) external_rows: Option<Arc<crate::app::board::views::ExternalRows>>,
     pub(super) board_fields: BTreeMap<String, SharedJson>,
     pub(super) runs: Vec<Row>,
     pub(super) winners: Vec<Row>,
@@ -20,7 +23,8 @@ pub(in crate::app) struct GlobalProjection {
     pub(super) summaries: Arc<Vec<Row>>,
     pub(super) summary_array: SharedJson,
     pub(super) summary_state: Option<Arc<super::summaries::SummaryInputs>>,
-    pub(super) tasks: Vec<TaskRow>,
+    pub(super) task_sources: TaskSources,
+    pub(super) item_order: ItemOrder,
     pub(super) active_owners: BTreeSet<String>,
     pub(super) owner_inputs: Arc<OwnerInputs>,
     pub(super) owner_sessions: Arc<BTreeMap<String, crate::session_summary::SessionSummary>>,
@@ -54,9 +58,16 @@ impl GlobalProjection {
         if owners.is_empty() {
             return;
         }
-        for row in self.runs.iter_mut().chain(&mut self.winners) {
+        for row in self.runs.iter_mut().filter(|row| owners.contains(&row.id)) {
+            *row = row.patch(&mut |value| patch.apply(value).unwrap_or_else(|| value.clone()));
+        }
+        for position in 0..self.winners.len() {
+            let row = &self.winners[position];
             if owners.contains(&row.id) {
-                *row = row.patch(&mut |value| patch.apply(value).unwrap_or_else(|| value.clone()));
+                if let Some(value) = patch.apply(&row.value) {
+                    let updated = row.patch(&mut |_| value.clone());
+                    self.replace_winner(position, updated);
+                }
             }
         }
     }
@@ -114,6 +125,7 @@ impl GlobalProjection {
         Self {
             layout: self.layout.clone(),
             structure: self.structure.clone(),
+            external_rows: self.external_rows.clone(),
             board_fields: self
                 .board_fields
                 .iter()
@@ -128,14 +140,8 @@ impl GlobalProjection {
             summaries,
             summary_array,
             summary_state,
-            tasks: self
-                .tasks
-                .iter()
-                .map(|row| TaskRow {
-                    value: patch(&row.value),
-                    ..row.clone()
-                })
-                .collect(),
+            task_sources: self.task_sources.clone(),
+            item_order: self.item_order.patch(patch),
             active_owners: self.active_owners.clone(),
             owner_inputs: self.owner_inputs.clone(),
             owner_sessions: self.owner_sessions.clone(),
@@ -158,7 +164,7 @@ impl GlobalProjection {
         workspaces
     }
 
-    pub(super) fn board(&self) -> SharedJson {
+    pub(super) fn board(&mut self) -> SharedJson {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("publication.incremental.board_json");
         let mut fields = self.board_fields.clone();
@@ -167,24 +173,10 @@ impl GlobalProjection {
         #[cfg(test)]
         let _item_order_phase =
             crate::timing::phase_samples::phase("publication.incremental.item_order");
-        let mut items = self
-            .winners
-            .iter()
-            .chain(&self.captures)
-            .map(|row| (row.anchor.as_deref(), row.value.clone()))
-            .chain(
-                self.tasks
-                    .iter()
-                    .map(|row| (row.source["anchor"].as_str(), row.value.clone())),
-            )
-            .collect::<Vec<_>>();
-        items.sort_by(|(left, _), (right, _)| crate::branch::compare_anchors(*left, *right));
+        let items = self.item_order.array();
         #[cfg(test)]
         drop(_item_order_phase);
-        fields.insert(
-            "items".into(),
-            SharedJson::array(items.into_iter().map(|(_, value)| value)),
-        );
+        fields.insert("items".into(), items);
         SharedJson::object(fields)
     }
 
@@ -207,7 +199,7 @@ impl GlobalProjection {
     }
 
     pub(super) fn publish(
-        &self,
+        &mut self,
         inputs: ListInputs,
         mut delta: SnapshotDelta,
         previous: &ReadView,

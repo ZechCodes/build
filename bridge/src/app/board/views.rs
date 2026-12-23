@@ -7,12 +7,15 @@ use crate::run::RunState;
 use crate::session_summary::SessionSummary;
 use crate::store::now_rfc3339;
 use crate::thread::{ThreadDetail, UnreadSummary};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
 use super::super::AppState;
+
+mod external;
+pub(in crate::app) use external::ExternalRows;
 
 /// One inbox row that no entity stands behind: a branch checked out somewhere
 /// Build never cut.
@@ -312,6 +315,8 @@ pub(in crate::app) fn external_worktree_row(
     agent: (bool, bool),
     attention: Option<Value>,
 ) -> Value {
+    #[cfg(test)]
+    crate::app::facts::checkout_work::render_row();
     let (agent_working, can_finish) = agent;
     json!({
         "worktree_id": w.id,
@@ -568,86 +573,15 @@ impl AppState {
     }
 
     pub(in crate::app) fn cached_external_worktrees_json(&self) -> ExternalWorktreeRows {
-        let (rows, by_id) = self.capture_external_worktrees(&|_| true)();
+        let (index, _) = self.capture_external_worktree_rows(None, false).render();
+        let Value::Array(rows) = index.rows().materialize() else {
+            unreachable!("external checkout rows are an array");
+        };
+        let scanning = index.scanning();
         if let Some(context) = self.snapshot_ownership_context() {
-            context.rendering.remember_external_rows(by_id);
+            context.rendering.remember_external_rows(index);
         }
-        rows
-    }
-
-    /// Freeze the first observation per checkout ID, but keep every board
-    /// position. The worker renders each unique row once for lists and push.
-    pub(in crate::app) fn capture_external_worktrees(
-        &self,
-        include_state: &dyn Fn(&str) -> bool,
-    ) -> impl FnOnce() -> (ExternalWorktreeRows, BTreeMap<String, Value>) + Send + 'static {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("publication.board_external_rows");
-        // The single-row reader uses the first matching registry entry, even
-        // when several agents share a root and report different statuses.
-        let agent_signals = self
-            .session_registry
-            .agent_working_roots()
-            .into_iter()
-            .fold(HashMap::new(), |mut signals, (root, working)| {
-                signals
-                    .entry(crate::worktree::external_worktree_id(&root))
-                    .or_insert((working, !working));
-                signals
-            });
-        let mut scanning = false;
-        let mut order = Vec::new();
-        let mut by_id = BTreeMap::new();
-        for project in self.projects.iter().filter(|project| project.is_git) {
-            let scan = self.board.diff().external_scan(&project.id);
-            scanning |= scan.settled_at.is_none();
-            for worktree in scan.worktrees {
-                #[cfg(test)]
-                crate::app::snapshot_projection::work_counts::external_candidate();
-                order.push(worktree.id.clone());
-                by_id.entry(worktree.id.clone()).or_insert_with(|| {
-                    let project_id = project.id.clone();
-                    let project_name = project.name.clone();
-                    let base_branch = project.base_branch.clone();
-                    let agent = agent_signals.get(&worktree.id).copied().unwrap_or_default();
-                    let attention = self
-                        .board
-                        .attention()
-                        .attention(&worktree.id)
-                        .map(|_| self.attention_json(&worktree.id));
-                    let include = include_state(&worktree.id);
-                    let worktree = worktree.clone();
-                    let render = move || {
-                        external_worktree_row(
-                            &worktree,
-                            &ExternalRowScope {
-                                project_id: &project_id,
-                                project_name: &project_name,
-                                base_branch: &base_branch,
-                            },
-                            agent,
-                            attention,
-                        )
-                    };
-                    (include, render)
-                });
-            }
-        }
-        move || {
-            let rendered = by_id
-                .into_iter()
-                .map(|(id, (include, render))| (id, (include, render())))
-                .collect::<BTreeMap<_, _>>();
-            let rows = order
-                .into_iter()
-                .map(|id| rendered[&id].1.clone())
-                .collect();
-            let states = rendered
-                .into_iter()
-                .filter_map(|(id, (include, row))| include.then_some((id, row)))
-                .collect();
-            (ExternalWorktreeRows { rows, scanning }, states)
-        }
+        ExternalWorktreeRows { rows, scanning }
     }
 
     pub(in crate::app) fn cached_workspace_summaries_json(&self) -> Vec<Value> {

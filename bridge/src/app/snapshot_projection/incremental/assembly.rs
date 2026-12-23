@@ -1,5 +1,6 @@
 //! Owned inputs for the list cache, wire responses and matching push facts.
 //! Assembly never consults mutable application state.
+use super::super::task_observations::TaskSources;
 use super::cache::{agent_states, owner_sessions, split_items, stat_versions, wrapped_rows};
 use super::layout::Layout;
 use super::owner_inputs::ActiveOwnerInputs;
@@ -31,7 +32,7 @@ impl ListInputs {
 pub(in crate::app::snapshot_projection) struct FullProjection {
     cache: GlobalProjection,
     inputs: ListInputs,
-    tasks: Vec<Arc<Value>>,
+    tasks: TaskSources,
     run_order: Vec<String>,
     board: Value,
     projects: Value,
@@ -49,11 +50,14 @@ impl FullProjection {
         reusable: bool,
     ) -> Self {
         let layout = reusable.then(|| Arc::new(Layout::capture(app)));
-        let cache = GlobalProjection::empty(app, layout);
+        let mut cache = GlobalProjection::empty(app, layout);
+        cache.external_rows = app
+            .snapshot_ownership_context()
+            .and_then(|context| context.rendering.external_rows());
         Self {
             inputs: ListInputs::capture(app, cache.layout.as_deref()),
             cache,
-            tasks: app.snapshot_watched_task_shared_rows(),
+            tasks: app.snapshot_watched_task_sources(),
             run_order: app.runs.keys().cloned().collect(),
             board,
             projects,
@@ -76,13 +80,14 @@ impl FullProjection {
         let (mut winners, captures) = split_items(board.remove("items"));
         board.remove("workspace_summaries");
         self.summaries.install(&mut cache);
-        cache.winners = self
-            .run_order
-            .iter()
-            .filter_map(|id| winners.remove(id))
-            .collect();
-        cache.captures = captures;
-        cache.tasks = rows::tasks(self.tasks, &[]);
+        cache.install_winners(
+            self.run_order
+                .iter()
+                .filter_map(|id| winners.remove(id))
+                .collect(),
+        );
+        cache.install_captures(captures);
+        cache.install_task_sources(self.tasks);
         cache.projects = wrapped_rows(self.projects, "projects", "project_id", false);
         cache.workspaces = Arc::new(wrapped_rows(
             self.workspaces,

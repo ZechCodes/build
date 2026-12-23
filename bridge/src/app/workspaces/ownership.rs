@@ -28,6 +28,13 @@ impl ProjectionOwnership {
         Arc::as_ptr(&self.structure) as usize
     }
 
+    pub(in crate::app) fn project_list_shape(
+        &self,
+        project: &str,
+    ) -> Option<(usize, Option<&str>)> {
+        self.structure.project_list_shape(project)
+    }
+
     pub(in crate::app) fn is_project_owner(&self, owner: &str) -> bool {
         self.structure.is_project_owner(owner)
     }

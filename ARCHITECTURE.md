@@ -1413,8 +1413,12 @@ workspace registry. Fresh base rows and agent variants reuse matching JSON
 subtrees. Workspace list rows with the same layout and saved session
 timestamps keep their existing node.
 
-Each incremental refresh discovers current active owners once and builds one
-owner dependency index. The active set identifies which native inputs to sample.
+Each incremental refresh validates the accepted owner layout against current
+run, checkout, project, and conversation bindings. A compatible layout keeps
+its dependency index. The refresh still discovers current active owners and
+samples their native inputs. Project list capture reuses the workspace counts
+and scratch conversation owners from the validated ownership structure. It
+captures live conversation, task, and session fields on each publication.
 The renderer and the input comparison share the session samples captured for
 the same candidate. The accepted root retains roster, canonical history,
 attention, run, and session inputs for reuse. Structural changes use the full
@@ -1425,6 +1429,17 @@ the active set gets one cleanup refresh. Rows kept through an elapsed tick patch
 working seconds from the saved start times using the candidate's clock. The
 same update applies to board winners, workspace details, and the push states
 for both winning and losing runs.
+
+External checkout rows reuse their accepted source order while the scan inputs
+and project layout match. Each publication still samples live tabs and attention.
+Push facts likewise retain checkout subjects and entity membership on a
+compatible capture and reconcile changed checkout, conversation, and terminal
+IDs. A scan revision also covers age changes and vanished rows. An incompatible
+capture rebuilds the indexes from current sources. Board item order retains
+the producer order of equal anchors and splices changes by source slot. The
+task index shares unchanged project slots, and the board reuses its ordered
+array when those slots and the other items are unchanged.
+
 The opt-in test verifier renders the retained rows again and compares their
 wire fields except `working_time.seconds`, outside the publication work counts.
 

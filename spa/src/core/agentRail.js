@@ -3263,12 +3263,14 @@ function mountRailOnContext(host, context, swap) {
     // reader's place as the history arrives above them.
     if (chatLanding.active()) unreadMarker?.leave();
     olderItemsAwaitingPaint = true;
-    // The page is above the floor of what is drawn, so it is shown as the next
-    // entries would have been from the cache.
-    timelineSlice.showEarlier();
     await bindConversationCache().reread();
     // Another conversation's rows are not history arriving above this one's.
     if (!standing() || asked !== selectedId) return false;
+    // The page is above the floor of what is drawn, so it is shown as the next
+    // entries would have been from the cache. Asked for only once the page is
+    // in hand: any paint before that, such as one for a retained floor the page
+    // brought, would spend the ask on the old window (#368).
+    timelineSlice.showEarlier();
     paintChat({ olderItemsPrepended: true });
     return true;
   };

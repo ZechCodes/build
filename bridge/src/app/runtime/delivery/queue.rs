@@ -527,9 +527,13 @@ impl DeliveryQueue {
 
     /// Every execution can use the checkout, including a start without text.
     pub(in crate::app) fn has_execution_within(&self, root: &std::path::Path) -> bool {
+        self.execution_roots().any(|path| path.starts_with(root))
+    }
+
+    pub(in crate::app) fn execution_roots(&self) -> impl Iterator<Item = &std::path::Path> {
         self.executions_in_flight
             .keys()
-            .any(|key| key.root.starts_with(root))
+            .map(|key| key.root.as_path())
     }
 
     pub(in crate::app) fn retain_queued(

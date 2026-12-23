@@ -1,3 +1,4 @@
+use super::attachment_types::{served_mime, AttachmentAuthor, MIME_SNIFF_BYTES};
 use super::AppState;
 use crate::app::{require_str, sha256_hex};
 use crate::encoding::{b64decode, b64encode};
@@ -67,18 +68,23 @@ pub(in crate::app) fn sanitize_attachment_name(raw: &str) -> String {
         return "attachment".to_string();
     }
     const NAME_MAX_CHARS: usize = 80;
-    if cleaned.chars().count() <= NAME_MAX_CHARS {
-        return cleaned.to_string();
+    capped_name(cleaned, NAME_MAX_CHARS)
+}
+
+/// A name of at most `max_chars`, its extension kept when the rest is cut.
+pub(super) fn capped_name(name: &str, max_chars: usize) -> String {
+    if name.chars().count() <= max_chars {
+        return name.to_string();
     }
-    let extension = std::path::Path::new(cleaned)
+    let extension = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
         .filter(|e| e.chars().count() <= 12)
         .map(|e| format!(".{e}"))
         .unwrap_or_default();
-    let head: String = cleaned
+    let head: String = name
         .chars()
-        .take(NAME_MAX_CHARS - extension.chars().count())
+        .take(max_chars - extension.chars().count())
         .collect();
     format!("{head}{extension}")
 }
@@ -327,7 +333,7 @@ impl AppState {
         let name = sanitize_attachment_name(&filename);
         let stored = format!("{}-{name}", &sha256_hex(&content)[..12]);
         let wire_path = self.store_conversation_attachment(&address, &stored, &content)?;
-        let head = &content[..content.len().min(8192)];
+        let head = &content[..content.len().min(MIME_SNIFF_BYTES)];
         Ok(json!({
             "name": name,
             "path": wire_path,
@@ -400,7 +406,8 @@ impl AppState {
         }
         let address = self.agent_message_attachment_destination(entity_id, agent_id)?;
         let taken = self.take_in_agent_files(listed)?;
-        let files = self.parse_task_attachments(&json!({ "attachments": taken }))?;
+        let files =
+            self.parse_task_attachments(&json!({ "attachments": taken }), AttachmentAuthor::Agent)?;
         files
             .into_iter()
             .map(|mut attachment| {
@@ -465,6 +472,7 @@ impl AppState {
         &self,
         entity_id: &str,
         params: &Value,
+        author: AttachmentAuthor,
     ) -> Result<Vec<crate::thread::MessageAttachment>, String> {
         let Some(value) = params.get("attachments").filter(|v| !v.is_null()) else {
             return Ok(Vec::new());
@@ -497,19 +505,14 @@ impl AppState {
                 let mut head = Vec::new();
                 std::fs::File::open(&resolved)
                     .map_err(|e| format!("cannot read the attachment: {e}"))?
-                    .take(8192)
+                    .take(MIME_SNIFF_BYTES as u64)
                     .read_to_end(&mut head)
                     .map_err(|e| format!("cannot read the attachment: {e}"))?;
-                let name = entry
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(sanitize_attachment_name)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| sanitize_attachment_name(path));
+                let name = entry.get("name").and_then(Value::as_str).unwrap_or(path);
                 Ok(crate::thread::MessageAttachment {
-                    name,
+                    name: author.shown_name(name),
                     path: path.to_string(),
-                    mime: mime_hint(&resolved, &head).to_string(),
+                    mime: author.mime(&resolved, &head).to_string(),
                     size,
                 })
             })
@@ -561,7 +564,7 @@ pub(in crate::app) fn read_thread_attachment(
     };
     let mut head = Vec::new();
     (&mut file)
-        .take(8192)
+        .take(MIME_SNIFF_BYTES as u64)
         .read_to_end(&mut head)
         .map_err(|e| format!("cannot read the attachment: {e}"))?;
     file.seek(SeekFrom::Start(offset.min(size)))
@@ -574,7 +577,7 @@ pub(in crate::app) fn read_thread_attachment(
     Ok(json!({
         "path": path,
         "size": size,
-        "mime": mime_hint(&target, &head),
+        "mime": served_mime(&target, &head),
         "offset": offset,
         "content_b64": b64encode(&content),
     }))

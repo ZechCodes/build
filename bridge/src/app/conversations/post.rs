@@ -1,3 +1,4 @@
+use super::attachment_types::AttachmentAuthor;
 use super::inputs::{
     append_operation_reviewer_messages, normalize_post_viewing_contexts, optional_choice_revision,
     optional_operation_id, parse_option_choice, parse_thread_post_messages, parse_viewing_context,
@@ -286,7 +287,8 @@ impl AppState {
                 plan_state_str(&active.plan.state)
             ));
         }
-        let attachments = self.parse_message_attachments(&entity_id, params)?;
+        let attachments =
+            self.parse_message_attachments(&entity_id, params, AttachmentAuthor::User)?;
         let messages = match &choice {
             Some(choice) => vec![ReviewerMessage {
                 body: active
@@ -499,7 +501,8 @@ impl AgentWrite<'_> {
                 run_state_str(&active.run.state)
             ));
         }
-        let attachments = self.parse_message_attachments(&entity_id, params)?;
+        let attachments =
+            self.parse_message_attachments(&entity_id, params, origin.attachment_author())?;
         let messages = match &choice {
             Some(choice) => vec![ReviewerMessage {
                 body: self.conversation_at(&address)?.option_reply_text(choice)?,

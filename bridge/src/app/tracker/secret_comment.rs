@@ -8,6 +8,7 @@ use crate::api::{
     },
     ApiError,
 };
+use crate::app::conversations::AttachmentAuthor;
 use crate::app::AppState;
 use crate::app::VerbReply;
 use crate::execution::CallContext;
@@ -108,9 +109,14 @@ impl AppState {
                     if device_files.is_some() || !checked.is_empty() {
                         recheck_attachment_task(snapshot, &write.task)?;
                         let files = match device_files {
-                            Some(params) => self.parse_task_attachments(params),
+                            Some(params) => {
+                                self.parse_task_attachments(params, AttachmentAuthor::User)
+                            }
                             None => self.store_agent_files(checked).and_then(|files| {
-                                self.parse_task_attachments(&json!({"attachments": files}))
+                                self.parse_task_attachments(
+                                    &json!({"attachments": files}),
+                                    AttachmentAuthor::Agent,
+                                )
                             }),
                         }
                         .map_err(StoreError::TaskEditRejected)?;

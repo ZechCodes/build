@@ -20,7 +20,8 @@
 //! - It is read once. The bytes read are the bytes checked and the bytes
 //!   stored: a handle does not freeze a file another writer truncates or
 //!   rewrites in place, so the copy never goes back to it.
-//! - Media is what its bytes say it is, not what its name says; text is UTF-8.
+//! - Any regular file with something in it is taken. Its bytes, not its name,
+//!   decide whether a reader draws it or saves it (`AttachmentAuthor::Agent`).
 //! - Every file of a call is opened and checked before any is copied, so a
 //!   refused call leaves the store as it found it.
 //!
@@ -30,7 +31,7 @@
 
 use super::AppState;
 use crate::app::conversations::{
-    mime_hint, sanitize_attachment_name, write_attachment, ATTACHMENTS_PER_MESSAGE_MAX,
+    sanitize_attachment_name, write_attachment, ATTACHMENTS_PER_MESSAGE_MAX,
 };
 use crate::app::sha256_hex;
 use serde_json::{json, Value};
@@ -42,51 +43,6 @@ use std::path::Path;
 /// past a user upload's cap: a user's file crosses the DataChannel in one
 /// message, and an agent's is read back in pieces (`tasks.attachment` ranges).
 pub const AGENT_ATTACHMENT_MAX_BYTES: u64 = 50 * 1_048_576;
-
-/// What a text file may be typed as. HTML and SVG are text too, and are left
-/// out on purpose: a file a task carries is never markup a reader renders.
-const TEXT_MIMES: [&str; 3] = ["text/plain", "text/markdown", "application/json"];
-
-/// One media kind: the extensions that claim it, what to call it in a
-/// refusal, and the bytes that prove it.
-struct Media {
-    extensions: &'static [&'static str],
-    label: &'static str,
-    is: fn(&[u8]) -> bool,
-}
-
-const MEDIA: [Media; 6] = [
-    Media {
-        extensions: &["png"],
-        label: "PNG image",
-        is: |head| head.starts_with(b"\x89PNG\r\n\x1a\n"),
-    },
-    Media {
-        extensions: &["jpg", "jpeg"],
-        label: "JPEG image",
-        is: |head| head.starts_with(b"\xff\xd8\xff"),
-    },
-    Media {
-        extensions: &["gif"],
-        label: "GIF image",
-        is: |head| head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a"),
-    },
-    Media {
-        extensions: &["webp"],
-        label: "WebP image",
-        is: |head| head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"),
-    },
-    Media {
-        extensions: &["mp4"],
-        label: "MP4 video",
-        is: |head| head.get(4..8) == Some(b"ftyp"),
-    },
-    Media {
-        extensions: &["webm"],
-        label: "WebM video",
-        is: |head| head.starts_with(b"\x1a\x45\xdf\xa3"),
-    },
-];
 
 /// One entry of a call, after it has been checked and before anything is
 /// copied.
@@ -107,9 +63,10 @@ impl AppState {
     /// made copied into the store and renamed to the copy. What comes out is
     /// what `parse_task_attachments` reads, the same as a client's list.
     ///
-    /// All or nothing: the count, and every file's type, size and contents,
-    /// are checked before the first copy is written. A call holds at most ten
-    /// files of at most 50 MB each in memory until they are stored.
+    /// All or nothing: the count, and that every file is a regular one, not
+    /// empty and within the cap, are checked before the first copy is written.
+    /// A call holds at most ten files of at most 50 MB each in memory until
+    /// they are stored.
     pub(in crate::app) fn take_in_agent_files(
         &self,
         listed: &[Value],
@@ -195,18 +152,19 @@ impl AppState {
             .and_then(Value::as_str)
             .is_some_and(|name| !name.trim().is_empty());
         if !named {
-            taken["name"] = json!(leaf);
+            // The file's own name, not the leaf it is stored under.
+            taken["name"] = json!(path);
         }
         Ok(taken)
     }
 }
 
-/// Open the file an agent named, check its type from the handle, and read it
-/// once: the bytes answered are within the cap, not empty, and what the file
-/// claims to be. They are what is stored.
+/// Open the file an agent named, check from the handle that it is a regular
+/// one, and read it once: the bytes answered are within the cap and not empty.
+/// They are what is stored.
 fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> {
-    let source = Path::new(path);
-    let mut file = open_without_following(source).map_err(|error| unopenable(path, &error))?;
+    let mut file =
+        open_without_following(Path::new(path)).map_err(|error| unopenable(path, &error))?;
     let metadata = file.metadata().map_err(|_| cannot_be_read(path))?;
     if metadata.is_dir() {
         return Err(format!(
@@ -231,28 +189,7 @@ fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> {
     if content.is_empty() {
         return Err(format!("Build cannot attach {path}: it is empty."));
     }
-    check_contents(path, source, &content)?;
     Ok(content)
-}
-
-/// Media by its magic bytes, anything else as UTF-8 text.
-fn check_contents(path: &str, source: &Path, content: &[u8]) -> Result<(), String> {
-    if let Some(media) = media_named(source) {
-        return if (media.is)(content) {
-            Ok(())
-        } else {
-            Err(format!(
-                "Build cannot attach {path}: it is not a {}.",
-                media.label
-            ))
-        };
-    }
-    if is_plain_text(source, content) {
-        return Ok(());
-    }
-    Err(format!(
-        "Build cannot attach {path}: only images (png, jpg, webp, gif), videos (mp4, webm) and plain text or logs can be attached."
-    ))
 }
 
 /// The one open. No link is followed, so the file checked is the file named;
@@ -303,19 +240,6 @@ fn read_capped(file: &mut File) -> std::io::Result<Vec<u8>> {
     file.take(AGENT_ATTACHMENT_MAX_BYTES + 1)
         .read_to_end(&mut content)?;
     Ok(content)
-}
-
-fn media_named(source: &Path) -> Option<&'static Media> {
-    let extension = source.extension()?.to_str()?.to_lowercase();
-    MEDIA
-        .iter()
-        .find(|media| media.extensions.contains(&extension.as_str()))
-}
-
-fn is_plain_text(source: &Path, content: &[u8]) -> bool {
-    TEXT_MIMES.contains(&mime_hint(source, content))
-        && !content.contains(&0)
-        && std::str::from_utf8(content).is_ok()
 }
 
 /// A test's hand between the check and the copy: what a writer racing the

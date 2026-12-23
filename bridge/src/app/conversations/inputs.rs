@@ -1,3 +1,4 @@
+use super::attachment_types::AttachmentAuthor;
 use super::post::post_operation_value;
 use crate::app::{optional_nonempty_string, require_str};
 use crate::mcp::BridgeAction;
@@ -115,6 +116,15 @@ impl PostOrigin {
         PostOrigin {
             from_webhook: Some(provenance),
             ..PostOrigin::default()
+        }
+    }
+
+    /// Whose files this post carries. An agent's were typed by their bytes
+    /// when they were taken in, and are recorded the same way here.
+    pub(in crate::app) fn attachment_author(&self) -> AttachmentAuthor {
+        match self.from_agent {
+            Some(_) => AttachmentAuthor::Agent,
+            None => AttachmentAuthor::User,
         }
     }
 

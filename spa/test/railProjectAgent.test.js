@@ -529,7 +529,7 @@ describe("a rail mounted on the agent a URL named", () => {
     expect(addBubble()).toBeTruthy();
   });
 
-  it("waits for an id it cannot reach, offering no composer, then settles on the workspace", async () => {
+  it("waits for an id it cannot reach, sending nothing, then settles on the workspace", async () => {
     // The clock still runs, so the rail's own reads settle; the test moves it
     // through the wait.
     vi.useFakeTimers({
@@ -544,8 +544,8 @@ describe("a rail mounted on the agent a URL named", () => {
       expect(["Fix login redirect", "Sort the workspaces"]).not.toContain(headWho());
       expect(projectBubble().classList.contains("active")).toBe(false);
       expect(agentBubble("wa-1").classList.contains("active")).toBe(false);
-      expect(panel().querySelector("#railinput")).toBeNull();
-      expect(panel().querySelector("#railsend")).toBeNull();
+      expect(panel().querySelector("#railinput")).toBeTruthy();
+      expect(panel().querySelector("#railsend").disabled).toBe(true);
     };
     await waiting();
     await vi.advanceTimersByTimeAsync(AWAITED_AGENT_MS * 2 / 3);

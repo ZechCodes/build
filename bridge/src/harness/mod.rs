@@ -37,6 +37,8 @@ use crate::pty::{HarnessSpec, PtySession};
 
 pub(crate) mod adk;
 pub(crate) mod claude;
+#[cfg(test)]
+mod claude_artifact_env_tests;
 pub mod claude_compaction;
 mod cleanup;
 pub(crate) mod codex;

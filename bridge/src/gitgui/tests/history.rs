@@ -84,3 +84,29 @@ fn status_files_list_is_capped_with_a_truncation_flag() {
     assert_eq!(uncapped["files"].as_array().unwrap().len(), 8);
     assert_eq!(uncapped["files_truncated"], false);
 }
+/// A row cut away from the rows it reads the same as would look like the only
+/// one, and the status key would not move when its hidden twin went.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_files_cap_never_splits_rows_that_read_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    git2::Repository::init(dir.path()).unwrap();
+    std::fs::write(dir.path().join("a.txt"), "x\n").unwrap();
+    std::fs::write(dir.path().join(native_name(b"b\xe8.txt")), "x\n").unwrap();
+    std::fs::write(dir.path().join(native_name(b"b\xe9.txt")), "x\n").unwrap();
+
+    let capped = status_payload_with_file_cap(dir.path(), 2).unwrap();
+    let paths: Vec<&str> = capped["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["a.txt"]);
+    assert_eq!(capped["files_truncated"], true);
+
+    std::fs::remove_file(dir.path().join(native_name(b"b\xe8.txt"))).unwrap();
+    let cleared = status_payload_with_file_cap(dir.path(), 2).unwrap();
+    assert_eq!(cleared["files"].as_array().unwrap().len(), 2);
+    assert_ne!(cleared["status_key"], capped["status_key"]);
+}

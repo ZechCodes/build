@@ -6,6 +6,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
 import { mockTaskViewport, useTaskViewport } from "./taskViewportFixture.js";
 import { fakeRecorder, mockVoiceBrowser, READY, RECORDING } from "./voiceRecorderFake.js";
+import { tileName } from "./composerTiles.js";
 
 vi.mock("../src/core/scopedSyncRuntime.js", () => ({
   lazyViewReadsEnabled: () => false, scopedSyncOwns: () => false, wakeScopedSync: async () => [],
@@ -196,8 +197,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       await vi.waitFor(() => expect([field().value, otherHost.querySelector("textarea").value]).toEqual(["", ""]));
       await waitForChips(1);
       await waitForChips(1, otherHost);
-      expect(chips()[0].textContent).toContain(SECOND_FILE.name);
-      expect(chips(otherHost)[0].textContent).toContain(SECOND_FILE.name);
+      expect(tileName(chips()[0])).toBe(SECOND_FILE.name);
+      expect(tileName(chips(otherHost)[0])).toBe(SECOND_FILE.name);
     } finally {
       resume.resolve();
       otherView.dispose();

@@ -141,7 +141,8 @@ describe.each([
       expect(open.writing).toBe(true);
       expect(open.panel.top).toBeCloseTo(open.header.bottom, 0);
       expect(open.bar.top).toBeGreaterThanOrEqual(open.panel.bottom);
-      expect(open.veil.bottom).toBeGreaterThan(open.bar.bottom);
+      // The background ends with the panel; the pills float over the chat (#301).
+      expect(open.veil.bottom).toBeCloseTo(open.panel.bottom, 0);
       expect(open.bar.bottom).toBeLessThan(open.composer.top);
       expect(open.panel.left).toBeGreaterThanOrEqual(open.chat.left);
       expect(open.panel.right).toBeLessThanOrEqual(open.chat.right);

@@ -26,10 +26,11 @@ import {
   ICON_PAPERCLIP,
   ICON_SEND,
   ICON_SQUARE,
+  ICON_X,
 } from "./icons.js";
 import { menuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { setMotionRowHtml } from "./motion.js";
-import { openAttachmentPopover } from "./composerAttachmentPopover.js";
+import { openAttachmentPopover, openAttachmentPreview, opensPreview } from "./composerAttachmentPopover.js";
 import { composerExpansionOf } from "./composerExpansion.js";
 import { mountComposerSettings } from "./composerSettings.js";
 import { wireComposerTips } from "./composerTip.js";
@@ -125,14 +126,20 @@ const CHIP_NOTES = {
 /// upload stands.
 export const attachmentNote = (entry) => (CHIP_NOTES[entry.status] || CHIP_NOTES.ready)(entry);
 
-/// A file as one small tile. Its name, preview and removal are a press away
-/// (core/composerAttachmentPopover.js), so ten files still fit in one row.
+const removeButtonHtml = (entry, index) =>
+  `<button type="button" class="composer-chip-remove" data-remove-index="${index}" aria-label="${esc(`Remove ${entry.name}`)}">${ICON_X}</button>`;
+
+/// A file as one small tile, so ten still fit in one row. A press previews a
+/// picture, whose Remove stands beside it. Any other file keeps its name and
+/// actions in the popover it opens (core/composerAttachmentPopover.js).
 const chipHtml = (entry, index) => {
+  const direct = opensPreview(entry);
   const picture = isImageAttachment(entry.mime) && entry.dataUrl
     ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
     : attachmentGlyphHtml(entry.name, entry.mime, "composer-chip-glyph");
+  const label = `${direct ? "Preview " : ""}${entry.name}, ${attachmentNote(entry)}`;
   return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
-    aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(`${entry.name}, ${attachmentNote(entry)}`)}">${picture}</button>`;
+    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${picture}</button>${direct ? removeButtonHtml(entry, index) : ""}`;
 };
 
 /// The extension a name ends in, lower-case, or "" for none.
@@ -401,10 +408,19 @@ export function mountComposerAttachments(root, {
     persist();
     render();
   };
+  const removeByHand = (entry) => {
+    remove(entry);
+    input.focus({ preventScroll: true });
+  };
+  const tileOf = (entry) => tray.querySelector(`:scope > .composer-chip[data-index="${entries.indexOf(entry)}"]`);
   const showEntry = (tile, entry) => {
     const release = composerExpansionOf(input)?.hold() || (() => {});
+    if (opensPreview(entry)) {
+      openAttachmentPreview(() => tileOf(entry), entry, { onClose: release });
+      return;
+    }
     popover = openAttachmentPopover(tile, entry, {
-      onRemove: () => { remove(entry); input.focus({ preventScroll: true }); },
+      onRemove: () => removeByHand(entry),
       onRetry: () => send(entry),
       onClose: () => { popover = null; release(); },
     });
@@ -416,6 +432,10 @@ export function mountComposerAttachments(root, {
     tray.querySelectorAll(":scope > .composer-chip[data-index]").forEach((tile) => {
       const entry = entries[Number(tile.dataset.index)];
       tile.onclick = () => (popover ? popover.close(true) : showEntry(tile, entry));
+    });
+    tray.querySelectorAll(":scope > [data-remove-index]").forEach((button) => {
+      const entry = entries[Number(button.dataset.removeIndex)];
+      button.onclick = () => removeByHand(entry);
     });
     wireExtraChips(tray);
     onChange();

@@ -226,3 +226,62 @@ fn map_repository_state_covers_every_flavor() {
     assert_eq!(map_repository_state(ApplyMailbox), "other");
     assert_eq!(map_repository_state(ApplyMailboxOrRebase), "other");
 }
+/// Git allows any bytes in a name, so a file is found on disk by those bytes
+/// and not by the readable path its row shows.
+#[cfg(target_os = "linux")]
+#[test]
+fn editing_a_file_whose_name_is_not_utf8_moves_its_key() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    let tracked = repo.join(native_name(b"suivi\xe9.txt"));
+    let untracked = repo.join(native_name(b"caf\xe9.txt"));
+    std::fs::write(&tracked, "base\n").unwrap();
+    crate::git_fixture::git_in(&repo, &["add", "."]);
+    crate::git_fixture::git_in(&repo, &["commit", "-m", "tracked"]);
+    let write_both = |content: &str| {
+        std::fs::write(&tracked, content).unwrap();
+        std::fs::write(&untracked, content).unwrap();
+        status_payload(&repo).unwrap()
+    };
+
+    let first = write_both("one\n");
+    let edited = write_both("one\ntwo\n");
+
+    for row in 0..2 {
+        let (before, after) = (&first["files"][row], &edited["files"][row]);
+        assert_ne!(before["content_key"], "deleted", "{before}");
+        assert_ne!(before["content_key"], after["content_key"], "{after}");
+        assert!(after["edited_at"].is_u64(), "{after}");
+    }
+    assert_ne!(first["status_key"], edited["status_key"]);
+}
+/// Two names that differ only in bytes that are not UTF-8 read the same, and
+/// are still two files.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_whose_readable_paths_collide_keep_their_own_counts_and_keys() {
+    let (_dir, repo) = crate::git_fixture::init_repo();
+    let second = repo.join(native_name(b"caf\xe9.txt"));
+    std::fs::write(repo.join(native_name(b"caf\xe8.txt")), "a\n").unwrap();
+    std::fs::write(&second, "a\nb\nc\n").unwrap();
+    let added = |status: &Value| {
+        let files = status["files"].as_array().unwrap();
+        files
+            .iter()
+            .map(|file| file["added"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    let before = status_payload(&repo).unwrap();
+    assert_eq!(before["files"][0]["path"], before["files"][1]["path"]);
+    assert_eq!(added(&before), [1, 3]);
+
+    std::fs::write(&second, "a\nb\nc\nd\ne\n").unwrap();
+    let after = status_payload(&repo).unwrap();
+    assert_eq!(added(&after), [1, 5]);
+    assert_eq!(before["files"][0], after["files"][0]);
+    assert_ne!(
+        before["files"][1]["content_key"],
+        after["files"][1]["content_key"]
+    );
+    assert_ne!(before["status_key"], after["status_key"]);
+}

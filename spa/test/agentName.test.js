@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { agentDisplayName, agentInitials, agentName } from "../src/core/agentName.js";
 
 describe("what to call an agent", () => {
@@ -24,6 +24,53 @@ describe("what to call an agent", () => {
     // An unnamed agent keeps its painted pattern; a letter cut from an ordinal
     // would say nothing the pattern does not say better.
     expect(agentInitials({ ordinal: 4 })).toBe("");
+  });
+
+  it.each([
+    ["Prompt & tool polish", "PT"],
+    ["Rail - scroll", "RS"],
+    ["(draft) \"plan\"", "DP"],
+    ["& tools", "T"],
+    ["\u{1F680} Launch pad", "LP"],
+  ])("skips punctuation and symbols around the words of %s", (name, initials) => {
+    expect(agentInitials({ name })).toBe(initials);
+  });
+
+  it.each([
+    ["Agent 2", "A2"],
+    ["3 bears", "3B"],
+    ["#42", "4"],
+  ])("counts a digit as an initial in %s", (name, initials) => {
+    expect(agentInitials({ name })).toBe(initials);
+  });
+
+  it.each([
+    ["\u00e9lan vital", "\u00c9V"],
+    ["e\u0301lan vital", "E\u0301V"],
+    ["\u0436\u0443\u043a \u0438 \u043a\u043e\u0442", "\u0416\u0418"],
+    ["\u65e5\u672c \u8a9e", "\u65e5\u8a9e"],
+    ["\u65e5\u672c\u3000\u8a9e", "\u65e5\u8a9e"],
+    ["\u0639\u0631\u0628\u064a", "\u0639"],
+    ["\u0915\u093f\u0924\u093e\u092c", "\u0915\u093f"],
+  ])("keeps whole characters of any script in %s", (name, initials) => {
+    expect(agentInitials({ name })).toBe(initials);
+  });
+
+  it.each([
+    ["\u{1F680} \u{1F525}", "\u{1F680}"],
+    ["- \u{1F469}\u200d\u{1F4BB}", "\u{1F469}\u200d\u{1F4BB}"],
+    ["\u{1F1EF}\u{1F1F5}", "\u{1F1EF}\u{1F1F5}"],
+    ["&& !!", "&"],
+  ])("falls back to one whole symbol, then one mark, for %s", (name, initials) => {
+    expect(agentInitials({ name })).toBe(initials);
+  });
+
+  it("still finds initials without Intl.Segmenter, and leaves the name alone", () => {
+    vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
+    onTestFinished(() => vi.unstubAllGlobals());
+    const agent = Object.freeze({ name: "Prompt & tool polish" });
+    expect(agentInitials(agent)).toBe("PT");
+    expect(agentName(agent)).toBe("Prompt & tool polish");
   });
 });
 

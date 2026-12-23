@@ -154,14 +154,21 @@ export const uiAddress = ({ deviceId = "", entityId = "", view, kind, sub = "" }
 
 export const updateUiState = (address, update, active) => updateUiRecord(address, update, active);
 
+/** How a watched record is saved: a commit, and the replay of one that a page
+ * exit left in the journal. */
+const NEWEST_WINS = Object.freeze({
+  write: (...edit) => writeUiRecord(...edit),
+  replay: (...edit) => writeUiRecordIfNewer(...edit),
+});
+
 /** Watch one local record. `ready` is the mount's cache read; `write` waits for
  * the committed write and its announced readback. Drafts use `schedule`, then
  * `flush` on send or teardown so the last keystroke cannot be stranded.
  * `active` fences reads, queued writes and page-exit replay after ownership
- * changes, without altering the persisted address. Patch writers can combine
- * pending edits and merge them into the current value in the store. */
+ * changes, without altering the persisted address. `store` replaces the way
+ * values are saved. Patch writers may also combine pending edits. */
 export function watchUiState(address, paint, {
-  debounceMs = 0, active = () => true, combine = (_, value) => value, merge,
+  debounceMs = 0, active = () => true, store = NEWEST_WINS, combine = (_, value) => value,
 } = {}) {
   const source = uiWriterId();
   let disposed = false;
@@ -178,7 +185,7 @@ export function watchUiState(address, paint, {
   let painted;
   const writerActive = () => !discarded && active();
   const render = (value) => { painted = value; paint(value); };
-  const renderUnstored = (value) => render(merge ? merge(painted, value) : value);
+  const renderUnstored = (value) => render(store.unstored ? store.unstored(painted, value) : value);
 
   const read = (mountedRevision = revision) => {
     const next = reads.then(async () => {
@@ -201,7 +208,7 @@ export function watchUiState(address, paint, {
     const committedRevision = revision;
     const next = writes.then(async () => {
       if (!writerActive()) return;
-      await writeUiRecord(address, value, { source, sequence: committedRevision, active: writerActive, merge });
+      await store.write(address, value, { source, sequence: committedRevision, active: writerActive });
       if (!writerActive()) return;
       await reads;
       // Announcements from earlier writes can arrive after a newer local edit.
@@ -300,7 +307,7 @@ export function watchUiState(address, paint, {
       return undefined;
     }
     if (journaled !== undefined && !discarded && active()) {
-      await writeUiRecordIfNewer(address, journaled.value, { ...journaled, active: writerActive, merge });
+      await store.replay(address, journaled.value, { ...journaled, active: writerActive });
       releasePending(address);
     }
     return discarded ? undefined : read();

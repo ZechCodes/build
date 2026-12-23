@@ -17,6 +17,7 @@ const agent = (id, over = {}) => ({ id, watched: true, working: false, unread_co
 
 let modules;
 let published;
+let unreadConversations;
 
 async function seed() {
   const now = Date.now();
@@ -79,6 +80,9 @@ beforeEach(async () => {
   modules.attention.subscribeInboxAttentionCount((count) => {
     published = count;
   });
+  modules.attention.subscribeUnreadConversations((count) => {
+    unreadConversations = count;
+  });
   await seed();
   modules.inboxView.setInboxView("projects");
   modules.inboxView.mountInboxList();
@@ -109,6 +113,20 @@ describe("the inbox's top badge", () => {
     heading.click();
     expect(projectGroup.querySelector(taskInboxSelector(keyOf("build"), "i-113"))).not.toBeNull();
     expect(published).toBe(EXPECTED_UNREAD);
+  });
+
+  it("publishes how many agents and tasks are unread, through collapsing, reads and new messages (#303)", async () => {
+    const saveTask = (unread) => modules.tracker.writeTasksRecord(DEVICE, "build", modules.tracker.tasksRecord([
+      task({ id: "i-113", number: 113, title: "Milestones", watched: true, status: "ready", unread_count: unread }),
+    ], []));
+    // Four agents and one task; the finished chat and tasks do not count.
+    await vi.waitFor(() => expect(unreadConversations).toBe(5), WAIT);
+    group("build").querySelector(".conversation-heading").click();
+    expect(unreadConversations).toBe(5);
+    await saveTask(0);
+    await vi.waitFor(() => expect(unreadConversations).toBe(4), WAIT);
+    await saveTask(6);
+    await vi.waitFor(() => expect(unreadConversations).toBe(5), WAIT);
   });
 
   it("omits finished tasks and chats from Unread and shows Done and Closed separately", async () => {

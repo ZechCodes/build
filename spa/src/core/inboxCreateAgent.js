@@ -12,6 +12,7 @@
 // conversation for the user: it lands in the watched inbox from creation.
 
 import { normalizedAgentName } from "./agentName.js";
+import { rememberCreatedAgent } from "./createdAgents.js";
 import { conversationRoute } from "./router.js";
 import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
 import { newWorkspaceRequest, requestedWorkspace } from "./inboxCreateWorkspace.js";
@@ -67,6 +68,7 @@ export async function createInboxAgent({ call, project, draft, capabilities, cre
   });
   const agent = added?.agent;
   if (!agent?.id) throw Object.assign(new Error("agent.add did not return the created agent"), { uncertain: true });
+  rememberCreatedAgent({ deviceId: project.deviceId, entityId: owner.entityId }, agent);
   const route = conversationRoute({
     kind: owner.kind, projectId: project.projectId, deviceId: project.deviceId,
     workspaceId: owner.workspaceId, agentId: agent.id,

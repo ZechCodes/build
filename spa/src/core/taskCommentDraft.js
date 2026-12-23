@@ -2,7 +2,7 @@ import { App } from "../appState.js";
 import { deviceContextIdentity } from "./deviceContexts.js";
 import { recordWriteOf } from "./localCache.js";
 import { uiAddress, updateUiState, watchUiState } from "./localUiState.js";
-import { readUiRecord, writeUiRecordIfUnwritten } from "./localUiStore.js";
+import { readUiRecord, writeUiRecord, writeUiRecordIfNewer, writeUiRecordIfUnwritten } from "./localUiStore.js";
 import { captureTaskAction } from "./taskActionDispatch.js";
 import { uploadedTaskFiles } from "./taskAttachments.js";
 import { isFinished } from "./trackerModel.js";
@@ -44,6 +44,12 @@ function mergeDraftEdit(held = { body: "" }, value) {
   return draftValue(value.body ?? held.body, [...files.values()], operationId);
 }
 
+const commentDraftStore = {
+  write: (address, edit, options) => writeUiRecord(address, edit, { ...options, merge: mergeDraftEdit }),
+  replay: (address, edit, options) => writeUiRecordIfNewer(address, edit, { ...options, merge: mergeDraftEdit }),
+  unstored: mergeDraftEdit,
+};
+
 function taskCommentScope(state) {
   const { deviceId } = state;
   const identity = deviceContextIdentity(deviceId), epoch = App.accountEpoch;
@@ -63,7 +69,7 @@ export function watchTaskCommentDraft(state, draftState, tray, paint) {
       ...draftState.files.filter(file => file.status !== "ready")];
     draftState.files = files;
     tray()?.replaceDraft(files);
-  }, { debounceMs: 180, active: taskCommentScope(state), combine: combineDraftEdits, merge: mergeDraftEdit });
+  }, { debounceMs: 180, active: taskCommentScope(state), combine: combineDraftEdits, store: commentDraftStore });
 
   return {
     ...writer,

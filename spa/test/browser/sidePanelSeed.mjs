@@ -71,6 +71,12 @@ export async function mountSidePanel(page, basePath, { motion = "no-preference",
 export const sidePanelChatKey = (agentId = SIDE_PANEL_AGENTS[0]) =>
   `chat:${JSON.stringify([`${SIDE_PANEL_DEVICE}/${SIDE_PANEL_PROJECT}`, agentId])}`;
 
+/** Open a seeded chat from the Inbox, which a phone keeps closed until asked. */
+export async function openInboxChat(page, agentId) {
+  if (page.viewportSize().width <= 520) await page.locator("#inbox-open").click();
+  await (await inboxChatRow(page, agentId)).click();
+}
+
 /** The inbox's row for one of the seeded chats, its group opened if folded. */
 export async function inboxChatRow(page, agentId = SIDE_PANEL_AGENTS[0]) {
   const row = page.locator(`#inbox-list .conversation-row[data-key=${JSON.stringify(sidePanelChatKey(agentId))}] button`);

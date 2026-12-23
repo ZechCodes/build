@@ -1857,6 +1857,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
   the answer delivery itself uses, and is absent on every other model.
+  It also adds an optional `ambiguous: true` to a `git.diff` file, batch or
+  paged, whose readable path more than one file displays as (#184). No
+  capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
   3.59.0 adds `device.metrics`: this machine's CPU, memory and drive readings
   (#241). The method name is the capability; clients gate on it and keep the
   operation optional, because older bridges have none. The opening lists all
@@ -4303,6 +4306,24 @@ shared by every entity on it. Those feed git and files changes into the
 moved.
 Workspace Done and branch rows share an outcome computed from all runs on the workspace root, including runs hidden from the inbox.
 
+#### Names that are not UTF-8
+
+A changed file's path crosses the wire as readable text, with any bytes that are
+not UTF-8 replaced by U+FFFD. The bridge keeps the native path beside it, so each
+`git.status` row's content key, edit time and line counts are its own file's.
+Reading a diff back has only the readable path. `git.diff`
+(`bridge/src/gitgui/patches.rs`) resolves it to a native path when exactly one
+file is meant. When several changed files display as it, or a changed file does
+while another file really has that name, the entry carries `ambiguous: true` with
+an empty patch and content key, and no `range`. The other files of the batch are
+unaffected, and the flag is absent everywhere else. The status cap never splits
+rows that display alike, so the status key moves when one of them goes.
+
+The SPA (`spa/src/core/fileDiffs.js`) never asks for a path its status shows
+twice. An ambiguous answer replaces the cached patch, so a cut or stale status
+showing one row still says why there is no diff, and the path is asked for again
+only once `status_key` moves. Stage and discard still take readable paths.
+
 #### When counts are taken
 
 Board refreshes ask for every checkout's counts every ten seconds (#164).
@@ -5377,6 +5398,13 @@ retires its pending row and releases the drain's registry lease.
 | `ClaudeAdk` | `bridge/src/harness/adk.rs`, `bridge/src/harness/adk/` | Claude Code headless over its stream-json session protocol |
 | `CodexAppServer` | `bridge/src/harness/codex_app_server/` | Codex's app-server JSON protocol |
 | `Pi` | `bridge/src/harness/pi.rs` | Pi, with the `build-tools.ts` extension |
+
+Both Claude providers set `CLAUDE_CODE_ARTIFACT=1` on the agent process
+(`ARTIFACTS_ON` in `claude.rs`), on new and resumed launches in every scope.
+Claude Code then adds its own artifacts MCP server beside Build's and the
+user's. Build changes no setting or permission for it, so the user's Claude
+settings and managed policy still apply. Other providers, the model-list probe
+and the user's terminals do not get the variable from Build.
 
 The provider command table distinguishes native app-server commands from text
 sent to a terminal or stream-json harness. For Codex app-server, `/compact` keeps
@@ -7790,6 +7818,17 @@ metadata. Releasing an empty stage reservation waits for a later greeting.
   keeps `ui-*` records until they are carried. Both databases share the
   connection handling in `spa/src/core/idbDatabase.js` and the key, stamp and
   announcement helpers in `spa/src/core/idbRecords.js`.
+- **Create agent drafts in two tabs** (#283). Every tab's create modal opens on
+  one saved draft, the slot. A form that is behind it never writes over it:
+  `spa/src/core/inboxDraftStore.js` compares the two drafts in the transaction
+  that writes, for an autosave, a page-exit replay, a draft put back after a
+  failed create, and a clear. A refused edit goes on a shelf record under its
+  form's id. An edit to a draft shown from the shelf replaces its entry, so
+  undoing that edit saves the draft again. The modal lists the drafts it is not showing
+  (`spa/src/core/inboxOtherDrafts.js`), each with Show and Discard, and never
+  changes the form on its own. Both edits keep the draft's creation id, so they
+  still make one agent. A changed project alone is not a conflict. The slot
+  passes its own `store` to `watchUiState`; other records keep newest-wins.
 - **Draft ownership cleanup** (#209). `spa/src/core/uiDraftLifetime.js`
   runs after an ordinary sync pass or push delivery finishes writing,
   detached from the path that paints the cache. Each list's write transaction
@@ -8899,7 +8938,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
-| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
+| Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
@@ -9071,6 +9110,14 @@ Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
 
+A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
+It shows a chevron at zero and otherwise a bubble with how many agents and
+tasks have unread messages, up to 99; its accessible name gives the full number.
+`inboxGroups.js` counts each unread row once before filters and folding,
+`conversationInbox.js` publishes the count through `inboxAttention.js`, and the
+conversation host paints it onto the standing buttons. CSS transitions turn one
+shape into the other, so a reversal starts from the current shape.
+
 The Inbox (#1610) shows one conversation row per watched agent chat
 or watched task. `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the saved agent name, with
@@ -9228,8 +9275,10 @@ in use: focus, a press on one of its controls, or a hold taken by a popover or
 a recording. Opening changes one class. The same nodes are laid out
 differently, so focus, caret, undo and an IME composition carry on. Files and
 viewing context stand in a scrolling strip above the box. A file's tile shows
-its picture or type; `composerTip.js` shows its name and
-`composerAttachmentPopover.js` its actions.
+its picture or type, and `composerTip.js` its name. One press on a picture
+opens its preview, and its Remove stands beside the tile, never over it. Any
+other file, and a picture whose upload failed, opens
+`composerAttachmentPopover.js` with its name, state and actions.
 
 `composerSettings.js` holds the model and its reasoning in one popover. Both are
 a draft until Apply. Popovers stand on `document.body`, take Escape with

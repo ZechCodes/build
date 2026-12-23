@@ -2816,8 +2816,9 @@ PASSIVE and attempts a zero-busy-wait TRUNCATE after backfilling a WAL that
 occupies at least 64 MiB. A pinned snapshot can postpone reclamation while
 writes continue. The checkpoint worker backs off up to 30 seconds and logs
 persistent checkpoint pressure at most once per minute. A blocked reset or
-advancing backfill retries at the 500 ms poll interval so short reads can leave
-a gap for reuse or truncation. WAL reclamation while serving depends on the
+advancing backfill retries every 50 ms while the WAL occupies at least 64 MiB
+and every 500 ms below that size. The faster retry can catch short gaps between
+readers for reuse or truncation. WAL reclamation while serving depends on the
 checkpoint worker making progress. The NORMAL writer and FULL durable
 transactions keep their existing synchronous settings.
 

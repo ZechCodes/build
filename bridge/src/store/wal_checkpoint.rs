@@ -11,6 +11,7 @@ use tokio::sync::watch;
 const PASSIVE_BYTES: u64 = 4 * 1024 * 1024;
 const TRUNCATE_BYTES: u64 = 64 * 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+const OVERSIZED_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 const WARNING_INTERVAL: Duration = Duration::from_secs(60);
 const WARN_PINNED_AFTER: Duration = Duration::from_secs(30);
 const WAL_FRAME_HEADER_BYTES: u64 = 24;
@@ -199,7 +200,11 @@ impl RetrySchedule {
                     CheckpointPending::BackfillAdvanced | CheckpointPending::ResetBlocked
                 ) {
                     self.failures = 0;
-                    return POLL_INTERVAL;
+                    return if bytes >= TRUNCATE_BYTES {
+                        OVERSIZED_RETRY_INTERVAL
+                    } else {
+                        POLL_INTERVAL
+                    };
                 }
             }
             Err(error) => {
@@ -435,6 +440,35 @@ mod tests {
         ));
         assert_eq!(std::fs::metadata(&checkpointer.wal).unwrap().len(), 0);
         assert_eq!(length(&store.writer_for_test()), 524288);
+    }
+
+    #[test]
+    fn reset_blocked_retries_faster_only_while_oversized() {
+        assert_retry_delay_tracks_wal_size(CheckpointPending::ResetBlocked);
+    }
+
+    #[test]
+    fn advancing_backfill_retries_faster_only_while_oversized() {
+        assert_retry_delay_tracks_wal_size(CheckpointPending::BackfillAdvanced);
+    }
+
+    fn assert_retry_delay_tracks_wal_size(reason: CheckpointPending) {
+        let mut retry = RetrySchedule::default();
+        let mut now = Instant::now();
+        for (bytes, expected) in [
+            (TRUNCATE_BYTES - 1, Duration::from_millis(500)),
+            (TRUNCATE_BYTES, Duration::from_millis(50)),
+            (TRUNCATE_BYTES + 1, Duration::from_millis(50)),
+            (TRUNCATE_BYTES - 1, Duration::from_millis(500)),
+        ] {
+            let delay = retry.delay(Ok(Checkpoint::Pending { bytes, reason }), now);
+            assert_eq!(delay, expected, "WAL at {bytes} bytes");
+            now += delay;
+        }
+        assert_eq!(
+            retry.delay(Ok(Checkpoint::Current), now),
+            Duration::from_millis(500)
+        );
     }
 
     #[test]

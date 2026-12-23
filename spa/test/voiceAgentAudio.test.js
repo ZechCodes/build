@@ -185,7 +185,9 @@ it("keeps input live while output is queued and returns played and discarded cre
   await audio.ready;
   audio.startCapture();
   const pcm = new Uint8Array(1920);
-  expect([1, 2, 3, 4].map((id) => audio.play(pcm, id))).toEqual([true, true, true, false]);
+  const queued = Array.from({ length: 11 }, (_, index) => index + 1);
+  for (const id of queued) expect(audio.play(pcm, id)).toBe(true);
+  expect(audio.play(pcm, 12)).toBe(false);
   captured();
   expect(onCapture).toHaveBeenCalledOnce();
 
@@ -195,8 +197,8 @@ it("keeps input live while output is queued and returns played and discarded cre
   ] });
   audio.cut();
   expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut", generation: 1 });
-  expect(onConsumed.mock.calls).toEqual([[1, true, 960], [2, false, 0], [3, false, 0]]);
-  expect(audio.play(pcm, 4)).toBe(true);
+  expect(onConsumed.mock.calls).toEqual([[1, true, 960], ...queued.slice(1).map((id) => [id, false, 0])]);
+  expect(audio.play(pcm, 12)).toBe(true);
 });
 
 it("stops a track granted after an abandoned request and releases the lease for the next gesture", async () => {

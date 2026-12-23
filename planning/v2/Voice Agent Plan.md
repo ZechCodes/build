@@ -235,11 +235,12 @@ IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff
   one second without fresh capture, one second without playback progress while audio is queued,
   or a write or media send stalled for one second. Check cancellation before handoff.
   Cap total application-owned voice buffers, including codecs and in-flight copies, at 2 MiB per
-  endpoint per session. Track TLS/kernel memory separately. Ahead of the paced sender the bridge
-  holds twelve 40 ms blocks, enough for six 80 ms provider deltas (23,040 PCM bytes). Across the five
-  #1885 traces, 1,920-sample deltas reached up to 457 ms of simulated backlog at real-time drain
-  (add 80 ms at each arrival after subtracting elapsed time down to zero). Flush on interruption.
-  Replay these before choosing a smaller bridge queue.
+  endpoint per session. Track TLS/kernel memory separately. The bridge queues up to sixteen 40 ms
+  blocks (640 ms, 30,720 PCM bytes) before the paced sender. Each block is due 40 ms after the
+  previous deadline. A send that finishes at least 40 ms late starts a fresh interval, avoiding a
+  catch-up burst. Across the five #1885 traces, 1,920-sample deltas reached up to 457 ms of simulated
+  backlog at real-time drain (add 80 ms at each arrival after subtracting elapsed time down to
+  zero). Flush on interruption. Replay these before choosing a smaller bridge queue.
 - **From V2.** Tag mute and cut generations. Drop obsolete media before sequencing, reserve
   control space and prioritize cuts. Watch `bufferedAmount` and Rust `outstanding_bytes`. Yield
   to app/term backlog. Shed voice first under sustained contention.
@@ -660,7 +661,8 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
   changed family or epoch. Exercise permission denial, late tracks, competing recorder, repeated Stop,
   tab close, sign-out and lost connection. Confirm mic, socket and slot release. Replay synthetic
   traces, one 300 ms pause at each media stage, a capture clock 0.1% fast, a playback burst rendered
-  in full and sustained stall teardown. Run one duplex pass holding the app mutex and compare
+  in full and sustained stall teardown. Verify a 30 s reply with 400 ms arriving early preserves
+  all blocks in order under late timer wakes. Run one duplex pass holding the app mutex and compare
   terminal echo on/off with sync.
   Time one local synthetic run against real EdgeIn. **Human A** covers the remote live check.
 - **Parallel** — Independent fixture preparation. Defer picker, support cache and capability refresh,

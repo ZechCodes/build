@@ -201,6 +201,9 @@ fn render_task_row(
     if let Some(stalled) = &task.stalled {
         row["stalled"] = json!(stalled);
     }
+    if let Some(snooze) = &task.snooze {
+        row["snooze"] = json!(snooze);
+    }
     if let Some(summary) = &observation.review {
         row["review_summary"] = json!(summary);
     }

@@ -69,6 +69,10 @@ export const taskComposerSecretChips = (refs, removable) =>
 export const pendingTaskSecretChips = refs =>
   `<div class="thread-secret-chips">${taskComposerSecretChips(refs, false)}</div>`;
 
+/** A comment's secrets: as sent while it is on its way, then with their status. */
+export const taskCommentSecretsHtml = (row, model) =>
+  (row.pending ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, model));
+
 export function pendingTaskCreateHtml(attempt) {
   if (!attempt) return "";
   return `<div data-pending-task-create="${esc(attempt.localId)}" role="status">

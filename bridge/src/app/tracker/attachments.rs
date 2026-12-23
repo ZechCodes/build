@@ -34,8 +34,8 @@
 
 use super::AppState;
 use crate::app::conversations::{
-    mime_hint, sanitize_attachment_name, write_attachment, ATTACHMENTS_PER_MESSAGE_MAX,
-    ATTACHMENT_MAX_BYTES,
+    mime_hint, sanitize_attachment_name, served_mime, write_attachment, AttachmentAuthor,
+    ATTACHMENTS_PER_MESSAGE_MAX, ATTACHMENT_MAX_BYTES, MIME_SNIFF_BYTES,
 };
 use crate::app::require_str;
 use crate::app::sha256_hex;
@@ -49,10 +49,6 @@ use std::io::Read;
 /// third on top, and the piece plus its envelope still fits under the 8 MiB
 /// DataChannel reassembly cap.
 pub const ATTACHMENT_READ_CHUNK_BYTES: u64 = ATTACHMENT_MAX_BYTES;
-
-/// How much of a file is read to type it — the same head `thread.attach` sniffs,
-/// so one file typed twice types the same both times.
-const MIME_SNIFF_BYTES: usize = 8192;
 
 impl AppState {
     /// `tasks.attach` — take one file the reviewer is filing with a task and
@@ -133,6 +129,7 @@ impl AppState {
     pub(in crate::app) fn parse_task_attachments(
         &self,
         params: &Value,
+        author: AttachmentAuthor,
     ) -> Result<Vec<crate::thread::MessageAttachment>, String> {
         let Some(value) = params.get("attachments").filter(|v| !v.is_null()) else {
             return Ok(Vec::new());
@@ -146,13 +143,14 @@ impl AppState {
         let _admission = crate::store::attachment_admission();
         listed
             .iter()
-            .map(|entry| self.one_task_attachment(entry))
+            .map(|entry| self.one_task_attachment(entry, author))
             .collect()
     }
 
     fn one_task_attachment(
         &self,
         entry: &Value,
+        author: AttachmentAuthor,
     ) -> Result<crate::thread::MessageAttachment, String> {
         let path = entry
             .get("path")
@@ -165,18 +163,13 @@ impl AppState {
             .map_err(|e| format!("cannot stat the attachment: {e}"))?
             .len();
         let head = read_head(&resolved).map_err(|e| format!("cannot read the attachment: {e}"))?;
-        let name = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .map(sanitize_attachment_name)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| sanitize_attachment_name(path));
+        let name = entry.get("name").and_then(Value::as_str).unwrap_or(path);
         Ok(crate::thread::MessageAttachment {
-            name,
+            name: author.shown_name(name),
             // The path as the client named it, so a record written against a
             // checkout still reads the way it was written.
             path: path.to_string(),
-            mime: mime_hint(&resolved, &head).to_string(),
+            mime: author.mime(&resolved, &head).to_string(),
             size,
         })
     }
@@ -223,7 +216,7 @@ pub(in crate::app) fn read_task_attachment(
     Ok(json!({
         "path": path,
         "size": size,
-        "mime": mime_hint(&target, &head),
+        "mime": served_mime(&target, &head),
         "offset": offset,
         "content_b64": b64encode(&piece),
     }))

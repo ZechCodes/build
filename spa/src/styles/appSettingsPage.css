@@ -37,22 +37,56 @@
   border-inline-end: 1px solid var(--line);
 }
 
-.app-settings-index label,
-.app-settings-index h2 {
-  display: block;
-  margin: 0 0 .35rem;
-  color: var(--ink2);
-  font-size: .8rem;
-  font-weight: 600;
+.app-settings-switch {
+  position: relative;
+  margin-bottom: .5rem;
 }
 
-.app-settings-index h2 {
-  margin-top: 1.5rem;
+.app-settings-switch > button {
+  gap: .5rem;
+}
+
+.app-settings-switch > button > :is(span:not(.sr-only), small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The status gives way before the name does. */
+.app-settings-switch > button > small {
+  flex-shrink: 4;
+}
+
+/* Over the search and the categories, which stay where they are. */
+.app-settings-switch > nav {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 1;
+  max-height: min(24rem, 60dvh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--select-menu-radius);
+  background: var(--panel);
+  box-shadow: 0 10px 30px var(--shadow);
+}
+
+.app-settings-index .app-settings-switch > nav:not([hidden]) {
+  padding: 4px;
+}
+
+.app-settings-switch p {
+  margin: 0;
+  padding: .6rem .75rem;
 }
 
 .app-settings-index input {
   width: 100%;
   margin-bottom: .75rem;
+}
+
+/* The narrow column cannot always hold "Search <device> settings". */
+.app-settings-index input:placeholder-shown {
+  text-overflow: ellipsis;
 }
 
 .app-settings-index nav:not([hidden]),
@@ -197,7 +231,7 @@
     display: none;
   }
 
-  [data-settings-mode="index"] .app-settings-index nav a[aria-current] {
+  [data-settings-mode="index"] .app-settings-index nav a[aria-current="page"] {
     background: none;
     color: inherit;
   }

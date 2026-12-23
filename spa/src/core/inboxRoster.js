@@ -10,7 +10,7 @@
 import { entityIdOf } from "./entityId.js";
 import { isAtLeastAsFresh } from "./cacheFreshness.js";
 import { agentIsRunning } from "./agentRunning.js";
-import { rosterUnreadCount } from "./conversationUnread.js";
+import { conversationSpeaksUp, rosterUnreadCount } from "./conversationUnread.js";
 
 const conversationKey = (projectKey, entityId) => JSON.stringify([projectKey, entityId]);
 
@@ -36,7 +36,7 @@ export const runningAgentCount = (agents = []) => agents.filter(agentIsRunning).
 export const watchedAgentsRunning = (agents = []) => agents.some((agent) => agent.watched !== false && agentIsRunning(agent));
 
 /** Descendant news lights the ancestor's dot without adding to its count. */
-export const watchedDescendantsUnread = (agents = []) => agents.some((agent) => agent.watched !== false && agent.agents_unread === true);
+export const watchedDescendantsUnread = (agents = []) => agents.some((agent) => conversationSpeaksUp(agent) && agent.agents_unread === true);
 
 /** Everything the watched agents are waiting to tell the user. An agent is
  *  watched unless the bridge says otherwise (#101). */

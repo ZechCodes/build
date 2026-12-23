@@ -1,8 +1,7 @@
 import { watchTaskOpeningPreview } from "./taskOpeningPreview.js";
 import { createTaskOpeningHistory, taskHistorySelection } from "./taskOpeningHistory.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
-import { pendingTaskComment } from "./taskSecretSubmission.js";
-import { confirmAction } from "./confirm.js";
+import { mountTaskCommentSecrets } from "./taskCommentSecrets.js";
 import { mountArchivedProjectView } from "./archivedProjectView.js";
 import { projectColumnsAddress, readProjectColumns } from "./projectColumnsCache.js";
 import { registerScopedSync, taskSyncScope } from "./scopedSyncRegistry.js";
@@ -64,7 +63,7 @@ import { subscribeReferenceIndex } from "./referenceIndex.js";
 import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
-import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
+import { taskAttachmentRefusal } from "./taskAttachments.js";
 import { carriesWatching, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
 import { onDeviceStateChanged } from "./deviceContexts.js";
@@ -271,14 +270,10 @@ export function mountTaskPage(host, options) {
     ...secretFormScope, target: "body", eligible: () => Boolean(state.task && bodyEditor.editing() && !archiveView.readOnly()),
     onChange: () => { syncChecklist(); paint(); }, onAccepted: () => { bodyEditor.accepted(); void refresh(); },
   });
-  const commentSecretsForm = mountTaskSecretForm({
-    ...secretFormScope, target: "comment", eligible: () => Boolean(state.task) && !isFinished(state.task) && !archiveView.readOnly(),
-    onChange: () => { syncCommentSecrets(); paint(); },
-    onAccepted: async (_answer, attempt, current) => {
-      if (attempt.formDraft?.comment) await commentDraft.settle(attempt.formDraft.comment, current);
-      else if (state.draft.trim() === attempt.params.body && current()) await clearCommentDraft();
-      if (!state.disposed) void refresh();
-    },
+  const secretComment = mountTaskCommentSecrets(state, state, {
+    saved: () => commentDraft, tray: () => comments, clearDraft: () => clearCommentDraft(), refresh: () => refresh(),
+    eligible: () => Boolean(state.task) && !isFinished(state.task) && !archiveView.readOnly(),
+    onChange: () => paint(),
   });
   const bodyReadingPolicy = anchorTop(".task-timeline > .task-entry[data-key]");
   const bodyDisclosure = createTaskBodyDisclosure(host, state, (paintBody, toggle) => {
@@ -465,7 +460,7 @@ export function mountTaskPage(host, options) {
     deviceId: state.deviceId,
     projectId: state.projectId,
     projectName: projectName(state.feed(), state.projectKey),
-    rows: [...state.rows, ...timelineRows([pendingTaskComment(commentSecretsForm.pending())])],
+    rows: [...state.rows, ...secretComment.pendingRows()],
     pendingBody: bodySecrets.pending(),
     taskSecrets: taskSecrets.model(),
     anchorRows: state.anchorRows,
@@ -755,10 +750,8 @@ export function mountTaskPage(host, options) {
   }
 
   function syncCommentControls(field, send, terminal) {
-    const pending = Boolean(commentSecretsForm.pending());
-    const busy = state.sending || commentSecretsForm.busy();
-    field.readOnly = terminal || busy || pending;
-    const hasAttachments = commentDraft.availableFiles().length > 0 || commentSecretsForm.hasContent();
+    field.readOnly = terminal || state.sending || secretComment.locked();
+    const hasAttachments = commentDraft.availableFiles().length > 0 || secretComment.hasContent();
     voice?.paintSend(send, {
       label: commentSendLabel(state.sending), busy: field.readOnly || hasSubmittedComment() || Boolean(comments?.busy()),
       hasText: Boolean(state.draft.trim()), hasAttachments, takesComments: !terminal,
@@ -1250,14 +1243,14 @@ export function mountTaskPage(host, options) {
   /// A comment that is only a screenshot is a comment, so the tray can carry
   /// one on its own — but a file still going up is not one yet.
   function commentUnavailable() {
-    return state.sending || hasSubmittedComment() || comments?.busy() || commentSecretsForm.pending() || commentSecretsForm.busy();
+    return state.sending || hasSubmittedComment() || comments?.busy() || secretComment.locked();
   }
 
   function commentToSend() {
     if (isFinished(state.task) || commentUnavailable()) return null;
     const body = state.draft.trim();
     const files = commentDraft.availableFiles().map(file => file.descriptor);
-    if (!body && !files.length && !commentSecretsForm.hasContent()) return null;
+    if (!body && !files.length && !secretComment.hasContent()) return null;
     return {
       task_id: state.taskId,
       body,
@@ -1274,10 +1267,7 @@ export function mountTaskPage(host, options) {
   async function sendWords(send, params, draft, previousOperation, expectsSecrets, clearUnstored) {
     const available = await availableCommentDraft(send, draft);
     const outgoing = withCommentFiles(params, available);
-    if (expectsSecrets || await commentSecretsForm.hasSavedDraft()) {
-      if (state.disposed || !send.accept()) return false;
-      if (await commentSecretsForm.submit(outgoing, { formDraft: { comment: available } }) || expectsSecrets) return false;
-    }
+    if (await secretComment.submit(send, outgoing, available, expectsSecrets)) return false;
     if (!outgoing.body && !outgoing.attachments?.length) return false;
     const submission = await prepareTaskCommentPost(send, available, previousOperation);
     const result = await postComment(outgoing, commentRecoveryDraft(outgoing, available), submission);
@@ -1292,7 +1282,7 @@ export function mountTaskPage(host, options) {
     const params = commentToSend();
     if (!params) return null;
     const files = state.files, draft = commentDraft.capture();
-    const operationId = state.draftOperationId, expectsSecrets = commentSecretsForm.hasContent();
+    const operationId = state.draftOperationId, expectsSecrets = secretComment.hasContent();
     return (send) => sendWords(send, params, draft, operationId, expectsSecrets, () => {
       if (!state.disposed && state.files === files && state.draft === draft.body) return clearCommentDraft();
     });
@@ -1443,46 +1433,6 @@ export function mountTaskPage(host, options) {
   /// The tray stays mounted with the comment bar as uploads settle.
   let comments = null;
   let voice = null;
-  let commentChips = "", restoredSecretComment = null;
-  function syncCommentSecrets() {
-    const form = host.querySelector("[data-task-composer]");
-    if (!form || !comments) return;
-    comments.setSecretAttachable(commentSecretsForm.attachable() && !state.sending);
-    const refused = commentSecretsForm.refused();
-    if (refused && restoredSecretComment !== refused.localId) restoreRefusedComment(refused);
-    const tray = form.querySelector(".composer-tray");
-    const chips = commentSecretsForm.chipsHtml();
-    if (chips !== commentChips) {
-      commentChips = chips;
-      comments.refresh();
-    }
-    commentSecretsForm.wireChips(tray);
-    commentSecretsForm.wireStatus(form);
-    const discard = form.querySelector("[data-task-comment-discard]");
-    discard.hidden = !commentSecretsForm.hasContent() || Boolean(commentSecretsForm.pending());
-    discard.disabled = state.sending || commentSecretsForm.busy();
-  }
-
-  function restoreRefusedComment(attempt) {
-    restoredSecretComment = attempt.localId;
-    if (state.files.length || !attempt.params.attachments?.length) return;
-    state.files = uploadedTaskFiles(attempt.params.attachments);
-    comments.restoreDraft();
-  }
-
-  async function discardSecretComment() {
-    const sure = await confirmAction({
-      title: "Discard this comment?", intro: "The draft and its attached secrets will be discarded.",
-      confirmLabel: "Discard", cancelLabel: "Keep writing", danger: true,
-    });
-    if (!sure || state.disposed) return;
-    try {
-      await commentSecretsForm.discard();
-      await clearCommentDraft();
-    } catch (error) {
-      if (!state.disposed) notifyError("Could not discard this comment", messageOf(error));
-    }
-  }
 
   const uploadCommentFile = (file, base64) =>
     state.callRpc("tasks.attach", {
@@ -1496,9 +1446,8 @@ export function mountTaskPage(host, options) {
       ids: { input: COMMENT_INPUT_ID },
       upload: uploadCommentFile,
       onError: (message) => notifyError("Could not attach that file", message),
-      accepting: () => !isFinished(state.task) && !state.sending && !commentSecretsForm.pending(),
-      projectOnlySecrets: true, onSecret: commentSecretsForm.open, extraChipsHtml: commentSecretsForm.chipsHtml,
-      wireExtraChips: commentSecretsForm.wireChips, hasExtra: commentSecretsForm.hasContent,
+      accepting: () => !isFinished(state.task) && !state.sending && !secretComment.pending(),
+      ...secretComment.trayOptions,
       readAttachments: () => state.files,
       writeAttachments: (entries, { saveDraft = true } = {}) => {
         state.files = entries;
@@ -1521,8 +1470,7 @@ export function mountTaskPage(host, options) {
     wireCommentAttachments(form);
     const status = form.querySelector("[data-task-comment-status]");
     status.onclick = () => header.openStatus(status);
-    form.querySelector("[data-task-comment-discard]").onclick = () => void discardSecretComment();
-    syncCommentSecrets();
+    secretComment.attach(form);
     const inputRange = trackDraftInput(field);
     field.oninput = (event) => {
       state.draft = field.value;
@@ -1530,7 +1478,7 @@ export function mountTaskPage(host, options) {
       commentDraft.type(field.value, inputRange(event));
       syncCommentBox();
     };
-    const hasCommentDraft = () => field.value.trim() || comments?.attachments().length || comments?.hasFailed() || commentSecretsForm.hasContent();
+    const hasCommentDraft = () => field.value.trim() || comments?.attachments().length || comments?.hasFailed() || secretComment.hasContent();
     field.onkeydown = (event) => {
       if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
@@ -1773,7 +1721,7 @@ export function mountTaskPage(host, options) {
       state.disposed = true;
       taskSecrets.dispose();
       bodySecrets.dispose();
-      commentSecretsForm.dispose();
+      secretComment.dispose();
       releaseSyncTask();
       stopPreview();
       openingHistory.dispose();

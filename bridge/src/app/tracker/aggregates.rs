@@ -39,6 +39,10 @@ impl TaskReadContext {
         )?;
         let counts = source.task_counts(project, &agents).stored()?;
         let project_count = counts.first().ok_or("missing project aggregate")?;
+        let snoozed_unread = super::snoozed_unread::entries(
+            source.task_snoozed_unread(project).stored()?,
+            self.snoozes.now(),
+        );
         let buckets: Vec<_> = agents
             .iter()
             .zip(counts.iter().skip(1))
@@ -49,7 +53,8 @@ impl TaskReadContext {
             .collect();
         bounded_answer(json!({"project_id":project_id,"basis":basis,
             "unfinished_open_count":project_count.unfinished_open_count,
-            "watched_unread_total":project_count.watched_unread_total,"agents":buckets}))
+            "watched_unread_total":project_count.watched_unread_total,
+            "snoozed_unread":snoozed_unread,"agents":buckets}))
     }
 
     pub(in crate::app) fn tasks_lookup(

@@ -1,5 +1,6 @@
 //! Agent-authored chat files use the same intake policy as task evidence.
 use super::project_agent::{added_project, items, project_agent, rooted};
+use super::tracker_agent_files::ANY_FILES;
 use super::tracker_tools::coding_agent;
 use super::*;
 use crate::mcp::{DoneServer, McpSurface};
@@ -89,7 +90,12 @@ fn chat_attachment_schema_matches_task_files_on_both_working_surfaces() {
         });
         let list = server.handle_message(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
         let reply: Value = serde_json::from_str(&list.reply.unwrap()).unwrap();
-        for tool in ["post_thread_message", "message_agent"] {
+        for tool in [
+            "post_thread_message",
+            "message_agent",
+            "create_task",
+            "comment_task",
+        ] {
             let schema = &reply["result"]["tools"]
                 .as_array()
                 .unwrap()
@@ -100,7 +106,10 @@ fn chat_attachment_schema_matches_task_files_on_both_working_surfaces() {
             assert_eq!(schema["maxItems"], 10);
             assert_eq!(schema["items"]["required"], json!(["path"]));
             assert_eq!(schema["items"]["properties"]["name"]["type"], "string");
-            assert!(schema["description"].as_str().unwrap().contains("50 MB"));
+            let description = schema["description"].as_str().unwrap();
+            for promised in ["50 MB", "Any regular file", "PDFs", "archives", "download"] {
+                assert!(description.contains(promised), "{tool}: {description}");
+            }
         }
     }
 }
@@ -143,6 +152,95 @@ fn chat_files_are_copied_typed_persisted_and_read_after_source_deletion() {
         .unwrap();
     let wire = serde_json::to_value(persisted).unwrap();
     assert!(wire.to_string().contains("Review.png"), "{wire}");
+}
+
+/// The files each side of an agent's message ends up with, and their bytes.
+fn assert_any_files(scene: &mut Scene, who: &(String, String), body: &str) {
+    let messages = items(&mut scene.state, &who.0, &who.1);
+    let message = messages
+        .iter()
+        .find(|item| item["data"]["body"] == body)
+        .unwrap();
+    let files = message["data"]["attachments"].as_array().unwrap();
+    assert_eq!(files.len(), 10);
+    for (file, (name, bytes, mime)) in files.iter().zip(sent_files()) {
+        assert_eq!(file["name"], *name);
+        assert_eq!(file["mime"], *mime, "{name}");
+        assert_eq!(file["size"], bytes.len(), "{name}");
+        assert_eq!(scene.read(who, &file["path"]), *bytes, "{name}");
+    }
+}
+
+/// One message holds ten files: everything but the two plainest.
+fn sent_files() -> impl Iterator<Item = &'static (&'static str, &'static [u8], &'static str)> {
+    ANY_FILES
+        .iter()
+        .filter(|(name, ..)| !matches!(*name, "notes.log" | "latin1.txt"))
+}
+
+#[test]
+fn any_regular_files_are_posted_and_sent_with_their_names_and_bytes() {
+    let mut scene = scene();
+    let target = coding_agent(&mut scene.state, &scene.project, "any-files");
+    let sources: Vec<String> = sent_files()
+        .map(|(name, bytes, _)| scene.made(name, bytes))
+        .collect();
+    let listed: Vec<Value> = sources.iter().map(|path| json!({ "path": path })).collect();
+    scene.post(json!(listed)).unwrap();
+    let sent = scene
+        .call(
+            "message_agent",
+            json!({"agent_id":target.1,"body":"Every kind.","attachments":listed}),
+        )
+        .unwrap();
+    for source in sources {
+        std::fs::remove_file(source).unwrap();
+    }
+    let sender = scene.who.clone();
+    assert_any_files(&mut scene, &sender, "Screenshot and log.");
+    assert_any_files(&mut scene, &sender, "Every kind.");
+    assert_any_files(&mut scene, &target, "Every kind.");
+
+    let receipt = scene
+        .state
+        .operation_receipt(sent["operation_id"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    let delivered = &receipt.delivery.unwrap().payload.unwrap().messages[0].attachments;
+    let root = scene.state.runs[&target.0].worktree.path.clone();
+    for (file, (name, bytes, mime)) in delivered.iter().zip(sent_files()) {
+        assert_eq!((file.name.as_str(), file.mime.as_str()), (*name, *mime));
+        assert_eq!(std::fs::read(root.join(&file.path)).unwrap(), *bytes);
+    }
+}
+
+#[test]
+fn a_large_binary_in_chat_reads_back_in_pages() {
+    let mut scene = scene();
+    let mut bytes = b"PK\x03\x04\x14\0\0\0".to_vec();
+    bytes.extend((0..ATTACHMENT_MAX_BYTES).map(|at| (at % 251) as u8));
+    let source = scene.made("build output.zip", &bytes);
+    scene.post(json!([{ "path":source }])).unwrap();
+    let messages = items(&mut scene.state, &scene.who.0, &scene.who.1);
+    let file = &messages
+        .iter()
+        .find(|item| item["data"]["body"] == "Screenshot and log.")
+        .unwrap()["data"]["attachments"][0];
+    assert_eq!(file["name"], "build output.zip");
+    let mut whole = Vec::new();
+    while whole.len() < bytes.len() {
+        let page = scene.state.handle(req(
+            "thread.attachment",
+            json!({"entity_id":scene.who.0,"agent_id":scene.who.1,"path":file["path"],"offset":whole.len(),"length":1_048_576}),
+        ));
+        assert_eq!(page["ok"], true, "{}", page["error"]);
+        assert_eq!(page["result"]["mime"], "application/octet-stream");
+        assert_eq!(page["result"]["size"], bytes.len());
+        whole.extend(
+            crate::encoding::b64decode(page["result"]["content_b64"].as_str().unwrap()).unwrap(),
+        );
+    }
+    assert!(whole == bytes, "the pages join to the archive");
 }
 
 #[test]
@@ -208,10 +306,9 @@ fn sending_files_records_both_sides_and_freezes_them_in_the_delivery_payload() {
 }
 
 #[test]
-fn chat_attachment_intake_refuses_bad_paths_types_counts_and_large_files_without_a_message() {
+fn chat_attachment_intake_refuses_bad_paths_empty_files_counts_and_large_files_without_a_message() {
     let mut scene = scene();
-    let binary = scene.made("core.bin", b"\x00\xffELF");
-    let fake = scene.made("fake.png", b"plain text");
+    let empty = scene.made("empty.bin", b"");
     let oversized = scene.scratch.path().join("huge.webm");
     std::fs::File::create(&oversized)
         .unwrap()
@@ -224,8 +321,7 @@ fn chat_attachment_intake_refuses_bad_paths_types_counts_and_large_files_without
             "no file there",
         ),
         (json!([{ "path":scene.scratch.path() }]), "folder"),
-        (json!([{ "path":binary }]), "only images"),
-        (json!([{ "path":fake }]), "not a PNG"),
+        (json!([{ "path":empty }]), "it is empty"),
         (json!([{ "path":oversized }]), "50 MB"),
         (json!(vec![json!({"path":"x"}); 11]), "10 files"),
         (json!({"path":"x"}), "array"),
@@ -245,7 +341,7 @@ fn chat_attachment_intake_refuses_links_and_does_not_copy_partial_batches() {
     let shot = scene.made("good.png", PNG);
     let link = scene.scratch.path().join("link.png");
     std::os::unix::fs::symlink(&shot, &link).unwrap();
-    let bad = scene.made("bad.png", b"not png");
+    let bad = scene.made("bad.png", b"");
     let store = scene.state.local_attachments_dir();
     let before = std::fs::read_dir(&store)
         .map(|files| files.count())
@@ -337,7 +433,7 @@ fn chat_attachment_actions_still_decode_older_text_only_messages() {
 #[test]
 fn a_refused_chat_file_does_not_emit_a_complete_report() {
     let mut scene = scene();
-    let source = scene.made("bad.png", b"not a picture");
+    let source = scene.made("bad.png", b"");
     let frame = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"post_thread_message","arguments":{"status":"Complete","body":"Finished with evidence.","attachments":[{"path":source}]}}});
     let mut output = Vec::new();
     let mut reports = Vec::new();

@@ -30,7 +30,8 @@ async function sendLock(state) {
   if (!request) throw new Error("This machine is unavailable.");
   await request.sent;
 }
-async function toggle(state, changed) {
+/** Turn the lock over. `changed` hears the press being sent and settled. */
+export async function toggleWorkspaceLock(state, changed) {
   const key = keyOf(state);
   if (pending.has(key)) return;
   pending.add(key);
@@ -71,5 +72,5 @@ export function paintWorkspaceLock(host, state, changed) {
     button = host.querySelector("[data-workspace-lock]");
   }
   updateButton(button, state);
-  button.onclick = () => void toggle(state, changed);
+  button.onclick = () => void toggleWorkspaceLock(state, changed);
 }

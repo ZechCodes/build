@@ -80,6 +80,6 @@ describe("no Inbox row shows a last-activity time (#201)", () => {
   it("keeps the unread badge, the working mark and the menu", () => {
     expect(dom(chat({ unreadCount: 3 })).querySelector(".conversation-meta .conversation-count").textContent).toBe("3");
     expect(dom(chat({ working: true })).querySelector(".conversation-meta .conversation-working")).not.toBeNull();
-    expect(dom(task(), { unwatch: true }).parentElement.querySelector(".conversation-menu")).not.toBeNull();
+    expect(dom(task(), { optionsFor: () => [{ id: "unwatch" }] }).parentElement.querySelector(".conversation-menu")).not.toBeNull();
   });
 });

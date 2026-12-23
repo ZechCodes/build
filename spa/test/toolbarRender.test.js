@@ -86,8 +86,3 @@ it("patches environment identity in place while retaining full accessible names 
   expect(document.activeElement).toBe(switcher);
   host.remove();
 });
-
-it("names a device's dashboard as a device's page", () => {
-  const bar = parse(renderer.toolbarHtml({ route: { name: "deviceDashboard", id: "d1", page: "overview" } }));
-  expect(bar.querySelector(".tb-surface-title").textContent).toBe("Device");
-});

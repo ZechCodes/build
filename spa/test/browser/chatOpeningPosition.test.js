@@ -74,7 +74,7 @@ async function startCachedShell(hash) {
 /** The grouped Inbox lists the coordinator as its own chat row (#1610); a
  *  read chat sits in a folded group the reader opens first. */
 async function openInboxChat(page) {
-  const chat = page.locator('#inbox-list .conversation-row[data-kind="chat"] button');
+  const chat = page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]');
   await page.locator('#inbox-list [data-inbox-group] > button').first().waitFor();
   const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (!(await chat.count()) && await folded.count()) await folded.first().click();

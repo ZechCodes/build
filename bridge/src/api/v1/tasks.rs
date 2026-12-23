@@ -84,6 +84,8 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
         v1_method!("tasks.reopen", tasks_reopen, TaskIdParams, TaskAnswer),
         v1_method!("tasks.watch", tasks_watch, TaskIdParams, TaskAnswer),
         v1_method!("tasks.unwatch", tasks_unwatch, TaskIdParams, TaskAnswer),
+        v1_method!("tasks.snooze", tasks_snooze, TasksSnoozeParams, TaskAnswer),
+        v1_method!("tasks.unsnooze", tasks_unsnooze, TaskIdParams, TaskAnswer),
         v1_method!(
             "tasks.dismiss_ask",
             tasks_dismiss_ask,
@@ -124,6 +126,16 @@ pub struct ProjectIdParams {
 pub struct TaskIdParams {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
+}
+
+/// `tasks.snooze`, since 3.62.0. `until` must be named: a future RFC3339 time,
+/// or `null` to stay quiet until the user says otherwise.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct TasksSnoozeParams {
+    #[serde(deserialize_with = "crate::renamed_ids::current")]
+    pub task_id: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub until: Option<String>,
 }
 
 /// Since 3.35.0, `timeline_paged:true` opts into bounded task history.
@@ -464,11 +476,21 @@ pub struct TaskAgentCounts {
     pub watched_unread_total: u64,
 }
 
+/// Unread news on tasks snoozed to the same end; a null end lasts until cleared.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SnoozedUnread {
+    pub until: Option<String>,
+    pub unread: u64,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TasksCounts {
     pub project_id: String,
     pub unfinished_open_count: u64,
     pub watched_unread_total: u64,
+    /// How much of `watched_unread_total` is snoozed, by end. Since 3.62.0.
+    #[serde(default)]
+    pub snoozed_unread: Vec<SnoozedUnread>,
     pub agents: Vec<TaskAgentCounts>,
     pub basis: String,
 }
@@ -942,6 +964,10 @@ pub struct TaskView {
     /// Since 3.50.0. When Build marked this open task stalled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Watch or not; over once its `until` has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<TaskDependenciesView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1269,6 +1295,10 @@ pub struct TaskSummaryReviewView {
 pub struct TaskSummaryView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalled: Option<String>,
+    /// Since 3.62.0 (`inbox.snooze`). Present while the user has this snoozed,
+    /// Watch or not; over once its `until` has passed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     #[serde(
         default,
         deserialize_with = "nullable_provided",
@@ -1933,6 +1963,21 @@ fn tasks_watch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAn
 
 fn tasks_unwatch(app: &mut AppState, params: TaskIdParams) -> Result<Answer<TaskAnswer>, ApiError> {
     answer(app.tasks_unwatch(&params.wire())).map_err(refine)
+}
+
+fn tasks_snooze(
+    app: &mut AppState,
+    params: TasksSnoozeParams,
+) -> Result<Answer<TaskAnswer>, ApiError> {
+    let snooze = app.requested_snooze(params.until.as_deref())?;
+    answer(app.set_task_snooze(&params.task_id, Some(snooze))).map_err(refine)
+}
+
+fn tasks_unsnooze(
+    app: &mut AppState,
+    params: TaskIdParams,
+) -> Result<Answer<TaskAnswer>, ApiError> {
+    answer(app.set_task_snooze(&params.task_id, None)).map_err(refine)
 }
 
 fn tasks_dismiss_ask(

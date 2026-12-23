@@ -1,5 +1,5 @@
 // The frame App settings and a device's settings share: a category index with a
-// search, a switch between whose settings they are, and one category beside it.
+// search, a dropdown of whose settings they are, and one category beside it.
 // On a phone the index and the category are a page each.
 //
 // A surface says who it is once, as an object:
@@ -11,16 +11,13 @@
 //   scopeOf(category)  whose settings a category holds
 //   leave()            goes back past the visit
 import { App, go } from "../app.js";
-import { bridgeUpdateNotifies, bridgeUpdateStatus, onBridgeUpdatesChanged } from "../core/bridgeUpdates.js";
-import { appSettingsRoute } from "../core/appSettingsRoute.js";
-import { deviceSettingsRoute } from "../core/deviceSettingsRoute.js";
 import { focusSettingsSection } from "../core/projectSettingsHistory.js";
-import { retainMarkup } from "../core/retainedMarkup.js";
 import { returnFocus } from "../core/returnFocus.js";
 import { hashFromRoute } from "../core/router.js";
 import { returnToCategoryIndex } from "../core/settingsHistory.js";
 import { esc } from "../core/text.js";
-import { onDevicesChanged, readCachedDevices } from "../devices.js";
+import { readCachedDevices } from "../devices.js";
+import { mountScopeMenu, scopeMenuHtml } from "./settingsScopeMenu.js";
 import "../styles/appSettingsPage.css";
 
 const hrefTo = (route) => esc(hashFromRoute(route));
@@ -37,14 +34,12 @@ function frameHtml(surface) {
     <div class="app-settings-layout">
       <div class="app-settings-index">
         <h1 tabindex="-1" id="${prefix}-title"></h1>
+        ${scopeMenuHtml(prefix)}
         <div role="search">
-          <label for="${prefix}-search"></label>
           <input id="${prefix}-search" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" aria-controls="${prefix}-results">
         </div>
         <div id="${prefix}-results" hidden><p class="dim" role="status"></p><ul></ul></div>
         <nav data-settings-categories>${categoryLinksHtml(surface)}</nav>
-        <h2 id="${prefix}-scopes">Settings for</h2>
-        <nav aria-labelledby="${prefix}-scopes" data-settings-scopes></nav>
       </div>
       <section class="app-settings-detail" aria-labelledby="${prefix}-heading">
         <a class="app-settings-index-link" href="${hrefTo(route())}" data-settings-index></a>
@@ -100,21 +95,6 @@ function wireLinks(host, actions) {
   });
 }
 
-const current = (is) => (is ? ' aria-current="true"' : "");
-
-/** Moving between devices keeps the category the reader is on. */
-function scopesHtml({ prefix }) {
-  const { route } = App;
-  const deviceHtml = (device) => {
-    const update = device.status === "online" && bridgeUpdateNotifies(bridgeUpdateStatus(device.id));
-    const section = route.name === "device" ? route.section : undefined;
-    return `<a href="${hrefTo(deviceSettingsRoute(device.id, section))}" id="${prefix}-device-${esc(device.id)}" data-settings-device="${esc(device.id)}"${current(route.name === "device" && route.id === device.id)}>${esc(device.name)}
-    <small>${esc(device.status)}${update ? " · Update available" : ""}</small></a>`;
-  };
-  return `<a href="${hrefTo(appSettingsRoute())}" id="${prefix}-app" data-settings-scope="app"${current(route.name === "account")}>App</a>${
-    App.devices.map(deviceHtml).join("") || '<p class="dim">No paired devices</p>'}`;
-}
-
 const mark = (link, is) => (is ? link.setAttribute("aria-current", "page") : link.removeAttribute("aria-current"));
 
 /**
@@ -143,19 +123,21 @@ export function mountSettingsFrame(root, surface) {
     if (await go(surface.route())) queueMicrotask(() => focusSettingsSection(from));
   };
   const settingAt = mountSearch(host, surface, (setting) => void openSetting(setting));
+  const scopeMenu = mountScopeMenu(find("[data-settings-switch]"), surface.prefix);
   wireLinks(host, {
+    "[data-settings-scopes] a": scopeMenu.choose,
     "[data-settings-return]": surface.leave,
     "[data-settings-index]": () => void openIndex(),
     "[data-setting-result]": (link) => void openSetting(settingAt(link.dataset.settingResult)),
   });
 
-  const retainScopes = retainMarkup(find("[data-settings-scopes]"));
-  const paintScopes = () => retainScopes(scopesHtml(surface));
   const rename = () => {
     const title = surface.title();
     find("[data-settings-trail]").textContent = surface.trail();
     find(`#${surface.prefix}-title`).textContent = title;
-    find("[role=search] label").textContent = `Search ${title}`;
+    const field = find("[role=search] input");
+    field.placeholder = `Search ${title}`;
+    field.setAttribute("aria-label", field.placeholder);
     find("[data-settings-categories]").setAttribute("aria-label", `${title} categories`);
     find("[data-settings-index]").textContent = `All ${title}`;
   };
@@ -167,10 +149,9 @@ export function mountSettingsFrame(root, surface) {
     find(`#${surface.prefix}-heading`).textContent = label;
     find(".app-settings-scope").textContent = `Applies to: ${surface.scopeOf(category)}`;
     for (const link of host.querySelectorAll("[data-settings-section]")) mark(link, link.dataset.settingsSection === category);
-    paintScopes();
+    scopeMenu.paint();
   };
   rename();
-  const stops = [onDevicesChanged(paintScopes), onBridgeUpdatesChanged(paintScopes)];
   void readCachedDevices();
-  return { host, content, show, rename, stops };
+  return { host, content, show, rename, stops: scopeMenu.stops };
 }

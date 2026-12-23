@@ -15,7 +15,8 @@ import { isFinished } from "./trackerAgentTasks.js";
 import { taskUnreadCount } from "./taskUnread.js";
 import { ATTENTION_REASONS, askParentOf, watchedTaskReasons } from "./trackerAttentionModel.js";
 import { taskActivityGroup, taskHasReadiness, taskIsHeld, taskWaitingText, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
-import { changedSince, columnName, taskStatus } from "./trackerModel.js";
+import { changedSince, columnName, isPullRequestTask, taskStatus } from "./trackerModel.js";
+import { snoozeActive } from "./snooze.js";
 import { hasSessionSummary, sessionTimes } from "./sessionSpans.js";
 
 /** Why the row is there, in the inbox's words. */
@@ -127,6 +128,9 @@ function toEntry(project, task, detail, reasons, askedOnly, runningAgentIds, pro
     parent,
     // The board column, named as the project's cached columns name it (#201).
     statusLabel: columnName(columns, status),
+    watched: task.watched === true,
+    snooze: task.snooze,
+    pullRequest: isPullRequestTask(task),
     reviewSummary: summaryFor(task, reviewFacts),
     reviewSupport,
     // Attention, running, and unread are independent facts about a watched task.
@@ -160,7 +164,7 @@ function entriesFromSource(source, includeFinished) {
     unreadOf, reviewSupport, reviewFacts } = { ...SOURCE_DEFAULTS, ...source };
   const entries = [];
   for (const task of tasks) {
-    if (task.watched !== true) continue;
+    if (task.watched !== true && !snoozeActive(task)) continue;
     const detail = details.get(task.id) || null;
     const reasons = watchedTaskReasons(task, detail, askedOnly, reviewSupport);
     if (!includeFinished && isFinished(task) && reasons.length === 0) continue;

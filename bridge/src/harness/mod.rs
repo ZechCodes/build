@@ -232,6 +232,13 @@ pub trait Harness: Send + Sync {
         false
     }
 
+    /// Whether this harness can pass a recording on as sound. Says nothing of
+    /// the model: one that takes audio still never gets it through a harness
+    /// that only carries text.
+    fn delivers_recordings(&self) -> bool {
+        false
+    }
+
     /// Which of [`Harness::models`] the installed CLI runs, as `reading` found
     /// it. Everything, unless the harness can tell.
     fn offer(&self, reading: Option<&installed::CliReading>) -> installed::ModelOffer {

@@ -1,7 +1,13 @@
 // Every conversation badge reads the user's watch before its cached count.
 // Older bridges omit watching; only an explicit false suppresses their unread.
+// A snoozed conversation has no badge either until its snooze ends (#343).
+
+import { snoozeActive } from "./snooze.js";
 
 export const conversationIsWatched = (conversation) => conversation?.watched !== false;
+
+/** Whether news in the conversation may ask for the user's attention now. */
+export const conversationSpeaksUp = (conversation) => conversationIsWatched(conversation) && !snoozeActive(conversation);
 
 // A display-only overlay. Keep the bridge's raw unread_count for history
 // landing/read reports, and never serialize local reader presence to disk.
@@ -10,7 +16,7 @@ export const withConversationReader = (conversation, reading) =>
   reading ? { ...conversation, [READING_HERE]: true } : conversation;
 
 export function conversationUnreadCount(conversation) {
-  if (!conversationIsWatched(conversation) || conversation?.[READING_HERE]) return 0;
+  if (!conversationSpeaksUp(conversation) || conversation?.[READING_HERE]) return 0;
   return Math.max(0, Number(conversation?.unread_count) || 0);
 }
 
@@ -21,7 +27,7 @@ export const rosterUnreadCount = (agents = []) => agents.reduce(
 /** A populated roster is the authority; an older summary stands in when
  *  the bridge carries no agents. A bare unread flag may count as one for menus. */
 export function conversationSummaryUnreadCount(row, flagFallback = false) {
-  if (!conversationIsWatched(row)) return 0;
+  if (!conversationSpeaksUp(row)) return 0;
   if (Array.isArray(row?.agents) && row.agents.length) return rosterUnreadCount(row.agents);
   const count = conversationUnreadCount(row);
   return count || (flagFallback && row?.unread ? 1 : 0);

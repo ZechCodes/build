@@ -1,5 +1,6 @@
 // The watched inbox's rows (#1610): one per watched agent conversation and one
-// per watched task, never a workspace or project aggregate.
+// per watched task, never a workspace or project aggregate. A snoozed
+// conversation keeps its row after the reader stops watching it (#345).
 //
 // Chat rows come from the cached rosters the rail already holds: each
 // workspace's conversation and each project's own conversation, where the
@@ -21,6 +22,7 @@ import { freshestRosters } from "./inboxRoster.js";
 import { projectPin } from "./projectPin.js";
 import { projectNameOf } from "./inboxProjects.js";
 import { conversationRoute } from "./router.js";
+import { snoozeActive } from "./snooze.js";
 import { standsOnProjectCheckout, workspaceDisplayName } from "./workspaceModel.js";
 
 export const CHAT_ROW = "chat";
@@ -46,6 +48,8 @@ function workspacePlace(workspace) {
     projectKey: workspace.projectKey,
     entityId: conversationIdOf(workspace) || workspace.id,
     detail: workspaceDisplayName(workspace),
+    // What locking this checkout reads (core/workspaceLock.js).
+    workspace: { id: workspace.id, deviceId: workspace.deviceId, locked: workspace.locked, status: workspace.status },
     page: { kind: "workspace", deviceId: workspace.deviceId, projectId: workspace.project_id, workspaceId: workspace.id },
   };
 }
@@ -66,8 +70,13 @@ function placeAgents(place, rosterOf, projectRoster) {
   return agents.map(agent => ({ place, agent, isProjectAgent: agent === pin }));
 }
 
-function chatRow({ place, agent, isProjectAgent }, projectNames) {
+/** Whether the chat was marked done, and when. */
+function doneFacts(agent) {
   const doneAtMs = timeMs(agent.ended_at);
+  return { done: agent.state === "ended" || doneAtMs !== null, doneAtMs };
+}
+
+function chatRow({ place, agent, isProjectAgent }, projectNames) {
   return {
     key: chatRowKey(place.projectKey, agent.id),
     kind: CHAT_ROW,
@@ -90,10 +99,12 @@ function chatRow({ place, agent, isProjectAgent }, projectNames) {
     unreadCount: conversationUnreadCount(agent),
     watched: conversationIsWatched(agent),
     working: agentIsRunning(agent),
-    done: agent.state === "ended" || doneAtMs !== null,
-    doneAtMs,
+    watched: conversationIsWatched(agent),
+    snooze: agent.snooze,
+    ...doneFacts(agent),
     lastMessageMs: timeMs(agent.last_message_at),
     ...(place.detail ? { detail: place.detail } : null),
+    ...(place.workspace ? { workspace: place.workspace } : null),
   };
 }
 
@@ -128,13 +139,15 @@ export const everyAgentRow = ({ projects = [], workspaces = [], items = [], runs
 export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
 const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
 
+const listsAgent = (agent) => conversationIsWatched(agent) || snoozeActive(agent);
+
 /**
- * Every watched conversation and task as one row each: chats, then tasks.
+ * Every watched or snoozed conversation and task as one row each: chats, then tasks.
  * `items`, `runs`, `projects` and `workspaces` are the inbox's cached feed;
  * `tasks` are the caller's watched task rows, finished ones included.
  */
 export function inboxConversations({ projects = [], workspaces = [], items = [], runs = [], tasks = [] } = {}) {
-  return [...chatRows({ projects, workspaces, items, runs }, conversationIsWatched), ...tasks.map(taskRow)];
+  return [...chatRows({ projects, workspaces, items, runs }, listsAgent), ...tasks.map(taskRow)];
 }
 
 const sameDevice = (row, route) => row.deviceId === route.deviceId;

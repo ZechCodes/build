@@ -1,0 +1,21 @@
+{
+  "recorded": [
+    { "name": "voice-message-2026-12-22-10-00-00.webm", "mime": "audio/webm" },
+    { "name": "voice-message-2026-12-22-10-00-00.m4a", "mime": "audio/mp4" },
+    { "name": "voice-message-2026-12-22-10-00-00.ogg", "mime": "audio/ogg" }
+  ],
+  "ordinary": [
+    { "name": "voice-message-notes.mp3", "mime": "audio/mpeg" },
+    { "name": "voice-message-notes.webm", "mime": "audio/webm" },
+    { "name": "voice-message.webm", "mime": "audio/webm" },
+    { "name": "voice-message-2026-12-22.webm", "mime": "audio/webm" },
+    { "name": "voice-message-2026-12-22-10-00-00-notes.webm", "mime": "audio/webm" },
+    { "name": "my-voice-message-2026-12-22-10-00-00.webm", "mime": "audio/webm" },
+    { "name": "voice-message-2026-12-22-10-00-00.mp3", "mime": "audio/mpeg" },
+    { "name": "voice-message-2026-12-22-10-00-00.wav", "mime": "audio/wav" },
+    { "name": "voice-message-2026-12-22-10-00-00.flac", "mime": "audio/flac" },
+    { "name": "voice-message-2026-12-22-10-00-00.webm", "mime": "video/webm" },
+    { "name": "voice-message-2026-12-22-10-00-00.webm", "mime": "audio/ogg" },
+    { "name": "voice-message-2026-12-22-10-00-00.ogg", "mime": "audio/webm" }
+  ]
+}

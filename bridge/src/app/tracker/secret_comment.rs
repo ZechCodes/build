@@ -8,6 +8,7 @@ use crate::api::{
     },
     ApiError,
 };
+use crate::app::conversations::AttachmentAuthor;
 use crate::app::AppState;
 use crate::app::VerbReply;
 use crate::execution::CallContext;
@@ -95,6 +96,8 @@ impl AppState {
             self.prepare_agent_files(agent_files)?
         };
         self.prepare_task_write(&mut write, now)?;
+        // The comment is still in the composer, recording and all.
+        let unheard = self.comment_recording_refusal(&write);
         let mut records = Vec::new();
         let result = self
             .tracker_store()?
@@ -106,12 +109,18 @@ impl AppState {
                     if device_files.is_some() || !checked.is_empty() {
                         recheck_attachment_task(snapshot, &write.task)?;
                         let files = match device_files {
-                            Some(params) => self.parse_task_attachments(params),
+                            Some(params) => {
+                                self.parse_task_attachments(params, AttachmentAuthor::User)
+                            }
                             None => self.store_agent_files(checked).and_then(|files| {
-                                self.parse_task_attachments(&json!({"attachments": files}))
+                                self.parse_task_attachments(
+                                    &json!({"attachments": files}),
+                                    AttachmentAuthor::Agent,
+                                )
                             }),
                         }
                         .map_err(StoreError::TaskEditRejected)?;
+                        refuse_unheard(&files, unheard)?;
                         comments.to_mut()[0].attachments = files;
                     }
                     Ok(ObservedTaskActivity {
@@ -167,6 +176,19 @@ impl AppState {
             self.publish_task_secret_claims(project_id, records);
         }
         Ok(with_opinion_guidance(reply, advisory))
+    }
+}
+
+/// A voice message is not saved for an agent that could not be given it.
+fn refuse_unheard(
+    files: &[crate::thread::MessageAttachment],
+    refusal: Option<String>,
+) -> Result<(), StoreError> {
+    match refusal {
+        Some(why) if files.iter().any(crate::voice_message::is_voice_message) => {
+            Err(StoreError::TaskEditRejected(why))
+        }
+        _ => Ok(()),
     }
 }
 

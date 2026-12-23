@@ -179,25 +179,64 @@ fn reads_answer_and_keep_their_refusal_codes_while_the_app_is_held() {
     assert_eq!(refused["error_code"], "conflict", "{refused}");
 }
 
-#[test]
-fn a_measurement_is_asked_for_by_name_and_answers_at_once() {
-    let (dir, repo) = init_repo();
-    let mut state = qa_state(&repo, dir.path());
-    let params = json!({ "project_id": only_project(&state) });
-    let answer = state.handle(req("project.measure_disk", params));
-    assert_eq!(answer["ok"], true, "{answer}");
+/// `method` through the handler every carrier uses, with the app free.
+fn called(state: &std::sync::Arc<crate::app::AppMutex>, method: &str, params: Value) -> Value {
+    AppState::handler(state.clone()).call(
+        crate::carrier::SessionSender::detached("project-details"),
+        req(method, params),
+    )
+}
+
+/// Ask for a measurement by name, and read `project.disk` until it is in.
+fn measured_by_name(state: &std::sync::Arc<crate::app::AppMutex>, project: &Value) -> Value {
+    let asked = called(state, "project.measure_disk", project.clone());
     assert!(
-        ["queued", "measuring"].contains(&answer["result"]["state"].as_str().unwrap()),
-        "{answer}"
+        ["queued", "measuring"].contains(&asked["result"]["state"].as_str().unwrap_or_default()),
+        "{asked}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let answer = called(state, "project.disk", project.clone());
+        if answer["result"]["state"] == "idle" {
+            return answer["result"]["measurement"].clone();
+        }
+        assert!(Instant::now() < deadline, "the walk never ended: {answer}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_measurement_asked_for_by_name_is_what_the_next_read_answers() {
+    let (dir, repo) = init_repo();
+    let app = qa_state(&repo, dir.path());
+    let project = json!({ "project_id": only_project(&app) });
+    let state = app.shared();
+    let before = called(&state, "project.disk", project.clone());
+    assert_eq!(before["result"]["measurement"], Value::Null, "{before}");
+
+    let first = measured_by_name(&state, &project);
+    assert_eq!(first["partial"], false, "{first}");
+    assert!(first["total_bytes"].as_u64() > Some(0), "{first}");
+
+    std::fs::write(repo.join("grown.bin"), vec![1u8; 1 << 20]).unwrap();
+    let second = measured_by_name(&state, &project);
+    assert!(
+        second["total_bytes"].as_u64()
+            >= first["total_bytes"].as_u64().map(|bytes| bytes + (1 << 20)),
+        "{first} then {second}"
     );
 }
 
 #[test]
-fn deleting_a_project_keeps_the_reads_and_refuses_a_new_measurement() {
+fn deleting_a_project_keeps_the_reads_and_starts_no_measurement() {
     let (dir, repo) = init_repo();
     let app = qa_state(&repo, dir.path());
     let project_id = only_project(&app);
+    let project = json!({ "project_id": project_id });
     let state = app.shared();
+    let last = measured_by_name(&state, &project);
+    // A walk from here on would answer a larger size.
+    std::fs::write(repo.join("grown.bin"), vec![1u8; 1 << 20]).unwrap();
     {
         let mut app = state.lock().unwrap();
         app.project_deletion_in_progress = true;
@@ -209,24 +248,22 @@ fn deleting_a_project_keeps_the_reads_and_refuses_a_new_measurement() {
     let fenced = answered_while_held(&state, "tasks.review.get", task);
     assert_eq!(fenced["error_code"], "unavailable", "{fenced}");
 
-    let range = serde_json::to_value(all_of(&project_id)).unwrap();
-    let project = json!({ "project_id": project_id });
-    for (method, params) in [
-        ("project.activity", range.clone()),
-        ("project.activity_commits", range),
-        ("project.disk", project.clone()),
-    ] {
-        let answer = answered_while_held(&state, method, params);
-        assert_eq!(answer["ok"], true, "{method}: {answer}");
-    }
-
-    let refused = AppState::handler(state.clone()).call(
-        crate::carrier::SessionSender::detached("project-details"),
-        req("project.measure_disk", project),
-    );
+    let refused = called(&state, "project.measure_disk", project.clone());
     assert_eq!(refused["error_code"], "unavailable", "{refused}");
     assert_eq!(
         refused["error"],
         crate::app::rpc::PROJECT_DELETION_IN_PROGRESS
     );
+
+    let range = serde_json::to_value(all_of(&project_id)).unwrap();
+    for (method, params) in [
+        ("project.activity", range.clone()),
+        ("project.activity_commits", range),
+    ] {
+        let answer = answered_while_held(&state, method, params);
+        assert_eq!(answer["ok"], true, "{method}: {answer}");
+    }
+    let disk = answered_while_held(&state, "project.disk", project);
+    assert_eq!(disk["result"]["state"], "idle", "{disk}");
+    assert_eq!(disk["result"]["measurement"], last, "{disk}");
 }

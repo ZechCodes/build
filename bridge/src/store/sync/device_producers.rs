@@ -161,7 +161,7 @@ fn agent_projections(
         .flatten();
     let workspace_id:Option<String>=conn.prepare_cached("SELECT w.workspace_id FROM device_owner_projects o JOIN device_workspace_roots w ON w.root=o.workspace_path WHERE o.owner_id=?1")?.query_row([&owner],|row|row.get(0)).optional()?;
     let provider = agent.choice.provider.wire_id();
-    let agent_row = json!({
+    let mut agent_row = json!({
         "owner_id":owner,
         "project_id":project_id,
         "workspace_id":workspace_id,
@@ -186,7 +186,7 @@ fn agent_projections(
         "unread_count":unread,
         "unread_reason":reason,
     });
-    let conversation_row = agent.watched.then(|| {
+    let mut conversation_row = agent.watched.then(|| {
         json!({
             "owner_id":owner,
             "agent_id":agent.id,
@@ -211,6 +211,14 @@ fn agent_projections(
             "resume_at":attention.resume_at,
         })
     });
+    if let Some(snooze) = &agent.snooze {
+        for row in [Some(&mut agent_row), conversation_row.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            row["snooze"] = json!(snooze);
+        }
+    }
     Ok(Some((agent_row, conversation_row)))
 }
 

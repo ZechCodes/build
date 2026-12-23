@@ -396,10 +396,17 @@ fn attachment_admission_refreshes_old_files_before_durable_publication() {
     }
     let before = std::time::SystemTime::now();
     state
-        .parse_message_attachments(&run_id, &json!({"attachments":[{"path":relative}]}))
+        .parse_message_attachments(
+            &run_id,
+            &json!({"attachments":[{"path":relative}]}),
+            crate::app::conversations::AttachmentAuthor::User,
+        )
         .unwrap();
     state
-        .parse_task_attachments(&json!({"attachments":[{"path":task_file}]}))
+        .parse_task_attachments(
+            &json!({"attachments":[{"path":task_file}]}),
+            crate::app::conversations::AttachmentAuthor::User,
+        )
         .unwrap();
     for file in [&message_file, &task_file, &mirror] {
         assert!(

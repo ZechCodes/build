@@ -11,6 +11,7 @@ import { childrenOf, parentIdOf, subtaskProgress } from "./trackerSubtaskProgres
 import { readSubtaskSupport, subtaskSupportAddress } from "./taskSubtaskSupport.js";
 import { childListParams, createSubtaskActions } from "./taskSubtaskActions.js";
 import { createTaskSubtaskAsks } from "./taskSubtaskAsks.js";
+import { createSnoozeClock } from "./snoozeClock.js";
 import { branchUnreadSources, subtaskBranches, sumUnread } from "./taskSubtaskUnread.js";
 import { countsInTotals, taskUnreadCount, unreadBubbleHtml } from "./taskUnread.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
@@ -128,6 +129,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
   const details = asksOnly ? null : createTrackerTaskDetailsFeed({ ...place, onChange: paint });
   let branches = new Map();
+  const snoozes = createSnoozeClock(paint);
 
   const columns = () => state.scoped?.columns?.length ? state.scoped.columns : (state.whole?.columns || []);
   const children = () => childrenOf(state.scoped?.tasks || state.whole?.tasks || [], taskId);
@@ -146,6 +148,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     }
     const lists = subtaskLists(children());
     const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
+    snoozes.follow([...branches.values()].flat());
     const unread = readSubtaskUnread(branches, details.read());
     drawStrip(progress.total ? progress : listProgress(lists), rows, askCount, unread.total);
     sheet?.sync({ ...state, columns: columns(), lists, asks: rows, ...unread });
@@ -244,6 +247,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     dispose() {
       state.disposed = true;
       watchers.forEach((unwatch) => unwatch());
+      snoozes.dispose();
       asks.dispose();
       details?.dispose();
       releaseScope?.();

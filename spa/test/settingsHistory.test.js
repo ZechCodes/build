@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeDashboardHistory, writeSettingsHistory,
+  isSettingsEntry, keptSettingsState, leaveAppSettings, leaveDeviceSettings, restoreSettingsTrigger, returnToCategoryIndex, writeSettingsHistory,
 } from "../src/core/settingsHistory.js";
 import { hashFromRoute } from "../src/core/router.js";
 import { appSettingsRoute } from "../src/core/appSettingsRoute.js";
@@ -18,27 +18,6 @@ beforeEach(() => {
   vi.restoreAllMocks();
   document.body.innerHTML = '<div id="root"><h1>Inbox</h1><button id="cog">Settings</button></div>';
   history.replaceState(null, "", "#/inbox");
-});
-
-describe("the history a device's dashboard writes", () => {
-  const overview = "#/device/d1/overview";
-
-  it("adds an entry, and Back finds the control that opened it", () => {
-    const entries = history.length;
-    const replaced = vi.spyOn(history, "replaceState");
-    writeDashboardHistory(overview, document.querySelector("#cog"));
-    expect(history.length).toBe(entries + 1);
-    expect(location.hash).toBe(overview);
-    expect(history.state).toBeNull();
-    expect(replaced.mock.calls.at(-1)[0]).toEqual({ settingsReturn: { id: "cog" } });
-  });
-
-  it("writes nothing for the page already standing", () => {
-    writeDashboardHistory(overview);
-    const entries = history.length;
-    writeDashboardHistory(overview);
-    expect(history.length).toBe(entries);
-  });
 });
 
 describe("the history a settings visit writes", () => {

@@ -8,12 +8,27 @@
 // Cache announcements supply every update; this follower asks for no reads.
 // Once a capable device has supplied authoritative project totals, those totals
 // own the badge; loaded task pages never reconstruct or adjust an aggregate.
+//
+// The bridge's total counts snoozed tasks too (#343). Its answer says how much
+// of it each snooze holds back, tasks this browser never loaded included; a
+// bridge that does not say so is corrected by the snoozed tasks in the cache.
 
 import { subscribeCache } from "./localCache.js";
 import { createTaskCountFollower } from "./taskCountFollower.js";
 import { tasksAddress, readTasksRecord } from "./trackerCache.js";
-import { countsInTotals, watchedTasksUnread } from "./taskUnread.js";
+import { createSnoozeClock } from "./snoozeClock.js";
+import { snoozeActive } from "./snooze.js";
+import { countsInTotals, taskSnoozedUnread, watchedTasksUnread } from "./taskUnread.js";
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
+
+const sum = (counts) => counts.reduce((total, count) => total + count, 0);
+
+/** A total's snoozed parts, `[{ snooze, unread }]`. */
+const snoozedParts = (aggregate, cachedParts) => (Array.isArray(aggregate.snoozed_unread)
+  ? aggregate.snoozed_unread.map(({ until, unread }) => ({ snooze: { until }, unread }))
+  : cachedParts());
+
+const heldBack = (parts) => sum(parts.filter((part) => snoozeActive(part)).map(({ unread }) => unread));
 
 /**
  * Follow one project's watched unread. `follow(deviceId, projectId)` moves to
@@ -27,6 +42,7 @@ export function followProjectTasksUnread(onChange = () => {}) {
     standing?.unsubscribe();
     standing?.details.dispose();
     standing?.aggregate.dispose();
+    standing?.clock.dispose();
     standing = null;
   }
 
@@ -35,12 +51,25 @@ export function followProjectTasksUnread(onChange = () => {}) {
     const aggregate = current.aggregate.read();
     if (current.aggregate.supported() && aggregate !== null) current.authoritative = true;
     if (current.authoritative) {
-      if (aggregate !== null) updateCount(current, aggregate.watched_unread_total);
+      if (aggregate !== null) countAggregate(current, aggregate);
       return;
     }
     const details = current.details.read();
     const count = watchedTasksUnread(current.tasks, { detailOf: (task) => details.get(task.id) });
+    current.clock.follow(current.tasks);
     updateCount(current, count);
+  }
+
+  function countAggregate(current, aggregate) {
+    const parts = snoozedParts(aggregate, () => cachedSnoozedParts(current));
+    current.clock.follow(parts);
+    updateCount(current, Math.max(0, aggregate.watched_unread_total - heldBack(parts)));
+  }
+
+  function cachedSnoozedParts({ tasks, details }) {
+    const detailById = details.read();
+    return tasks.filter(countsInTotals)
+      .map((task) => ({ snooze: task.snooze, unread: taskSnoozedUnread(task, detailById.get(task.id)) }));
   }
 
   function updateCount(current, count) {
@@ -56,6 +85,7 @@ export function followProjectTasksUnread(onChange = () => {}) {
     if (!key) return;
     const current = { key, count: 0, reads: 0, tasks: [], unsubscribe: () => {} };
     standing = current;
+    current.clock = createSnoozeClock(() => recount(current));
     current.aggregate = createTaskCountFollower({
       scope: { deviceId, projectId }, onChange: () => recount(current),
     });

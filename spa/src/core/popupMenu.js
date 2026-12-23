@@ -6,7 +6,8 @@ const ITEM = ".mi";
 const GAP_PX = 8;
 const clamp = (value, extent, bound) => Math.max(GAP_PX, Math.min(value, bound - extent - GAP_PX));
 
-const MOVES = Object.freeze({
+/** Where each key takes focus among a menu's rows. */
+export const MENU_MOVES = Object.freeze({
   ArrowDown: (index, count) => (index + 1) % count,
   ArrowUp: (index, count) => (index + count - 1) % count,
   Home: () => 0,
@@ -39,6 +40,7 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     if (restoreFocus && closing.isConnected) closing.focus({ preventScroll: true });
   };
   const choose = (item) => {
+    if (item.getAttribute("aria-disabled") === "true") return;
     const chosenFor = owner;
     close(true);
     onChoose(item.dataset.action, chosenFor);
@@ -47,9 +49,9 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     const items = [...popup.querySelectorAll(ITEM)];
     const focused = document.activeElement;
     event.stopPropagation();
-    if (Object.hasOwn(MOVES, event.key)) {
+    if (Object.hasOwn(MENU_MOVES, event.key)) {
       event.preventDefault();
-      items[MOVES[event.key](items.indexOf(focused), items.length)].focus();
+      items[MENU_MOVES[event.key](items.indexOf(focused), items.length)].focus();
     }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(focused); }
     if (event.key === "Tab") close();

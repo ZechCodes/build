@@ -1,11 +1,12 @@
 //! Small device-wide state that never needed the app mutex: the notify
-//! debounce windows, the stall sweep's wakeup, the review verdict poll cursor
-//! and shared config's write service. One shared handle sits on
-//! [`AppState`](super::AppState) and a clone sits on
+//! debounce windows, the snooze gate, the stall sweep's wakeup, the review
+//! verdict poll cursor and shared config's write service. One shared handle
+//! sits on [`AppState`](super::AppState) and a clone sits on
 //! [`AppMutex`](super::AppMutex) outside its lock, so a caller can reach any
 //! of them without queueing for the device.
 use crate::app::config::ConfigWrites;
 use crate::notify::NotifyThrottle;
+use crate::snooze::SnoozeGate;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +21,7 @@ struct Signals {
     lifecycle_settle_deferred: AtomicBool,
     shutting_down: AtomicBool,
     config_writes: ConfigWrites,
+    snoozes: SnoozeGate,
 }
 
 impl DeviceSignals {
@@ -75,6 +77,11 @@ impl DeviceSignals {
     /// Shared config's serialization service.
     pub(crate) fn config_writes(&self) -> &ConfigWrites {
         &self.0.config_writes
+    }
+
+    /// Which items are snoozed, as a push about to leave asks it.
+    pub(crate) fn snoozes(&self) -> &SnoozeGate {
+        &self.0.snoozes
     }
 }
 

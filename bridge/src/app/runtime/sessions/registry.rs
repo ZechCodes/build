@@ -620,10 +620,32 @@ impl SessionRegistry {
         })
     }
 
+    pub(in crate::app) fn pending_shell_roots(
+        &self,
+    ) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+        self.spawns.shells().flat_map(|claim| {
+            std::iter::once(claim.key.root.clone())
+                .chain(claim.shell.as_ref().map(|hold| hold.raw_root.clone()))
+        })
+    }
+
     pub(in crate::app) fn pending_agent_within(&self, root: &Path) -> bool {
         self.spawns
             .agents()
             .any(|claim| claim.key.root.starts_with(root))
+    }
+
+    pub(in crate::app) fn pending_agent_roots(
+        &self,
+    ) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+        self.spawns.agents().map(|claim| claim.key.root.clone())
+    }
+
+    pub(in crate::app) fn shell_tab_roots(&self) -> impl Iterator<Item = &Path> {
+        self.tabs
+            .keys()
+            .filter(|key| !key.is_agent())
+            .map(|key| key.root.as_path())
     }
 
     pub(in crate::app) fn pending_shell_at(&self, root: &Path) -> bool {
@@ -707,6 +729,16 @@ impl SessionRegistry {
         self.agent_tabs()
             .filter(|tab| tab.live)
             .map(|tab| tab.root.as_path())
+    }
+
+    /// Capture handles without polling session status under AppState.
+    pub(in crate::app) fn live_agent_status_inputs(
+        &self,
+    ) -> Vec<(std::path::PathBuf, Arc<dyn AgentSession>)> {
+        self.agent_tabs()
+            .filter(|tab| tab.live)
+            .map(|tab| (tab.root.clone(), Arc::clone(&tab.session)))
+            .collect()
     }
 
     pub(in crate::app) fn agent_working_roots(&self) -> Vec<(std::path::PathBuf, bool)> {

@@ -395,7 +395,8 @@ const sourceFingerprintParts = {
   // #284: The combined rail also paints the cached start error; the merge adds no RPC method or producer.
   // #289: The combined rail also paints the cached Secrets panel before the roster read (#1817); no new RPC method or producer.
   // #296: agent.remove keeps its params; its answer also drops the locally kept agent. The awaited composer sends nothing.
-  "core/agentRail.js": ["5b09011a", "5d25cb71", "5f56ebec", "03ed4535", "fcb797dc", "c8d6edb2", "e7b03607", "73cd924e"],
+  // #220: the model settings say when they open; no new RPC method.
+  "core/agentRail.js": ["7edf0067", "502d74f6", "1900320a", "5988abe7", "bf55b00c", "5e67251c", "da643548", "12b24fae"],
   "core/agentRailContext.js": ["ed761e52", "f5b50113", "3d496479", "57607638", "d92d7b3e", "37db975f", "70bc9efd", "efb65226"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
@@ -497,7 +498,8 @@ const sourceFingerprintParts = {
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
   "core/inboxCreateWorkspace.js": ["485295b1", "f83cb24a", "3083c57d", "68ce95c2", "72cbaf60", "debeac06", "d9223f3d", "d853d385"],
   // #1310: cached account presence drives rail marks. The action caller keeps its existing dispatch.
-  "core/inboxDevices.js": ["d21b03bd", "55289a1c", "e8d5f57f", "88bb8028", "465074ce", "0abcc6d4", "bc07cd8f", "f7955d3c"],
+  // #220: an opened model picker reaches its machine's catalog; no new RPC method.
+  "core/inboxDevices.js": ["bc76d4f5", "c78f619a", "14e21776", "1a4b1ec8", "4b1b7d8c", "3f7d77f1", "40465954", "2720731c"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.
   // #1051: cached environment identity and wizard entry points; existing RPC methods, producers and assignment edges are unchanged.
@@ -513,7 +515,8 @@ const sourceFingerprintParts = {
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
   "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
-  "core/modelCatalog.js": ["c293ea11", "fff0969f", "7852c8cd", "0c252f82", "fe666159", "95919417", "25a661ec", "c93fd9b4"],
+  // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
+  "core/modelCatalog.js": ["ef24c12f", "563b87e7", "23849f76", "c0ddad57", "ada34afd", "5e68f35d", "7f620ad2", "7407c0fd"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
   "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],

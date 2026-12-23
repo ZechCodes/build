@@ -1424,7 +1424,9 @@ fn models_list(
     app: &mut AppState,
     _params: NoParams,
 ) -> Result<Answer<ModelsListResult>, ApiError> {
-    answer(Ok(app.models_list()))
+    let listed = app.models_list();
+    app.models_were_listed();
+    answer(Ok(listed))
 }
 
 fn user_present(app: &mut AppState, _params: NoParams) -> Result<Answer<UserPresent>, ApiError> {

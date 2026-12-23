@@ -16,6 +16,9 @@ protocol versions; see
   3.61.0).
 - `conversation.complete` ends a chat by hand. The next message reopens it
   (#344, wire 3.61.0).
+- Reading `models.list` asks the installed CLIs again in the background once
+  their last answer is a minute old, instead of ten. The read still answers at
+  once from what is held, and a changed list arrives as `models.changed` (#220).
 - Claude agents, headless and terminal, start with Claude Code's artifact tools
   turned on. Your Claude settings and managed policy still apply (#308).
 - `models.list` says which models listen to recordings, `audio_input`. None do

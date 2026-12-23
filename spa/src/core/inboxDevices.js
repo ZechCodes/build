@@ -37,15 +37,19 @@ const contextOf = (deviceId) => (deviceId ? contextFor(deviceId) : homeContext()
  * offers the empty catalog — the harness's own default, and nothing to choose
  * between — rather than another machine's list.
  *
- * Asking a machine AGAIN is the settings page's business, not this door's: a
- * page that has just changed what a catalog reports holds that machine's
- * context and tells it directly, so a refused re-read still drops what is now
- * known to be stale.
+ * Asking a machine AGAIN is not this door's business. The settings page that
+ * has just changed what a catalog reports holds that machine's context and
+ * tells it directly, so a refused re-read still drops what is now known to be
+ * stale; a model picker says it opened (`modelPickerOpened`).
  */
 export const deviceCatalog = (deviceId) => {
   const context = contextOf(deviceId);
   return context ? context.modelCatalog() : Promise.resolve(EMPTY_CATALOG);
 };
+
+/** A model picker opened over this machine's catalog, which is checked behind
+ *  it (core/modelCatalog.js). What that finds is heard by following. */
+export const modelPickerOpened = (deviceId) => void contextOf(deviceId)?.modelPickerOpened();
 
 /** Hear this machine's catalog change: its answer landing after a surface
  *  painted what the disk held, or the settings page asking it again. */

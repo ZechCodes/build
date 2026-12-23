@@ -1028,10 +1028,9 @@ describe("the surface's text column", () => {
   });
 
   it("lets the flush pane's list column meet the frame", () => {
-    // The commit rail, the file tree and the task's stage list are rails, not
-    // cards: their fills and their divider run to the frame's edge the way the
-    // inbox rail's do, so the column bleeds back through the split's gutter and
-    // its rows carry that gutter inside them instead.
+    // The commit rail, the file tree and the task's stage list reach the frame.
+    // The column extends through the split's gutter, and its rows carry that
+    // inset inside the column.
     const [bleed] = applicableRules(LIST_COLUMN, 1400);
     expect(bleed).toBeTruthy();
     expect(declaration(bleed.body, "margin-left")).toBe("calc(var(--pane-gutter) * -1)");
@@ -1077,10 +1076,13 @@ describe("the directory rail", () => {
     for (const rule of rulesFor("#dir-rail")) {
       expect(enclosingAtRule(rule.at)).toBeNull();
     }
-    // The icon rail continues the toolbar's fill down the left edge, with no
-    // border between them or the work.
+    // A populated rail shares the page background with the toolbar and work area.
     expect(declaration(rail.body, "border")).toBe("0");
-    expect(declaration(rail.body, "background")).toBe(declaration(baseRule("#toolbar").body, "background"));
+    expect(declaration(rail.body, "background")).toBeNull();
+    expect(declaration(rail.body, "background-color")).toBeNull();
+    const sharedBackground = baseRule("#view:has(#dir-rail:not(:empty)) :is(#toolbar, main#root)");
+    expect(sharedBackground).toBeTruthy();
+    expect(declaration(sharedBackground.body, "background")).toBe("transparent");
   });
 
   it("keeps its cells at the head of the column, clear of the phone's bubble strip", () => {

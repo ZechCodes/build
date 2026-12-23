@@ -88,6 +88,7 @@ function chatRow({ place, agent, isProjectAgent }, projectNames) {
     name: isProjectAgent && !agentName(agent) ? "Project Agent" : agentDisplayName(agent),
     route: conversationRoute({ ...place.page, agentId: agent.id }),
     unreadCount: conversationUnreadCount(agent),
+    watched: conversationIsWatched(agent),
     working: agentIsRunning(agent),
     done: agent.state === "ended" || doneAtMs !== null,
     doneAtMs,

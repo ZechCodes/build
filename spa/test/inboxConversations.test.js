@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CACHE_FRESHNESS } from "../src/core/cacheFreshness.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
-import { activeConversationKey, inboxConversations } from "../src/core/inboxConversations.js";
+import { activeConversationKey, everyAgentRow, inboxConversations } from "../src/core/inboxConversations.js";
 
 const projectKey = "device/project-1";
 const T1 = "2026-12-14T10:00:00Z";
@@ -59,6 +59,13 @@ describe("inboxConversations chat rows", () => {
     const rows = inboxConversations(snapshot({ workspaceAgents: [agent("worker", { watched: false })] }));
     expect(rows.map((row) => row.key)).toEqual([chatKey("coordinator")]);
     expect(rows.every((row) => row.kind === "chat")).toBe(true);
+  });
+
+  it("says which agents are watched, taking one without the mark as watched", () => {
+    const rows = byKey(everyAgentRow(snapshot({ workspaceAgents: [
+      agent("watched"), agent("background", { watched: false }), agent("unmarked", { watched: undefined }),
+    ] })));
+    expect(["watched", "background", "unmarked"].map((id) => rows.get(chatKey(id)).watched)).toEqual([true, false, true]);
   });
 
   it("carries each agent's own unread, running and ended state", () => {

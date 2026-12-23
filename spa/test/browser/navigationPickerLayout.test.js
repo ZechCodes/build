@@ -6,7 +6,7 @@ import { captureLayout, openLayoutSession, loadBrowserModules } from "./layoutHa
 import { navigationAppShim, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
 import { mountNavigationPicker, navigationPickerModules, tickNavigationPicker } from "./navigationPickerSeed.mjs";
 async function openPicker(page, scope) {
-  const trigger = scope === "global" ? await showPanelSearch(page) : page.locator('[data-select="workspace"]');
+  const trigger = scope === "global" ? await showPanelSearch(page) : page.locator('[data-select="agents"]');
   await trigger.click();
 }
 
@@ -237,7 +237,7 @@ for (const method of ["touch", "mouse", "keyboard"]) for (const width of [1280, 
       await page.evaluate(() => document.querySelectorAll("[data-select], [data-inbox-search]").forEach((control) => control.addEventListener("click", () => {
         window.__pickerGestureFocus = document.activeElement.matches(".tb-filter, .global-search-input");
       })));
-      for (const selector of [panelSearchSelector, '[data-select="workspace"]']) {
+      for (const selector of [panelSearchSelector, '[data-select="agents"]']) {
         const trigger = selector === panelSearchSelector ? await showPanelSearch(page) : page.locator(selector);
         if (method === "touch") await trigger.tap();
         else if (method === "mouse") await trigger.click();
@@ -285,7 +285,7 @@ it.each([
     const search = page.locator(panelSearchSelector);
     expect(await search.isVisible()).toBe(searchVisible);
     // A phone's open Inbox makes the toolbar under it inert (#236).
-    const origin = open && face === "list" ? search : page.locator('[data-select="workspace"]');
+    const origin = open && face === "list" ? search : page.locator('[data-select="agents"]');
     await origin.focus();
     expect(await isFocused(origin)).toBe(true);
 
@@ -412,12 +412,12 @@ it("P4 guarded_navigation_focuses_persistent_destination_main_after_acceptance",
   });
 }, 30_000);
 
-it("P4 the local workspace switcher dismisses the floating panel", async () => {
+it("P4 the Agents menu dismisses the floating panel", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountNavigationPicker(page, basePath);
     await page.locator("#inbox-open").click();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", true]);
-    await page.locator('[data-select="workspace"]').tap();
+    await page.locator('[data-select="agents"]').tap();
     expect(await page.evaluate(() => [document.body.dataset.layout, document.body.classList.contains("panel-open")])).toEqual(["workspace", false]);
     expect(await page.locator('.tb-picker .tb-filter').evaluate((field) => document.activeElement === field)).toBe(true);
   }, { width: 760, height: 844, hasTouch: true });
@@ -470,15 +470,15 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
     await page.evaluate(() => { document.querySelector(".rail-body").scrollTop = 180; });
     const before = await page.evaluate(() => ({ hash: location.hash, scroll: document.querySelector(".rail-body").scrollTop }));
     expect(before.scroll).toBe(180);
-    await page.locator('[data-select="workspace"]').tap();
+    await page.locator('[data-select="agents"]').tap();
     expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
-    const names = await page.locator('.tb-workspace-row[aria-current="page"] .mt').evaluateAll((nodes) =>
+    const names = await page.locator('.tb-workspace-group.current .mt').evaluateAll((nodes) =>
       nodes.map((node) => ({ text: node.textContent, width: node.clientWidth, contentWidth: node.scrollWidth })));
     expect(names).toHaveLength(1);
     expect(names[0].text).toContain("stress the narrow toolbar row");
     for (const name of names) expect(name.contentWidth).toBeLessThanOrEqual(name.width + 1);
     await captureLayout(page, "1621-phone-light-long-task.png");
-    expect(await page.locator('.tb-workspace-row[aria-current="page"] .md').textContent()).toContain("Current");
+    expect(await page.locator('.tb-workspace-group.current .md').textContent()).toContain("Current");
     await page.evaluate(() => {
       Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
       Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 32 });
@@ -509,10 +509,10 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
 for (const width of [320, 1280]) {
   const hasTouch = width < 900;
 
-  it(`opens at workspace search and dismisses from the navbar at ${width}px`, async () => {
+  it(`opens at the Agents search and dismisses from the navbar at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountNavigationPicker(page, basePath, { theme: "dark" });
-      const trigger = page.locator('[data-select="workspace"]');
+      const trigger = page.locator('[data-select="agents"]');
       const menu = page.locator('.tb-picker');
       const search = menu.locator(".tb-filter");
       const activate = () => hasTouch ? trigger.tap() : trigger.click();

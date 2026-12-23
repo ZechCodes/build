@@ -78,10 +78,10 @@ function childHeaderLayout(bar, nameSelector) {
 }
 
 const children = [
-  { label: "task", name: "trackerTask", details: { taskId: "project-task" }, body: ".task-page-head", selector: ".tb-workspace .tb-name" },
+  { label: "task", name: "trackerTask", details: { taskId: "project-task" }, body: ".task-page-head", selector: ".tb-sel .tb-name" },
   { label: "review", name: "trackerTask", details: { taskId: "task-1", review: { revision: 1, mode: "all" } },
-    body: ".task-review-header", selector: ".tb-workspace .tb-name" },
-  { label: "workspace", name: "workspace", details: { workspaceId: "child", tab: "changes" }, body: "#tabbody", selector: ".tb-workspace .tb-name" },
+    body: ".task-review-header", selector: ".tb-sel .tb-name" },
+  { label: "workspace", name: "workspace", details: { workspaceId: "child", tab: "changes" }, body: "#tabbody", selector: ".tb-workspace-link .tb-name" },
   { label: "branch", name: "branch", details: { branch, tab: "changes" }, body: "#tabbody .csbox", selector: ".tb-leaf .tb-name" },
 ];
 
@@ -116,6 +116,7 @@ function measureBranchHeader(bar) {
   const nodes = [...bar.querySelectorAll(".tb-project, .chat-head-device, .tb-leaf, .tb-sel, #tb-verb .splitbtn")];
   const bounds = nodes.filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
   const [project, machine, leaf] = nodes;
+  const agents = bar.querySelector('[data-select="agents"] .tb-name');
   const machineStyle = getComputedStyle(machine);
   const labelWidth = node => node.querySelector(".tb-name").clientWidth;
   return {
@@ -123,6 +124,7 @@ function measureBranchHeader(bar) {
     project: labelWidth(project),
     machine: Math.max(0, machine.clientWidth - parseFloat(machineStyle.paddingLeft) - parseFloat(machineStyle.paddingRight)),
     branch: labelWidth(leaf),
+    agentsFit: agents.clientWidth >= agents.scrollWidth,
     controlsFit: bounds.every((box, index) => box.left >= (bounds[index - 1]?.right ?? header.left)
       && box.right <= header.right && box.top >= header.top && box.bottom <= header.bottom),
     controlsReachable: [...bar.querySelectorAll(".tb-sel, #tb-verb .splitbtn button")].every(button => {
@@ -151,7 +153,7 @@ it.each([390, 375])("keeps the branch name visible beside the machine and split 
     const bar = page.locator("#toolbar .toolbar");
     await captureLayout(page, `project-branch-split-${width}.png`);
     const layout = await bar.evaluate(measureBranchHeader);
-    expect(layout).toMatchObject({ height: 44, controlsFit: true, controlsReachable: true });
+    expect(layout).toMatchObject({ height: 44, agentsFit: true, controlsFit: true, controlsReachable: true });
     expect(layout.project, JSON.stringify(layout)).toBeGreaterThanOrEqual(24);
     expect(layout.machine, JSON.stringify(layout)).toBeGreaterThanOrEqual(20);
     expect(layout.branch, JSON.stringify(layout)).toBeGreaterThanOrEqual(45);
@@ -160,7 +162,7 @@ it.each([390, 375])("keeps the branch name visible beside the machine and split 
     if (width === 375) {
       await page.setViewportSize({ width: 320, height: 844 });
       const narrow = await bar.evaluate(measureBranchHeader);
-      expect(narrow).toMatchObject({ height: 44, machine: 0, controlsFit: true, controlsReachable: true });
+      expect(narrow).toMatchObject({ height: 44, machine: 0, agentsFit: true, controlsFit: true, controlsReachable: true });
       expect(narrow.project).toBeGreaterThanOrEqual(24);
       expect(narrow.branch).toBeGreaterThanOrEqual(32);
       expect(await bar.locator(".tb-project").getAttribute("aria-label")).toContain("Goblin");
@@ -171,7 +173,7 @@ it.each([390, 375])("keeps the branch name visible beside the machine and split 
 function measureHeader(bar) {
   const chip = bar.querySelector(".chat-head-device");
   const project = bar.querySelector(".tb-project .tb-name");
-  const control = bar.querySelector('[data-select="workspace"]');
+  const control = bar.querySelector('[data-select="agents"]');
   const controlName = control.querySelector(".tb-name");
   const header = bar.getBoundingClientRect();
   const button = control.getBoundingClientRect();

@@ -32,7 +32,7 @@ const toolbarGeometry = (page) => page.evaluate(() => {
   const inset = (selector) => document.querySelector(selector).getBoundingClientRect().left - bar.left;
   const inbox = document.querySelector("#inbox-open svg").getBoundingClientRect();
   return { inboxGlyph: inbox.width ? inbox.left - bar.left : null, project: inset(".tb-project"),
-    workspaces: inset('[data-select="workspace"]'), height: bar.height };
+    workspaces: inset('[data-select="agents"]'), height: bar.height };
 });
 
 // Observe the real CSS/grid animation, rather than comparing only the
@@ -51,7 +51,7 @@ async function sampleLayoutChange(page, mode, { reverseToward = null } = {}) {
     const nodes = [toolbar, ...toolbar.querySelectorAll("*")];
     const visibleNodes = nodes.filter((node) => getComputedStyle(node).display !== "none");
     for (let parent = toolbar.parentElement; parent; parent = parent.parentElement) visibleNodes.push(parent);
-    const controls = [".tb-workspace", ".tb-project"].map((selector) => toolbar.querySelector(selector));
+    const controls = [".tb-sel", ".tb-project"].map((selector) => toolbar.querySelector(selector));
     const focused = document.activeElement;
     const scroll = document.querySelector("#console-scroll");
     const scrollTop = scroll?.scrollTop;
@@ -180,14 +180,14 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
       const docked = await toolbarGeometry(page);
       await captureLayout(page, `docked-inbox-${width}-${theme}-docked.png`);
       expect(await page.locator("#inbox-open").isVisible()).toBe(false);
-      const target = await page.locator(".tb-workspace").boundingBox();
+      const target = await page.locator(".tb-sel").boundingBox();
       expect(target.width).toBeGreaterThanOrEqual(44);
       expect(target.height).toBe(44);
       expect(target.x).toBeGreaterThanOrEqual((await page.locator("#toolbar").boundingBox()).x);
       for (const x of [target.x + 0.5, target.x + target.width / 2, target.x + target.width - 0.5]) {
         const hit = await page.evaluate(({ x, y }) => {
           const target = document.elementFromPoint(x, y);
-          return { switcher: !!target?.closest(".tb-workspace"), node: target?.outerHTML?.slice(0, 140) };
+          return { switcher: !!target?.closest(".tb-sel"), node: target?.outerHTML?.slice(0, 140) };
         }, { x, y: target.y + target.height / 2 });
         expect(hit.switcher, JSON.stringify({ target, x, hit })).toBe(true);
       }
@@ -196,7 +196,7 @@ for (const width of [901, 1280]) for (const theme of ["light", "dark"]) {
         const rect = pane.getBoundingClientRect();
         window.__paneEdgeHit = false;
         pane.addEventListener("pointerdown", () => { window.__paneEdgeHit = true; }, { once: true });
-        return { x: rect.right - 1, y: document.querySelector(".tb-workspace").getBoundingClientRect().top + 22 };
+        return { x: rect.right - 1, y: document.querySelector(".tb-sel").getBoundingClientRect().top + 22 };
       });
       await page.mouse.click(paneEdge.x, paneEdge.y);
       expect(await page.evaluate(() => window.__paneEdgeHit)).toBe(true);
@@ -237,7 +237,7 @@ for (const motion of ["no-preference", "reduce"]) {
         console.dataset.size = "full";
         document.querySelector("#console-scroll").scrollTop = 180;
         document.querySelector("#console-focus").focus({ preventScroll: true });
-        window.__keptSwitcher = document.querySelector(".tb-workspace");
+        window.__keptSwitcher = document.querySelector(".tb-sel");
       });
       await settle(page);
       const dock = await sampleLayoutChange(page, "one");
@@ -260,7 +260,7 @@ for (const motion of ["no-preference", "reduce"]) {
       await page.setViewportSize({ width: 1280, height: 800 });
       await settle(page);
       expect(await page.evaluate(() => document.body.dataset.layout)).toBe("one");
-      expect(await page.evaluate(() => document.querySelector(".tb-workspace") === window.__keptSwitcher)).toBe(true);
+      expect(await page.evaluate(() => document.querySelector(".tb-sel") === window.__keptSwitcher)).toBe(true);
       expect(await page.evaluate(() => document.activeElement?.id)).toBe("console-focus");
       expect(await page.locator("#console-scroll").evaluate((scroll) => scroll.scrollTop)).toBe(180);
       expect(await page.evaluate(() => document.querySelector("#console-region").getBoundingClientRect().left))

@@ -9,6 +9,7 @@ import { settled } from "./chatMenuSeed.mjs";
 export const INPUT_SOURCES = {
   "core/inboxCreateAgentForm.js": "workspace and agent labels (covered by groupedInbox)",
   "commentPop.js": "comment popover",
+  "core/agentMenuView.js": "toolbar agents",
   "core/agentRail.js": "new conversation",
   "core/agentRolesPanel.js": "device settings",
   "core/captureDecision.js": "task controls",
@@ -40,7 +41,6 @@ export const INPUT_SOURCES = {
   "core/taskSubtaskSectionRender.js": "task controls / Add sub-task title",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite search",
   "core/thread.js": "sending message editor",
-  "core/toolbar.js": "toolbar workspaces",
   "core/trackerAssigneeControl.js": "task controls / assignee note",
   "core/trackerAssigneePicker.js": "assignee note",
   "core/trackerTaskInfo.js": "task controls / Task info labels",
@@ -73,6 +73,7 @@ export const INPUT_NONVISUAL_SOURCES = {
 // Mixed modules remain in INPUT_SOURCES; these controls keep native semantics
 // and are excluded from the text-entry CSS selector and browser paint checks.
 export const INPUT_TOGGLE_SOURCES = {
+  "core/agentMenuView.js": "Show background agents checkbox",
   "core/agentRolesPanel.js": "role checkboxes",
   "core/changesReview.js": "Only changes since my review checkbox",
   "core/diffRender.js": "file selection checkboxes",
@@ -126,7 +127,7 @@ export const INPUT_SURFACES = [
   { name: "filter menu", selectors: [".fmenu-search"] },
   { name: "workspace refs", selectors: [".workspace-refsearch"] },
   { name: "global search", selectors: [".global-search-input"] },
-  { name: "toolbar workspaces", selectors: ['.tb-filter[aria-label^="Search workspaces in "]'] },
+  { name: "toolbar agents", selectors: ['.tb-filter[aria-label^="Search agents and workspaces in "]'] },
   { name: "reroute", selectors: ["[data-reroute-branch]"] },
   { name: "task composer", selectors: [".task-compose-title", ".task-compose-body textarea", ".fmenu-search"] },
   { name: "task body and comment", selectors: ["#task-body-draft", "#task-comment"] },
@@ -231,7 +232,7 @@ async function seedInputSurface({ name, theme }) {
       await m.toolbar.initToolbar();
       disposers.push(async () => { await m.toolbar.stopToolbar(); m.feed.stopFeed(); });
     },
-    "toolbar workspaces": async () => {
+    "toolbar agents": async () => {
       m.app.App.route = { name: "workspace", projectId: project.id, workspaceId: workspace.id, deviceId: device.id };
       await m.feed.startFeed();
       await m.toolbar.initToolbar();
@@ -327,7 +328,7 @@ async function openInputVariant(page, name) {
     "filter menu": () => page.locator(".fmenu-press").click(),
     "workspace refs": () => page.locator("[data-refpicker-toggle]").click(),
     "global search": () => page.keyboard.press("Control+k"),
-    "toolbar workspaces": () => page.locator('[data-select="workspace"]').click(),
+    "toolbar agents": () => page.locator('[data-select="agents"]').click(),
     "task composer": () => page.locator(".fmenu-press").first().click(),
   };
   await variants[name]?.();

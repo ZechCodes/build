@@ -7219,9 +7219,19 @@ sources. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
 commit. Explicit links take precedence. The toolbar shows the project and workspace,
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
-restores the saved project face. The workspace selector lists the current
-project's workspaces, marks the current one, folds finished ones and keeps
-creation and management with that project. The workspace actions menu
+restores the saved project face, and the workspace name links to the workspace.
+**Agents** follows them on every project route. Its menu lists the project's own
+agents, then every workspace with the agents working in it and an Open link: the
+current workspace first, the rest by latest activity (the newer of the
+workspace's own activity and its agents' last messages, then visit, creation and
+key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
+live update changes rows in place and new ones are appended. Agents nobody
+watches (`watched` is false) are listed only under Show background agents, which
+is unchecked each time the menu opens; they still count towards activity, and
+hiding them never hides their workspace. Choosing an agent opens both its chat
+and the workspace or project that owns it. Finished workspaces stay folded, and creation and
+management stay with that project. `agentMenuView.js` draws the rows, read from
+the cached rosters through `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and
 return behavior. Named children use their given workspace names.
@@ -7347,6 +7357,8 @@ after a queued greeting. Stale source writes refuse instead of following a move.
 
 ### Project agents and rosters
 
+Use **Agents → Agents overview** in the header to open the current page's
+roster in the conversation pane without leaving the page.
 The Agents overview lists the project's protected agent and its workers,
 including unwatched workers. The Inbox lists watched conversations.
 The pin's identity comes from `pinned_agent_id`, independently of roster
@@ -9120,7 +9132,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
-| Workspace navigation | linked project ancestry, the local workspace selector in `spa/src/core/toolbar.js` (+ `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |

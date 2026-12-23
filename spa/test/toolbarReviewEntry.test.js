@@ -50,7 +50,7 @@ const deliver = (workspaces) => {
   for (const listener of state.listeners) listener(state.feed);
 };
 const openPicker = () => {
-  document.querySelector('[data-select="workspace"]').click();
+  document.querySelector('[data-select="agents"]').click();
   expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
 };
 const mount = async (reviews = { pullRequests: true, open: true, get: true }) => {
@@ -295,7 +295,7 @@ describe("current breadcrumb and picker destinations", () => {
     await initToolbar();
     openPicker();
     const current = menu().querySelector('[data-workspace="device/workspace"]');
-    expect(current.classList.contains("current")).toBe(true);
+    expect(current.getAttribute("aria-current")).toBe("page");
     current.click();
     await vi.waitFor(() => expect(menu()).toBeNull());
     expect(state.go).not.toHaveBeenCalled();

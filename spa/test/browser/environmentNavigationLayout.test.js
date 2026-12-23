@@ -36,7 +36,7 @@ it.each([1280, 761, 760, 390, 320].flatMap(width => ["light", "dark"].map(theme 
       const glyph = rect('[data-project-return] [data-kind="project"]');
       return { envVisible: getComputedStyle(env).display !== "none", envOverflow: env.scrollWidth > env.clientWidth,
         glyph: [glyph.width, glyph.height],
-        workspace: rect('[data-select="workspace"]').height, bar: rect("#toolbar").height, barWidth: rect("#toolbar").width, scrollWidth: document.documentElement.scrollWidth };
+        workspace: rect('[data-select="agents"]').height, bar: rect("#toolbar").height, barWidth: rect("#toolbar").width, scrollWidth: document.documentElement.scrollWidth };
     });
     if (width <= 760) expect(measured.envVisible).toBe(false);
     expect(measured.glyph).toEqual(measured.barWidth <= 340 ? [0, 0] : [16, 16]);

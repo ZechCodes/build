@@ -253,14 +253,20 @@ it("holds a reply whose answer was lost and replays that exact request, on the p
   find(SEND).click();
   await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(1));
   const [params] = writes("tasks.comment");
-  result.reject(refusal("lost reply", true));
-  await vi.waitFor(() => expect(find("[data-task-composer] [data-task-secret-retry]").hidden).toBe(false));
+  const loseAnswer = async () => {
+    const lost = result;
+    result = Promise.withResolvers();
+    lost.reject(refusal("lost reply", true));
+    await vi.waitFor(() => expect(find("[data-task-composer] [data-task-secret-retry]").hidden).toBe(false));
+  };
+  await loseAnswer();
   expect(find("[data-task-composer] [data-task-secret-form-status]").textContent).toContain("could not be confirmed");
-  result = Promise.withResolvers();
   find("[data-task-composer] [data-task-secret-retry]").click();
   await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(2));
+  await loseAnswer();
   open("page");
   await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(3));
+  await loseAnswer();
   open();
   await shownElement(PENDING);
   await vi.waitFor(() => expect(writes("tasks.comment")).toHaveLength(4));
@@ -316,15 +322,17 @@ it("does not carry a secret still being typed into the task opened next, or into
   open();
   let value = await openModal();
   open("chat", { taskId: OTHER_TASK });
-  expect(document.querySelector("#secret-value")).toBeNull();
+  // The value goes at once; the sheet may still be leaving.
   expect(value.value).toBe("");
+  await vi.waitFor(() => expect(document.querySelector("#secret-value")).toBeNull());
 
   open();
   value = await openModal();
   shown = false;
   surface.visibilityChanged();
-  expect(document.querySelector("#secret-value")).toBeNull();
+  // The value goes at once; the sheet may still be leaving.
   expect(value.value).toBe("");
+  await vi.waitFor(() => expect(document.querySelector("#secret-value")).toBeNull());
   expect(writes("secrets.create")).toHaveLength(0);
 });
 

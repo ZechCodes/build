@@ -105,6 +105,8 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     await page.locator("[data-secret-submit]").click();
     await page.locator(".modal-secret").waitFor({ state: "detached" });
     await page.locator(CHIP).waitFor();
+    // Discard stands with the open box's controls, as on the task page.
+    await page.locator("[data-task-composer] textarea").focus();
     await page.locator("[data-task-comment-discard]").waitFor({ state: "visible" });
     await expectFits(page);
     await captureLayout(page, `task-chat-secret-staged-${surface}.png`);

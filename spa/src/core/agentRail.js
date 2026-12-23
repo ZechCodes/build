@@ -98,7 +98,7 @@ import { onReaderReturns } from "./readerPresence.js";
 import { notifyError, notifySuccess } from "./notify.js";
 import { COMPACTION_SAVED } from "./compactionPresentation.js";
 import { contextFor, deviceContextIdentity, deviceFeedView } from "./deviceContexts.js";
-import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
+import { deviceCatalog, followDeviceCatalog, modelPickerOpened } from "./inboxDevices.js";
 import { createConversationCache, deletePendingPost, editPendingPost, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
@@ -4077,6 +4077,7 @@ function mountRailOnContext(host, context, swap) {
     composerModelMenu = mountComposerModelMenu(panel, {
       ids: COMPOSER_IDS,
       onChoose: chooseModel,
+      onOpen: () => modelPickerOpened(context.deviceId),
       cacheKey: conversationKey(controller),
     });
     unsubscribeComposerController?.();

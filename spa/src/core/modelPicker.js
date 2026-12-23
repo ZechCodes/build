@@ -82,7 +82,7 @@ export function modelOptionsHtml(models, selectedId, provider = null) {
 
 /** What a selection the picker does not offer is called: the model and the
  *  CLI version it needs, where the bridge said; else its id. */
-function offCatalogLabel(selectedId, provider) {
+export function offCatalogLabel(selectedId, provider) {
   const needed = unavailableOf(provider).find((model) => model.id === selectedId);
   if (!needed) return selectedId;
   return `${needed.label} (needs ${provider.cli_name} ${needed.requires_cli}+)`;

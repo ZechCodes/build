@@ -65,6 +65,12 @@ impl AppState {
         })
     }
 
+    /// A client was answered with [`Self::models_list`]: old answers in it are
+    /// asked for again behind that.
+    pub(crate) fn models_were_listed(&self) {
+        self.cli_readings.catalog_was_read();
+    }
+
     /// Snapshot producers use the catalog service's completed observation;
     /// rendering canonical config cannot schedule a new CLI probe.
     pub(in crate::app) fn models_list_snapshot(&self) -> Value {

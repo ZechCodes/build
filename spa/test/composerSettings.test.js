@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountComposerSettings } from "../src/core/composerSettings.js";
+import { EMPTY_CATALOG, UNASKED_CATALOG } from "../src/core/modelCatalog.js";
 import { chosen, offered, pickOption, pressSettings, settingsButton, settingsPopover } from "./composerSettingsControl.js";
 
 const CATALOG = {
@@ -150,5 +151,130 @@ describe("the update note (#205)", () => {
   it("is absent when the CLI runs every model", () => {
     button().click();
     expect(note()).toBeNull();
+  });
+});
+
+describe("a catalog refreshed while the settings are open (#220)", () => {
+  const listing = (...ids) => ({
+    ...CATALOG,
+    providers: [{ ...CATALOG.providers[0], models: ids.map((id) => ({ id, label: id, supports_effort: true })) }],
+  });
+  const refresh = (catalog, model = "a", activeModel = "a") =>
+    settings.set(catalog, "claude_adk", { provider: "claude_adk", model, effort: "low" }, activeModel, "low");
+  const row = (value) => settingsPopover().querySelector(`input[value="${value}"]`)?.closest(".composer-option");
+  const badges = () => [...settingsPopover().querySelectorAll(".composer-option-new")]
+    .map((badge) => badge.closest(".composer-option").querySelector("input").value);
+
+  it("tells its owner it opened, once the held models are listed", () => {
+    const seen = [];
+    settings = mountComposerSettings(slot, { onChoose, onOpen: () => seen.push(offered("model")) });
+    refresh(listing("a", "b"));
+    button().click();
+    expect(seen).toEqual([["a", "b"]]);
+  });
+
+  it("keeps the rows that stay, in the new order, and the focus on one of them", () => {
+    refresh(listing("a", "b", "c"));
+    button().click();
+    const [a, b] = [row("a"), row("b")];
+    b.querySelector("input").focus();
+    refresh(listing("x", "b", "a"));
+    expect(offered("model")).toEqual(["x", "b", "a"]);
+    expect([row("a"), row("b")]).toEqual([a, b]);
+    expect(row("a")).toBe(a);
+    expect(document.activeElement).toBe(b.querySelector("input"));
+  });
+
+  it("moves the focus to the choice when its row goes", () => {
+    refresh(listing("a", "b"));
+    button().click();
+    row("b").querySelector("input").focus();
+    refresh(listing("a"));
+    expect(document.activeElement).toBe(row("a").querySelector("input"));
+  });
+
+  it("keeps a chosen model its catalog dropped, where it stood, and applies it", () => {
+    refresh(listing("a", "b", "c"), "b");
+    button().click();
+    refresh(listing("a", "c", "d"), "b");
+    expect(offered("model")).toEqual(["a", "b", "c", "d"]);
+    expect(chosen("model")).toBe("b");
+    pressSettings("apply");
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "b", effort: "low" }));
+  });
+
+  it("keeps an unapplied choice its catalog dropped", () => {
+    refresh(listing("a", "b"));
+    button().click();
+    pickOption("model", "b");
+    refresh(listing("a", "c"));
+    expect(offered("model")).toEqual(["a", "b", "c"]);
+    expect(chosen("model")).toBe("b");
+  });
+
+  it("keeps the chosen model, its focus and Apply when the last model on offer goes", () => {
+    refresh(listing("b"), "b", "b");
+    button().click();
+    const b = row("b");
+    b.querySelector("input").focus();
+    refresh(listing(), "b", "b");
+    expect(offered("model")).toEqual(["b"]);
+    expect(chosen("model")).toBe("b");
+    expect(row("b")).toBe(b);
+    expect(document.activeElement).toBe(b.querySelector("input"));
+    expect(settingsPopover().textContent).not.toContain("haven’t loaded");
+    pressSettings("apply");
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "b", effort: "low" }));
+  });
+
+  it("keeps the saved and the unapplied choice when every model goes", () => {
+    refresh(listing("a", "b", "c"));
+    button().click();
+    pickOption("model", "b");
+    refresh(listing());
+    expect(offered("model")).toEqual(["a", "b"]);
+    expect(chosen("model")).toBe("b");
+    pressSettings("apply");
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: "b" }));
+  });
+
+  it.each([["unasked", UNASKED_CATALOG], ["unanswered", EMPTY_CATALOG], ["absent", null]])(
+    "says the models have not loaded over an %s catalog, whatever is chosen", (_, catalog) => {
+      refresh(catalog, "b", "b");
+      button().click();
+      expect(offered("model")).toEqual([]);
+      expect(settingsPopover().textContent).toContain("models haven’t loaded yet");
+    });
+
+  it("lets go of a model that was only running", () => {
+    refresh(listing("a", "b"), "", "b");
+    button().click();
+    refresh(listing("a"), "", "b");
+    expect(offered("model")).toEqual(["a"]);
+  });
+
+  it("puts a badge beside a model from the last seven days, until it expires", () => {
+    const catalog = listing("a", "b", "c");
+    const week = 7 * 24 * 60 * 60 * 1000;
+    catalog.providers[0].models[1].first_seen_at = Date.now() - 1000;
+    catalog.providers[0].models[2].first_seen_at = Date.now() - week;
+    refresh(catalog);
+    button().click();
+    expect(badges()).toEqual(["b"]);
+    expect(row("b").textContent).toContain("New");
+    button().click();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + week });
+    try {
+      button().click();
+      expect(badges()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens over a list that names a model twice", () => {
+    refresh(listing("a", "b", "a"));
+    button().click();
+    expect(offered("model")).toEqual(["a", "b"]);
   });
 });

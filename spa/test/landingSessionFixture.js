@@ -36,6 +36,12 @@ export function carrier() {
       const asked = this.sent.findLast((request) => request.method === method);
       for (const fn of readers) fn({ frameFields: { payload: reply(asked, result) } });
     },
+    /** Refuse the latest request for `method`, as a bridge going down does. */
+    refuse(method) {
+      const asked = this.sent.findLast((request) => request.method === method);
+      const payload = { id: asked.id, ok: false, bridge_epoch: epoch, error: { code: "unavailable", message: "The bridge is restarting." } };
+      for (const fn of readers) fn({ frameFields: { payload } });
+    },
     /** Answer a particular request when two greetings share this carrier. */
     answerNth(method, ordinal, result) {
       const request = this.sent.filter((sent) => sent.method === method)[ordinal];

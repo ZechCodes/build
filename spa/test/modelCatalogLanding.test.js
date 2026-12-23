@@ -31,7 +31,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const { adoptDeviceConnection, knownDeviceContext, loseDeviceConnection, resetDeviceContexts } = await import(
   "../src/core/deviceContexts.js"
 );
-const { deviceCatalog } = await import("../src/core/inboxDevices.js");
+const { deviceCatalog, modelPickerOpened } = await import("../src/core/inboxDevices.js");
 const localCache = await import("../src/core/localCache.js");
 const { readCached, wipeCache, writeCached } = localCache;
 const bridgeUpdates = await import("../src/core/bridgeUpdates.js");
@@ -298,4 +298,50 @@ it("asks again once a machine that went away mid-answer is back", async () => {
   second.peer.answer("models.list", catalogOf("second"));
   await flush();
   expect(await cachedProvider()).toBe("second");
+});
+
+it("asks an open tab's machine again after a restart whose models.changed it never heard", async () => {
+  const { context, peer, session, lifetime } = await greetedMachine();
+  await deviceCatalog("dev-a");
+  await flush();
+  peer.answer("models.list", catalogOf("before"));
+  await flush();
+  expect(await cachedProvider()).toBe("before");
+
+  // The bridge restarts with a newer list and pushes nothing this tab hears.
+  loseDeviceConnection("dev-a", lifetime);
+  session.close();
+  await flush();
+  const second = await land(context);
+  await greet(second);
+  expect(asked(second.peer)).toContain("models.list");
+  second.peer.answer("models.list", catalogOf("after"));
+  await flush();
+  expect(await cachedProvider()).toBe("after");
+});
+
+it("refreshes on reopening the picker after a restart whose own ask was lost", async () => {
+  const { context, peer, session, lifetime } = await greetedMachine();
+  await deviceCatalog("dev-a");
+  modelPickerOpened("dev-a");
+  await flush();
+  peer.answer("models.list", catalogOf("before"));
+  await flush();
+
+  loseDeviceConnection("dev-a", lifetime);
+  session.close();
+  await flush();
+  const second = await land(context);
+  await greet(second);
+  second.peer.refuse("models.list");
+  await flush();
+  expect(await cachedProvider()).toBe("before");
+
+  const before = asked(second.peer).length;
+  modelPickerOpened("dev-a"); // within the minute of the first open
+  await flush();
+  expect(asked(second.peer).slice(before)).toEqual(["models.list"]);
+  second.peer.answer("models.list", catalogOf("after"));
+  await flush();
+  expect(await cachedProvider()).toBe("after");
 });

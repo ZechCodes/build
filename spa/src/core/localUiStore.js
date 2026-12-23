@@ -262,15 +262,25 @@ export async function deleteUiDraftsIfUnwritten(entries, active) {
 
 /** Write one record, stamped with when — and, for a UI writer, its owner and
  *  edit sequence, which order the page-exit journal's replay. */
-export function writeUiRecord(address, value, { source, sequence, active = () => true } = {}) {
+export function writeUiRecord(address, value, { source, sequence, active = () => true, merge } = {}) {
   watchReplica();
   const key = recordKey(address);
   const record = { ...writeStamp(), value, ...(source ? { source, sequence } : {}) };
   return database.write((store) => {
-    unlessRetired(store, address, () => { if (active()) store.put(record, key); });
+    unlessRetired(store, address, () => {
+      if (!merge) {
+        if (active()) store.put(record, key);
+        return;
+      }
+      const current = store.get(key);
+      current.onsuccess = () => {
+        if (active()) store.put({ ...record, value: merge(current.result?.value, value) }, key);
+      };
+    });
     return null;
   }).then((wrote) => {
     if (wrote) announce(partsOfKey(key));
+    return wrote;
   });
 }
 
@@ -298,7 +308,7 @@ export async function updateUiRecord(address, update, active = () => true) {
 /** Clear a sent draft only while the write captured before sending is still
  * current. Another tab's edit is protected by the comparison in this same
  * readwrite transaction. */
-export function writeUiRecordIfUnwritten(address, captured, value) {
+export function writeUiRecordIfUnwritten(address, captured, value, active = () => true) {
   if (!captured) return Promise.resolve(false);
   const key = recordKey(address);
   let applied = false;
@@ -307,7 +317,9 @@ export function writeUiRecordIfUnwritten(address, captured, value) {
     const current = store.get(key);
     current.onsuccess = () => {
       if (recordWriteOf(current.result) !== recordWriteOf(captured)) return;
-      unlessRetired(store, address, () => { applied = putOrAbort(store, { ...writeStamp(), value }, key); });
+      unlessRetired(store, address, () => {
+        if (active()) applied = putOrAbort(store, { ...writeStamp(), value }, key);
+      });
     };
     return null;
   }).then((committed) => {
@@ -342,7 +354,7 @@ export function deleteUiRecordIfUnwritten(address, captured) {
  * insert a newer record between the comparison and the write. A same-owner
  * in-flight write made just before page exit is ordered by edit sequence;
  * other writers are ordered by timestamp, with ties left untouched. */
-export function writeUiRecordIfNewer(address, value, { at, source, sequence, active = () => true }) {
+export function writeUiRecordIfNewer(address, value, { at, source, sequence, active = () => true, merge }) {
   if (!Number.isFinite(at) || !source || !Number.isFinite(sequence)) return Promise.resolve(false);
   watchReplica();
   const key = recordKey(address);
@@ -354,7 +366,7 @@ export function writeUiRecordIfNewer(address, value, { at, source, sequence, act
       if (!isNewer({ at, source, sequence }, current.result)) return;
       unlessRetired(store, address, () => {
         if (!active()) return;
-        applied = putOrAbort(store, { ...writeStamp(), value, source, sequence }, key);
+        applied = putOrAbort(store, { ...writeStamp(), value: merge ? merge(current.result?.value, value) : value, source, sequence }, key);
       });
     };
     return null;

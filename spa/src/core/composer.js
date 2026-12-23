@@ -398,8 +398,8 @@ export function mountComposerAttachments(root, {
   // The entries are the draft: the same array objects survive a repaint, which
   // is what lets an upload started before it settle into the tray after.
   let entries = (readAttachments && readAttachments()) || [];
-  const persist = () => {
-    if (writeAttachments) writeAttachments(entries);
+  const persist = (options) => {
+    if (writeAttachments) writeAttachments(entries, options);
   };
 
   let popover = null;
@@ -586,9 +586,13 @@ export function mountComposerAttachments(root, {
     isEmpty() {
       return entries.length === 0 && !hasExtra();
     },
-    clear() {
+    clear(options) {
       entries = [];
-      persist();
+      persist(options);
+      render();
+    },
+    replaceDraft(files) {
+      entries = files;
       render();
     },
     addFiles,

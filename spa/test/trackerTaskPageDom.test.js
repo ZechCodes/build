@@ -1033,7 +1033,7 @@ describe("the composer", () => {
     typeComment(field, "preserve on storage failure");
     await new Promise((resolve) => setTimeout(resolve, 220));
     const uiStore = await import("../src/core/localUiStore.js");
-    const refusal = vi.spyOn(uiStore, "writeUiRecord").mockRejectedValueOnce(new Error("draft storage refused"));
+    const refusal = vi.spyOn(uiStore, "writeUiRecordIfUnwritten").mockRejectedValueOnce(new Error("draft storage refused"));
     host.querySelector("[data-task-composer]").dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     refusal.mockRestore();
@@ -1078,7 +1078,7 @@ describe("the composer", () => {
     const { readUiRecord } = await import("../src/core/localUiStore.js");
     const { uiAddress } = await import("../src/core/localUiState.js");
     const saved = await readUiRecord(uiAddress({ deviceId: "dev-1", entityId: "task-1", view: "tracker-task", kind: "draft", sub: "proj-1" }));
-    expect(saved.value).toEqual({ body: "a refused durable comment" });
+    expect(saved.value).toMatchObject({ body: "a refused durable comment" });
     expect(host.querySelector('[data-task-composer] button[type="submit"]').disabled).toBe(false);
   });
 

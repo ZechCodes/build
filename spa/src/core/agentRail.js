@@ -4045,6 +4045,7 @@ function mountRailOnContext(host, context, swap) {
       ids: COMPOSER_IDS,
       readDraft: binding.readDraft,
       writeDraft: binding.writeDraft,
+      writeDraftInput: binding.writeDraftInput,
       readAttachments: binding.readAttachments,
       writeAttachments: binding.writeAttachments,
       submissionOwnsDraft: true,

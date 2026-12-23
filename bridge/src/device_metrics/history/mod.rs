@@ -1,6 +1,6 @@
 //! Past CPU, memory and drive readings for `device.metrics_history`.
 //!
-//! Readings are folded into one-minute buckets in memory and written about
+//! Readings are gathered in memory by the second and written about
 //! once a minute to `metrics.db`, a file of its own so that losing it costs
 //! nothing else. Recording never touches the disk, so a stuck or broken file
 //! cannot hold up the live readings. A time with no reading has no bucket.

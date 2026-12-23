@@ -256,7 +256,7 @@ fn old_buckets_go_and_the_file_stays_bounded() {
         let rows = statement.query_map([], |row| row.get(0)).unwrap();
         rows.collect::<Result<_, _>>().unwrap()
     };
-    assert_eq!(widths(&device), [60, 900, 900]);
+    assert_eq!(widths(&device), [1, 900, 900]);
     device.run(32 * DAY);
     assert_eq!(device.read(HistoryRange::Month).series, []);
     assert_eq!(widths(&device), Vec::<i64>::new());
@@ -428,15 +428,15 @@ fn recording_does_not_wait_for_the_file() {
 #[test]
 fn a_long_outage_keeps_a_bounded_number_of_readings() {
     let mut device = Device::new();
-    for _ in 0..1100 {
+    for _ in 0..4200 {
         device.cpu(10.0);
         device.pass(MINUTE);
     }
     let batch = device.history.pending.lock().unwrap().take();
-    assert_eq!(batch.buckets.len(), 1024);
+    assert_eq!(batch.buckets.len(), 4096);
     assert_eq!(
         batch.buckets.keys().next().unwrap().0,
-        NOON + (1100 - 1024) * MINUTE
+        NOON + (4200 - 4096) * MINUTE
     );
 }
 

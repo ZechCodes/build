@@ -35,13 +35,14 @@ export function timeText(range, at) {
 const spanText = (range, start, end) =>
   `${timeText(range, start)} to ${new Intl.DateTimeFormat(undefined, TIME).format(end)}`;
 
-/** Every bar of the range in order, `point` null where nothing was read. */
+/** Every bar of the range in order, `point` null where nothing was read. A bar
+ *  starting just as the range ends is there only when it holds a reading. */
 function barsOf(series, reply) {
   const width = series.bucket_seconds * 1000;
   const points = new Map(series.points.map((point) => [Date.parse(point.start), point]));
   const bars = [];
   const last = Date.parse(reply.to);
-  for (let start = Math.floor(Date.parse(reply.from) / width) * width; start < last; start += width) {
+  for (let start = Math.floor(Date.parse(reply.from) / width) * width; start < last || points.has(start); start += width) {
     bars.push({ start, end: start + width, point: points.get(start) || null });
   }
   return bars;

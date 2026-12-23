@@ -3413,22 +3413,24 @@ SQLite file of its own beside the bridge's other state. Losing it costs only
 history. `spa/src/core/deviceMetricHistory.js` caches a reply per device and
 range, and `views/deviceDashboard/metricHistory.js` draws it.
 
-- **Recording is memory only.** The sampler and `device.metrics` fold each fresh
-  reading into a one-minute bucket. The sampler writes finished work about once
+- **Recording is memory only.** The sampler and `device.metrics` hold each fresh
+  reading in a bucket for its second. The sampler writes finished work about once
   a minute on a blocking thread, so a stuck or broken file cannot delay a live
-  reading. A restart can lose the last minute. Up to 1024 buckets wait for a
+  reading. A restart can lose the last minute. Up to 4096 buckets wait for a
   file that cannot be written; past that the oldest are dropped.
 - **Only what was read.** A bucket holds the first and last sample times, the
   average, the maximum and the sample count. Reused, stale or failed readings
   are not recorded, and a span with none has no bucket. Clients show it as a gap.
 - **Drives** enter history only when a client reads them, because nothing else
   reads them.
-- **Retention:** one-minute buckets for 48 hours and 15-minute buckets for 31
+- **Retention:** one-second buckets for 48 hours and 15-minute buckets for 31
   days. A reply widens them to 1 minute (5 for drives), 15 minutes, 2 hours or 8
   hours for `1h`, `24h`, `7d` and `30d`, weighted by sample count.
 - **Clock jumps:** wall time is compared with a steady clock. After a jump of
   more than a minute nothing is deleted until the two have agreed for an hour,
-  so a wrong clock cannot erase history.
+  so a wrong clock cannot erase history. A reply leaves out every reading dated
+  after now. The 15-minute bucket that holds now can mix those with real ones,
+  so it is then worked out again from its seconds.
 - **Failures:** an unreadable file is left where it is and opened again later,
   a newer schema is refused, and the reply says `storage_failed`.
 

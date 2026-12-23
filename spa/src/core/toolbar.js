@@ -42,14 +42,14 @@ import { patchList } from "./patchList.js";
 import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
 import { detachToolbarVoice, replaceToolbarHtml } from "./toolbarVoiceHost.js";
 import { navigationCatalog } from "./navigationModel.js";
-import { agentMenuModel, createHeldOrder } from "./agentMenuModel.js";
-import { agentMenuEntries, agentMenuShellHtml, agentSearchLabel, createLabel } from "./agentMenuView.js";
+import { agentMenuModel, createHeldOrder, projectNewAgentRoute, workspaceNewAgentRoute } from "./agentMenuModel.js";
+import { PROJECT_OWNER, agentMenuEntries, agentMenuShellHtml, agentSearchLabel, createLabel } from "./agentMenuView.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
 import { isSearchShortcut } from "./searchShortcut.js";
 import { openChatRoute } from "./shell.js";
-import { openConversation } from "./conversationHost.js";
+import { openConversation, openConversationPage } from "./conversationHost.js";
 import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
 import { setPanelOpen } from "./layoutController.js";
@@ -575,21 +575,27 @@ function paintMenu() {
   open.bestMatch = model.bestMatch;
   reconcileMenuRows(agentMenuEntries(model, {
     searching: Boolean(query.trim()), finishedOpen: Boolean(finishedOpen), listed: group?.roster.present,
+    project: group && { name: group.name, newAgentRoute: projectNewAgentRoute(group.destination.project) },
   }));
   updateMenuFrame(group);
   positionToolbarPopup(open.element, pickerAnchor());
 }
 
-const pickerRows = (list) => [...list.querySelectorAll("a[href]")];
+const NEW_AGENT = "[data-new-agent]";
+const entryOf = (node) => node?.closest(".tbmenu-list [data-key]");
+
+/** The rows the arrows walk and Enter opens. A row's + is reached with Tab. */
+const pickerRows = (list) => [...list.querySelectorAll(`a[href]:not(${NEW_AGENT})`)];
 
 function reconcileMenuRows(entries) {
   const list = open.element.querySelector(".tbmenu-list");
   const scroll = list.scrollTop;
   const focused = document.activeElement;
-  const key = list.contains(focused) ? focused.closest("[data-key]")?.dataset.key : null;
+  const key = list.contains(focused) ? entryOf(focused)?.dataset.key : null;
   patchList(list, entries, { keyOf: (entry) => entry.key, render: (entry) => entry.html });
   if (key && document.activeElement !== focused) {
-    const replacement = pickerRows(list).find((row) => row.closest("[data-key]")?.dataset.key === key);
+    const links = [...list.querySelectorAll("a[href]")].filter((link) => entryOf(link).dataset.key === key);
+    const replacement = links.find((link) => link.matches(NEW_AGENT) === focused.matches(NEW_AGENT)) || links[0];
     (replacement || open.element.querySelector(".tb-filter")).focus({ preventScroll: true });
   }
   list.scrollTop = scroll;
@@ -626,18 +632,30 @@ async function navigateToSelection(selected) {
   if (App.route === route && !target.current) await navigateDestination(target.route, selected);
 }
 
-/** Follow the agent's owning page and respect its caller's leave guard. */
-async function pickAgent(element) {
+/** Show the agent's chat over its owner's page. */
+function pickAgent(element) {
   const row = menuAgents().find((agent) => agent.key === element.dataset.agent);
   closeMenu({ restoreFocus: true });
   if (!row) {
     notifyError("Agent is no longer available.", "Open Agents again to see who is working.");
     return;
   }
-  const accepted = await go(row.route, { newEntry: true });
-  if (accepted === false || hashFromRoute(App.route) !== hashFromRoute(row.route)) return;
-  const host = openSearchedConversation({ target: row });
-  if (host && !host.contains(document.activeElement)) host.focus({ preventScroll: true });
+  void openConversationPage(row.route, go);
+}
+
+/** Where the menu's + starts an agent, read again in case its owner has gone. */
+function newAgentRouteFor(owner) {
+  if (owner === PROJECT_OWNER) return localProject() && projectNewAgentRoute(localProject());
+  const row = scopedGroup()?.workspaces.find((candidate) => candidate.key === owner);
+  return row && workspaceNewAgentRoute(row.workspace);
+}
+
+/** Open a new agent's composer on its owner's page, wherever the reader is. */
+function pickNewAgent(element) {
+  const route = newAgentRouteFor(element.dataset.newAgent);
+  closeMenu({ restoreFocus: true });
+  if (route) void openConversationPage(route, go);
+  else notifyError("An agent can't be added there now.", "Open Agents again to see what is available.");
 }
 
 function pickWorkspace(element) {
@@ -692,9 +710,10 @@ function movePickerFocus(event) {
   if (!step) return;
   event.preventDefault();
   const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
-  const at = rows.indexOf(document.activeElement);
+  if (!rows.length) return;
+  const at = rows.findIndex((row) => entryOf(row) === entryOf(document.activeElement));
   const next = at < 0 ? Math.min(step, 0) : at + step;
-  rows.at(next % rows.length)?.focus();
+  rows.at(next % rows.length).focus();
 }
 
 /** What Enter in the search opens: the row the words name best, else the first. */
@@ -730,6 +749,7 @@ const MENU_ACTIONS = [
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ["[data-create]", () => openCreate()],
   ["[data-agent]", pickAgent],
+  [NEW_AGENT, pickNewAgent],
   ["[data-workspace]", pickWorkspace],
 ];
 

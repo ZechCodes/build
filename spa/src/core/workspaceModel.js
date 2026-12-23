@@ -78,6 +78,9 @@ export const workspaceTroubleText = (workspace) => TROUBLE_TEXT.get(workspace?.s
  * delete. */
 export const workspaceRecoveryBlocked = (workspace) => workspace?.status === "recovery_blocked";
 
+/** Whether an agent can be started in a workspace at all. */
+export const workspaceTakesAgents = (workspace) => workspace.status !== "finished" && !workspaceRecoveryBlocked(workspace);
+
 /** What a workspace's state says wherever it is listed — the rail's rows and
  * the toolbar's switcher. The bridge's own word for a state that is going
  * well; for one that is not, the one wording above, so the two lists never

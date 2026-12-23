@@ -142,6 +142,7 @@ settled decisions and child acceptance tests. It supersedes the early Informatio
 Architecture, Task view and Terminal descriptions below within this scope.
 #523 owns navigation and breadcrumbs. The navbar Agents menu opens at
 search for the current project, with its agents, workspaces, New workspace and Manage.
+The project and each workspace have a + that opens a new agent's composer there.
 The project breadcrumb opens the project. Search finds agents, tasks, projects
 and workspaces on every device. It opens over the Inbox from its icon, or
 centered with Ctrl+K or ⌘K (#234).

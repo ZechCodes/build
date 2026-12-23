@@ -7,13 +7,21 @@ const agent = (name, workspaceId = null, fields = {}) => ({
 });
 const workspace = (id, fields = {}) => {
   const { name = id, status = "ready", ...record } = fields;
-  return { key: `${DEVICE}/${id}`, name, status, workspace: { id, ...record } };
+  return { key: `${DEVICE}/${id}`, name, status, workspace: { id, status, ...record } };
 };
 const menu = (input) => agentMenuModel({ order: createHeldOrder(), ...input });
 const names = (rows) => rows.map((row) => row.name);
 const shape = ({ active }) => active.map((group) => [group.name, names(group.agents)]);
 
 describe("the agents menu's groups", () => {
+  it("starts an agent on its workspace's own page, and none where a workspace takes none", () => {
+    const model = menu({ workspaces: ["ready", "failed", "recovery_blocked", "finished"]
+      .map((status) => workspace(status, { status, project_id: "p1", deviceId: DEVICE, directories: [] })) });
+    const routes = Object.fromEntries([...model.active, ...model.finished].map((group) => [group.name, group.newAgentRoute]));
+    expect(routes).toMatchObject({ ready: { name: "workspace", workspaceId: "ready", newAgent: true },
+      failed: { workspaceId: "failed", newAgent: true }, recovery_blocked: null, finished: null });
+  });
+
   it("lists project agents apart, the pinned one first and then the most recent", () => {
     const model = menu({ agents: [
       agent("Older", null, { lastMessageMs: 1 }), agent("Newer", null, { lastMessageMs: 9 }),

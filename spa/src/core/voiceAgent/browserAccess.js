@@ -89,9 +89,11 @@ export function createBrowserVoiceAccess({
   }
 
   function renew(renewed) {
-    const initial = voiceOpeningSupport(opening());
-    if (!initial || voiceOpeningSupport(renewed)?.model === initial.model
-      && renewed.greeting.bridge_epoch === opening().greeting.bridge_epoch) return;
+    const held = opening();
+    const initial = voiceOpeningSupport(held);
+    const next = voiceOpeningSupport(renewed);
+    if (!initial || next?.model === initial.model && next.controls === initial.controls
+      && renewed.greeting.bridge_epoch === held.greeting.bridge_epoch) return;
     retired = true;
     retire();
   }

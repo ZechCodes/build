@@ -414,6 +414,65 @@ fn a_sweep_does_not_repeat_a_budget_exhausted_size_walk() {
     assert!(later.reclaimable, "{later:?}");
 }
 
+#[test]
+fn size_backoff_clears_after_a_successful_walk() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let now = tomorrow();
+    let mut record = LifecycleRecord {
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(now - 1), now)),
+        ..LifecycleRecord::default()
+    };
+
+    assert!(subject(&root, &checkout).resize(&mut record, &budget(), now + 1));
+
+    assert_eq!(record.size_measured_at_ms, Some(now + 1));
+    assert!(record.size_retry.is_none(), "successful walk left a retry");
+}
+
+#[test]
+fn size_backoff_allows_a_sweep_after_new_workspace_activity() {
+    let (_tmp, root, checkout) = pushed_workspace();
+    let now = tomorrow();
+    let mut subject = subject(&root, &checkout);
+    subject.previous = Some(LifecycleRecord {
+        last_activity_ms: Some(now),
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(now), now)),
+        ..LifecycleRecord::default()
+    });
+    subject.conversation_activity_ms = Some(now + 1);
+    let policy = ReclaimPolicy {
+        idle_after: std::time::Duration::ZERO,
+        ..ReclaimPolicy::default()
+    };
+
+    let record = subject.measure(now + 1, &policy, &budget());
+
+    assert_eq!(record.last_activity_ms, Some(now + 1));
+    assert_eq!(
+        record.size_measured_at_ms,
+        Some(now + 1),
+        "new activity should allow an early size walk: {record:?}"
+    );
+}
+
+#[test]
+fn size_backoff_from_an_older_sweep_yields_to_a_newer_on_demand_size() {
+    let mut swept = LifecycleRecord {
+        size_bytes: Some(10),
+        size_measured_at_ms: Some(100),
+        size_retry: Some(SizeRetry::after_exhaustion(None, Some(80), 150)),
+        ..LifecycleRecord::default()
+    };
+    let mut on_demand = LifecycleRecord::default();
+    on_demand.record_size(20, 200);
+
+    swept.keep_newer_size(Some(&on_demand));
+
+    assert_eq!(swept.size_bytes, Some(20));
+    assert_eq!(swept.size_measured_at_ms, Some(200));
+    assert!(swept.size_retry.is_none(), "older sweep left a retry");
+}
+
 /// A stopped daemon stops a walk at its next entry.
 #[test]
 fn a_stop_ends_a_walk() {

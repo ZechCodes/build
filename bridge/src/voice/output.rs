@@ -7,7 +7,7 @@ use super::{wire::BLOCK_BYTES, Failure};
 const BLOCK_PERIOD: Duration = Duration::from_millis(40);
 // EdgeIn can deliver several 80 ms deltas ahead of playback. This fixed
 // queue leaves room for that lead-in and late sends.
-const QUEUE_BLOCKS: usize = 16;
+const QUEUE_BLOCKS: usize = 24;
 
 pub(super) struct Block {
     pub(super) turn: u64,
@@ -152,6 +152,23 @@ mod tests {
         assert_eq!(id, 1);
         output.sent(block);
 
+        assert_eq!(output.next_at(), Some(Instant::now() + BLOCK_PERIOD));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn buffers_provider_audio_through_a_300_ms_send_stall() {
+        let mut output = Output::new();
+        output.enqueue(1, 0, vec![0; 12 * BLOCK_BYTES]).unwrap();
+        let (_, in_flight) = output.take().unwrap();
+
+        advance(Duration::from_millis(300)).await;
+        output.sent(in_flight);
+        // Four 80 ms deltas can arrive while the first block is blocked.
+        for start in (12..20).step_by(2) {
+            output
+                .enqueue(1, start * BLOCK_SAMPLES as u64, vec![0; 2 * BLOCK_BYTES])
+                .unwrap();
+        }
         assert_eq!(output.next_at(), Some(Instant::now() + BLOCK_PERIOD));
     }
 

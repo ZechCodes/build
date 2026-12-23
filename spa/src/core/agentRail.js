@@ -89,6 +89,7 @@ import { forgetCreatedAgent, resetCreatedAgents, settleCreatedAgents, withCreate
 import { syncProjectAgents } from "./projectAgentsCache.js";
 import { mountUsageLimitBanner } from "./usageLimits.js";
 import { createTimelineSlice } from "./timelineSlice.js";
+import { WALK, walkOlderPages } from "./olderPageWalk.js";
 import { hide, motionSettled, reveal, setMotionRowHtml } from "./motion.js";
 import { composerHtml, mountComposerModelMenu } from "./composer.js";
 import { catalogForProvider, creatableCatalog, creationModelId, effortLevels, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
@@ -1395,7 +1396,8 @@ function mountRailOnContext(host, context, swap) {
   const unwatchResetSupport = subscribeCache(resetSupportAddress, () => void readResetSupport());
   void readResetSupport();
   let threadAgentId = null; // whose conversation the cache holds
-  let loadingOlderItems = false; // a page of history is in flight
+  let loadingOlderItems = false; // a walk of older pages is in flight
+  let openingFillAsked = false; // this visit has read to fill a short timeline
   let olderItemsAwaitingPaint = false;
   let activityRuns = null; // the open runs of the conversation in the panel
   let activityRunsFor = null; // whose conversation those runs belong to
@@ -3175,7 +3177,7 @@ function mountRailOnContext(host, context, swap) {
   const olderReadRequest = () => {
     if (!panelVisible) return null;
     const seek = threadCache.olderPageParam();
-    if (loadingOlderItems || !seek || !threadCache.hasOlderItems() || !entity.entityId) return null;
+    if (!seek || !threadCache.hasOlderItems() || !entity.entityId) return null;
     const call = chatRepository.currentCall();
     const addressed = controllerForAgent(agentOf(selectedId));
     return { seek, call, addressed, asked: selectedId, address: bindConversationCache().address() };
@@ -3201,7 +3203,7 @@ function mountRailOnContext(host, context, swap) {
   /// page above it from the bridge.
   const showEarlierEntries = () => {
     if (!timelineSlice.hasHiddenEntries()) {
-      readOlderItems();
+      readToEarlierRow();
       return;
     }
     timelineSlice.showEarlier();
@@ -3244,18 +3246,11 @@ function mountRailOnContext(host, context, swap) {
     paintChat({ olderItemsPrepended: true });
   };
 
-  const readOlderItems = async () => {
-    const request = olderReadRequest();
-    if (!request) return;
-    loadingOlderItems = true;
-    const page = await fetchOlderPage(request);
-    loadingOlderItems = false;
-    if (!standing()) return;
-    if (request.asked !== selectedId) {
-      paintChat();
-      return;
-    }
-    if (!page) return;
+  /// One page of older history, read and painted. False when it did not land.
+  const readOlderPage = async (asked) => {
+    const request = asked === selectedId ? olderReadRequest() : null;
+    const page = request && await fetchOlderPage(request);
+    if (!page || !standing() || asked !== selectedId) return false;
     // The record is what the page went into; this is the paint that keeps the
     // reader's place as the history arrives above them.
     if (chatLanding.active()) unreadMarker?.leave();
@@ -3264,7 +3259,37 @@ function mountRailOnContext(host, context, swap) {
     // entries would have been from the cache.
     timelineSlice.showEarlier();
     await bindConversationCache().reread();
-    if (standing()) paintChat({ olderItemsPrepended: true });
+    if (!standing()) return false;
+    paintChat({ olderItemsPrepended: true });
+    return true;
+  };
+
+  const olderPageFloor = () => threadCache.olderPageParam()?.before_sequence ?? null;
+
+  /// Read older pages until `reached`, one walk at a time (core/olderPageWalk.js).
+  const readOlderItems = async (reached, limit) => {
+    if (loadingOlderItems || !olderReadRequest()) return;
+    const asked = selectedId;
+    loadingOlderItems = true;
+    const ended = await walkOlderPages({
+      readPage: () => readOlderPage(asked),
+      reached,
+      floor: olderPageFloor,
+      hasOlder: () => threadCache.hasOlderItems(),
+      limit,
+    });
+    loadingOlderItems = false;
+    if (!standing()) return;
+    // The conversation gone to meanwhile may owe a read this one held back.
+    if (asked !== selectedId) paintChat();
+    else if (ended === WALK.reached) loadOpeningHistory();
+  };
+
+  /// An ask for earlier messages is answered by a row the reader did not have.
+  /// A page that only raised a folded run's count is read past (#327).
+  const readToEarlierRow = () => {
+    const floor = olderPageFloor();
+    void readOlderItems(() => timelineSlice.drawsRowAbove(floor));
   };
 
   /// The chat tab of a work item with no agent: which harness to make one on,
@@ -3391,6 +3416,7 @@ function mountRailOnContext(host, context, swap) {
       unreadMarker = unreadMarkers.get(runsFor);
       readReporter = createChatReadReporter();
       timelineSlice.reset();
+      openingFillAsked = false;
     }
     return activityRuns;
   };
@@ -3675,7 +3701,21 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const loadOpeningHistory = () => {
-    if (chatLanding.active() && openingNeedsOlderPage()) void readOlderItems();
+    if (chatLanding.active() && openingNeedsOlderPage()) {
+      // As many pages as it takes: the read cursor is a place, and near.
+      void readOlderItems(() => !openingNeedsOlderPage(), Infinity);
+    } else if (!openingFillAsked && timelineStopsShort()) {
+      openingFillAsked = true;
+      void readOlderItems(() => !timelineStopsShort());
+    }
+  };
+
+  /// Whether the timeline leaves the panel unfilled with more to read. Nothing
+  /// scrolls there, so scrolling cannot ask for the page above (#327).
+  const timelineStopsShort = () => {
+    const body = host.querySelector("#rail-body");
+    return !!body?.querySelector(".thread-items") && body.clientHeight > 0 && body.scrollHeight === body.clientHeight
+      && threadCache.hasOlderItems() && !timelineSlice.hasHiddenEntries();
   };
 
   // These questions use the held record, never transport/connection state.

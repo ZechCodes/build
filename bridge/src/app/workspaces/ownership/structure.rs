@@ -7,12 +7,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod project_rows;
 mod witness;
+
+use project_rows::ProjectRows;
 
 #[derive(Default)]
 pub(in crate::app) struct ProjectionStructure {
     pub(super) indexes: Arc<Indexes>,
     witness: Option<witness::Witness>,
+    project_rows: ProjectRows,
     project_owners: BTreeSet<String>,
     workspace_owners: BTreeMap<String, Option<String>>,
     owner_workspaces: BTreeMap<String, String>,
@@ -39,6 +43,7 @@ impl ProjectionStructure {
         let mut context = Self {
             indexes: std::sync::Arc::new(Indexes::capture(app)),
             witness: witness::Witness::capture(app, &inputs),
+            project_rows: ProjectRows::capture(app, &inputs),
             project_owners: inputs
                 .runs
                 .iter()
@@ -63,6 +68,10 @@ impl ProjectionStructure {
             }
         }
         context
+    }
+
+    pub(super) fn project_list_shape(&self, project: &str) -> Option<(usize, Option<&str>)> {
+        self.project_rows.get(project)
     }
 
     pub(in crate::app) fn is_project_owner(&self, owner: &str) -> bool {

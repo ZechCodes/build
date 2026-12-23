@@ -5,6 +5,7 @@ use crate::app::read_view::{shared_json::WorkingTimePatch, SharedJson};
 mod assembly;
 use assembly::{FullProjection, ListInputs};
 mod cache;
+mod item_order;
 mod layout;
 mod owner_inputs;
 mod periodic;
@@ -71,7 +72,8 @@ impl AppState {
         delta = self.prepare_workspace_snapshot_details_for_owners(delta, previous, &changes.dirty);
         delta =
             Self::patch_workspace_working_times(delta, previous, &changes.elapsed, &mut elapsed);
-        let mut facts = self.push_facts_incremental_snapshot(cache.lists(), &changes.dirty);
+        let mut facts =
+            self.push_facts_incremental_snapshot(&previous.facts, cache.lists(), &changes.dirty);
         facts.patch_working_times(&changes.elapsed, &mut elapsed);
         let delta = self.prepare_observation_inputs(delta, previous);
         let delta = delta.set_facts(Arc::new(facts)).set_global(Arc::new(cache));

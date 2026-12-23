@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -231,6 +232,7 @@ struct RunStat {
 
 #[derive(Default)]
 pub(in crate::app) struct DiffCache {
+    external_inputs: Arc<()>,
     observation_projects: crate::observation_changes::ChangeKeys,
     scan_totals: ScanTotals,
     run_stat_cache: HashMap<String, RunStat>,
@@ -246,6 +248,11 @@ pub(in crate::app) struct DiffCache {
 }
 
 impl DiffCache {
+    /// Exact inputs to board checkout rows, including age and scan settlement.
+    pub(in crate::app) fn external_inputs(&self) -> &Arc<()> {
+        &self.external_inputs
+    }
+
     pub(in crate::app) fn scan_totals(&self) -> ScanTotals {
         self.scan_totals
     }
@@ -262,7 +269,9 @@ impl DiffCache {
     /// held until their existing computation settles.
     pub(in crate::app) fn remove_project(&mut self, project_id: &str) {
         self.observation_projects.mark(project_id);
-        self.project_cache.remove(project_id);
+        if self.project_cache.remove(project_id).is_some() {
+            self.external_inputs = Arc::new(());
+        }
     }
 
     pub(in crate::app) fn run_stat(&self, run_id: &str) -> Option<CachedValue<'_>> {
@@ -519,6 +528,7 @@ impl DiffCache {
             .get_mut(project_id)
             .expect("registered project cache")
             .external_scan = None;
+        self.external_inputs = Arc::new(());
     }
 
     #[cfg(test)]
@@ -650,6 +660,9 @@ impl DiffCache {
             changed_at,
             worktrees,
         });
+        if result != ScanResult::Unchanged {
+            self.external_inputs = Arc::new(());
+        }
         StoredRefresh::new(
             self.finish_scan(result),
             None,
@@ -667,6 +680,9 @@ impl DiffCache {
         } else {
             ScanResult::Unchanged
         };
+        if result == ScanResult::Material {
+            self.external_inputs = Arc::new(());
+        }
         self.finish_scan(result)
     }
 
@@ -708,6 +724,8 @@ impl DiffCache {
             });
         scan.worktrees.push(worktree);
         crate::worktree::sort_checkouts(&mut scan.worktrees);
+        // Moving an equal row can still change the first duplicate at a tie.
+        self.external_inputs = Arc::new(());
         // Even a quiet age refresh can overtake a scan that saw a since-undone edit.
         if result != ScanResult::Unchanged {
             self.supersede(&DiffCacheKey::ExternalScan(project_id.to_string()));
@@ -735,6 +753,7 @@ impl DiffCache {
         if before == scan.worktrees.len() {
             return Vec::new();
         }
+        self.external_inputs = Arc::new(());
         self.supersede(&DiffCacheKey::ExternalScan(project_id.to_string()));
         vec![CacheEffect::BoardChanged]
     }

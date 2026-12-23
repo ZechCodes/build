@@ -1,6 +1,8 @@
 //! Exact producer work counts used by publication regression tests.
 use std::cell::Cell;
 
+pub(in crate::app) mod item_order;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::app) struct Counts {
     pub branches: usize,

@@ -135,6 +135,14 @@ impl ReadView {
             .map(|(key, _)| key)
     }
 
+    #[cfg(test)]
+    pub(super) fn applied_for_test(&self, delta: &SnapshotDelta) -> Self {
+        assert!(self.accepts(delta));
+        let mut reference = self.clone();
+        reference.apply(delta);
+        reference
+    }
+
     fn accepts(&self, delta: &SnapshotDelta) -> bool {
         if delta
             .projection_base

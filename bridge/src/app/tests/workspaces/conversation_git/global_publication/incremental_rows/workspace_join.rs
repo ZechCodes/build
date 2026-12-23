@@ -5,7 +5,7 @@ use crate::app::snapshot_projection::summary_counts;
 use std::path::PathBuf;
 use std::time::Instant;
 
-fn joined_fixture(size: usize, shared_root: bool) -> (tempfile::TempDir, AppState) {
+pub(super) fn joined_fixture(size: usize, shared_root: bool) -> (tempfile::TempDir, AppState) {
     let (tmp, mut state, _) = ownership_fixture(size, shared_root);
     seed_clocks(&mut state);
     let memberships = state.workspace_summary_memberships();
@@ -29,7 +29,7 @@ fn joined_fixture(size: usize, shared_root: bool) -> (tempfile::TempDir, AppStat
     (tmp, state)
 }
 
-fn store_summary(
+pub(super) fn store_summary(
     state: &mut AppState,
     workspace_id: String,
     repositories: Vec<PathBuf>,
@@ -46,7 +46,7 @@ fn store_summary(
     );
 }
 
-fn publish_periodic(state: &AppState) {
+pub(super) fn publish_periodic(state: &AppState) {
     let capture = {
         let _ownership = state.begin_snapshot_ownership();
         state.capture_periodic_projection().unwrap()

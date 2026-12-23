@@ -1,6 +1,7 @@
 //! Bounded, immutable inputs for a push flush. No application/store handle is
 //! consulted while rendering these rows and conversation tails.
 
+mod entities;
 mod terminals;
 
 use super::observations::{CheckoutObservation, ObservationRequest, ObservationSink};
@@ -12,21 +13,25 @@ use crate::app::AppMutex;
 use crate::changes::{BoardLists, EntityFacts, FactsRequest, ThreadTip, THREAD_PUSH_MAX_ITEMS};
 use crate::thread::Thread;
 use serde_json::{json, Value};
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 
 #[derive(Clone, Default)]
 pub(in crate::app) struct PushFacts {
-    pub(super) subjects: BTreeMap<String, Arc<CheckoutSubject>>,
-    entities: BTreeMap<String, Arc<()>>,
-    observation_generations: BTreeMap<String, Arc<()>>,
+    pub(super) subjects: imbl::OrdMap<String, Arc<CheckoutSubject>>,
+    checkout_scopes: Option<Arc<CheckoutScopes>>,
+    entities: imbl::OrdMap<String, Arc<()>>,
+    observation_generations: imbl::OrdMap<String, Arc<()>>,
+    registry_entities: Option<Arc<BTreeSet<String>>>,
+    unclassified_entities: BTreeSet<String>,
     pub(super) observed: BTreeMap<String, Arc<CheckoutObservation>>,
-    states: BTreeMap<String, SharedJson>,
+    states: imbl::OrdMap<String, SharedJson>,
+    checkout_state_ids: BTreeSet<String>,
     terminals: BTreeMap<String, Arc<Value>>,
     threads: BTreeMap<String, Vec<PushThread>>,
     lists: SharedJson,
-    pub(super) summaries: BTreeMap<String, (String, Vec<PathBuf>)>,
+    pub(super) summaries: imbl::OrdMap<String, (String, Vec<PathBuf>)>,
 }
 
 impl PushFacts {
@@ -50,8 +55,27 @@ impl PushFacts {
 
 #[cfg(test)]
 impl PushFacts {
+    pub(in crate::app) fn entity_fact_for_test(
+        &self,
+        request: &FactsRequest,
+    ) -> (bool, EntityFacts) {
+        (
+            self.entities.contains_key(&request.entity_id),
+            self.fact(request),
+        )
+    }
+
     pub(in crate::app) fn state_for_test(&self, owner: &str) -> Option<SharedJson> {
         self.states.get(owner).cloned()
+    }
+
+    pub(in crate::app) fn checkout_scope_for_test(
+        &self,
+        owner: &str,
+    ) -> Option<(PathBuf, Option<String>)> {
+        self.subjects
+            .get(owner)
+            .map(|subject| (subject.root.clone(), subject.base_branch.clone()))
     }
 
     pub(in crate::app) fn workspace_list_for_test(&self) -> SharedJson {
@@ -352,15 +376,7 @@ impl PushFacts {
         &mut self,
         patch: &mut crate::app::read_view::shared_json::AttentionPatch<'_>,
     ) {
-        for row in self
-            .states
-            .values_mut()
-            .chain(std::iter::once(&mut self.lists))
-        {
-            if let Some(next) = patch.apply(row) {
-                *row = next;
-            }
-        }
+        self.patch_states_and_lists(|row| patch.apply(row));
     }
 
     #[cfg(test)]
@@ -385,14 +401,19 @@ impl PushFacts {
         }) {
             thread.apply_committed(delta);
         }
-        for state in self
-            .states
-            .values_mut()
-            .chain(std::iter::once(&mut self.lists))
-        {
-            if let Some(next) = patch.apply(state) {
-                *state = next;
+        self.patch_states_and_lists(|row| patch.apply(row));
+    }
+
+    fn patch_states_and_lists(&mut self, mut patch: impl FnMut(&SharedJson) -> Option<SharedJson>) {
+        let mut states = self.states.clone();
+        for (owner, state) in &self.states {
+            if let Some(next) = patch(state) {
+                states.insert(owner.clone(), next);
             }
+        }
+        self.states = states;
+        if let Some(next) = patch(&self.lists) {
+            self.lists = next;
         }
     }
 
@@ -434,6 +455,9 @@ impl PushFacts {
 
     pub(super) fn invalidate_observations(&mut self, entities: &[String]) {
         for entity in entities {
+            if !self.entities.contains_key(entity) {
+                self.unclassified_entities.insert(entity.clone());
+            }
             self.observation_generations
                 .insert(entity.clone(), Arc::new(()));
             self.observed.remove(entity);
@@ -530,12 +554,13 @@ impl PushFacts {
                 (Some(old), Some(live)) => Arc::ptr_eq(old, live),
                 _ => {
                     fact.entity_id == crate::changes::BOARD_ITEM_ID
-                        && self.entities.iter().all(|(entity, old)| {
-                            current
-                                .entities
-                                .get(entity)
-                                .is_some_and(|live| Arc::ptr_eq(old, live))
-                        })
+                        && (self.entities.ptr_eq(&current.entities)
+                            || self.entities.iter().all(|(entity, old)| {
+                                current
+                                    .entities
+                                    .get(entity)
+                                    .is_some_and(|live| Arc::ptr_eq(old, live))
+                            }))
                 }
             };
             if !same {
@@ -649,105 +674,188 @@ impl AppState {
     fn capture_push_checkouts(
         &self,
         snapshot: &mut PushFacts,
+        previous: &PushFacts,
+        layout_reusable: bool,
         state: impl Fn(&str) -> Option<SharedJson>,
-    ) -> Vec<(String, CheckoutSubject, TerminalScope)> {
-        let subjects = {
-            #[cfg(test)]
-            let _phase =
-                crate::timing::phase_samples::phase("publication.push_facts.checkout_subjects");
-            self.checkout_subjects()
+    ) -> CapturedCheckouts {
+        let cached = previous
+            .checkout_scopes
+            .as_ref()
+            .filter(|scopes| layout_reusable && scopes.matches(self));
+        let captured = if let Some(scopes) = cached {
+            snapshot.subjects = previous.subjects.clone();
+            snapshot.summaries = previous.summaries.clone();
+            CapturedCheckouts {
+                subjects: previous.subjects.clone(),
+                scopes: Arc::clone(scopes),
+                reused: true,
+            }
+        } else {
+            self.capture_checkout_scopes(snapshot)
         };
         #[cfg(test)]
         let _checkouts_phase =
             crate::timing::phase_samples::phase("publication.push_facts.checkouts");
+        for entity in captured.scopes.by_entity.keys() {
+            if !snapshot.states.contains_key(entity) {
+                if let Some(state) = state(entity) {
+                    snapshot.set_board_state(entity.clone(), state);
+                }
+            }
+        }
+        captured
+    }
+
+    fn capture_checkout_scopes(&self, snapshot: &mut PushFacts) -> CapturedCheckouts {
+        let subjects = {
+            #[cfg(test)]
+            let _phase =
+                crate::timing::phase_samples::phase("publication.push_facts.checkout_subjects");
+            let subjects = self.checkout_subjects();
+            #[cfg(test)]
+            super::checkout_work::build_subjects(subjects.len());
+            subjects
+        };
         let source_roots = self
             .projects
             .live_source_paths()
             .map(|path| self.cached_snapshot_root(path))
             .collect::<BTreeSet<_>>();
-        let mut captured = Vec::with_capacity(subjects.len());
-        for (entity, mut subject) in subjects {
-            if let Entry::Vacant(entry) = snapshot.states.entry(entity.clone()) {
-                if let Some(state) = state(&entity) {
-                    entry.insert(state);
+        let mut scopes = CheckoutScopes::capture(self);
+        let subjects = subjects
+            .into_iter()
+            .map(|(entity, mut subject)| {
+                let mut scope = subject.terminal_scope();
+                scope.root = self.cached_snapshot_root(&scope.root);
+                if source_roots.contains(&scope.root) {
+                    subject.source_sync_root = Some(scope.root.clone());
                 }
-            }
-            let mut scope = subject.terminal_scope();
-            scope.root = self.cached_snapshot_root(&scope.root);
-            if source_roots.contains(&scope.root) {
-                subject.source_sync_root = Some(scope.root.clone());
-            }
-            if let Some(workspace) = self.workspace_snapshot_for_conversation(&entity, None) {
-                let repositories = workspace
-                    .directories
-                    .iter()
-                    .filter(|directory| directory.is_git)
-                    .map(|directory| directory.path.clone())
-                    .collect();
-                snapshot
-                    .summaries
-                    .insert(entity.clone(), (workspace.id.clone(), repositories));
-            }
-            captured.push((entity, subject, scope));
+                if let Some(workspace) = self.workspace_snapshot_for_conversation(&entity, None) {
+                    let repositories = workspace
+                        .directories
+                        .iter()
+                        .filter(|directory| directory.is_git)
+                        .map(|directory| directory.path.clone())
+                        .collect();
+                    snapshot
+                        .summaries
+                        .insert(entity.clone(), (workspace.id.clone(), repositories));
+                }
+                scopes.by_entity.insert(entity.clone(), scope);
+                (entity, Arc::new(subject))
+            })
+            .collect();
+        CapturedCheckouts {
+            subjects,
+            scopes: Arc::new(scopes),
+            reused: false,
         }
-        captured
+    }
+}
+
+struct CapturedCheckouts {
+    subjects: imbl::OrdMap<String, Arc<CheckoutSubject>>,
+    scopes: Arc<CheckoutScopes>,
+    reused: bool,
+}
+
+struct CheckoutScopes {
+    external_inputs: Arc<()>,
+    projects: Vec<(String, PathBuf, String)>,
+    by_entity: BTreeMap<String, TerminalScope>,
+}
+
+impl CheckoutScopes {
+    fn capture(app: &AppState) -> Self {
+        Self {
+            external_inputs: Arc::clone(app.board.diff().external_inputs()),
+            projects: Self::project_inputs(app)
+                .map(|(id, root, branch)| (id.to_owned(), root.to_owned(), branch.to_owned()))
+                .collect(),
+            by_entity: BTreeMap::new(),
+        }
+    }
+
+    fn matches(&self, app: &AppState) -> bool {
+        Arc::ptr_eq(&self.external_inputs, app.board.diff().external_inputs())
+            && self
+                .projects
+                .iter()
+                .map(|(id, root, branch)| (id.as_str(), root.as_path(), branch.as_str()))
+                .eq(Self::project_inputs(app))
+    }
+
+    fn project_inputs(app: &AppState) -> impl Iterator<Item = (&str, &Path, &str)> {
+        app.projects
+            .iter()
+            .filter(|project| project.is_git)
+            .map(|project| {
+                (
+                    project.id.as_str(),
+                    project.repo_path.as_path(),
+                    project.base_branch.as_str(),
+                )
+            })
     }
 }
 
 impl PushFacts {
-    /// Compare only with the same immutable root used to capture the tails.
+    /// Compare against the root that supplied the inherited scopes and tails.
     fn assemble_push_checkouts(
         &mut self,
         previous: &PushFacts,
-        checkouts: Vec<(String, CheckoutSubject, TerminalScope)>,
+        checkouts: CapturedCheckouts,
         tabs: &impl Fn(&TerminalScope) -> Vec<Value>,
-    ) {
-        for (entity, subject, scope) in checkouts {
+    ) -> Option<BTreeSet<String>> {
+        let CapturedCheckouts {
+            subjects,
+            scopes,
+            reused,
+        } = checkouts;
+        let mut changed = BTreeSet::new();
+        for (entity, scope) in &scopes.by_entity {
             self.terminals
-                .insert(entity.clone(), Arc::new(json!({"tabs": tabs(&scope)})));
-            let retained = previous.subjects.get(&entity).filter(|old| {
-                same_checkout(old, &subject)
-                    && previous.summaries.get(&entity) == self.summaries.get(&entity)
-                    && same_threads(previous.threads.get(&entity), self.threads.get(&entity))
-            });
-            let subject = retained.cloned().unwrap_or_else(|| Arc::new(subject));
-            if previous.same_subject(&entity, &subject) {
-                if let Some(observed) = previous.observed.get(&entity) {
+                .insert(entity.clone(), Arc::new(json!({"tabs": tabs(scope)})));
+            let subject =
+                self.checkout_subject_for_install(previous, entity, &subjects[entity], reused);
+            if previous.same_subject(entity, &subject) {
+                if let Some(observed) = previous.observed.get(entity) {
                     self.observed.insert(entity.clone(), Arc::clone(observed));
                 }
+            } else if reused {
+                changed.insert(entity.clone());
+                self.subjects.insert(entity.clone(), subject);
+                continue;
             }
-            self.subjects.insert(entity, subject);
+            if !reused {
+                self.subjects.insert(entity.clone(), subject);
+            }
         }
+        self.checkout_scopes = Some(scopes);
+        reused.then_some(changed)
     }
 
-    fn assemble_push_entities(&mut self, previous: &PushFacts, registry: Vec<String>) {
-        #[cfg(test)]
-        let _phase = crate::timing::phase_samples::phase("publication.push_facts.entity_maps");
-        let entities = registry
-            .into_iter()
-            .chain(self.subjects.keys().cloned())
-            .collect::<BTreeSet<_>>();
-        for entity in entities {
-            let same_subject = match (previous.subjects.get(&entity), self.subjects.get(&entity)) {
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                (None, None) => true,
-                _ => false,
-            };
-            let retained = previous.entities.get(&entity).filter(|_| {
-                same_subject
-                    && same_threads(previous.threads.get(&entity), self.threads.get(&entity))
-            });
-            let generation = retained.cloned().unwrap_or_else(|| Arc::new(()));
-            let observation_generation = previous
-                .entities
-                .get(&entity)
-                .filter(|old| Arc::ptr_eq(old, &generation))
-                .and_then(|_| previous.observation_generations.get(&entity))
-                .cloned()
-                .unwrap_or_else(|| Arc::new(()));
-            self.observation_generations
-                .insert(entity.clone(), observation_generation);
-            self.entities.insert(entity, generation);
+    fn checkout_subject_for_install(
+        &self,
+        previous: &PushFacts,
+        entity: &str,
+        candidate: &Arc<CheckoutSubject>,
+        reused: bool,
+    ) -> Arc<CheckoutSubject> {
+        let retained = previous.subjects.get(entity).filter(|old| {
+            (reused || same_checkout(old, candidate))
+                && previous.summaries.get(entity) == self.summaries.get(entity)
+                && same_threads(previous.threads.get(entity), self.threads.get(entity))
+        });
+        if let Some(retained) = retained {
+            Arc::clone(retained)
+        } else if reused {
+            // A new conversation identity needs a new subject generation.
+            #[cfg(test)]
+            super::checkout_work::build_subjects(1);
+            Arc::new(candidate.as_ref().clone())
+        } else {
+            Arc::clone(candidate)
         }
     }
 }
@@ -769,7 +877,7 @@ fn same_threads(left: Option<&Vec<PushThread>>, right: Option<&Vec<PushThread>>)
 }
 
 fn checkout_base(subject: &CheckoutSubject) -> Option<&str> {
-    match &subject.diff {
+    match subject.diff.as_deref() {
         Some(ReadSubject::Run { base_sha, .. }) => base_sha.as_deref(),
         _ => None,
     }

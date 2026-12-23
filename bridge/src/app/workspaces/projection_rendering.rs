@@ -1,4 +1,5 @@
 //! Reuse pure rendering work only while one candidate owns its projection guard.
+use crate::app::board::views::ExternalRows;
 use crate::app::read_view::SharedJson;
 use crate::app::runtime::sessions::AgentDigestFacts;
 use crate::app::TabKey;
@@ -25,7 +26,7 @@ pub(in crate::app) struct ProjectionRendering {
     agents: Mutex<BTreeMap<AgentDigestKey, Value>>,
     sessions: Mutex<SessionFacts>,
     working_clocks: Mutex<BTreeMap<String, Option<String>>>,
-    external_rows: Mutex<Option<BTreeMap<String, Value>>>,
+    external_rows: Mutex<Option<Arc<ExternalRows>>>,
 }
 
 impl ProjectionRendering {
@@ -128,14 +129,23 @@ impl ProjectionRendering {
 
     /// Distinguish an uncaptured scan from a captured missing id.
     pub(in crate::app) fn external_row(&self, id: &str) -> Option<Option<Value>> {
+        self.external_shared_row(id)
+            .map(|row| row.map(|row| row.materialize()))
+    }
+
+    pub(in crate::app) fn external_shared_row(&self, id: &str) -> Option<Option<SharedJson>> {
         self.external_rows
             .lock()
             .unwrap()
             .as_ref()
-            .map(|rows| rows.get(id).cloned())
+            .map(|rows| rows.row(id).cloned())
     }
 
-    pub(in crate::app) fn remember_external_rows(&self, rows: BTreeMap<String, Value>) {
+    pub(in crate::app) fn external_rows(&self) -> Option<Arc<ExternalRows>> {
+        self.external_rows.lock().unwrap().clone()
+    }
+
+    pub(in crate::app) fn remember_external_rows(&self, rows: Arc<ExternalRows>) {
         *self.external_rows.lock().unwrap() = Some(rows);
     }
 }

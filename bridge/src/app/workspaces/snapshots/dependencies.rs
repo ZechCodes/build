@@ -71,6 +71,20 @@ impl WorkspaceDetailIndex {
         keys(&self.keys_by_workspace, workspace)
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn contains_workspace_for_test(&self, workspace: &str) -> bool {
+        self.keys_by_workspace.contains_key(workspace)
+            || self
+                .keys_by_owner
+                .values()
+                .flatten()
+                .any(|key| key.split_once('/').map_or(key.as_str(), |(base, _)| base) == workspace)
+            || self
+                .bases_by_conversation
+                .values()
+                .any(|bases| bases.contains(workspace))
+    }
+
     pub(super) fn owner_keys<'a>(
         &'a self,
         owners: &'a BTreeSet<String>,

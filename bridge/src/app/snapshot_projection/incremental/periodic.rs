@@ -31,7 +31,15 @@ impl AppState {
             SnapshotDelta::new(self.read_view.next_version()).with_owner_receipts(receipts);
         delta.maintenance_notice = self.maintenance_notice.get().map(|(revision, _)| revision);
         let projects = self.project_list_rows();
-        let layout = Arc::new(Layout::capture_with_projects(self, Some(&projects)));
+        let accepted_layout = base
+            .global
+            .as_ref()
+            .and_then(|cache| cache.layout.as_deref());
+        let layout = Arc::new(Layout::capture_with_projects(
+            self,
+            Some(&projects),
+            accepted_layout,
+        ));
         // A deferred board notice can cover more than the marked owners (e.g.
         // project revival). Capture all inputs in that case as well.
         let (mut cache, changes) = match base.global.as_deref() {
@@ -174,16 +182,22 @@ fn capture_runs(
         if full {
             cache.runs = rows;
             // Runs outrank bare external checkouts, which never enter the feed.
-            cache.winners = crate::branch::fold_work_items(candidates)
-                .into_iter()
-                .filter_map(|row| named.remove(row["run_id"].as_str()?))
-                .collect();
+            cache.install_winners(
+                crate::branch::fold_work_items(candidates)
+                    .into_iter()
+                    .filter_map(|row| named.remove(row["run_id"].as_str()?))
+                    .collect(),
+            );
         } else {
             replace_rows(
                 &mut cache.runs,
                 rows.into_iter().map(|row| (row.id.clone(), row)).collect(),
             );
-            replace_rows(&mut cache.winners, named);
+            for position in 0..cache.winners.len() {
+                if let Some(row) = named.remove(&cache.winners[position].id) {
+                    cache.replace_winner(position, row);
+                }
+            }
         }
     }
 }
@@ -245,7 +259,7 @@ fn capture_board(
     app: &AppState,
     cache: &GlobalProjection,
 ) -> impl FnOnce(&mut GlobalProjection, &mut PushFacts) + Send + 'static {
-    let checkouts = app.capture_external_worktrees(&|id| !app.runs.contains_key(id));
+    let checkouts = app.capture_external_worktree_rows(cache.external_rows.as_ref(), true);
     let summaries = SummaryUpdate::capture(app, Some(cache));
     let projects = app
         .projects
@@ -261,20 +275,24 @@ fn capture_board(
         })
         .collect::<Vec<_>>();
     let captures = app.capture_candidates();
-    let tasks = app.snapshot_watched_task_shared_rows();
+    let tasks = app.snapshot_watched_task_sources();
     let pending = app.pending_rows_json();
     let usage = app.usage_limits_json();
     let environments = app.capture_environment_rows();
     move |cache, facts| {
-        let (checkouts, states) = checkouts();
-        for (id, row) in states {
-            facts.set_board_state(id, SharedJson::value(row));
+        let (checkouts, hidden) = checkouts.render();
+        for (id, row) in checkouts.states() {
+            if !hidden.contains(id) {
+                facts.set_board_state(id.clone(), row.clone());
+            }
         }
-        cache.tasks = rows::tasks(tasks, &cache.tasks);
-        cache.captures = crate::branch::fold_work_items(captures)
-            .into_iter()
-            .map(|value| Row::new("capture_id", value))
-            .collect();
+        cache.install_task_sources(tasks);
+        cache.install_captures(
+            crate::branch::fold_work_items(captures)
+                .into_iter()
+                .map(|value| Row::new("capture_id", value))
+                .collect(),
+        );
         summaries.install(cache);
         let projects = projects
             .into_iter()
@@ -287,8 +305,7 @@ fn capture_board(
             .collect();
         cache.board_fields = [
             ("projects", Value::Array(projects)),
-            ("external_worktrees", Value::Array(checkouts.rows)),
-            ("scanning", Value::Bool(checkouts.scanning)),
+            ("scanning", Value::Bool(checkouts.scanning())),
             ("pending", Value::Array(pending)),
             ("usage_limits", usage),
             ("environments", environments()),
@@ -296,5 +313,9 @@ fn capture_board(
         .into_iter()
         .map(|(k, v)| (k.to_owned(), SharedJson::value(v)))
         .collect();
+        cache
+            .board_fields
+            .insert("external_worktrees".into(), checkouts.rows().clone());
+        cache.external_rows = Some(checkouts);
     }
 }

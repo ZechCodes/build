@@ -8,11 +8,18 @@ use std::path::PathBuf;
 pub(super) struct Witness {
     state_root: PathBuf,
     paths: BTreeMap<PathBuf, PathBuf>,
-    projects: Vec<(String, PathBuf, String)>,
+    projects: Vec<ProjectInput>,
     parked: Vec<(Option<String>, Option<String>)>,
     plans: Vec<Roster>,
     runs: Vec<Run>,
     workspaces: Workspaces,
+}
+
+struct ProjectInput {
+    id: String,
+    home: PathBuf,
+    repository: PathBuf,
+    key: String,
 }
 
 struct Roster {
@@ -40,6 +47,7 @@ struct WorkspaceInput {
     name: String,
     project: String,
     root: PathBuf,
+    managed: bool,
 }
 
 impl Witness {
@@ -64,11 +72,12 @@ impl Witness {
                 .iter()
                 .map(|project| {
                     source_row();
-                    (
-                        project.id.clone(),
-                        project.home_path.clone(),
-                        project.project_key.clone(),
-                    )
+                    ProjectInput {
+                        id: project.id.clone(),
+                        home: project.home_path.clone(),
+                        repository: project.repo_path.clone(),
+                        key: project.project_key.clone(),
+                    }
                 })
                 .collect(),
             parked: app
@@ -109,12 +118,20 @@ impl Witness {
             && self
                 .projects
                 .iter()
-                .map(|(id, path, key)| (id.as_str(), path.as_path(), key.as_str()))
+                .map(|input| {
+                    (
+                        input.id.as_str(),
+                        input.home.as_path(),
+                        input.repository.as_path(),
+                        input.key.as_str(),
+                    )
+                })
                 .eq(app.projects.iter().map(|project| {
                     source_row();
                     (
                         project.id.as_str(),
                         project.home_path.as_path(),
+                        project.repo_path.as_path(),
                         project.project_key.as_str(),
                     )
                 }))
@@ -220,6 +237,7 @@ impl Workspaces {
                     name: workspace.name.clone(),
                     project: workspace.project_id.clone(),
                     root: workspace.root.clone(),
+                    managed: workspace.managed,
                 }
             })
             .collect::<Vec<_>>();
@@ -242,6 +260,7 @@ impl Workspaces {
                         && before.name == workspace.name
                         && before.project == workspace.project_id
                         && before.root == workspace.root
+                        && before.managed == workspace.managed
                 })
             })
     }

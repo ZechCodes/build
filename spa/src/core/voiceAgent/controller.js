@@ -20,10 +20,14 @@ export function createVoiceController({ connect } = {}) {
   let requireUnmute = false;
   let toolRegistration = {};
   const listeners = new Set();
-  const publish = (patch) => {
-    if (Object.entries(patch).every(([key, value]) => snapshot[key] === value)) return;
-    snapshot = Object.freeze({ ...snapshot, ...patch });
-    for (const listener of listeners) listener(snapshot);
+  const publish = (patch, apply = () => {}) => {
+    const changed = Object.entries(patch).some(([key, value]) => snapshot[key] !== value);
+    if (changed) snapshot = Object.freeze({ ...snapshot, ...patch });
+    const next = snapshot;
+    apply();
+    if (changed && snapshot === next) {
+      for (const listener of listeners) listener(snapshot);
+    }
   };
 
   const canSend = ({ connection, muted, mode } = snapshot) => connection === "live" && !muted
@@ -33,9 +37,8 @@ export function createVoiceController({ connect } = {}) {
     const next = { ...snapshot, ...patch };
     const live = next.connection === "live";
     const enabled = canSend(next);
-    attempt?.session?.capture(enabled);
     publish({ ...patch, ...(live ? { mic: enabled ? "ready" : "muted" } : {}),
-      ...(!enabled ? { inputLevel: 0 } : {}), pressed: Boolean(press) });
+      ...(!enabled ? { inputLevel: 0 } : {}), pressed: Boolean(press) }, () => attempt?.session?.capture(enabled));
   }
 
   function clearPress() {
@@ -77,8 +80,10 @@ export function createVoiceController({ connect } = {}) {
 
   function setMode(mode) {
     if (!["open", "ptt"].includes(mode) || mode === snapshot.mode) return;
+    const active = attempt;
     clearPress();
-    updateInput({ mode });
+    active?.session?.capture(false);
+    if (active === attempt) updateInput({ mode });
   }
 
   function setShortcut(shortcut) {
@@ -92,15 +97,16 @@ export function createVoiceController({ connect } = {}) {
     press = owner;
     pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
     updateInput();
-    return true;
+    return press === owner;
   }
 
   function setHold(hold) {
     if (snapshot.connection !== "live" || typeof hold !== "boolean" || hold === snapshot.hold) return;
     const active = attempt;
-    if (hold) active.tools.cancelAll("held");
-    active.session.hold(hold);
-    if (active.current()) publish(hold ? { hold, playback: "idle", outputLevel: 0 } : { hold });
+    publish(hold ? { hold, playback: "idle", outputLevel: 0 } : { hold }, () => {
+      if (hold) active.tools.cancelAll("held");
+      active.session.hold(hold);
+    });
   }
 
   function configure({ enabled = snapshot.enabled, providerDeviceId: device = providerDeviceId,
@@ -123,8 +129,11 @@ export function createVoiceController({ connect } = {}) {
     return { lifetime, current, tools };
   }
 
-  function start({ takeover: replace = false } = {}) {
-    if (attempt || !snapshot.canStart || (replace && !takeover)) return;
+  const mayStart = (replace) => !attempt && snapshot.enabled && snapshot.canStart && (!replace || takeover);
+
+  function start({ takeover: replace = false, destination = null } = {}) {
+    if (!mayStart(replace)) return;
+    if (destination !== snapshot.destination) { finish("destination_changed"); return; }
     const existing = replace ? takeover : null;
     takeover = null;
     const opening = makeAttempt();

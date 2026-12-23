@@ -9,7 +9,12 @@ export const VOICE_PROOF_ENABLED = BUILD_CHANNEL === "dev" || import.meta.env?.D
 
 export function voiceProofBrowser() {
   const windowRef = globalThis.window;
-  const browser = globalThis.navigator?.userAgent ?? "";
-  return VOICE_PROOF_ENABLED && (!windowRef || windowRef.top === windowRef) && !windowRef?.buildBridgeHttp
-    && /\b(?:Chrome|Chromium|HeadlessChrome)\//u.test(browser) && !/\bElectron\//u.test(browser);
+  if (!VOICE_PROOF_ENABLED) return false;
+  if (!windowRef) return true;
+  if (!webVoiceDocument(windowRef)) return false;
+  return Boolean(windowRef.AudioContext && windowRef.AudioWorkletNode
+    && windowRef.navigator.mediaDevices?.getUserMedia && windowRef.AbortSignal.any && windowRef.Promise.withResolvers);
 }
+
+const webVoiceDocument = (windowRef) => windowRef.top === windowRef && windowRef.isSecureContext
+  && !windowRef.buildBridgeHttp && !/\bElectron\//u.test(windowRef.navigator.userAgent);

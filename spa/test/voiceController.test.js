@@ -80,3 +80,44 @@ describe("voice session controller", () => {
     expect(attempt().canSend()).toBe(true);
   });
 });
+
+it("requires fresh approval if the disclosed destination changes", () => {
+  const { voice, connect } = fixture();
+  const destination = { label: "First machine", model: "Voice" };
+  voice.configure({ destination });
+  voice.configure({ destination: { ...destination, label: "Replacement machine" } });
+  voice.start({ destination });
+  expect(connect).not.toHaveBeenCalled();
+  expect(voice.state().error).toBe("destination_changed");
+});
+
+it("requires deliberate takeover, forwards its opaque choice, and recovers with the mic gated", async () => {
+  const { voice, ready, connect, attempt } = fixture();
+  const started = voice.start();
+  ready.reject(Object.assign(new Error("busy"), { code: "takeover_available", takeover: "opaque-choice" }));
+  await started;
+  expect(voice.state()).toMatchObject({ connection: "failed", canTakeOver: true });
+  connect.mockImplementationOnce((options) => {
+    expect(options.takeover).toBe("opaque-choice");
+    return { ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), close: vi.fn() };
+  });
+  await voice.start({ takeover: true });
+  expect(attempt().canSend()).toBe(false);
+  expect(voice.state().mic).toBe("muted");
+  voice.setMuted(false);
+  expect(voice.state().mic).toBe("ready");
+});
+
+it("fails closed on schema read errors and fences retired calls", async () => {
+  const { voice, ready, attempt } = fixture();
+  const run = vi.fn(() => new Promise(() => {}));
+  voice.setToolCallHandler(run, { tools: () => Promise.reject(new Error("Cache unavailable")) });
+  const started = voice.start();
+  await expect(attempt().schema()).resolves.toEqual([]);
+  ready.resolve();
+  await started;
+  const call = attempt().onToolCall({ id: "retired", name: "read", arguments: {} });
+  attempt().onToolRetired("retired", "cancelled");
+  await expect(call).resolves.toEqual({ error: "cancelled" });
+  expect(run.mock.calls[0][1].isCurrent()).toBe(false);
+});

@@ -205,6 +205,7 @@ for (const { outcome, change } of [
       await page.locator("[data-rift=action]", { hasText: "Check again" }).click();
       await page.waitForFunction(() => window.__bridges.laptop.calls.some(([method]) => method === "bridge.install_rift"));
 
+      await page.locator("#device-settings-choice").click();
       await page.locator('a[data-settings-device="studio"]').click();
       await says(page, "Rift was not installed.");
       await page.waitForFunction(() => document.querySelector("[data-isolation=select]").value === "worktree");

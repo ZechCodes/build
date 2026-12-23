@@ -19,7 +19,8 @@
 import { isFinished, taskCommentRestriction } from "./trackerModel.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { watchUiState } from "./localUiState.js";
+import { commentRecoveryDraft, prepareTaskCommentPost, sendTaskComment, taskCommentDraftAddress, taskCommentDraftValue, taskCommentFileDraft } from "./taskCommentDraft.js";
 import { autoGrow, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
@@ -31,10 +32,6 @@ import { createTaskChatSelection } from "./taskChatSelection.js";
 
 const SEND_FAILED = "Could not send this reply";
 const DRAFT_SAVE_DELAY_MS = 180;
-
-const draftAddress = (state) => uiAddress({
-  deviceId: state.deviceId, entityId: state.taskId, view: "tracker-task", kind: "draft", sub: state.projectId,
-});
 
 /** Put text that came from elsewhere into the box without moving the reader:
  *  the caret and the field's own scroll stay where they were. */
@@ -121,10 +118,12 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   let wired = false;
   const changed = () => { if (wired) sync(); };
 
-  const saved = watchUiState(draftAddress(state), (value) => {
+  const restoreFiles = taskCommentFileDraft();
+  const saved = watchUiState(taskCommentDraftAddress(state), (value) => {
     if (typeof value?.body !== "string" || state.disposed) return;
     reply.draft = value.body;
     reply.operationId = value.submittedOperationId || null;
+    restoreFiles(reply, value, attachments);
     changed();
   }, { debounceMs: DRAFT_SAVE_DELAY_MS });
 
@@ -140,7 +139,10 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     onError: (message) => notifyError("Could not attach that file", message),
     accepting: () => canReply() && !reply.sending,
     readAttachments: () => reply.files,
-    writeAttachments: (entries) => { reply.files = entries; },
+    writeAttachments: (entries, { saveDraft = true } = {}) => {
+      reply.files = entries;
+      if (saveDraft && !state.disposed) saved.schedule(taskCommentDraftValue(reply.draft, entries));
+    },
     onChange: changed,
   });
 
@@ -180,19 +182,19 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   }
 
   async function clearDraft() {
-    if (reply.draft || reply.operationId) await saved.write({ body: "" });
-    if (reply.files.length) attachments?.clear();
+    if (reply.draft || reply.operationId || reply.files.length) await saved.write({ body: "" });
+    if (!state.disposed && reply.files.length) attachments?.clear({ saveDraft: false });
   }
 
   /** A reply this draft names has landed (sent from here before a reload, or
    *  from the page): the words are said, so the box empties. */
   function consumeSubmitted() {
     const operation = submitted.current();
-    if (!operation || consuming) return;
+    if (!operation || consuming || reply.sending) return;
     const operationId = operation.operationId;
     consuming = operationId;
     void saved.ready.then(async () => {
-      if (state.disposed || reply.operationId !== operationId || !submitted.current()) return;
+      if (state.disposed || reply.sending || reply.operationId !== operationId || !submitted.current()) return;
       await clearDraft();
     }).finally(() => { consuming = null; }).catch(() => {});
   }
@@ -205,90 +207,86 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     return { task_id: state.taskId, body, ...(files.length ? { attachments: files } : null) };
   }
 
-  async function prepare() {
-    try {
-      await saved.flush();
-    } catch (error) {
-      notifyError(SEND_FAILED, messageOf(error));
-      return false;
-    }
-    if (attachments?.hasFailed()) {
-      notifyError("Remove the failed attachment before sending this reply.");
-      return false;
-    }
-    return true;
-  }
-
-  const draftOf = (params) => ({
-    body: params.body,
-    attachments: params.attachments || [],
-    files: reply.files.map(({ name, size, mime, descriptor }) => ({ name, size, mime, descriptor, status: "ready" })),
-  });
-
   /** The draft is the reader's again when the reply provably did not land. */
   async function release(operationId) {
     const operation = submitted.operation(operationId);
     if (operation && !unapplied(operation)) return operation;
-    if (reply.operationId === operationId) await saved.write({ body: reply.draft }).catch(() => {});
+    if (reply.operationId === operationId) await saved.write(taskCommentDraftValue(reply.draft, reply.files)).catch(() => {});
     return operation;
   }
 
-  async function post(params, draft = null) {
-    const operationId = crypto.randomUUID();
-    if (reply.draft.trim() === params.body) await saved.write({ body: reply.draft, submittedOperationId: operationId });
+  async function post(params, draft = null, submission = null) {
+    const operationId = submission?.operationId || crypto.randomUUID();
+    if (!submission) await markCurrentReply(params.body, operationId);
     try {
+      submission?.assertCurrent();
       if (terminal()) throw new Error(taskCommentRestriction(state.task));
       return await state.callRpc("tasks.comment", params, {
         operationId,
         owner: { kind: "task-comment", taskId: state.taskId, projectId: state.projectId },
-        draft: draft || draftOf(params),
+        draft: draft || commentRecoveryDraft(params, taskCommentDraftValue(reply.draft, reply.files)),
       });
     } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      // A failure the write queue holds is drawn by the recovery notice.
-      failures.set(failure, await release(operationId));
-      throw failure;
+      throw await releaseFailedReply(error, operationId, submission);
     }
+  }
+
+  function markCurrentReply(body, operationId) {
+    if (reply.draft.trim() !== body) return;
+    return saved.write({ ...taskCommentDraftValue(reply.draft, reply.files), submittedOperationId: operationId });
+  }
+
+  async function releaseFailedReply(error, operationId, submission) {
+    const failure = error instanceof Error ? error : new Error(String(error));
+    // A failure the write queue holds is drawn by the recovery notice.
+    const operation = submission ? submitted.operation(operationId) : await release(operationId);
+    if (submission && (!operation || unapplied(operation))) await submission.release();
+    failures.set(failure, operation);
+    return failure;
+  }
+
+  function reportReplyFailure(error) {
+    if (failures.get(error)) return;
+    if (error.code === "task_terminal" || error.error_code === "task_terminal") void refresh();
+    notifyError(SEND_FAILED, messageOf(error));
   }
 
   /** The recording goes with the files; words in the box stay a draft. */
   async function sendRecording() {
+    if (state.disposed || !voice.ready()) return false;
     const result = await voice.send();
-    if (!reply.draft.trim()) await clearDraft();
-    return result;
-  }
-
-  async function sendWords(params) {
-    const result = await post(params);
-    await clearDraft();
+    if (!state.disposed && !reply.draft.trim()) await clearDraft();
     return result;
   }
 
   function delivery() {
     if (voice.active()) return voice.ready() && !busy() ? sendRecording : null;
     const params = toSend();
-    return params && (() => sendWords(params));
+    if (!params) return null;
+    const files = reply.files, draft = taskCommentDraftValue(reply.draft, files), operationId = reply.operationId;
+    return async (send) => {
+      const submission = await prepareTaskCommentPost(send, draft, operationId);
+      const result = await post(params, commentRecoveryDraft(params, draft), submission);
+      await submission.clear(() => {
+        if (!state.disposed && reply.files === files && reply.draft === draft.body) return clearDraft();
+      });
+      if (!state.disposed && files.length && reply.files === files) attachments?.clear({ saveDraft: false });
+      return result;
+    };
   }
 
-  async function sendReply() {
-    if (!await prepare()) return;
+  function sendReply() {
+    if (state.disposed) return;
+    if (attachments?.hasFailed()) {
+      notifyError("Remove the failed attachment before sending this reply.");
+      return;
+    }
     const deliver = delivery();
     if (!deliver) return;
-    reply.sending = true;
-    sync();
-    try {
-      const result = await deliver();
-      if (result?.phase === "ack") void refresh();
-      else await refresh();
-    } catch (error) {
-      if (!state.disposed && !failures.get(error)) {
-        if (error.code === "task_terminal" || error.error_code === "task_terminal") void refresh();
-        notifyError(SEND_FAILED, messageOf(error));
-      }
-    } finally {
-      reply.sending = false;
-      sync();
-    }
+    return sendTaskComment(state, {
+      flush: saved.flush, deliver, refresh, refused: reportReplyFailure,
+      sending(value) { reply.sending = value; if (!state.disposed) sync(); },
+    });
   }
 
   async function restoreDraft(draft) {
@@ -297,7 +295,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (state.disposed || !draft || hasContent() || voice.holds(draft.attachments)) return true;
     reply.files = draft.files || [];
     attachments?.restoreDraft();
-    await saved.write({ body: draft.body || "" });
+    await saved.write(taskCommentDraftValue(draft.body || "", reply.files));
     return true;
   }
 
@@ -317,7 +315,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (terminal()) return;
     reply.draft = field.value;
     reply.operationId = null;
-    saved.schedule({ body: field.value });
+    saved.schedule(taskCommentDraftValue(field.value, reply.files));
     sync();
   }
 
@@ -341,7 +339,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   };
   form.onsubmit = (event) => {
     event.preventDefault();
-    if (terminal()) return;
+    if (state.disposed || terminal()) return;
     if (voice.recording()) {
       void voice.stop();
       return;
@@ -350,7 +348,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     void sendReply();
   };
   voice = mountTaskVoice(form, {
-    inputId, state, upload, post, tray: () => attachments, onChange: changed,
+    inputId, state, upload, post, tray: () => state.disposed ? null : attachments, onChange: changed,
     queued: (error) => Boolean(failures.get(error)) && !unapplied(failures.get(error)),
   });
   wired = true;

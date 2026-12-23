@@ -1033,7 +1033,7 @@ describe("the composer", () => {
     typeComment(field, "preserve on storage failure");
     await new Promise((resolve) => setTimeout(resolve, 220));
     const uiStore = await import("../src/core/localUiStore.js");
-    const refusal = vi.spyOn(uiStore, "writeUiRecord").mockRejectedValueOnce(new Error("draft storage refused"));
+    const refusal = vi.spyOn(uiStore, "writeUiRecordIfUnwritten").mockRejectedValueOnce(new Error("draft storage refused"));
     host.querySelector("[data-task-composer]").dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
     refusal.mockRestore();

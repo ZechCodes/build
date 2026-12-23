@@ -298,7 +298,7 @@ export async function updateUiRecord(address, update, active = () => true) {
 /** Clear a sent draft only while the write captured before sending is still
  * current. Another tab's edit is protected by the comparison in this same
  * readwrite transaction. */
-export function writeUiRecordIfUnwritten(address, captured, value) {
+export function writeUiRecordIfUnwritten(address, captured, value, active = () => true) {
   if (!captured) return Promise.resolve(false);
   const key = recordKey(address);
   let applied = false;
@@ -307,7 +307,9 @@ export function writeUiRecordIfUnwritten(address, captured, value) {
     const current = store.get(key);
     current.onsuccess = () => {
       if (recordWriteOf(current.result) !== recordWriteOf(captured)) return;
-      unlessRetired(store, address, () => { applied = putOrAbort(store, { ...writeStamp(), value }, key); });
+      unlessRetired(store, address, () => {
+        if (active()) applied = putOrAbort(store, { ...writeStamp(), value }, key);
+      });
     };
     return null;
   }).then((committed) => {

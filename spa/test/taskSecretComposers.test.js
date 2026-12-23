@@ -204,6 +204,52 @@ it("keeps a secret-only comment pending after reply loss and replays the exact r
   expect(JSON.stringify(writes("tasks.comment"))).not.toContain("synthetic sealed composer value");
 });
 
+it("keeps the words and staged secret when the comment composer closes during the draft flush", async () => {
+  const ui = await import("../src/core/localUiState.js");
+  const drafts = await import("../src/core/taskCommentDraft.js");
+  const flush = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const watch = ui.watchUiState;
+  const intercept = vi.spyOn(ui, "watchUiState").mockImplementation((address, ...options) => {
+    const writer = watch(address, ...options);
+    if (address.kind !== "ui-draft" || address.entityId !== taskId) return writer;
+    return { ...writer, async flush() {
+      const saving = writer.flush();
+      started.resolve();
+      await flush.promise;
+      await saving;
+    } };
+  });
+  const dispatch = vi.spyOn(drafts, "sendTaskComment");
+  try {
+    mount("comment");
+    await stage("comment");
+    type(find("#task-comment"), "Send only with the staged secret");
+    find('[data-task-composer] button[type="submit"]').click();
+    await started.promise;
+    mounted.dispose();
+    host.replaceChildren();
+    flush.resolve();
+    await dispatch.mock.results[0].value;
+    expect(writes("tasks.comment")).toEqual([]);
+    expect((await journal("comment")).attempt).toBeNull();
+    intercept.mockRestore();
+    mount("comment");
+    await shown("[data-secret-remove]");
+    await vi.waitFor(() => expect(find("#task-comment").value).toBe("Send only with the staged secret"));
+    find('[data-task-composer] button[type="submit"]').click();
+    await vi.waitFor(() => expect(writes("tasks.comment")).toEqual([expect.objectContaining({
+      body: "Send only with the staged secret", secret_ids: [attached.secret_id],
+    })]));
+    result.resolve({ task: saved, comment: comment({ id: "comment-filed", task_id: taskId, body: "Send only with the staged secret", secrets: [attached] }) });
+    await shown("#comment-comment-filed");
+  } finally {
+    flush.resolve();
+    dispatch.mockRestore();
+    intercept.mockRestore();
+  }
+});
+
 const detail = async (id = taskId) => (await modules.cache.readCached(modules.tracker.taskAddress(deviceId, projectId, id)))?.value;
 
 async function journal(target) {

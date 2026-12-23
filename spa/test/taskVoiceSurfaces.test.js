@@ -43,7 +43,7 @@ const SURFACES = [
 ];
 
 describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own) => {
-  let host, call, view, recorder, model, comments;
+  let host, call, view, recorder, model, comments, pauseDraftFlush, draftWatch;
   const find = (selector) => host.querySelector(selector);
   const field = () => find("[data-task-composer] textarea");
   const send = () => find('[data-task-composer] button[type="submit"]');
@@ -78,14 +78,27 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     recorder = voiceRecorderFor(JSON.stringify(["dev-1", "proj-1", "task-1"]), fakeRecorder);
   }
   const canListen = () => vi.waitFor(() => expect(mic().getAttribute("aria-disabled")).toBe("false"));
+  const canSend = () => vi.waitFor(() => expect(send().disabled).toBe(false));
+  async function storedDraft() {
+    const { readUiRecord } = await import("../src/core/localUiStore.js");
+    return (await readUiRecord({ deviceId: "dev-1", entityId: "task-1", kind: "ui-draft", sub: "tracker-task:proj-1" }))?.value;
+  }
 
   beforeEach(async () => {
     vi.resetModules();
+    pauseDraftFlush = null;
     notifyError.mockClear();
     mockTaskViewport();
     mockVoiceBrowser();
     globalThis.indexedDB = new IDBFactory();
     globalThis.IDBKeyRange = IDBKeyRange;
+    const ui = await import("../src/core/localUiState.js");
+    const watchUiState = ui.watchUiState;
+    draftWatch = vi.spyOn(ui, "watchUiState").mockImplementation((address, ...options) => {
+      const writer = watchUiState(address, ...options);
+      if (address.sub !== "tracker-task:proj-1" || address.kind !== "ui-draft") return writer;
+      return { ...writer, flush: () => pauseDraftFlush?.(writer.flush()) ?? writer.flush() };
+    });
     document.body.innerHTML = '<div id="pane"></div>';
     host = document.querySelector("#pane");
     useTaskViewport(host);
@@ -105,7 +118,127 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     await writeCached(deviceModelsAddress("dev-1"), MODELS);
     await standInRecorder();
   });
-  afterEach(() => { view?.dispose(); view = null; });
+  afterEach(() => { view?.dispose(); view = null; draftWatch.mockRestore(); });
+
+  async function closeDuringSend() {
+    const drafts = await import("../src/core/taskCommentDraft.js");
+    const dispatch = vi.spyOn(drafts, "sendTaskComment");
+    const pending = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    pauseDraftFlush = async (saving) => {
+      entered.resolve();
+      await pending.promise;
+      await saving;
+    };
+    const form = find("[data-task-composer]");
+    await canSend();
+    form.requestSubmit();
+    await entered.promise;
+    form.requestSubmit();
+    const finished = dispatch.mock.results[0].value;
+    dispatch.mockRestore();
+    view.dispose();
+    view = null;
+    host.replaceChildren();
+    const mutations = vi.fn();
+    const observer = new MutationObserver(mutations);
+    observer.observe(form, { attributes: true, childList: true, characterData: true, subtree: true });
+    pauseDraftFlush = null;
+    pending.resolve();
+    return { finished, mutations, stop: () => observer.disconnect() };
+  }
+
+  it.each([
+    ["words", "Send these words", false, false],
+    ["a recording", "", true, false],
+    ["words with a recording", "Keep these words", true, false],
+    ["an uploaded file", "", false, true],
+    ["words and a file with a recording", "Keep these words", true, true],
+  ])("settles a send of %s when the page closes during the draft flush", async (_kind, body, recording, withFile) => {
+    await mount();
+    if (body) type(body);
+    if (withFile) {
+      drop(FILE.name);
+      await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+    }
+    if (recording) recorder.move(READY);
+    const params = { task_id: "task-1", body: recording ? "" : body };
+    if (recording || withFile) params.attachments = [...(withFile ? [FILE] : []), ...(recording ? [VOICE] : [])];
+    const closed = await closeDuringSend();
+    try {
+      await closed.finished;
+      if (!recording) {
+        await vi.waitFor(() => expect(sent().map(([, sent]) => sent)).toEqual([params]));
+        await vi.waitFor(async () => expect(await storedDraft()).toEqual({ body: "" }));
+      }
+      await standInRecorder();
+      await mount();
+      await vi.waitFor(() => expect(field().value).toBe(recording ? body : ""));
+      if (recording) {
+        expect(sent()).toHaveLength(0);
+        expect(recorder.state().phase).toBe("ready");
+        if (withFile) await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+        await canSend();
+        send().click();
+        await vi.waitFor(() => expect(recorder.state().phase).toBe("idle"));
+        expect(sent().map(([, sent]) => sent)).toEqual([params]);
+        expect(field().value).toBe(body);
+      } else expect(sent()).toHaveLength(1);
+      expect(closed.mutations).not.toHaveBeenCalled();
+    } finally {
+      closed.stop();
+    }
+  });
+
+  it("keeps a newer draft when an earlier send finishes after remounting", async () => {
+    const result = Promise.withResolvers();
+    comments.mockReturnValueOnce(result.promise);
+    await mount();
+    type("Earlier comment");
+    const closed = await closeDuringSend();
+    try {
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await standInRecorder();
+      await mount();
+      find("[data-task-composer]").requestSubmit();
+      type("New unsent draft");
+      await vi.waitFor(async () => expect(await storedDraft()).toEqual({ body: "New unsent draft" }));
+      result.resolve({});
+      await closed.finished;
+      expect(await storedDraft()).toEqual({ body: "New unsent draft" });
+      expect(sent().map(([, params]) => params.body)).toEqual(["Earlier comment"]);
+      expect(field().value).toBe("New unsent draft");
+      expect(closed.mutations).not.toHaveBeenCalled();
+    } finally {
+      result.resolve({});
+      closed.stop();
+    }
+  });
+
+  it("removes an acknowledged file from a reopened attachment tray", async () => {
+    const result = Promise.withResolvers();
+    comments.mockReturnValueOnce(result.promise);
+    await mount();
+    drop(FILE.name);
+    await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+    const closed = await closeDuringSend();
+    try {
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      await standInRecorder();
+      await mount();
+      await vi.waitFor(() => expect(find(".composer-chip.ready")).not.toBeNull());
+      find("[data-task-composer]").requestSubmit();
+      result.resolve({});
+      await closed.finished;
+      await vi.waitFor(() => expect(find(".composer-chip.ready")).toBeNull());
+      expect(sent().map(([, params]) => params.attachments)).toEqual([[FILE]]);
+      expect(await storedDraft()).toEqual({ body: "" });
+      expect(closed.mutations).not.toHaveBeenCalled();
+    } finally {
+      result.resolve({});
+      closed.stop();
+    }
+  });
 
   it("asks for the microphone only when pressed, and only for a model that listens", async () => {
     model = "sol";

@@ -29,6 +29,19 @@ Delivering one hands its sound to the model's provider, as text and images are.
 
 ## Validation record
 
+#295, exact recorder names (#319 revision 2), at `20ed9ae05`:
+
+- Full bridge suite, Clippy, eslint, formatting and the app build: passed. The
+  bridge run skipped `resource_limits_apply`, which #323 owns.
+- Full app suite with its Chromium tests: every test passed, but the run exited
+  1 on an unhandled rejection in `inboxLiveOrderDom.test.js`. The same error
+  appears in a #276 run without this work.
+- An ordinary upload named like a recording goes by name in chat and in task
+  comments on text-only routes. The bridge and app share the cases in
+  `fixtures/voice/recorder-files.json`.
+- Semgrep on the changed app files and gitleaks 8.30.1 on the branch: no
+  findings. No ratchet list changed.
+
 #295, native delivery, at `4376f3bb7`:
 
 - Full bridge suite, full app suite with its Chromium tests, Clippy, eslint,

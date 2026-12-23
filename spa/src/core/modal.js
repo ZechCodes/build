@@ -30,7 +30,7 @@ function wrapTab(dialog, event) {
 
 export function openModal({
   dialogHtml, scrimId = "", onClose = null, canDismiss = () => true,
-  host = document.body, initialFocus = "button", trap = false, restoreFocus = null,
+  host = document.body, initialFocus = "button", trap = false, restoreFocus = null, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
   const dialog = scrim.firstElementChild;
@@ -58,7 +58,7 @@ export function openModal({
     return closing;
   };
   const onKeydown = (event) => {
-    if (document.querySelector("dialog:modal")) return;
+    if (document.querySelector("dialog:modal") || isCovered()) return;
     if ([...openScrims].findLast((open) => open.isConnected) !== scrim) return;
     if (trap && event.key === "Tab") wrapTab(dialog, event);
     if (event.key !== "Escape") return;

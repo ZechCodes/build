@@ -46,7 +46,7 @@ const SURFACES = [
 ];
 
 describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own) => {
-  let host, call, view, recorder, model, comments, pauseDraftFlush, draftWatch;
+  let host, call, view, recorder, model, comments, pauseDraftFlush, draftWatch, mountSurface;
   const find = (selector) => host.querySelector(selector);
   const field = () => find("[data-task-composer] textarea");
   const send = () => find('[data-task-composer] button[type="submit"]');
@@ -63,8 +63,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     root.querySelector("[data-task-composer]").dispatchEvent(event);
   };
 
-  async function mountIn(root, source, name, options) {
-    const mounter = (await import(`../src/core/${source}.js`))[name];
+  async function mountIn(root, mounter, options) {
     const mounted = mounter(root, {
       deviceId: "dev-1", projectId: "proj-1", projectKey: PROJECT_KEY, taskId: "task-1", callRpc: call,
       feed: () => ({
@@ -77,7 +76,7 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     return mounted;
   }
   async function mount(over = {}) {
-    view = await mountIn(host, module, mountName, { ...own, ...over });
+    view = await mountIn(host, mountSurface, { ...own, ...over });
   }
   /** A view that leaves forgets an idle recorder, so each mount needs one. */
   async function standInRecorder() {
@@ -125,6 +124,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     const { deviceModelsAddress } = await import("../src/core/settingsRecords.js");
     await writeCached(deviceModelsAddress("dev-1"), MODELS);
     await standInRecorder();
+    // Load the surface in setup so the test budget measures the mounted flow.
+    mountSurface = (await import(`../src/core/${module}.js`))[mountName];
   });
   afterEach(() => { view?.dispose(); view = null; draftWatch.mockRestore(); });
 
@@ -313,7 +314,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
       reading.scrollTo = vi.fn();
       useTaskViewport(reading);
       const [, source, name, options] = SURFACES.find(([, source]) => source !== module);
-      otherView = await mountIn(reading, source, name, options);
+      const otherMounter = (await import(`../src/core/${source}.js`))[name];
+      otherView = await mountIn(reading, otherMounter, options);
     }
     await waitForChips(1, reading);
     const setTimer = globalThis.setTimeout;
@@ -387,7 +389,8 @@ describe.each(SURFACES)("a voice message in %s", (_name, module, mountName, own)
     otherHost.scrollTo = vi.fn();
     useTaskViewport(otherHost);
     const [, source, name, options] = SURFACES.find(([, source]) => source !== module);
-    const otherView = await mountIn(otherHost, source, name, options);
+    const otherMounter = (await import(`../src/core/${source}.js`))[name];
+    const otherView = await mountIn(otherHost, otherMounter, options);
     try {
       drop(FILE.name, otherHost);
       await waitForChips(1);

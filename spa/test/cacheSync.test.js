@@ -165,6 +165,10 @@ const boot = async (items, route = { name: "inbox" }) => {
 const calls = (method) => bridge.call.mock.calls.filter(([name]) => name === method);
 const paramsOf = (method) => calls(method).map(([, params]) => params);
 const read = (entityId, kind, sub = "") => cache.readCached({ deviceId: "dev-1", entityId, kind, sub });
+const firstPassSettled = async () => {
+  await called(bridge.call, () => calls("board.list").length > 0);
+  await passesSettled(sync, "dev-1");
+};
 
 beforeEach(async () => {
   vi.resetModules();
@@ -445,10 +449,12 @@ describe("what a pass writes", () => {
   it("reads the full shape after a lighter unpushed push even when its key is unchanged", async () => {
     script["git.unpushed"] = () => unpushedShape();
     await boot([branchItem()]);
+    await firstPassSettled();
+    expect((await read("run-1", "unpushed")).value).toEqual(unpushedShape());
     const summary = { base: { label: "origin/main" }, published: true, commits: [], diff_key: "d1" };
     const background = registeredWatchers.find((watcher) => watcher.id === "s-background" && !watcher.disposed);
-    background.onChanges([{ entity_id: "run-1", git: { unpushed: summary } }]);
-    await vi.waitFor(async () => expect((await read("run-1", "unpushed"))?.value).toEqual(summary));
+    await background.onChanges([{ entity_id: "run-1", git: { unpushed: summary } }]);
+    expect((await read("run-1", "unpushed"))?.value).toEqual(summary);
     await sync.syncDevice("dev-1");
     expect(paramsOf("git.unpushed")).toEqual([
       { run_id: "run-1", patch: false }, { run_id: "run-1", patch: false },
@@ -696,6 +702,7 @@ describe("the cursors", () => {
   it("reads a project's conversation on a first sync, however long it has been quiet", async () => {
     script["project.list"] = () => ({ projects: [projectList] });
     await boot([branchItem({ agents: [{ id: "ag-1" }] }), projectRow()]);
+    await firstPassSettled();
     expect(paramsOf("thread.page")).toContainEqual({
       entity_id: "run-proj",
       agent_id: "project-01M2",

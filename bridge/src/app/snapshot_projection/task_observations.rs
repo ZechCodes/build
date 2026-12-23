@@ -4,11 +4,15 @@ use crate::app::projects::Project;
 use crate::app::tracker::PreparedWatchedTask;
 use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
 
+mod sources;
+pub(super) use sources::TaskSources;
+use sources::WatchedTasks;
+
 pub(super) struct ProjectTaskRows {
     registration: ProjectRegistration,
     generation: u64,
     counts: (u64, u64),
-    watched: Vec<Arc<Value>>,
+    watched: WatchedTasks,
 }
 
 impl ProjectTaskRows {
@@ -17,7 +21,7 @@ impl ProjectTaskRows {
             registration: ProjectRegistration::capture(project),
             generation: 0,
             counts: (0, 0),
-            watched: Vec::new(),
+            watched: WatchedTasks::default(),
         }
     }
 
@@ -52,7 +56,7 @@ impl ProjectRegistration {
 
 struct ProjectTaskScope {
     id: String,
-    prior: Vec<Arc<Value>>,
+    prior: WatchedTasks,
     registration: ProjectRegistration,
     generation: u64,
 }
@@ -71,7 +75,7 @@ impl ProjectTaskScope {
         };
         Some(Self {
             id,
-            prior: Vec::new(),
+            prior: WatchedTasks::default(),
             registration: ProjectRegistration {
                 generation: None,
                 key,
@@ -153,12 +157,7 @@ impl ProjectTaskObservations {
 }
 
 impl LoadedProjectTasks<TrackerTaskObservation> {
-    fn prepare(mut self) -> LoadedProjectTasks<PreparedWatchedTask> {
-        let prior = std::mem::take(&mut self.scope.prior);
-        let prior = prior
-            .iter()
-            .filter_map(|row| Some((row["task_id"].as_str()?, row)))
-            .collect::<HashMap<_, _>>();
+    fn prepare(self) -> LoadedProjectTasks<PreparedWatchedTask> {
         let watched = self
             .watched
             .iter()
@@ -166,7 +165,7 @@ impl LoadedProjectTasks<TrackerTaskObservation> {
                 PreparedWatchedTask::render(
                     &self.scope.id,
                     observation,
-                    prior.get(observation.task.id.as_str()).copied(),
+                    self.scope.prior.get(observation.task.id.as_str()),
                 )
             })
             .collect();
@@ -243,7 +242,9 @@ impl AppState {
             if rows.get(&scope.id).map_or(0, |row| row.generation) != scope.generation {
                 continue;
             }
-            let watched = watched.into_iter().map(|row| row.install(self)).collect();
+            let watched = scope
+                .prior
+                .with_complete_rows(watched.into_iter().map(|row| row.install(self)).collect());
             rows.insert(
                 scope.id,
                 ProjectTaskRows {
@@ -332,7 +333,9 @@ impl AppState {
         let mut rows = self.snapshot_observations.project_tasks.lock().unwrap();
         let current = ProjectTaskRows::for_project(&mut rows, project);
         current.generation = self.read_view.next_version();
-        current.watched = watched?.into_iter().map(Arc::new).collect();
+        current.watched = current
+            .watched
+            .with_complete_rows(watched?.into_iter().map(Arc::new).collect());
         Ok(())
     }
 
@@ -348,14 +351,7 @@ impl AppState {
         let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
         let current = ProjectTaskRows::for_project(&mut projects, project);
         current.generation = self.read_view.next_version();
-        let rows = &mut current.watched;
-        match row {
-            Some(row) => match rows.iter_mut().find(|row| row["task_id"] == task) {
-                Some(current) => *current = Arc::new(row),
-                None => rows.push(Arc::new(row)),
-            },
-            None => rows.retain(|row| row["task_id"] != task),
-        }
+        current.watched.edit(task, row);
     }
 
     pub(in crate::app) fn install_snapshot_task_delivery(
@@ -371,11 +367,7 @@ impl AppState {
         let current = ProjectTaskRows::for_project(&mut projects, project);
         // The delivery service committed a change even if the task has no inbox row.
         current.generation = self.read_view.next_version();
-        let Some(row) = current
-            .watched
-            .iter_mut()
-            .find(|row| row["task_id"] == task)
-        else {
+        let Some(row) = current.watched.get_mut(task) else {
             return false;
         };
         if row["deferred_assignment"] == assignment {
@@ -400,17 +392,27 @@ impl AppState {
         else {
             return false;
         };
-        let mut changed = false;
-        for row in &mut current.watched {
-            if row["parent"]["id"] == parent.id && row["parent"]["title"] != parent.title {
-                Arc::make_mut(row)["parent"]["title"] = json!(parent.title);
-                changed = true;
-            }
+        let changed = current
+            .watched
+            .sources
+            .iter()
+            .filter(|(_, row)| {
+                row.0["parent"]["id"] == parent.id && row.0["parent"]["title"] != parent.title
+            })
+            .map(|(position, row)| {
+                let mut row = Arc::clone(&row.0);
+                Arc::make_mut(&mut row)["parent"]["title"] = json!(parent.title);
+                (*position, row)
+            })
+            .collect::<Vec<_>>();
+        if changed.is_empty() {
+            return false;
         }
-        if changed {
-            current.generation = self.read_view.next_version();
+        current.generation = self.read_view.next_version();
+        for (position, row) in changed {
+            current.watched.replace(position, row);
         }
-        changed
+        true
     }
 
     pub(in crate::app) fn snapshot_watched_task_rows(&self) -> Vec<Value> {
@@ -421,18 +423,30 @@ impl AppState {
     }
 
     pub(in crate::app) fn snapshot_watched_task_shared_rows(&self) -> Vec<Arc<Value>> {
+        self.snapshot_watched_task_sources()
+            .into_values()
+            .flat_map(|rows| rows.into_iter().map(|(_, row)| row.0))
+            .inspect(|_| {
+                #[cfg(test)]
+                super::work_counts::item_order::task_source();
+            })
+            .collect()
+    }
+
+    pub(super) fn snapshot_watched_task_sources(&self) -> TaskSources {
         self.snapshot_observations
             .project_tasks
             .lock()
             .unwrap()
             .iter()
             .filter(|(id, row)| {
-                self.projects
-                    .get(id)
-                    .is_some_and(|project| row.registration.matches(project))
+                !row.watched.sources.is_empty()
+                    && self
+                        .projects
+                        .get(id)
+                        .is_some_and(|project| row.registration.matches(project))
             })
-            .flat_map(|(_, rows)| &rows.watched)
-            .cloned()
+            .map(|(id, row)| (id.clone(), row.watched.sources.clone()))
             .collect()
     }
 }

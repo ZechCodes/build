@@ -935,6 +935,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     );
     AppState::spawn_terminal_reaper(app.clone(), Duration::from_secs(30));
     AppState::spawn_device_metrics_sampler(&app);
+    let memory_log = AppState::spawn_memory_log(&app, &intake, runtime.config.channel);
     AppState::spawn_upload_reaper(app.clone(), Duration::from_secs(30));
     spawn_update_checks(&runtime.config, app.clone());
     // Measures every workspace and tells the project agent about quiet ones
@@ -977,6 +978,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     )
     .await;
     app.begin_shutdown();
+    drop(memory_log);
     // First, and without the app lock: a webhook step still running claims,
     // runs and posts nothing more.
     webhook_stop

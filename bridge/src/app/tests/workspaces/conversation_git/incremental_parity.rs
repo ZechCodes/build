@@ -12,6 +12,7 @@ mod named_branch;
 mod owner_closure;
 mod project_capture;
 mod recorded_owner_inputs;
+mod settings_inputs;
 mod workspace_inputs;
 
 fn fixture() -> (tempfile::TempDir, AppState) {

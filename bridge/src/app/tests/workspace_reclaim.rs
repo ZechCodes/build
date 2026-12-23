@@ -325,10 +325,88 @@ fn locked_workspaces_are_listed_daily_in_their_own_group() {
     }
 }
 
+#[test]
+fn reclaim_capture_takes_one_workspace_pass_and_polls_sessions_off_lock() {
+    let (_tmp, state, project, workspace_id, task) = linked_workspace();
+    let (sibling, workspace_rows) = {
+        let mut app = state.lock().unwrap();
+        let sibling = workspace(&mut app, &project, "sibling");
+        let root = app.workspaces.get(&workspace_id).unwrap().root.clone();
+        app.session_registry.test_insert_tab(
+            crate::app::TabKey::agent(&root, "working"),
+            dictated_agent_tab(
+                &root,
+                &workspace_id,
+                "working",
+                DictatedSession::reporting(crate::harness::AgentStatus::Working),
+            ),
+        );
+        let workspace_rows = app.workspaces.iter().len();
+        (sibling, workspace_rows)
+    };
+
+    let ((capture, locked_status_work), workspace_work) =
+        crate::workspace::read_work_counts::measure(|| {
+            crate::app::snapshot_projection::summary_counts::measure(|| {
+                state.lock().unwrap().capture_reclaim_subjects()
+            })
+        });
+    let (subjects, released_status_work) =
+        crate::app::snapshot_projection::summary_counts::measure(|| capture.subjects());
+    let subject = subjects
+        .iter()
+        .find(|row| row.workspace_id == workspace_id)
+        .unwrap();
+    assert!(subject
+        .holds
+        .contains(&crate::workspace::FINISH_BLOCKER_AGENT_WORKING));
+    assert!(subject.tasks.iter().any(|row| row.task_id == task));
+    let other = subjects
+        .iter()
+        .find(|row| row.workspace_id == sibling)
+        .unwrap();
+    assert!(!other
+        .holds
+        .contains(&crate::workspace::FINISH_BLOCKER_AGENT_WORKING));
+    // One linear pass binds registered roots. Sorting and session polling
+    // happen after release, and each live session is polled once.
+    assert_eq!(workspace_work.scope_candidates, workspace_rows);
+    assert_eq!(workspace_work.workspace_rows, 0);
+    assert_eq!(locked_status_work.statuses, 0);
+    assert_eq!(released_status_work.statuses, 1);
+}
+
+#[test]
+fn reclaim_capture_keeps_its_registered_boundary_after_root_reuse() {
+    let (_tmp, state, _, workspace_id, _) = linked_workspace();
+    let (capture, row, anchor) = {
+        let app = state.lock().unwrap();
+        let row = app.workspaces.get(&workspace_id).unwrap().clone();
+        let anchor = app.workspaces.storage_anchor_for(&row.root);
+        (app.capture_reclaim_subjects(), row, anchor)
+    };
+    std::fs::rename(&row.root, row.root.with_extension("previous")).unwrap();
+    std::fs::create_dir(&row.root).unwrap();
+    for directory in &row.directories {
+        std::fs::create_dir_all(&directory.path).unwrap();
+    }
+    anchor.register_workspace(&row.root).unwrap();
+    let current = state.lock().unwrap().workspace_boundary(&row).unwrap();
+    assert!(current.validate().is_ok());
+
+    let old = capture
+        .subjects()
+        .into_iter()
+        .find(|subject| subject.workspace_id == workspace_id)
+        .unwrap();
+    assert!(old.boundary.unwrap().validate().is_err());
+}
+
 /// Settle a sweep whose measurements were taken before the lock changed.
 fn settle_after_lock_changes(state: &Arc<AppMutex>, ws: &str, locked: bool, at: i64) {
     let policy = daily();
-    let subjects = state.lock().unwrap().reclaim_subjects();
+    let capture = state.lock().unwrap().capture_reclaim_subjects();
+    let subjects = capture.subjects();
     let measured = subjects
         .into_iter()
         .map(|subject| {

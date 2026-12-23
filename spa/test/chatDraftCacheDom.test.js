@@ -17,26 +17,30 @@ function draftWriterHarness() {
   let paint = () => {};
   let pending;
   let persisted;
+  let retry;
   const flushes = [];
-  const watchUiState = vi.fn((_address, nextPaint) => {
+  const watchUiState = vi.fn((_address, nextPaint, { store, combine }) => {
     paint = nextPaint;
     return {
       ready: Promise.resolve(),
-      schedule(value) { pending = value; },
+      schedule(value) { pending = combine(pending, value); },
       flush: vi.fn(() => {
-        const value = pending;
+        const value = pending === undefined ? undefined : combine(retry, pending);
         pending = undefined;
         const gate = deferred();
         const flush = {
           value,
           release() {
-            if (value !== undefined) persisted = value;
+            if (value !== undefined) {
+              persisted = store.unstored(persisted, value);
+              retry = undefined;
+            }
             // A superseded write commits but does not read back or paint while
             // a newer edit is pending.
-            if (value !== undefined && pending === undefined) paint(value);
+            if (value !== undefined && pending === undefined) paint(persisted);
             gate.resolve();
           },
-          reject(error = new Error("draft cache unavailable")) { gate.reject(error); },
+          reject(error = new Error("draft cache unavailable")) { retry = value; gate.reject(error); },
         };
         flushes.push(flush);
         return gate.promise;

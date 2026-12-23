@@ -7,16 +7,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod project_rows;
 mod witness;
+
+use project_rows::ProjectRows;
 
 #[derive(Default)]
 pub(in crate::app) struct ProjectionStructure {
     pub(super) indexes: Arc<Indexes>,
     witness: Option<witness::Witness>,
+    project_rows: ProjectRows,
     project_owners: BTreeSet<String>,
     workspace_owners: BTreeMap<String, Option<String>>,
     owner_workspaces: BTreeMap<String, String>,
     owner_project_workspaces: BTreeMap<(String, String), String>,
+    detail_workspaces: BTreeMap<String, Vec<String>>,
+    detail_conversation_owners: BTreeMap<String, BTreeSet<String>>,
     surviving_workspaces: BTreeMap<String, String>,
     compaction_workspaces: BTreeMap<String, String>,
     task_workspaces: HashMap<String, String>,
@@ -37,6 +43,7 @@ impl ProjectionStructure {
         let mut context = Self {
             indexes: std::sync::Arc::new(Indexes::capture(app)),
             witness: witness::Witness::capture(app, &inputs),
+            project_rows: ProjectRows::capture(app, &inputs),
             project_owners: inputs
                 .runs
                 .iter()
@@ -50,7 +57,7 @@ impl ProjectionStructure {
             let _phase =
                 crate::timing::phase_samples::phase("publication.ownership_workspace_owners");
             for index in 0..inputs.workspaces.len() {
-                context.capture_workspace(&inputs, index);
+                context.capture_workspace(app, &inputs, index);
             }
         }
         {
@@ -61,6 +68,10 @@ impl ProjectionStructure {
             }
         }
         context
+    }
+
+    pub(super) fn project_list_shape(&self, project: &str) -> Option<(usize, Option<&str>)> {
+        self.project_rows.get(project)
     }
 
     pub(in crate::app) fn is_project_owner(&self, owner: &str) -> bool {
@@ -85,6 +96,26 @@ impl ProjectionStructure {
         .map(String::as_str)
     }
 
+    pub(super) fn extend_detail_dependencies(
+        &self,
+        owners: &BTreeSet<String>,
+        conversations: &BTreeSet<String>,
+        workspaces: &mut BTreeSet<String>,
+    ) {
+        let aliases = conversations
+            .iter()
+            .filter_map(|id| self.detail_conversation_owners.get(id))
+            .flatten();
+        let owners = owners.iter().chain(aliases).collect::<BTreeSet<_>>();
+        workspaces.extend(
+            owners
+                .into_iter()
+                .filter_map(|id| self.detail_workspaces.get(id))
+                .flatten()
+                .cloned(),
+        );
+    }
+
     pub(in crate::app) fn surviving_workspace(&self, owner: &str) -> Option<&str> {
         self.surviving_workspaces.get(owner).map(String::as_str)
     }
@@ -101,10 +132,22 @@ impl ProjectionStructure {
         &self.task_paths
     }
 
-    fn capture_workspace(&mut self, inputs: &inputs::Inputs<'_>, index: usize) {
+    fn capture_workspace(&mut self, app: &AppState, inputs: &inputs::Inputs<'_>, index: usize) {
         let workspace = inputs.workspaces[index];
         let owner = inputs.owner(index);
         if let Some(owner) = owner {
+            let workspaces = self.detail_workspaces.entry(owner.into()).or_default();
+            if workspaces.is_empty() {
+                if let Ok(roster) = app.entity_agents(owner) {
+                    for agent in roster.iter() {
+                        self.detail_conversation_owners
+                            .entry(agent.conversation_id().into())
+                            .or_default()
+                            .insert(owner.into());
+                    }
+                }
+            }
+            workspaces.push(workspace.id.clone());
             self.owner_workspaces
                 .entry(owner.into())
                 .or_insert_with(|| workspace.id.clone());

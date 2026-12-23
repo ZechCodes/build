@@ -98,7 +98,9 @@ use std::collections::BTreeSet;
 /// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
 /// 3.59.0 adds `device.metrics`: CPU, memory and drive readings (#241).
 /// 3.60.0 marks the models that listen to recordings, `audio_input` (#261).
-pub const API_VERSION: &str = "3.60.0";
+/// 3.61.0 adds `device.metrics_history` (#276) and a project's activity and
+/// disk use (#277).
+pub const API_VERSION: &str = "3.61.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

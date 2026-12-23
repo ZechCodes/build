@@ -486,7 +486,8 @@ const sourceFingerprintParts = {
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
   // #1550 Only session.hello retries through wireCall on the same opening and route.
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
-  "core/httpSession.js": ["7788d8ee", "bacf3883", "ffa643e1", "3b36a506", "db9dffd3", "dfa80080", "0c86ca72", "d14069e0"],
+  // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
+  "core/httpSession.js": ["e35151ff", "091ea846", "9d33d9f8", "c743b79a", "3470c012", "cdef761e", "da8fda7b", "c331dcd7"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -732,6 +733,8 @@ const sourceFingerprintParts = {
   "core/writeOperationProgress.js": ["612c1fc7", "78d4b658", "fb001a3b", "01eb5aba", "a6a82b1a", "0389924d", "06c8355f", "bdae5355"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   "core/createWorkspaceWizardModel.js": ["5d81122c", "1546b1ba", "be508131", "f44fad44", "fd3f6ba2", "3a54045f", "e036bae4", "5751fd4b"],
+  // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.
+  "core/deviceMetricHistory.js": ["daca389e", "edc495a2", "1f2eee82", "7862d34f", "114805a1", "dae6631a", "044e275c", "ea39ce1b"],
   // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.
   "core/deviceMetricsRefresh.js": ["63d8b6c3", "827a4096", "30b77556", "7a0d4ef7", "7b4db094", "5e914a61", "dc4723c1", "e89dfba4"],
   // #1100 review: read the saved mode for confirmation; clear only the completed local attempt after cache publication.
@@ -859,6 +862,11 @@ const dynamicSites = {
   ],
   "core/filesUploads.js": [
     "fileUploadRpc ( contextFor ( deviceId ) )"
+  ],
+  // #276: HISTORY_METHOD is the mapped device.metrics_history.
+  "core/deviceMetricHistory.js": [
+    "ask ( deviceId )",
+    "context . call ( HISTORY_METHOD )"
   ],
   // #275: METHOD is the mapped device.metrics.
   "core/deviceMetricsRefresh.js": [
@@ -1595,7 +1603,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /185 explicit resource routes; generated artifacts current/);
+  assert.match(output, /190 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1622,7 +1630,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 185);
+  assert.equal(manifest.operations.length, 190);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

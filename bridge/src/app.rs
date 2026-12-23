@@ -33,6 +33,7 @@ mod memory_log;
 mod model_catalog;
 mod mutations;
 mod observation_reads;
+mod project_details;
 mod projects;
 mod push_keys;
 mod read_context;
@@ -660,6 +661,8 @@ pub struct AppState {
     notifier: Option<Notifier>,
     /// Machine readings, outside the app mutex like `updates`.
     device_metrics: Arc<crate::device_metrics::DeviceMetricsService>,
+    /// Remembered commit histories and disk walks, read off this mutex.
+    project_details: Arc<crate::project_details::ProjectDetails>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
@@ -1045,6 +1048,7 @@ impl AppState {
             session_locator_factory,
             resume_id_probe: default_resume_id_probe(),
             notifier: None,
+            project_details: Default::default(),
             device_metrics: Arc::new(crate::device_metrics::DeviceMetricsService::this_machine()),
             #[cfg(not(test))]
             github: crate::github::GithubCli::default(),

@@ -5,6 +5,7 @@
 //! waits only briefly for it. Nothing here walks a directory.
 
 mod drives;
+pub mod history;
 #[cfg(target_os = "linux")]
 mod linux;
 mod load;
@@ -15,6 +16,7 @@ mod proc;
 #[cfg(test)]
 mod tests;
 
+use history::{HistoryRange, MetricHistory, MetricHistoryReply, Moment};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -130,6 +132,8 @@ pub(crate) trait Machine: Send + Sync + 'static {
 /// The device's one set of readings, shared by every request.
 pub struct DeviceMetricsService {
     supported: Option<Supported>,
+    /// Absent until the bridge says where to keep it.
+    history: Option<MetricHistory>,
 }
 
 struct Supported {
@@ -150,7 +154,10 @@ impl DeviceMetricsService {
     }
 
     pub fn unsupported() -> Self {
-        Self { supported: None }
+        Self {
+            supported: None,
+            history: None,
+        }
     }
 
     #[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
@@ -161,14 +168,39 @@ impl DeviceMetricsService {
                 drives: drives::DriveMonitor::new(machine.clone()),
                 machine,
             }),
+            history: None,
         }
     }
 
-    /// Keep CPU and memory fresh with no client asking. Drives are left alone,
-    /// so an idle bridge does not wake a sleeping disk.
+    /// Keep past readings in `directory`. A machine with no readings keeps none.
+    pub fn with_history_in(mut self, directory: &Path) -> Self {
+        self.history = self
+            .supported
+            .is_some()
+            .then(|| MetricHistory::at(directory.join(history::FILE_NAME)));
+        self
+    }
+
+    /// Keep CPU and memory fresh with no client asking, and write history when
+    /// due, which may block. Drives are left alone, so an idle bridge does not
+    /// wake a sleeping disk.
     pub fn sample(&self) {
+        let now = Moment::now();
         if let Some(supported) = &self.supported {
-            supported.sample(Instant::now());
+            let (cpu, memory) = supported.sample(now.steady);
+            if let Some(history) = &self.history {
+                history.record_load(&cpu, &memory);
+                history.maintain(now);
+            }
+        }
+    }
+
+    /// Past readings. May block on the disk that holds them.
+    pub fn history(&self, range: HistoryRange) -> MetricHistoryReply {
+        let now = Moment::now();
+        match &self.history {
+            Some(history) => history.read(range, now),
+            None => history::unsupported(range, now),
         }
     }
 
@@ -179,10 +211,15 @@ impl DeviceMetricsService {
     }
 
     fn read_at(&self, roots: &[StorageRoot], now: Instant) -> DeviceMetrics {
-        match &self.supported {
-            Some(supported) => supported.read(roots, now),
-            None => unsupported(),
+        let Some(supported) = &self.supported else {
+            return unsupported();
+        };
+        let read = supported.read(roots, now);
+        if let Some(history) = &self.history {
+            history.record_load(&read.cpu, &read.memory);
+            history.record_drives(&read.disks);
         }
+        read
     }
 }
 

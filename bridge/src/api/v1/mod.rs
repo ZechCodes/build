@@ -36,7 +36,9 @@
 //! Families: [`board`] (`board.list`, `archived.list`, `project.*`,
 //! `capture.*`, `settings.*`, `models.list`), [`thread`] (`thread.*`,
 //! `agent.add/choose/remove`), [`changes`] (`changes.subscribe/unsubscribe`),
-//! [`device_metrics`] (`device.metrics`), [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
+//! [`device_metrics`] (`device.metrics`, `device.metrics_history`),
+//! [`project_details`] (`project.activity`,
+//! `project.activity_commits`, `project.disk`, `project.measure_disk`), [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
 //! (`github.repos`), [`harnesses`] (`harnesses.list`, `harnesses.refresh`), [`lifecycle`] (the `task.*` reads, `run.*`,
 //! `branch.dispatch/finish`, `entity.*`),
 //! [`workspace`] (`workspace.*`), [`updates`] (`bridge.update_status`,
@@ -55,6 +57,7 @@ pub mod git;
 pub mod github;
 pub mod harnesses;
 pub mod lifecycle;
+pub mod project_details;
 pub mod push;
 pub mod reviews;
 pub mod rift_install;
@@ -474,7 +477,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 19] {
+fn families() -> [&'static [(&'static str, Handler)]; 20] {
     [
         board::methods(),
         environment::methods(),
@@ -491,6 +494,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 19] {
         sync::methods(),
         lifecycle::methods(),
         push::methods(),
+        project_details::methods(),
         updates::methods(),
         webhooks::methods(),
         workspace::methods(),

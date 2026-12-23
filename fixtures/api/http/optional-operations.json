@@ -8,7 +8,12 @@
     "thread_dismiss_failed",
     "bridge_install_rift",
     "bridge_rift_install_status",
-    "device_metrics"
+    "device_metrics",
+    "device_metrics_history",
+    "project_activity",
+    "project_activity_commits",
+    "project_disk",
+    "project_measure_disk"
   ],
   "bridge_withheld": [
     "webhooks_calls",

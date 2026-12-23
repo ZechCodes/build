@@ -1,0 +1,16 @@
+{
+  "method": "project.measure_disk",
+  "since": "3.61.0",
+  "params": {
+    "project_id": "proj-1"
+  },
+  "result": {
+    "state": "measuring"
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
+}

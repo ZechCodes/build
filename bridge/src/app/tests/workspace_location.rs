@@ -6,6 +6,7 @@ use super::*;
 use crate::git_fixture::git_in;
 
 mod locks;
+mod project_disk;
 
 struct Fixture {
     temp: tempfile::TempDir,

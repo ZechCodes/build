@@ -597,7 +597,8 @@ const sourceFingerprintParts = {
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/taskChatComposer.js": ["90be43a9", "830b58b2", "bd2620a3", "fa2248a7", "6d240e0b", "d6711063", "8f8e4c12", "2429c8a7"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/taskChatComposer.js": ["907e0bf7", "29a2a613", "cbb01807", "35ba910a", "9fb3bd8d", "80cc5253", "129e7206", "b735e97c"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   "core/taskChatTranscript.js": ["9e4e26c3", "f369f6a0", "5861a8af", "c5455f12", "1207363c", "6905a7ec", "846a9fc3", "684832b6"],
@@ -638,7 +639,8 @@ const sourceFingerprintParts = {
   "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
-  "core/trackerTaskPage.js": ["4e5bfbc0", "8ed72a1e", "d7575d80", "7315d427", "9cecfa84", "73196d0e", "98f6f975", "433c2e81"],
+  // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
+  "core/trackerTaskPage.js": ["4e210a7b", "521a6559", "5618a7b9", "e463fe97", "5fff8e96", "4cfc47ba", "413d5b8c", "78c05d56"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],

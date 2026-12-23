@@ -50,7 +50,7 @@ const deliver = (workspaces) => {
   for (const listener of state.listeners) listener(state.feed);
 };
 const openPicker = () => {
-  document.querySelector('[data-select="workspace"]').click();
+  document.querySelector('[data-select="agents"]').click();
   expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
 };
 const mount = async (reviews = { pullRequests: true, open: true, get: true }) => {

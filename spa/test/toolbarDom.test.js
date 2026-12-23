@@ -109,11 +109,11 @@ const flush = () => new Promise((done) => setTimeout(done, 0));
 const bar = () => document.querySelector("#toolbar .toolbar");
 const menu = () => document.querySelector(".tbmenu");
 const names = () => [...bar().querySelectorAll(".tb-name")]
-  .filter((name) => App.route.name === "workspace" || !name.closest('[data-select="workspace"]'))
+  .filter((name) => !name.closest('[data-select="agents"]'))
   .map((name) => name.textContent);
-const workspaceSwitcher = () => bar().querySelector('[data-select="workspace"]');
+const agentsControl = () => bar().querySelector('[data-select="agents"]');
 const openPicker = () => {
-  workspaceSwitcher().click();
+  agentsControl().click();
   // Before any await: a touch gesture must focus search in its activating
   // turn, before UI-store work can consume the gesture.
   expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
@@ -122,6 +122,8 @@ const openPicker = () => {
 const waitMenuClosed = () => vi.waitFor(() => expect(menu()).toBeNull());
 const groupedRows = (selector) => [...menu().querySelectorAll(selector)];
 const labels = (selector) => groupedRows(selector).map((row) => row.querySelector(".mt").textContent);
+/** The workspaces listed, by the name in the header each Open button is in. */
+const listedWorkspaces = () => labels(".tb-workspace-group");
 function searchPicker(value) {
   const filter = menu().querySelector(".tb-filter");
   filter.value = value;
@@ -265,15 +267,15 @@ describe("the project's pages", () => {
       expect(project.textContent.trim()).toBe("relaydb");
       expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
       expect(bar().querySelectorAll("button")).toHaveLength(1);
-      expect(bar().querySelector('[data-select="workspace"]').getAttribute("aria-label")).toBe("Switch workspace in relaydb");
+      expect(bar().querySelector('[data-select="agents"]').getAttribute("aria-label")).toBe("Agents in relaydb");
     }
   });
 
-  it("keeps face tabs in the rail while offering a local workspace shortcut", async () => {
+  it("keeps face tabs in the rail while offering the project's agents", async () => {
     standOn({ name: "project", deviceId: "dev-1", projectId: "p1" });
     expect(names()).toEqual(["relaydb"]);
     expect(bar().querySelector("[data-project-tab], [role='tablist']")).toBeNull();
-    expect(bar().querySelector('[data-select="workspace"]').textContent).toContain("Workspaces");
+    expect(bar().querySelector('[data-select="agents"]').textContent.trim()).toBe("Agents");
     standOn({ name: "trackerTask", deviceId: "dev-1", projectId: "p1", taskId: "task-1" });
     expect(bar().querySelector("[data-project-tab], [role='tablist']")).toBeNull();
   });
@@ -302,23 +304,42 @@ describe("task ancestry from the URL", () => {
 });
 
 // The project is an ancestor link, while the workspace remains a separate
-// selector. Face navigation stays in the workspace's own rail.
+// link, and Agents follows them. Face navigation stays in the workspace's own rail.
 describe("the workspace breadcrumbs", () => {
-  const picker = () => bar().querySelector('[data-select="workspace"]');
+  const picker = () => bar().querySelector('[data-select="agents"]');
 
-  it("keeps the project link and workspace selector independent", async () => {
+  it("reads project, workspace, then Agents, each its own control", async () => {
     await standOnWorkspace();
     const project = bar().querySelector(".tb-project");
     expect(project.tagName).toBe("A");
     expect(project.textContent.trim()).toBe("relaydb");
     expect(project.closest("nav").getAttribute("aria-label")).toBeTruthy();
     expect(project.closest("ol")).not.toBeNull();
-    expect(picker().contains(project)).toBe(false);
-    expect(picker().querySelector(".tb-name").textContent).toBe("payment-work");
+    const workspace = bar().querySelector(".tb-workspace-link");
+    expect(workspace.tagName).toBe("A");
+    expect(workspace.textContent.trim()).toBe("payment-work");
+    expect(workspace.getAttribute("aria-current")).toBe("page");
+    expect(picker().textContent.trim()).toBe("Agents");
     expect(picker().querySelector(".tb-caret svg")).not.toBeNull();
-    expect([...bar().querySelectorAll("button:not([hidden]), a")]).toEqual([project, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
+    expect([...bar().querySelectorAll("button:not([hidden]), a")])
+      .toEqual([project, workspace, picker(), bar().querySelector('[data-select="workspace-actions"]')]);
     expect(project.getAttribute("aria-label")).toBe("Open project workspace relaydb");
-    expect(picker().getAttribute("aria-label")).toBe("Switch workspace in relaydb; current: payment-work");
+    expect(picker().getAttribute("aria-label")).toBe("Agents in relaydb");
+  });
+
+  it("does nothing on the current workspace's name, and returns to the workspace from its task", async () => {
+    await standOnWorkspace();
+    const standing = App.route;
+    bar().querySelector(".tb-workspace-link").click();
+    expect(App.route).toBe(standing);
+    expect(menu()).toBeNull();
+    App.route = { name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1", tab: "tasks", taskId: "t1" };
+    toolbarRouteChanged();
+    const link = bar().querySelector(".tb-workspace-link");
+    expect(link.hasAttribute("aria-current")).toBe(false);
+    const target = routeFromHash(link.getAttribute("href"));
+    expect(target).toMatchObject({ name: "workspace", deviceId: "dev-1", projectId: "p1", workspaceId: "ws-1" });
+    expect(target.taskId).toBeUndefined();
   });
 
   it("leaves face navigation and contextual verbs on the workspace surface", async () => {
@@ -349,7 +370,7 @@ describe("the workspace breadcrumbs", () => {
 
   it("focuses search synchronously and returns Escape to the exact trigger", async () => {
     await standOnWorkspace();
-    const trigger = workspaceSwitcher();
+    const trigger = agentsControl();
     trigger.focus();
     trigger.click();
     expect(document.activeElement).toBe(menu()?.querySelector(".tb-filter"));
@@ -375,7 +396,7 @@ describe("the workspace toolbar", () => {
   it("lists the workspaces of the machine the route names, and asks no machine for them", async () => {
     await standOnWorkspace();
     openPicker();
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(workshopCall).not.toHaveBeenCalledWith("workspace.list", expect.anything());
     expect(laptopCall).not.toHaveBeenCalledWith("workspace.list", expect.anything());
   });
@@ -389,11 +410,11 @@ describe("the workspace toolbar", () => {
     ] });
     await standOnWorkspace();
     openPicker();
-    expect(labels("[data-workspace]")).toEqual(["payment-work", "Alpha", "Beta", "Zebra"]);
+    expect(listedWorkspaces()).toEqual(["payment-work", "Alpha", "Beta", "Zebra"]);
     const filter = menu().querySelector(".tb-filter");
     filter.value = "Alpha";
     filter.dispatchEvent(new Event("input"));
-    await vi.waitFor(() => expect(labels("[data-workspace]")).toEqual(["Alpha"]));
+    await vi.waitFor(() => expect(listedWorkspaces()).toEqual(["Alpha"]));
     expect(workshopCall).not.toHaveBeenCalled();
     expect(laptopCall).not.toHaveBeenCalled();
   });
@@ -403,17 +424,19 @@ describe("the workspace toolbar", () => {
     const workspaces = openPicker();
     expect(workspaces.firstElementChild).toBe(workspaces.querySelector(".tb-search"));
     expect(workspaces.querySelector("[data-projects], [data-menu-close], .tb-scope, [data-project-page]")).toBeNull();
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(workspaces.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
     expect(workspaces.querySelector("[data-manage-workspaces]").hidden).toBe(false);
   });
 
   it.each([
+    { select: "agents", projectKey: "dev-1/p1", query: "payment" },
+    { select: "agents", projectKey: "dev-1/p2", query: "prototype" },
     { list: "projects", query: "mascot" },
     { list: "workspaces", projectKey: "dev-1/p2", query: "prototype" },
     { list: "workspaces", projectKey: "dev-2/p1", query: "prototype" },
     { list: "workspaces", projectKey: "dev-1/p1", query: "payment" },
-  ])("restores an older navbar record in the current project (%j)", async (saved) => {
+  ])("restores a saved menu, older records included, in the current project (%j)", async (saved) => {
     workshopHolds({ p1: [payments], p2: [{ ...payments, id: "ws-2", workspace_id: "ws-2", project_id: "p2", name: "prototype" }] });
     const projects = feed.projects;
     feed = { ...feed, projects: [...projects, { id: "p1", deviceId: "dev-2", projectKey: "dev-2/p1", name: "Laptop project" }] };
@@ -425,7 +448,7 @@ describe("the workspace toolbar", () => {
     await initToolbar();
     expect(menu().firstElementChild).toBe(menu().querySelector(".tb-search"));
     expect(menu().querySelector(".tb-filter").value).toBe(saved.projectKey === "dev-1/p1" ? "payment" : "");
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
     feed = { ...feed, projects: feed.projects.map((row) => row.projectKey === "dev-1/p1" ? { ...row, name: "Renamed relaydb" } : row) };
     await refreshFeed();
     feed = { ...feed, projects };
@@ -451,7 +474,7 @@ describe("the workspace toolbar", () => {
     expect(document.activeElement).toBe(filter);
     expect(filter.value).toBe("payment");
     expect([filter.selectionStart, filter.selectionEnd]).toEqual([1, 4]);
-    expect(filter.getAttribute("aria-label")).toBe("Search workspaces in Renamed relaydb");
+    expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb");
     expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in Renamed relaydb");
   });
 
@@ -471,7 +494,7 @@ describe("the workspace toolbar", () => {
     workshopHolds({ p1: [payments, broken] });
     toolbarRouteChanged();
     await flush();
-    const row = openPicker().querySelector('[data-workspace="dev-1/ws-2"]');
+    const row = openPicker().querySelector('[data-workspace="dev-1/ws-2"]').closest(".tb-workspace-group");
     expect(row.querySelector(".md").textContent).toBe("Failed: directory exists");
   });
 
@@ -480,7 +503,7 @@ describe("the workspace toolbar", () => {
     workshopHolds({ p1: [payments, { ...payments, id: "ws-2", workspace_id: "ws-2", name: "prototype", status: "recovery_blocked" }] });
     toolbarRouteChanged();
     await flush();
-    const row = openPicker().querySelector('[data-workspace="dev-1/ws-2"]');
+    const row = openPicker().querySelector('[data-workspace="dev-1/ws-2"]').closest(".tb-workspace-group");
     expect(row.querySelector(".md").textContent).toBe("Needs manual recovery");
   });
 
@@ -504,20 +527,20 @@ describe("the workspace toolbar", () => {
     const local = openPicker();
     await new Promise((done) => setTimeout(done, 50));
     expect(menu()).toBe(local);
-    expect(local.querySelector(".tb-filter").placeholder).toBe("Search workspaces in relaydb");
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(local.querySelector(".tb-filter").placeholder).toBe("Search agents and workspaces in relaydb");
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
     expect(document.activeElement).toBe(local.querySelector(".tb-filter"));
   });
 
   it("closes once when a rebuilt selector receives pointerdown then click", async () => {
     await standOnWorkspace();
     openPicker();
-    const original = bar().querySelector('[data-select="workspace"]');
+    const original = bar().querySelector('[data-select="agents"]');
     const projects = feed.projects;
     try {
       feed = { ...feed, projects: projects.map((project) => project.projectKey === "dev-1/p1" ? { ...project, name: "Renamed relaydb" } : project) };
       await refreshFeed();
-      const rebuilt = bar().querySelector('[data-select="workspace"]');
+      const rebuilt = bar().querySelector('[data-select="agents"]');
       expect(rebuilt).not.toBe(original);
       expect(original.isConnected).toBe(false);
       rebuilt.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
@@ -554,7 +577,7 @@ describe("the project's own checkout", () => {
     workshopHolds({ p1: [own, payments] });
     await standOnWorkspace();
     openPicker();
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
   });
 });
 
@@ -882,7 +905,7 @@ describe("global workspace creation shortcut", () => {
 
   it.each(["hidden", "inert", "absent"])("opens the search with the Inbox header %s, and gives the focus back", async (state) => {
     const header = searchButton().parentElement;
-    const previous = workspaceSwitcher();
+    const previous = agentsControl();
     if (state === "absent") header.replaceChildren();
     else header.setAttribute(state, "");
     previous.focus();
@@ -1052,14 +1075,14 @@ describe("cached environment navigation", () => {
     await enable();
     await standOnWorkspace();
     const popup = openPicker();
-    expect(labels("[data-workspace]")).toEqual(["payment-work"]);
-    expect(popup.querySelector("[data-workspace] .tb-workspace-icon svg")).not.toBeNull();
+    expect(listedWorkspaces()).toEqual(["payment-work"]);
+    expect(popup.querySelector(".tb-workspace-group .tb-workspace-icon svg")).not.toBeNull();
     expect(popup.querySelector("[data-finished-fold]").getAttribute("aria-expanded")).toBe("false");
     popup.querySelector("[data-finished-fold]").click();
-    expect(labels("[data-workspace]")).toEqual(["payment-work", "Finished work"]);
+    expect(listedWorkspaces()).toEqual(["payment-work", "Finished work"]);
     popup.querySelector(".tb-filter").value = "Finished";
     popup.querySelector(".tb-filter").dispatchEvent(new Event("input"));
-    expect(labels("[data-workspace]")).toEqual(["Finished work"]);
+    expect(listedWorkspaces()).toEqual(["Finished work"]);
     expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
     popup.querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", deviceId: "dev-1", fixedProject: true }));
@@ -1102,7 +1125,7 @@ describe("review regressions", () => {
     const crumb = bar().querySelector("[data-project-return]");
     const selectors = [".identity-kind", ".tb-environment", ".tb-environment-sep", ".tb-name"];
     const nodes = selectors.map(selector => crumb.querySelector(selector));
-    const trigger = workspaceSwitcher();
+    const trigger = agentsControl();
     trigger.focus();
     const assertRetainedAndVisible = () => {
       selectors.forEach((selector, index) => {
@@ -1134,12 +1157,12 @@ describe("review regressions", () => {
     }
     const original = [...bar().querySelectorAll("*")];
     const toolbar = bar();
-    const trigger = workspaceSwitcher();
+    const trigger = agentsControl();
     trigger.focus();
     await support(true);
     expect(bar()).toBe(toolbar);
     expect(original.every(node => node.isConnected && toolbar.contains(node))).toBe(true);
-    expect(workspaceSwitcher()).toBe(trigger);
+    expect(agentsControl()).toBe(trigger);
     expect(document.activeElement).toBe(trigger);
     await support(false);
     expect(bar()).toBe(toolbar);
@@ -1161,37 +1184,182 @@ describe("review regressions", () => {
     expect(foundKeys("project")).toEqual(["dev-1/p1", "dev-1/p2"]);
   });
 
-  it("reorders open workspace rows from new activity without replacing nodes or the focused input", async () => {
+  it("holds open workspace groups still while new activity lands, and leads with it next time", async () => {
     await seed(); await support(true);
     App.route = { name: "project", deviceId: "dev-1", projectId: "p1" }; toolbarRouteChanged();
     const popup = openPicker();
     const input = popup.querySelector(".tb-filter");
     const rows = new Map(groupedRows("[data-workspace]").map(row => [row.dataset.workspace, row]));
-    expect(labels("[data-workspace]")).toEqual(["Other work", "payment-work"]);
+    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
     workshopHolds({ p1: [{ ...payments, last_activity_ms: 30 }, { ...payments, id: "other", workspace_id: "other", name: "Other work", last_activity_ms: 10 }] });
     await refreshFeed();
-    expect(labels("[data-workspace]")).toEqual(["payment-work", "Other work"]);
+    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
     for (const row of groupedRows("[data-workspace]")) expect(row).toBe(rows.get(row.dataset.workspace));
     expect(popup.querySelector(".tb-filter")).toBe(input);
     expect(document.activeElement).toBe(input);
+    agentsControl().click();
+    openPicker();
+    expect(listedWorkspaces()).toEqual(["payment-work", "Other work"]);
   });
 });
 
 
-it("applies new visit order in the open workspace selector while retaining rows and input selection", async () => {
+it("breaks ties by the latest visit, on the next opening and never under the reader", async () => {
   feed = { ...savedFeed, projects: savedFeed.projects.map(project => ({ ...project, environment_id: "env" })) };
   workshopHolds({ p1: [{ ...payments, last_activity_ms: 10 }, { ...payments, id: "other", workspace_id: "other", name: "Other work", last_activity_ms: 10 }] });
   await writeCached({ deviceId: "dev-1", entityId: "", kind: "environment-support" }, { list: true, createProject: true });
   App.route = { name: "project", deviceId: "dev-1", projectId: "p1" }; toolbarRouteChanged();
   await refreshFeed();
-  await writeUiRecord(uiAddress({ view: "navigation", kind: "history", sub: "visits" }), [{ kind: "workspace", key: "dev-1/ws-1", at: NOW - 1 }]);
-  const popup = openPicker();
-  const input = popup.querySelector(".tb-filter");
-  await vi.waitFor(() => expect(labels("[data-workspace]")).toEqual(["payment-work", "Other work"]));
+  const visit = (key, at) => writeUiRecord(uiAddress({ view: "navigation", kind: "history", sub: "visits" }), [{ kind: "workspace", key, at }]);
+  const reopened = () => {
+    if (menu()) agentsControl().click();
+    openPicker();
+    return listedWorkspaces();
+  };
+  await visit("dev-1/ws-1", NOW - 1);
+  await vi.waitFor(() => expect(reopened()).toEqual(["payment-work", "Other work"]));
   const rows = groupedRows("[data-workspace]");
-  await writeUiRecord(uiAddress({ view: "navigation", kind: "history", sub: "visits" }), [{ kind: "workspace", key: "dev-1/other", at: NOW }]);
-  await vi.waitFor(() => expect(labels("[data-workspace]")).toEqual(["Other work", "payment-work"]));
-  expect(groupedRows("[data-workspace]")).toEqual([rows[1], rows[0]]);
-  expect(popup.querySelector(".tb-filter")).toBe(input);
-  expect(document.activeElement).toBe(input);
+  await visit("dev-1/other", NOW);
+  await new Promise((done) => setTimeout(done, 50));
+  expect(groupedRows("[data-workspace]")).toEqual(rows);
+  expect(document.activeElement).toBe(menu().querySelector(".tb-filter"));
+  expect(reopened()).toEqual(["Other work", "payment-work"]);
+});
+
+describe("the agents in the menu", () => {
+  const person = (id, name, fields = {}) => ({ id, name, provider: "claude", state: "idle", watched: true, last_message_at: ago(100), ...fields });
+  const holds = (projectAgents, workspaceAgents) => {
+    const inWorkspaces = Object.entries(workspaceAgents);
+    feed = {
+      ...savedFeed,
+      projects: savedFeed.projects.map((project) => project.id === "p1"
+        ? { ...project, entity_id: "own-run", projectRoster: { agents: projectAgents, pinned_agent_id: "lead" } } : project),
+      runs: inWorkspaces.map(([id, agents]) => ({ entity_id: `run-${id}`, project_id: "p1", deviceId: "dev-1", projectKey: "dev-1/p1", agents })),
+    };
+    workshopHolds({ p1: inWorkspaces.map(([id]) => ({ ...payments, id, workspace_id: id, entity_id: `run-${id}`, name: id === "ws-1" ? "payment-work" : id })) });
+  };
+  const seed = () => holds(
+    [person("late", "Late arrival", { last_message_at: ago(1) }), person("lead", "Coordinator"), person("quiet", "Quiet helper", { watched: false })],
+    {
+      "ws-1": [person("builder", "Builder", { working: true, unread_count: 2 })],
+      busy: [person("tester", "Tester", { last_message_at: ago(5) }), person("shade", "Shade", { watched: false, last_message_at: ago(1) })],
+      hidden: [person("ghost", "Ghost", { watched: false, last_message_at: ago(50) })],
+    },
+  );
+  const listed = () => groupedRows(".tb-agents-heading, .tb-workspace-group, .tb-agent-row").map((row) => row.querySelector(".mt").textContent);
+  const checkbox = () => menu().querySelector("[data-background-agents]");
+  const agentRow = (name) => groupedRows(".tb-agent-row").find((row) => row.querySelector(".mt").textContent === name);
+  const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  beforeEach(async () => { seed(); await standOnWorkspace(); });
+  afterAll(() => { feed = savedFeed; });
+
+  const FOREGROUND = ["Project agents", "Coordinator", "Late arrival", "payment-work", "Builder", "busy", "Tester", "hidden"];
+
+  it("lists project agents, then the current workspace, then the others by activity", () => {
+    openPicker();
+    expect(listed()).toEqual(FOREGROUND);
+    expect(groupedRows("[data-workspace]").map((link) => link.textContent.trim())).toEqual(["Open", "Open", "Open"]);
+    expect(groupedRows("[data-workspace]")[1].getAttribute("aria-label")).toBe("Open workspace busy");
+    expect(agentRow("Builder").textContent).toContain("Working");
+    expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
+  });
+
+  it("shows background agents only when asked, keeps every group in place, and forgets on closing", () => {
+    openPicker();
+    expect(checkbox().checked).toBe(false);
+    expect(checkbox().closest("label").textContent.trim()).toBe("Show background agents");
+    const box = checkbox();
+    box.focus();
+    box.click();
+    expect(listed()).toEqual(["Project agents", "Coordinator", "Late arrival", "Quiet helper",
+      "payment-work", "Builder", "busy", "Shade", "Tester", "hidden", "Ghost"]);
+    expect(checkbox()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    box.click();
+    expect(listed()).toEqual(FOREGROUND);
+    box.click();
+    agentsControl().click();
+    openPicker();
+    expect(checkbox().checked).toBe(false);
+  });
+
+  it("opens an agent's conversation and leaves the page where it is", () => {
+    const standing = App.route;
+    openPicker();
+    expect(routeFromHash(agentRow("Tester").getAttribute("href"))).toMatchObject({ name: "workspace", workspaceId: "busy", agent: "tester" });
+    agentRow("Tester").click();
+    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "chat", agentId: "tester", workspaceId: "busy" }));
+    expect(menu()).toBeNull();
+    expect(App.route).toBe(standing);
+  });
+
+  it("leaves a modified click on an agent to the browser", () => {
+    openPicker();
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+    window.addEventListener("click", (event) => { expect(event.defaultPrevented).toBe(false); event.preventDefault(); }, { once: true });
+    agentRow("Tester").dispatchEvent(click);
+    expect(openConversation).not.toHaveBeenCalled();
+    expect(menu()).not.toBeNull();
+  });
+
+  it("opens a workspace none of whose agents are shown", async () => {
+    openPicker().querySelector('[data-workspace="dev-1/hidden"]').click();
+    await waitMenuClosed();
+    await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject({ name: "workspace", workspaceId: "hidden" }));
+  });
+
+  it("searches agents and workspaces, and Enter opens what the words name", async () => {
+    openPicker();
+    searchPicker("tester");
+    expect(listed()).toEqual(["busy", "Tester"]);
+    press("Enter");
+    expect(openConversation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "tester" }));
+    openPicker();
+    searchPicker("busy");
+    expect(listed()).toEqual(["busy", "Tester"]);
+    press("Enter");
+    await vi.waitFor(() => expect(routeFromHash(location.hash)).toMatchObject({ workspaceId: "busy" }));
+  });
+
+  it("points a hidden match at the checkbox and keeps its workspace open to choose", () => {
+    openPicker();
+    searchPicker("ghost");
+    expect(listed()).toEqual(["hidden"]);
+    expect(groupedRows("[data-workspace]")).toHaveLength(1);
+    expect(menu().querySelector(".tb-none").textContent).toBe("1 background agent matches. Select “Show background agents” to see it.");
+    checkbox().click();
+    expect(listed()).toEqual(["hidden", "Ghost"]);
+    expect(menu().querySelector(".tb-none")).toBeNull();
+    searchPicker("nothing like it");
+    expect(menu().querySelector(".tb-none").textContent).toBe("No agent or workspace by that name.");
+  });
+
+  it("updates an agent in place under a focused row, and appends one that arrives", async () => {
+    openPicker();
+    const row = agentRow("Builder");
+    row.focus();
+    holds(
+      [person("late", "Late arrival"), person("lead", "Coordinator")],
+      {
+        "ws-1": [person("newer", "Newcomer", { last_message_at: ago(0) }), person("builder", "Builder", { state: "ended", ended_at: ago(0) })],
+        busy: [person("tester", "Tester")],
+        hidden: [person("ghost", "Ghost", { last_message_at: ago(0) })],
+      },
+    );
+    await refreshFeed();
+    expect(listed()).toEqual(["Project agents", "Coordinator", "Late arrival", "payment-work", "Builder", "Newcomer", "busy", "Tester", "hidden", "Ghost"]);
+    expect(agentRow("Builder")).toBe(row);
+    expect(row.textContent).toContain("Ended");
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("walks agents and Open buttons with the arrow keys", () => {
+    openPicker();
+    const walked = [];
+    for (let step = 0; step < 4; step += 1) {
+      press("ArrowDown");
+      walked.push(document.activeElement.getAttribute("aria-label") || document.activeElement.querySelector(".mt").textContent);
+    }
+    expect(walked).toEqual(["Coordinator", "Late arrival", "Open workspace payment-work", "Builder"]);
+  });
 });

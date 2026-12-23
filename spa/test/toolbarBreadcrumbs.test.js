@@ -11,6 +11,15 @@ describe("URL-owned toolbar ancestry", () => {
     expect(crumbs.leaf).toMatchObject({ label: "#542", hash, current: true });
     expect(crumbs.project.current).toBe(false);
   });
+  it("links the workspace name to the workspace itself, current except on one of its tasks", () => {
+    const onTask = toolbarBreadcrumbs({ route: workspace, project: "Build", label: "Child" }).workspace;
+    expect(onTask).toMatchObject({ label: "Child", current: false });
+    expect(onTask.route).toEqual({ name: "workspace", deviceId: "device", projectId: "project", workspaceId: "child" });
+    const face = { ...workspace, tab: "files", taskId: undefined };
+    const hash = `${hashFromRoute(face)}&fixture=preserve`;
+    expect(toolbarBreadcrumbs({ route: face, currentHash: hash, project: "Build", label: "Child" }).workspace)
+      .toEqual({ label: "Child", current: true, route: face, hash });
+  });
   it("uses the project URL host regardless of task workspace metadata", () => {
     const route = { name: "trackerTask", deviceId: "other", projectId: "project", taskId: "task" };
     const crumbs = toolbarBreadcrumbs({ route, project: "Build", task: { number: 542, workspace_id: "child" } });

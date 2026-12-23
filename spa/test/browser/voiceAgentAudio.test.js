@@ -3,10 +3,10 @@ import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 
 const browser = await useLayoutSession();
 
-it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
+it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium at %i Hz", async (nativeRate) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
-    await page.evaluate(() => {
+    await page.evaluate((sampleRate) => {
       const { startVoiceAudio } = window.__layoutModules.voiceAudio;
       const button = document.createElement("button");
       button.textContent = "Start";
@@ -15,7 +15,7 @@ it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
       let context, tone, track, analyser;
       class MeasuredContext extends AudioContext {
         constructor(options) {
-          super(options);
+          super({ ...options, sampleRate });
           context = this;
         }
       }
@@ -43,17 +43,21 @@ it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
         button.onclick = async () => {
           let captureDuringPlayback = false;
           let observedOutput = false;
+          let captureCount = 0;
+          let reopened;
           const credits = [];
           const done = Promise.withResolvers();
           const audio = startVoiceAudio({
             Context: MeasuredContext, WorkletNode: MeasuredWorklet, mediaDevices,
             onFailure: (code) => done.reject(new Error(code)),
             onCapture(pcm) {
+              captureCount++;
               const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
               let crossings = 0;
               for (let offset = 2; offset < pcm.length; offset += 2) {
                 if (samples.getInt16(offset, true) > 0 && samples.getInt16(offset - 2, true) <= 0) crossings++;
               }
+              if (reopened) { reopened.resolve(crossings); return; }
               if (crossings < 38 || crossings > 42) return;
               if (credits.length < 3) captureDuringPlayback = true;
               if (credits.length === 3) done.resolve();
@@ -76,6 +80,19 @@ it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
               if (!audio.play(pcm, i)) throw new Error("playback reservation refused");
             }
             await done.promise;
+            audio.setCapture(false);
+            const countWhenClosed = captureCount;
+            tone.frequency.value = 2000;
+            await new Promise((resolve) => setTimeout(resolve, 90));
+            if (captureCount !== countWhenClosed) throw new Error("Muted capture reached the renderer");
+            reopened = Promise.withResolvers();
+            audio.setCapture(true);
+            const firstLiveCrossings = await Promise.race([reopened.promise, new Promise((_, reject) => {
+              setTimeout(() => reject(new Error("Capture did not reopen")), 500);
+            })]);
+            if (firstLiveCrossings < 78 || firstLiveCrossings > 82) {
+              throw new Error("Pre-mute audio reached the reopened capture block");
+            }
             tone.stop();
             audio.stop();
             resolve({ captureDuringPlayback, observedOutput, credits, rate: context.sampleRate, trackState: track.readyState });
@@ -88,11 +105,11 @@ it("moves synthetic audio through Chromium's 24 kHz worklets", async () => {
           }
         };
       });
-    });
+    }, nativeRate);
     await page.getByRole("button", { name: "Start" }).click();
     await expect(page.evaluate(() => globalThis.voiceTest)).resolves.toEqual({
       captureDuringPlayback: true, observedOutput: true, credits: [[0, true], [1, true], [2, true]],
-      rate: 24_000, trackState: "ended",
+      rate: nativeRate, trackState: "ended",
     });
   });
 }, 20_000);

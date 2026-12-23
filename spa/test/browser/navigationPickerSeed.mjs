@@ -27,9 +27,14 @@ export async function mountNavigationPicker(page, basePath, options = {}) {
     ]);
     window.__navigationPickerFixture = { deviceId, projects, workspaces };
   });
-  if (!options.longNames) {
-    await page.waitForFunction(() => document.querySelector("[data-project-return]")?.textContent.includes("Workshop"));
-  }
+  await page.waitForFunction(() => {
+    let ready = false;
+    const unsubscribe = window.__layoutModules.feed.subscribeFeed(({ workspaces }) => {
+      ready = workspaces.some((row) => row.workspaceKey === "away-device/release");
+    });
+    unsubscribe();
+    return ready;
+  });
 }
 
 export async function tickNavigationPicker(page, { remove = false } = {}) {

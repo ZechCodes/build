@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
+import tools from "../../fixtures/api/voice/tools.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 
 const ticket = "A".repeat(43);
@@ -23,7 +24,7 @@ class Socket extends EventTarget {
   }
 }
 
-function fixture() {
+function fixture(callbacks = {}) {
   const signal = new AbortController();
   const socket = new Socket();
   const createWebSocket = vi.fn(() => socket);
@@ -33,7 +34,7 @@ function fixture() {
   const ready = openVoiceWebSocket({
     url: voiceWebSocketUrl("https://bridge.example", "https://app.example"),
     issueTicket: async () => ticket, createWebSocket, signal: signal.signal, isCurrent: () => true,
-    onAudio, onCut, onEnd,
+    onAudio, onCut, onEnd, ...callbacks,
   });
   void ready.catch(() => {});
   return { ready, signal, socket, createWebSocket, onAudio, onCut, onEnd };
@@ -123,4 +124,45 @@ describe("Voice WSS", () => {
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
   });
 
+});
+
+describe("Voice tool frames", () => {
+  it("returns one bounded result for the matching call", async () => {
+    const onToolCall = vi.fn(async () => ({ tasks: [] }));
+    const f = fixture({ tools: tools.definitions, onToolCall });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    await vi.waitFor(() => expect(f.socket.sent).toEqual([frame(0, tools.result)]));
+    expect(onToolCall).toHaveBeenCalledWith({
+      id: "call_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
+    });
+    f.socket.receive(frame(2, tools.call));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+    expect(onToolCall).toHaveBeenCalledTimes(1);
+    stream.close();
+  });
+
+  it("invalidates a pending call before its result returns", async () => {
+    const answer = Promise.withResolvers();
+    const onToolRetired = vi.fn();
+    const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    f.socket.receive(frame(2, tools.retired));
+    answer.resolve({ tasks: [] });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onToolRetired).toHaveBeenCalledWith("call_1", "cancelled");
+    expect(f.socket.sent).toEqual([]);
+    stream.close();
+  });
+
+  it.each([{}, { tools: tools.definitions }])("refuses an unoffered call", async (options) => {
+    const onToolCall = vi.fn();
+    const f = fixture({ ...options, onToolCall });
+    await handshake(f);
+    f.socket.receive(frame(1, { ...tools.call, name: "set_voice_settings" }));
+    expect(onToolCall).not.toHaveBeenCalled();
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+  });
 });

@@ -41,6 +41,7 @@ use crate::{
         },
         policy::{self, SocketOrigin},
     },
+    voice::{ToolDefinitions, TOOL_REQUEST_BYTES},
 };
 
 pub(super) const TICKET_PATH: &str = "/v1/voice-tickets";
@@ -51,7 +52,7 @@ const MAX_FAMILY_PENDING: usize = 8;
 const ISSUE_INTERVAL: Duration = Duration::from_secs(1);
 const ISSUE_BURST: u32 = 8;
 const TICKET_BYTES: usize = 32;
-const REQUEST_BYTES: usize = 256;
+const REQUEST_BYTES: usize = TOOL_REQUEST_BYTES;
 type DigestBytes = [u8; TICKET_BYTES];
 
 pub(super) struct VoiceTickets {
@@ -88,6 +89,7 @@ struct PendingTicket {
     expires: Instant,
     predecessor: Option<EventBinding>,
     mint_live: Arc<AtomicBool>,
+    tools: ToolDefinitions,
 }
 
 impl PendingTicket {
@@ -302,6 +304,7 @@ fn bind(
         }),
         accepting: state.accepting.clone(),
         socket_permit: Arc::new(socket_permit),
+        tools: ticket.tools.clone(),
     })
 }
 
@@ -374,6 +377,7 @@ struct VoiceAdmission {
     proof: Arc<VoiceProof>,
     accepting: Arc<AtomicBool>,
     socket_permit: Arc<OwnedSemaphorePermit>,
+    tools: ToolDefinitions,
 }
 
 impl VoiceAdmission {
@@ -422,6 +426,8 @@ impl Drop for VoiceAdmission {
 #[serde(deny_unknown_fields)]
 struct IssueRequest {
     opening_generation: String,
+    #[serde(default)]
+    tools: ToolDefinitions,
 }
 
 pub(super) async fn create(State(state): State<HttpState>, request: Request) -> Response {
@@ -478,6 +484,7 @@ async fn issue_response(
         &opening,
         authority,
         initiating_origin,
+        body.tools,
         model_busy,
     )?;
     Ok(issue_output(opening, output, issued))
@@ -495,6 +502,7 @@ fn mint(
     opening: &ResourceOpening,
     authority: VerifiedAuthority,
     origin: String,
+    tools: ToolDefinitions,
     model_busy: impl FnOnce() -> bool,
 ) -> HttpResult<IssuedTicket> {
     let mut registry = tickets.registry.lock().unwrap();
@@ -522,6 +530,7 @@ fn mint(
                 expires,
                 predecessor: None,
                 mint_live: live.clone(),
+                tools,
             };
             if !state.accepting.load(Ordering::SeqCst) || !ticket.is_live(now) {
                 return Err(invalid());
@@ -618,7 +627,7 @@ fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult<Respo
                     tokio::select! {
                         biased;
                         _ = run.ended() => {},
-                        _ = service.run(socket, model_permit, || run.is_live()) => {},
+                        _ = service.run(socket, model_permit, run.tools.clone(), || run.is_live()) => {},
                     }
                 })
             },

@@ -86,7 +86,8 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
   return {
     voiceSupport,
     async openVoice(options) {
-      if (!voiceSupport()) throw httpFailure("voice_unavailable");
+      const support = voiceSupport();
+      if (!support) throw httpFailure("voice_unavailable");
       options.signal?.throwIfAborted();
       if (previous && !previous.signal.aborted) throw httpFailure("busy");
       const attempt = new AbortController();
@@ -98,7 +99,7 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
       previous = { signal, retire };
       const finish = (code) => { retire(); options.onEnd?.(code); };
       try {
-        return await endpoint.openVoice(opening, { ...options, signal, onEnd: finish });
+        return await endpoint.openVoice(opening, { ...options, tools: support.tools ? options.tools : undefined, signal, onEnd: finish });
       } catch (error) {
         retire(); throw error;
       }

@@ -1,6 +1,7 @@
 import { canonicalBridgeOrigin, httpFailure } from "../httpEndpoint.js";
 
 export const VOICE_CAPABILITY = "voice.duplex.v1";
+export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -26,7 +27,8 @@ function matchedVoiceGreeting(opening, greeting) {
   const accepted = voiceGreetingSupport(greeting);
   if (!offered || offered.model !== accepted?.model) return null;
   if (typeof opening.bridge_epoch !== "string" || !opening.bridge_epoch || opening.bridge_epoch !== greeting.bridge_epoch) return null;
-  return accepted;
+  const tools = [opening, greeting].every(({ capabilities }) => capabilities.includes(VOICE_TOOLS_CAPABILITY));
+  return tools ? { ...accepted, tools } : accepted;
 }
 
 export function voiceWebSocketUrl(origin, callerOrigin) {

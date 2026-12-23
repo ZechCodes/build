@@ -55,18 +55,19 @@ export function createBrowserVoiceAccess({
     }
   }
 
-  async function dial(held, { onAudio, onCut, onEnd }, { signal, isCurrent, release }) {
+  async function dial(held, { onAudio, onCut, onEnd, tools, onToolCall, onToolRetired }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
     const { session_id, opening_generation } = held;
+    const enabledTools = voiceOpeningSupport(held)?.tools && tools?.length ? tools : undefined;
     const issueTicket = (requestSignal) => {
       if (!isCurrent()) throw httpFailure("scope_ended");
-      return json("/v1/voice-tickets", "POST", { opening_generation }, {
+      return json("/v1/voice-tickets", "POST", { opening_generation, ...(enabledTools && { tools: enabledTools }) }, {
         signal: requestSignal, timeoutMs: 5000, extra: { "X-Build-Session": session_id },
         read: (response, maxBytes) => readVoiceTicket(response, maxBytes, opening_generation, now),
       });
     };
-    return openVoiceWebSocket({ url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut,
+    return openVoiceWebSocket({ url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut, tools: enabledTools, onToolCall, onToolRetired,
       onEnd: (code) => { release(); onEnd?.(code); } });
   }
 

@@ -1,4 +1,5 @@
 import { VOICE_PROTOCOL } from "./descriptor.js";
+import { createToolFrames, toolFrame } from "./toolFrames.js";
 
 const FRAME_BYTES = 16 * 1024;
 const SEND_BYTES = 12 * 1024;
@@ -96,17 +97,18 @@ function wireState({ onAudio, onCut, finish }) {
 
 export async function openVoiceWebSocket({
   url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {},
+  tools, onToolCall, onToolRetired,
 }) {
   const ticket = await issueTicket(signal);
   if (signal?.aborted || !isCurrent()) throw new Error("scope_ended");
   if (typeof ticket !== "string" || !ticketShape.test(ticket)) badFrame();
   return attachVoiceSocket(
     createWebSocket(url, [VOICE_PROTOCOL, `ticket.${ticket}`]),
-    { signal, isCurrent, onAudio, onCut, onEnd },
+    { signal, isCurrent, onAudio, onCut, onEnd, tools, onToolCall, onToolRetired },
   );
 }
 
-function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd }) {
+function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, tools, onToolCall, onToolRetired }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -119,6 +121,7 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd })
   function finish(code, notify = true) {
     if (closed) return false;
     closed = true;
+    toolState.close();
     clearInterval(heartbeat);
     clearTimeout(watchdog);
     signal?.removeEventListener("abort", abort);
@@ -134,6 +137,7 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd })
 
   const state = wireState({ onAudio, onCut, finish });
   const live = () => !closed && !signal?.aborted && isCurrent();
+  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
   const abort = () => finish("scope_ended");
   const lost = () => finish("connection_lost");
   const watch = () => {
@@ -173,8 +177,9 @@ function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd })
       const frame = decodeFrame(event.data, stream, incoming);
       incoming += 1;
       watch();
-      if (stream) state.receive(frame, send);
-      else accept(frame);
+      if (!stream) accept(frame);
+      else if (toolFrame(frame)) toolState.receive(frame, only, send);
+      else state.receive(frame, send);
     } catch {
       finish("protocol");
     }

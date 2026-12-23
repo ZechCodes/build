@@ -72,7 +72,14 @@ async fn voice_passes_marked_audio_while_app_lock_is_held() {
         let task = tokio::spawn(async move {
             let permit = service.reserve().unwrap();
             let mut socket = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
-            service.run(&mut socket, permit, || true).await;
+            service
+                .run(
+                    &mut socket,
+                    permit,
+                    super::ToolDefinitions::default(),
+                    || true,
+                )
+                .await;
             assert!(!service.is_busy());
         });
         let mut browser = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
@@ -107,4 +114,60 @@ async fn voice_passes_marked_audio_while_app_lock_is_held() {
 
     release.send(()).unwrap();
     holder.join().unwrap();
+}
+
+#[test]
+fn voice_tool_contract_binds_result_to_one_live_call() {
+    use super::tools::{PendingCalls, ToolCall, ToolDefinitions};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/api/voice/tools.json")).unwrap();
+    let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
+    let offered = tools.provider_schema();
+    assert_eq!(offered[0]["name"], "find_tasks");
+    assert_eq!(offered[0]["type"], "function");
+    assert!(serde_json::from_value::<ToolDefinitions>(json!([
+        fixture["definitions"][0],
+        fixture["definitions"][0]
+    ]))
+    .is_err());
+
+    let stream = Uuid::new_v4();
+    let mut wire = Wire::new(stream);
+    let mut result = fixture["result"].clone();
+    result["v"] = json!(1);
+    result["stream"] = json!(stream.to_string());
+    result["seq"] = json!(0);
+    let ClientFrame::ToolResult(result) =
+        wire.receive(&serde_json::to_vec(&result).unwrap()).unwrap()
+    else {
+        panic!("expected tool result");
+    };
+    let mut calls = PendingCalls::default();
+    let now = Instant::now();
+    assert!(calls.accept_result(&result, now).is_err());
+    let call = ToolCall {
+        turn: 1,
+        response_id: "resp_1".into(),
+        call_id: "call_1".into(),
+        name: "find_tasks".into(),
+        arguments: json!({"query":"Layout"}).as_object().unwrap().clone(),
+    };
+    calls.open(&call, now).unwrap();
+    assert!(calls.accept_result(&result, now).is_ok());
+    assert!(calls.accept_result(&result, now).is_err());
+    assert!(calls.open(&call, now).is_err());
+
+    let expired = ToolCall {
+        call_id: "call_2".into(),
+        ..call
+    };
+    calls.open(&expired, now).unwrap();
+    let mut result = result;
+    result.call_id = "call_2".into();
+    let late = now + Duration::from_secs(13);
+    assert!(calls.accept_result(&result, late).is_err());
+    assert_eq!(calls.retire_expired(late), vec!["call_2"]);
 }

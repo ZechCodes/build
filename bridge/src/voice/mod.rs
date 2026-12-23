@@ -4,6 +4,7 @@ mod config;
 mod edgeinstant;
 mod output;
 mod slot;
+mod tools;
 mod wire;
 
 #[cfg(test)]
@@ -27,6 +28,9 @@ use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, Pro
 use output::Output;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
+pub use tools::ToolDefinitions;
+pub(crate) use tools::TOOL_REQUEST_BYTES;
+use tools::{PendingCalls, ToolCall, CALL_TIMEOUT_MS};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_SAMPLES};
 
 const LEASE: Duration = Duration::from_secs(6);
@@ -72,6 +76,7 @@ impl VoiceService {
         &self,
         socket: &mut WebSocketStream<S>,
         _permit: VoicePermit,
+        tools: ToolDefinitions,
         is_live: impl Fn() -> bool + Send + Sync,
     ) where
         S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -81,7 +86,7 @@ impl VoiceService {
             wire: Wire::new(Uuid::new_v4()),
             is_live,
         };
-        if let Err(error) = connect_and_run(&mut peer, self.config.port).await {
+        if let Err(error) = connect_and_run(&mut peer, self.config.port, tools).await {
             if let Some(code) = error.notice() {
                 let _ = peer.send(ServerFrame::Error { code }).await;
             }
@@ -155,6 +160,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool> Peer<'_, S, F> {
 async fn connect_and_run<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     port: u16,
+    tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
     let (mut input, mut output) = tokio::select! {
@@ -162,7 +168,7 @@ async fn connect_and_run<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect(port) => result?,
+        result = edgeinstant::connect(port, tools) => result?,
     };
     peer.send(ServerFrame::Ready).await?;
     drive(peer, &mut input, &mut output).await
@@ -211,6 +217,7 @@ struct Flow {
     cut: Option<PendingCut>,
     heartbeat: Instant,
     output: Output,
+    calls: PendingCalls,
 }
 
 impl Flow {
@@ -222,6 +229,7 @@ impl Flow {
             cut: None,
             heartbeat: Instant::now(),
             output: Output::new(),
+            calls: PendingCalls::default(),
         }
     }
 
@@ -267,6 +275,13 @@ impl Flow {
                 input.truncate(&cut.interruption, samples).await?;
                 Ok(())
             }
+            ClientFrame::ToolResult(result) => {
+                self.control_rate.spend()?;
+                self.calls.accept_result(&result, Instant::now())?;
+                peer.check()?;
+                input.tool_result(result).await?;
+                Ok(())
+            }
             ClientFrame::Heartbeat => {
                 self.control_rate.spend()?;
                 self.heartbeat = Instant::now();
@@ -287,6 +302,7 @@ impl Flow {
                     return Err(Failure::Protocol);
                 }
                 self.output.cut();
+                self.retire_through(peer, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })
@@ -297,8 +313,39 @@ impl Flow {
                 });
                 Ok(())
             }
-            ProviderEvent::Finished { turn: _turn } => Ok(()),
+            ProviderEvent::Tool(call) => self.tool(peer, call).await,
+            ProviderEvent::Finished {
+                turn,
+                cancelled: true,
+            } => self.retire_through(peer, turn).await,
+            ProviderEvent::Finished {
+                cancelled: false, ..
+            } => Ok(()),
         }
+    }
+
+    async fn tool<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        call: ToolCall,
+    ) -> Result<(), Failure> {
+        self.calls.open(&call, Instant::now())?;
+        peer.send(ServerFrame::ToolCall {
+            response_id: &call.response_id,
+            call_id: &call.call_id,
+            name: &call.name,
+            arguments: &call.arguments,
+            remaining_ms: CALL_TIMEOUT_MS,
+        })
+        .await
+    }
+
+    async fn retire_through<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        turn: u64,
+    ) -> Result<(), Failure> {
+        send_retirements(peer, self.calls.retire_through(turn), "cancelled").await
     }
 
     async fn play<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
@@ -332,6 +379,9 @@ async fn drive<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
         tokio::select! {
             () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
             () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),
+            () = at(flow.calls.next_deadline()) => {
+                send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
+            }
             incoming = peer.socket.next() => {
                 let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
                 flow.inbound(peer, input, message).await?;
@@ -347,4 +397,16 @@ async fn at(deadline: Option<Instant>) {
         Some(deadline) => sleep_until(deadline).await,
         None => std::future::pending().await,
     }
+}
+
+async fn send_retirements<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    ids: Vec<String>,
+    reason: &'static str,
+) -> Result<(), Failure> {
+    for call_id in &ids {
+        peer.send(ServerFrame::ToolRetired { call_id, reason })
+            .await?;
+    }
+    Ok(())
 }

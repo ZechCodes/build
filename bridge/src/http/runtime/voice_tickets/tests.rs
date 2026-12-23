@@ -491,7 +491,7 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(owner["greeting"]["voice"]["adapter"], "edgeinstant");
     assert_eq!(
         owner["greeting"]["capabilities"],
-        json!(["voice.duplex.v1"])
+        json!(["voice.duplex.v1", "voice.tools.v1"])
     );
     assert_eq!(
         owner["transport"]["voice_websocket"],
@@ -550,7 +550,7 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(rotated["opening_generation"], owner["opening_generation"]);
     assert_eq!(
         rotated["greeting"]["capabilities"],
-        json!(["voice.duplex.v1"])
+        json!(["voice.duplex.v1", "voice.tools.v1"])
     );
 
     crate::voice::send_synthetic_response(&mut provider, 97).await;

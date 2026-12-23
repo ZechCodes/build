@@ -1,0 +1,35 @@
+{
+  "definitions": [
+    {
+      "name": "find_tasks",
+      "description": "Find task titles",
+      "parameters": {
+        "type": "object",
+        "properties": { "query": { "type": "string" } },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "call": {
+    "kind": "response.function_call_arguments.done",
+    "response_id": "resp_1",
+    "call_id": "call_1",
+    "name": "find_tasks",
+    "arguments": { "query": "Layout" },
+    "remaining_ms": 12000
+  },
+  "result": {
+    "kind": "conversation.item.create",
+    "item": {
+      "type": "function_call_output",
+      "call_id": "call_1",
+      "output": "{\"tasks\":[]}"
+    }
+  },
+  "retired": {
+    "kind": "build.call_retired",
+    "call_id": "call_1",
+    "reason": "cancelled"
+  }
+}

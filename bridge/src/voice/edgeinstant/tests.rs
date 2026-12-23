@@ -66,6 +66,14 @@ impl Callback for ProviderUpgrade {
 // A synthetic fixed-address provider with the media sizes and event order seen
 // in the lab's spoken overlap trace. Only generated marker PCM enters the test.
 async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    synthetic_with_tools(update, &ToolDefinitions::default()).await
+}
+
+async fn synthetic_with_tools(
+    update: Value,
+    tools: &ToolDefinitions,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    let schema = tools.provider_schema();
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let task = tokio::spawn(async move {
@@ -81,8 +89,8 @@ async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>
         .await;
         let setup = receive(&mut socket).await;
         assert_eq!(setup["type"], "session.update");
-        assert_eq!(setup["session"]["tool_choice"], "none");
-        assert_eq!(setup["session"]["tools"], json!([]));
+        assert_eq!(setup["session"]["tool_choice"], tool_choice(&schema));
+        assert_eq!(setup["session"]["tools"], json!(schema));
         assert_eq!(
             setup["session"]["audio"]["input"]["format"],
             json!({"type":"audio/pcm","rate":24000})
@@ -121,7 +129,7 @@ pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStre
 
 async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {
     let (port, synthetic) = synthetic_provider().await;
-    let (input, output) = connect(port).await.unwrap();
+    let (input, output) = connect(port, ToolDefinitions::default()).await.unwrap();
     (input, output, synthetic.await.unwrap())
 }
 
@@ -201,7 +209,10 @@ async fn synthetic_duplex_round_trip_and_barge_in() {
     .await;
     assert_eq!(
         output.recv().await.unwrap(),
-        ProviderEvent::Finished { turn: 1 }
+        ProviderEvent::Finished {
+            turn: 1,
+            cancelled: true
+        }
     );
 }
 
@@ -241,7 +252,10 @@ async fn synthetic_zero_cut_can_resume_with_its_own_turn_and_offsets() {
     .await;
     assert_eq!(
         output.recv().await.unwrap(),
-        ProviderEvent::Finished { turn: 1 }
+        ProviderEvent::Finished {
+            turn: 1,
+            cancelled: true
+        }
     );
 
     begin_assistant(&mut socket, 2).await;
@@ -297,7 +311,9 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         let listener = listener().await;
         let port = listener.local_addr().unwrap().port();
         let upstream = tokio::spawn(async move { readiness(&listener, status).await });
-        assert!(matches!(connect(port).await, Err(error) if error == expected));
+        assert!(
+            matches!(connect(port, ToolDefinitions::default()).await, Err(error) if error == expected)
+        );
         upstream.await.unwrap();
     }
     let listener = listener().await;
@@ -308,7 +324,10 @@ async fn refuses_redirects_and_distinguishes_readiness_from_busy() {
         let result = accept_hdr_async(stream, ProviderUpgrade { busy: true }).await;
         assert!(result.is_err());
     });
-    assert!(matches!(connect(port).await, Err(ProviderError::Busy)));
+    assert!(matches!(
+        connect(port, ToolDefinitions::default()).await,
+        Err(ProviderError::Busy)
+    ));
     upstream.await.unwrap();
 }
 
@@ -319,7 +338,10 @@ async fn refuses_unconfirmed_or_ignored_setup() {
         json!({"type":"session.updated","session":settings(16000)}),
     ] {
         let (port, upstream) = synthetic(update).await;
-        assert!(matches!(connect(port).await, Err(ProviderError::Protocol)));
+        assert!(matches!(
+            connect(port, ToolDefinitions::default()).await,
+            Err(ProviderError::Protocol)
+        ));
         upstream.await.unwrap();
     }
 }
@@ -346,4 +368,58 @@ async fn rejects_gaps_malformed_media_and_provider_tools() {
         send(&mut socket, event).await;
         assert_eq!(output.recv().await, Err(ProviderError::Protocol));
     }
+}
+
+#[tokio::test]
+async fn translates_the_offered_runtime_call_and_sends_its_result() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
+    let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
+    let mut configured = settings(24000);
+    configured["tools"] = json!(tools.provider_schema());
+    configured["tool_choice"] = json!("auto");
+    let (port, provider) = synthetic_with_tools(
+        json!({"type":"session.updated","session":configured}),
+        &tools,
+    )
+    .await;
+    let (mut input, mut output) = connect(port, tools).await.unwrap();
+    let mut provider = provider.await.unwrap();
+    send(
+        &mut provider,
+        json!({
+            "type":"response.output_item.added","turn":1,"response_id":"resp_1","output_index":0,
+            "item":{"type":"message","role":"assistant","id":"message_1"}
+        }),
+    )
+    .await;
+    send(
+        &mut provider,
+        json!({
+            "type":"response.output_item.added","turn":1,"response_id":"resp_1","output_index":1,
+            "item":{"type":"function_call","id":"item_1","name":"find_tasks","call_id":"call_1"}
+        }),
+    )
+    .await;
+    send(
+        &mut provider,
+        json!({
+            "type":"response.function_call_arguments.done","turn":1,"response_id":"resp_1",
+            "output_index":1,"item_id":"item_1","name":"find_tasks","call_id":"call_1",
+            "arguments":fixture["call"]["arguments"].to_string()
+        }),
+    )
+    .await;
+    let ProviderEvent::Tool(call) = output.recv().await.unwrap() else {
+        panic!("expected call");
+    };
+    assert_eq!(call.arguments.get("query"), Some(&json!("Layout")));
+    let result = serde_json::from_value(fixture["result"]["item"].clone()).unwrap();
+    input.tool_result(result).await.unwrap();
+    assert_eq!(
+        receive(&mut provider).await,
+        json!({
+            "type":"conversation.item.create", "item":fixture["result"]["item"]
+        })
+    );
 }

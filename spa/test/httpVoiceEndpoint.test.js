@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
+import voiceTools from "../../fixtures/api/voice/tools.json";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 
 vi.mock("../src/core/voiceAgent/wss.js", () => ({
@@ -52,6 +53,18 @@ describe("HTTPS voice endpoint", () => {
     expect(adapter).toMatchObject({ url: "wss://bridge.example/v1/voice", createWebSocket });
     await endpoint.close();
     expect(adapter.signal.aborted).toBe(true);
+  });
+
+  it.each([true, false])("sends tool definitions only when the held Opening advertises them: %s", async (tools) => {
+    const greeting = { ...enabled.greeting, capabilities: [...enabled.greeting.capabilities, ...(tools ? ["voice.tools.v1"] : [])] };
+    const { endpoint, fetchImpl } = setup({ held: { ...enabled, greeting } });
+    const held = await endpoint.open("range");
+    await endpoint.openVoice(held, { ...voiceOptions(), tools: voiceTools.definitions });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({
+      opening_generation: "generation", ...(tools && { tools: voiceTools.definitions }),
+    });
+    expect(vi.mocked(openVoiceWebSocket).mock.calls[0][0].tools).toEqual(tools ? voiceTools.definitions : undefined);
+    await endpoint.close();
   });
 
   it.each([

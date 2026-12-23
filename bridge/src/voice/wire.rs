@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::tools::ToolResult;
+
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
 pub(super) const BLOCK_SAMPLES: usize = 960;
 pub(super) const BLOCK_BYTES: usize = 2 * BLOCK_SAMPLES;
@@ -21,12 +23,15 @@ enum ClientBody {
     // The Voice Opening has a separate application-level liveness lease.
     #[serde(rename = "heartbeat")]
     Heartbeat {},
+    #[serde(rename = "conversation.item.create")]
+    ToolResult { item: ToolResult },
 }
 
 pub(super) enum ClientFrame {
     Input { start: u64, pcm: Vec<u8> },
     CutAck { turn: u64, samples: u64 },
     Heartbeat,
+    ToolResult(ToolResult),
 }
 
 #[derive(Serialize)]
@@ -43,6 +48,19 @@ pub(super) enum ServerFrame<'a> {
     },
     #[serde(rename = "output_audio_buffer.cleared")]
     Cut { turn: u64 },
+    #[serde(rename = "response.function_call_arguments.done")]
+    ToolCall {
+        response_id: &'a str,
+        call_id: &'a str,
+        name: &'a str,
+        arguments: &'a Map<String, Value>,
+        remaining_ms: u64,
+    },
+    #[serde(rename = "build.call_retired")]
+    ToolRetired {
+        call_id: &'a str,
+        reason: &'static str,
+    },
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -87,6 +105,7 @@ impl Wire {
             },
             ClientBody::CutAck { turn, samples } => ClientFrame::CutAck { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
+            ClientBody::ToolResult { item } => ClientFrame::ToolResult(item.validate()?),
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

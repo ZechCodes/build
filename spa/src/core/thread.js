@@ -2190,7 +2190,7 @@ export function timelineEntries(
     ],
     userTicks: userMessageTicksOf(timeline.topLevelItems),
     previewDigests: trailingPreviewDigests(entries),
-    sliced: { hidden: sliced.hidden, floor: sliced.floor, anchors: sliced.anchors, tail: sliced.tail },
+    sliced: { hidden: sliced.hidden, floor: sliced.floor, topThrough: sliced.topThrough, anchors: sliced.anchors, tail: sliced.tail },
     entryKeyOf: entryKeyOfTimeline(timeline, spans, duplicateOf),
     itemCount: rows,
     // How many items the caller's detail level kept OUT of `sourceItems` —

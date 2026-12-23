@@ -116,13 +116,27 @@ it("keeps desktop voice beside cache-backed navigation and fences a press on too
     await page.mouse.up();
     expect(await events(page)).toEqual(["start", "press", "release", "press", "release"]);
     await page.evaluate(async () => {
+      await window.__layoutModules.cache.writeCached({
+        deviceId: "flow-device", entityId: "", kind: "workspace-lock-support",
+      }, { setLocked: true });
       await window.__flowNavigate({
         name: "workspace", deviceId: "flow-device", projectId: "p", workspaceId: "child", tab: "changes", sourceId: "code",
       });
       window.__layoutModules.toolbar.toolbarRouteChanged();
     });
-    await header.locator('[data-select="workspace-actions"]').waitFor({ state: "attached" });
+    await header.locator("[data-workspace-lock]").waitFor();
+    const selectors = [
+      ".chat-head-device", ".tb-workspace-link", '[data-select="agents"]',
+      "[data-workspace-lock]", '[data-select="workspace-actions"]', '[data-voice-action="stop"]',
+    ];
+    expect(await header.evaluate((bar, selectors) => selectors.filter((selector) => {
+      const control = bar.querySelector(selector);
+      if (!control) return true;
+      const { left, top, width, height } = control.getBoundingClientRect();
+      return !width || !height || !control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    }), selectors)).toEqual([]);
     expect(await action(controls, "stop").isVisible()).toBe(true);
+    await captureLayout(page, "voice-desktop-workspace-toolbar.png");
     await action(controls, "stop").click();
     expect(await events(page)).toEqual(["start", "press", "release", "press", "release", "stop"]);
   }, { width: 1280, height: 800 });

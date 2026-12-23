@@ -8961,6 +8961,9 @@ describe("cached project worker rail", () => {
   const owner = "run-project";
   const pin = () => agent({ id: "project-pin", conversation_id: "pin-chat", project_role: "coordinator", name: "Coordinator" });
   const worker = (id = "project-worker") => agent({ id, conversation_id: `${id}-chat`, project_role: "worker", name: "Source worker", ordinal: 2 });
+  const workerBubble = () => railHost().querySelector('[data-agent="project-worker"][data-bubble="agent"]');
+  const workspaceBubble = () => railHost().querySelector('[data-agent="workspace-agent"]');
+  const projectBubble = () => railHost().querySelector('[data-bubble="project"]');
   const writeRoster = async (agents = [worker(), pin()]) => {
     await writeCached({ deviceId: "dev-1", entityId: owner, kind: "project-agents" }, { entity_id: owner, pinned_agent_id: "project-pin", agents });
     await flush();
@@ -8969,9 +8972,9 @@ describe("cached project worker rail", () => {
     payload = { kind: "project", entity_id: owner, project_id: "p1", agents: [pin()] };
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
     await writeRoster();
-    await mount({ kind: "project", entityId: owner, openAgentId: "project-worker" });
+    await mount({ kind: "project", entityId: owner, openAgentId: "project-worker" },
+      () => waitForRailPaint(() => expect(workerBubble()).toBeTruthy()));
   };
-  const workerBubble = () => railHost().querySelector('[data-agent="project-worker"][data-bubble="agent"]');
 
   it("paints cached workers before any worker-capable greeting and keeps legacy summaries separate", async () => {
     await mountWorkers();
@@ -8982,8 +8985,7 @@ describe("cached project worker rail", () => {
     await pushRow({ ...payload, agents: [pin()] });
     expect(workerBubble()).toBeTruthy();
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: false });
-    await flush();
-    expect(workerBubble()).toBeNull();
+    await waitForRailPaint(() => expect(workerBubble()).toBeNull());
     expect(railHost().querySelector('[data-bubble="add"]')).toBeNull();
   });
 
@@ -9003,8 +9005,10 @@ describe("cached project worker rail", () => {
     workerBubble().click();
     await flush();
     await writeRoster([pin()]);
-    expect(workerBubble()).toBeNull();
-    expect(panel().querySelector("#railinput").value).toBe("coordinator draft");
+    await waitForRailPaint(() => {
+      expect(workerBubble()).toBeNull();
+      expect(panel()?.querySelector("#railinput")?.value).toBe("coordinator draft");
+    });
   });
 
   it("a delayed cached roster read cannot repaint workers after a support downgrade", async () => {
@@ -9070,7 +9074,8 @@ describe("cached project worker rail", () => {
 
   it("does not call an unknown cached bridge outdated", async () => {
     payload = { kind: "project", entity_id: owner, project_id: "p1", agents: [pin()] };
-    await mount({ kind: "project", entityId: owner, openAgentId: "project-pin" });
+    await mount({ kind: "project", entityId: owner, openAgentId: "project-pin" },
+      () => waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy()));
     expect(panel().querySelector(".rail-project-agents-update")).toBeNull();
   });
 
@@ -9080,10 +9085,11 @@ describe("cached project worker rail", () => {
     await writeRailBoard({ items: [payload, { kind: "project", entity_id: owner, project_id: "p1", agents: [pin()] }],
       projects: [{ project_id: "p1", name: "Project", entity_id: owner }],
       workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }] });
-    await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "workspace-agent", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } });
-    railHost().querySelector('[data-bubble="project"]').click();
-    await flush();
-    expect(panel().querySelector("#railinput")).toBeTruthy();
+    await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "workspace-agent", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } },
+      () => waitForRailPaint(() => expect(bubbleTooltip(projectBubble()).name).toBe("Coordinator")));
+    projectBubble().click();
+    await waitForRailPaint(() => expect(panel()?.querySelector(".chat-head-scope")?.dataset.scope).toBe("project"));
+    await waitForRailPaint(() => expect(panel()?.querySelector("#railinput")).toBeTruthy());
     expect(panel().querySelector(".rail-project-agents-update")).toBeNull();
   });
 
@@ -9102,8 +9108,6 @@ describe("cached project worker rail", () => {
       kind: "workspace", workspaceId: "ws", openAgentId: "project-pin", projectAgent: { projectId: "p1" },
     });
     const projectLink = () => panel()?.querySelector(".chat-head-project");
-    const projectBubble = () => railHost().querySelector('[data-bubble="project"]');
-    const workspaceBubble = () => railHost().querySelector('[data-agent="workspace-agent"]');
     await mount({ ...projectPage, projectName: project.name, hosted: true }, () => waitForRailPaint(() => {
       expect(railHost().querySelector('[data-agent="project-pin"]')).toBeTruthy();
       expect(projectLink()?.textContent).toBe("Build");
@@ -9152,8 +9156,8 @@ describe("cached project worker rail", () => {
   it("explains shared source writes when the roster lands after a new agent link's form", async () => {
     payload = { kind: "project", entity_id: owner, project_id: "p1", agents: [] };
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-agents-support" }, { projectWorkers: true });
-    await mount({ kind: "project", entityId: owner, addingAgent: true });
-    expect(panel().querySelector(".rail-newagent")).toBeTruthy();
+    await mount({ kind: "project", entityId: owner, addingAgent: true },
+      () => waitForRailPaint(() => expect(panel()?.querySelector(".rail-newagent")).toBeTruthy()));
     expect(panel().querySelector(".rail-worker-notice")).toBeNull();
     const name = panel().querySelector("[data-new-agent-name]");
     name.value = "Docs";
@@ -9170,9 +9174,12 @@ describe("cached project worker rail", () => {
     await writeRailBoard({ items: [payload, { kind: "project", entity_id: owner, project_id: "p1", agents: [pin()] }],
       projects: [{ project_id: "p1", name: "Project", entity_id: owner }],
       workspaces: [{ workspace_id: "ws", project_id: "p1", entity_id: "workspace-owner", name: "Child" }] });
-    await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "project-worker", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } });
+    await mount({ kind: "workspace", workspaceId: "ws", openAgentId: "project-worker", projectAgent: { projectId: "p1", entityId: owner, name: "Project" } },
+      () => waitForRailPaint(() => {
+        expect(workspaceBubble()).toBeTruthy();
+        expect(bubbleTooltip(projectBubble()).name).toBe("Coordinator");
+      }));
     expect(workerBubble()).toBeNull();
-    expect(railHost().querySelector('[data-agent="workspace-agent"]')).toBeTruthy();
   });
 });
 

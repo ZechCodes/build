@@ -634,15 +634,38 @@ describe("a file over one record", () => {
   // only carries that line on leaves the sentinel in view, so it is not what
   // reads the next: the reader going along the line is, or pressing it
   // (#95 round 2).
-  it("paints a line longer than a page as far as it has come, and reads on only as the reader goes along it", async () => {
+  it("paints a line longer than a page as far as it has come, and reads on only as the reader goes along it", async ({ onTestFinished }) => {
     bridgePages = true;
     sentinelInView = true;
+    const bodyPages = await import("../src/core/bodyPages.js");
+    const createPagedBody = bodyPages.createPagedBody;
+    let pageRead;
+    const create = vi.spyOn(bodyPages, "createPagedBody").mockImplementation((options) => {
+      const body = createPagedBody(options);
+      return {
+        ...body,
+        more() {
+          pageRead = body.more();
+          return pageRead;
+        },
+      };
+    });
+    onTestFinished(() => create.mockRestore());
+
     const file = { bytes: "x".repeat(2 * TEXT_CAP), mime: "text/plain", version: "v1" };
     const call = machine(file);
-    const { host } = await open(call);
+    const { host } = mountFiles(call);
+    (await painted(() => rowFor(host, "big.log"), host)).click();
     const ranged = () => reads(call).filter((params) => params.range);
-    const lineText = () => host.querySelector('.fsrc tr[data-new-line="1"] code').textContent;
+    const lineCode = '.fsrc tr[data-new-line="1"] code';
+    const lineText = () => host.querySelector(lineCode).textContent;
+    const waitForPages = async (count) => {
+      await paintedIn(host, lineCode, (code) => code.textContent.length >= count * BODY_PAGE_BYTES);
+      // An action during the current load joins it, even if it has begun painting.
+      await pageRead;
+    };
 
+    await waitForPages(2);
     expect(ranged()).toHaveLength(2);
     expect(lineNumbers(host)).toEqual([1]);
     expect(lineText()).toBe("x".repeat(2 * BODY_PAGE_BYTES));
@@ -650,13 +673,13 @@ describe("a file over one record", () => {
     expect(ranged()).toHaveLength(2);
 
     host.querySelector(".fsrc").dispatchEvent(new window.Event("scroll"));
-    await settle();
+    await waitForPages(3);
     expect(ranged()).toHaveLength(3);
     expect(lineNumbers(host)).toEqual([1]);
     expect(lineText()).toHaveLength(3 * BODY_PAGE_BYTES);
 
     host.querySelector(".fpmore").click();
-    await settle();
+    await waitForPages(4);
     expect(ranged()).toHaveLength(4);
     expect(lineText()).toHaveLength(4 * BODY_PAGE_BYTES);
     expect(host.querySelector(".fpmore").textContent).toBe("Showing 1.0 MB of 2.1 MB");

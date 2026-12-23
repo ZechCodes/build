@@ -121,3 +121,23 @@ it("fails closed on schema read errors and fences retired calls", async () => {
   await expect(call).resolves.toEqual({ error: "cancelled" });
   expect(run.mock.calls[0][1].isCurrent()).toBe(false);
 });
+
+it("clears the previous account's voice intent and tool registration on reset", async () => {
+  const { voice, ready, attempt } = fixture();
+  voice.setMode("ptt");
+  voice.setShortcut({ code: "KeyB" });
+  voice.setMuted(true);
+  const run = vi.fn();
+  voice.setToolCallHandler(run, { tools: [{ name: "read" }] });
+  voice.reset();
+  expect(voice.state()).toMatchObject({
+    enabled: false, canStart: false, mode: "open", muted: false, shortcut: null, destination: null,
+  });
+  voice.configure({ enabled: true, providerDeviceId: "another-account" });
+  const started = voice.start();
+  await expect(attempt().schema()).resolves.toEqual([]);
+  ready.resolve();
+  await started;
+  await expect(attempt().onToolCall({ id: "one", name: "read" })).resolves.toEqual({ error: "unavailable" });
+  expect(run).not.toHaveBeenCalled();
+});

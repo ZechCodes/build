@@ -4,14 +4,15 @@ const OFF = Object.freeze({
   connection: "off", mic: "released", playback: "idle", hold: false, pressed: false,
   inputLevel: 0, outputLevel: 0, canTakeOver: false, error: null,
 });
+const DEFAULT_INTENT = Object.freeze({
+  enabled: false, canStart: false, mode: "open", muted: false, shortcut: null, destination: null,
+});
 const PRESS_TIMEOUT = 60_000;
 const micErrors = { mic_denied: "denied", mic_lost: "lost" };
 const safeLevel = (value) => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
 
 export function createVoiceController({ connect } = {}) {
-  let snapshot = Object.freeze({
-    ...OFF, enabled: false, canStart: false, mode: "open", muted: false, shortcut: null, destination: null,
-  });
+  let snapshot = Object.freeze({ ...OFF, ...DEFAULT_INTENT });
   let providerDeviceId = null;
   let attempt;
   let takeover;
@@ -180,8 +181,15 @@ export function createVoiceController({ connect } = {}) {
     };
   }
 
+  function reset() {
+    providerDeviceId = null;
+    toolRegistration = {};
+    requireUnmute = false;
+    finish(null, DEFAULT_INTENT);
+  }
+
   return {
-    configure, start, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
+    configure, start, reset, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
     state: () => snapshot, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     setMuted, setMode, setHold, setShortcut, press: beginPress, release, setToolCallHandler,
   };

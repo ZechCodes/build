@@ -19,6 +19,7 @@ let disposeRuntime;
 export function resetVoiceRuntime() {
   disposeRuntime?.();
   disposeRuntime = null;
+  voiceController.reset();
 }
 
 export function mountVoiceRuntime() {

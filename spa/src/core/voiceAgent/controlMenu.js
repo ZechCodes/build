@@ -1,5 +1,6 @@
 import { claimSurface, releaseSurface } from "../openSurface.js";
 import { PHONE_UP_TO } from "../layoutModel.js";
+import { canShareVoiceSelection, shareVoiceSelection } from "./selectionShare.js";
 import { voiceErrorMessage } from "./status.js";
 
 const WIDTH_QUERY = `(max-width: ${PHONE_UP_TO}px)`;
@@ -105,6 +106,10 @@ function inputMenu(panel, controller, close) {
     controller.setMuted(!muted);
     close(true);
   }), heading, row);
+  if (canShareVoiceSelection()) panel.append(menuButton("Share selected text with voice", () => {
+    void shareVoiceSelection();
+    close(true);
+  }));
 }
 
 const actionHtml = {

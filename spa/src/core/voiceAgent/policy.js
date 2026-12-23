@@ -11,7 +11,7 @@ export function createVoicePolicy({ account, isCurrent = () => true, read = () =
   async function currentSettings() {
     if (!isCurrent()) return null;
     const settings = await Promise.resolve().then(read).catch(() => null);
-    return isCurrent() && settings?.enabled ? settings : null;
+    return isCurrent() && settings?.enabled && !settings.policyPending ? settings : null;
   }
 
   async function offered(names) {
@@ -31,5 +31,10 @@ export function createVoicePolicy({ account, isCurrent = () => true, read = () =
     return { status: "ran", value: await perform(settings) };
   }
 
-  return { offered, dispatch };
+  async function check(tool) {
+    const settings = await currentSettings();
+    return { settings, revision: settings?.revision, choice: settings ? voicePermission(settings.permissions, tool) : "never" };
+  }
+
+  return { offered, dispatch, check };
 }

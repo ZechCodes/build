@@ -6,6 +6,7 @@ import { captureDeviceGreeting, knownDeviceContext, onDeviceStateChanged } from 
 import { deviceNameOf } from "../devicePolicy.js";
 import { deviceTransportFor, onHttpPreferencesChanged } from "../httpConnections.js";
 import { subscribeCache } from "../localCache.js";
+import { mountBuildVoiceTools } from "./buildTools.js";
 import { installVoiceSession, voiceController } from "./controller.js";
 import { captureVoiceSettingsAccount, watchVoiceSettings } from "./settings.js";
 import { mountVoiceLifecycle, voicePhoneDetector } from "./lifecycle.js";
@@ -38,7 +39,7 @@ export function mountVoiceRuntime() {
       disposeSession = null;
     }
     provider = chosen;
-    if (enabled && !disposeSession) disposeSession = mountAccountVoice(current, provider);
+    if (enabled && !disposeSession) disposeSession = mountAccountVoice(current, provider, account);
   });
   disposeRuntime = () => {
     active = false;
@@ -49,7 +50,8 @@ export function mountVoiceRuntime() {
 
 const sameProvider = (first, next) => first?.deviceId === next?.deviceId && first?.model === next?.model;
 
-function mountAccountVoice(accountCurrent, provider) {
+function mountAccountVoice(accountCurrent, provider, account) {
+  const stopTools = mountBuildVoiceTools(account);
   let disposed = false;
   let authority;
   const current = () => !disposed && accountCurrent();
@@ -80,6 +82,7 @@ function mountAccountVoice(accountCurrent, provider) {
     stopLifecycle();
     voiceController.configure({ enabled: false, providerDeviceId: null, destination: null });
     stopSession();
+    stopTools();
   };
 }
 

@@ -10,6 +10,68 @@ const successful = (row) => row?.acknowledged && !row.unresolved && row.state ==
 const failure = (row) => row?.state === "failed" || row?.unresolved || row?.state === "result_expired";
 const failureDetails = (row) => row.error || row.confirmation?.error;
 const failureMessage = (row) => failureDetails(row)?.message || "A pending comment could not be sent. Edit the pending comments and try again.";
+const batchAddress = ({ deviceId, projectId, taskId, snapshot }) =>
+  uiAddress({ deviceId, entityId: projectId, kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, snapshot.id]) });
+
+export async function readTaskReviewDraft(scope) {
+  const held = await readUiRecord(batchAddress(scope), { strict: true });
+  return held?.value ? { ...empty(), ...held.value } : empty();
+}
+
+/** Reuse the ordered review batch parameters. The caller owns the existing
+ * verdict confirmation and a fresh authorization before every comment. */
+export const voiceReviewClaimed = (draft) => Boolean(draft?.voiceClaim && draft.voiceClaim.expiresAt > Date.now());
+
+async function claimVoiceReview(address, expected, id) {
+  let claimed = false;
+  const written = await updateUiRecord(address, (held) => {
+    const draft = { ...empty(), ...held };
+    claimed = !draft.submission && !voiceReviewClaimed(draft) && same(draft, expected);
+    return claimed ? { ...draft, voiceClaim: { id, expiresAt: Date.now() + 60_000 } } : held;
+  });
+  return written && claimed;
+}
+
+export async function submitVoiceReviewBatch(scope, expected, { summary, verdict, callRpc }) {
+  const address = batchAddress(scope);
+  const claim = crypto.randomUUID();
+  if (!await claimVoiceReview(address, expected, claim)) return { error: "review_draft_changed" };
+  try {
+    return await sendVoiceReview(scope, address, claim, expected, { summary, verdict, callRpc });
+  } finally {
+    await updateUiRecord(address, (held) => {
+      if (held?.voiceClaim?.id !== claim) return held;
+      const { voiceClaim: _claim, ...draft } = held;
+      return draft;
+    });
+  }
+}
+
+async function sendVoiceReview(scope, address, claim, draft, { summary, verdict, callRpc }) {
+  const comments = draft.drafts.filter(nonempty);
+  const operations = submissionOperations(scope, comments, summary, verdict, () => crypto.randomUUID(), []);
+  for (const [index, operation] of operations.entries()) {
+    try {
+      const answer = await callRpc(operation.method, operation.params);
+      if (!answer?.comment && !answer?.comment_id) return { status: "unknown" };
+      if (index < comments.length) {
+        await updateUiRecord(address, (held) => withoutVoiceComment(held, claim, comments[index]));
+      }
+    } catch {
+      return { status: "unknown" };
+    }
+  }
+  if (summary === draft.summary) {
+    await updateUiRecord(address, (held) => held?.voiceClaim?.id === claim && held.summary === summary ? { ...held, summary: "" } : held);
+  }
+  return { status: "verdict_submitted", revision: scope.snapshot.number };
+}
+
+function withoutVoiceComment(held, claim, comment) {
+  if (!held || held.submission || held.voiceClaim?.id !== claim) return held;
+  return { ...held, drafts: held.drafts.filter((row) => !same(row, comment)) };
+}
+
 const paramsFor = (taskId, draft) => ({ task_id: taskId, body: draft.body.trim(),
   ...(draft.anchor ? { anchor: draft.anchor } : {}), ...(draft.replyTo ? { reply_to: draft.replyTo } : {}) });
 
@@ -76,7 +138,7 @@ function removeSent(state, submission, acknowledgedIds) {
 export function createTaskReviewBatch(options) {
   const { deviceId, projectId, taskId, snapshot, writeOperations, callRpc, onChange = () => {} } = options;
   const uuid = options.randomUUID || (() => crypto.randomUUID());
-  const address = uiAddress({ deviceId, entityId: projectId, kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, snapshot.id]) });
+  const address = batchAddress({ deviceId, projectId, taskId, snapshot });
   let value = empty();
   let disposed = false;
   let edits = Promise.resolve();
@@ -140,7 +202,7 @@ export function createTaskReviewBatch(options) {
     await edits;
     if (verdict === "reject" && !value.summary.trim()) throw new Error("A reason is required to reject this review.");
     await change((state) => {
-      if (state.submission) return state;
+      if (state.submission || voiceReviewClaimed(state)) return state;
       if (verdict === "reject" && !state.summary.trim()) return state;
       const drafts = state.drafts.filter(nonempty);
       const priorAnchors = verdict ? (options.priorAnchors?.() || []).filter((anchor) => anchor.snapshot_id === snapshot.id) : [];

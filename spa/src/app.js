@@ -246,6 +246,11 @@ export function go(route, options) {
     return true;
   }
   const guard = App.routeLeaveGuard;
+  if (options?.authorize) {
+    const commit = () => attempt === routeAttempt && commitRoute(route, options);
+    const authorized = () => options.authorize(commit);
+    return guard ? mayLeaveRoute().then((allowed) => allowed && authorized()) : authorized();
+  }
   if (!guard) return commitRoute(route, options);
   return mayLeaveRoute().then((allowed) => {
     const current = allowed && attempt === routeAttempt;

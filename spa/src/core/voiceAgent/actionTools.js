@@ -1,0 +1,165 @@
+import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
+import { captureTaskAction, dispatchTaskAction } from "../taskActionDispatch.js";
+import { confirmReviewVerdict, reviewVerdictLabel } from "../taskReviewVerdictConfirm.js";
+import { readTaskReviewDraft, submitVoiceReviewBatch, voiceReviewClaimed } from "../taskReviewBatch.js";
+import { isFinished } from "../trackerModel.js";
+import { postSubmission } from "../threadSend.js";
+import { sameOpenAsk } from "./readTools.js";
+import { reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
+
+const blocked = (error) => ({ error });
+const verdicts = new Set(["approve", "request_changes", "reject"]);
+const ACTIVE_REVIEWS = new Set(["open", "changes_requested", "approved"]);
+
+const completeChat = (target) => !target.done && target.threadId && target.conversationId && target.entityId;
+
+function chatTarget(row) {
+  const { target } = row;
+  if (!completeChat(target)) return null;
+  const context = knownDeviceContext(target.deviceId);
+  const greeting = captureDeviceGreeting(context);
+  if (!canPostInstruction(context, greeting)) return null;
+  const controller = context.chatRepository.controller({ ...target, threadGenerationRevision: target.threadGeneration });
+  if (controller.identity.threadId !== target.threadId || controller.identity.conversationId !== target.conversationId) return null;
+  return { controller, greeting, choice: controller.choice() };
+}
+
+const canPostInstruction = (context, greeting) => context?.accountActive()
+  && greeting?.capabilities?.threads?.postOperations && context.chatRepository?.usesWriteOperations("thread.post");
+
+function postState(receipt) {
+  if (!receipt || receipt.operation_error || ["uncertain", "unknown"].includes(receipt.operation_status)) return { status: "unknown" };
+  const delivered = receipt.delivery_status === "sent" || receipt.operation_status === "delivered";
+  return { status: delivered ? "delivered" : "queued" };
+}
+
+function instructionPlan(row, args, directory) {
+  const target = chatTarget(row);
+  if (!target) return blocked("agent_cannot_receive_voice_instruction");
+  const { controller, choice, greeting } = target;
+  return {
+    title: "Message an agent", target: row.qualified,
+    detail: [`Model ${choice.requestedModel || "agent default"}`, args.text].join("\n\n"),
+    warning: "This message can start work by the coding agent.",
+    async execute(commit) {
+      if (!await directory.currentRow(row) || !greeting.current() || controller.choice().revision !== choice.revision) {
+        return blocked("agent_destination_changed");
+      }
+      const submission = await commit(() => controller.captureSubmission({ body: args.text }, {
+        shareContext: false, standalone: true, preserveDraft: true,
+      }));
+      if (!submission?.operationId) return submission;
+      let outcome = blocked("stale");
+      try {
+        await postSubmission(controller, submission, (receipt) => { outcome = postState(receipt); }, {
+          claim: async () => {
+            const decision = await commit(() => chatStillCurrent(row, target) ? submission : null);
+            return decision?.operationId === submission.operationId ? decision : null;
+          },
+        });
+        return outcome;
+      } catch {
+        return { status: "unknown" };
+      }
+    },
+  };
+}
+
+const chatStillCurrent = (row, { controller, choice, greeting }) => greeting.current()
+  && controller.identity.threadId === row.target.threadId && controller.choice().revision === choice.revision;
+
+async function replyToRequest(row, args, lifetime, commit) {
+  const target = row.target;
+  const latest = await taskDetail(target, lifetime, commit, { live: true });
+  if (!latest || isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return blocked("request_changed");
+  const callRpc = voiceRpc(target, lifetime, commit, (support) => support?.reviews?.comments);
+  const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
+  try {
+    const answer = await dispatchTaskAction(authority, "tasks.comment", {
+      task_id: target.taskId, reply_to: row.requestId, body: args.text,
+    });
+    return answer?.comment_id || answer?.comment?.id ? { status: "answered" } : { status: "unknown" };
+  } catch {
+    // A comment's result can be lost after the bridge commits. Recheck the
+    // timeline once. Never replay a reply from the model.
+    return findAcceptedReply(row, args, lifetime, commit);
+  }
+}
+
+async function findAcceptedReply(row, args, lifetime, commit) {
+  const observed = await taskDetail(row.target, lifetime, commit, { live: true });
+  const matched = observed?.value.timeline.some((entry) => entry.author?.kind === "user"
+    && entry.reply_to === row.requestId && entry.body === args.text);
+  return { status: matched ? "answered" : "unknown" };
+}
+
+function requestPlan(row, args, lifetime) {
+  if (row.author !== "agent") return blocked("open_request_in_build");
+  return {
+    title: "Answer an approval request", target: row.qualified, detail: `${row.text}\n\nReply\n${args.text}`,
+    warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
+    execute: (commit) => replyToRequest(row, args, lifetime, commit),
+  };
+}
+
+function publishedSnapshot(review) {
+  const id = review?.pull_request?.latest_published_snapshot_id;
+  return id && review.snapshots?.find((snapshot) => snapshot.id === id);
+}
+
+function allowedReview(meta, task, args) {
+  const review = meta?.value;
+  const snapshot = publishedSnapshot(review);
+  if (!snapshot || snapshot.number !== args.revision || !task || isFinished(task)) return null;
+  // The authenticated device user is a deciding reviewer. The bridge
+  // applies that same rule again when it records an opinion.
+  return review.mode === "pull_request" && ACTIVE_REVIEWS.has(review.pull_request.status) ? snapshot : null;
+}
+
+async function prepareVerdict(row, args, lifetime, commit) {
+  const target = row.target;
+  const detail = await taskDetail(target, lifetime, commit, { live: true });
+  const metadata = await reviewMetadata(target, lifetime, commit, { live: true });
+  const snapshot = allowedReview(metadata, detail?.value.task, args);
+  if (!snapshot) return blocked("review_changed_or_not_assigned_to_you");
+  const binding = { ...target, snapshot, taskNumber: detail.value.task.number };
+  const draft = await readTaskReviewDraft(binding);
+  if (draft.submission || voiceReviewClaimed(draft)) return blocked("review_submission_pending");
+  return { binding, draft };
+}
+
+async function submitVerdict(row, args, lifetime, commit) {
+  const { binding, draft, error } = await prepareVerdict(row, args, lifetime, commit);
+  if (error) return blocked(error);
+  const confirmed = await confirmReviewVerdict({
+    verdict: args.verdict, revision: binding.snapshot.number, count: draft.drafts.length,
+    summary: args.summary ?? draft.summary, handoff: true,
+    pending: draft.drafts.map(({ body }) => body), signal: lifetime.signal,
+  });
+  if (!confirmed.confirmed || !lifetime.current()) return blocked("cancelled");
+  const fresh = await prepareVerdict(row, args, lifetime, commit);
+  if (fresh.error || fresh.binding.snapshot.id !== binding.snapshot.id) return blocked("stale");
+  const summary = confirmed.reason ?? args.summary ?? draft.summary;
+  return submitVoiceReviewBatch(binding, draft, { summary, verdict: args.verdict,
+    callRpc: voiceRpc(binding, lifetime, commit, (support) => support?.reviews?.comments) });
+}
+
+export const ACTION_TOOL_PLANS = {
+  send_instruction(args, directory) {
+    const { row, code } = directory.resolve(args, ["agents"]);
+    return row ? instructionPlan(row, args, directory) : blocked(code);
+  },
+  async answer_request(args, directory, lifetime) {
+    const row = await directory.request(args.handle);
+    return row ? requestPlan(row, args, lifetime) : blocked("request_unavailable");
+  },
+  submit_verdict(args, directory, lifetime) {
+    if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");
+    const { row, code } = directory.resolve(args, ["tasks"]);
+    return row ? {
+      title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
+      detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
+      execute: (commit) => submitVerdict(row, args, lifetime, commit),
+    } : blocked(code);
+  },
+};

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { createTaskReviewBatch } from "../src/core/taskReviewBatch.js";
+import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
 
@@ -294,4 +294,29 @@ describe("review batch drafts", () => {
     expect(writeOperations.cancelUnsentBatch).toHaveBeenCalledWith([inputs[2].operationId]);
     model.dispose();
   });
+});
+
+it("holds voice review drafts while sending and preserves edits made before acknowledgment", async () => {
+  const taskId = "voice-review";
+  const scope = { ...defaults, taskId };
+  const normal = create({ taskId, callRpc: vi.fn() });
+  await normal.ready;
+  const id = await normal.add({ body: "Check the first line", anchor });
+  const held = await readTaskReviewDraft(scope);
+  const waiting = Promise.withResolvers();
+  const callRpc = vi.fn().mockImplementationOnce(async () => waiting.promise)
+    .mockResolvedValue({ comment: { id: "verdict-comment" } });
+  const running = submitVoiceReviewBatch(scope, held, { summary: "Looks good", verdict: "approve", callRpc });
+  await vi.waitFor(() => expect(callRpc).toHaveBeenCalledTimes(1));
+  expect(await submitVoiceReviewBatch(scope, held, { summary: "Looks good", verdict: "approve", callRpc }))
+    .toEqual({ error: "review_draft_changed" });
+  await normal.edit(id, { body: "An edit made while the voice review was sending" });
+  waiting.resolve({ comment: { id: "first-comment" } });
+  expect(await running).toEqual({ status: "verdict_submitted", revision: 2 });
+  expect(callRpc.mock.calls.map(([, params]) => params.body)).toEqual([
+    "Check the first line",
+    expect.stringContaining("Looks good"),
+  ]);
+  expect((await readTaskReviewDraft(scope)).drafts).toEqual([expect.objectContaining({ body: "An edit made while the voice review was sending" })]);
+  normal.dispose();
 });

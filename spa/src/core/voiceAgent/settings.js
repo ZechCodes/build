@@ -7,8 +7,8 @@ import { validVoicePermissions, VOICE_PERMISSION_ROWS } from "./permissionRows.j
 
 const VERSION = 1;
 const initialPermissions = Object.fromEntries(VOICE_PERMISSION_ROWS.map(({ key, initial }) => [key, initial]));
-const disabling = new Map();
-const disableListeners = new Set();
+const pending = new Map();
+const pendingListeners = new Set();
 
 export const voiceSettingsAddress = (accountId) =>
   uiAddress({ view: "account", entityId: accountId, kind: "voice-agent" });
@@ -46,7 +46,7 @@ export async function readVoiceSettings(account) {
   const record = await readUiRecord(voiceSettingsAddress(account.id), { strict: true });
   if (!account.current()) return null;
   const settings = settingsFrom(record?.value);
-  return disabling.has(account.id) ? { ...settings, enabled: false } : settings;
+  return withPending(account.id, settings);
 }
 
 export function watchVoiceSettings(account, listener) {
@@ -58,35 +58,40 @@ export function watchVoiceSettings(account, listener) {
     const value = await readVoiceSettings(account).catch(() => null);
     if (wanted === generation) { last = value; listener(last); }
   };
-  const disablingHere = (id, finished) => {
+  const pendingHere = (id, finished) => {
     if (id !== account.id || !account.current()) return;
     if (finished) { void refresh(); return; }
     generation += 1;
-    listener(last ? { ...last, enabled: false } : null);
+    listener(last && withPending(id, last));
   };
   const unsubscribe = subscribeUiRecords(voiceSettingsAddress(account.id), refresh);
-  disableListeners.add(disablingHere);
+  pendingListeners.add(pendingHere);
   void refresh();
-  return () => { generation += 1; unsubscribe(); disableListeners.delete(disablingHere); };
+  return () => { generation += 1; unsubscribe(); pendingListeners.delete(pendingHere); };
 }
 
-function beginDisable(accountId) {
-  disabling.set(accountId, (disabling.get(accountId) ?? 0) + 1);
-  for (const listener of disableListeners) listener(accountId);
+function withPending(id, settings) {
+  const holds = pending.get(id);
+  if (!holds?.size) return { ...settings, policyPending: false };
+  return { ...settings, enabled: settings.enabled && ![...holds].some((edit) => edit.enabled === false), policyPending: true };
+}
+
+function beginEdit(id, edit) {
+  const holds = pending.get(id) ?? new Set();
+  const token = { enabled: edit.enabled };
+  holds.add(token);
+  pending.set(id, holds);
+  for (const listener of pendingListeners) listener(id, false);
   return () => {
-    const remaining = disabling.get(accountId) - 1;
-    if (remaining) {
-      disabling.set(accountId, remaining);
-      return;
-    }
-    disabling.delete(accountId);
-    for (const listener of disableListeners) listener(accountId, true);
+    holds.delete(token);
+    if (!holds.size) pending.delete(id);
+    for (const listener of pendingListeners) listener(id, true);
   };
 }
 
 export async function saveVoiceSettings(account, edit, { useInitialPermissions = false } = {}) {
   if (!account?.current()) return false;
-  const finishDisable = edit.enabled === false ? beginDisable(account.id) : null;
+  const finishEdit = beginEdit(account.id, edit);
   try {
     return await updateUiState(voiceSettingsAddress(account.id), (value) => {
       const held = settingsFrom(value);
@@ -95,6 +100,6 @@ export async function saveVoiceSettings(account, edit, { useInitialPermissions =
         permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
     }, account.current);
   } finally {
-    finishDisable?.();
+    finishEdit();
   }
 }

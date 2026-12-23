@@ -11,19 +11,24 @@ function nextAction(verdict, author, handoff) {
   return `${author} is told and continues.`;
 }
 
-export async function confirmReviewVerdict({ verdict, revision, count, author = "The author", summary = "", handoff = false }) {
+export async function confirmReviewVerdict({ verdict, revision, count, author = "The author", summary = "", handoff = false, pending = [], signal }) {
   const label = reviewVerdictLabel(verdict);
   const options = { title: label, confirmLabel: label, danger: verdict === "reject",
     intro: `Submit revision ${revision} with ${count} pending ${count === 1 ? "comment" : "comments"}.`,
-    actions: ["Post the pending comments and your verdict.", nextAction(verdict, author, handoff)] };
-  if (verdict !== "reject") return { confirmed: await confirmAction(options) };
-  return confirmReject(options, summary);
+    actions: ["Post the pending comments and your verdict.", ...pending.map((body) => `Pending comment: ${body}`),
+      ...(summary && verdict !== "reject" ? [`Summary: ${summary}`] : []), nextAction(verdict, author, handoff)] };
+  if (verdict !== "reject") return { confirmed: await confirmAction(options, { signal }) };
+  return confirmReject(options, summary, signal);
 }
 
-function confirmReject(options, summary) {
+function confirmReject(options, summary, signal) {
+  if (signal?.aborted) return Promise.resolve({ confirmed: false });
   return new Promise((resolve) => {
     let answer = { confirmed: false };
-    const { body, close } = openModal({ dialogHtml: confirmModalHtml(options), scrimId: "confirm-scrim", onClose: () => resolve(answer) });
+    const { body, close, setVisible } = openModal({ dialogHtml: confirmModalHtml(options), scrimId: "confirm-scrim",
+      onClose: () => { signal?.removeEventListener("abort", abort); resolve(answer); } });
+    const abort = () => { answer = { confirmed: false }; setVisible(false); void close(); };
+    signal?.addEventListener("abort", abort, { once: true });
     const label = document.createElement("label");
     label.className = "create-label";
     label.innerHTML = `Reason (required)<textarea rows="3" required data-review-reject-reason ${fieldTraits("prose")} placeholder="Explain why this review should stop"></textarea>`;

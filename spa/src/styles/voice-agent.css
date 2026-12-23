@@ -126,3 +126,21 @@
 @media (prefers-reduced-motion:reduce) {
   .voice-wave > span, .voice-strip-track { transition:none; }
 }
+
+.voice-action-preview .voice-action-text {
+  max-height: min(42vh, 20rem);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.voice-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.voice-action-buttons .btn {
+  min-height: 44px;
+  white-space: normal;
+}

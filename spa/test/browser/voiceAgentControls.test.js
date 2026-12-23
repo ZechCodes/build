@@ -265,6 +265,7 @@ async function mountRuntimeFixture() {
   let syntheticAudio;
   let track;
   let gateOpen = false;
+  let providerTools;
   navigator.mediaDevices.getUserMedia = async () => {
     stats.grants++;
     syntheticAudio = new AudioContext();
@@ -280,7 +281,8 @@ async function mountRuntimeFixture() {
     deviceId, transport: "http", call: async () => ({}), close() {},
     transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test",
     voiceSupport: () => support, bridgeEpoch: { current: () => epoch },
-    async openVoice() {
+    async openVoice(options) {
+      providerTools = options;
       stats.openings++;
       return {
         setInputGate(open) { gateOpen = open; return true; },
@@ -302,10 +304,15 @@ async function mountRuntimeFixture() {
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
   const account = preference.captureVoiceSettingsAccount();
-  await preference.saveVoiceSettings(account, { enabled: true, provider: { deviceId, model: support.model } });
+  await preference.saveVoiceSettings(account, {
+    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never" },
+  });
   window.__voiceRuntimeEvidence = {
     stats, trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
+    forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
+    offered: () => providerTools.tools.map(({ name }) => name),
+    call: (id, name) => providerTools.onToolCall({ id, name, arguments: {}, remainingMs: 12000 }),
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -328,6 +335,14 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().error || window.__voiceRuntimeEvidence.stats.pcm >= 2);
     const started = await page.evaluate(() => ({ state: window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats }));
     expect(started, JSON.stringify(started)).toMatchObject({ state: { connection: "live", destination: { deviceId: "flow-device", model: "Fixture voice" } }, stats: { grants: 1, openings: 1 } });
+    const offered = await page.evaluate(() => window.__voiceRuntimeEvidence.offered());
+    expect(offered).toContain("list_devices");
+    expect(offered).not.toContain("send_instruction");
+    const listed = await page.evaluate(() => window.__voiceRuntimeEvidence.call("read-devices", "list_devices"));
+    expect(listed).toMatchObject({ status: "looked_up", rows: [{ name: "Fixture computer" }] });
+    await page.evaluate(() => window.__voiceRuntimeEvidence.forbidLookup());
+    const forbidden = await page.evaluate(() => window.__voiceRuntimeEvidence.call("forged-read", "list_devices"));
+    expect(forbidden).toEqual({ error: "denied" });
     await controls.getByRole("button", { name: "Mute microphone" }).click();
     const gated = await page.evaluate(() => window.__voiceRuntimeEvidence.stats.pcm);
     await page.waitForTimeout(140);

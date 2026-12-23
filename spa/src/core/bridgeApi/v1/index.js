@@ -261,6 +261,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       filterChoices: names.has("tasks.filterChoices"),
       counts: names.has("tasks.counts"),
       lookup: names.has("tasks.lookup"),
+      file: names.has("tasks.file"),
       listWatched: names.has("tasks.listWatched"),
       listAttention: names.has("tasks.listAttention"),
       listLinkedWorkspace: names.has("tasks.listLinkedWorkspace"),

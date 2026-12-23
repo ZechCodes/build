@@ -3,7 +3,7 @@ import { messageOf, esc } from "./text.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { notifyError } from "./notify.js";
 import { confirmReviewVerdict } from "./taskReviewVerdictConfirm.js";
-import { createTaskReviewBatch } from "./taskReviewBatch.js";
+import { createTaskReviewBatch, voiceReviewClaimed } from "./taskReviewBatch.js";
 import { createReviewInlineComposer } from "./taskReviewInlineComposer.js";
 import { assigneeOptions, selectedOptionId, assignableAgents } from "./trackerAssignee.js";
 import { openAssigneePicker } from "./trackerAssigneePicker.js";
@@ -97,7 +97,7 @@ export function mountTaskReviewFeedback(host, options) {
 
   const opinionAllowed = () => allowComments() && allowOpinion && !historical();
   const verdictAllowed = (verdict) => opinionAllowed() && (verdict !== "reject" || canReject && decidingReviewer(reviewer, task));
-  const busy = () => sending || Boolean(state.submission);
+  const busy = () => sending || Boolean(state.submission) || voiceReviewClaimed(state);
   function refreshTerminalFailure(code, operationId) {
     if (disposed || code !== "task_terminal" || refreshedFailures.has(operationId)) return;
     if (operationId) refreshedFailures.add(operationId);

@@ -2,6 +2,7 @@ use super::{named_agent_id, optional_nonempty_string, AppState};
 use serde_json::Value;
 
 mod agent_to_agent;
+mod attachment_types;
 mod attachments;
 mod dismissals;
 mod inputs;
@@ -22,6 +23,7 @@ mod senders;
 pub(in crate::app) mod sql_read;
 
 pub(in crate::app) use agent_to_agent::AgentSender;
+pub(in crate::app) use attachment_types::{served_mime, AttachmentAuthor, MIME_SNIFF_BYTES};
 pub(in crate::app) use attachments::media_mime_hint;
 pub(crate) use attachments::mime_hint;
 pub use attachments::ATTACHMENT_MAX_BYTES;

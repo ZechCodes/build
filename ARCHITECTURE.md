@@ -6321,9 +6321,16 @@ source-membership tools, even through a direct action frame.
 
 `post_thread_message` and `message_agent` accept optional `attachments` entries
 with `path` and optional `name` (#696). They share the task tools' file intake
-in `app/tracker/agent_files.rs`: up to ten files of 50 MiB each, supported image
-and video signatures or UTF-8 text, and regular-file reads without following
-the source leaf symlink. Absolute agent-created paths are allowed by that
+in `app/tracker/agent_files.rs`: up to ten files of 50 MiB each, of any type
+(#380), read as regular nonempty files without following the source leaf
+symlink. `app/conversations/attachment_types.rs` types them. An agent's file is
+`image/*`, `video/*` or `audio/*` only when its bytes carry that signature. PDF
+and UTF-8 text keep their types; HTML, SVG and everything unverified are
+`application/octet-stream`, which the SPA draws as a download. The descriptor
+keeps the file's own name, while the stored leaf stays sanitized. A user's
+upload is still typed by its extension. `thread.attachment` and
+`tasks.attachment` answer the verified type for every stored file, except that
+SVG keeps `image/svg+xml` so a user's SVG picture still draws. Absolute agent-created paths are allowed by that
 existing policy; relative paths must identify an existing stored attachment.
 The bridge validates every source before copying bytes into its durable store.
 Conversation records and delivery payloads retain the existing

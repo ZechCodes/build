@@ -10,6 +10,11 @@ protocol versions; see
 
 ### Added
 
+- Agents can attach any regular, nonempty file to a chat message, a task or a
+  task comment, up to 50 MB each: PDFs, archives, office documents, binaries and
+  files without an extension. The file keeps its own name and bytes. Images and
+  videos still preview when their contents match; anything else, HTML and SVG
+  included, is a download (#380).
 - Snooze a task or an agent until a time you pick, or until you end it. The
   bridge sends no push about it meanwhile, on any device, and does not send the
   missed ones later. Messages, unread counts and Watch are unchanged (#344, wire

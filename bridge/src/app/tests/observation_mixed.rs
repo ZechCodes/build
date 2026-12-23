@@ -87,9 +87,10 @@ fn mixed_thread_attachment_service_caps_unranged_reads_and_covers_large_files() 
     let (_, owner) = planned_run_in_review(&mut app, "page an agent recording");
     app.delivery_queue.clear_queued();
     let path = ".build/attachments/large-recording.webm";
-    let bytes: Vec<u8> = (0..ATTACHMENT_MAX_BYTES as usize + 13)
+    let mut bytes: Vec<u8> = (0..ATTACHMENT_MAX_BYTES as usize + 13)
         .map(|index| (index % 251) as u8)
         .collect();
+    bytes[..4].copy_from_slice(b"\x1a\x45\xdf\xa3");
     let target = app.runs[&owner].worktree.path.join(path);
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(target, &bytes).unwrap();

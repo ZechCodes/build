@@ -106,7 +106,7 @@ fn a_complete_below_the_tail_still_dates_the_chat_after_a_reload() {
     );
 }
 
-/// Retention may delete the Complete itself once Build's notices bury it.
+/// Retention may delete the Complete itself when the policy keeps no message.
 /// The pruned row leaves its date and completion behind, never its body, so
 /// a restart still dates the chat and keeps it done.
 #[test]
@@ -137,7 +137,10 @@ fn a_pruned_complete_still_dates_the_chat_after_a_restart() {
         )
         .unwrap();
 
-    let policy = crate::store::RetentionPolicy::default();
+    let policy = crate::store::RetentionPolicy {
+        min_messages: 0,
+        ..crate::store::RetentionPolicy::default()
+    };
     while store
         .prune_conversation_batch(&agent_id, policy, "2026-12-14T12:00:00Z")
         .expect("a batch prunes")

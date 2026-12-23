@@ -414,9 +414,9 @@ fn literal_v2_shape_upgrades_to_current_before_retention_indexes_classify_rows()
         (1, raw),
         "classification preserves the original message bytes"
     );
-    let indexes: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_items_message_time', 'thread_items_pending_delivery')", [], |row| row.get(0)).unwrap();
+    let indexes: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_items_chat_turns', 'thread_items_chat_turn_time', 'thread_items_pending_delivery')", [], |row| row.get(0)).unwrap();
     assert_eq!(
-        indexes, 2,
+        indexes, 3,
         "retention indexes exist after legacy columns are added"
     );
 }

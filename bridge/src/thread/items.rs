@@ -653,6 +653,14 @@ pub struct ThreadMessage {
     /// links must not cost the rest of them a word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_task: Option<Box<TaskEnvelope>>,
+    /// Whether the agent posted this with `post_thread_message`.
+    ///
+    /// The agent's side of a conversation also holds words Build wrote for it:
+    /// a failure report, a plan's stages. Only this says the agent addressed
+    /// the reader itself, which is what retention counts. Absent on every
+    /// record written before it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub thread_post: bool,
     /// What this agent did to a task, when the message is the agent saying
     /// so. Boxed for the reason `from_task` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3595,10 +3595,25 @@ until the M2.2 consumer.
 
 `retention` in the persisted device config defaults to
 `{"enabled":true,"min_messages":50,"max_messages":100,"window_days":7}`.
-For each conversation, keep the newest N messages, where N is the number
-from the last seven days clamped to 50–100. Fewer than 50 total messages all
-survive. Activity survives at and after the oldest kept message's creation
-sequence. Tasks, task comments and reviews are independent and never pruned.
+For each conversation, keep the newest N chat turns, where N is the number
+from the last seven days clamped to 50–100. Everything at and after the oldest
+kept turn's creation sequence survives with it: activity, notices and handoffs.
+A conversation holding fewer than N chat turns is not pruned at all, so one an
+agent rarely posts to can grow past any message count.
+Tasks, task comments and reviews are independent and never pruned.
+
+A chat turn is a message the user wrote, or one an agent posted to its thread
+with `post_thread_message`. Build's notices, task assignments and task notices,
+messages between agents, task-action lines, plan-stage announcements and failure
+reports Build writes on an agent's side count toward neither the window nor N.
+`post_thread_message` records `thread_post: true` on the message. Agent messages
+from before that marker count only when they carry no outcome, completion source,
+link, recipient or task action; an ambiguous one is not counted, which only keeps
+more history. `CHAT_TURN_SQL` in `store/schema.rs` is the whole rule, and two
+partial indexes repeat it, so a cycle never reads the notices between turns.
+Startup rebuilds those indexes when their definition changes. Paging has its own
+message index and never uses this rule.
+
 Invalid explicit config refuses startup rather than enabling a guessed policy.
 Changes to this config take effect after restart.
 

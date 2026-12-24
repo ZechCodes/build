@@ -9,6 +9,7 @@ import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirecto
 import { displayText } from "./displayText.js";
 import { packedList } from "./listAnswers.js";
 import { namedPlaces, namedStatus } from "./placeFilters.js";
+import { refused } from "./refusals.js";
 import { taskTitle } from "./voiceRows.js";
 
 const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
@@ -99,8 +100,9 @@ const reviewerKind = (task) => task?.assignee?.kind ?? "user";
 async function reviewSummary(row, lifetime, commit) {
   const target = row.target;
   const found = await reviewMetadata(target, lifetime, commit);
-  const snapshot = found?.value.snapshots?.at(-1);
-  if (!snapshot) return { error: "review_unavailable" };
+  if (!found) return refused("review_not_read");
+  const snapshot = found.value?.snapshots?.at(-1);
+  if (!snapshot) return refused("no_review");
   const directories = await Promise.all(snapshot.directories.slice(0, 3)
     .map((directory) => reviewDirectorySummary(target, snapshot, directory, lifetime, commit)));
   const verdict = found.value.pull_request?.status ?? found.value.state;
@@ -120,17 +122,19 @@ function findTasks(args, directory, lifetime) {
     revalidate: () => directory.currentRow(project) };
 }
 
-/** Pending requests, then tasks known to wait on the user whose request Build
- * has not saved. */
+const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
+
+/** Pending requests, then the tasks known to wait on the user whose request
+ * Build could not read. */
 function listRequests(args, directory) {
   const { within, refusal } = namedPlaces(args, directory);
   if (refusal) return refusal;
   return lookedUp("List pending requests", directory.scopeLabel, async () => {
     const requests = await directory.requests();
-    const shown = new Set(requests.map(({ target }) => target.key));
-    const tasks = directory.sources.tasks.filter((row) => row.waiting && !shown.has(row.key));
-    const rows = [...requests, ...tasks].filter(within);
-    return packedList(rows.map(directory.describe), { at: args.offset, notes: gaps(directory, "tasks").filter(Boolean) });
+    const unread = (await directory.unreadRequests()).filter(within);
+    const rows = [...requests.filter(within), ...unread];
+    return packedList(rows.map(directory.describe), { at: args.offset,
+      notes: [unread.length && UNREAD_REQUESTS, ...gaps(directory, "tasks")].filter(Boolean) });
   });
 }
 

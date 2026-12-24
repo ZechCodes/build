@@ -43,7 +43,7 @@ async function listTasks(project) {
 
 /** At most two devices have in-flight reads. Projects on one device share
  * that lane and never cause a cross-device fallback. */
-async function fromDevices(ids, read) {
+export async function fromDevices(ids, read) {
   const rows = [];
   for (let offset = 0; offset < ids.length; offset += 2) {
     rows.push(...await Promise.all(ids.slice(offset, offset + 2).map(read)));

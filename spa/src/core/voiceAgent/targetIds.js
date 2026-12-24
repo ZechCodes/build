@@ -16,6 +16,7 @@ const randomLetters = () => [...crypto.getRandomValues(new Uint32Array(4))]
 export function voiceTargetIds(letters = randomLetters) {
   const identities = new Map();
   const ids = new Map();
+  const rows = new Map();
 
   function draw(kind) {
     let id;
@@ -30,12 +31,15 @@ export function voiceTargetIds(letters = randomLetters) {
         const id = draw(row.kind);
         ids.set(identity, id);
         identities.set(id, identity);
+        rows.set(id, row);
       }
       return ids.get(identity);
     },
     issued: (value) => identities.has(value),
     kindOf: (id) => id.slice(0, id.lastIndexOf("-")),
+    /** The row the ID was given to, as it was then. */
+    rowOf: (id) => rows.get(id),
     /** The row the ID stands for, if it is still among these. */
-    find: (id, rows) => rows.find((row) => targetIdentity(row) === identities.get(id)),
+    find: (id, among) => among.find((row) => targetIdentity(row) === identities.get(id)),
   };
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, vi } from "vitest";
 import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "./bridgeFixture.js";
 import { App } from "../src/appState.js";
 import * as config from "../src/config.js";
+import { readCachedDevices } from "../src/devices.js";
 import { greetLiveBridge } from "../src/connection.js";
 import * as bridgeUpdates from "../src/core/bridgeUpdates.js";
 import { resetChangeEvents } from "../src/core/changeEvents.js";
@@ -42,10 +43,10 @@ async function connectHttps({ opening, greeting }, answer) {
       await deliver({ event: "hello", data: hello });
       return { binding: "stream", close: vi.fn() };
     },
-    async request(_opening, { operationId, body }) {
+    async request(_opening, { operationId, params }) {
       if (operationId === "session_hello") return greeting;
       try {
-        return { ok: true, bridge_epoch, result: await answer(methods.get(operationId), body) };
+        return { ok: true, bridge_epoch, result: await answer(methods.get(operationId), params) };
       } catch (error) {
         // A connection that failed carries no reply; a refusal is one.
         if (error.uncertain) throw error;
@@ -101,6 +102,9 @@ export function useVoiceBridge() {
     connections.resetHttpConnections();
     await uiStore.wipeUiRecords();
     await wipeCache();
+    // The wipe makes the app reread its device list. Left running, that read
+    // would empty the next test's.
+    await readCachedDevices({ clearMissing: true });
     vi.restoreAllMocks();
     document.head.replaceChildren();
     App.devices = [];

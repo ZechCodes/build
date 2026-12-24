@@ -12,6 +12,7 @@ import { captureTaskDetailRead, readTaskRecord, taskAddress, writeTaskRecord } f
 import { isDismissedPost, isProvisionalItem } from "../thread.js";
 import { syncThreadWindow } from "../threadSync.js";
 import { displayText } from "./displayText.js";
+import { refused } from "./refusals.js";
 
 const LATEST = 5;
 
@@ -74,7 +75,7 @@ function comments(timeline) {
 
 export async function readTask(target, lifetime, commit) {
   const result = await taskDetail(target, lifetime, commit);
-  if (!result) return { error: "task_unavailable" };
+  if (!result) return refused("task_not_read");
   const { task, timeline = [] } = result.value;
   return { status: "looked_up", number: task.number,
     title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: comments(timeline) };
@@ -96,6 +97,7 @@ export async function recentMessages(target, lifetime, commit) {
   return { status: "looked_up", messages };
 }
 
+/** Null when the review could not be read; `value` is null when the task has none. */
 export async function reviewMetadata(target, lifetime, commit, { live = false } = {}) {
   const { deviceId, projectId, taskId } = target;
   const held = () => readCached(reviewAddress(target)).then((record) => record?.value?.review);
@@ -107,7 +109,7 @@ export async function reviewMetadata(target, lifetime, commit, { live = false } 
     if (!await repository.refresh()) return null;
     value = await held();
   }
-  return value?.task_id === taskId ? { value, cached: !refresh } : null;
+  return { value: value?.task_id === taskId ? value : null, cached: !refresh };
 }
 
 export const reviewDirectoryName = (directory) => directory.name || directory.label || directory.id.split(":").at(-1);
@@ -134,22 +136,4 @@ export async function reviewChanges(target, snapshot, directory, comparison, lif
 
 export function pendingTaskAsks(detail) {
   return unreadAsks(detail.task, detail, true).filter((entry) => entry.ask_pending === true);
-}
-
-export async function cachedRequestRows(taskRows, taskLists) {
-  const key = (deviceId, projectId, taskId) => JSON.stringify([deviceId, projectId, taskId]);
-  const tracked = new Set(taskLists.flatMap(({ project, tasks }) =>
-    tasks.filter((task) => task.has_pending_asks).map(({ id }) => key(project.deviceId, project.id, id))));
-  const candidates = taskRows.filter(({ target }) => tracked.has(key(target.deviceId, target.projectId, target.taskId))).slice(0, 40);
-  const result = [];
-  for (const row of candidates) {
-    const { deviceId, projectId, taskId } = row.target;
-    const detail = await readTaskRecord(deviceId, projectId, taskId);
-    if (!detail?.task) continue;
-    for (const entry of pendingTaskAsks(detail)) result.push({
-      ...row, key: `request:${row.key}:${entry.id}`, kind: "request", requestId: entry.id,
-      text: entry.body, author: entry.author?.kind, pendingSet: pendingTaskAsks(detail).map(({ id }) => id),
-    });
-  }
-  return result;
 }

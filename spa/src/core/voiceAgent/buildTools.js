@@ -9,9 +9,9 @@ import { notifyError, notifySuccess } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
 import { createVoiceContext, openWhileSpeaking, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
-import { cachedRequestRows } from "./dataReads.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
+import { pendingRequests } from "./pendingRequests.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
@@ -40,6 +40,8 @@ const OPEN_CHANGED = Object.freeze({ agents: "open_chat_changed", projects: "ope
 
 const cover = (kind, info) => info.unloaded[kind].length === 0 && (kind !== "tasks" || info.projectsWithoutTasks === 0);
 
+const notRead = Object.freeze({ code: "request_not_read", kinds: ["requests"], choices: [] });
+
 const allowedDevice = (row, info) => info.devices.some(({ id }) => id === row.target.deviceId);
 
 function selectRows(info, kinds, remembered) {
@@ -52,8 +54,10 @@ function selectRows(info, kinds, remembered) {
 
 async function directoryFor({ context, settings, ids, remembered, preview, confirm, lifetime, tasks }) {
   const info = await context.directory(settings, { tasks });
-  let allRequests;
-  const requests = () => allRequests ??= cachedRequestRows(info.sources.tasks, info.taskLists);
+  const requestsIn = (found) => pendingRequests({ taskRows: selectRows(found, ["tasks"], remembered), taskLists: found.taskLists, lifetime });
+  const pending = requestsIn(info);
+  const requests = () => pending.all().then(({ rows }) => rows);
+  const unreadRequests = () => pending.all().then(({ unread }) => unread);
   const describe = (row) => publicRow(row, ids);
   const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
@@ -87,8 +91,9 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
     const next = await context.directory(settings, { tasks: tasks || expected.kind === "task" });
     if (!lifetime.current() || !allowedDevice(expected, next)) return null;
     if (expected.kind === "request") {
-      const rows = await cachedRequestRows(next.sources.tasks, next.taskLists);
-      return rows.find((row) => sameVoiceTarget(expected, row));
+      // Failing to read it is no sign of a change. The reply checks again.
+      const { rows, unread } = await requestsIn(next).of(expected);
+      return unread.length ? expected : rows.find((row) => sameVoiceTarget(expected, row));
     }
     return selectRows(next, TARGET_KINDS, remembered).find((row) => sameVoiceTarget(expected, row));
   }
@@ -96,18 +101,19 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
   /** A request is named by its ID or its task. A task with several pending
    * requests never picks one. */
   async function request(value, options) {
-    const rows = await requests();
     if (ids.issued(value) && ids.kindOf(value) === "request") {
-      return { ...resolveVoiceTarget(value, { rows, kinds: ["requests"], ids }), kinds: ["requests"] };
+      const { rows, unread } = await pending.of(ids.rowOf(value));
+      return unread.length ? notRead : { ...resolveVoiceTarget(value, { rows, kinds: ["requests"], ids }), kinds: ["requests"] };
     }
     const task = resolve(value, ["tasks"], options);
     if (!task.row) return task;
-    const asked = rows.filter(({ target }) => target.key === task.row.target.key);
-    if (asked.length === 1) return { row: asked[0] };
-    return { code: asked.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: asked };
+    const { rows, unread } = await pending.of(task.row);
+    if (unread.length) return notRead;
+    if (rows.length === 1) return { row: rows[0] };
+    return { code: rows.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: rows };
   }
 
-  return { ...info, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, requests, request, confirm,
+  return { ...info, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, requests, unreadRequests, request, confirm,
     remember: (row) => remembered.set(row.key, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
@@ -121,14 +127,12 @@ const resultText = Object.freeze({
 
 const failureText = Object.freeze({
   message_not_sent: "The message was not sent. You can ask again.",
-  request_changed: "The request changed before Build could reply.",
-  review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
   stale: "The target or voice settings changed before Build could complete the action.",
 });
 
 function report(plan, result) {
   if (result.error) {
-    notifyError(`Voice action could not finish · ${plan.target}`, failureText[result.error]);
+    notifyError(`Voice action could not finish · ${plan.target}`, result.hint ?? failureText[result.error]);
   } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {

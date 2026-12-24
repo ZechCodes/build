@@ -729,10 +729,13 @@ const sourceFingerprintParts = {
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["76b1ea4b", "70460b51", "240a29d1", "d81c8416", "2466e2ad", "09b35d85", "8bd903e6", "2e26d83c"],
-  "core/voiceAgent/dataReads.js": ["853d6093", "b7e13d52", "65d434a2", "098081f5", "9b79a4cb", "805d0287", "1f04264d", "be722d8d"],
+  // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["d57ce291", "8eb3659e", "79879fa4", "29463581", "4772efdb", "4bb3588b", "e51ec993", "f534a570"],
+  // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["10e8ff73", "f746ec9d", "38ab3405", "3163a4a9", "29702f1d", "53c2a88d", "3071ab3c", "96dad489"],
   "core/voiceAgent/filing.js": ["b3e444c6", "660c40cd", "9d0e968e", "f8661425", "6fce7454", "b3854437", "1755312e", "f4ecd7fa"],
-  "core/voiceAgent/readTools.js": ["762a9096", "138c2a4f", "c5e21bc0", "b3ed5cdd", "1a307529", "728a56f6", "e4caf71d", "61e88dde"],
+  // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["711fb20c", "c6e2dace", "cdba965f", "a7caba48", "a4b2b851", "a8ead655", "6cb110cc", "6a027ed1"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
@@ -834,7 +837,8 @@ const sourceFingerprintParts = {
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
   // #1289: secret-capable openings dispatch the existing bounded detail POST.
-  "core/taskTimelinePages.js": ["ee1e6ee5", "100abc04", "feb11946", "cac0acbc", "84d2a5c6", "e00fa7bb", "06502fe3", "27d34342"],
+  // #1950: Voice reads the whole timeline with a plain tasks.get, the only form HTTPS carries; call sites are unchanged.
+  "core/taskTimelinePages.js": ["c150fecd", "4e29697a", "50598925", "dddc95ba", "1b47860c", "d37d1f4e", "0d0c5b8e", "e257814a"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
   "core/createWorkspaceProgress.js": ["774ea6cd", "e84b3539", "c76a7764", "831e2b3c", "98f58220", "bf239489", "5ad0cc33", "4ed21c74"],

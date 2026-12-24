@@ -9,11 +9,18 @@ const FIELD = "[data-task-composer] textarea";
 const SIZES = [["phone", 390, 844], ["desktop", 1440, 900]];
 const views = ["chat", "page"].flatMap((name) => SIZES.map((size) => [name, ...size]));
 
+/** Every movement that ends has ended. */
+const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter((motion) => Number.isFinite(motion.effect.getComputedTiming().endTime))
+  .map((motion) => motion.finished.catch(() => {}))));
+
 /** Whether the last row is wholly between the top of the view and the reply box. */
 const lastRowInReach = (page) => page.evaluate(() => {
   const row = window.__pending.rows().at(-1).getBoundingClientRect();
   const box = document.querySelector("[data-task-composer] .composer, [data-task-composer].composer").getBoundingClientRect();
-  return row.top >= 0 && row.bottom <= box.top + 1;
+  const scrollers = [...document.querySelectorAll("*")].filter((part) => part.scrollHeight > part.clientHeight + 1 && part.scrollTop > 0)
+    .map(({ className, scrollTop, scrollHeight, clientHeight }) => ({ className, scrollTop, scrollHeight, clientHeight }));
+  return { inReach: row.top >= 0 && row.bottom <= box.top + 1, row: [row.top, row.bottom], box: box.top, scrollers };
 });
 
 it.each(views)("shows a message sent from the task %s at once on a %s", async (name, label, width, height) => {
@@ -37,10 +44,10 @@ it.each(views)("shows a message sent from the task %s at once on a %s", async (n
     await page.keyboard.type("Typed while it is on its way");
     expect(await field.inputValue()).toBe("Typed while it is on its way");
     await expect.poll(() => page.evaluate(() => window.__pending.sent.length)).toBe(1);
-    expect(await lastRowInReach(page)).toBe(true);
+    await settled(page);
+    expect(await lastRowInReach(page)).toMatchObject({ inReach: true });
     await captureLayout(page, `task-pending-${name}-${label}-sending.png`);
 
-    await page.evaluate(() => Promise.all(document.getAnimations().map((motion) => motion.finished.catch(() => {}))));
     await page.evaluate(() => { window.__stopFilm = window.__pending.film(); });
     await page.evaluate(() => window.__pending.land());
     await page.locator("[data-pending-task-comment]").waitFor({ state: "detached" });
@@ -72,6 +79,7 @@ it.each(views)("returns a message the device refused to the task %s box on a %s"
     expect(await page.locator("[data-pending-task-comment]").count()).toBe(0);
     await page.keyboard.type("!");
     expect(await field.inputValue()).toBe("Not accepted\n\nNext thought!");
+    await settled(page);
     await captureLayout(page, `task-pending-${name}-${label}-refused.png`);
   }, { width, height });
 }, 60_000);

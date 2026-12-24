@@ -115,8 +115,19 @@ function trimGaps(parts) {
   return parts;
 }
 
+// Every draft an older tab saves is one "legacy" part from 0, so its range alone
+// does not say it holds the words a send took. The words have to agree too.
+const isLegacy = part => part.id === "legacy";
+const holdsWordsOf = (part, cut) => part.start >= cut.start && end(part) <= end(cut)
+  && range(cut, part.start, end(part)).text === part.text;
+const took = (parts, cut) => !isLegacy(cut)
+  || parts.filter(isLegacy).every(part => holdsWordsOf(part, cut));
+
 /** What a draft shows once the parts a send took are set aside. */
-export const withoutDraftParts = (parts, taken) => (taken.length ? compact(trimGaps(without(parts, taken))) : parts);
+export const withoutDraftParts = (parts, taken) => {
+  const cuts = taken.filter(cut => took(parts, cut));
+  return cuts.length ? compact(trimGaps(without(parts, cuts))) : parts;
+};
 
 /** A draft given back what a send took, ahead of what was typed since. The gap
  *  is the one the saved draft has between them. */

@@ -19,6 +19,7 @@ import { watchArrivals } from "./chatArrival.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
+import { keepEndInView } from "./keepEndInView.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
 import { taskChatItems } from "./taskChatModel.js";
@@ -87,6 +88,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
   wireReaderMotion(scroller);
   const opening = createOpeningPosition(() => onSettled(), () => paint());
   const reading = createTaskChatPlace(scroller, { session, state, visit, landed: () => !opening.waiting() });
+  const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting());
 
   function place(repaint, olderItemsPrepended, hasItems) {
     const landing = opening.prepare(scroller, {
@@ -150,6 +152,7 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     landing: () => opening.waiting(),
     dispose() {
       clocks.dispose();
+      stopKeepingEnd();
       reading.dispose(); // while the opening can still say whether it landed
       opening.dispose();
       files.dispose();

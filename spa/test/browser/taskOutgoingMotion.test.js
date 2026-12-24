@@ -38,12 +38,12 @@ it.each(views)("moves each message sent from the task %s once on a %s", async (n
     expect(played.map((motion) => motion.words)).toEqual(["First", "Second"]);
     for (const { from } of played) expect(from).toMatch(/^translateY\(\d/);
 
-    await expect.poll(() => page.evaluate(() => window.__pending.sent.length)).toBe(2);
-    await page.evaluate(() => window.__pending.accept());
-    await page.evaluate(() => window.__pending.land());
-    await page.evaluate(() => window.__pending.land());
-    await page.locator("[data-pending-task-comment]").first().waitFor({ state: "detached" });
-    await page.evaluate(() => window.__pending.accept());
+    for (const sent of [1, 2]) { // the second leaves once the first is answered
+      await expect.poll(() => page.evaluate(() => window.__pending.sent.length)).toBe(sent);
+      await page.evaluate(() => window.__pending.accept());
+      await page.evaluate(() => window.__pending.land());
+    }
+    await expect.poll(() => page.locator("[data-pending-task-comment]").count()).toBe(0);
     await page.waitForTimeout(300);
     expect(await motions(page)).toHaveLength(2);
     expect(await page.locator(".chat-enter").count()).toBe(0);

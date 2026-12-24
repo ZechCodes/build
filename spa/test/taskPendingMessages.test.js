@@ -340,7 +340,7 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
     await attach("first.txt");
     say(view, "With a file");
     expect(view.rows().at(-1).textContent).toContain("first.txt");
-    expect(tray()).toEqual([]);
+    await vi.waitFor(() => expect(tray()).toEqual([]));
     await attach("second.txt");
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     expect(listed("tasks.comment")[0][1].attachments.map((file) => file.name)).toEqual(["first.txt"]);

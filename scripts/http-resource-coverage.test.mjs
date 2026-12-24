@@ -694,7 +694,7 @@ const sourceFingerprintParts = {
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
-  "core/taskChatTranscript.js": ["1d7f2c2b", "8c905899", "75231349", "86db3a90", "ac8153b5", "2f736272", "3b7a9dc3", "7fe5b053"],
+  "core/taskChatTranscript.js": ["aceeef50", "b39dfb5e", "3ea1baa7", "e955ab47", "8d774f1a", "b97bfb3d", "e76bd7cd", "edef1d33"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],

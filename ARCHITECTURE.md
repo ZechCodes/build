@@ -8877,6 +8877,8 @@ Words written beside a staged secret are never sent without it.
   comments by the comment ID the operation reserved. A push that arrives before
   the answer is matched to a comment that was not there at Send with the same
   words and number of files. The row keeps its element when the comment lands.
+  The task chat keeps a reader who is at its end there while the reply box or a
+  phone keyboard takes height from it (`keepEndInView.js`), so their send shows.
   After a reload the write queue's journal restores the entries. A send that
   never reached the queue returns its words to the box; one the queue could not
   land goes to the recovery notice.

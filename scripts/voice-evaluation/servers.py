@@ -69,7 +69,8 @@ class Bridge:
 class Servers:
     """The sign-in server and one bridge per device, all on loopback ports."""
 
-    def __init__(self, run_dir, binary, device_names, ports):
+    def __init__(self, checkout, run_dir, binary, device_names, ports):
+        self.checkout = checkout
         self.run_dir = run_dir
         self.binary = binary
         self.device_names = device_names
@@ -97,7 +98,7 @@ class Servers:
         shutil.copy(HERE / "stub_agent.py", self.run_dir / "bin/claude")
         (self.run_dir / "bin/claude").chmod(0o755)
         self.env = {**run.base_environment(self.run_dir), "PATH": f"{self.run_dir / 'bin'}:{SYSTEM_PATH}"}
-        command = [sys.executable, HERE / "issuer.py", "--repo", REPO, "--run-dir", self.run_dir,
+        command = [sys.executable, HERE / "issuer.py", "--repo", self.checkout, "--run-dir", self.run_dir,
                    "--port", self.issuer_port, *(f"--device={name}" for name in self.device_names)]
         prepare = [*command[:2], "prepare", *command[2:]]
         run.run_logged(prepare, env=self.env, cwd=REPO, log=self.run_dir / "prepare.log")

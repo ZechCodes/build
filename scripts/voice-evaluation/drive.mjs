@@ -166,12 +166,19 @@ async function state() {
 
 /** Presses one of the buttons of the question voice is asking. */
 async function press({ choice }) {
-  await page.click(`.voice-action-preview [data-voice-choice="${choice}"]`, { timeout: PRESSED });
+  await answerQuestion(`[data-voice-choice="${choice}"]`);
 }
 
 /** Closes the question voice is asking without choosing anything. */
 async function dismiss() {
-  await page.click(".voice-action-preview [data-voice-cancel]", { timeout: PRESSED });
+  await answerQuestion("[data-voice-cancel]");
+}
+
+/** The question stays on the page while it fades, so a second look at it must wait until this one has gone. */
+async function answerQuestion(button) {
+  const question = await page.locator(".voice-action-preview").elementHandle({ timeout: PRESSED });
+  await page.click(`.voice-action-preview ${button}`, { timeout: PRESSED });
+  await page.waitForFunction((shown) => !shown.isConnected, question, { timeout: PRESSED });
 }
 
 async function screenshot({ file }) {

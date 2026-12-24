@@ -143,7 +143,7 @@ def spoken_texts(cases):
 
 def about(options):
     def git(*command):
-        return subprocess.run(["git", *command], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(["git", *command], cwd=options.checkout, capture_output=True, text=True, check=True).stdout.strip()
 
     changed = " with local changes" if git("status", "--porcelain", "--untracked-files=no") else ""
     return {"version": git("rev-parse", "HEAD") + changed, "model": options.model, "mistake": options.mistake,
@@ -170,10 +170,14 @@ def parse(arguments):
     parser.add_argument("--voice-lab", type=Path, help="the folder with the speech generator; needed unless --typed")
     parser.add_argument("--mistake", choices=MISTAKES, help="what the stand-in does wrong")
     parser.add_argument("--output", type=Path, help="where the report goes (default: a new folder in ~/.cache/build-voice-evaluation)")
+    parser.add_argument("--checkout", type=Path, default=REPO, help="the copy of Build to evaluate, with its app built (default: this one)")
+    parser.add_argument("--bridge", type=Path, help="the bridge to run (default: the checkout's debug build)")
     parser.add_argument("--node", default="node")
     options = parser.parse_args(arguments)
     if not options.typed and not options.voice_lab:
         parser.error("--voice-lab is needed to speak the requests; or use --typed")
+    options.checkout = options.checkout.resolve()
+    options.bridge = options.bridge or options.checkout / "bridge/target/debug/build-bridge"
     options.started = datetime.now().astimezone().isoformat(timespec="seconds")
     options.speech_cache = CACHE / "speech"
     CACHE.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -189,10 +193,9 @@ def main(arguments=None):
     cases = choose(load_cases(sorted((HERE / "cases").glob("*.yaml")), account, options.held_back), options)
     run.install_shutdown_handlers()
     devices = yaml.safe_load(account_file.read_text())["devices"]
-    binary = REPO / "bridge/target/debug/build-bridge"
     run.ensure_free_ports([*PORTS, STANDIN_PORT])
     with tempfile.TemporaryDirectory(prefix="r-", dir=CACHE) as folder, \
-            Servers(Path(folder), binary, [device["name"] for device in devices], PORTS) as servers:
+            Servers(options.checkout, Path(folder), options.bridge, [device["name"] for device in devices], PORTS) as servers:
         evaluation = Evaluation(options, account, cases, servers, seed(servers, devices))
         asyncio.run(evaluation.run())
     print(f"Report: {options.output / 'report.md'}")

@@ -1,7 +1,7 @@
 // Answering and clearing an alert (#425).
 //
 // The alert goes at once: `pending` in the cached record hides it everywhere.
-// A failure brings it back with the draft and the reason. A repeat of the same
+// A failure brings it back with the draft, and says it was not sent. A repeat of the same
 // answer reuses its operation id, so an answer that did arrive is not refused
 // as a second one. When someone else settled it first, their resolution stands
 // and the panel says so.
@@ -14,7 +14,8 @@ import { readAlertRecord, startResolving, stopResolving, writeAlerts } from "./a
 import { alertDraft, alertDrafts, dropAlertDraft, loadAlertDrafts, noteOnAlertDraft } from "./alertDrafts.js";
 import { isOpen } from "./alertModel.js";
 import { deviceCall } from "./inboxDevices.js";
-import { messageOf } from "./text.js";
+import { announce } from "./announcer.js";
+import { unsentText } from "./alertUnsent.js";
 
 const VERBS = Object.freeze({
   answer: { method: "alerts.answer", doing: "answer this" },
@@ -43,16 +44,20 @@ async function send(deviceId, alertId, { verb, answer, operationId }) {
  *  other failure leaves that open: the write may have arrived. */
 const isRefused = (error) => error?.bridgeRefusal === true && error.retryable !== true;
 
+const unsentNow = (verb) => ({ verb, at: Date.now() });
+
 /** `edited`: the reader has written something else since this was sent. */
-async function settle(deviceId, alertId, { alert, applied }, edited) {
+async function settle(deviceId, alertId, { alert, applied }, { verb, edited }) {
   await writeAlerts(deviceId, [alert]);
-  if (applied && !edited) await dropAlertDraft(deviceId, alertId);
-  else await noteOnAlertDraft(deviceId, alertId, { settled: true, error: undefined, retry: undefined });
+  if (applied && !edited) return dropAlertDraft(deviceId, alertId);
+  const unsent = unsentNow(verb);
+  await noteOnAlertDraft(deviceId, alertId, { settled: true, unsent, retry: undefined });
+  announce(unsentText(alert, unsent));
 }
 
 async function deliver(deviceId, alertId, resolve) {
   try {
-    await settle(deviceId, alertId, await send(deviceId, alertId, resolve), resolve.edited);
+    await settle(deviceId, alertId, await send(deviceId, alertId, resolve), resolve);
     await stopResolving(deviceId, alertId, resolve.operationId);
     return true;
   } catch (error) {
@@ -61,11 +66,15 @@ async function deliver(deviceId, alertId, resolve) {
   }
 }
 
-async function fail(deviceId, alertId, { operationId, sent, edited }, error) {
+async function fail(deviceId, alertId, { verb, operationId, sent, edited }, error) {
   const refused = isRefused(error);
   const retry = refused ? undefined : { operationId, sent, ...(edited ? { edited } : {}) };
-  await noteOnAlertDraft(deviceId, alertId, { error: messageOf(error), retry });
+  const unsent = unsentNow(verb);
+  await noteOnAlertDraft(deviceId, alertId, { unsent, retry });
   await stopResolving(deviceId, alertId, operationId, { onlyIfOpen: !refused });
+  const { alerts, pending } = await readAlertRecord(deviceId);
+  // Still pending: its alert ended meanwhile, perhaps by this very write.
+  if (alerts[alertId] && !pending[alertId]) announce(unsentText(alerts[alertId], unsent));
 }
 
 async function resolve(deviceId, alertId, verb, answer) {

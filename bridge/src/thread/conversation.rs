@@ -853,10 +853,10 @@ impl Thread {
         }
         id
     }
-    /// The message just posted delivers this queued alert notice.
-    pub(crate) fn settle_alert_notice(&mut self, seq: i64) {
+    /// The message just posted delivers these queued alert notices.
+    pub(crate) fn settle_alert_notices(&mut self, receipts: Vec<crate::alert::AlertNoticeReceipt>) {
         if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
-            message.settles_alert_notice = Some(seq);
+            message.settles_alert_notices = receipts;
         }
     }
     /// Record an outcome the agent reported: its summary as an ordinary agent
@@ -985,7 +985,7 @@ impl Thread {
             options: Vec::new(),
             selected_options: Vec::new(),
             alert: None,
-            settles_alert_notice: None,
+            settles_alert_notices: Vec::new(),
             raises: None,
             answers_options_of: None,
         }));

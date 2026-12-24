@@ -129,8 +129,8 @@ pub(in crate::store) fn item_inserted(
             return conditions::event_inserted(tx, owner_id, &agent.id, event)
         }
     };
-    if let Some(seq) = message.settles_alert_notice {
-        notices::settled(tx, seq)?;
+    for receipt in &message.settles_alert_notices {
+        notices::delivered(tx, receipt, &agent.id)?;
     }
     if let Some(offer) = &message.answers_options_of {
         return option_reply_inserted(tx, agent, offer, message);

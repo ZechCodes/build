@@ -1,133 +1,54 @@
 //! Tells an agent how its ask ended. An answer given on a thread is posted
-//! there as the user's reply; everything else is one notice from Build. The
-//! message and the queue row it settles are stored together, so an agent hears
-//! once whatever restarts in between.
+//! there as the user's reply; everything else is one notice from Build.
 
+use super::courier::{Due, Outcome};
+use super::holder_notice::AlertNames;
 use crate::agent_message::MessageKind;
 use crate::alert::{Alert, AlertSource, AlertState};
-use crate::app::scopes::{ScopeSet, ScopeSetBuilder};
-use crate::app::tracker::delivery_admission::{covers, discovery_set};
 use crate::app::tracker::notice_envelope;
-use crate::app::tracker::scoped::mutation::add_agent_claims;
 use crate::app::transactions::AgentWrite;
-use crate::app::{AppMutex, AppState};
-use crate::store::{message_alert_id, AlertNotice, AlertNoticeKind, Store};
+use crate::store::{message_alert_id, AlertNotice, Store, StoreError};
 use crate::templates::{
-    fill, ALERT_REASON_SUFFIX, ALERT_UNANSWERED, MESSAGE_ALERT_ANSWERED, MESSAGE_ALERT_DISMISSED,
-    MESSAGE_ALERT_DISMISSED_FOR_OWNER, NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_COMMENTED_SINCE,
-    NOTE_ALERT_RAISER_GONE, NOTE_ALERT_TASK_FINISHED,
+    fill, ALERT_REASON_SUFFIX, ALERT_STILL_HELD, ALERT_UNANSWERED, MESSAGE_ALERT_ANSWERED,
+    MESSAGE_ALERT_DISMISSED, MESSAGE_ALERT_DISMISSED_FOR_OWNER, NOTE_ALERTS_STILL_HELD,
+    NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_COMMENTED_SINCE, NOTE_ALERT_RAISER_GONE,
+    NOTE_ALERT_TASK_FINISHED,
 };
 use crate::thread::Thread;
-use crate::timing::FrameTimer;
 use crate::tracker::{Actor, Task};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What became of one notice on this pass.
-enum Outcome {
-    /// It is stored, or nobody is left to read it.
-    Settled,
-    /// Its agent is busy with another write for a moment.
-    Busy,
-    /// Its project is archived, or its agent is being recovered.
-    Held,
-}
+/// How one ask ended, for one agent.
+pub(super) struct Ending(pub AlertNotice);
 
-pub(super) struct Pump<'a> {
-    pub state: &'a AppMutex,
-    pub timer: &'a FrameTimer,
-    pub store: &'a Store,
-    pub stopped: &'a AtomicBool,
-}
-
-impl Pump<'_> {
-    /// Deliver every notice due. Whether one waits for a busy agent.
-    pub(super) fn run(&self) -> bool {
-        let mut waiting = false;
-        let mut after = 0;
-        loop {
-            let due = match self.store.alert_notices(AlertNoticeKind::Resolved, after) {
-                Ok(due) => due,
-                Err(error) => {
-                    eprintln!("read alert notices: {error}");
-                    return waiting;
-                }
-            };
-            let Some(last) = due.last() else {
-                return waiting;
-            };
-            after = last.seq;
-            for notice in due {
-                if self.stopped.load(Ordering::Acquire) {
-                    return false;
-                }
-                match self.deliver(&notice) {
-                    Ok(Outcome::Busy) => waiting = true,
-                    Ok(Outcome::Settled | Outcome::Held) => {}
-                    Err(error) => eprintln!("deliver alert notice {}: {error}", notice.seq),
-                }
-            }
-        }
+impl Due for Ending {
+    fn agent_id(&self) -> &str {
+        &self.0.agent_id
     }
 
-    fn deliver(&self, notice: &AlertNotice) -> Result<Outcome, String> {
-        let Ok(app) = self.state.try_scoped(self.timer.family(), discovery_set()) else {
-            return Ok(Outcome::Busy);
-        };
-        let claims = claims(&app, notice);
-        drop(app);
-        let Some(grant) = self.state.scopes().try_reserve(self.timer.family(), claims) else {
-            return Ok(Outcome::Busy);
-        };
-        let app = self.timer.lock_reserved(self.state, grant);
-        if !covers(app.reservation(), &self::claims(&app, notice)) {
-            return Ok(Outcome::Busy);
-        }
-        let Some(entity) = app.alert_recipient(notice) else {
-            self.store
-                .alert_notice_unread(notice.seq)
-                .map_err(|error| error.to_string())?;
-            return Ok(Outcome::Settled);
-        };
-        if app.refuse_archived_entity(&entity).is_err() || app.refuse_run_recovery(&entity).is_err()
-        {
-            return Ok(Outcome::Held);
-        }
-        AgentWrite::reserved(self.state, self.timer, app).post_alert_ending(&entity, notice)?;
+    fn project_id(&self) -> &str {
+        &self.0.alert.place.project_id
+    }
+
+    fn undeliverable(&self, store: &Store) -> Result<Outcome, StoreError> {
+        store.alert_notice_unread(self.0.seq)?;
         Ok(Outcome::Settled)
     }
-}
 
-fn claims(app: &AppState, notice: &AlertNotice) -> ScopeSet {
-    if app.device_lifecycle_dirty.get() {
-        return ScopeSet::legacy_exclusive();
-    }
-    let Some(entity) = app.alert_recipient(notice) else {
-        return discovery_set();
-    };
-    add_agent_claims(app, ScopeSet::builder(), &entity, &notice.agent_id)
-        .map_or_else(ScopeSet::legacy_exclusive, ScopeSetBuilder::build)
-}
-
-impl AppState {
-    /// The owner of the agent a notice is for, or `None` once it is gone.
-    fn alert_recipient(&self, notice: &AlertNotice) -> Option<String> {
-        self.live_task_delivery_agent(&notice.alert.place.project_id, &notice.agent_id)
-            .ok()
+    fn post(&self, write: &mut AgentWrite<'_>, entity: &str) -> Result<(), String> {
+        write.post_alert_ending(entity, &self.0)
     }
 }
 
 impl AgentWrite<'_> {
     fn post_alert_ending(&mut self, entity: &str, notice: &AlertNotice) -> Result<(), String> {
         let AlertNotice {
-            seq,
-            agent_id,
-            alert,
+            agent_id, alert, ..
         } = notice;
         let task = self.alert_task(alert);
         let words = Words {
             alert,
             recipient: agent_id,
-            raiser: self.raiser_name(alert),
+            names: self.alert_names(alert, agent_id),
             resolver: alert
                 .resolution
                 .as_ref()
@@ -135,6 +56,7 @@ impl AgentWrite<'_> {
                 .unwrap_or_default(),
             finished: task.as_ref().is_some_and(Task::is_finished),
             commented_since: self.user_commented_since(alert),
+            still_held: self.still_held(alert, agent_id),
         };
         let reply = self.reply_target(entity, agent_id, alert);
         let kind = reply.is_none().then_some(MessageKind::AlertEnded);
@@ -144,14 +66,18 @@ impl AgentWrite<'_> {
                     let chosen = alert.resolution.as_ref().map(|it| it.option_ids.as_slice());
                     let chosen = chosen.unwrap_or_default();
                     thread.post_alert_answer(message_id, chosen, alert.answer_words(), now);
+                    // Build's words are never put in the user's mouth.
+                    if let Some(still_held) = &words.still_held {
+                        thread.post_user_from_build(still_held.clone(), now);
+                    }
                 }
                 None => words.post(thread, task.as_ref(), now),
             }
-            thread.settle_alert_notice(*seq);
+            thread.settle_alert_notices(vec![notice.receipt()]);
         })
     }
 
-    fn alert_task(&mut self, alert: &Alert) -> Option<Task> {
+    pub(super) fn alert_task(&mut self, alert: &Alert) -> Option<Task> {
         let AlertSource::Task { task_id, .. } = &alert.source else {
             return None;
         };
@@ -189,6 +115,43 @@ impl AgentWrite<'_> {
         (message_alert_id(&thread.id, message_id) == alert.id).then(|| message_id.clone())
     }
 
+    /// Names the alerts of others this agent has yet to deal with, once it has
+    /// the answer to its own ask: Build never passes an answer down itself.
+    fn still_held(&mut self, answered: &Alert, agent_id: &str) -> Option<String> {
+        let own = answered.raised_by.agent_id() == Some(agent_id);
+        if !own || answered.state != AlertState::Answered {
+            return None;
+        }
+        let held = match self.with_store(|store| store.alerts_held_by(agent_id))? {
+            Ok(held) => held,
+            Err(error) => {
+                eprintln!("read the alerts {agent_id} holds: {error}");
+                return None;
+            }
+        };
+        let held: Vec<_> = held
+            .iter()
+            .map(|alert| {
+                self.alert_names(alert, agent_id)
+                    .fill(ALERT_STILL_HELD, alert, &[])
+            })
+            .collect();
+        (!held.is_empty())
+            .then(|| fill(NOTE_ALERTS_STILL_HELD, &[("held_alerts", &held.join(", "))]))
+    }
+
+    pub(super) fn alert_names(&self, alert: &Alert, reader: &str) -> AlertNames {
+        let source = match &alert.source {
+            AlertSource::Task { number, .. } => format!("#{number} {}", alert.title),
+            AlertSource::Agent { agent_id, .. } if agent_id == reader => "your thread".to_owned(),
+            AlertSource::Agent { .. } => format!("{}'s thread", alert.title),
+        };
+        AlertNames {
+            raiser: self.raiser_name(alert),
+            source,
+        }
+    }
+
     fn raiser_name(&self, alert: &Alert) -> String {
         // A thread's alert is titled with its agent's name, which outlives it.
         match (&alert.source, &alert.raised_by) {
@@ -205,10 +168,11 @@ impl AgentWrite<'_> {
 struct Words<'a> {
     alert: &'a Alert,
     recipient: &'a str,
-    raiser: String,
+    names: AlertNames,
     resolver: String,
     finished: bool,
     commented_since: bool,
+    still_held: Option<String>,
 }
 
 impl Words<'_> {
@@ -228,7 +192,7 @@ impl Words<'_> {
         let whose = if self.is_own() {
             "Your".to_owned()
         } else {
-            format!("{}'s", self.raiser)
+            format!("{}'s", self.names.raiser)
         };
         let reason = resolution
             .filter(|_| self.alert.state == AlertState::Cleared)
@@ -244,8 +208,8 @@ impl Words<'_> {
             template,
             &[
                 ("whose", &whose),
-                ("raiser", &self.raiser),
-                ("source", &self.source()),
+                ("raiser", &self.names.raiser),
+                ("source", &self.names.source),
                 ("resolver", &self.resolver),
                 ("unanswered", self.unanswered()),
                 ("text", &self.alert.text),
@@ -254,14 +218,6 @@ impl Words<'_> {
                 ("note", &self.note()),
             ],
         )
-    }
-
-    fn source(&self) -> String {
-        match &self.alert.source {
-            AlertSource::Task { number, .. } => format!("#{number} {}", self.alert.title),
-            AlertSource::Agent { .. } if self.is_own() => "your thread".to_owned(),
-            AlertSource::Agent { .. } => format!("{}'s thread", self.alert.title),
-        }
     }
 
     fn unanswered(&self) -> &'static str {
@@ -280,7 +236,10 @@ impl Words<'_> {
             note.push_str(NOTE_ALERT_BUILDS_OWN);
         } else if !self.is_own() {
             note.push_str("\n\n");
-            note.push_str(&fill(NOTE_ALERT_RAISER_GONE, &[("raiser", &self.raiser)]));
+            note.push_str(&fill(
+                NOTE_ALERT_RAISER_GONE,
+                &[("raiser", &self.names.raiser)],
+            ));
         }
         if self.finished && self.alert.state == AlertState::Answered {
             note.push_str("\n\n");
@@ -289,6 +248,10 @@ impl Words<'_> {
         if self.commented_since && self.alert.state != AlertState::Answered {
             note.push_str("\n\n");
             note.push_str(NOTE_ALERT_COMMENTED_SINCE);
+        }
+        if let Some(still_held) = &self.still_held {
+            note.push_str("\n\n");
+            note.push_str(still_held);
         }
         note
     }
@@ -333,10 +296,14 @@ mod tests {
         Words {
             alert,
             recipient,
-            raiser: "Parser".into(),
+            names: AlertNames {
+                raiser: "Parser".into(),
+                source: "#7 Pick a region".into(),
+            },
             resolver: "the user".into(),
             finished,
             commented_since: false,
+            still_held: None,
         }
     }
 

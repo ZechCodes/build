@@ -61,6 +61,8 @@ CREATE INDEX IF NOT EXISTS alerts_unsent ON alerts(revision) WHERE push IS NOT N
 CREATE INDEX IF NOT EXISTS alerts_newest ON alerts(state, created_at, id);
 CREATE INDEX IF NOT EXISTS alerts_by_source ON alerts(source_id, source_item);
 CREATE INDEX IF NOT EXISTS alerts_open_by_place ON alerts(place_agent) WHERE state='open';
+CREATE INDEX IF NOT EXISTS alerts_open_by_holder ON alerts(holder_agent)
+ WHERE state='open' AND holder_agent IS NOT NULL;
 CREATE TABLE IF NOT EXISTS alert_revision (
  only_row INTEGER PRIMARY KEY CHECK(only_row=1),
  value INTEGER NOT NULL

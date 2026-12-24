@@ -4,7 +4,7 @@
 
 use super::super::{Store, StoreError};
 use super::{load, venue, AlertRow};
-use crate::alert::{Alert, AlertHolder, AlertKind, AlertState};
+use crate::alert::{Alert, AlertHolder, AlertKind, AlertNoticeReceipt, AlertState};
 use crate::tracker::Actor;
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
@@ -36,6 +36,17 @@ pub(crate) struct AlertNotice {
     pub seq: i64,
     pub agent_id: String,
     pub alert: Alert,
+    pub kind: AlertNoticeKind,
+}
+
+impl AlertNotice {
+    /// What the message carrying this notice settles.
+    pub(crate) fn receipt(&self) -> AlertNoticeReceipt {
+        AlertNoticeReceipt {
+            seq: self.seq,
+            holding: (self.kind != AlertNoticeKind::Resolved).then(|| self.alert.id.clone()),
+        }
+    }
 }
 
 fn queue(
@@ -111,6 +122,7 @@ pub(super) fn queue_ending(tx: &Transaction<'_>, row: &AlertRow) -> Result<(), S
         queue(tx, &row.alert.id, agent_id, AlertNoticeKind::Resolved)?;
         if matches!(&row.alert.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
         {
+            unqueue(tx, &row.alert.id, agent_id, AlertNoticeKind::Handed)?;
             return Ok(());
         }
     }
@@ -207,14 +219,31 @@ impl Store {
                     seq,
                     agent_id,
                     alert: row.alert,
+                    kind,
                 });
             }
         }
         Ok(notices)
     }
 
-    /// A stand-in for storing the notice's message in a thread.
-    #[cfg(test)]
+    /// Every open alert this agent holds, oldest first.
+    pub(crate) fn alerts_held_by(&self, agent_id: &str) -> Result<Vec<Alert>, StoreError> {
+        let connection = self.connection();
+        let held = connection
+            .prepare_cached(
+                "SELECT id FROM alerts WHERE holder_agent=?1 AND state='open' \
+                 ORDER BY created_at,id",
+            )?
+            .query_map([agent_id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        let mut alerts = Vec::with_capacity(held.len());
+        for id in held {
+            alerts.extend(load(&connection, &id)?.map(|row| row.alert));
+        }
+        Ok(alerts)
+    }
+
+    /// The notice needs no message: it was stored, or its reader is gone.
     pub(crate) fn alert_notice_settled(&self, seq: i64) -> Result<(), StoreError> {
         self.in_transaction(|tx| settled(tx, seq))
     }
@@ -254,4 +283,36 @@ pub(super) fn settled(tx: &Transaction<'_>, seq: i64) -> Result<(), StoreError> 
     tx.prepare_cached("DELETE FROM alert_notices WHERE seq=?1")?
         .execute([seq])?;
     Ok(())
+}
+
+/// A message carrying this notice was stored in `agent_id`'s thread. When the
+/// alert moved again after its words were read, the agent now believes
+/// something that is no longer so, and is owed the correction.
+pub(super) fn delivered(
+    tx: &Transaction<'_>,
+    receipt: &AlertNoticeReceipt,
+    agent_id: &str,
+) -> Result<(), StoreError> {
+    let was_due = tx
+        .prepare_cached("DELETE FROM alert_notices WHERE seq=?1")?
+        .execute([receipt.seq])?
+        != 0;
+    let Some(alert_id) = receipt.holding.as_ref().filter(|_| !was_due) else {
+        return Ok(());
+    };
+    let Some(row) = load(tx, alert_id)? else {
+        return Ok(());
+    };
+    if row.alert.is_held_by(agent_id) {
+        return queue(tx, alert_id, agent_id, AlertNoticeKind::Handed);
+    }
+    let changed_by = row
+        .alert
+        .resolution
+        .as_ref()
+        .and_then(|it| it.by.agent_id());
+    if changed_by == Some(agent_id) || !venue::available(tx, agent_id)? {
+        return Ok(());
+    }
+    queue(tx, alert_id, agent_id, AlertNoticeKind::Taken)
 }

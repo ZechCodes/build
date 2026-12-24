@@ -57,6 +57,7 @@ impl Harness for PiHarness {
             | MessageKind::StalledTasks
             | MessageKind::TaskCustody
             | MessageKind::AlertEnded
+            | MessageKind::AlertsHeld
             | MessageKind::Restarted
             | MessageKind::UsageLimitResume
             | MessageKind::AgentFailure

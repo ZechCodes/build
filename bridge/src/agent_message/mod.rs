@@ -58,6 +58,8 @@ pub enum MessageKind {
     TaskCustody,
     /// An ask the agent raised was answered or dismissed.
     AlertEnded,
+    /// The agent was given alerts to deal with, or no longer has them.
+    AlertsHeld,
     /// The bridge restarted under the agent.
     Restarted,
     /// The provider's usage limit lifted.

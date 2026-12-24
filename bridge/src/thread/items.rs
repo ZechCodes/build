@@ -769,11 +769,11 @@ pub struct ThreadMessage {
     /// stands. Filled in when the message is read; never stored with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<Box<crate::alert::Alert>>,
-    /// The queued alert notice this message delivers. Storing the message
-    /// settles the notice in the same transaction; neither the record nor the
+    /// The queued alert notices this message delivers. Storing the message
+    /// settles them in the same transaction; neither the record nor the
     /// wire carries this.
     #[serde(skip)]
-    pub settles_alert_notice: Option<i64>,
+    pub settles_alert_notices: Vec<crate::alert::AlertNoticeReceipt>,
     /// The alert storing this message raises. Like the notice above, neither
     /// the record nor the wire carries it.
     #[serde(skip)]

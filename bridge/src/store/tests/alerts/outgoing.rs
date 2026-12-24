@@ -57,7 +57,7 @@ fn a_notice_settles_with_the_message_that_carries_it() {
 
     let thread = &mut world.found("project-1").thread;
     thread.post_alert_answer("message-39", &["option-1".into()], "Yes".into(), NOW);
-    thread.settle_alert_notice(notices[0].seq);
+    thread.settle_alert_notices(vec![notices[0].receipt()]);
     world.save();
 
     assert_eq!(world.told(AlertNoticeKind::Resolved), Vec::<String>::new());

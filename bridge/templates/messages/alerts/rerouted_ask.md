@@ -1,0 +1,1 @@
+{raiser} asks on {source}, which is muted: {text}. You hold this ask ({alert_id}). If the user already gave you an answer that covers it, call answer_alert. If not, raise your own ask in your thread with a link to this one. Once you have the answer, answer this one with answer_alert.

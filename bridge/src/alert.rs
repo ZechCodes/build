@@ -333,6 +333,14 @@ impl AlertHolder {
     }
 }
 
+/// The queued notice a message delivers, settled as the message is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertNoticeReceipt {
+    pub seq: i64,
+    /// The alert whose holding the message speaks of, checked once more then.
+    pub holding: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertSelection {
@@ -395,6 +403,12 @@ pub struct Alert {
 }
 
 impl Alert {
+    /// Whether it is open and this agent's to deal with.
+    pub fn is_held_by(&self, agent_id: &str) -> bool {
+        self.state == AlertState::Open
+            && matches!(&self.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
+    }
+
     /// The answer as the raiser reads it: what each chosen option says, then
     /// the words beside them.
     pub fn answer_words(&self) -> String {

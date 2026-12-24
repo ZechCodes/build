@@ -3,7 +3,7 @@
 //! no client and a restart picks up where it stopped.
 
 use super::feed::AlertFeed;
-use super::{notice, phone};
+use super::{courier, phone};
 use crate::alert::{Alert, AlertSource};
 use crate::app::scopes::{ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
@@ -103,7 +103,7 @@ impl AlertSender {
             eprintln!("send alert notifications: {error}");
         }
         let timer = self.clock.frame("alerts.notices");
-        let waiting = notice::Pump {
+        let waiting = courier::Courier {
             state,
             timer: &timer,
             store: &self.store,

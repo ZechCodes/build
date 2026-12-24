@@ -2,7 +2,9 @@
 //! who holds it is the store's (`store/alerts.rs`).
 
 mod agent_tools;
+mod courier;
 mod feed;
+mod holder_notice;
 mod notice;
 mod phone;
 mod service;

@@ -461,26 +461,78 @@ async def _mint(db, family, device, now):
 
 
 async def renew(
-    db, user_id, client_binding, device_id, family_id, endpoint_epoch, issuer, now
+    db, user_id, client_binding, device_id, family_id, endpoint_epoch, issuer, now,
+    *, previous_binding=None,
 ):
+    """Issue the next credential for a family.
+
+    ``previous_binding`` is the desktop token the caller's current one replaced.
+    A family still bound to it moves to the current token first, in the caller's
+    transaction, so a routine token refresh does not end a live session.
+    """
     await _client_active(db, user_id, client_binding, now)
+    if previous_binding is not None:
+        await _require_replacement(db, user_id, previous_binding, client_binding, now)
     device = await current_device(db, device_id)
     family = await _family(db, family_id)
-    endpoint = await _endpoint(db, device_id)
-    if family is None or (family.user_id, family.client_binding, family.device_id) != (
-        user_id,
-        client_binding,
-        device_id,
-    ):
-        refuse()
-    if (
-        canonical_origin(issuer) != family.issuer
-        or endpoint_epoch != family.endpoint_epoch
-        or not await _valid_family(db, family, endpoint, device)
-        or not await _parent_active(db, family, now)
-    ):
-        refuse()
+    request = (user_id, device_id, canonical_origin(issuer), endpoint_epoch)
+    if previous_binding is not None and family and family.client_binding == previous_binding:
+        await _require_renewable(db, family, (previous_binding, *request), device, now)
+        family = await _move_family(db, family, client_binding)
+    await _require_renewable(db, family, (client_binding, *request), device, now)
     return await _mint(db, family, device, now)
+
+
+async def _require_replacement(db, user_id, previous_binding, client_binding, now):
+    """Both tokens are live, neither was signed out, and the move goes forward.
+
+    Runs under the user lock that logout takes, so a move and the sign-out of
+    either token always happen one after the other.
+    """
+    await _client_active(db, user_id, previous_binding, now)
+    previous, current = _parent_fields(previous_binding), _parent_fields(client_binding)
+    if not previous or not current:
+        refuse()
+    if current["parent_expires_at"] <= previous["parent_expires_at"]:
+        refuse()
+
+
+async def _require_renewable(db, family, expected, device, now):
+    if family is None or (
+        family.client_binding,
+        family.user_id,
+        family.device_id,
+        family.issuer,
+        family.endpoint_epoch,
+    ) != expected:
+        refuse()
+    endpoint = await _endpoint(db, device.id)
+    if not await _valid_family(db, family, endpoint, device) or not await _parent_active(
+        db, family, now
+    ):
+        refuse()
+
+
+async def _move_family(db, family, client_binding):
+    """Rebind one family, unless something ended or moved it first.
+
+    Family and device revocation do not take the user lock. The condition is
+    evaluated on the row as it is once any competing write has committed, and the
+    caller judges the row that this reads back.
+    """
+    await db.execute(
+        update(BridgeHttpFamily)
+        .where(
+            BridgeHttpFamily.id == family.id,
+            BridgeHttpFamily.user_id == family.user_id,
+            BridgeHttpFamily.device_id == family.device_id,
+            BridgeHttpFamily.client_binding == family.client_binding,
+            BridgeHttpFamily.revoked_at.is_(None),
+        )
+        .values(client_binding=client_binding, **_parent_fields(client_binding))
+        .execution_options(synchronize_session=False)
+    )
+    return await db.get(BridgeHttpFamily, family.id, populate_existing=True)
 
 
 async def _family(db, family_id):

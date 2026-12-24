@@ -582,3 +582,148 @@ async def test_postgres_nonce_and_replay_are_atomic_when_database_write_or_commi
     async with maker() as db:
         assert await pending_registration_count(db, device) == 1
         assert await proof_replay_count(db, device, proof) == 1
+
+
+HOSTED_GENERATION = 7
+
+
+async def desktop_family(maker):
+    """A desktop sign-in one minute from its access token's expiry."""
+    now = int(utc_now().timestamp())
+    old, new = f"desktop:{uuid4().hex}:{now + 60}", f"desktop:{uuid4().hex}:{now + 900}"
+    async with maker() as db:
+        user, device, key = await registered(db)
+        endpoint = await db.scalar(
+            select(BridgeHttpEndpoint).where(BridgeHttpEndpoint.device_id == device.id)
+        )
+        endpoint.assignment_generation = HOSTED_GENERATION
+        pending, proof = await pending_proof(db, user, device, key, old)
+        minted = await complete(db, user, old, pending, proof)
+        await db.commit()
+    return user, device, key, old, new, minted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("move_first", [True, False], ids=["move-first", "end-first"])
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "sign-out-old-then-new", "sign-out-new-then-old", "delete-old-then-new",
+        "device-revoked", "hosted-withdrawn",
+    ],
+)
+async def test_postgres_nothing_survives_an_ending_that_races_a_token_move(
+    postgres_sessions, monkeypatch, ending, move_first
+):
+    """Whichever of the two commits first, the family ends up revoked."""
+
+    async def current(*_):
+        return True
+
+    monkeypatch.setattr(auth, "_current_hosted_origin", current)
+    maker = postgres_sessions
+    user, device, key, old, new, minted = await desktop_family(maker)
+    family_id = UUID(minted["family_id"])
+
+    async def move(db):
+        return await auth.renew(
+            db, user, new, device.id, family_id, "epoch-one", ISSUER, utc_now(),
+            previous_binding=old,
+        )
+
+    def sign_out(binding):
+        return lambda db: auth.revoke_client(db, user, binding, utc_now())
+
+    def delete_with(binding):
+        async def delete(db):
+            await auth.revoke_family(db, user, binding, device.id, family_id, utc_now())
+            await db.flush()
+
+        return delete
+
+    racing, *later = {
+        "sign-out-old-then-new": [sign_out(old), sign_out(new)],
+        "sign-out-new-then-old": [sign_out(new), sign_out(old)],
+        "delete-old-then-new": [delete_with(old)],
+        "device-revoked": [lambda db: auth.revoke_device(db, device.id, utc_now())],
+        "hosted-withdrawn": [lambda db: auth.withdraw_hosted_registration(
+            db, device.id, ORIGIN, HOSTED_GENERATION, utc_now()
+        )],
+    }[ending]
+
+    tokens = [minted["access_token"]]
+    async with maker() as first, maker() as second:
+        first_pid = await first.scalar(text("SELECT pg_backend_pid()"))
+        second_pid = await second.scalar(text("SELECT pg_backend_pid()"))
+        first_result = await (move if move_first else racing)(first)
+        competing = asyncio.create_task((racing if move_first else move)(second))
+        try:
+            await assert_blocked(maker, second_pid, first_pid)
+            await first.commit()
+            if move_first:
+                tokens.append(first_result["access_token"])
+                await asyncio.wait_for(competing, timeout=5)
+            else:
+                with pytest.raises(NotAuthorizedException):
+                    await asyncio.wait_for(competing, timeout=5)
+            # Even a caller that commits after a refusal has moved nothing.
+            await second.commit()
+        finally:
+            competing.cancel()
+            await asyncio.gather(competing, return_exceptions=True)
+            await first.rollback()
+            await second.rollback()
+    async with maker() as db:
+        for step in later:
+            await step(db)
+            await db.commit()
+    async with maker() as db:
+        family = await db.get(BridgeHttpFamily, family_id)
+        assert family.revoked_at is not None
+        assert family.client_binding == (new if move_first else old)
+        for token in tokens:
+            await assert_inactive(db, device, key, token)
+        for binding, previous in ((new, None), (new, old), (old, None)):
+            with pytest.raises(NotAuthorizedException):
+                await auth.renew(
+                    db, user, binding, device.id, family_id, "epoch-one", ISSUER,
+                    utc_now(), previous_binding=previous,
+                )
+
+
+@pytest.mark.asyncio
+async def test_postgres_two_moves_of_one_family_both_get_a_credential(postgres_sessions, monkeypatch):
+    async def current(*_):
+        return True
+
+    monkeypatch.setattr(auth, "_current_hosted_origin", current)
+    maker = postgres_sessions
+    user, device, key, old, new, minted = await desktop_family(maker)
+
+    async def move(db):
+        return await auth.renew(
+            db, user, new, device.id, minted["family_id"], "epoch-one", ISSUER, utc_now(),
+            previous_binding=old,
+        )
+
+    async with maker() as first, maker() as second:
+        first_pid = await first.scalar(text("SELECT pg_backend_pid()"))
+        second_pid = await second.scalar(text("SELECT pg_backend_pid()"))
+        moved = await move(first)
+        competing = asyncio.create_task(move(second))
+        try:
+            await assert_blocked(maker, second_pid, first_pid)
+            await first.commit()
+            repeated = await asyncio.wait_for(competing, timeout=5)
+            await second.commit()
+        finally:
+            competing.cancel()
+            await asyncio.gather(competing, return_exceptions=True)
+            await first.rollback()
+            await second.rollback()
+    assert moved["family_id"] == repeated["family_id"] == minted["family_id"]
+    async with maker() as db:
+        for credential in (moved, repeated):
+            token = credential["access_token"]
+            assertion = signed(key, device, "introspection", token_hash=auth.hash_token(token))
+            assert (await auth.introspect(db, token, assertion, ISSUER, utc_now()))["active"]

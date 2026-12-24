@@ -681,7 +681,7 @@ const sourceFingerprintParts = {
   "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   // #1949: Reviews go out as tasks.comment after a tasks.get read, or through the outbox; both are mapped.
-  "core/taskReviewBatch.js": ["114ee066", "d5b3cc2d", "dc5a2a5e", "8e265f60", "9fb9a1e7", "2495db07", "c8565932", "55695178"],
+  "core/taskReviewBatch.js": ["33d6a4bd", "211e96e8", "d2244b4b", "d2ba713c", "f9a772db", "f00212c3", "b56356c8", "40befcac"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
@@ -690,7 +690,7 @@ const sourceFingerprintParts = {
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["801567c3", "5e64964f", "a3f3db7d", "789a94a3", "054bc97a", "05e54aa7", "94d342d2", "703027e1"],
-  "core/taskReviewSend.js": ["90856b24", "170a5a24", "ecf578bb", "18628ffa", "80686f08", "b1e5753d", "7f2e962f", "6be64792"],
+  "core/taskReviewSend.js": ["abdaceb0", "55374890", "05e52406", "73e7d1fe", "2114f345", "d1fcccad", "a714097e", "59e251bd"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],

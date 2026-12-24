@@ -5238,7 +5238,10 @@ looks for the comment among entries that were not there before. If it finds
 none, the outcome is shown as unknown; Retry looks again and sends only once
 `ANSWER_TIMEOUT_MS` has passed since the attempt. A retry continues after the
 last accepted comment, and drafts stay until every comment is accepted. Voice
-verdicts (`submitVoiceReviewBatch`) use the same delivery. Tests build the
+verdicts (`submitVoiceReviewBatch`) use the same delivery. Voice says a verdict
+was sent only when its own send finished: it reports unknown when the browser
+could not record an accepted comment or another tab took the review over, and
+`review_part_sent` when only some comments went out. Tests build the
 greeting from `fixtures/api/v1/session.hello.json`, never by hand.
 
 PR-style opening is a service in `bridge/src/reviews/opening.rs`, exposed by

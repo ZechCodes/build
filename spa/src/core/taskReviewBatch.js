@@ -40,10 +40,13 @@ export async function submitVoiceReviewBatch(scope, expected, { summary, verdict
 
 async function deliverVoiceReview({ snapshot }, delivery) {
   try {
-    const { queued } = await deliverReview(delivery);
+    const { queued, ids } = await deliverReview(delivery);
+    // Another tab took the review over, so its outcome isn't known here.
+    if (!ids.length) return { status: "unknown" };
     return { status: queued ? "verdict_queued" : "verdict_sent", revision: snapshot.number };
   } catch (error) {
-    return error.reviewSend && !error.unknown ? { error: "review_not_sent" } : { status: "unknown" };
+    if (!error.reviewSend || error.unknown) return { status: "unknown" };
+    return { error: error.partSent ? "review_part_sent" : "review_not_sent" };
   }
 }
 

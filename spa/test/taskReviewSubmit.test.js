@@ -2,7 +2,7 @@
 // acceptance for tasks.comment, so they go as ordinary comments.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
@@ -43,6 +43,17 @@ async function saveStuckReview(fields = {}) {
   await writeUiRecord(address, { drafts, summary: "Please fix", submission });
   return submission;
 }
+/** Run `act` as the browser saves the first record that satisfies `when`. */
+function onSave(when, act) {
+  const put = IDBObjectStore.prototype.put;
+  let done = false;
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (record, key) {
+    if (!done && when(record.value?.submission)) { done = true; act(); }
+    return put.call(this, record, key);
+  });
+}
+const accepted = (count) => (submission) => submission?.acknowledged.length === count && !submission.send?.attempt;
+const storageFull = () => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
 const settle = async () => { for (let n = 0; n < 40; n++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 beforeEach(() => {
@@ -51,7 +62,7 @@ beforeEach(() => {
   scope = { deviceId: "D", projectId: "P", taskId, taskNumber: 970, snapshot: { id: "snapshot", number: 2 } };
   address = uiAddress({ deviceId: "D", entityId: "P", kind: "draft", view: "task-review-batch", sub: JSON.stringify([taskId, "snapshot"]) });
 });
-afterEach(() => { for (const model of mounted.splice(0)) model.dispose(); vi.unstubAllGlobals(); });
+afterEach(() => { for (const model of mounted.splice(0)) model.dispose(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("uses the bridge's own list of durable methods, without task comments", () => {
   const source = readFileSync("../bridge/src/api/writes.rs", "utf8");
@@ -140,6 +151,21 @@ describe("a review that cannot finish", () => {
     expect(bridge.comments().map(({ body }) => body)).toEqual(["First", "Second", expect.stringContaining("#L3")]);
   });
 
+  it("sends nothing when a failed review is reopened, until Retry", async () => {
+    const { bridge, writes, model } = await reviewPage({ faults: [null, { error: neverSent() }] });
+    await model.add({ body: "First", anchor });
+    await expect(model.submit("approve")).rejects.toThrow();
+    model.dispose();
+    const reopened = mount(bridge, writes);
+    await reopened.ready;
+    await settle();
+    expect(bridge.sent()).toHaveLength(2);
+    expect(reopened.read()).toMatchObject({ canRetry: true, submission: { status: "failed" } });
+    await reopened.retry();
+    expect(bridge.comments()).toHaveLength(2);
+    expect(reopened.read().submission).toBeNull();
+  });
+
   it("sends nothing while the task's earlier comments cannot be read", async () => {
     const { bridge, model } = await reviewPage();
     bridge.readable = false;
@@ -169,6 +195,26 @@ describe("a lost reply", () => {
     const { model } = await reviewPage({ timeline: [earlier], faults: [{ error: lostReply() }] });
     await expect(model.submit("approve")).rejects.toMatchObject({ unknown: true });
     expect(model.read()).toMatchObject({ unknown: true, canRetry: true, canEdit: false });
+  });
+
+  it("does not take this review's own identical comment for the lost one", async () => {
+    const { bridge, model } = await reviewPage({ faults: [null, { error: lostReply() }] });
+    await model.add({ body: "Same words", anchor });
+    await model.add({ body: "Same words", anchor });
+    await expect(model.submit("approve")).rejects.toMatchObject({ unknown: true });
+    expect(model.read()).toMatchObject({ unknown: true, canEdit: false });
+    expect(bridge.comments()).toHaveLength(1);
+  });
+
+  it("checks the task when the browser could not record an accepted comment", async () => {
+    const { bridge, model } = await reviewPage();
+    await model.add({ body: "Fix this line", anchor });
+    onSave(accepted(1), storageFull);
+    await expect(model.submit("approve")).rejects.toMatchObject({ unknown: true });
+    expect(model.read()).toMatchObject({ unknown: true, canRetry: true, canEdit: false });
+    await model.retry();
+    expect(bridge.sent()).toHaveLength(2);
+    expect(model.read().submission).toBeNull();
   });
 
   it("keeps an unknown result unknown until the bridge can no longer be working on it", async () => {
@@ -326,6 +372,31 @@ describe("a voice verdict", () => {
 
   it("says the result is unknown when the reply was lost", async () => {
     const { result } = await offer([{ error: lostReply() }]);
+    expect(result).toEqual({ status: "unknown" });
+  });
+
+  it("says the result is unknown when the browser could not record an accepted comment", async () => {
+    onSave(accepted(1), storageFull);
+    const { bridge, result } = await offer();
+    expect(result).toEqual({ status: "unknown" });
+    expect(bridge.comments()).toHaveLength(1);
+  });
+
+  it("says which part is missing when only some comments were sent", async () => {
+    const { bridge, result } = await offer([null, { error: neverSent() }]);
+    expect(result).toEqual({ error: "review_part_sent" });
+    expect(bridge.comments()).toHaveLength(1);
+  });
+
+  it("does not say the verdict was sent when another tab took the review back", async () => {
+    const tab = mount(reviewBridge(), reviewWrites());
+    await tab.ready;
+    let edited;
+    onSave(accepted(1), () => { edited = tab.recover(); });
+    const { bridge, result } = await offer();
+    await edited;
+    expect((await saved()).submission).toBeNull();
+    expect(bridge.comments().filter(({ opinion }) => opinion)).toEqual([]);
     expect(result).toEqual({ status: "unknown" });
   });
 });

@@ -73,9 +73,16 @@ async function rememberEarlierComments(context, submission) {
   return updateSend(context, () => ({ known }));
 }
 
-const acknowledge = (context, operation, commentId) => updateSubmission(context, (submission) => ({ ...submission,
-  acknowledged: [...new Set([...submission.acknowledged, operation.operationId])],
-  send: { ...submission.send, known: [...submission.send.known, ...(commentId ? [commentId] : [])], attempt: null } }));
+/** Record a comment the bridge has. If that cannot be saved, the attempt mark
+ * stays and the next try finds the comment on the task. */
+async function acknowledge(context, operation, commentId) {
+  context.accepted = true;
+  try {
+    return await updateSubmission(context, (submission) => ({ ...submission,
+      acknowledged: [...new Set([...submission.acknowledged, operation.operationId])],
+      send: { ...submission.send, known: [...submission.send.known, ...(commentId ? [commentId] : [])], attempt: null } }));
+  } catch { throw sendFailure(NOT_SAVED, { unknown: true, operationId: operation.operationId }); }
+}
 
 /** Take the right to send one comment. A mark left by an earlier attempt is
  * returned as it is, so its outcome is checked first. */
@@ -164,12 +171,15 @@ async function sendInOrder(context) {
     return await sendRemaining(context);
   } catch (error) {
     const failure = error.reviewSend ? error : sendFailure(messageOf(error));
+    failure.partSent = Boolean(context.accepted);
     await saveFailure(context, failure);
     throw failure;
   }
 }
 
 /** Send every comment of a saved submission the bridge has not accepted yet.
+ * Resolves to the accepted ones, or to none when the review left the saved
+ * record first: another tab finished it or took it back to edit.
  * One tab sends at a time. The saved record carries on after a reload. */
 export function sendSavedReview({ address, submissionId, callRpc, now = Date.now }) {
   const work = () => sendInOrder({ address, submissionId, callRpc, now });

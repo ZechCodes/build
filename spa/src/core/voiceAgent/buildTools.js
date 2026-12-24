@@ -114,6 +114,7 @@ const failureText = Object.freeze({
   request_changed: "The request changed before Build could reply.",
   review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
   review_not_sent: "The review is saved but hasn't been sent. Open it to retry.",
+  review_part_sent: "Some of the review's comments were sent, but the verdict wasn't. Open the review to retry.",
   stale: "The target or voice settings changed before Build could complete the action.",
 });
 

@@ -2,9 +2,8 @@
 // requests that refill it. Views paint from the records and never from an
 // answer: every request ends in a cache write, or in nothing.
 
-import { canAnswer, deviceContextIdentity, knownDeviceContext } from "../deviceContexts.js";
-import { readDeviceMethodSupport } from "../deviceMethodSupport.js";
-import { cachedRecords, deleteCached, mergeCachedAtomically, readCached, writeCached } from "../localCache.js";
+import { mergeCachedAtomically, readCached, writeCached } from "../localCache.js";
+import { ANSWERED, addressIn, ask, keepNewest } from "../projectRecords.js";
 import { COMMIT_PATCH_MAX_BYTES } from "../cacheThresholds.js";
 import { daysRange, pageRange } from "./days.js";
 import { mergeDiskReading } from "./diskReading.js";
@@ -15,47 +14,12 @@ export const COMMITS_PER_PAGE = 50;
 /** The most commits a bridge puts in one answer. */
 const MOST_PER_READ = 200;
 
-const addressIn = (kind) => ({ deviceId, projectId }, sub = "") => ({ deviceId, entityId: projectId, kind, sub: String(sub) });
 /** One 52-week page of counts, by how many pages back it is. */
 export const activityAddress = addressIn("project-activity");
 /** One local day's commits, as many pages as have been read. */
 export const dayAddress = addressIn("project-activity-day");
 export const patchAddress = addressIn("project-activity-patch");
 export const diskAddress = addressIn("project-disk");
-
-/** What became of a request: whether its answer was kept, and what went wrong
- *  if the device refused it. A device that cannot be asked is neither. */
-const NOT_ASKED = Object.freeze({ answered: false, error: null });
-const ANSWERED = Object.freeze({ answered: true, error: null });
-
-async function served(context, deviceId, method) {
-  if (!canAnswer(context)) return false;
-  return Boolean((await readDeviceMethodSupport(deviceId))?.methods.includes(method));
-}
-
-/** Ask the project's device, and hand the answer to `keep` unless the device
- *  or the account changed while it was answering. */
-async function ask({ deviceId, projectId }, method, params, keep, needs = method) {
-  const context = knownDeviceContext(deviceId);
-  if (!(await served(context, deviceId, needs))) return NOT_ASKED;
-  const asked = deviceContextIdentity(deviceId);
-  try {
-    const answer = await context.rpc(method, { project_id: projectId, ...params });
-    if (deviceContextIdentity(deviceId) !== asked || !context.active()) return NOT_ASKED;
-    await keep(answer);
-    return ANSWERED;
-  } catch (error) {
-    return { answered: false, error };
-  }
-}
-
-async function keepNewest(address, limit) {
-  const { deviceId, entityId, kind } = address;
-  const records = await cachedRecords({ deviceId, entityId, kind });
-  if (records.length <= limit) return;
-  const oldest = records.sort((one, other) => other.at - one.at).slice(limit);
-  await deleteCached(oldest.map((record) => record.address));
-}
 
 export const refreshActivity = (place, today, page) =>
   ask(place, "project.activity", pageRange(today, page), (answer) => writeCached(activityAddress(place, page), answer));

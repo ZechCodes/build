@@ -5,6 +5,7 @@ import { DEVICES_ADDRESS } from "../core/localCache.js";
 import { environmentsAddress } from "../core/environmentCache.js";
 import { environmentSupportAddress } from "../core/environmentSupport.js";
 import { projectIsArchived } from "../core/archivedProjectModel.js";
+import { placeOfTab } from "../core/projectPages/route.js";
 import { mountProjectRail } from "../core/projectRail.js";
 import { projectReturnRoute } from "../core/projectRailState.js";
 import { PROJECT_SETTINGS_SECTIONS, projectSettingsSection } from "../core/projectSettingsRoute.js";
@@ -334,7 +335,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     paint();
   });
   const rail = mountProjectRail($("#dir-rail"), {
-    route, context, navigate: go, onSelect: tab => go({ ...route, tab, section: undefined }),
+    route, context, navigate: go, onSelect: tab => go({ ...route, ...placeOfTab(tab), section: undefined }),
   });
   rail.paint(route.tab);
   App.viewDispose = () => {

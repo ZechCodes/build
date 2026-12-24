@@ -13,7 +13,9 @@ globalThis.IDBKeyRange = IDBKeyRange;
 
 const { mountProjectRail } = await import("../src/core/projectRail.js");
 const { writeTasksRecord } = await import("../src/core/trackerCache.js");
-const { wipeCache } = await import("../src/core/localCache.js");
+const { wipeCache, writeCached } = await import("../src/core/localCache.js");
+const { libraryAddress } = await import("../src/core/projectPages/records.js");
+const { libraryOf } = await import("./projectPages/libraryFixture.js");
 
 const route = { name: "project", deviceId: "dev-1", projectId: "p-1" };
 const context = { deviceId: "dev-1", rpc: vi.fn() };
@@ -55,6 +57,25 @@ describe("the project rail, wired", () => {
     expect(host().querySelector("[data-sidebar-toggle]")).not.toBeNull();
     rail.paint("tasks");
     expect(host().querySelector("[data-sidebar-toggle]")).toBeNull();
+  });
+  it("adds, renames and removes page tabs as the library changes, with their names as text", async () => {
+    const place = { deviceId: "dev-1", projectId: "p-1" };
+    const [assets] = libraryOf().pages;
+    const labels = () => [...host().querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-label"));
+    rail.paint("page:assets");
+    await writeCached(libraryAddress(place), libraryOf({ pages: [assets, { ...assets, id: "notes", title: "<b>Notes", icon: "<img>" }] }));
+    await vi.waitFor(() => expect(labels()).toEqual(["Tasks", "Changes", "Files", "Assets", "<b>Notes"]));
+    expect(host().querySelector("b, img")).toBeNull();
+    const tab = host().querySelector('[data-tab="page:assets"]');
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(host().querySelector("[data-sidebar-toggle]")).toBeNull();
+    host().querySelector('[data-tab="page:notes"]').click();
+    expect(selected).toEqual(["page:notes"]);
+
+    tab.focus();
+    await writeCached(libraryAddress(place), libraryOf({ pages: [] }));
+    await vi.waitFor(() => expect(labels()).toEqual(["Tasks", "Changes", "Files"]));
+    expect(document.activeElement.dataset.tab).toBe("tasks");
   });
   it("counts the project's watched unread on the Tasks icon, across repaints and record moves", async () => {
     await writeTasksRecord("dev-1", "p-1", {

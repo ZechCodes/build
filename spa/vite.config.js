@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { availableParallelism } from "node:os";
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import { channelIconsPlugin } from "./channelIcons.js";
 import { pinnedNodeGate } from "./test/setup/pinnedNode.js";
 import { SuiteSequencer } from "./test/setup/suiteSequencer.js";
@@ -19,6 +19,11 @@ const libsodiumShim = {
     return null;
   },
 };
+
+const spaRoot = fileURLToPath(new URL(".", import.meta.url));
+// The page API's runtime and base styles (#410): the bridge ships them too, so
+// they live there once.
+const pageKit = fileURLToPath(new URL("../bridge/runtime/pages", import.meta.url));
 
 // The version the build is stamped as — CI passes the git SHA; a build with
 // none is a dev build, and the client's version watcher stays off for those.
@@ -78,6 +83,7 @@ export default defineConfig({
   // exist on some and not others), so the gate refuses a Vitest run on the
   // wrong one before it starts. It never refuses a build.
   plugins: [pinnedNodeGate(), spaWorkerBudget, libsodiumShim, versionStampPlugin(buildVersion), channelIconsPlugin(process.env.VITE_BUILD_CHANNEL)],
+  server: { fs: { allow: [searchForWorkspaceRoot(spaRoot), pageKit] } },
   build: {
     outDir: "../skriftapp/buildapp/static",
     emptyOutDir: true,

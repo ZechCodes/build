@@ -3,7 +3,7 @@ import { projectIsArchived } from "../core/archivedProjectModel.js";
 // The project's own surface: what the project holds, and who you talk to about
 // it.
 //
-// Tasks, Changes and Files share the project's rail. Files mounts the same
+// Tasks, Changes, Files and the project's own pages (#410) share its rail. Files mounts the same
 // explorer as the workspace surface, over the source directories workspaces
 // are cut from. Each face rewrites its URL without remounting the agent rail.
 // Settings stands last among them and holds the project's workspaces
@@ -23,6 +23,9 @@ import { projectFilesRoots } from "../core/filesRoots.js";
 import { projectLayoutCacheId } from "../core/directoryScope.js";
 import { projectFilesRpc } from "../core/projectFilesRpc.js";
 import { readProjectFilesSupport, PROJECT_FILES_SUPPORT_KIND } from "../core/projectFilesSupport.js";
+import { mountProjectPage } from "../core/projectPages/face.js";
+import { PAGE_TAB, placeOfTab, tabIdOf } from "../core/projectPages/route.js";
+import { projectChoices } from "../core/inboxCreateModel.js";
 import { mountProjectRail } from "../core/projectRail.js";
 import { projectPageModel } from "../core/projectPageModel.js";
 import { subscribeFeed } from "../core/taskFeed.js";
@@ -39,7 +42,8 @@ const TASKS_TAB = "tasks";
 const FILES_TAB = "files";
 const CHANGES_TAB = "changes";
 /// Tasks is the default, so a route that names no tab is on it (#46).
-const tabOf = (route) => ([FILES_TAB, CHANGES_TAB].includes(route.tab) ? route.tab : TASKS_TAB);
+const tabOf = (route) => ([FILES_TAB, CHANGES_TAB, PAGE_TAB].includes(route.tab) ? tabIdOf(route) : TASKS_TAB);
+const isPageTab = (tab) => placeOfTab(tab).tab === PAGE_TAB;
 
 function paint(state) {
   const pane = $("#project-pane");
@@ -50,6 +54,10 @@ function paint(state) {
   }
   if (state.tab === CHANGES_TAB) {
     paintChanges(state, pane);
+    return;
+  }
+  if (isPageTab(state.tab)) {
+    paintPage(state, pane);
     return;
   }
   paintFiles(state, pane);
@@ -74,12 +82,33 @@ async function openTab(state, tab) {
   }
 }
 
-const paneClass = (tab) => ({ files: "project-files-page", changes: "project-changes-container" }[tab] || "project-page");
+const paneClass = (tab) => ({ files: "project-files-page", changes: "project-changes-container", page: "project-page-container" }[placeOfTab(tab).tab] || "project-page");
+
+/** A project's page follows its own records; a feed repaint leaves it be. */
+function paintPage(state, pane) {
+  if (state.projectPage) return;
+  pane.className = paneClass(state.tab);
+  const { projectId } = state.route;
+  const { deviceId } = state.context;
+  state.projectPage = mountProjectPage(pane, {
+    place: { deviceId, projectId }, pageId: placeOfTab(state.tab).pageId, go,
+    name: () => state.page.name,
+    feed: () => state.feed || {},
+    project: () => projectChoices(state.feed?.projects, App.devices)
+      .find((choice) => choice.deviceId === deviceId && choice.projectId === projectId),
+  });
+}
+
+function disposePage(state) {
+  state.projectPage?.dispose();
+  state.projectPage = null;
+}
 
 function switchTab(state, tab) {
   disposeFiles(state);
   state.tasks?.dispose();
   state.tasks = null;
+  disposePage(state);
   keepChanges(state, tab);
   state.tab = tab;
   state.rail.paint(tab);
@@ -96,7 +125,7 @@ function switchTab(state, tab) {
 function writeTabHash(state) {
   // The tab is always named on the route; it is the URL that leaves the default
   // out (core/router.js `projectTabPath`).
-  const route = carryChatPlace({ ...state.route, tab: state.tab, view: state.view }, App.route);
+  const route = carryChatPlace({ ...state.route, ...placeOfTab(state.tab), view: state.view }, App.route);
   if (state.tab === CHANGES_TAB) Object.assign(route, state.changesRoute);
   state.route = route;
   App.route = route;
@@ -267,13 +296,13 @@ export async function renderProject({ isCurrent } = {}) {
     route, context, disposed: false, selection: shellSelection(),
     page: projectPageModel(null, route),
     tab: tabOf(route), view: route.view || "dashboard", feed: null, tasks: null, rail: null,
-    files: null, filesSignature: null, filesRoots: [], switching: false, projectSources,
+    files: null, filesSignature: null, filesRoots: [], projectPage: null, switching: false, projectSources,
     changes: null, changesHost: null, changesRoute: { sourceId: route.sourceId, commit: route.commit },
   };
   root.innerHTML = `<div id="tabbody" class="flush"><div id="project-pane" class="project-page"></div></div>`;
   const archiveView = mountArchivedProjectView(root, { deviceId: context.deviceId, projectId: route.projectId, callRpc: context.rpc });
   state.archiveView = archiveView;
-  // The three tabs are the rail's faces. A press switches in place rather than
+  // The tabs are the rail's faces. A press switches in place rather than
   // navigating, because a navigation would remount the agent rail beside the
   // page; the shell's route rule never sees it (#62), so where the chat lies
   // over the page the press puts it away itself.
@@ -304,6 +333,7 @@ export async function renderProject({ isCurrent } = {}) {
     unsubscribe();
     unwatchFilesSupport();
     disposeFiles(state);
+    disposePage(state);
     state.changes?.dispose();
     deviceStrip();
     state.tasks?.dispose();

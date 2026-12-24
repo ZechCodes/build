@@ -27,6 +27,7 @@ import { routeProjectKey } from "../core/deviceKey.js";
 import { surfaceContext } from "../core/surfaceContext.js";
 import { subscribeFeed } from "../core/taskFeed.js";
 import { mountTaskPage } from "../core/trackerTaskPage.js";
+import { placeOfTab } from "../core/projectPages/route.js";
 import { mountProjectRail } from "../core/projectRail.js";
 import { projectRoute } from "../core/projectModel.js";
 import { taskContextItem } from "../core/trackerViewingContext.js";
@@ -85,7 +86,7 @@ export async function renderTrackerTask() {
     context,
     navigate: go,
     // Tasks is the project's default tab, so it is Workspaces that is named (#46).
-    onSelect: (tab) => go({ ...projectRoute({ id: route.projectId, deviceId: route.deviceId }), tab }),
+    onSelect: (tab) => go({ ...projectRoute({ id: route.projectId, deviceId: route.deviceId }), ...placeOfTab(tab) }),
   });
   rail.paint("tasks");
   const deviceStrip = mountDeviceStrip(root, context, { hasContent: () => true });

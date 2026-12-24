@@ -17,6 +17,7 @@ const legacyOptionalOperations = [
   "tasks_file", "bridge_install_rift", "bridge_rift_install_status", "device_metrics",
   "device_metrics_history", "project_activity", "project_activity_commits", "project_disk", "project_measure_disk",
   "conversation_complete", "conversation_snooze", "conversation_unsnooze", "tasks_snooze", "tasks_unsnooze",
+  "project_asset_read", "project_library", "project_page",
 ];
 // The current bridge withholds these from its opening until webhooks ship.
 const bridgeWithheldOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];

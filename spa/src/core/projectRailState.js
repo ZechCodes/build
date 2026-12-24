@@ -4,8 +4,11 @@ import { projectLayoutCacheId } from "./directoryScope.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { projectRoute } from "./projectModel.js";
+import { PAGE_TAB } from "./projectPages/route.js";
 
 const FACES = new Set(["tasks", "changes", "files"]);
+const isPage = (route) => route?.tab === PAGE_TAB && typeof route.pageId === "string";
+const standsOnFace = (route) => FACES.has(route?.tab) || isPage(route);
 const pendingWrites = new Map();
 const addressOf = (route) => uiAddress({
   deviceId: route.deviceId, entityId: projectLayoutCacheId(route.projectId),
@@ -26,6 +29,7 @@ function sourcePlace(route, tab) {
 }
 
 function locationOf(route) {
+  if (isPage(route)) return { tab: PAGE_TAB, pageId: route.pageId };
   const tab = FACES.has(route.tab) ? route.tab : "tasks";
   if (tab === "tasks") return { tab, ...(route.view ? { view: route.view } : {}) };
   return sourcePlace(route, tab);
@@ -59,7 +63,7 @@ export async function projectReturnRoute(project) {
   const record = watchUiState(addressOf(route), () => {});
   try {
     const saved = await record.ready;
-    return FACES.has(saved?.tab) ? { ...route, ...locationOf(saved) } : route;
+    return standsOnFace(saved) ? { ...route, ...locationOf(saved) } : route;
   } finally {
     record.dispose();
   }

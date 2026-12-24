@@ -78,6 +78,7 @@ export const EVENT_TYPES = Object.freeze([
   "writes.progress",
   "bridge.restarting",
   "webhooks.changed",
+  "project.library_changed",
 ]);
 
 /** A refusal, whichever shape it arrived in. */

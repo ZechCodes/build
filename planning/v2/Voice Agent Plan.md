@@ -96,16 +96,15 @@ fields. An old target may still serve supported reads independently of the provi
 
 ### Local runtime trust
 
-V1 accepts a known development risk. An agent running as the same OS user can reach the unauthenticated
+Programs under the bridge's own account are trusted. An agent running as the same OS user can reach the unauthenticated
 loopback service without Build, occupy its only slot, or impersonate a stopped model by binding its port
 and receiving microphone audio. Loopback and a successful readiness response prove no identity.
 For the controlled proof, verify the reviewed process, launch directory and listening endpoint together,
 then check `GET /readyz` for HTTP 200 immediately before Start. Stop if the process changes. Use only
 non-sensitive test speech. This check cannot eliminate a substitution race.
 
-Before wider use require an authenticated local service with credentials isolated from agents, or a
-private socket in a separate security boundary that agents cannot open. File mode alone cannot isolate
-same-user processes. Restrict provider access, browser origins and service egress. Dev and production
+Zech accepted this limit on 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS). A private socket
+(#1935) keeps out other accounts, but file mode alone cannot isolate same-user processes. Restrict provider access, browser origins and service egress. Dev and production
 bridges can have separate permits while sharing one runtime. Treat upstream HTTP 503 as anonymous
 `busy`, release only the requesting bridge's reservation and never evict an unknown runtime client.
 

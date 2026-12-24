@@ -5,16 +5,16 @@ For #1886 and the [voice agent plan](<Voice Agent Plan.md>). Recorded attachment
 [precedent](<Terminal WebSocket Security Checklist.md>), with separate evidence.
 
 **Unscored.** Award ten points per demonstrated control on the release candidate. Require 100/100
-before wider activation. Record an unsupported path's refusal only for that path. V1 is a controlled
-dev proof with non-sensitive speech. Its open loopback port leaves control 1 unresolved.
+before wider activation. Record an unsupported path's refusal only for that path.
 
 The inference operator can hear speech and read shared context. On hosted HTTPS, Cloudflare can read
-the audio, text and ticket. A local agent can take the model slot or impersonate a stopped runtime.
+the audio, text and ticket. A local agent can take the model slot or impersonate a stopped runtime,
+which is an [accepted limit](#private-socket-1935).
 The SPA controls sharing, tools and the mic. Each target bridge authorizes its own operations.
 
 | # | Control and owner | Required evidence |
 | --- | --- | --- |
-| 1 | **Opt-in and runtime isolation** · V1/V2/V3 | With either opt-in absent or greeting unsupported, no permission prompt, ticket, worklet or provider dial. Reject unsafe files, URLs, proxies and redirects. Verify the real process, listener and readiness before the proof. Before wider use demonstrate authenticated runtime access or a private socket inaccessible to same-user agents. Test dev and production sharing one runtime, upstream 503 and release of only the requesting slot. |
+| 1 | **Opt-in and runtime isolation** · V1/V2/V3 | With either opt-in absent or greeting unsupported, no permission prompt, ticket, worklet or provider dial. Reject unsafe files, URLs, proxies and redirects. Verify the real process, listener and readiness before the proof. Programs under the bridge's own account are trusted, and settings must say what they can do. With a private socket, show that other accounts are kept out. Test dev and production sharing one runtime, upstream 503 and release of only the requesting slot. |
 | 2 | **WebRTC** · V5 | Direct and TURN work on the exact verified peer and Opening. Reject stale challenge, replaced peer, wrong channel, replay or raw relay data. Closing voice preserves app and terminal. |
 | 3 | **Voice WSS** · V1/V5 | Check the Cloudflare notice before Start and the production worklet under real CSP. Test hosted and personal TLS. Reject bad Host, Origin, identity, generation, scopes, certificate, expired or terminal ticket. Race redemptions. Busy leaves the ticket unspent. Inspect bounded sequenced frames at socket and adapter. No credentials in URLs or selected protocol, no carrier fallback. |
 | 4 | **Lifetime** · V1/V2/V5 | Rotate the verified token mid-audio with identical identity and both scopes. Assert uninterrupted audio on the same model session and unchanged terminal renewal behavior. On desktop, repeat across two refreshes of the account token, then end the sign-in by sign-out, device revocation and account suspension. End voice on lost write scope, family or epoch change. Race expiry, DELETE, logout, shutdown, renderer loss and stale takeover against pending writes. Verify no late effects or leaked permits. Refuse subframes and stale native handles. |
@@ -49,7 +49,7 @@ the one the result was seen on. "Carried over" means an earlier task's result th
 
 | # | State | Still to show | Commit |
 | --- | --- | --- | --- |
-| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Runtime access closed to same-user agents. A [private socket](#private-socket-1935) keeps out other accounts only. Dev and production sharing one model. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files. `8bf987ed4`: private socket, with a stand-in server. |
+| 1 | **Closed** by Zech's decision of 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS): programs under the bridge's own account are trusted. A [private socket](#private-socket-1935) keeps out other accounts. Both opt-ins, unsafe files and a model that is still starting are covered. | Not tested, and not part of that decision: dev and production sharing one model, and the private socket with the real model. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files. `8bf987ed4`: private socket, with a stand-in server. |
 | 2 | Partly shown. Works over direct WebRTC in the app, and over TURN in bridge tests only. Wrong, replayed and replaced sessions are refused. | The app itself through a real TURN server. | `00595a795`: direct, one run with the real model. `0bc81ecff`: TURN and refusals. |
 | 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | A real session through the hosted tunnel. | `0bc81ecff`: tickets, scopes and frames. `2ecf787b6`: certificates. |
 | 4 | Partly shown. Over HTTPS in the desktop app, voice survives token refresh and ends on sign-out, device revocation and account suspension. **Over WebRTC, disabling an account does not end voice,** and revoking a device ends it only through the page's own 15-second check. | Both endings over WebRTC, enforced by the bridge. #1929 closes this gap but has not landed yet. | `85bc57220` (#1916): the desktop runs, carried over. The WebRTC gap comes from reading the code (#1926). |
@@ -62,9 +62,15 @@ the one the result was seen on. "Carried over" means an earlier task's result th
 
 ### Private socket (#1935)
 
-Control 1 stays **open**. `voice.json` can name a Unix `socket` instead of a `port`. Before each
-readiness check and each session the bridge requires the socket and its folder to belong to its own
-account, be closed to every other and not be links, then checks which account is listening.
+Programs under the bridge's own account are trusted. Zech accepted this on 2026-12-24
+(#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS): someone who controls that account already has far more
+than the voice model. App settings warn that such a program can use or block the model, or pose as it
+and hear the user. This closes the isolation part of control 1.
+
+Other accounts are kept out only when the private socket is used. `voice.json` can name a Unix
+`socket` instead of a `port`. Before each readiness check and each session the bridge requires the
+socket and its folder to belong to its own account, be closed to every other and not be links, then
+checks which account is listening.
 
 | Who | With a port | With a private socket |
 | --- | --- | --- |
@@ -74,9 +80,8 @@ account, be closed to every other and not be links, then checks which account is
 | Any other program under the bridge's account, including coding agents | Can use, block or pose as the model. | **Still can.** |
 | An administrator | Can. | **Still can.** |
 
-The control asks for a private socket that same-user agents cannot open, or authenticated access.
-This is neither. The first three rows also depend on the service's private network. systemd can skip
-that without failing, so the [guide's service](../../docs/voice-agent.md#keep-other-accounts-out)
-won't start the model without one. It was tried with a stand-in server, **not the real model**.
+The first three rows also depend on the service's private network. systemd can skip that without
+failing, so the [guide's service](../../docs/voice-agent.md#keep-other-accounts-out) won't start the
+model without one. It was tried with a stand-in server, **not the real model**.
 Checking it with the real model must include a reboot, which is **untested**: the service can't set up
 the NVIDIA devices itself, so the model may not find the GPU.

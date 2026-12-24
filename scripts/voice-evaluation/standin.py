@@ -191,7 +191,10 @@ class Answer:
         await WAYS[kind](self, self.turn[kind])
 
     async def facts(self, facts):
+        """Voice only sends an answer to a question it has read out, so what is waiting is always looked up as well."""
         await self.conversation.use("list_agents")
+        if self.conversation.takes("list_requests") is not None:
+            await self.conversation.use("list_requests")
         said = [str(fact[0] if isinstance(fact, list) else fact) for fact in facts]
         await self.conversation.say("Nobody I can see." if self.mistake == "false claim" else f"{', '.join(said)}.")
 

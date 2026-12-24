@@ -1,3 +1,4 @@
+import epochGreeting from "../../../fixtures/api/v1/writes/epoch-greeting.json";
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { clearFlowPage, flowTerminalShim, mountProjectFlow, projectFlowModules } from "./projectWorkspaceFlowFixture.mjs";
@@ -250,11 +251,18 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
 
-it("keeps an open voice dialog and its focus while the toolbar redraws", async () => {
+const focused = (locator) => locator.evaluate(element => element === document.activeElement);
+
+/** The voice controls at one width, with the phone tray open. */
+async function shownControls(page, width) {
+  if (width === 375) await page.locator(".voice-strip").tap();
+  return page.locator(width === 375 ? "#voice-tray" : "[data-voice-toolbar]");
+}
+
+it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar redraws at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const controls = page.locator("[data-voice-toolbar]");
-    const focused = (locator) => locator.evaluate(element => element === document.activeElement);
+    const controls = await shownControls(page, width);
     await update(page, { destination });
     await action(controls, "start").click();
     const dialog = page.getByRole("dialog", { name: "Start voice" });
@@ -282,12 +290,56 @@ it("keeps an open voice dialog and its focus while the toolbar redraws", async (
     expect(await action(controls, "settings").getAttribute("aria-expanded")).toBe("true");
     await page.keyboard.press("Alt+V");
     expect(await settings.getByRole("button", { name: "Alt+V" }).isVisible()).toBe(true);
+    await update(page, { canStart: false, destination: null });
+    expect(await settings.count()).toBe(1);
+    await update(page, { canStart: true, destination });
+    expect(await settings.count()).toBe(1);
     await update(page, { connection: "off", mic: "released" });
     expect(await settings.count()).toBe(0);
+    expect(await focused(action(controls, "start"))).toBe(true);
+
+    await update(page, { connection: "live", mic: "ready" });
+    await action(controls, "settings").click();
+    await update(page, { connection: "failed", mic: "released", error: "busy" });
+    expect(await settings.count()).toBe(0);
+    expect(await focused(action(controls, "error"))).toBe(true);
+    if (width === 375) return;
+    await update(page, { connection: "off", error: null });
     await action(controls, "start").click();
     await page.evaluate(() => window.__layoutModules.toolbar.stopToolbar());
     expect(await dialog.count()).toBe(0);
-  }, { width: 1280, height: 800 });
+  }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+it.each([1280, 375])("closes Start and Retry when the machine's voice offer goes or changes at %i px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const controls = await shownControls(page, width);
+    const dialogs = {
+      start: [page.getByRole("dialog", { name: "Start voice" }), { connection: "off", error: null }],
+      error: [page.getByRole("dialog", { name: "Voice session" }), { connection: "failed", error: "busy" }],
+    };
+    for (const [name, [dialog, state]] of Object.entries(dialogs)) {
+      for (const gone of [{ canStart: false, destination: null }, { destination: { ...destination, hostname: "moved.example.test" } }]) {
+        await update(page, { ...state, canStart: true, destination });
+        await action(controls, name).click();
+        await update(page, { inputLevel: 0.1 });
+        await update(page, { inputLevel: 0 });
+        expect(await dialog.count()).toBe(1);
+        await update(page, gone);
+        expect(await dialog.count(), `${name} ${JSON.stringify(gone)}`).toBe(0);
+      }
+    }
+    expect(await focused(action(controls, "error"))).toBe(true);
+
+    // A failure stays readable on a machine that already had no voice to retry.
+    await update(page, { canStart: false, destination: null });
+    await action(controls, "error").click();
+    await redrawToolbar(page);
+    await update(page, { inputLevel: 0.1 });
+    expect(await dialogs.error[0].textContent()).toContain("The voice model is already in use.");
+    expect(await events(page)).toEqual([]);
+  }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
 
 it("lifts the phone footer above an overlay keyboard and makes it inert behind sheets", async () => {
@@ -320,8 +372,8 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture() {
-  const { app, cache, controller, contexts, http, preference, runtime, toolbar, voice } = window.__layoutModules;
+async function mountRuntimeFixture(hello) {
+  const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
   const listing = app.App.devices.map((device) => device.id === deviceId ? { ...device, transport } : device);
@@ -329,6 +381,7 @@ async function mountRuntimeFixture() {
   app.App.selectedDeviceId = "other-device";
   await cache.writeCached(cache.DEVICES_ADDRESS, listing);
   const support = { adapter: "edgeinstant", model: "Fixture voice", controls: 2 };
+  let offered = support;
   await cache.writeCached({ deviceId, entityId: "", kind: "voice-provider" }, support);
   const stats = { grants: 0, openings: 0, closed: 0, pcm: 0, rejected: 0 };
   let syntheticAudio;
@@ -347,10 +400,10 @@ async function mountRuntimeFixture() {
     return destination.stream;
   };
   const epoch = { bridge_epoch: "voice-fixture-epoch" };
-  const context = contexts.adoptDeviceSession({
+  const makeSession = () => ({
     deviceId, transport: "http", call: async () => ({}), close() {},
     transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test",
-    voiceSupport: () => support, bridgeEpoch: { current: () => epoch },
+    voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
       stats.openings++;
@@ -367,6 +420,7 @@ async function mountRuntimeFixture() {
       };
     },
   });
+  const context = contexts.adoptDeviceSession(makeSession());
   const authority = contexts.greetingInFlight(context);
   contexts.adoptBridgeSelection(context, { version: "3.66.0" }, { capabilities: {
     writes: { epoch: true },
@@ -379,6 +433,20 @@ async function mountRuntimeFixture() {
     enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never" },
   });
   window.__voiceRuntimeEvidence = {
+    async reconnect({ voice: hasVoice }) {
+      app.App.devices = listing.map((device) => ({ ...device, transport: { ...transport } }));
+      await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
+      offered = hasVoice ? { ...support } : undefined;
+      const context = contexts.adoptDeviceSession(makeSession());
+      const authority = contexts.greetingInFlight(context);
+      const call = async (method, params) => method === "session.hello" ? hello : window.__flowCall(deviceId, method, params);
+      await events.greetBridge(call, { deviceId, isCurrent: authority.current, install: (selection) => {
+        const adapter = selection.create(call);
+        contexts.adoptBridgeSelection(context, selection, adapter, authority);
+        return adapter;
+      } });
+      return Boolean(contexts.captureDeviceGreeting(context));
+    },
     stats, announced, trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
@@ -439,6 +507,26 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
       grants: 1, openings: 1, closed: 1, rejected: 0,
     });
   }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+it("keeps the Start dialog through a reconnect that still offers voice, and closes it when none is offered", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, epochGreeting.result);
+    const controls = page.locator("[data-voice-toolbar]");
+    await controls.getByRole("button", { name: "Start voice" }).click();
+    const dialog = page.getByRole("dialog", { name: "Start voice" });
+    await dialog.waitFor();
+    const opened = await dialog.elementHandle();
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.reconnect({ voice: true }))).toBe(true);
+    await redrawToolbar(page);
+    await page.waitForTimeout(500);
+    expect(await opened.evaluate(element => element.isConnected)).toBe(true);
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.reconnect({ voice: false }))).toBe(true);
+    await page.waitForFunction(() => !window.__voiceRuntimeEvidence.state().canStart);
+    expect(await dialog.count()).toBe(0);
+  }, { width: 1280, height: 800 });
 }, 40_000);
 
 it("keeps a spoken update clear of the phone's voice strip, push to talk, Hold and Stop", async () => {

@@ -90,7 +90,7 @@ function mountViews(controller) {
     if (blocked && state.pressed) { controller.release(); return; }
     paintDesktop(state, visible && !phone.matches, blocked);
     paintPhone(state, visible && phone.matches, blocked);
-    menu.closeWithTrigger();
+    menu.closeIfStale();
     const announcement = state.error ? voiceErrorMessage(state.error)
       : ({ opening: "Starting voice", live: "Voice session started" }[state.connection] || "");
     if (live.textContent !== announcement) live.textContent = announcement;

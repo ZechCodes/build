@@ -44,6 +44,8 @@ import { isTerminalSocketLost } from "../terminal/session.js";
 import { mountTerminalPane } from "../terminal/pane.js";
 import { attachUserTerminal } from "../terminal/userAttachment.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
+import { ICON_TERMINAL } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import "../styles/shell.css";
 
 const TAB_MOTION = motionHooks({ axis: "width" });
@@ -136,7 +138,7 @@ export function consoleTabHtml(tab, selected) {
 
 export function consoleNewTerminalHtml() {
   return `<button type="button" class="iconbtn console-new" data-motion
-      title="New terminal" aria-label="New terminal">+</button>`;
+      title="New terminal" aria-label="New terminal">${newIcon(ICON_TERMINAL)}</button>`;
 }
 
 export function consoleGrowHtml(size) {

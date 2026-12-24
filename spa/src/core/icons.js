@@ -15,11 +15,36 @@
 // place that renders one states its size once, near the rule that styles the
 // control it sits in.
 
-// An agent, wherever one is listed. Its own name, so another icon is one line.
+// ---- Things. One icon each, named for the thing and not for the glyph, and the
+// same one wherever the app lists it, opens it or creates it (core/newIcon.js
+// adds the plus). test/thingIcons.test.js keeps a surface from picking its own.
+// A provider's logo and a task's status mark say who runs it and how far it has
+// got, so they are not in this list.
+export { default as ICON_PROJECT } from "lucide-static/icons/folders.svg?raw";
+export { default as ICON_WORKSPACE } from "lucide-static/icons/monitor.svg?raw";
 export { default as ICON_AGENT } from "lucide-static/icons/bot.svg?raw";
+export { default as ICON_TASK } from "lucide-static/icons/square-check.svg?raw";
+export { default as ICON_REVIEW } from "lucide-static/icons/git-pull-request.svg?raw";
+export { default as ICON_CHAT } from "lucide-static/icons/message-circle.svg?raw";
+// Every chat at once (#117): stacked conversations, not a maximize, because it
+// does not enlarge this one.
+export { default as ICON_CHAT_OVERVIEW } from "lucide-static/icons/messages-square.svg?raw";
+export { default as ICON_COMMENT } from "lucide-static/icons/message-square.svg?raw";
+export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
+// A Git branch itself, never the workspace that has one checked out.
+export { default as ICON_BRANCH } from "lucide-static/icons/git-branch.svg?raw";
+export { default as ICON_FOLDER } from "lucide-static/icons/folder.svg?raw";
+// A folder that is a Git repository.
+export { default as ICON_REPOSITORY } from "lucide-static/icons/folder-git-2.svg?raw";
+export { default as ICON_FILE } from "lucide-static/icons/file.svg?raw";
+// A project page that names no icon of its own.
+export { default as ICON_PAGE } from "lucide-static/icons/app-window.svg?raw";
+// A secret. The padlock is for what is locked or private.
+export { default as ICON_SECRET } from "lucide-static/icons/key-round.svg?raw";
 export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
+
+// ---- Everything else: verbs, states and file kinds, named for the glyph.
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
-export { default as ICON_CIRCLE_DOT } from "lucide-static/icons/circle-dot.svg?raw";
 export { default as ICON_ELLIPSIS } from "lucide-static/icons/ellipsis.svg?raw";
 export { default as ICON_PAPERCLIP } from "lucide-static/icons/paperclip.svg?raw";
 export { default as ICON_COPY } from "lucide-static/icons/copy.svg?raw";
@@ -28,9 +53,9 @@ export { default as ICON_REPLY } from "lucide-static/icons/reply.svg?raw";
 export { default as ICON_PLAY } from "lucide-static/icons/play.svg?raw";
 export { default as ICON_X } from "lucide-static/icons/x.svg?raw";
 export { default as ICON_SQUARE } from "lucide-static/icons/square.svg?raw";
+// A done task's status mark. A task itself is ICON_TASK.
 export { default as ICON_SQUARE_CHECK } from "lucide-static/icons/square-check.svg?raw";
 export { default as ICON_SQUARE_SLASH } from "lucide-static/icons/square-slash.svg?raw";
-export { default as ICON_FOLDERS } from "lucide-static/icons/folders.svg?raw";
 export { default as ICON_PLUS } from "lucide-static/icons/plus.svg?raw";
 export { default as ICON_TRIANGLE_ALERT } from "lucide-static/icons/triangle-alert.svg?raw";
 export { default as ICON_CLOCK } from "lucide-static/icons/clock.svg?raw";
@@ -48,15 +73,12 @@ export { default as ICON_BELL_OFF } from "lucide-static/icons/bell-off.svg?raw";
 export { default as ICON_EYE } from "lucide-static/icons/eye.svg?raw";
 export { default as ICON_EYE_OFF } from "lucide-static/icons/eye-off.svg?raw";
 export { default as ICON_USER } from "lucide-static/icons/user.svg?raw";
-export { default as ICON_MESSAGE_CIRCLE } from "lucide-static/icons/message-circle.svg?raw";
 export { default as ICON_LOCK_OPEN } from "lucide-static/icons/lock-open.svg?raw";
 export { default as ICON_LOCK } from "lucide-static/icons/lock.svg?raw";
 export { default as ICON_CHEVRON_RIGHT } from "lucide-static/icons/chevron-right.svg?raw";
 export { default as ICON_CHEVRON_LEFT } from "lucide-static/icons/chevron-left.svg?raw";
-export { default as ICON_MESSAGE_SQUARE } from "lucide-static/icons/message-square.svg?raw";
 export { default as ICON_EXTERNAL_LINK } from "lucide-static/icons/external-link.svg?raw";
 export { default as ICON_AT_SIGN } from "lucide-static/icons/at-sign.svg?raw";
-export { default as ICON_TERMINAL } from "lucide-static/icons/terminal.svg?raw";
 export { default as ICON_CHECK } from "lucide-static/icons/check.svg?raw";
 // From a narrowed view out to the project's whole one (#117): the
 // workspace Tasks tab wears it.
@@ -64,11 +86,7 @@ export { default as ICON_SCOPE_OUT } from "lucide-static/icons/arrow-up-right.sv
 export { default as ICON_REFRESH } from "lucide-static/icons/refresh-cw.svg?raw";
 export { default as ICON_HISTORY } from "lucide-static/icons/history.svg?raw";
 export { default as ICON_GIT_MERGE } from "lucide-static/icons/git-merge.svg?raw";
-export { default as ICON_GIT_PULL_REQUEST } from "lucide-static/icons/git-pull-request.svg?raw";
-export { default as ICON_FILE } from "lucide-static/icons/file.svg?raw";
-export { default as ICON_GIT_BRANCH } from "lucide-static/icons/git-branch.svg?raw";
 export { default as ICON_GIT_GRAPH } from "lucide-static/icons/git-graph.svg?raw";
-export { default as ICON_FOLDER } from "lucide-static/icons/folder.svg?raw";
 export { default as ICON_UPLOAD } from "lucide-static/icons/upload.svg?raw";
 export { default as ICON_FOLDER_PLUS } from "lucide-static/icons/folder-plus.svg?raw";
 export { default as ICON_FILE_TEXT } from "lucide-static/icons/file-text.svg?raw";

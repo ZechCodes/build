@@ -1516,7 +1516,7 @@ describe("the agents in the menu", () => {
     const adders = [newAgent(), ...groupedRows("[data-new-agent]")];
     expect(adders).toHaveLength(4);
     for (const control of adders) {
-      expect(control.querySelectorAll('[aria-hidden="true"] svg:is(.lucide-bot, .lucide-plus)')).toHaveLength(2);
+      expect(control.querySelector('.new-icon[aria-hidden="true"] > svg.lucide-bot')).not.toBeNull();
       expect(control.title).toBe(control.getAttribute("aria-label"));
     }
   });

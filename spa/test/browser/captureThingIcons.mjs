@@ -1,0 +1,73 @@
+// Before and after evidence for #464: the small surfaces that name or create a
+// thing, each drawn by its production renderer. Run from spa/:
+//   CAPTURE_DIR=/some/dir node test/browser/captureThingIcons.mjs
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { loadChatOverviewModules, seedChatOverview } from "./chatOverviewSeed.mjs";
+
+const directory = process.env.CAPTURE_DIR || "/tmp/thing-icons-evidence";
+await mkdir(directory, { recursive: true });
+
+const MODULES = {
+  agentModes: "src/core/agentModes.js",
+  roles: "src/core/agentRolesPanel.js",
+  fallback: "src/core/defaultHarness.js",
+  projectAgent: "src/core/projectAgentSetting.js",
+  defaults: "src/core/harnessDefaults.js",
+  lifecycle: "src/core/workspaceLifecycleSetting.js",
+  isolation: "src/core/isolation.js",
+  watching: "src/core/watchSetting.js",
+  console: "src/core/console.js",
+  search: "src/core/globalSearchRows.js",
+  inbox: "src/core/inboxGroupView.js",
+  review: "src/core/taskReviewSummaryRender.js",
+};
+const VIEWPORTS = [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844, hasTouch: true }]];
+
+/** Runs in the page. */
+function drawSurfaces() {
+  const { agentModes, roles, fallback, projectAgent, defaults, lifecycle, isolation, watching, console: strip, search, inbox, review } = window.__layoutModules;
+  const headings = [agentModes.agentModesPanelHtml(), roles.agentRolesPanelHtml(), fallback.defaultHarnessPanelHtml(),
+    projectAgent.projectAgentPanelHtml(), defaults.harnessDefaultsPanelHtml(), lifecycle.workspaceLifecyclePanelHtml(),
+    isolation.isolationPanelHtml(), watching.watchSettingPanelHtml()]
+    .map((html) => new DOMParser().parseFromString(html, "text/html").querySelector("h3").outerHTML).join("");
+  const rows = ["agent", "task", "project", "workspace"].map((kind) => search.entryHtml({ type: "row", key: kind,
+    row: { kind, name: `A ${kind}`, hash: "#/", context: "Build", status: "", badge: { label: "Build", key: "p" } } })).join("");
+  document.querySelector("#surfaces").innerHTML = `<div class="panel">${headings}</div>
+    <div class="global-search">${rows}</div>
+    <div class="console-tabs">${strip.consoleTabHtml({ id: "t", label: "Shell 1" }, "t")}${strip.consoleNewTerminalHtml()}</div>
+    <p>${review.taskReviewSummaryHtml({ status: "open" })}</p>
+    <div id="inbox-rail" style="position:static;width:280px;height:200px"><div id="inbox-add"></div></div>`;
+  inbox.mountInboxAdd(document.querySelector("#inbox-add"), () => {});
+  document.querySelector("#inbox-add button").click();
+}
+
+const session = await openLayoutSession({ moduleGroups: [MODULES] });
+try {
+  for (const [label, viewport] of VIEWPORTS) {
+    for (const theme of ["light", "dark"]) {
+      await session.withPage(async ({ page, basePath }) => {
+        await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
+        await mountLayout(page, '<main id="surfaces"></main>', { basePath, styles: "#surfaces{padding:16px;display:grid;gap:16px}" });
+        await loadBrowserModules(page, MODULES, basePath);
+        await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
+        await page.evaluate(drawSurfaces);
+        await page.screenshot({ path: join(directory, `surfaces-${label}-${theme}.png`), fullPage: true });
+      }, viewport);
+    }
+    await session.withPage(async ({ page, basePath }) => {
+      const shell = `<div id="shell"><div id="view"><div id="view-head"><header id="toolbar"></header><nav id="dir-rail"></nav></div>
+        <div id="view-body"><main id="root"></main><aside id="agent-rail" aria-label="Agents"></aside></div></div></div>`;
+      await mountLayout(page, shell, { basePath });
+      await loadChatOverviewModules(page, basePath);
+      await page.evaluate(seedChatOverview);
+      const toggle = page.locator(".rail-bubble-add + .rail-overview-toggle");
+      await toggle.waitFor();
+      await page.screenshot({ path: join(directory, `strip-${label}.png`) });
+      await toggle.click();
+      await page.locator(".rail-overview-add").first().waitFor();
+      await page.screenshot({ path: join(directory, `overview-${label}.png`) });
+    }, viewport);
+  }
+} finally { await session.close(); }

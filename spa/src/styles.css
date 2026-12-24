@@ -637,6 +637,7 @@ main { max-width:min(1180px, 100%); margin:0 auto;
 .panel .field select { width:100%; }
 .panel .field input:not([type=checkbox]) { width:100%; }
 .panel .field textarea { width:100%; min-height:36px; }
+.panel h3 > svg { flex:none; width:18px; height:18px; color:var(--ink2); }
 /* The settings role matrix keeps its labels with each control on a phone. */
 .aroles-grid { width:100%; border-collapse:collapse; }
 .aroles-grid th { text-align:left; font-weight:550; overflow-wrap:anywhere; }
@@ -1553,7 +1554,8 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .browse-nav { cursor:pointer; border:0; background:none; color:inherit; font:inherit; text-align:left; padding:6px; border-radius:4px; overflow-wrap:anywhere; min-width:0; }
 .browse-nav:hover { background:var(--accent-soft); }
 .browse-nav:focus-visible { outline:2px solid var(--accent); }
-.browse-row .bname { flex:1; }
+.browse-row .bname { display:flex; align-items:center; gap:8px; flex:1; }
+.bname > svg { flex:none; width:16px; height:16px; color:var(--ink2); }
 .browse-row .bgit { font-size:9px; font-weight:700; color:var(--accent); background:var(--accent-soft); padding:1px 5px; border-radius:4px; }
 .browse-create { flex-wrap:wrap; }
 .browse-create input { flex:1 1 180px; min-width:0; }

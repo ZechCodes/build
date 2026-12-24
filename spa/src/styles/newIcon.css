@@ -1,0 +1,10 @@
+/* A thing's icon with a small plus over its corner (core/newIcon.js). The plus
+   is cut out of the icon so the two never touch, and everything is a share of
+   the icon's size, which the control it sits in decides. */
+.new-icon { position:relative; display:inline-flex; flex:none; }
+.new-icon > svg { mask-image:radial-gradient(circle at 84% 80%, transparent 25%, var(--ink) 27%); }
+.new-icon::after {
+  content:""; position:absolute; right:-16%; bottom:-12%; width:56%; height:56%;
+  background:linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 100% no-repeat;
+}

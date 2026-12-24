@@ -6,6 +6,7 @@
 
 import { watchSheetLifetime } from "../core/sheetLifetime.js";
 import { $ } from "../dom.js";
+import { ICON_FOLDER, ICON_REPOSITORY } from "../core/icons.js";
 import { esc } from "../core/text.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
 import { mergeCached, readCached, subscribeCache, writeCached } from "../core/localCache.js";
@@ -59,7 +60,7 @@ function listingHtml(data, opts, showHidden, cancelHtml) {
   const hiddenCount = data.entries.length - visible.length;
   const rows = visible.map((entry) => `
       <div class="browse-row">
-        <button type="button" class="bname browse-nav" data-path="${esc(entry.path)}">${entry.is_git ? "📦" : "📁"} ${esc(entry.name)}</button>
+        <button type="button" class="bname browse-nav" data-path="${esc(entry.path)}">${entry.is_git ? ICON_REPOSITORY : ICON_FOLDER}<span>${esc(entry.name)}</span></button>
         ${entry.is_git ? '<span class="bgit">git</span>' : ""}
         ${!opts.gitOnly || entry.is_git ? `<button class="btn primary mini use" data-path="${esc(entry.path)}">Use</button>` : ""}
       </div>`).join("");

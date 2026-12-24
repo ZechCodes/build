@@ -227,6 +227,8 @@ import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { ICON_AGENT } from "./icons.js";
+import { newIcon } from "./newIcon.js";
 import { agentNameRefusal, normalizedAgentName } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import "../styles/shell.css";
@@ -655,16 +657,16 @@ const stripRunsAcross = () => chatOverlaysPage();
 /** The count over a bubble's face, hidden while nothing is waiting. The `+` is
  *  a control rather than a conversation, so nothing is ever waiting on it. */
 const bubbleCountHtml = (bubble) => {
-  if (bubble.type === "add") return "";
   const says = bubbleOf(bubble);
   if (!says) return `<span class="rail-count" hidden></span>`;
   return `<span class="rail-count${says.className}">${esc(says.mark)}</span>`;
 };
 
 /** A pattern IS the bubble's face, so it takes the label's place: a canvas for
- *  core/agentCanvas.js to paint into. The `+`, and the project's own initial,
- *  speak in a glyph and keep a label. */
+ *  core/agentCanvas.js to paint into. The project's own initial keeps a label,
+ *  and the bubble that adds an agent wears the agent's icon with a plus. */
 const bubbleFaceHtml = (bubble) => {
+  if (bubble.type === "add") return newIcon(ICON_AGENT);
   const count = bubbleCountHtml(bubble);
   if (bubble.pattern) return `<canvas class="rail-glyph" aria-hidden="true"></canvas>${count}`;
   return `<span class="rail-bubble-label">${esc(bubble.label)}</span>${count}`;

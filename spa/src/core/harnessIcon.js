@@ -7,7 +7,7 @@ import claudeIcon from "../assets/harnesses/claude.svg?raw";
 import opencodeIcon from "../assets/harnesses/opencode.svg?raw";
 import opencodeDarkIcon from "../assets/harnesses/opencode-dark.svg?raw";
 import piIcon from "../assets/harnesses/pi.svg?raw";
-import { ICON_CIRCLE_DOT } from "./icons.js";
+import { ICON_AGENT } from "./icons.js";
 
 const ICONS_BY_PROVIDER = new Map([
   ["claude", claudeIcon],
@@ -20,7 +20,7 @@ const ICONS_BY_PROVIDER = new Map([
 
 /** Bundled icon markup for a wire provider id, neutral when it is unknown. */
 export function harnessIcon(providerId) {
-  return ICONS_BY_PROVIDER.get(providerId) || ICON_CIRCLE_DOT;
+  return ICONS_BY_PROVIDER.get(providerId) || ICON_AGENT;
 }
 
 const openCodeIconHtml = () =>

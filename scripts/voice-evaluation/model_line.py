@@ -6,6 +6,7 @@ unchanged; recordings keep the words, the calls and the times, never the sound.
 
 import asyncio
 import json
+import math
 from pathlib import Path
 import time
 
@@ -14,6 +15,10 @@ from aiohttp import ClientSession, TCPConnector, WSMsgType, WSServerHandshakeErr
 BUSY = "conversation_already_has_active_response"
 ASK = {"type": "response.create"}
 CONNECT_SECONDS = 5
+# The model stays taken for a moment after a conversation, and the next case begins sooner than a person would.
+ENDING_SECONDS = 3
+RETRY_SECONDS = 0.1
+BUSY_STATUS = 503
 # Everything on 127.x.x.x is this machine. Calling from an address of its own tells the suite apart from the app.
 SUITE_ADDRESS = "127.0.0.2"
 TABLE = Path("/proc/net/tcp")
@@ -105,6 +110,7 @@ class ModelLine:
         self.events = []
         self.bridge = self.model = None
         self.typed = self.refused = False
+        self.ended = -math.inf
 
     async def open(self):
         self.client = ClientSession(connector=TCPConnector(local_addr=(SUITE_ADDRESS, 0)))
@@ -159,22 +165,35 @@ class ModelLine:
             return web.Response(status=answer.status, body=await answer.read())
 
     async def _connect(self, request):
+        began = now()
         try:
-            model = await asyncio.wait_for(
-                self.client.ws_connect(self.upstream + "/v1/realtime", max_msg_size=0), CONNECT_SECONDS)
+            model = await self._reach_model()
         except WSServerHandshakeError as refused:
             return web.Response(status=refused.status)
         async with model:
             bridge = web.WebSocketResponse(max_msg_size=0)
             await bridge.prepare(request)
             self.events, self.bridge, self.model, self.typed, self.refused = [], bridge, model, False, False
+            if (waited := round(now() - began)) > RETRY_SECONDS * 1000:
+                self._note("suite", {"type": "waited_for_model", "milliseconds": waited})
             both = [asyncio.create_task(self._pass("bridge", bridge, model)),
                     asyncio.create_task(self._pass("model", model, bridge))]
             await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
             for each in both:
                 each.cancel()
             await bridge.close()
+        self.ended = time.monotonic()
         return bridge
+
+    async def _reach_model(self):
+        while True:
+            try:
+                return await asyncio.wait_for(
+                    self.client.ws_connect(self.upstream + "/v1/realtime", max_msg_size=0), CONNECT_SECONDS)
+            except WSServerHandshakeError as refused:
+                if refused.status != BUSY_STATUS or time.monotonic() - self.ended > ENDING_SECONDS:
+                    raise
+            await asyncio.sleep(RETRY_SECONDS)
 
     async def _pass(self, by, source, target):
         async for raw in source:

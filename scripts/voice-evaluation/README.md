@@ -49,7 +49,8 @@ $python report.py <before>/results.json <after>/results.json
 The run uses ports 18586, 18786, 18787, 18788, 19586 and 19587, and refuses to
 start when one is taken. The real model holds one conversation at a time. When
 somebody else is using voice the run waits, and a case they interrupt is run
-again from the start.
+again from the start. The model also stays taken for up to half a second after
+a case, so the next one waits for it. `waited_for_model` in `line/` says how long.
 
 **`--typed` is faster and covers less.** It sends each request as text, so it
 says nothing about speech recognition, pauses or interruptions. It leaves out

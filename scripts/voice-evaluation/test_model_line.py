@@ -1,7 +1,9 @@
 """python -m unittest test_model_line"""
 
+import asyncio
 import json
 import unittest
+from unittest.mock import patch
 
 from aiohttp import ClientSession, WSServerHandshakeError, web
 from aiohttp.test_utils import unused_port
@@ -128,6 +130,25 @@ class ModelLineTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WSServerHandshakeError) as refused:
             await self.client.ws_connect(self.address + "/v1/realtime")
         self.assertEqual(refused.exception.status, 503)
+
+    async def test_waits_while_the_model_is_still_ending_the_conversation_before(self):
+        async with self.client.ws_connect(self.address + "/v1/realtime"):
+            pass
+        self.model_status = 503
+        asyncio.get_running_loop().call_later(0.4, setattr, self, "model_status", 200)
+        self.model_says = [{"type": "session.created"}]
+        async with self.client.ws_connect(self.address + "/v1/realtime") as bridge:
+            self.assertEqual(await bridge.receive_json(timeout=2), {"type": "session.created"})
+        waited = self.line.events[0]
+        self.assertEqual((waited["by"], waited["type"]), ("suite", "waited_for_model"))
+        self.assertGreaterEqual(waited["milliseconds"], 300)
+
+    async def test_gives_up_when_the_model_stays_busy(self):
+        async with self.client.ws_connect(self.address + "/v1/realtime"):
+            pass
+        self.model_status = 503
+        with patch("model_line.ENDING_SECONDS", 0.3), self.assertRaises(WSServerHandshakeError):
+            await self.client.ws_connect(self.address + "/v1/realtime")
 
     async def test_typing_looks_like_speech_to_the_bridge_and_text_to_the_model(self):
         async with self.client.ws_connect(self.address + "/v1/realtime") as bridge:

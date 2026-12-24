@@ -15,6 +15,8 @@ import { harnessDefaultsPanelHtml } from "../src/core/harnessDefaults.js";
 import { harnessIcon } from "../src/core/harnessIcon.js";
 import * as icons from "../src/core/icons.js";
 import { isolationPanelHtml } from "../src/core/isolation.js";
+import { AGENT_CHOICE, PICK_CHOICE, PROJECT_CHOICE, TASK_CHOICE, WORKSPACE_CHOICE } from "../src/core/mismatchShadeModel.js";
+import { shadeHtml } from "../src/core/mismatchShadeRender.js";
 import { projectAgentPanelHtml } from "../src/core/projectAgentSetting.js";
 import { pageTabs } from "../src/core/projectPages/faces.js";
 import { taskReviewSummaryHtml } from "../src/core/taskReviewSummaryRender.js";
@@ -71,6 +73,7 @@ describe("the set", () => {
   });
 });
 
+const shadeChoice = (act) => shadeHtml({ heading: "", choices: [{ act, kind: "x", name: "" }], note: "" });
 const searchRow = (kind) => entryHtml({ type: "row", key: kind, row: { kind, name: "x", hash: "#/", context: "", status: "" } });
 
 describe("a surface", () => {
@@ -79,6 +82,11 @@ describe("a surface", () => {
     ["a task found by search", () => searchRow("task"), "square-check"],
     ["a project found by search", () => searchRow("project"), "folders"],
     ["a workspace found by search", () => searchRow("workspace"), "monitor"],
+    ["a task on the shade", () => shadeChoice(TASK_CHOICE), "square-check"],
+    ["a project on the shade", () => shadeChoice(PROJECT_CHOICE), "folders"],
+    ["a workspace on the shade", () => shadeChoice(WORKSPACE_CHOICE), "monitor"],
+    ["an agent on the shade", () => shadeChoice(AGENT_CHOICE), "bot"],
+    ["another agent on the shade", () => shadeChoice(PICK_CHOICE), "bot"],
     ["an agent of an unknown provider", () => harnessIcon("unheard-of"), "bot"],
     ["the Files tab", () => WORKSPACE_TABS.find(({ id }) => id === "files").icon, "folder"],
     ["the Tasks tab", () => WORKSPACE_TABS.find(({ id }) => id === "tasks").icon, "square-check"],

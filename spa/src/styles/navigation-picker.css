@@ -32,6 +32,7 @@
   color:var(--dim); pointer-events:none;
 }
 .tb-search .tb-filter { width:100%; }
+.tb-search .tb-filter:placeholder-shown { text-overflow:ellipsis; }
 .tbmenu svg:not(.identity-kind) { display:block; width:16px; height:16px; }
 
 .tbmenu-list { flex:1 1 auto; min-height:44px; overflow:auto; overscroll-behavior:contain; padding:0 8px 6px; }

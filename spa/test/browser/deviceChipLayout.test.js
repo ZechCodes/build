@@ -87,11 +87,13 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await expect.poll(() => page.locator(`#inbox-list ${CHIP}`).count()).toBe(0);
     await nameDevices(page, devices);
     await expect.poll(() => heading.locator(CHIP).textContent()).toBe("Laptop");
-    if (size === PHONE) await page.locator("#inbox-open").click();
+    if (size === PHONE) await page.getByRole("button", { name: "Close Inbox" }).click();
 
     await openCenteredSearch(page);
     await shot("search");
     await searchTab(page, "Projects").click();
+    await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()));
+    await expect.poll(() => searchTab(page, "Projects").getAttribute("aria-selected")).toBe("true");
     await shot("search-projects");
     await expectChips(page, ".global-search-results", names);
     await page.keyboard.press("Escape");

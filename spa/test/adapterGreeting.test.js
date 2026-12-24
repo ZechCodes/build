@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 let bridgeAdapter, bridgeCapabilities, changeEventsArmed, greetBridge, resetChangeEvents, subscriptionsActive, watchChanges;
 
 const NONE = {
+  voice: { duplex: false },
   writes: { epoch: false, ackConfirmMethods: [] },
   term: { projectSources: false },
   changes: { subscriptions: false, filesHints: false, kinds: [], projectSources: false },
@@ -80,6 +81,7 @@ describe("the adapter a greeting selects", () => {
     expect(install.mock.calls[0][0]).toMatchObject({ major: 3, version: "3.24.0" });
     expect(bridgeAdapter()).toBe(install.mock.results[0].value);
     expect(bridgeCapabilities()).toEqual({
+      voice: { duplex: false },
       writes: { epoch: false, ackConfirmMethods: [] },
       // The kinds ride through as the greeting states them, so a caller can ask
       // whether this bridge carries the one it is about to subscribe to.
@@ -97,7 +99,7 @@ describe("the adapter a greeting selects", () => {
       forTask: false, taskChoices: false, linkedTaskChoices: false,
       pullRequests: false, open: false, push: false, update: false, merge: false, close: false, reopen: false, refresh: false },
       // A greeting that names no task feature carries none of them.
-      tasks: { asks: false, timelinePaged: false, attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, listPaged: false, listSummaries: false, filterChoices: false, counts: false, lookup: false, listWatched: false, listAttention: false, listLinkedWorkspace: false, listTracked: false, listReviewMode: false, listOrder: false, listReadiness: false, listExcludeAssignee: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, waitingOnReviewApproval: false, subtasks: false, listSubtasks: false, assignProjectAgent: false },
+      tasks: { asks: false, timelinePaged: false, attachments: false, watching: false, context: false, doneSinceLeft: false, commentUserNotifies: false, listPaged: false, listSummaries: false, filterChoices: false, counts: false, lookup: false, file: false, listWatched: false, listAttention: false, listLinkedWorkspace: false, listTracked: false, listReviewMode: false, listOrder: false, listReadiness: false, listExcludeAssignee: false, bodyPrecondition: false, secretAttachments: false, waitingOn: false, waitingOnReviewApproval: false, subtasks: false, listSubtasks: false, assignProjectAgent: false },
       compaction: { harnessThresholds: false, harnessDefault: false },
       secrets: { attachments: false, sealedUpload: false, metadataEvents: false, environmentScope: false, management: false },
       conversations: { settings: false, reset: false },

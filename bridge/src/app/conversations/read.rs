@@ -1,7 +1,7 @@
 use super::AppState;
 use crate::app::require_str;
 use crate::store::Store;
-use crate::thread::{Thread, ThreadDetail};
+use crate::thread::{Thread, ThreadDetail, UserMessagePage, USER_MESSAGE_PAGE};
 use serde_json::{json, Value};
 
 /// What a panel claims to have read of one conversation.
@@ -146,6 +146,51 @@ pub(in crate::app) fn activity_page_limit(params: &Value) -> usize {
         crate::thread::DEFAULT_ACTIVITY_PAGE,
         crate::thread::MAX_ACTIVITY_PAGE,
     )
+}
+
+/// What one `thread.user_messages` call asks for, in either lane.
+pub(in crate::app) struct UserMessageQuery {
+    /// Read after this sequence. Never below the history floor: a pruned row
+    /// can wait for its deletion, and a marker must not lead to it.
+    pub after: u64,
+    pub limit: usize,
+    floor: Option<u64>,
+}
+
+impl UserMessageQuery {
+    pub(in crate::app) fn new(params: &Value, floor: Option<u64>) -> Self {
+        let after = params.get("after_sequence").and_then(Value::as_u64);
+        Self {
+            after: after.unwrap_or(0).max(floor.unwrap_or(0).saturating_sub(1)),
+            limit: page_limit_param(params, USER_MESSAGE_PAGE, USER_MESSAGE_PAGE),
+            floor,
+        }
+    }
+
+    /// `through_sequence` is where the next call continues: the last row this
+    /// page read, or the end of the conversation once nothing is left.
+    pub(in crate::app) fn answer(
+        &self,
+        thread: &crate::thread::Thread,
+        page: UserMessagePage,
+    ) -> Value {
+        let read = page.through_sequence.unwrap_or(self.after);
+        let through = if page.has_more {
+            read
+        } else {
+            read.max(thread.last_sequence())
+        };
+        let mut value = serde_json::json!({
+            "thread_id": thread.id,
+            "messages": page.messages,
+            "through_sequence": through,
+            "has_more": page.has_more,
+        });
+        if let Some(floor) = self.floor {
+            value["history_start_sequence"] = floor.into();
+        }
+        value
+    }
 }
 
 /// The span a `thread.activity` call names, read against the conversation it
@@ -381,6 +426,23 @@ impl AppState {
     pub(crate) fn thread_activity(&self, params: &Value) -> Result<Value, String> {
         let value = self.thread_activity_contents(params)?;
         self.thread_read_boundary(params, value)
+    }
+
+    /// Where the user's own messages are, for the markers beside the chat. The
+    /// store answers once part of the span has left memory.
+    pub(crate) fn thread_user_messages(&self, params: &Value) -> Result<Value, String> {
+        let owner = conversation_owner_param(params)?;
+        let address = self.resolve_conversation_params(&owner, params)?;
+        let thread = self.conversation_at(&address)?;
+        let query = UserMessageQuery::new(params, thread.history_start_sequence);
+        let page = if thread.forward_page_reaches_stored_history(query.after) {
+            self.history_store()?
+                .user_messages_after(&thread.agent.id, query.after, query.limit)
+                .map_err(|error| format!("conversation store: {error}"))?
+        } else {
+            thread.user_messages_after(query.after, query.limit)
+        };
+        Ok(query.answer(thread, page))
     }
 
     fn thread_read_boundary(&self, params: &Value, mut value: Value) -> Result<Value, String> {

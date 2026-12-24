@@ -384,7 +384,8 @@ fn assert_reset_reads_available(
     let mut attachment_params = params.clone();
     attachment_params["path"] = attachment.clone();
     for (method, params) in [
-        ("thread.page", params),
+        ("thread.page", params.clone()),
+        ("thread.user_messages", params),
         ("thread.activity", activity),
         ("thread.operation", operation),
         ("thread.attachment", attachment_params),

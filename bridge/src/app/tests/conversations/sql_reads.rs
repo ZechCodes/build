@@ -2,6 +2,7 @@ use super::*;
 
 mod operations;
 mod revisions;
+mod user_messages;
 mod work;
 
 #[test]

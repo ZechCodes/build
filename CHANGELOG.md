@@ -10,6 +10,9 @@ protocol versions; see
 
 ### Added
 
+- `thread.user_messages` lists where the user's own messages are in a
+  conversation, without their text, so the app can mark every one of them
+  before loading the history around it (#462, wire 3.70.0).
 - Alerts and attention levels: an agent's question, or a run that failed,
   raises an alert that stays open until it is answered, cleared or no longer
   true. Each task and chat has a level (alerts, messages or muted) that decides

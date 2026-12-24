@@ -6,7 +6,7 @@ import { isTransientTransportError } from "../src/core/transientRead.js";
 import { SQL_READ_METHODS } from "../src/core/sqlReadCredits.js";
 import { readFileSync } from "node:fs";
 
-const METHODS = ["thread.page", "thread.activity", "thread.operation", "thread.revision", "tasks.list", "tasks.get", "tasks.waiting_on.blocks", "tasks.filterChoices", "tasks.counts", "tasks.lookup"];
+const METHODS = ["thread.page", "thread.activity", "thread.operation", "thread.revision", "thread.user_messages", "tasks.list", "tasks.get", "tasks.waiting_on.blocks", "tasks.filterChoices", "tasks.counts", "tasks.lookup"];
 const WRITE_READS = ["writes.status", "writes.subscribe"];
 const PACED_METHODS = [...METHODS, ...WRITE_READS];
 const flush = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };

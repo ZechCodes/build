@@ -1,0 +1,460 @@
+[
+  {
+    "name": "the user's own words",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path"
+    },
+    "listed": true
+  },
+  {
+    "name": "a message still queued",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "operation_id": "op-1",
+      "delivery_status": "queued"
+    },
+    "listed": true
+  },
+  {
+    "name": "a delivered message",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "operation_id": "op-1",
+      "delivery_status": "sent"
+    },
+    "listed": true
+  },
+  {
+    "name": "a failed message the user has not dismissed",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "operation_id": "op-1",
+      "delivery_status": "failed"
+    },
+    "listed": true
+  },
+  {
+    "name": "a failed message the user dismissed",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "operation_id": "op-1",
+      "delivery_status": "dismissed"
+    },
+    "listed": false
+  },
+  {
+    "name": "an agent's reply",
+    "message": {
+      "role": "agent",
+      "body": "Look at the retry path"
+    },
+    "listed": false
+  },
+  {
+    "name": "another agent's message",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "from_agent": {
+        "id": "project-1",
+        "owner": {
+          "kind": "project",
+          "id": "proj-1",
+          "name": "Build"
+        },
+        "name": "Build"
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "a message this agent sent elsewhere",
+    "message": {
+      "role": "agent",
+      "body": "Look at the retry path",
+      "sent_to": {
+        "id": "project-1",
+        "owner": {
+          "kind": "project",
+          "id": "proj-1",
+          "name": "Build"
+        },
+        "name": "Build"
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "Build's restart notice",
+    "message": {
+      "role": "user",
+      "body": "Build restarted and brought your session back.",
+      "from_build": true
+    },
+    "listed": false
+  },
+  {
+    "name": "a webhook Build relayed",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "from_build": true,
+      "from_webhook": {
+        "hook_id": "hook-1",
+        "delivery_id": "delivery-1",
+        "handler_revision": "1",
+        "received_at": "2026-10-23T12:00:00Z"
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "a tracked task's update",
+    "message": {
+      "role": "user",
+      "body": "#13 Add a login page — the user commented: ship it",
+      "from_build": true,
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "an agent's action on a task",
+    "message": {
+      "role": "agent",
+      "body": "Look at the retry path",
+      "task_action": {
+        "action": "commented_on",
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page"
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "a pressed suggestion",
+    "message": {
+      "role": "user",
+      "body": "Look at the retry path",
+      "answers_options_of": "message-1"
+    },
+    "listed": false
+  },
+  {
+    "name": "an old completion report stored as chat",
+    "message": {
+      "role": "user",
+      "body": "Completion report\nDone",
+      "source": "completion"
+    },
+    "listed": false
+  },
+  {
+    "name": "a user message that mentions a completion report",
+    "message": {
+      "role": "user",
+      "body": "Where is the Completion report?"
+    },
+    "listed": true
+  },
+  {
+    "name": "an assignment with nothing added",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "an assignment with the user's note",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nStart with the form.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "an assignment with an attached file",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "attachments": [
+        {
+          "name": "login.png",
+          "path": "/tmp/login.png",
+          "mime": "image/png",
+          "size": 10
+        }
+      ]
+    },
+    "listed": true
+  },
+  {
+    "name": "an assignment from another agent with a note",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nStart with the form.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "from_agent": {
+        "id": "project-1",
+        "owner": {
+          "kind": "project",
+          "id": "proj-1",
+          "name": "Build"
+        },
+        "name": "Build"
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "an assignment naming removed prerequisites",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisite edges were removed: #7 — Parser (task-7), task-8. Removing an edge does not mark its task Done.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "an assignment naming closed prerequisites",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisites closed without Done:\n- #7 — Parser (task_id: task-7)\n- #8 — Lexer (task_id: task-8)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #13 (task_id: task-13), naming the uncertain prerequisites and the decision needed.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "an assignment naming both kinds of prerequisite",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisite edges were removed: #7 — Parser (task-7), task-8. Removing an edge does not mark its task Done.\n\nPrerequisites closed without Done:\n- #7 — Parser (task_id: task-7)\n- #8 — Lexer (task_id: task-8)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #13 (task_id: task-13), naming the uncertain prerequisites and the decision needed.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": false
+  },
+  {
+    "name": "removed prerequisites followed by the user's note",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisite edges were removed: #7 — Parser (task-7), task-8. Removing an edge does not mark its task Done.\n\nStart with the form.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "closed prerequisites followed by the user's note",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisites closed without Done:\n- #7 — Parser (task_id: task-7)\n- #8 — Lexer (task_id: task-8)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #13 (task_id: task-13), naming the uncertain prerequisites and the decision needed.\n\nStart with the form.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "a removed prerequisite line the user continued",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nPrerequisite edges were removed: #7 — Parser (task-7), task-8. Removing an edge does not mark its task Done. Start now.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "an assignment line for another task number",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #14 — Add a login page",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "an assignment line with nobody named",
+    "message": {
+      "role": "user",
+      "body": " assigned you Build task #13 — Add a login page",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  },
+  {
+    "name": "a review request",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nReview #13, revision 1.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "review-open-task-13"
+    },
+    "listed": false
+  },
+  {
+    "name": "a review request for another task",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nReview #13, revision 1.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "review-open-task-14"
+    },
+    "listed": true
+  },
+  {
+    "name": "a new review revision",
+    "message": {
+      "role": "user",
+      "body": "The user assigned you Build task #13 — Add a login page\n\nReview #13, revision 2.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "review-revision-task-13-2"
+    },
+    "listed": false
+  },
+  {
+    "name": "a review verdict",
+    "message": {
+      "role": "user",
+      "body": "Review #13, revision 1: approved.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "review-verdict:tc-01ABC:1"
+    },
+    "listed": false
+  },
+  {
+    "name": "an operation that only starts like a verdict",
+    "message": {
+      "role": "user",
+      "body": "Review #13, revision 1: approved.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "review-verdict:tc-01ABC:latest"
+    },
+    "listed": true
+  },
+  {
+    "name": "a dependency notice",
+    "message": {
+      "role": "user",
+      "body": "Task #13 — Add a login page (task-13) is unblocked.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      },
+      "operation_id": "task-dependency-notice-9"
+    },
+    "listed": false
+  },
+  {
+    "name": "the user's words about a task",
+    "message": {
+      "role": "user",
+      "body": "Please pick this up next.",
+      "from_task": {
+        "task_id": "task-13",
+        "number": 13,
+        "title": "Add a login page",
+        "links": {}
+      }
+    },
+    "listed": true
+  }
+]

@@ -865,6 +865,7 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "thread.operation"
             | "thread.page"
             | "thread.revision"
+            | "thread.user_messages"
             | "workspace.get"
             | "workspace.list"
             | "workspace.git_init_options"

@@ -84,7 +84,10 @@ pub(super) fn ensure_chat_turn_indexes(conn: &Connection) -> Result<(), StoreErr
     Ok(())
 }
 
-fn index_definition(conn: &Connection, name: &str) -> Result<Option<String>, StoreError> {
+pub(super) fn index_definition(
+    conn: &Connection,
+    name: &str,
+) -> Result<Option<String>, StoreError> {
     Ok(conn
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
@@ -94,7 +97,11 @@ fn index_definition(conn: &Connection, name: &str) -> Result<Option<String>, Sto
         .optional()?)
 }
 
-fn replace_index(conn: &Connection, name: &str, definition: &str) -> Result<(), StoreError> {
+pub(super) fn replace_index(
+    conn: &Connection,
+    name: &str,
+    definition: &str,
+) -> Result<(), StoreError> {
     let transaction = conn.unchecked_transaction()?;
     transaction.execute_batch(&format!("DROP INDEX IF EXISTS {name}; {definition};"))?;
     transaction.commit()?;

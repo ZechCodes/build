@@ -328,8 +328,8 @@ restricted caller constructors, cancellation and adapter handoff.
 - It answers signaling (`rtc.*`) and attachment writes at once, without
   queueing, so a negotiation never waits behind other work.
 
-The twelve SQL-lane methods (`thread.page`, `thread.activity`, `thread.operation`,
-`thread.revision`, `tasks.list`, `tasks.get`, `tasks.waiting_on.blocks`,
+The thirteen SQL-lane methods (`thread.page`, `thread.activity`, `thread.operation`,
+`thread.revision`, `thread.user_messages`, `tasks.list`, `tasks.get`, `tasks.waiting_on.blocks`,
 `tasks.filterChoices`, `tasks.counts`, `tasks.lookup`, `writes.status` and
 `writes.subscribe`) enter a separate lane
 before terminal or write admission. `execution/sql.rs` owns eight dedicated
@@ -2052,15 +2052,18 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.69.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.70.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.70.0 adds `thread.user_messages` (#462), its own capability and an optional
+  operation; the opening lists all 205. See
+  [Where the user's messages are](#where-the-users-messages-are).
   3.69.0 adds alerts and attention levels (#423, #424): `alerts.list`, `alerts.answer`, `alerts.clear`,
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of
   it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
   `bridge/src/api/v1/alerts.rs` turned on with #426. Off, the verbs refuse as
   unsupported and nothing is pushed. What the bridge does behind them is in
-  [Alerts and levels](#alerts-and-levels). The manifest has 204
-  operations and the opening lists them all. The rules are in
+  [Alerts and levels](#alerts-and-levels). The 3.69.0 opening
+  listed 204 operations. The rules are in
   [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
   the event `project.library_changed` (#410). Each method name is its
@@ -3753,7 +3756,7 @@ thread and the saved roster that a failed owner save restores.
 The published shared history prunes the same prefix by creation sequence,
 including rows outside the resident tail. The retained floor also rejects late
 row updates below it. Unchanged history items remain shared.
-`thread.page`, `thread.activity` and push tips expose optional
+`thread.page`, `thread.activity`, `thread.user_messages` and push tips expose optional
 `history_start_sequence`, the inclusive retained creation-sequence floor.
 Absent means no declared trim. The SPA discards the removed prefix and its
 repair targets, preserves the maximum floor only within one generation, and
@@ -3778,6 +3781,27 @@ Set `retention.enabled=false` for hourly count-only history reports while leavin
 orphan cleanup active. For an offline detailed report, copy the tasks directory
 first, then run `cargo run --example retention_report -- <copied-tasks-directory>`.
 Opening that copy initializes its schema; it never starts the daemon or prunes.
+
+#### Where the user's messages are
+
+`thread.user_messages` lists the user's own messages in one conversation, oldest
+first: id, sequence and time, never the text. It serves the markers beside a
+chat, which must cover messages the client has not loaded. Pages hold up to 500.
+`through_sequence` is the next call's `after_sequence`; a finished read answers
+the conversation's last sequence, so a later call asks only for what is new.
+`thread_id` names the generation, and nothing below the history floor is listed.
+
+The user's role alone does not make a message the user's. Another agent's
+message, a Build notice, a task action, an assignment nobody added a note to, a
+pressed suggestion and a dismissed failed send are all left out, as the app
+leaves them out. `fixtures/api/user-messages.json` holds the cases, and both
+the bridge and the app run them.
+
+The partial index `thread_items_user_messages` holds everything a page needs, so
+the read opens only messages that handed over a task. Its predicate and columns
+are guarded with `json_valid`: a malformed row is nobody's message and cannot
+fail the index build or a write. `Store::open` builds it when it is missing or
+its definition changed (`store/user_messages.rs`); it is no schema version.
 
 #### Machine readings
 

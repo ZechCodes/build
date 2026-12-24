@@ -22,7 +22,8 @@
     "tasks_unsnooze",
     "project_asset_read",
     "project_library",
-    "project_page"
+    "project_page",
+    "thread_user_messages"
   ],
   "bridge_withheld": [
     "alerts_answer",

@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.69.0",
+    "api_version": "3.70.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -309,6 +309,7 @@
       "thread.post",
       "thread.retention",
       "thread.revision",
+      "thread.user_messages",
       "threads.dismissFailed",
       "threads.leanActivity",
       "threads.newestDeltaPagination",

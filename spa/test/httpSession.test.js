@@ -20,6 +20,8 @@ const inboxActionOperations = ["conversation_complete", "conversation_snooze", "
 const libraryOperations = ["project_asset_read", "project_library", "project_page"];
 // Since 3.69.0; a bridge with alerts turned off withholds them (#424).
 const alertOperations = ["alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level"];
+// Since 3.70.0: where the user's own messages are.
+const userMessagesOperation = "thread_user_messages";
 const webhookOperations = ["webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate"];
 const previousCapabilities = previousWire.capabilities.filter((name) => name !== "secrets.management");
 
@@ -119,9 +121,11 @@ describe("HTTP session adapter and fences", () => {
   it("accepts the current and older operation sets while enforcing baseline operations", () => {
     const routes = createHttpRoutes(resources);
     const all = resources.transport.operation_ids;
-    expect(all).toHaveLength(204);
+    expect(all).toHaveLength(205);
     expect(all).toEqual(expect.arrayContaining(webhookOperations));
-    const withoutAlerts = all.filter((id) => !alertOperations.includes(id));
+    const withoutUserMessages = all.filter((id) => id !== userMessagesOperation);
+    expect(withoutUserMessages).toHaveLength(204);
+    const withoutAlerts = withoutUserMessages.filter((id) => !alertOperations.includes(id));
     expect(withoutAlerts).toHaveLength(199);
     const withoutLibrary = withoutAlerts.filter((id) => !libraryOperations.includes(id));
     expect(withoutLibrary).toHaveLength(196);
@@ -138,7 +142,8 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.69.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.70.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.69.0", withoutUserMessages), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.69.0", withoutAlerts), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.68.0", withoutAlerts), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.67.0", withoutLibrary), routes)).not.toThrow();

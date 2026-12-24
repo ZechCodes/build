@@ -28,7 +28,7 @@ use crate::api::ApiError;
 use crate::app::AppState;
 use crate::thread::{
     AgentIdentity, CompletionReport, MessageAnchor, PageActivity, SessionLineage, ThreadItem,
-    ViewingContext,
+    UserMessageMark, ViewingContext,
 };
 use crate::{v1_method, v1_methods, v1_optional_context_method};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             thread_activity,
             ThreadActivityParams,
             ActivityPage
+        ),
+        v1_method!(
+            "thread.user_messages",
+            thread_user_messages,
+            ThreadUserMessagesParams,
+            UserMessageList
         ),
         v1_optional_context_method!("thread.post", thread_post, ThreadPostParams, PostReceipt),
         v1_method!(
@@ -208,6 +214,20 @@ pub struct ThreadActivityParams {
     pub through_sequence: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<PageLimit>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ThreadUserMessagesParams {
+    #[serde(flatten)]
+    pub owner: ConversationOwner,
+    #[serde(flatten)]
+    pub address: ConversationAddress,
+    /// The `through_sequence` of the previous page, or of the last whole read
+    /// to ask only for what came later. Omitted, the list starts at the oldest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<PageLimit>,
 }
@@ -563,6 +583,21 @@ pub struct ActivityPage {
     pub items: Vec<ThreadItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oldest_sequence: Option<u64>,
+    pub has_more: bool,
+}
+
+/// Where the user's own messages are in one conversation, oldest first and
+/// without their text. Only messages the client can still open are listed.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct UserMessageList {
+    /// The generation these belong to. A reset starts another one.
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_start_sequence: Option<u64>,
+    pub messages: Vec<UserMessageMark>,
+    /// How far this answer reaches, and the next call's `after_sequence`. A
+    /// page can reach past its last message, or list none and still have more.
+    pub through_sequence: u64,
     pub has_more: bool,
 }
 
@@ -964,6 +999,13 @@ fn thread_activity(
     answer(app.thread_activity(&params.wire())).map_err(refine)
 }
 
+fn thread_user_messages(
+    app: &mut AppState,
+    params: ThreadUserMessagesParams,
+) -> Result<Answer<UserMessageList>, ApiError> {
+    answer(app.thread_user_messages(&params.wire())).map_err(refine)
+}
+
 fn thread_post(
     app: &mut AppState,
     context: Option<&crate::execution::CallContext>,
@@ -1128,6 +1170,11 @@ mod tests {
     #[test]
     fn the_thread_activity_fixture_round_trips() {
         round_trips("thread.activity");
+    }
+
+    #[test]
+    fn the_thread_user_messages_fixture_round_trips() {
+        round_trips("thread.user_messages");
     }
 
     #[test]

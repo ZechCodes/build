@@ -108,22 +108,9 @@ fn path_of(fd: std::os::fd::RawFd) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn path_of(fd: std::os::fd::RawFd) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
-    if unsafe { libc::fcntl(fd, libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
-        return None;
-    }
-    let length = buffer.iter().position(|byte| *byte == 0)?;
-    Some(PathBuf::from(std::ffi::OsStr::from_bytes(
-        &buffer[..length],
-    )))
-}
-
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn path_of(_fd: std::os::fd::RawFd) -> Option<PathBuf> {
-    None
+    crate::fd_path::current_path(fd).ok()
 }
 
 /// Look at stderr's file every minute and rotate it past [`ROTATE_AT`], on

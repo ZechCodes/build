@@ -55,25 +55,10 @@ fn directory_path(directory: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn directory_path(directory: &File) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    let mut buffer = [0_u8; libc::PATH_MAX as usize];
-    // SAFETY: F_GETPATH writes at most PATH_MAX bytes into the provided buffer.
-    if unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } == 0 {
-        let length = buffer
-            .iter()
-            .position(|byte| *byte == 0)
-            .unwrap_or(buffer.len());
-        PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length]))
-    } else {
-        PathBuf::from(format!("/dev/fd/{}", directory.as_raw_fd()))
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn directory_path(directory: &File) -> PathBuf {
-    PathBuf::from(format!("/dev/fd/{}", directory.as_raw_fd()))
+    let fd = directory.as_raw_fd();
+    crate::fd_path::current_path(fd).unwrap_or_else(|_| PathBuf::from(format!("/dev/fd/{fd}")))
 }
 
 pub(super) fn directory(path: &Path) -> Result<File, String> {

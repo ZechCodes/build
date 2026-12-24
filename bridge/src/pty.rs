@@ -1336,9 +1336,10 @@ mod tests {
         let parked = parent.path().join("parked");
         std::fs::create_dir(&admitted).unwrap();
         let pin = crate::delivery::PinnedDirectory::open(&admitted).unwrap();
-        let pinned_path = pin.process_path();
-        std::fs::rename(&admitted, &parked).unwrap();
-        std::fs::create_dir(&admitted).unwrap();
+        let pinned_path = pin.process_path_across(|| {
+            std::fs::rename(&admitted, &parked).unwrap();
+            std::fs::create_dir(&admitted).unwrap();
+        });
 
         let spec = HarnessSpec::new("sh").arg("-c").arg("read _; pwd -P");
         let session = PtySession::spawn(&spec, Some(pinned_path), small_pty()).unwrap();

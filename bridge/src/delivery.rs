@@ -65,11 +65,45 @@ impl PinnedDirectory {
         })
     }
 
-    pub(crate) fn process_path(&self) -> PathBuf {
-        #[cfg(target_os = "linux")]
-        return PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()));
-        #[cfg(not(target_os = "linux"))]
-        PathBuf::from(format!("/dev/fd/{}", self.0.as_raw_fd()))
+    /// A path that leads this process, or a child it starts, to the pinned
+    /// directory. On Linux the kernel follows it to the open directory whatever
+    /// its name is by then.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn process_path(&self) -> Result<PathBuf, StartFailure> {
+        Ok(PathBuf::from(format!(
+            "/proc/self/fd/{}",
+            self.0.as_raw_fd()
+        )))
+    }
+
+    /// Elsewhere no path follows an open directory, so this is the name it has
+    /// now, checked to still lead to it. A rename before the call is followed
+    /// and one after it is not, so ask again right before each use.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn process_path(&self) -> Result<PathBuf, StartFailure> {
+        let path = crate::fd_path::current_path(self.0.as_raw_fd()).map_err(|error| {
+            StartFailure::Refused(format!(
+                "could not find the checkout folder again, so the agent was not started: {error}"
+            ))
+        })?;
+        if !self.still_named_by(&path) {
+            return Err(StartFailure::Refused(CHECKOUT_CHANGED_DURING_START.into()));
+        }
+        Ok(path)
+    }
+
+    /// Run `swap` around taking the path, at the latest moment this system
+    /// still leads a child to the pinned directory: after it on Linux, before
+    /// it elsewhere.
+    #[cfg(test)]
+    pub(crate) fn process_path_across(&self, swap: impl FnOnce()) -> PathBuf {
+        if cfg!(not(target_os = "linux")) {
+            swap();
+            return self.process_path().unwrap();
+        }
+        let path = self.process_path().unwrap();
+        swap();
+        path
     }
 }
 
@@ -93,7 +127,7 @@ impl LaunchDirectoryPins {
         expected_root: &Path,
     ) -> Result<Self, StartFailure> {
         let root_pin = PinnedDirectory::open_following(root)?;
-        let admitted_root = std::fs::canonicalize(root_pin.process_path())
+        let admitted_root = std::fs::canonicalize(root_pin.process_path()?)
             .map_err(|error| StartFailure::Failed(error.to_string()))?;
         if admitted_root != expected_root {
             return Err(StartFailure::Refused(CHECKOUT_CHANGED_DURING_START.into()));
@@ -289,8 +323,8 @@ impl AgentSpawnPlan {
         #[cfg(test)]
         after_checkout_recheck::run();
         let resume_session_id = pickup.resume_session_id.clone();
-        let pinned_root = root_pin.process_path();
-        let pinned_cwd = cwd_pin.process_path();
+        let pinned_root = root_pin.process_path()?;
+        let pinned_cwd = cwd_pin.process_path()?;
         let prepared = self
             .launch
             .prepare(
@@ -310,15 +344,19 @@ impl AgentSpawnPlan {
                 },
             )
             .map_err(|refusal| refusal.to_string())?;
+        let spec = crate::harness::secret_profile::prepare(
+            crate::harness::secret_launch::apply(prepared.spec, self.secret_launch),
+            &self.cwd,
+        );
+        // Asked again now the slow steps are done: on macOS the path is only a
+        // name, and nothing but opening the child is left after this.
+        let spawn_cwd = cwd_pin.process_path()?;
         Ok(ReadyToSpawn {
             compaction_policy: prepared.compaction_policy,
-            spec: crate::harness::secret_profile::prepare(
-                crate::harness::secret_launch::apply(prepared.spec, self.secret_launch),
-                &self.cwd,
-            ),
+            spec,
             size: prepared.pty_size,
             locator,
-            spawn_cwd: pinned_cwd,
+            spawn_cwd,
             directory_pins: vec![root_pin, cwd_pin],
             resume_session_id,
             recorded_name_is_gone: pickup.recorded_name_is_gone,
@@ -361,6 +399,60 @@ pub(crate) mod after_checkout_recheck {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn an_unchanged_checkout_is_admitted_and_a_child_can_start_in_it() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().canonicalize().unwrap().join("checkout");
+        let cwd = root.join("inner");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let pins = LaunchDirectoryPins::admit(&root, &cwd, &root).unwrap();
+
+        for (pin, expected) in [(&pins.root, &root), (&pins.cwd, &cwd)] {
+            let path = pin.process_path().unwrap();
+            assert_eq!(&path.canonicalize().unwrap(), expected);
+            let child = crate::core_dump::command("pwd")
+                .arg("-P")
+                .current_dir(path)
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&child.stdout).trim(),
+                expected.to_string_lossy()
+            );
+        }
+    }
+
+    #[test]
+    fn a_pinned_directory_is_followed_through_a_rename_never_to_its_replacement() {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let (admitted, parked) = (parent.join("admitted"), parent.join("parked"));
+        std::fs::create_dir(&admitted).unwrap();
+        let pin = PinnedDirectory::open(&admitted).unwrap();
+
+        let path = pin.process_path_across(|| {
+            std::fs::rename(&admitted, &parked).unwrap();
+            std::fs::create_dir(&admitted).unwrap();
+        });
+
+        assert_eq!(path.canonicalize().unwrap(), parked);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_pinned_directory_with_no_name_left_refuses_the_start() {
+        let parent = tempfile::tempdir().unwrap();
+        let admitted = parent.path().join("admitted");
+        std::fs::create_dir(&admitted).unwrap();
+        let pin = PinnedDirectory::open(&admitted).unwrap();
+        std::fs::remove_dir(&admitted).unwrap();
+        assert!(matches!(pin.process_path(), Err(StartFailure::Refused(_))));
+
+        std::fs::create_dir(&admitted).unwrap();
+        assert!(matches!(pin.process_path(), Err(StartFailure::Refused(_))));
+    }
 
     const POLICY_CLI: &str = r#"#!/usr/bin/env python3
 import json, os, pathlib, sys, tomllib

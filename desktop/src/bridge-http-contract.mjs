@@ -223,12 +223,13 @@ export function compatibleTransport(manifest, transport) {
     fail("incompatible_transport");
 }
 
-// These handles belong to a native Opening or an IPC attempt. Wire request IDs
-// use monotonically increasing decimal strings within each IPC terminal.
-const terminalHandle = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+// These handles belong to a native Opening or to a terminal or voice IPC
+// attempt. Wire request IDs use monotonically increasing decimal strings
+// within each IPC terminal.
+const handlePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-function checkTerminalHandle(handle) {
-  if (typeof handle !== "string" || !terminalHandle.test(handle)) fail("invalid_params");
+export function nativeHandle(handle) {
+  if (typeof handle !== "string" || !handlePattern.test(handle)) fail("invalid_params");
 }
 
 export function deliverySequence(sequence) {
@@ -241,7 +242,7 @@ export function terminalRequestSequence(id) {
   return deliverySequence(Number(id));
 }
 
-function terminalObject(value) {
+export function plainObject(value) {
   object(value);
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) fail("invalid_params");
@@ -256,7 +257,7 @@ const stringTerminalParams = new Set([
 
 function terminalCallParams(method, params) {
   identifier(method);
-  terminalObject(params);
+  plainObject(params);
   if (methodsWithTermId.has(method)) {
     const id = params.term_id;
     if (typeof id !== "string" || !id.length || id.length > 4096) fail("invalid_params");
@@ -266,11 +267,11 @@ function terminalCallParams(method, params) {
 }
 
 export function terminalIpcArguments(method, args) {
-  checkTerminalHandle(args[0]);
+  nativeHandle(args[0]);
   switch (method) {
     case "terminalOpen": {
-      checkTerminalHandle(args[1]);
-      const body = exact(terminalObject(args[2]), ["opening_generation", "retry"]);
+      nativeHandle(args[1]);
+      const body = exact(plainObject(args[2]), ["opening_generation", "retry"]);
       identifier(body.opening_generation);
       if (Object.hasOwn(body, "retry") && body.retry !== true) fail("invalid_params");
       break;

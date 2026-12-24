@@ -163,6 +163,7 @@ async function readRefusal(response, options, signal) {
   });
 }
 async function jsonResponse(response, options, signal) {
+  if (!response.ok && options.readRefusal) return options.readRefusal(response, signal);
   if (!response.ok && options.preserveErrorCode) return readRefusal(response, options, signal);
   if (response.status === 401) {
     void response.body?.cancel();

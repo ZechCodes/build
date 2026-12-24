@@ -32,6 +32,8 @@ function servePort(port, answer) {
   };
 }
 
+const refuseReloaded = async () => { throw new Error("This page reloaded itself. Open it again to use it."); };
+
 /** Who a message from an opaque frame is: the shell, the page inside it, or
  *  neither. */
 function senderIn(frame, { origin, source, ports }) {
@@ -43,9 +45,11 @@ function senderIn(frame, { origin, source, ports }) {
 
 /**
  * Put a page in `host`. `starting` is what its API begins with, and
- * `answer(method, params)` answers its calls. Returns `{ send, pressed, dispose }`:
- * `send(event, value)` tells the page of a change, and `pressed()` resolves to
- * whether the reader has just pressed something on it.
+ * `answer(method, params)` answers its calls. Returns
+ * `{ send, pressed, focusReturn, dispose }`: `send(event, value)` tells the page
+ * of a change, `pressed()` resolves to whether the reader has just pressed
+ * something on it, and `focusReturn` takes the focus back from a dialog the
+ * page opened (`pagePresses.js`).
  */
 export function mountPageFrame(host, { title, html, starting, answer }) {
   const frame = host.ownerDocument.createElement("iframe");
@@ -70,7 +74,8 @@ export function mountPageFrame(host, { title, html, starting, answer }) {
     // the press reporter speaks before the page can.
     page({ data, ports: [pagePort] }) {
       if (data?.type === PRESSES_HELLO) return presses.connect(pagePort);
-      if (port || data?.type !== "build.page-hello" || data.api !== PAGE_API) return;
+      if (data?.type !== "build.page-hello" || data.api !== PAGE_API) return;
+      if (port) return servePort(pagePort, refuseReloaded);
       port = pagePort;
       servePort(port, answer);
     },
@@ -83,6 +88,7 @@ export function mountPageFrame(host, { title, html, starting, answer }) {
   return {
     send: (event, value) => port?.postMessage({ event, value }),
     pressed: presses.pressed,
+    focusReturn: presses.focusReturn,
     dispose() {
       presses.dispose();
       window.removeEventListener("message", receive);

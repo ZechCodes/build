@@ -91,6 +91,16 @@ it("listens to no other window, origin, version or second hello", async () => {
   refused.forEach((port) => port.close());
 });
 
+it("refuses in words what a page asks after it reloaded itself", async () => {
+  const page = pageWindow();
+  hello(page);
+  const port = hello(page);
+  const reply = heard(port);
+  port.postMessage({ id: 1, method: "assets.list" });
+  expect(await reply).toEqual({ id: 1, error: "This page reloaded itself. Open it again to use it." });
+  expect(answer).not.toHaveBeenCalled();
+});
+
 it("hears of presses from its page alone, on the first line it is given", async () => {
   Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
   const reporting = { type: "build.page-presses" };

@@ -3828,7 +3828,8 @@ or open a request. The browser cannot say which frame was pressed, and a page
 can take the focus for itself, so `pressReporter.js` runs in the page's window
 before the page does and reports real presses on a port the page never holds.
 `pagePresses.js` counts a click or tap there for five seconds, and a key only
-where the reader or the app gave the page the keyboard. A page never files a task: it opens the ordinary New task
+where the page was given the keyboard: by a press on it, by Tab into it, or by
+its own viewer or request as that closed. A page never files a task: it opens the ordinary New task
 draft, which the reader edits and sends. Each asset version has its own draft,
 apart from the project's. `PAGE_API` is the version of this contract; a page
 asking for another gets "Update Build to open this page". The rules are

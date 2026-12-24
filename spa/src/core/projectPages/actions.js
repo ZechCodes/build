@@ -13,7 +13,7 @@ const VIEWED = ["image", "video"];
 
 /**
  * `place` is `{ deviceId, projectId }`, `go(route)` navigates, `anchor()` is
- * what takes the focus back from the viewer, and `project()` and `feed()` are
+ * what takes the focus back from the viewer or a request, and `project()` and `feed()` are
  * what a request is filed with.
  */
 export function pageActions({ place, pageId, project, feed, go, anchor }) {

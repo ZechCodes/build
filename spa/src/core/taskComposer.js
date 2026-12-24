@@ -60,8 +60,8 @@ import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
 
 const PREFIX = "task-new";
 const INPUT_ID = `${PREFIX}-body`;
-const filingDraftAddress = ({ deviceId, projectId }) =>
-  uiAddress({ deviceId, entityId: projectId, view: "task-composer", kind: "draft" });
+const filingDraftAddress = ({ deviceId, projectId, starting }) =>
+  uiAddress({ deviceId, entityId: projectId, view: "task-composer", kind: "draft", sub: starting?.sub || "" });
 const emptyFilingDraft = () => ({ title: "", body: "", status: [], priority: [], labels: [], assignee: emptyAssigneeDraft("none") });
 
 export function clearAcceptedFilingDraft(scope, attempt, current) {
@@ -223,6 +223,10 @@ function watchComposerCatalog(deviceId, paint) {
  * `onFiled(answer, outcome)` is handed the whole answer and what the answer did
  * not say for itself. `onClosed` runs however it ends, so the caller can put
  * the focus back where the reader left it.
+ *
+ * `starting` is `{ sub, title, body }`: a form that opens on words of its own.
+ * `sub` names its draft, apart from the project's ordinary one, and the words
+ * go in only where that draft holds none.
  */
 const composerProjectName = (name, id) => name || id || "this project";
 
@@ -238,6 +242,7 @@ export function openTaskComposer(host, {
   onFiled = null,
   onClosed = null,
   secretForm = null,
+  starting,
 }) {
   host.innerHTML = frameHtml(composerProjectName(projectName, projectId));
   const root = host.querySelector(".task-compose");
@@ -252,19 +257,22 @@ export function openTaskComposer(host, {
 
   const draft = { title: "", body: "", status: [], priority: [], labels: [] };
   const state = { draft: emptyAssigneeDraft("none"), catalog, busy: false, closed: false };
-  const draftAddress = filingDraftAddress({ deviceId, projectId });
+  const draftAddress = filingDraftAddress({ deviceId, projectId, starting });
   const snapshot = () => ({ ...draft, assignee: state.draft });
   const draftRecord = watchUiState(draftAddress, (saved) => {
     if (state.closed || !saved || typeof saved.title !== "string") return;
     Object.assign(draft, savedDraftFields(saved));
     state.draft = saved.assignee || state.draft;
-    if (title.value !== draft.title) title.value = draft.title;
-    if (body.value !== draft.body) body.value = draft.body;
+    paintWords();
     paintMenus();
     paintAssignee();
     paintPress();
-    autoGrow(body);
   }, { debounceMs: 180 });
+  function paintWords() {
+    if (title.value !== draft.title) title.value = draft.title;
+    if (body.value !== draft.body) body.value = draft.body;
+    autoGrow(body);
+  }
   const saveDraft = (debounced = false) => {
     if (debounced) draftRecord.schedule(snapshot());
     else void draftRecord.write(snapshot());
@@ -279,7 +287,7 @@ export function openTaskComposer(host, {
   function makeSecrets() {
     return mountTaskSecretForm({ deviceId, projectId, target: "new_body", call: callRpc,
       eligible: () => !state.closed, onChange: syncSecrets,
-      onAccepted: (_answer, attempt, current) => clearAcceptedFilingDraft({ deviceId, projectId }, attempt, current) });
+      onAccepted: (_answer, attempt, current) => clearAcceptedFilingDraft({ deviceId, projectId, starting }, attempt, current) });
   }
   const secrets = secretForm || makeSecrets();
   let lastChips = "", files = [], restoredAttempt = null;
@@ -483,11 +491,25 @@ export function openTaskComposer(host, {
     onClosed?.({ filed });
   }
 
+  const asOpened = () => Boolean(starting) && draft.title === starting.title
+    && draft.body === starting.body && !draft.labels.length;
+
+  function openOnStartingWords() {
+    if (state.closed || composerHasContent(draft, attachments)) return;
+    draft.title = starting.title;
+    draft.body = starting.body;
+    paintWords();
+    if (root.contains(root.ownerDocument.activeElement)) {
+      body.focus();
+      body.setSelectionRange(0, 0);
+    }
+  }
+
   /// Escape throws the draft away, so it asks first — but only when there is a
   /// draft to throw. An empty form shuts on the first press, because making
   /// somebody confirm that they typed nothing is the confirm nobody reads.
   async function confirmDiscard() {
-    if (composerHasContent(draft, attachments) || secrets.hasContent()) {
+    if (composerHasContent(asOpened() ? {} : draft, attachments) || secrets.hasContent()) {
       const sure = await confirmAction({
         title: "Throw this task away?",
         intro: "Nothing has been filed. The title, the description and anything attached go with it.",
@@ -557,6 +579,7 @@ export function openTaskComposer(host, {
   syncSecrets();
   autoGrow(body);
   title.focus();
+  if (starting) void draftRecord.ready.then(openOnStartingWords);
 
   function showCatalog(offered) {
     if (state.closed || state.catalog === offered) return;

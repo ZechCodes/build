@@ -1,5 +1,5 @@
-// A project's navigation, in the header: Tasks, Changes and Files, then
-// Settings. Changes and Files share the named workspace's
+// A project's navigation, in the header: Tasks, Changes and Files, the pages
+// its agents made (#410), then Settings. Changes and Files share the named workspace's
 // list-column toggle.
 //
 // core/directoryRail.js draws the cells; this is what a project hangs on them —
@@ -12,6 +12,8 @@
 // the Tasks face: the rail is how the reader gets back to the list.
 
 import { PROJECT_TABS, paintDirectoryRail, paintFaceCount, releaseDirectoryRail } from "./directoryRail.js";
+import { pageTabs } from "./projectPages/faces.js";
+import { followLibrary, watchLibrary } from "./projectPages/records.js";
 import { followProjectTasksUnread } from "./projectTasksUnread.js";
 import { followProjectTaskCounts } from "./taskCountReaderRuntime.js";
 import { PROJECT_SETTINGS, projectSettingsRoute } from "./projectSettingsRoute.js";
@@ -21,13 +23,18 @@ import { projectSettingsLabel } from "./text.js";
  * mountProjectRail(host, { route, context, onSelect, navigate }) — the rail for
  * one project route, `context` the route's machine (core/surfaceContext.js).
  * Returns { paint(active), dispose() }: a paint draws the faces with `active`
- * marked and says the Tasks count on the cell it drew.
+ * marked and says the Tasks count on the cell it drew. The rail keeps the
+ * project's library read while it stands, and draws itself again when a page
+ * is added, renamed or removed.
  */
 export function mountProjectRail(host, { route, context, onSelect, navigate }) {
   const settings = {
     onOpen: trigger => navigate(projectSettingsRoute(route.deviceId, route.projectId), { trigger }),
     label: projectSettingsLabel,
   };
+  const place = { deviceId: route.deviceId, projectId: route.projectId };
+  let pages = [];
+  let shown = null;
   const tasks = followProjectTasksUnread(() => sayCount());
 
   function sayCount() {
@@ -38,19 +45,34 @@ export function mountProjectRail(host, { route, context, onSelect, navigate }) {
   tasks.follow(route.deviceId, route.projectId);
   const counts = followProjectTaskCounts({ deviceId: route.deviceId, projectId: route.projectId, context });
 
+  function draw() {
+    paintDirectoryRail(host, {
+      tabs: [...PROJECT_TABS, ...pages], active: shown, onSelect,
+      settings: { ...settings, current: shown === PROJECT_SETTINGS },
+      sidebar: shown === "files" || shown === "changes",
+    });
+    sayCount();
+  }
+
+  const stopLibrary = followLibrary(place);
+  const stopPages = watchLibrary(place, (library) => {
+    const next = pageTabs(library);
+    if (JSON.stringify(next) === JSON.stringify(pages)) return;
+    pages = next;
+    if (shown !== null) draw();
+  });
+
   return {
     paint(active) {
-      paintDirectoryRail(host, {
-        tabs: PROJECT_TABS, active, onSelect,
-        settings: { ...settings, current: active === PROJECT_SETTINGS },
-        sidebar: active === "files" || active === "changes",
-      });
-      sayCount();
+      shown = active;
+      draw();
     },
     // The rail is the shell's, lent to whichever surface is standing on
     // it: leaving hands it back empty, or to the next surface where the keyboard
     // is on it.
     dispose() {
+      stopPages();
+      stopLibrary();
       counts.dispose();
       tasks.dispose();
       releaseDirectoryRail(host);

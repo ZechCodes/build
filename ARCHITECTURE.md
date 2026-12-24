@@ -96,6 +96,7 @@ the relay binary `bridge/src/bin/relay.rs`.
 | `secrets get --id <id> [--env <channel>]` | reads a value from the private release socket using only launch-supplied `BRIDGE_SECRET_*` context; exact stdout bytes, fixed stderr errors |
 | `secrets stage-task --env <channel> --stdin --target <target> --draft-id <uuid> --request-id <uuid> --name <name>` | sends a bounded stdin value after `ready` on the purpose-specific staging socket. Existing targets require `--task-id`, and `--ttl-seconds` is optional. Stdout is tagged metadata. Exit 0 means `staged`, and exit 3 means `already_staged`. |
 | `secrets stage-status --env <channel> --request-id <uuid>` | looks up task-stage metadata and state using the current staging authority. Exit 0 reports `stage_status`. |
+| `pages skill`, `pages init <folder>`, `pages preview <folder>` | the project page kit (`bridge/src/page_kit.rs`), offline: prints the skill, writes the starter, builds a standalone preview |
 | `mcp --task <owner>` | the stdio MCP server an agent's harness launches (`mcp_stdio`) |
 | `pair` | device-initiated pairing: prints a code, the short fingerprint and an approve link (`<web>/app/#/pair/<code>`), all within 80 columns, and waits for approval in Build (`bridge/src/pairing.rs`); an identity stored as approved that the api's status answer reports `revoked` or `unknown` (or, from an older api, just not approved) is renamed to `identity.json.retired-<device id>` and a new identity is paired in its place, when that answer comes from the api that approved it (`approved_by` in the identity file, recorded only when a pairing through that api completes, else the default api; urls compared by scheme, host and effective port) or `pair --retire` says so; another api's answer ends `pair` with the identity untouched and exit status 3, which `install.sh` answers with `pair --retire` |
 | `install-service` / `uninstall-service` | systemd user unit or launchd agent (`bridge/src/service/`); both gate on the same status answer as `pair`, and uninstalling keeps the identity file and says so |
@@ -2143,10 +2144,15 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.68.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.68.0 adds `voice.context.v1` to authorized Voice Openings and a verified
+  `3.69.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.69.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
   environments and projects (#1941).
+  3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
+  the event `project.library_changed` (#410). Each method name is its
+  capability and each operation is optional, because older bridges have none;
+  the opening lists all 199. See
+  [Project pages and assets](#project-pages-and-assets).
   3.67.0 adds the Voice channel to a verified peer's greeting (#1909). See
   [Voice over WebRTC](#voice-over-webrtc-1909).
   3.66.0 adds `voice.announcements.v1` to authorized Voice WSS Openings for
@@ -2161,8 +2167,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   on task records, task summaries, Inbox rows and agent digests. It also adds
   `inbox.completeChat`: `conversation.complete` sets a chat's `ended_at` for
   the user (#344), and `tasks.counts` gains `snoozed_unread`. Clients keep the five operations optional, because older
-  bridges have none; the opening lists all
-  195. See [Snoozes](#snoozes-344).
+  bridges have none. The 3.62.0 opening listed 195 operations. See [Snoozes](#snoozes-344).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,
@@ -3875,6 +3880,52 @@ read of at most 200 commits, so the end of a longer partial day offers "Check
 for more commits", which reads the day again from its start. `diskReading.js`
 keeps a place's last dated size when a new measurement has none for it.
 
+#### Project pages and assets
+
+Agents publish two things to a project (#410): **assets**, files kept with
+every version, and **pages**, custom HTML the app shows beside Tasks, Changes
+and Files. `bridge/src/project_library/` owns both, under
+`<state root>/project-library/<project>/`. A `library.json` catalog names what
+exists, and nothing is read that it does not name. Every write is a new file
+renamed into place, and the catalog is written last. A catalog that is damaged
+or from a newer Build is refused, never overwritten.
+
+An asset version is a copy, so it outlives the file it came from, the message
+that mentioned it, its workspace and any page. Publishing the same bytes again
+adds nothing. A name in use by another asset is refused with that asset's id,
+so an agent adds a version by saying so. No tool or verb deletes an asset;
+deleting the project removes its whole library.
+
+`bridge/src/mcp/library_tools.rs` holds the tools, on the Coding and Project
+surfaces: `publish_asset`, `publish_page`, `list_project_library` and
+`remove_page`. The project comes from the caller, never an argument. A page is
+a folder: `page.json` (`id`, `title`, `icon`, `api: 1`) and `index.html`, whose
+local scripts and styles `page_source.rs` puts in one document of at most
+512 KiB. The first asset brings Build's own Assets page
+(`bridge/runtime/pages/assets/`), which is a page like any other: an agent can
+replace it, and once removed it stays removed. A page's version is the library
+revision that published it, so an id never repeats a version, even after a
+removal; the app knows a cached document by its version alone. `buildctl pages skill|init|preview`
+(`bridge/src/page_kit.rs`) gives agents the guide, a starter and a standalone
+preview.
+
+The app asks through three reads. `project.library` lists pages and assets,
+`project.page` answers one page's HTML and `project.asset_read` answers up to
+1 MiB of one version. `project.library_changed` says to read again.
+
+`spa/src/core/projectPages/` is the app's side. `records.js` writes answers to
+the cache, `faces.js` turns pages into tabs, and `face.js` mounts one. A page
+runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
+network, storage or navigation. `frame.js` gives it one message port, and
+`methods.js` is everything it can ask: list and preview assets, and, only just
+after the reader presses something on it, open, download, go to the source task
+or open a request. A press on the app is not one on the page: the focus must be
+in the page's frame too. A page never files a task: it opens the ordinary New task
+draft, which the reader edits and sends. Each asset version has its own draft,
+apart from the project's. `PAGE_API` is the version of this contract; a page
+asking for another gets "Update Build to open this page". The rules are
+`planning/v2/Project Pages Security Checklist.md`.
+
 #### Compaction policy configuration
 
 `bridge/src/compaction.rs` defines sparse per-harness threshold maps, and
@@ -5315,8 +5366,29 @@ the tray until terminal success, preserving recovery after an accepted write
 later fails. A failed predecessor holds unsent descendants; Edit pending
 comments cancels only never-attempted descendants and restores failed/unsent
 notes for correction, retaining successful-prefix and uncertain-outcome evidence.
-An outbox enqueue refusal keeps the prepared batch and offers Retry saved review
+An outbox storage failure keeps the prepared batch and offers Retry saved review
 with the same operation IDs; it never discards an ambiguously persisted intent.
+
+The outbox takes a method only when the bridge lists it in
+`ack_confirm_methods`, and no bridge lists `tasks.comment`, so reviews go as
+ordinary comments (#1949). `taskReviewDelivery.js` picks the route: the outbox
+when it accepts the method or its rows were already attempted, otherwise
+`taskReviewSend.js`. A review the outbox refused or declined moves to the
+ordinary route on retry, after its unsent rows are cancelled. A review submitted
+before the device connected moves without being asked again. The bridge keeps no
+operation ID for these comments, so the sender reads the task first, records
+each attempt on the saved submission before sending it, and sends one comment at
+a time under a Web Lock shared by every tab. A refusal other than `internal`
+means the comment was not stored. After any other failure it reads the task and
+looks for the comment among entries that were not there before. If it finds
+none, the outcome is shown as unknown; Retry looks again and sends only once
+`ANSWER_TIMEOUT_MS` has passed since the attempt. A retry continues after the
+last accepted comment, and drafts stay until every comment is accepted. Voice
+verdicts (`submitVoiceReviewBatch`) use the same delivery. Voice says a verdict
+was sent only when its own send finished: it reports unknown when the browser
+could not record an accepted comment or another tab took the review over, and
+`review_part_sent` when only some comments went out. Tests build the
+greeting from `fixtures/api/v1/session.hello.json`, never by hand.
 
 PR-style opening is a service in `bridge/src/reviews/opening.rs`, exposed by
 wire 3.15.0's typed RPC and MCP adapters (#405). `api/v1/reviews.rs` owns the
@@ -7622,7 +7694,8 @@ hides where that column is a drawer. The shapes and widths are held by
 ### Project workspace surfaces
 
 The project view (`spa/src/views/projectView.js`) has Tasks, Changes and Files
-faces on one kept shell. Tasks remains project-wide and is the canonical project
+faces on one kept shell, then one face for each page its agents published
+([Project pages and assets](#project-pages-and-assets)). Tasks remains project-wide and is the canonical project
 URL's default. The project's workspaces are managed in Project settings →
 Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
 `projectSettingsPage.js`), which lists named child workspaces only; its
@@ -10078,6 +10151,7 @@ whose ratchet count is pinned by `spa/test/complexityRatchet.test.js`.
 | Add a view | a route in `spa/src/core/router.js`; `spa/src/views/<name>.js`; register it in `VIEWS` in `spa/src/app.js`; rail or console via `spa/src/core/shell.js`; styles in `spa/src/styles/`; tests in `spa/test/` |
 | Change environments or workspace creation | model/migration in `bridge/src/app/environments/`, identity and source membership in `bridge/src/app/projects/`, journal admission/executor in `bridge/src/app/creation.rs` + `creation/`, wire in `bridge/src/api/v1/environment.rs`; SPA cache/support in `spa/src/core/environmentCache.js` and `environmentSupport.js`, wizard/progress in `createWorkspaceWizard.js`, `createWorkspaceProgress.js` and `createWorkspaceTargets.js` |
 | Change the Files explorer | `spa/src/views/files.js` shares previews, edits and file tabs; `spa/src/core/filesRoots.js` provides project/workspace roots; `fileRoots.js` and `fileTree.js` mount their trees; `directoryScope.js` separates directory records from layout state |
+| Change what a project page can do | the app's answers in `spa/src/core/projectPages/methods.js` and `actions.js`; the page's side in `bridge/runtime/pages/runtime.js`, `preview.js` and `SKILL.md`; a change that breaks a published page needs a new `PAGE_API` ([Project pages and assets](#project-pages-and-assets)) |
 | Add an MCP tool | a `BridgeAction` variant with its `tool_name()` and `surfaces()` arms and a schema in the right `*_tools()` list in `bridge/src/mcp.rs`; handle it in `bridge/src/app/mcp.rs` (or `bridge/src/app/conversations/` for thread actions) |
 | Add a harness | a `Harness` impl in `bridge/src/harness/`, an `AgentProvider` variant in `bridge/src/models.rs`, and its arm in `harness_for()` |
 | Change what Build says to an agent | the wording in `bridge/templates/messages/` and its `MESSAGE_*` constant in `bridge/src/templates.rs`; a new kind of message is a `MessageKind` variant every harness's `framing()` answers (`bridge/src/agent_message/`); goldens in `bridge/src/agent_message/golden/` ([Messages to agents](#messages-to-agents)) |

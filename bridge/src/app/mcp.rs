@@ -1148,6 +1148,10 @@ impl AgentWrite<'_> {
         if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
+        // Copying a file in happens off the app mutex, with the reply.
+        if let Some(answered) = self.library_tool_action(entity_id, agent_id, &action) {
+            return answered;
+        }
         // A workspace tool's work comes back with its reply too. It was the
         // first table `on_agent_tool_action` read, so the order holds.
         if let Some(answered) = self.workspace_tool_action(entity_id, agent_id, &action) {

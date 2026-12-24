@@ -31,6 +31,9 @@ vi.mock("../src/core/trackerTasksPane.js", () => ({ mountTasksPane: (...args) =>
 const mountProjectChanges = vi.fn(() => ({ update: vi.fn(), setVisible: vi.fn(), dispose: vi.fn() }));
 vi.mock("../src/views/projectChanges.js", () => ({ mountProjectChanges: (...args) => mountProjectChanges(...args) }));
 
+const mountProjectPage = vi.fn(() => ({ dispose: vi.fn() }));
+vi.mock("../src/core/projectPages/face.js", () => ({ mountProjectPage: (...args) => mountProjectPage(...args) }));
+
 let subscribers = [];
 let snapshot = { items: [], projects: [], workspaces: [], pending: [], devices: {} };
 const refreshFeed = vi.fn(async () => []);
@@ -56,7 +59,10 @@ import { renderProject } from "../src/views/projectView.js";
 import { adoptBridgeSelection, adoptDeviceSession, resetDeviceContexts } from "../src/core/deviceContexts.js";
 import { disposeLayout, initLayout, paneShown, setPanelOpen } from "../src/core/layoutController.js";
 import { standShell, stopShell } from "../src/core/shell.js";
+import { libraryAddress } from "../src/core/projectPages/records.js";
+import { writeCached } from "../src/core/localCache.js";
 import { fakeSession } from "./deviceSessionFixture.js";
+import { libraryOf } from "./projectPages/libraryFixture.js";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -112,6 +118,7 @@ beforeEach(() => {
   mountTasksPane.mockClear();
   renderFilesTab.mockClear();
   mountProjectChanges.mockClear();
+  mountProjectPage.mockClear();
   readProjectFilesSupport.mockReset().mockResolvedValue(false);
   openCreateWorkspaceWizard.mockClear();
   subscribers = [];
@@ -905,5 +912,41 @@ describe("project Changes face lifetime", () => {
     expect(renderFilesTab).toHaveBeenCalledTimes(1);
     expect(explorer.updateRoots).toHaveBeenCalled();
     expect(explorer.updateRoots.mock.calls.at(-1)[0].map((root) => root.label)).toEqual(["Renamed code", "Docs"]);
+  });
+});
+
+describe("a page the project's agents made (#410)", () => {
+  const place = { deviceId: "dev-1", projectId: "proj-1" };
+  const pageHandle = (call = 0) => mountProjectPage.mock.results[call].value;
+
+  it("opens from its tab in place, and is torn down on the way to another face", async () => {
+    await writeCached(libraryAddress(place), libraryOf({ project_id: "proj-1" }));
+    await openProject();
+    await vi.waitFor(() => expect(rail().querySelector('[data-tab="page:assets"]')).not.toBeNull());
+
+    pressProjectTab("page:assets");
+    await flush();
+    expect(location.hash).toBe("#/device/dev-1/project/proj-1/page/assets");
+    expect(mountProjectPage.mock.calls[0][1]).toMatchObject({ place, pageId: "assets" });
+    expect(mountProjectPage.mock.calls[0][1].name()).toBe("Build");
+    expect(mountProjectPage.mock.calls[0][1].project()).toMatchObject(place);
+
+    deliver();
+    expect(mountProjectPage).toHaveBeenCalledTimes(1);
+
+    pressProjectTab("tasks");
+    await flush();
+    expect(pageHandle().dispose).toHaveBeenCalledTimes(1);
+    expect(location.hash).toBe("#/device/dev-1/project/proj-1");
+  });
+
+  it("opens straight from its link and goes with the project's surface", async () => {
+    App.route = { ...App.route, tab: "page", pageId: "launch-plan" };
+    await openProject();
+    expect(mountProjectPage.mock.calls[0][1].pageId).toBe("launch-plan");
+    expect(mountTasksPane).not.toHaveBeenCalled();
+    App.viewDispose();
+    App.viewDispose = null;
+    expect(pageHandle().dispose).toHaveBeenCalledTimes(1);
   });
 });

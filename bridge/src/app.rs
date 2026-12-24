@@ -34,6 +34,7 @@ mod model_catalog;
 mod mutations;
 mod observation_reads;
 mod project_details;
+mod project_library;
 mod projects;
 mod push_keys;
 mod read_context;
@@ -663,6 +664,8 @@ pub struct AppState {
     device_metrics: Arc<crate::device_metrics::DeviceMetricsService>,
     /// Remembered commit histories and disk walks, read off this mutex.
     project_details: Arc<crate::project_details::ProjectDetails>,
+    /// Pages and assets agents published, on disk behind a lock of its own.
+    project_library: Arc<crate::project_library::ProjectLibrary>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
@@ -955,6 +958,9 @@ impl AppState {
             cli_readings: Arc::clone(crate::harness::installed::readings()),
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
             session_pushes: Default::default(),
+            project_library: Arc::new(crate::project_library::ProjectLibrary::new(
+                crate::project_library::library_root(&state_root),
+            )),
             state_root,
             bridge_exe,
             router_choice: None,

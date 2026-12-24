@@ -558,6 +558,15 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 #dir-rail { flex:none; position:relative; height:44px; padding-right:6px;
   display:flex; align-items:center; gap:2px; }
 .dirmenu, .dirtabs { display:flex; align-items:center; gap:2px; }
+/* A project can hold several pages (#410): the faces take what the breadcrumbs
+   and Settings leave, never less than half the head, and scroll sideways past
+   it. A long page name is cut short. */
+.dirtabs { max-width:max(50cqw, 100cqw - 370px); overflow-x:auto; scrollbar-width:none; }
+.dirtab-label { max-width:18ch; overflow:hidden; text-overflow:ellipsis; }
+/* The voice controls take their share of the row as well. */
+@container view-head (min-width:560px) {
+  #toolbar:has([data-voice-toolbar]:not([hidden])) + #dir-rail .dirtabs { max-width:max(34cqw, 100cqw - 560px); }
+}
 .dirtab { position:relative; display:flex; flex:none; align-items:center; justify-content:center; gap:6px;
   min-width:36px; height:32px; padding:0 9px;
   border:0; border-radius:6px; background:none; color:var(--ink2); cursor:pointer;
@@ -605,11 +614,11 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
     min-width:200px; max-height:calc(100dvh - 72px); overflow-y:auto; padding:6px;
     border:1px solid var(--line); border-radius:12px; background:var(--raised);
     box-shadow:0 10px 30px var(--shadow); }
-  .dirtabs { flex-direction:column; align-items:stretch; }
+  .dirtabs { flex-direction:column; align-items:stretch; max-width:none; overflow:visible; }
   .dirmenu .dirtab { justify-content:flex-start; gap:12px; height:44px; padding:0 14px; color:var(--ink); }
   .dirmenu .dirtab:hover, .dirmenu .dirtab.active { background:var(--accent-soft); }
   .dirmenu .dirtab.active { color:var(--accent); }
-  .dirmenu .dirtab-label { display:block; }
+  .dirmenu .dirtab-label { display:block; max-width:24ch; }
   .dirmenu .dirtab-icon { display:contents; }
   .dirmenu .dirtab-count { position:static; margin-left:auto; padding:0 5px; }
 }

@@ -1,12 +1,12 @@
 {
-  "sourceTask": 1892,
-  "sourceCommit": "c8fb892578c3dd01ebc7b6c0f292579314cf41ab",
+  "sourceTask": 410,
+  "sourceCommit": "ee82d81c6328bb1863a8b3ea7a31b86f739f360b",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "6917b8b252b6dbcc397bbe86cc42d761b2f955af28f595e6e35bcbf4e4ae55b7",
+  "sha256": "a10261353dcb3f2d47b42645ed3260b979c082fac1fce050ae1368bc0c3f76e7",
   "predecessor": {
-    "sourceTask": 344,
-    "sourceCommit": "f633f6234fae5572c1eec63da25eece26e2e98d7",
-    "sha256": "525e50e039e41d30716fec4dd77954b71fc00e056dab2fe33d65ad53312d09bb"
+    "sourceTask": 1892,
+    "sourceCommit": "c8fb892578c3dd01ebc7b6c0f292579314cf41ab",
+    "sha256": "6917b8b252b6dbcc397bbe86cc42d761b2f955af28f595e6e35bcbf4e4ae55b7"
   },
-  "scope": "#1892 packages the 196-operation HTTP manifest with durable voice task filing at wire 3.64.0."
+  "scope": "#410 packages the 199-operation HTTP manifest with project pages and assets at wire 3.68.0."
 }

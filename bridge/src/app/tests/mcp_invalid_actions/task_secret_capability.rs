@@ -261,12 +261,13 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
     .unwrap();
     let legacy = ordinary["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), legacy.len() + 1);
-    // The attach tool follows the task tools, ahead of any webhook tools.
+    // The attach tool follows the task tools, ahead of any webhook tools and
+    // the library's.
     let attach = tools
         .iter()
         .position(|tool| tool["name"] == "attach_task_secrets")
         .expect("the capable inventory offers attach_task_secrets");
-    assert_eq!(attach, legacy.len() - webhook_tool_count(legacy));
+    assert_eq!(attach, legacy.len() - later_tool_count(legacy));
     tools.remove(attach);
     for (tool, expected) in tools.iter_mut().zip(legacy) {
         assert_eq!(tool["name"], expected["name"]);
@@ -284,13 +285,20 @@ fn assert_capable_inventory(reply: &Value, agent: &str) {
     assert_eq!(normalized, ordinary);
 }
 
-fn webhook_tool_count(tools: &[Value]) -> usize {
+fn later_tool_count(tools: &[Value]) -> usize {
     tools
         .iter()
         .filter(|tool| {
             matches!(
                 tool["name"].as_str(),
-                Some("create_webhook" | "delete_webhook")
+                Some(
+                    "create_webhook"
+                        | "delete_webhook"
+                        | "publish_asset"
+                        | "publish_page"
+                        | "list_project_library"
+                        | "remove_page"
+                )
             )
         })
         .count()

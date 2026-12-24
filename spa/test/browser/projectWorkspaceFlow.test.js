@@ -190,6 +190,8 @@ for (const width of [390, 1280]) {
       expect(await page.locator('[data-directory="docs"]').count()).toBe(1);
       expect(await page.locator("#root").textContent()).not.toContain("child checkout wording");
       expect(await page.locator('[data-surface="docs"] .csinput').inputValue()).toBe("Keep the Docs commit draft");
+      // The console reads its tabs from the cache on its own, after the agent stands.
+      await page.waitForFunction(() => document.querySelectorAll(".console-tab-name").length === 2);
       expect(await page.locator(".console-tab-name").allTextContents()).toEqual(["Code · Source shell", "Assets · Source shell"]);
       expect(await callsTo(page, "term.close")).toEqual([]);
 

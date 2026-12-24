@@ -273,7 +273,8 @@ async fn the_greeting_announces_push_events() {
             "harnesses.changed",
             "compaction.changed",
             "secrets.changed",
-            "webhooks.changed"
+            "webhooks.changed",
+            "project.library_changed"
         ]),
         "{hello:?}"
     );

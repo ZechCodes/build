@@ -23,6 +23,15 @@ describe("returning to a project's rail", () => {
     } finally { saved.dispose(); }
   });
 
+  it("comes back to a project page, and not to one with no id", async () => {
+    const project = { id: "p", deviceId: "d" };
+    const page = { name: "project", deviceId: "d", projectId: "p", tab: "page", pageId: "assets" };
+    await rememberProjectRailRoute(page);
+    expect(await projectReturnRoute(project)).toEqual(page);
+    await rememberProjectRailRoute({ ...page, pageId: undefined });
+    expect(await projectReturnRoute(project)).toEqual({ ...projectRoute(project), tab: "tasks" });
+  });
+
   it("uses the saved return for ancestors and local rows, while global selection opens Tasks", async () => {
     const project = { id: "p", deviceId: "d" };
     const saved = { name: "project", deviceId: "d", projectId: "p", tab: "files", sourceId: "docs", file: "a.md", line: 5 };

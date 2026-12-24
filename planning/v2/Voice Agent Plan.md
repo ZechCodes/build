@@ -75,7 +75,7 @@ means no voice mounts, provider connection, subscriptions, worklet, ticket or mi
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map uses 3.68.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map uses 3.69.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -523,8 +523,8 @@ turn. Never depend on a `session.update` after the first audio. The starting map
 | `create_task` | Use an isolated `taskComposer.js::composedTaskParams` draft, unassigned backlog title/body only. Bind the exact project and contents. File by the durable operation below. |
 | `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. After policy approval use the existing target chat delivery path below. |
 | `list_requests`, `open_request` | `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. `pendingRequests.js` reads a waiting task from its bridge when the saved copy is missing, partial or older than the task list, for at most six seconds, and names any task it could not read. Later pages come from the list the first page came from, so nothing repeats or drops out. Opening the matching task's normal decision UI is navigation only. |
-| `answer_request` | Revalidate the specific open ask and allowed answer. Under Always and Ask alike, answer only a request voice was given in this session before the user last spoke (`requestMemory.js`). Otherwise send nothing and return the request as it stands now for voice to read out. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
-| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
+| `answer_request` | Revalidate the specific open ask and allowed answer. Under Always and Ask alike, answer only when every request waiting on the task was given to voice whole, in this session, before the user last spoke (`requestMemory.js`), because one reply clears them all. Otherwise send nothing and return the missed ones in full for voice to read out. A request over 3,000 bytes is answered in Build. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
+| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion, sent as ordinary comments unless the bridge lists durable acceptance for them). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
 
 Enforce [permissions](#permissions) before disclosure or dispatch. Validate typed arguments and
 bounds. Show the destination, saved task or delivery state from Build. An unknown outcome stays

@@ -3,6 +3,7 @@ import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
+import { reviewBridge } from "./taskReviewBridgeFixture.js";
 
 const anchor = { snapshot_id: "snapshot", directory_id: "dir:one", path: "src/a.js", side: "new", line: 3 };
 const defaults = { deviceId: "D", projectId: "P", taskId: "T", taskNumber: 970, snapshot: { id: "snapshot", number: 2 } };
@@ -13,14 +14,14 @@ beforeEach(() => { globalThis.indexedDB = new IDBFactory(); globalThis.IDBKeyRan
 
 describe("review batch drafts", () => {
   it("rejects an empty Reject reason even with anchored pending comments", async () => {
-    const callRpc = vi.fn(async () => ({})); const model = create({ callRpc }); await model.ready;
+    const bridge = reviewBridge(); const { callRpc } = bridge; const model = create({ callRpc }); await model.ready;
     await model.add({ body: "An anchored issue", anchor });
     await expect(model.submit("reject")).rejects.toThrow("A reason is required to reject this review.");
-    expect(callRpc).not.toHaveBeenCalled();
+    expect(bridge.calls).toEqual([]);
     expect(model.read().drafts).toHaveLength(1);
     await model.summary("Stop this direction.");
     await model.submit("reject");
-    expect(callRpc.mock.calls.at(-1)[1]).toMatchObject({ body: expect.stringContaining("Stop this direction."), opinion: { snapshot_id: "snapshot", verdict: "reject" } });
+    expect(bridge.sent().at(-1)).toMatchObject({ body: expect.stringContaining("Stop this direction."), opinion: { snapshot_id: "snapshot", verdict: "reject" } });
     model.dispose();
   });
 
@@ -85,40 +86,40 @@ describe("review batch drafts", () => {
   });
 
   it.each(["request_changes", "approve", ""])("posts ordered drafts then %s with opening line links", async (verdict) => {
-    const callRpc = vi.fn(async () => ({}));
+    const bridge = reviewBridge(); const { callRpc } = bridge;
     const model = create({ taskId: `order-${verdict}`, callRpc });
     await model.ready;
     await model.add({ body: "First", anchor });
     await model.add({ body: "Commit", anchor: { ...anchor, commit: "a".repeat(40), line: 7, side: "old" }, replyTo: "parent" });
     await model.summary("Summary");
     await model.submit(verdict);
-    expect(callRpc.mock.calls.slice(0, 2).map(([, params]) => params)).toEqual([
+    expect(bridge.sent().slice(0, 2)).toEqual([
       { task_id: `order-${verdict}`, body: "First", anchor },
       { task_id: `order-${verdict}`, body: "Commit", anchor: { ...anchor, commit: "a".repeat(40), line: 7, side: "old" }, reply_to: "parent" },
     ]);
-    const final = callRpc.mock.calls.at(-1)[1];
+    const final = bridge.sent().at(-1);
     if (verdict) {
       expect(final.opinion).toEqual({ snapshot_id: "snapshot", verdict });
       expect(final.body).toContain("Summary");
       expect(final.body).toContain("[[#970:r2:all:dir:one:src/a.js#L3]]");
       expect(final.body).toContain(`[[#970:r2:commit/${"a".repeat(40)}:dir:one:src/a.js#old-L7]]`);
-    } else expect(callRpc.mock.calls.every(([, params]) => !params.opinion)).toBe(true);
+    } else expect(bridge.sent().every((params) => !params.opinion)).toBe(true);
     expect(model.read().drafts).toEqual([]);
     model.dispose();
   });
 
   it("includes earlier Comment anchors in a later verdict without reposting their comments", async () => {
     const postedAnchors = [];
-    const callRpc = vi.fn(async () => ({}));
+    const bridge = reviewBridge(); const { callRpc } = bridge;
     const model = create({ taskId: "comment-then-verdict", callRpc, priorAnchors: () => postedAnchors });
     await model.ready;
     await model.add({ body: "First round note", anchor });
     await model.submit();
     postedAnchors.push(anchor, { ...anchor });
     await model.submit("request_changes");
-    expect(callRpc).toHaveBeenCalledTimes(2);
-    expect(callRpc.mock.calls[0][1]).toMatchObject({ body: "First round note", anchor });
-    const verdict = callRpc.mock.calls[1][1];
+    expect(bridge.sent()).toHaveLength(2);
+    expect(bridge.sent()[0]).toMatchObject({ body: "First round note", anchor });
+    const verdict = bridge.sent()[1];
     expect(verdict.anchor).toBeUndefined();
     expect(verdict.opinion.verdict).toBe("request_changes");
     expect(verdict.body.match(/#L3/g)).toHaveLength(1);
@@ -128,7 +129,7 @@ describe("review batch drafts", () => {
 
   it("shows an enqueue failure and retries the same IDs without clearing drafts or assuming they are absent", async () => {
     const enqueueBatch = vi.fn().mockRejectedValueOnce(new Error("Disk unavailable")).mockResolvedValue([]);
-    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {} };
+    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {}, supports: () => true, canEnqueue: () => true };
     const model = create({ taskId: "enqueue-retry", writeOperations: service });
     await model.ready;
     await model.add({ body: "Retain me", anchor });
@@ -148,7 +149,7 @@ describe("review batch drafts", () => {
 
   it("keeps the mount usable when resuming a saved submission cannot enqueue", async () => {
     const enqueueBatch = vi.fn().mockRejectedValue(new Error("Update this bridge"));
-    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {} };
+    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {}, supports: () => true, canEnqueue: () => true };
     const first = create({ taskId: "resume-enqueue-refusal", writeOperations: service });
     await first.ready;
     await first.add({ body: "Still here", anchor });
@@ -165,7 +166,7 @@ describe("review batch drafts", () => {
 
   it("resumes the same prepared operation IDs after a crash before atomic enqueue", async () => {
     const enqueueBatch = vi.fn().mockRejectedValueOnce(new Error("Disk unavailable")).mockResolvedValue([]);
-    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {} };
+    const service = { enqueueBatch, readOperations: () => [], subscribe: () => () => {}, supports: () => true, canEnqueue: () => true };
     const first = create({ taskId: "prepared-crash", writeOperations: service });
     await first.ready;
     await first.add({ body: "Keep me", anchor });
@@ -184,7 +185,7 @@ describe("review batch drafts", () => {
     let listener;
     const rows = new Map();
     const service = {
-      subscribe: callback => { listener = callback; return () => {}; }, readOperations: () => [...rows.values()],
+      supports: () => true, canEnqueue: () => true, subscribe: callback => { listener = callback; return () => {}; }, readOperations: () => [...rows.values()],
       enqueueBatch: async inputs => { for (const input of inputs) if (!rows.has(input.operationId)) rows.set(input.operationId, { ...input, state: "accepted", acknowledged: true, transportAttempted: true }); },
       cancelUnsentBatch: vi.fn(),
     };
@@ -216,7 +217,7 @@ describe("review batch drafts", () => {
   ])("recovers only proven failed/unapplied expired submissions: $outcome / $effect", async ({ outcome, effect, unresolved, recovers }) => {
     const rows = new Map();
     const service = {
-      subscribe: () => () => {}, readOperations: () => [...rows.values()],
+      supports: () => true, canEnqueue: () => true, subscribe: () => () => {}, readOperations: () => [...rows.values()],
       enqueueBatch: async inputs => { for (const input of inputs) rows.set(input.operationId, { ...input, state: "queued", acknowledged: false }); },
       cancelUnsentBatch: vi.fn(async ids => { for (const id of ids) rows.set(id, { ...rows.get(id), state: "failed", effect: "unapplied", dismissed: true }); }),
     };
@@ -242,7 +243,7 @@ describe("review batch drafts", () => {
   it("keeps the batch locked when a later attempted comment has an unresolved partial outcome", async () => {
     const rows = new Map();
     const service = {
-      subscribe: () => () => {}, readOperations: () => [...rows.values()],
+      supports: () => true, canEnqueue: () => true, subscribe: () => () => {}, readOperations: () => [...rows.values()],
       enqueueBatch: async inputs => { for (const input of inputs) rows.set(input.operationId, { ...input, state: "queued", acknowledged: false }); },
       cancelUnsentBatch: vi.fn(),
     };
@@ -263,7 +264,7 @@ describe("review batch drafts", () => {
     let listener;
     const rows = new Map();
     const writeOperations = {
-      subscribe: callback => { listener = callback; return () => {}; },
+      supports: () => true, canEnqueue: () => true, subscribe: callback => { listener = callback; return () => {}; },
       readOperations: () => [...rows.values()],
       enqueueBatch: vi.fn(async inputs => {
         for (const input of inputs) rows.set(input.operationId, { ...input, acknowledged: false, state: "queued" });
@@ -307,7 +308,7 @@ it("queues a voice review once and preserves edits made before acknowledgment", 
       return operations.map(({ operationId }) => operationId);
     }),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    readOperations: () => rows,
+    readOperations: () => rows, supports: () => true, canEnqueue: () => true,
   };
   const normal = create({ taskId, writeOperations });
   await normal.ready;
@@ -344,7 +345,7 @@ it.each([0, 1, 2])("retries the same voice review IDs after losing reply %i", as
     }
     return operations.map(({ operationId }) => operationId);
   });
-  const writeOperations = { enqueueBatch, readOperations: () => [], subscribe: () => () => {} };
+  const writeOperations = { enqueueBatch, readOperations: () => [], subscribe: () => () => {}, supports: () => true, canEnqueue: () => true };
   const model = create({ ...scope, writeOperations });
   await model.ready;
   await model.add({ body: "First", anchor });

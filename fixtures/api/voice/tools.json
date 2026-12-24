@@ -27,6 +27,10 @@
       "output": "{\"tasks\":[]}"
     }
   },
+  "end_turn": {
+    "kind": "build.end_turn",
+    "call_id": "call_1"
+  },
   "retired": {
     "kind": "build.call_retired",
     "call_id": "call_1",

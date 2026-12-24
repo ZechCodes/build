@@ -13,6 +13,8 @@ mod tools;
 mod wire;
 
 #[cfg(test)]
+mod end_turn_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod voicechat_contract;
@@ -393,6 +395,7 @@ impl Flow {
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
             ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::EndTurn(call) => self.end_turn(peer, input, provider, &call).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -466,7 +469,9 @@ impl Flow {
     }
 
     fn is_replying(&self, provider: &ProviderOutput) -> bool {
-        provider.current_interruption().is_some()
+        provider
+            .current_interruption()
+            .is_some_and(|reply| reply.turn != self.controls.ended_turn)
             || self.output.next_at().is_some()
             || self.cut.is_some()
             || self.calls.next_deadline().is_some()
@@ -543,10 +548,41 @@ impl Flow {
         if active.turn <= self.controls.retired_turn {
             return Ok(());
         }
-        self.controls.retired_turn = active.turn;
-        self.output.discard_through(active.turn);
-        self.retire_through(peer, active.turn).await?;
+        self.silence_turn(peer, active.turn).await?;
         truncate(peer, input, &active, samples).await
+    }
+
+    /// Pass on nothing more of a turn: no sound, and no calls.
+    async fn silence_turn<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        turn: u64,
+    ) -> Result<(), Failure> {
+        self.controls.retired_turn = turn;
+        self.output.discard_through(turn);
+        self.retire_through(peer, turn).await
+    }
+
+    /// Stop the turn a call belongs to. A model carries on from any answer, and
+    /// waits minutes for a missing one, so it is told to stop even when it has
+    /// made no sound. A call that is no longer open has no turn left to end.
+    async fn end_turn<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
+        call_id: &str,
+    ) -> Result<(), Failure> {
+        let turn = self.calls.turn_of(call_id);
+        let Some(active) = turn.and_then(|turn| provider.interruption_for(turn)) else {
+            return Ok(());
+        };
+        let samples = self.output.sent_prefix(active.turn);
+        self.silence_turn(peer, active.turn).await?;
+        self.controls.ended_turn = active.turn;
+        peer.check()?;
+        input.truncate(&active, samples).await?;
+        Ok(())
     }
 
     async fn provider<S: VoiceSocket, F: Fn() -> bool>(
@@ -576,9 +612,7 @@ impl Flow {
                 if self.cut.is_some() {
                     return Err(Failure::Protocol);
                 }
-                self.controls.retired_turn = interruption.turn;
-                self.output.discard_through(interruption.turn);
-                self.retire_through(peer, interruption.turn).await?;
+                self.silence_turn(peer, interruption.turn).await?;
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })

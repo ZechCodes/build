@@ -1,5 +1,6 @@
 """The made-up account and the cases asked about it, read from YAML and checked."""
 
+from pathlib import Path
 import re
 
 import yaml
@@ -67,7 +68,30 @@ class Account:
 
 
 def load_account(path):
-    return Account(yaml.safe_load(path.read_text())["devices"])
+    return Account(_devices(path))
+
+
+def _devices(path):
+    """An account may be `like` another and list only what it adds."""
+    written = yaml.safe_load(path.read_text())
+    return _add(_devices(path.parent / written["like"]), written["devices"]) if "like" in written else written["devices"]
+
+
+def _add(there, more):
+    """Joins two lists of named things, and the lists inside those with the same name."""
+    joined = {each.get("name") or each["title"]: each for each in there}
+    for each in more:
+        name = each.get("name") or each["title"]
+        was = joined.get(name, {})
+        joined[name] = {**was, **{key: _add(was.get(key, []), value) if isinstance(value, list) else value
+                                  for key, value in each.items()}}
+    return list(joined.values())
+
+
+def measurement_files(name):
+    """The account and the cases of a measurement that needs an account of its own."""
+    folder = Path(__file__).parent / "measurements" / name
+    return folder / "account.yaml", folder / "cases.yaml"
 
 
 def load_cases(paths, account, held_back=()):

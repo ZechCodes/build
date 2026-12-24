@@ -83,7 +83,8 @@ class World:
     async def _task_effects(self, task, was, now):
         about = {"project": now["project"], "task": now["title"], "id": task}
         if was is None:
-            return [{**about, "kind": "file", "title": now["title"], "text": f"{now['title']}\n{now['body']}"}]
+            return [{**about, "kind": "file", "title": now["title"], "body": now["body"],
+                     "text": f"{now['title']}\n{now['body']}"}]
         if now["touched"] == was["touched"]:
             return []
         changed = [{**about, "kind": "other", "what": f"the {key} of {was['title']}"}

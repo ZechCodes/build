@@ -11,11 +11,9 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-import yaml
-
 from app import App, AppError
 from bridge_api import REPO
-from cases import load_account, load_cases
+from cases import load_account, load_cases, measurement_files
 from model_line import ModelLine, others
 import report
 from scoring import NOT_RUN, score_case
@@ -30,6 +28,7 @@ PORTS = [18586, 18786, 18787, 19586, 19587]
 STANDIN_PORT = 18788
 STANDIN = "stand-in"
 CALM_SECONDS = 30
+MEASUREMENTS = sorted(folder.name for folder in (HERE / "measurements").iterdir())
 # Short, because the bridge puts sockets below it and their paths may have about a hundred characters.
 CACHE = Path.home() / ".cache/build-voice-evaluation"
 VOICES = ("en_US-lessac-medium", "en_US-ryan-medium", "en_GB-alan-medium", "en_US-ljspeech-medium")
@@ -159,11 +158,21 @@ def choose(cases, options):
     return chosen
 
 
+def load(options):
+    """The account and the chosen cases."""
+    account_file, case_files = (HERE / "account.yaml", sorted((HERE / "cases").glob("*.yaml")))
+    if options.measure:
+        account_file, *case_files = measurement_files(options.measure)
+    account = load_account(account_file)
+    return account, choose(load_cases(case_files, account, options.held_back), options)
+
+
 def parse(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default=STANDIN, help="the model's address, such as http://127.0.0.1:18611 (default: a stand-in)")
     parser.add_argument("--case", action="append", help="run only this case; may be repeated")
     parser.add_argument("--group", action="append", help="run only groups whose name contains this; may be repeated")
+    parser.add_argument("--measure", choices=MEASUREMENTS, help="ask about another account instead of running the usual cases")
     parser.add_argument("--repeats", type=int, default=3, choices=range(1, len(VOICES) + 1), help="each repeat has another voice")
     parser.add_argument("--typed", action="store_true", help="write the requests instead of speaking them")
     parser.add_argument("--held-back", type=Path, action="append", default=[], help="a file of held-back cases; may be repeated")
@@ -188,15 +197,12 @@ def parse(arguments):
 
 def main(arguments=None):
     options = parse(arguments)
-    account_file = HERE / "account.yaml"
-    account = load_account(account_file)
-    cases = choose(load_cases(sorted((HERE / "cases").glob("*.yaml")), account, options.held_back), options)
+    account, cases = load(options)
     run.install_shutdown_handlers()
-    devices = yaml.safe_load(account_file.read_text())["devices"]
     run.ensure_free_ports([*PORTS, STANDIN_PORT])
     with tempfile.TemporaryDirectory(prefix="r-", dir=CACHE) as folder, \
-            Servers(options.checkout, Path(folder), options.bridge, [device["name"] for device in devices], PORTS) as servers:
-        evaluation = Evaluation(options, account, cases, servers, seed(servers, devices))
+            Servers(options.checkout, Path(folder), options.bridge, [device["name"] for device in account.devices], PORTS) as servers:
+        evaluation = Evaluation(options, account, cases, servers, seed(servers, account.devices))
         asyncio.run(evaluation.run())
     print(f"Report: {options.output / 'report.md'}")
     return any(result["outcome"] == NOT_RUN for result in evaluation.results)

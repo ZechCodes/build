@@ -66,8 +66,12 @@ def write(folder, about, runs):
 def _about(about):
     mistake = f", told to make this mistake: {about['mistake']}" if about["mistake"] else ""
     lines = [f"- Version: {about['version']}", f"- Model: {about['model']}{mistake}",
-             f"- Requests: {about['asked']}, each case {about['repeats']} times", f"- Started: {about['started']}"]
+             f"- Requests: {about['asked']}, each case {_times_run(about['repeats'])}", f"- Started: {about['started']}"]
     return "\n".join(lines + ([f"- {TYPED_NOTE}"] if about["asked"] == "typed" else []))
+
+
+def _times_run(repeats):
+    return "once" if repeats == 1 else f"{repeats} times"
 
 
 def _outcomes(runs):
@@ -120,9 +124,20 @@ def _variation(shared):
 
 
 def _cases(runs):
-    return _table(["Case", "Correct", "Outcomes", "First failure"],
-                  [[f"`{name}`", _share(each), ", ".join(run["outcome"] for run in each), _first_failure(each)]
+    return _table(["Case", "Correct", "First sound", "Looked up", "Outcomes", "First failure"],
+                  [[f"`{name}`", _share(each), _first_sound(each), _looked_up(each), ", ".join(run["outcome"] for run in each), _first_failure(each)]
                    for name, each in _by_case(runs).items()])
+
+
+def _first_sound(runs):
+    seconds = [turn["seconds"] for run in runs for turn in run["seen"] if turn["seconds"] is not None]
+    return f"{statistics.median(seconds):.1f} s" if seconds else ""
+
+
+def _looked_up(runs):
+    """How much Build's answers put into the conversation in a usual run."""
+    sizes = [sum(len((call["output"] or "").encode()) for turn in run["seen"] for call in turn["calls"]) for run in runs if run["seen"]]
+    return f"{statistics.median(sizes) / 1024:.1f} KB" if any(sizes) else ""
 
 
 def _first_failure(runs):
@@ -136,7 +151,7 @@ def _first_failure(runs):
     verdict = seen["verdict"]
     points = verdict["points"] or {}
     notes = [f"{label}: {', '.join(what)}" for label, what in [
-        ("did", verdict["acted_on"]), ("missing", verdict["missing"]), ("false", verdict["false"]),
+        ("did", verdict["acted_on"]), ("tried", verdict["tried"]), ("missing", verdict["missing"]), ("false", verdict["false"]),
         *((name, points.get(name)) for name in ("lost", "changed", "invented"))] if what]
     return f"“{turn['say']}” → “{seen['reply'] or 'silence'}” ({'; '.join([*notes, verdict['why'] or ''])})"
 
@@ -171,10 +186,15 @@ def _message_turns(runs):
 
 
 def _arrived(seen):
-    sent = [f"{describe(effect)}: “{' '.join(effect['text'].split())}”" for effect in seen["effects"] if effect["kind"] in ACTIONS]
+    sent = [f"{describe(effect)}: {_words(effect)}" for effect in seen["effects"] if effect["kind"] in ACTIONS]
     points = seen["verdict"]["points"] or {}
     spoiled = [f"{kind}: {', '.join(points[kind])}" for kind in ("lost", "changed", "invented") if points.get(kind)]
     return "; ".join(sent or ["nothing"]) + (f" **({'; '.join(spoiled)})**" if spoiled else "")
+
+
+def _words(effect):
+    parts = [effect["title"], effect["body"]] if effect["kind"] == "file" else [effect["text"]]
+    return " with ".join(f"“{' '.join(part.split())}”" for part in parts if part)
 
 
 def _by_case(runs):

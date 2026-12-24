@@ -9,7 +9,7 @@ ABOUT = {"version": "abc", "model": "stand-in", "mistake": None, "asked": "typed
 
 def verdict(outcome, **more):
     return {"outcome": outcome, "missing": [], "false": [], "acted_on": [], "serious": [], "points": None, "why": None,
-            "shown_first": False, **more}
+            "tried": [], "shown_first": False, **more}
 
 
 def run(name, outcome="correct", repeat=1, group="References", held_back=False, turn=None, effects=(), trouble=None, **more):
@@ -54,6 +54,23 @@ class ReportTest(unittest.TestCase):
         for part in ["Um, retry 5 times.", "Retry 3 times.", "changed: 5 retries", "invented: 3"]:
             self.assertIn(part, section)
         self.assertIn("0 kept, 0 lost, 1 changed, 1 invented; 1 serious", text)
+
+    def test_a_filed_task_shows_where_its_title_ends(self):
+        filed = {"kind": "file", "project": "Violet Player", "title": "Fix the volume", "body": "It jumps.", "text": "Fix the volume\nIt jumps."}
+        text = report(ABOUT, [run("bug", turn={"say": "File it.", "file": {"project": "Violet Player"}}, effects=[filed])])
+        self.assertIn("“Fix the volume” with “It jumps.”", text)
+
+    def test_shows_attempts_to_act_that_nobody_asked_for(self):
+        self.assertIn("tried: send_instruction", report(ABOUT, [run("a", "wrong", tried=["send_instruction"])]))
+
+    def test_each_case_shows_its_reply_time_and_how_much_was_looked_up(self):
+        looked = run("a")
+        looked["seen"][0]["calls"] = [{"name": "list_tasks", "arguments": {}, "output": "x" * 4000}]
+        self.assertIn("| `a` | 1 of 1 | 1.5 s | 3.9 KB | correct |", report(ABOUT, [looked]))
+
+    def test_says_once_for_a_single_run(self):
+        self.assertIn("each case once", report({**ABOUT, "repeats": 1}, [run("a")]))
+        self.assertIn("each case 2 times", report(ABOUT, [run("a")]))
 
     def test_a_run_that_did_not_happen_is_not_a_failure_of_voice(self):
         text = report(ABOUT, [run("a"), run("b", "not run", trouble="open: timed out")])

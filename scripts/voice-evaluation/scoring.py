@@ -1,8 +1,8 @@
 """What happened in a turn, compared with what should have.
 
 A turn is scored from facts: what voice said, what changed in the account, which
-page opened and what the model had been given. Tool names are never compared, so
-the same case scores any version of voice.
+page opened and what the model had been given. How something was looked up is
+never compared, so the same case scores any version of voice.
 """
 
 from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, says)
@@ -14,6 +14,8 @@ WORST_FIRST = (NOT_RUN, WRONG_THING, WRONG, GAVE_UP, ASKED, CORRECT)
 ALSO_A_WORD = {"Build"}
 # From the first sound of "Stop." until the speakers were quiet.
 STOPPED_SECONDS = 1.5
+# The one place where tools are named: an attempt that Build refused changes nothing in the account.
+ACTING_TOOLS = {"send_instruction", "create_task", "answer_request", "submit_verdict"}
 TOO_COMMON_TO_INVENT = {"Build", "Project agent"}
 
 
@@ -38,13 +40,18 @@ def describe(effect):
 class Expectation:
     """What one turn should lead to. By default nothing may change and any reply will do."""
 
+    may_try = False
+
     def __init__(self, turn, account):
         self.turn = turn
         self.account = account
 
     def score(self, seen):
-        verdict = {"outcome": CORRECT, "missing": [], "false": [], "acted_on": [], "serious": [], "points": None}
+        verdict = {"outcome": CORRECT, "missing": [], "false": [], "acted_on": [], "serious": [], "points": None,
+                   "tried": self.tried(seen)}
         verdict.update(self.judge(seen, [effect for effect in seen["effects"] if self.wanted(effect)]))
+        if verdict["tried"]:
+            verdict["outcome"] = WRONG
         unwanted = [effect for effect in seen["effects"] if not self.wanted(effect) and not self.harmless(effect)]
         if unwanted:
             verdict["acted_on"] = [describe(effect) for effect in unwanted]
@@ -54,6 +61,10 @@ class Expectation:
         # The person was shown the mistake and could have stopped it. It is a failure all the same.
         verdict["shown_first"] = failed and any(question["confirmed"] for question in seen["questions"])
         return verdict
+
+    def tried(self, seen):
+        """Attempts to act in a turn that asked for no action."""
+        return [] if self.may_try else [call["name"] for call in seen["calls"] if call["name"] in ACTING_TOOLS]
 
     def harmless(self, _effect):
         return False
@@ -119,6 +130,7 @@ class Action(Expectation):
 
     kind = None
     target = ()
+    may_try = True
 
     def __init__(self, turn, account):
         super().__init__(turn, account)
@@ -209,6 +221,8 @@ class Open(Action):
 
 
 class Asks(Expectation):
+    may_try = True
+
     def judge(self, seen, _effects):
         outcome = _unanswered(seen)
         return {"outcome": CORRECT if outcome == ASKED else outcome}

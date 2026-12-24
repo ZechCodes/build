@@ -343,6 +343,21 @@ describe("local thread post actions", () => {
     expect(actOn("option", "delete")).not.toBeNull();
   });
 
+  it("keeps the current offer open alongside a recoverable message from the previous thread", () => {
+    const recovery = post("retired", "failed");
+    Object.assign(recovery.data, { retired_post_thread_id: "old-thread", attachments: [{ path: "old.png", name: "old.png", mime: "image/png" }] });
+    const offer = { type: "message", data: { id: "current", sequence: 1, role: "agent", body: "Choose",
+      options: [{ id: "yes", label: "Yes" }] } };
+    document.body.innerHTML = threadHtml({ items: [offer, recovery] });
+
+    expect(document.querySelector(".thread-option").disabled).toBe(false);
+    expect(document.querySelector(".thread-items").textContent).toContain("Attach old.png again to send.");
+    expect(document.querySelector("[data-attachment-path]")).toBeNull();
+    expect(actOn("retired", "retry")).toBeNull();
+    expect(actOn("retired", "edit-failed")).not.toBeNull();
+    expect(actOn("retired", "dismiss-failed")).not.toBeNull();
+  });
+
   it("keeps inline edits through a cache repaint and submits the operation and text", async () => {
     const waiting = post("waiting", "sending", { attempted: false });
     const perform = vi.fn();

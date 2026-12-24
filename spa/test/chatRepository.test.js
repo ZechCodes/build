@@ -31,6 +31,23 @@ const OPERATIONS_GREETING = {
 const operationContract = JSON.parse(readFileSync(resolve("../fixtures/api/v1/thread.post.json"), "utf8")).operations;
 
 describe("chat controller ownership", () => {
+  it("carries typed words and an inactive file to the newly observed generation", async () => {
+    const repository = createRepository();
+    const previous = address({ threadId: "old-thread", threadGenerationRevision: 1 });
+    const current = address({ threadId: "new-thread", threadGenerationRevision: 2 });
+    const controller = repository.controller(previous);
+    controller.writeDraft({ body: "still composing", attachments: [
+      { name: "notes.txt", status: "ready", descriptor: { path: "uploads/notes.txt" } },
+    ] });
+
+    repository.observeThreadGeneration(current.conversationId, current.threadId, current.threadGenerationRevision);
+
+    await vi.waitFor(() => expect(repository.controller(current).readDraft()).toMatchObject({
+      body: "still composing", attachments: [{ name: "notes.txt", status: "failed", descriptor: null }],
+    }));
+    repository.dispose();
+  });
+
   it("restores chat drafts and local chat settings after a reload", () => {
     const values = new Map();
     const storage = {

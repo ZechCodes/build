@@ -99,7 +99,7 @@ export function subscribeConversationUiRetirements(listener) {
   });
 }
 
-export async function deleteConversationUiRecords(scope) {
+export async function deleteConversationUiRecords(scope, { preserveDraft = false } = {}) {
   const marker = retirementAddress(scope);
   let removed = [];
   const wrote = await database.write((store) => {
@@ -109,7 +109,8 @@ export async function deleteConversationUiRecords(scope) {
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return;
-      if (conversationUiRecordBelongsTo(addressOfParts(partsOfKey(cursor.key)), scope)) {
+      const address = addressOfParts(partsOfKey(cursor.key));
+      if (conversationUiRecordBelongsTo(address, scope) && !(preserveDraft && conversationDraft(address, scope))) {
         cursor.delete();
         removed.push(cursor.key);
       }

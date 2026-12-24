@@ -236,6 +236,7 @@ const orderingSequence = (item) => {
  *  post without binding it to an operation says nothing on the item, and the
  *  receipt is then all there is to match on. */
 const standsInFor = (provisional, arrived) => {
+  if (provisional.data.retired_post_thread_id) return false;
   const operationId = arrived?.data?.operation_id;
   if (operationId && operationId === provisional.data.operation_id) return true;
   const sequence = provisional.data.sequence;
@@ -275,9 +276,9 @@ export function mergeThreadItems(held = [], arriving = []) {
 
 /** The items without one operation's stand-in — a send the bridge refused. The
  *  list itself where it holds none, so a caller can tell nothing happened. */
-export function withoutProvisionalItem(items = [], operationId) {
+export function withoutProvisionalItem(items = [], operationId, { keepRetired = false } = {}) {
   const key = provisionalItemKey(operationId);
-  const kept = items.filter((item) => threadItemKey(item) !== key);
+  const kept = items.filter((item) => threadItemKey(item) !== key || (keepRetired && item.data.retired_post_thread_id));
   return kept.length === items.length ? items : kept;
 }
 
@@ -292,10 +293,11 @@ export function withoutProvisionalItem(items = [], operationId) {
  *  where it stood would draw the reader's own words under the answer to them. */
 export function acknowledgeProvisionalItem(items = [], operationId, sequence, deliveryStatus = "sent") {
   const key = provisionalItemKey(operationId);
-  if (!items.some((item) => threadItemKey(item) === key)) return items;
+  const entry = items.find((item) => threadItemKey(item) === key && !item.data.retired_post_thread_id);
+  if (!entry) return items;
   return items
     .map((item) =>
-      threadItemKey(item) === key
+      item === entry
         ? { ...item, data: { ...item.data, sequence, delivery_status: deliveryStatus } }
         : item,
     )
@@ -671,6 +673,12 @@ function attachmentsHtml(attachments, threadState) {
   return attachmentListHtml(attachments, { stateOf });
 }
 
+function messageAttachmentsHtml(message, threadState) {
+  if (!message.retired_post_thread_id) return attachmentsHtml(message.attachments, threadState);
+  return (message.attachments || []).map((file) =>
+    `<span class="thread-post-note">Attach ${esc(file?.name || "file")} again to send.</span>`).join("");
+}
+
 /// What the reader has picked on an offer and not yet sent, keyed by the offer
 /// it was picked on.
 ///
@@ -1018,7 +1026,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${messageContextHtml(message)}
       ${handedTaskHtml(message, context)}
       ${body ? `<div class="thread-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place: context.place, taskLabelScope: `message:${messageKey(message)}` })}</div>` : ""}
-      ${attachmentsHtml(message.attachments, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
+      ${messageAttachmentsHtml(message, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${linksHtml(message.links)}
       ${optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
@@ -2025,8 +2033,9 @@ function timelineOf(sourceItems, agentLabel, { place, taskEvents }) {
   const topLevelItems = items.filter((item) => !folding.foldedItems.has(item) && !taskEvents.duplicates.has(item));
   // Which message may still be answered with a chip: the last one said, and
   // only that one. An event between it and now changes nothing — a commit
-  // landing is not somebody speaking.
-  const lastSpoken = topLevelItems.indexOf(items.findLast((item) => item.type === "message"));
+  // landing is not somebody speaking. A recovery row from a previous thread
+  // does not answer an offer in this thread.
+  const lastSpoken = topLevelItems.indexOf(items.findLast((item) => item.type === "message" && !item.data?.retired_post_thread_id));
   return { agentLabel, folding, topLevelItems, lastSpoken };
 }
 
@@ -3229,8 +3238,19 @@ export function wireThreadComposer(root, {
     const words = input.value;
     const sent = onSubmit(words.trim(), tray ? tray.attachments() : []);
     return sent?.then ? sent.then((saved) => {
-      if (saved !== false && input.value === words) clearDraft();
+      if (saved === false || !input.isConnected) return;
+      if (submissionOwnsDraft) {
+        input.value = readDraft();
+        fitToText();
+        tray?.replaceDraft(readAttachments?.() || []);
+      } else if (input.value === words) clearDraft();
     }) : clearDraft();
+  };
+
+  const attachmentProblem = () => {
+    if (tray?.busy()) return "A file is still attaching…";
+    if (tray?.hasFailed()) return "Retry or remove the files that could not attach.";
+    return "";
   };
 
   const submit = () => {
@@ -3238,7 +3258,8 @@ export function wireThreadComposer(root, {
     if (voice?.recording()) return undefined;
     // The message names its files by path, so posting before they land would
     // hand the agent a reference to bytes that do not exist yet.
-    if (tray?.busy()) return say("A file is still attaching…");
+    const fileProblem = attachmentProblem();
+    if (fileProblem) return say(fileProblem);
     if (voice?.ready()) return attempt(() => voice.send());
     // A file on its own is a message; words are only required when there is
     // nothing else being sent.

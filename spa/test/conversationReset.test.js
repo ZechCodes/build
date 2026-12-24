@@ -10,6 +10,10 @@ import { recordKey } from "../src/core/idbRecords.js";
 import { createCompactionChoice } from "../src/core/conversationCompaction.js";
 import { createWatchToggle } from "../src/core/watchToggle.js";
 import { insertRecord } from "../src/core/optimistic.js";
+import { acknowledgeProvisionalMessage, pendingPostOwners, prunePendingPostOwner, removeFailedPost, withdrawProvisionalMessage } from "../src/core/conversationCache.js";
+import { stageSubmission } from "../src/core/threadSend.js";
+import { isUndeliveredPost, provisionalThreadItem, retryableLocalPost } from "../src/core/thread.js";
+import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
@@ -17,6 +21,97 @@ const address = { deviceId: "reset-device", entityId: "run-1", kind: "thread", s
 const item = (sequence, body) => ({ type: "message", data: { sequence, id: `m${sequence}`, role: "user", body } });
 const held = { thread_id: "new-thread", items: [item(4, "fresh words")], deliveredSequence: 4, activityDigests: [] };
 beforeEach(async () => { await wipeCache(); });
+
+it("recovers a saved draft when the first controller opens after an automatic generation change", async () => {
+  const repo = createChatRepository({ scope: { deviceId: address.deviceId, address: parts => ({ ...parts, deviceId: address.deviceId }) },
+    call: async () => ({}) });
+  const identity = { entityId: address.entityId, agentId: "agent-1", conversationId: address.sub };
+  const previous = repo.draftAddress({ ...identity, threadId: "saved-draft-thread" });
+  await writeUiRecord(previous, { body: "Saved before reopening" });
+  await writeCached(address, { thread_id: "saved-draft-thread", thread_generation_revision: 1, items: [] });
+  await reconcileConversationGeneration({ deviceId: address.deviceId, entityId: address.entityId,
+    agent: { id: identity.agentId, conversation_id: address.sub, thread_id: "reopened-thread", thread_generation_revision: 2 } });
+
+  const controller = repo.controller({ ...identity, threadId: "reopened-thread", threadGenerationRevision: 2 });
+  await vi.waitFor(() => expect(controller.readDraft().body).toBe("Saved before reopening"));
+  await vi.waitFor(async () => expect(await readUiRecord(previous)).toBeUndefined());
+  repo.dispose();
+});
+
+it("preserves local pending messages as recoverable rows while discarding cleared history", async () => {
+  const old = { ...address, threadId: "thread:conversation-1" };
+  const next = { ...address, threadId: "replacement" };
+  const pending = (operationId, deliveryStatus, attempted) => {
+    const message = { body: operationId };
+    const entry = provisionalThreadItem({ operationId, deliveryStatus, message });
+    entry.data.local_post = { message, attempted, resume: true };
+    return entry;
+  };
+  await writeCached(address, { thread_id: old.threadId, thread_generation_revision: 0, deliveredSequence: 8,
+    items: [item(1, "cleared history"), pending("on the wire", "sending", true),
+      pending("waiting behind it", "sending", false), pending("reply lost", "uncertain", true)] });
+
+  await reconcileConversationGeneration({ ...address,
+    agent: { id: "agent-1", conversation_id: address.sub, thread_id: next.threadId, thread_generation_revision: 1 } });
+  const newWindow = (await readCached(address)).value;
+  expect(newWindow.deliveredSequence).toBe(0);
+  expect(newWindow.items.map(({ data }) => [data.body, data.delivery_status])).toEqual([
+    ["on the wire", "uncertain"], ["waiting behind it", "failed"], ["reply lost", "uncertain"],
+  ]);
+  for (const { data } of newWindow.items) {
+    expect(data).toMatchObject({ retired_post_thread_id: old.threadId, sequence: null });
+    expect(data).not.toHaveProperty("local_post");
+    expect(data).not.toHaveProperty("legacy_post");
+    expect(isUndeliveredPost(data)).toBe(true);
+    expect(retryableLocalPost(data)).toBeFalsy();
+  }
+  await acknowledgeProvisionalMessage(old, "on the wire", 9, "sent");
+  await acknowledgeProvisionalMessage(address, "on the wire", 9, "sent");
+  await withdrawProvisionalMessage(old, "waiting behind it");
+  await withdrawProvisionalMessage(address, "reply lost"); // An old client supplied no generation.
+  expect((await readCached(address)).value).toEqual(newWindow);
+  expect(await removeFailedPost(next, "waiting behind it")).toBe(true);
+  expect((await readCached(address)).value.items.map(({ data }) => data.body)).toEqual(["on the wire", "reply lost"]);
+});
+
+it("keeps text staged after its generation was retired out of the new thread's send queue", async () => {
+  const old = { ...address, threadId: "thread:conversation-1" };
+  const agent = { id: "agent-1", owner_id: address.entityId, conversation_id: address.sub,
+    thread_id: "replacement", thread_generation_revision: 1, choice_revision: 1 };
+  await reconcileConversationGeneration({ ...address, agent });
+  const journal = { deviceId: address.deviceId, entityId: "", kind: "sync-device-record",
+    sub: JSON.stringify(["agent", agent.id]) };
+  await writeCached(journal, { row: agent });
+  const submitted = stageSubmission(old, {
+    operationId: "saving-during-clear",
+    address: { entityId: address.entityId, conversationId: address.sub, agentId: agent.id, threadId: old.threadId },
+    message: { body: "saved for editing" }, originalDraft: { body: "saved for editing" },
+  });
+
+  await expect(submitted.persisted).rejects.toThrow(/cleared/);
+  await expect(submitted.claim()).rejects.toThrow(/cleared/);
+  expect(await pendingPostOwners(address.deviceId)).toEqual([]);
+  expect((await readCached(address)).value.items).toMatchObject([
+    { data: { body: "saved for editing", delivery_status: "failed", retired_post_thread_id: old.threadId } },
+  ]);
+});
+
+it("reports a queued send's failed claim after the generation it was saved to is cleared", async () => {
+  const old = { ...address, threadId: "thread:conversation-1" };
+  const agent = { id: "agent-1", conversation_id: address.sub, thread_id: "replacement", thread_generation_revision: 1 };
+  const staged = stageSubmission(old, {
+    operationId: "waiting",
+    address: { entityId: address.entityId, conversationId: address.sub, agentId: agent.id, threadId: old.threadId },
+    message: { body: "still here" }, originalDraft: { body: "still here" },
+  });
+  await staged.persisted;
+  await reconcileConversationGeneration({ ...address, agent });
+  await expect(staged.claim()).rejects.toThrow(/cleared/);
+  await prunePendingPostOwner(old);
+  expect((await readCached(address)).value.items).toMatchObject([
+    { data: { body: "still here", delivery_status: "failed", retired_post_thread_id: old.threadId } },
+  ]);
+});
 
 it("checks repeated current generations without taking the cache write lane or reading bulk records", async () => {
   await writeCached(address, held);

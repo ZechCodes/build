@@ -7800,6 +7800,18 @@ rail preserves the edit in the composer draft or offers it for copying beside
 the original. Older stand-ins without a complete saved intent can be
 checked against the bridge but cannot be replayed automatically.
 
+Automatic conversation repair orders different thread IDs by their
+generation revisions. A higher authoritative revision can replace a held
+generation. Two different IDs with equal revisions have no ordering evidence,
+as can happen after restoring or replacing a bridge store. The browser keeps
+its generation checks until the bridge supplies ordered evidence.
+
+When repair advances a conversation, the open composer carries its unsent
+words to the current generation. Files retain their names and need upload to
+the new thread before Send. A deliberate clear discards the draft in the
+initiating tab. Unacknowledged posts from the old generation stay visible as
+failed or uncertain, with Edit and Dismiss and no transport retry.
+
 An uncertain or failed post is headed by an alert icon and its delivery issue
 in place of the avatar, name and time (`core/undeliveredPost.js`). It offers
 Edit and Dismiss, and Retry when its saved intent can be sent again. Retry

@@ -13,7 +13,7 @@
 // and would still show the two out of order.
 
 import { mergeCachedAtomically, mergeCachedTogether, readCached } from "./localCache.js";
-import { advanceCachedThread, advancesCachedThread } from "./conversationReset.js";
+import { advanceCachedThread, advancesCachedThread, retireLocalPost } from "./conversationReset.js";
 import { deviceRecordAddress } from "./scopedDeviceSyncRecords.js";
 import {
   THREAD_RECORD_KIND,
@@ -63,6 +63,7 @@ const EMPTY_WINDOW = Object.freeze({
 });
 
 const withItems = (held, items) => ({ ...EMPTY_WINDOW, ...held, items });
+const clearedWhileSending = () => new Error("The conversation was cleared. Review this message before sending it again.");
 
 /** One of the three writes below, made while the post that goes with it is in
  *  flight and waited on by nobody: what paints is the announcement the write
@@ -115,17 +116,26 @@ async function writeLocalPost(address, operationId, localPost, message, resolveG
     staged = acceptsProvisionalWrite(address, held) ? { held, post: localPost }
       : resolveGeneration ? reconcileLocalPost(address, held, localPost, agentRecord?.row) : null;
     if (!staged) return null;
-    const { post } = staged;
-    const items = mergeThreadItems(staged.held?.items || [], [localPostItem(operationId, message, post)]);
-    const window = withItems(staged.held, items);
-    const threadId = post.address?.threadId || address.threadId;
-    if (threadId) window.thread_id = threadId;
-    return [window, { ...index, [postOwnerKey(address)]: post.address }];
+    return localPostUpdate(address, index, operationId, message, staged);
   });
+  if (committed && staged.retired) throw clearedWhileSending();
   return committed ? staged.post : null;
 }
 
+function localPostUpdate(address, index, operationId, message, { held, post, retired }) {
+  const item = localPostItem(operationId, message, post);
+  const entry = retired ? retireLocalPost(item, address.threadId) : item;
+  const window = withItems(held, mergeThreadItems(held?.items || [], [entry]));
+  if (retired) return [window];
+  const threadId = post.address?.threadId || address.threadId;
+  if (threadId) window.thread_id = threadId;
+  return [window, { ...index, [postOwnerKey(address)]: post.address }];
+}
+
 function reconcileLocalPost(address, held, post, agent) {
+  // A tab can press Send before a reset and finish its cache transaction
+  // afterward. Keep that intent for Edit, without staging it for the new thread.
+  if (held?.retired_thread_ids?.includes(address.threadId)) return { held, post, retired: true };
   const requested = { thread_id: address.threadId, thread_generation_revision: post.address.threadGenerationRevision };
   const advanced = advanceCachedThread(held, requested);
   if (advanced) return { held: advanced, post };
@@ -158,16 +168,17 @@ function localPostItem(operationId, message, localPost) {
 }
 
 /** The same transaction arbitrates edits, cancellation and transport claim. */
-export async function changePendingPost(address, operationId, change) {
+export async function changePendingPost(address, operationId, change, { rejectRetired = false } = {}) {
   let applied = false;
   let changed = null;
+  let retired = false;
   const committed = await mergeCachedAtomically(address, (held) => {
-    applied = false;
-    if (!acceptsProvisionalWrite(address, held)) return null;
+    applied = retired = false;
     const index = (held?.items || []).findIndex((item) => isProvisionalItem(item) && item.data.operation_id === operationId);
     if (index < 0) return null;
     const data = held.items[index].data;
-    if (!data.local_post || data.local_post.attempted) return null;
+    retired = Boolean(data.retired_post_thread_id);
+    if (!acceptsProvisionalWrite(address, held) || !data.local_post || data.local_post.attempted) return null;
     changed = change(data);
     applied = true;
     const items = [...held.items];
@@ -175,13 +186,14 @@ export async function changePendingPost(address, operationId, change) {
     return withItems(held, items);
   }, { reportCommit: true });
   if (!committed) throw new Error("Could not save the pending message change");
+  if (retired && rejectRetired) throw clearedWhileSending();
   return { changed, applied };
 }
 
 export const claimPendingPost = async (address, operationId) => {
   const { applied, changed } = await changePendingPost(address, operationId, (data) => ({
     ...data, local_post: { ...data.local_post, attempted: true },
-  }));
+  }), { rejectRetired: true });
   return applied ? changed.local_post : null;
 };
 
@@ -260,7 +272,8 @@ function settledLocalPost(item, operationId, sequence, recovery = {}) {
 /** The post was refused: take the message back out. */
 export const withdrawProvisionalMessage = (address, operationId) =>
   sendTimeWrite(mergeCachedAtomically(address, (held) => {
-    const items = withoutProvisionalItem(held?.items || [], operationId);
+    if (!acceptsProvisionalWrite(address, held)) return null;
+    const items = withoutProvisionalItem(held?.items || [], operationId, { keepRetired: true });
     return held && items !== held.items ? withItems(held, items) : null;
   }));
 

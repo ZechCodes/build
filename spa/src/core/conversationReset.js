@@ -1,5 +1,5 @@
 // Reset is a new transcript generation under the conversation's stable address.
-// Write an authoritative empty window before publishing its replacement agent.
+// Write a window for the new generation before publishing its replacement agent.
 import { cachedAddresses, deleteCached, mergeCachedAtomically, mergeCachedTogether, readCached,
   readCanonicalCached, readCanonicalCachedMany } from "./localCache.js";
 import { purgeConversationUiRecords } from "./localUiState.js";
@@ -7,6 +7,7 @@ import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { retireConversationFeed } from "./conversationFeedReset.js";
 import { notePush } from "./pushFence.js";
+import { isProvisionalItem } from "./thread.js";
 
 export { conversationResetSupportAddress, rememberConversationResetSupport } from "./conversationResetSupport.js";
 
@@ -19,7 +20,8 @@ export const emptyConversationWindow = (threadId, revision = 0) => ({
 
 /** Digest and push generations are authoritative. Ordinary pages never call
  * this: an old page may finish after reset, and must be refused at its merge. */
-export async function reconcileConversationGeneration({ deviceId, entityId, agent, active = () => true, forceReset = false, previousGenerationId = "" }) {
+export async function reconcileConversationGeneration({ deviceId, entityId, agent, active = () => true, forceReset = false,
+  previousGenerationId = "", discardDraft = false }) {
   if (!agent?.thread_id || !active()) return false;
   const conversationId = agent.conversation_id || agent.id;
   const address = { deviceId, entityId, kind: "thread", sub: conversationId };
@@ -27,7 +29,7 @@ export async function reconcileConversationGeneration({ deviceId, entityId, agen
   // lane; a replacement still rechecks canonical state atomically below.
   // Never retain this verdict: another tab can reset or evict the record.
   if (await unchangedCanonicalGeneration(address, agent, active)) return false;
-  return replaceConversationGeneration({ deviceId, entityId, agent, active, forceReset, previousGenerationId, conversationId, address });
+  return replaceConversationGeneration({ deviceId, entityId, agent, active, forceReset, previousGenerationId, conversationId, address, discardDraft });
 }
 
 async function unchangedCanonicalGeneration(address, agent, active) {
@@ -35,7 +37,7 @@ async function unchangedCanonicalGeneration(address, agent, active) {
   return !active() || unchangedGeneration(observed?.value, agent);
 }
 
-async function replaceConversationGeneration({ deviceId, entityId, agent, active, forceReset, previousGenerationId, conversationId, address }) {
+async function replaceConversationGeneration({ deviceId, entityId, agent, active, forceReset, previousGenerationId, conversationId, address, discardDraft }) {
   let previousThreadId;
   await mergeCachedAtomically(address, (held) => {
     if (!active() || unchangedGeneration(held, agent)) return null;
@@ -45,7 +47,7 @@ async function replaceConversationGeneration({ deviceId, entityId, agent, active
   });
   if (!previousThreadId || !active()) return false;
   notePush(address);
-  await retireConversationAliases({ deviceId, entityId, agentId: agent.id, conversationId, threadId: previousThreadId }, agent);
+  await retireConversationAliases({ deviceId, entityId, agentId: agent.id, conversationId, threadId: previousThreadId }, agent, discardDraft);
   return true;
 }
 
@@ -62,9 +64,15 @@ export async function reconcileConversationGenerations(context, entityId, agents
 
 export async function applyConversationReset(context, answer) {
   if (!answer?.agent || !context.active()) return;
-  await reconcileConversationGeneration({
+  const replaced = await reconcileConversationGeneration({
     deviceId: context.deviceId, entityId: answer.entity_id, agent: answer.agent, active: context.active, forceReset: true, previousGenerationId: answer.previous_thread_id,
+    discardDraft: true,
   });
+  if (!replaced && context.active()) {
+    // The reset push may reach this device before the reply to its own clear.
+    await purgeConversationUiRecords({ deviceId: context.deviceId, entityId: answer.entity_id,
+      agentId: answer.agent_id, conversationId: answer.conversation_id, threadId: answer.previous_thread_id });
+  }
   const rowAddress = { deviceId: context.deviceId, entityId: answer.entity_id, kind: "row", sub: "" };
   const threadAddress = { ...rowAddress, kind: "thread", sub: answer.conversation_id };
   notePush(rowAddress);
@@ -81,7 +89,7 @@ export async function cachedConversationThreadId(address) {
 const obsoleteGeneration = (held, agent) => held?.retired_thread_ids?.includes(agent.thread_id)
   || Number(held?.thread_generation_revision || 0) > Number(agent.thread_generation_revision || 0);
 
-async function retireConversationAliases(ownership, agent) {
+async function retireConversationAliases(ownership, agent, discardDraft) {
   const addresses = await cachedAddresses({ deviceId: ownership.deviceId });
   const aliases = await conversationAliases(addresses, ownership);
   for (const entityId of new Set(aliases.map((alias) => alias.entityId))) {
@@ -92,7 +100,7 @@ async function retireConversationAliases(ownership, agent) {
   for (const alias of aliases) {
     forgetConversationRevisionBodies(alias);
     closeConversationAttachmentLightboxes(alias);
-    await purgeConversationUiRecords(alias);
+    await purgeConversationUiRecords(alias, { preserveDraft: !discardDraft });
   }
   const activities = addresses.filter((address) => oldActivityAddress(address, ownership.threadId, aliases));
   await deleteCached([...aliases.map(({ deviceId, entityId, agentId }) => ({ deviceId, entityId, kind: "surfaces", sub: agentId })), ...activities]);
@@ -169,8 +177,24 @@ export const advanceCachedThread = (held, incoming) => advancesCachedThread(held
 
 const replacementGenerationWindow = (held, agent, previousThreadId) => ({
   ...emptyConversationWindow(agent.thread_id, agent.thread_generation_revision),
+  items: (held?.items || []).filter(isPendingLocalMessage).map((item) => retireLocalPost(item, previousThreadId)),
   retired_thread_ids: [...(held?.retired_thread_ids || []), previousThreadId],
 });
+
+const pendingDeliveryStatuses = new Set(["sending", "queued", "uncertain", "failed"]);
+const isPendingLocalMessage = (item) => isProvisionalItem(item) && pendingDeliveryStatuses.has(item.data.delivery_status);
+
+/** Keep the reader's recoverable words in the cache, with no transport grant.
+ * Neither opening the new thread nor a late receipt can submit this row. */
+export function retireLocalPost(item, previousThreadId) {
+  const { local_post, legacy_post: _legacy, secret_ids: _secrets, ...data } = item.data;
+  const deliveryStatus = uncertainOldPost(data, local_post) ? "uncertain" : "failed";
+  return { ...item, data: { ...data, sequence: null, delivery_status: deliveryStatus,
+    retired_post_thread_id: data.retired_post_thread_id || previousThreadId } };
+}
+
+const uncertainOldPost = (data, post) => data.delivery_status === "uncertain" || data.delivery_status === "queued"
+  || (data.delivery_status === "sending" && post?.attempted !== false);
 
 function resetRowSummary(row, answer) {
   const cleared = resetOwnerSummary(row, row.agents, answer);

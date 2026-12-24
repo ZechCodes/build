@@ -3093,11 +3093,16 @@ function mountRailOnContext(host, context, swap) {
   const sameConversationOpening = (admission, deviceId) => admission?.stamp === conversationOpeningStamp(deviceId)
     && admission.session === contextFor(deviceId)?.session;
 
+  const conversationReadAdmitted = (key, conversation, deviceId) => {
+    const admission = conversationReadAdmissions.get(key);
+    return sameConversationOpening(admission, deviceId) && (!admission.waitingForGeneration || conversation.generationMismatch());
+  };
+
   const lazyConversationReadWanted = () => {
     const identity = cacheIdentity();
     if (!lazyViewReadsEnabled(identity?.deviceId)) return false;
     const key = conversationGenerationKey(conversationCache.address(), identity?.threadId);
-    return !sameConversationOpening(conversationReadAdmissions.get(key), identity?.deviceId);
+    return !conversationReadAdmitted(key, conversationCache, identity?.deviceId);
   };
 
   const readConversationWindow = (identity, address, active, call = chatRepository.currentCall()) => {
@@ -3115,9 +3120,13 @@ function mountRailOnContext(host, context, swap) {
     if (conversationReadAdmissions.size > 8) conversationReadAdmissions.delete(conversationReadAdmissions.keys().next().value);
   };
 
-  const readAdmittedConversation = async (conversation, identity, address, active) => {
-    if (conversation.generationMismatch()) {
+  const readAdmittedConversation = async (conversation, identity, address, owner, active) => {
+    if (owner.waitingForGeneration) {
       await wakeScopedSync(identity.deviceId, (scope) => scope.kind === "device");
+      // A follower only wakes the sync owner. Its own cache subscription
+      // admits the waiting read when the repaired window reaches this tab.
+      if (conversationReadAdmissions.get(owner.key) !== owner || conversation.generationMismatch()) return;
+      owner.waitingForGeneration = false;
     }
     if (active()) await readConversationWindow(identity, address, active);
   };
@@ -3134,13 +3143,12 @@ function mountRailOnContext(host, context, swap) {
     const threadId = effectiveConversationThreadId(address, identity.threadId);
     identity = threadId ? { ...identity, threadId } : identity;
     const key = conversationGenerationKey(address, identity.threadId);
-    const owner = { stamp, session, key };
+    const owner = { stamp, session, key, waitingForGeneration: conversation.generationMismatch() };
     const active = () => standing() && stamp === conversationOpeningStamp(identity.deviceId)
       && session === contextFor(identity.deviceId)?.session && owner.key === conversationGenerationKey(conversation.address());
-    if (!active()) return;
-    const admitted = sameConversationOpening(conversationReadAdmissions.get(key), identity.deviceId);
-    if (!admitted) rememberConversationRead(key, owner);
-    if (!admitted && active()) await readAdmittedConversation(conversation, identity, address, active);
+    if (!active() || conversationReadAdmitted(key, conversation, identity.deviceId)) return;
+    rememberConversationRead(key, owner);
+    await readAdmittedConversation(conversation, identity, address, owner, active);
   };
 
   /// Follow the cache record of the conversation the rail now stands on,
@@ -4301,16 +4309,19 @@ function mountRailOnContext(host, context, swap) {
     const reset = resettingConversation;
     if (!reset || button.disabled) return;
     button.disabled = true;
+    const finishClearingDraft = chatRepository.clearingConversationDraft(reset.identity);
     try {
       const answer = await chatRepository.currentCall()("conversation.reset", conversationResetParams(reset, context, entity));
       await applyConversationReset({ deviceId: context.deviceId, active: cacheScope?.active || standing }, answer);
       if (!standing()) return;
+      chatRepository.observeThreadGeneration(reset.identity.conversationId, answer.thread_id, answer.thread_generation_revision);
       await detailRecord(reset.identity.conversationId).write({ level: reset.level });
       cancelConversationReset();
       await refresh();
     } catch (error) {
       if (standing()) notifyCommandFailure(error, "Could not clear the conversation", "Update this computer's Build bridge to clear conversations.");
     } finally {
+      finishClearingDraft();
       if (button.isConnected) button.disabled = false;
     }
   };

@@ -15,7 +15,7 @@ const message = (body, sequence = 1) => ({ type: "message", data: {
   id: body, sequence, role: "agent", body, created_at: "2026-12-24T01:00:00Z",
 } });
 
-async function installFixture({ records, before, version, changed, reverse }) {
+async function installFixture({ records, before, version, changed, reverse, ownsSync = true }) {
   const { app, cache, contexts, events, recovery, rail } = window.__layoutModules;
   const deviceId = "fixture-device";
   const entityId = "owner-1", projectId = "proj-1", workspaceId = "workspace-1";
@@ -28,27 +28,43 @@ async function installFixture({ records, before, version, changed, reverse }) {
   const pageGate = Promise.withResolvers();
   const rosterGate = Promise.withResolvers();
   let holdRoster = false;
+  let postGate;
+  let postError;
   function bridgeFor(version, changed) {
-    const current = changed ? "thread-2" : "thread-1";
-    const revision = changed ? "2" : "1";
+    let current = changed ? "thread-2" : "thread-1";
+    let revision = changed ? "2" : "1";
     const epoch = { bridge_epoch: version, opening: {} };
-    const fresh = changed ? records.map((record) => ["agent", "inbox_conversation"].includes(record.kind)
+    const fresh = () => current === "thread-2" ? records.map((record) => ["agent", "inbox_conversation"].includes(record.kind)
       ? { ...record, revision, row: { ...record.row, thread_id: current, thread_generation_revision: revision } }
       : record) : records;
     const opening = { incarnation: "journal", bridge_epoch: version, status: "ok" };
-    const history = changed ? [{ ...before, data: { ...before.data, id: "current", body: "History from current thread" } }] : [before];
+    let history = changed ? [{ ...before, data: { ...before.data, id: "current", body: "History from current thread" } }] : [before];
     const call = async (method, params = {}) => {
       const request = { version, method, params };
       calls.push(request);
       if (method === "session.hello") return { api_version: version, bridge_epoch: version, push_events: true,
-        capabilities: ["bridge.epoch", "sync.device", "sync.projectTasks", "sync.task", "changes.subscriptions",
+        capabilities: ["bridge.epoch", "sync.device", "sync.projectTasks", "sync.task", "changes.subscriptions", "conversation.reset",
           ...(version === "3.62.0" ? ["inbox.snooze", "inbox.completeChat"] : [])] };
       if (method === "sync.snapshot") return { ...opening, scope: params.scope,
-        watermark: revision, cursor: revision, consistency: "leased", lease: { id: "lease", expires_at_ms: Date.now() + 60_000 }, records: fresh };
+        watermark: revision, cursor: revision, consistency: "leased", lease: { id: "lease", expires_at_ms: Date.now() + 60_000 }, records: fresh() };
       if (method === "sync.changes") {
-        if (holdRoster) await rosterGate.promise;
+        if (holdRoster) {
+          request.waitedForRoster = true;
+          await rosterGate.promise;
+        }
         return { ...opening, scope: params.scope, head: revision, cursor: revision,
-          changes: params.cursor === revision ? [] : fresh.filter((record) => record.revision === revision) };
+          changes: params.cursor === revision ? [] : fresh().filter((record) => record.revision === revision) };
+      }
+      if (method === "conversation.reset") {
+        if (params.expected_thread_id !== current) throw new Error("stale thread_id");
+        const previous = current;
+        current = "thread-2";
+        revision = "2";
+        history = [];
+        const agent = fresh().find(({ kind }) => kind === "agent").row;
+        return { agent, agent_id: agent.id, entity_id: entityId, conversation_id: agent.conversation_id,
+          previous_thread_id: previous, thread_id: current, thread_generation_revision: revision,
+          thread: { thread_id: current, thread_generation_revision: revision, items: [], thread_total: 0 } };
       }
       if (method === "thread.page") {
         if (params.thread_id && params.thread_id !== current) throw new Error("stale thread_id");
@@ -61,7 +77,13 @@ async function installFixture({ records, before, version, changed, reverse }) {
         const held = (await cache.readCanonicalCached(thread))?.value;
         request.staged = held?.items.some(({ data }) => data.local_post?.attempted
           && data.operation_id === params.operation_id && data.local_post.address.threadId === current);
-        return { posted_sequence: history.length + 1 };
+        const receivedAt = history.length + 1;
+        if (postGate) await postGate.promise;
+        if (postError) throw postError;
+        return { posted_sequence: receivedAt };
+      }
+      if (method === "thread.attach") {
+        return { path: `uploads/${params.thread_id}/${params.filename}`, name: params.filename, size: 3, mime: "text/plain" };
       }
       return {};
     };
@@ -81,7 +103,7 @@ async function installFixture({ records, before, version, changed, reverse }) {
     await cache.writeCached(thread, { thread_id: "thread-1", thread_generation_revision: "1", items: [before],
       deliveredSequence: 1, knownTotalItems: 1, activityDigests: [], olderItemsRemain: false });
   }
-  recovery.startScopedSyncRuntime({ ownsLock: () => true, request: (...[, method, params]) => server.call(method, params) });
+  recovery.startScopedSyncRuntime({ ownsLock: () => ownsSync, request: (...[, method, params]) => server.call(method, params) });
   await connect(version, changed);
   if (reverse) {
     holdRoster = true;
@@ -91,11 +113,30 @@ async function installFixture({ records, before, version, changed, reverse }) {
         knownTotalItems: 1, activityDigests: [], olderItemsRemain: false },
     ], { notify: false });
   }
-  rail.mountAgentRail(document.querySelector("#agent-rail"), {
+  const mountedRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "workspace", deviceId, projectId, workspaceId, entityId, openAgentId: "agent-1",
     hosted: true, call: (method, params) => server.call(method, params),
   });
   window.chatFixture = { calls, connect, releasePage: () => pageGate.resolve(), releaseRoster: () => rosterGate.resolve(),
+    blockPosts: () => { postGate = Promise.withResolvers(); },
+    releasePosts: () => { postGate?.resolve(); postGate = null; },
+    refusePost: () => { postError = new Error("Refused by fixture"); },
+    losePostReply: () => {
+      postError = Object.assign(new Error("Connection lost after submitting"), { error_code: "scope_ended", uncertain: true });
+    },
+    async staleTranscript() {
+      holdRoster = true;
+      mountedRail.dispose();
+      await cache.mergeCachedRecordsTogether([thread], ([held]) => [
+        { ...held.value, thread_id: "thread-1", thread_generation_revision: "1", retired_thread_ids: undefined },
+      ], { notify: false });
+    },
+    repair: () => {
+      rosterGate.resolve();
+      return recovery.wakeScopedSync(deviceId);
+    },
+    pending: async () => ((await cache.readCanonicalCached(thread))?.value?.items || [])
+      .filter(({ data }) => data.local_post).map(({ data }) => data.body),
     read: async () => ({
     roster: (await cache.readCached(row))?.value?.agents[0]?.thread_id,
     window: (await cache.readCached(thread))?.value?.thread_id,
@@ -103,11 +144,11 @@ async function installFixture({ records, before, version, changed, reverse }) {
   }) };
 }
 
-async function mountChat(page, basePath, version, changed, reverse = false) {
+async function mountChat(page, basePath, version, changed, reverse = false, ownsSync = true) {
   await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, modules);
   await page.evaluate(standHostedLayout);
-  await page.evaluate(installFixture, { records: deviceRecords(), before: message("Cached history before upgrade"), version, changed, reverse });
+  await page.evaluate(installFixture, { records: deviceRecords(), before: message("Cached history before upgrade"), version, changed, reverse, ownsSync });
 }
 
 async function send(page, body) {
@@ -172,22 +213,24 @@ it("stages a send against the current cached thread while the displayed roster i
   });
 }, 90_000);
 
-it("recovers a saved split cache on a phone-sized page after suspension and app reload", async () => {
+it("recovers a saved split cache and draft on a phone-sized page after resuming without reloading", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountChat(page, basePath, "3.61.0", true, true);
     expect(await page.evaluate(() => window.chatFixture.read())).toEqual({
       roster: "thread-1", window: "thread-2", storage: "ready",
     });
+    await page.locator("#railinput").fill("Sent after the phone resumed");
 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
     await cdp.send("Page.setWebLifecycleState", { state: "active" });
     await cdp.detach();
 
-    await page.reload();
-    await mountChat(page, basePath, "3.62.0", true);
+    await page.evaluate(() => window.chatFixture.releaseRoster());
+    await expect.poll(() => page.evaluate(async () => (await window.chatFixture.read()).roster)).toBe("thread-2");
     await expect.poll(() => page.getByText("Cached history before upgrade", { exact: true }).isVisible()).toBe(true);
-    await send(page, "Sent after the phone resumed");
+    await expect.poll(() => page.locator("#railinput").inputValue()).toBe("Sent after the phone resumed");
+    await page.locator("#railsend").click();
     await expect.poll(() => posts(page)).toEqual([
       { body: "Sent after the phone resumed", thread: "thread-2", staged: true },
     ]);
@@ -202,5 +245,193 @@ it("repairs already-cached history from a confirmed journal without a send or pu
       roster: "thread-2", window: "thread-2", storage: "ready",
     });
     await expect.poll(() => page.getByText("Cached history before upgrade", { exact: true }).isVisible()).toBe(true);
+  });
+}, 90_000);
+
+const draft = (page) => page.locator("#railinput");
+const currentHistory = (page) => page.getByText("History from current thread", { exact: true });
+const originalHistory = (page) => page.getByText("Cached history before upgrade", { exact: true });
+const deliveryActions = (page) => page.getByRole("group", { name: "Undelivered message actions" });
+
+async function advanceThread(page) {
+  await page.evaluate(async () => {
+    await window.chatFixture.connect("3.62.0", true);
+    window.chatFixture.releasePage();
+  });
+  await expect.poll(() => currentHistory(page).isVisible()).toBe(true);
+}
+
+async function holdPendingSave(page) {
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("build-cache");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction("records", "readwrite");
+    let keepOpen = true;
+    const keepAlive = () => {
+      if (keepOpen) transaction.objectStore("records").get("test-transaction-gate").onsuccess = keepAlive;
+    };
+    keepAlive();
+    window.releasePendingSave = () => {
+      keepOpen = false;
+      transaction.oncomplete = () => db.close();
+    };
+  });
+}
+
+it("carries an unsent draft forward when a stale transcript catches up", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", false);
+    await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+    await draft(page).fill("Half-typed words");
+    await advanceThread(page);
+    await expect.poll(() => draft(page).inputValue()).toBe("Half-typed words");
+    expect(await posts(page)).toEqual([]);
+  });
+}, 90_000);
+
+it("keeps newer words after a send saves across a stale roster and after reload", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", true, true);
+    await draft(page).fill("First");
+    await holdPendingSave(page);
+    try {
+      await page.locator("#railsend").click();
+      await draft(page).press("End");
+      await page.keyboard.insertText(" and more");
+    } finally {
+      await page.evaluate(() => window.releasePendingSave());
+    }
+    await expect.poll(() => posts(page)).toEqual([{ body: "First", thread: "thread-2", staged: true }]);
+    await page.evaluate(() => window.chatFixture.releaseRoster());
+    await expect.poll(async () => (await draft(page).inputValue()).trim()).toBe("and more");
+    await page.reload();
+    await mountChat(page, basePath, "3.61.0", true);
+    await expect.poll(async () => (await draft(page).inputValue()).trim()).toBe("and more");
+    expect(await posts(page)).toEqual([]);
+  });
+}, 90_000);
+
+it("preserves a refused file draft when a stale roster catches up", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", true, true);
+    const attachment = page.locator('#agent-rail .composer-chip[data-composer-tip="notes.txt"]');
+    const file = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("abc") };
+    const picker = page.locator('#agent-rail .composer input[type="file"]');
+    await draft(page).fill("See the notes");
+    await picker.setInputFiles(file);
+    await expect.poll(() => page.evaluate(() => window.chatFixture.calls.some(({ method }) => method === "thread.attach"))).toBe(true);
+    await attachment.and(page.locator(".composer-chip.ready")).waitFor({ timeout: 5000 });
+    await page.locator("#railsend").click();
+    await expect.poll(() => page.getByText("Could not save the pending message", { exact: true }).count()).toBeGreaterThan(0);
+    expect(await posts(page)).toEqual([]);
+    await page.evaluate(() => window.chatFixture.releaseRoster());
+    await expect.poll(() => page.evaluate(async () => (await window.chatFixture.read()).roster)).toBe("thread-2");
+    await expect.poll(() => draft(page).inputValue()).toBe("See the notes");
+    await expect.poll(() => attachment.getAttribute("aria-label")).toContain("Attach this file again");
+    expect(await posts(page)).toEqual([]);
+    await attachment.click();
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await attachment.and(page.locator(".composer-chip.ready")).waitFor({ timeout: 5000 });
+    await page.locator("#railsend").click();
+    await expect.poll(() => page.evaluate(() => window.chatFixture.calls.filter(({ method }) => method === "thread.post")
+      .map(({ params }) => [params.body, params.thread_id, params.attachments.map(({ path }) => path)]))).toEqual([
+      ["See the notes", "thread-2", ["uploads/thread-2/notes.txt"]],
+    ]);
+  });
+}, 90_000);
+
+async function clearConversation(page) {
+  await page.locator(".rail-surface-menu .caret").click();
+  await page.locator('[data-action="conversation:clear"]').click();
+  await page.locator("[data-confirm-ok]").click();
+  await page.locator("[data-clear-start]").click();
+  await page.locator("[data-clear-start]").waitFor({ state: "detached" });
+  await expect.poll(() => page.evaluate(() => window.chatFixture.read())).toMatchObject({
+    roster: "thread-2", window: "thread-2",
+  });
+}
+
+it.each(["a missed reset", "a deliberate clear"])("shows an in-flight and a queued send after %s without resending either", async (reset) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", false);
+    await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+    await page.evaluate(() => window.chatFixture.blockPosts());
+    try {
+      await send(page, "In-flight words");
+      await expect.poll(() => posts(page)).toEqual([{ body: "In-flight words", thread: "thread-1", staged: true }]);
+      await send(page, "Queued words");
+      await expect.poll(() => page.evaluate(() => window.chatFixture.pending())).toEqual(["In-flight words", "Queued words"]);
+      if (reset === "a deliberate clear") {
+        await draft(page).fill("Scratch text the user chose to clear");
+        await clearConversation(page);
+        await expect.poll(() => draft(page).inputValue()).toBe("");
+        await expect.poll(() => originalHistory(page).isVisible()).toBe(false);
+      } else {
+        await advanceThread(page);
+      }
+      await expect.poll(() => deliveryActions(page).count()).toBe(2);
+      await expect.poll(() => page.getByText("Delivery uncertain", { exact: true }).count()).toBeGreaterThan(0);
+      await expect.poll(() => page.getByText("Delivery failed", { exact: true }).count()).toBeGreaterThan(0);
+      for (const name of ["Edit", "Dismiss"]) {
+        expect(await deliveryActions(page).getByRole("button", { name }).count()).toBe(2);
+      }
+      expect(await deliveryActions(page).getByRole("button", { name: "Retry" }).count()).toBe(0);
+    } finally {
+      await page.evaluate(() => window.chatFixture.releasePosts());
+    }
+    expect(await posts(page)).toEqual([{ body: "In-flight words", thread: "thread-1", staged: true }]);
+  });
+}, 90_000);
+
+it("keeps a send with uncertain delivery recoverable and inert after the transcript moves", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", false);
+    await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+    await page.evaluate(() => window.chatFixture.losePostReply());
+    await send(page, "Uncertain words");
+    await expect.poll(() => page.getByText("Delivery uncertain", { exact: true }).count()).toBeGreaterThan(0);
+    await advanceThread(page);
+    await expect.poll(() => deliveryActions(page).count()).toBe(1);
+    expect(await deliveryActions(page).getByRole("button", { name: "Retry" }).count()).toBe(0);
+    await deliveryActions(page).getByRole("button", { name: "Edit" }).click();
+    await expect.poll(() => draft(page).inputValue()).toBe("Uncertain words");
+    expect(await posts(page)).toEqual([{ body: "Uncertain words", thread: "thread-1", staged: true }]);
+  });
+}, 90_000);
+
+it("keeps a refused send restored to the composer when the transcript moves", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountChat(page, basePath, "3.61.0", false);
+    await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+    await page.evaluate(() => window.chatFixture.refusePost());
+    await send(page, "Keep these refused words");
+    await expect.poll(() => posts(page)).toEqual([{ body: "Keep these refused words", thread: "thread-1", staged: true }]);
+    await expect.poll(() => draft(page).inputValue()).toBe("Keep these refused words");
+    await advanceThread(page);
+    await expect.poll(() => draft(page).inputValue()).toBe("Keep these refused words");
+    expect(await posts(page)).toEqual([{ body: "Keep these refused words", thread: "thread-1", staged: true }]);
+  });
+}, 90_000);
+
+it("loads history in the second tab when the sync owner repairs its stale transcript", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const url = page.url();
+    await mountChat(page, basePath, "3.61.0", true);
+    await expect.poll(() => currentHistory(page).isVisible()).toBe(true);
+    await page.evaluate(() => window.chatFixture.staleTranscript());
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await mountChat(other, basePath, "3.61.0", true, false, false);
+    await expect.poll(() => page.evaluate(() => window.chatFixture.calls.some(({ waitedForRoster }) => waitedForRoster))).toBe(true);
+    expect(await other.evaluate(() => window.chatFixture.read())).toMatchObject({ roster: "thread-2", window: "thread-1" });
+    expect(await currentHistory(other).isVisible()).toBe(false);
+    await page.evaluate(() => window.chatFixture.repair());
+    await expect.poll(() => currentHistory(other).isVisible()).toBe(true);
+    expect(await other.evaluate(() => window.chatFixture.calls.some(({ method, params }) =>
+      method === "thread.page" && params.thread_id === "thread-2"))).toBe(true);
+    expect(await posts(other)).toEqual([]);
   });
 }, 90_000);

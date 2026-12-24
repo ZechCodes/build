@@ -212,6 +212,27 @@ function applyJoin(held, join) {
   return { ...draft, ...storedBody(appendDraftBody(draftBodyParts(held), join.parts, join.id)) };
 }
 
+/** A second tab may catch up after the first already sent its carried draft.
+ * Track the source ranges and files independently of the current draft. */
+function applyGenerationJoin(held, join) {
+  const recoveredParts = held.recoveredDraftParts || [];
+  const recoveredFiles = new Set(held.recoveredDraftFiles || []);
+  const liveFiles = new Set((held.attachments || []).map(attachmentKey));
+  const parts = without(join.parts, recoveredParts);
+  const attachments = join.draft.attachments.filter(file => {
+    const key = attachmentKey(file);
+    if (recoveredFiles.has(key)) return false;
+    recoveredFiles.add(key);
+    return !liveFiles.has(key);
+  });
+  const draft = parts.length || attachments.length ? applyJoin(held, { ...join, parts, draft: { ...join.draft, attachments } }) : held;
+  return {
+    ...draft,
+    recoveredDraftParts: [...recoveredParts, ...parts.map(span)],
+    recoveredDraftFiles: [...recoveredFiles],
+  };
+}
+
 export function rejectedDraftJoin(operationId, draft) {
   const id = `restore:${operationId}`;
   const { body, attachments = [], secrets = [], ...rest } = draft;
@@ -231,13 +252,17 @@ function mergeDraft(held = {}, value) {
     // left. Return only its successors, even if another view cleared its text.
     if ((applied[owner] || 0) >= sequence) continue;
     if (join) {
-      if (!join.once || !applied[join.id]) draft = { ...applyJoin(draft, join), owner };
+      if (!join.once || !applied[join.id]) {
+        draft = { ...draft, ...mergeDraftJoin(draft, join), owner };
+      }
       if (join.once) applied[join.id] = 1;
-    } else draft = { ...applyDraftEdit(draft, edit), owner };
+    } else draft = { ...draft, ...applyDraftEdit(draft, edit), owner };
     applied[owner] = sequence;
   }
   return { ...draft, appliedDraftEdits: applied };
 }
+
+const mergeDraftJoin = (draft, join) => join.generation ? applyGenerationJoin(draft, join) : applyJoin(draft, join);
 
 export function combineDraftEdits(previous, value) {
   return { edits: [...(previous?.edits || []), ...value.edits] };

@@ -395,8 +395,14 @@ fn a_delete_that_failed_leaves_no_mark_of_who_wanted_it() {
         let store = &world.store;
         store.delete_run_retaining_inbox_messages(&theirs.id, PROJECT, by)
     };
-    world.store.fail_next_write();
+    // Fails at the delete's last step, after the mark has been written.
+    let database = |sql: &str| world.store.connection().execute_batch(sql).unwrap();
+    database(
+        "CREATE TRIGGER refuse BEFORE DELETE ON implementations
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
     assert!(delete(&Actor::User).is_err());
+    database("DROP TRIGGER refuse");
 
     delete(&Actor::Build).unwrap();
     assert_eq!(world.alert(&alert.id).state, AlertState::Open);

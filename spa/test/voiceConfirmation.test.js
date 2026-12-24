@@ -33,15 +33,15 @@ function askFixture(revalidate = () => true) {
   const run = createBuildVoiceDispatch({
     policy: () => ({ check: async () => ({ choice: "ask", revision: 1 }), dispatch: async (_, perform) =>
       ({ status: "ran", value: await perform({ revision: 1 }) }) }),
-    prepare: async (_, args) => ({ title: "Message an agent", target: args.handle, revalidate: () => revalidate(args.handle),
-      execute: (commit) => commit(() => write(args.handle)) }),
+    prepare: async (_, args) => ({ title: "Message an agent", target: args.agent, revalidate: () => revalidate(args.agent),
+      execute: (commit) => commit(() => write(args.agent)) }),
     preview, report: vi.fn(), revision: () => 1,
   });
   const onApproved = vi.fn();
   const tool = createToolDispatch({ handler: run, signal: new AbortController().signal, onApproved,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
-  return { tool, write, onApproved, send: (handle) => tool.dispatch({ id: handle, name: "send_instruction",
-    arguments: { handle, text: "Run the tests" }, remainingMs: 12_000 }) };
+  return { tool, write, onApproved, send: (agent) => tool.dispatch({ id: agent, name: "send_instruction",
+    arguments: { agent, text: "Run the tests" }, remainingMs: 12_000 }) };
 }
 
 it("shows simultaneous Ask calls in order and returns each user's decision", async () => {
@@ -199,7 +199,7 @@ it("uses the verdict dialog alone for Ask and still refuses Never", async () => 
       ? { status: "ran", value: await effect({ revision: 7 }) } : { status: "denied" },
   });
   const run = createBuildVoiceDispatch({ policy, prepare: async () => ({ confirm }), preview, report: vi.fn(), revision: () => 1 });
-  const call = { name: "submit_verdict", arguments: { handle: "task", revision: 1, verdict: "approve" } };
+  const call = { name: "submit_verdict", arguments: { task: "task", revision: 1, verdict: "approve" } };
   const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
   await expect(run(call, life)).resolves.toEqual({ status: "verdict_queued" });
   expect(confirm).toHaveBeenCalledOnce();

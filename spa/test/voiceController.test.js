@@ -195,7 +195,7 @@ async function changesAfterAnUpdate(plan = {}) {
   voice.announce("Task 7 is finished.");
   let id = 0;
   const change = (call) => attempt().onToolCall({ id: String(id += 1), name: "create_task",
-    arguments: { handle: "v1", title: "Fix the layout" }, ...call });
+    arguments: { title: "Fix the layout" }, ...call });
   return { voice, attempt, effect, ask, change };
 }
 
@@ -240,7 +240,7 @@ it("keeps asking after a question is declined, dismissed or ignored", async () =
 it("counts a confirmed review verdict as an approval, and a declined one not", async () => {
   const plan = {};
   const { voice, ask, change } = await changesAfterAnUpdate(plan);
-  const verdict = { name: "submit_verdict", arguments: { handle: "v1", revision: 1, verdict: "approve" } };
+  const verdict = { name: "submit_verdict", arguments: { task: "#1", revision: 1, verdict: "approve" } };
   ask.mockResolvedValue(false);
   plan.confirm = async () => ({ error: "declined" });
   expect(await change(verdict)).toEqual({ error: "declined" });

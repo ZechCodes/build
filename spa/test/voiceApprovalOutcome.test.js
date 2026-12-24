@@ -28,8 +28,8 @@ const reviewAt = (number) => ({ value: {
   mode: "pull_request", pull_request: { status: "open", latest_published_snapshot_id: `rev-${number}` },
   snapshots: [{ id: `rev-${number}`, number }],
 } });
-const reply = { name: "answer_request", arguments: { handle: "ask", text: "Proceed" } };
-const verdict = { name: "submit_verdict", arguments: { handle: "review", revision: 1, verdict: "approve" } };
+const reply = { name: "answer_request", arguments: { request: "ask", text: "Proceed" } };
+const verdict = { name: "submit_verdict", arguments: { task: "review", revision: 1, verdict: "approve" } };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -40,7 +40,7 @@ beforeEach(() => {
 function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
   const account = {};
   const settings = { enabled: true, revision: 1, permissions };
-  const directory = { request: () => row, resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
+  const directory = { request: () => ({ row }), resolve: () => ({ row }), confirm: async (lifetime, prepare) => {
     const show = await prepare();
     return typeof show === "function" ? show(lifetime.signal) : show;
   } };

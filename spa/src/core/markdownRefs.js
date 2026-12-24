@@ -168,3 +168,10 @@ export function referencesIn(text) {
   ].sort((one, other) => one.start - other.start);
   return found.map((reference) => ({ ...reference, raw: source.slice(reference.start, reference.end) }));
 }
+
+/** The one reference `text` is, whole — the address of a link with words
+ *  (#483) — or null when it is anything more, less or else. */
+export function wholeReference(text) {
+  const [reference] = referencesIn(text);
+  return reference?.start === 0 && reference.end === text.length ? reference : null;
+}

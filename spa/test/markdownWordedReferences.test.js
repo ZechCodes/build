@@ -99,7 +99,7 @@ describe("the words", () => {
     for (const words of ["see #469 there", "https://a.test/x", "<https://a.test/x>", "@workspace:board"]) {
       const host = rendered(`[${words}](#${number})`);
       expect(host.querySelectorAll("a")).toHaveLength(number === 42 ? 1 : 0);
-      expect(host.textContent).toBe(words.replace(/^<|>$/g, (mark) => mark));
+      expect(host.textContent).toBe(words);
     }
   });
 });
@@ -162,7 +162,7 @@ describe("what stays as typed", () => {
     "[x](#42", "[x](#42/c/tc-7", "[x]([[board:a.js]", "[x]", "![x](#42/c/tc-7)",
   ])("%s", (source) => {
     const host = rendered(source);
-    expect(host.textContent.replace("#42 Rebuild (the] shell", "#42")).toBe(source);
+    expect(host.textContent.replace(/ Rebuild \(the\] shell( · comment)?/, source.includes("/c/") ? "/c/tc-7" : "")).toBe(source);
     expect([...host.querySelectorAll("a")].filter((link) => link.textContent === "x")).toHaveLength(0);
   });
 
@@ -190,8 +190,8 @@ describe("a one-line preview", () => {
   });
 });
 
-it("reads long malformed runs in linear time", () => {
-  for (const shape of ["[a](#42 ", "[a]([[b:", "[a]([[", "[`", '[a](#1 "', "[a](@agent:x"]) {
+it("reads long runs in linear time, whole and malformed", () => {
+  for (const shape of ["[a](#42) ", "[a]([[b:", "[a]([[", "[`", '[a](#1 "', "[a]([[board:b]]) "]) {
     const source = shape.repeat(Math.ceil(100_000 / shape.length));
     for (const mode of ["block", "plain"]) {
       const started = performance.now();

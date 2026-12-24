@@ -7893,6 +7893,14 @@ all destinations. Unresolved references remain readable text. Existing task
 (`#42`, `#42/c/<id>`), file (`[[<workspace>:<path>#L10]]`) and whole-commit
 (`[[<workspace>:commit:<sha>]]`) forms retain their meaning.
 
+Every form is also an address for a link with words: `[words](#42/c/<id>)`,
+`[words](@agent:<id>)`, `[words]([[<workspace>:<path>]])`. `markdownWebLinks.js`
+reads the link and offers its address to `wordedReference` in
+`markdownLinks.js`, which resolves it like the bare form and keeps the author's
+words. A missing target marks the words as missing; while nothing can answer
+yet, the words stand alone. `[words](#42)` is the task unless the same document
+has a heading whose anchor is `42`. Plain previews show only the words.
+
 `[[<workspace>:commit:<sha>:<path>#L42]]` opens Changes with
 `?commit=<sha>&path=<path>&side=new&line=42`. `#old-L42` selects the old side;
 without an anchor it selects the file. SHA prefixes keep the existing 4–40 hex

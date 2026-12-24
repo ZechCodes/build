@@ -1,11 +1,13 @@
 // One page in its frame (#410). The document runs inside the sandboxed shell
 // that HTML previews use: an opaque origin with no network, no storage and no
 // view of the app. The only way out is one message port, and everything that
-// arrives on it goes through `answer`.
+// arrives on it goes through `answer`. A second port, held by the app's own
+// script in the page, says when the reader pressed something there.
 
 import RUNTIME from "../../../../bridge/runtime/pages/runtime.js?raw";
 import BASE from "../../../../bridge/runtime/pages/base.css?raw";
 import { PAGE_API } from "./methods.js";
+import { followPresses, PRESS_REPORTER, PRESSES_HELLO } from "./pagePresses.js";
 
 const SHELL = "/app/static/html-preview-shell-v2.html";
 /** Where a published page holds the place of the API (bridge/src/project_library). */
@@ -41,8 +43,9 @@ function senderIn(frame, { origin, source, ports }) {
 
 /**
  * Put a page in `host`. `starting` is what its API begins with, and
- * `answer(method, params)` answers its calls. Returns `{ send, dispose }`:
- * `send(event, value)` tells the page of a change.
+ * `answer(method, params)` answers its calls. Returns `{ send, pressed, dispose }`:
+ * `send(event, value)` tells the page of a change, and `pressed()` resolves to
+ * whether the reader has just pressed something on it.
  */
 export function mountPageFrame(host, { title, html, starting, answer }) {
   const frame = host.ownerDocument.createElement("iframe");
@@ -52,6 +55,7 @@ export function mountPageFrame(host, { title, html, starting, answer }) {
   frame.referrerPolicy = "no-referrer";
   frame.src = SHELL;
   const window = host.ownerDocument.defaultView;
+  const presses = followPresses(frame);
   let written = false;
   let port = null;
 
@@ -59,11 +63,13 @@ export function mountPageFrame(host, { title, html, starting, answer }) {
     shell({ data, ports: [shellPort] }) {
       if (written || data !== "build.html-preview-ready") return;
       written = true;
-      shellPort.postMessage(documentOf(html, starting()));
+      shellPort.postMessage(PRESS_REPORTER + documentOf(html, starting()));
       shellPort.close();
     },
-    // The first hello only: a page has one line to the app.
+    // The first hello of each kind only: a page has one line to the app, and
+    // the press reporter speaks before the page can.
     page({ data, ports: [pagePort] }) {
+      if (data?.type === PRESSES_HELLO) return presses.connect(pagePort);
       if (port || data?.type !== "build.page-hello" || data.api !== PAGE_API) return;
       port = pagePort;
       servePort(port, answer);
@@ -76,7 +82,9 @@ export function mountPageFrame(host, { title, html, starting, answer }) {
   host.append(frame);
   return {
     send: (event, value) => port?.postMessage({ event, value }),
+    pressed: presses.pressed,
     dispose() {
+      presses.dispose();
       window.removeEventListener("message", receive);
       port?.close();
       frame.remove();

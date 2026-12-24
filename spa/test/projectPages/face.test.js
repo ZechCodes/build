@@ -9,7 +9,7 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const frames = vi.hoisted(() => []);
 vi.mock("../../src/core/projectPages/frame.js", () => ({
   mountPageFrame: (host, asked) => {
-    const frame = { ...asked, send: vi.fn(), dispose: vi.fn() };
+    const frame = { ...asked, send: vi.fn(), pressed: vi.fn(async () => false), dispose: vi.fn() };
     host.append(host.ownerDocument.createElement("iframe"));
     frames.push(frame);
     return frame;
@@ -61,20 +61,14 @@ it("tells the page when the app's appearance changes", async () => {
   delete document.documentElement.dataset.theme;
 });
 
-it("takes a press on the app for no press on the page", async () => {
-  Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
-  try {
-    open();
-    await vi.waitFor(() => expect(frames).toHaveLength(1));
-    const ask = () => frames[0].answer("assets.openTask", { id: "brief", version: 3 });
-    await expect(ask()).rejects.toThrow("only when the reader presses");
-    document.querySelector("iframe").focus();
-    await expect(ask()).rejects.toThrow("isn't linked to a task");
-    navigator.userActivation.isActive = false;
-    await expect(ask()).rejects.toThrow("only when the reader presses");
-  } finally {
-    delete navigator.userActivation;
-  }
+it("does what needs a press only when the page's own frame says it was pressed", async () => {
+  open();
+  await vi.waitFor(() => expect(frames).toHaveLength(1));
+  const ask = () => frames[0].answer("assets.openTask", { id: "brief", version: 3 });
+  document.querySelector("iframe").focus();
+  await expect(ask()).rejects.toThrow("only when the reader presses");
+  frames[0].pressed.mockResolvedValue(true);
+  await expect(ask()).rejects.toThrow("isn't linked to a task");
 });
 
 it.each([

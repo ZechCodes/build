@@ -41,13 +41,13 @@ const words = (value, name) => {
  * Answers one page's calls. `library()` is the library as last painted, and
  * `actions` does what the app does for a page: `preview`, `open`, `download`
  * and `openTask` take `{ asset, version }`; `request` takes that or null, and
- * the title and body the page suggested. `pressed()` is whether the reader has
- * just pressed something.
+ * the title and body the page suggested. `pressed()` resolves to whether the
+ * reader has just pressed something on this page.
  */
 export function pageMethods({ library, actions, pressed }) {
   const onVersion = (act) => ({ id, version }) => act(listedVersion(library(), id, version));
-  const onPress = (act) => (params) => {
-    if (!pressed()) throw new Error("Build does this only when the reader presses something on the page.");
+  const onPress = (act) => async (params) => {
+    if (!(await pressed())) throw new Error("Build does this only when the reader presses something on the page.");
     return act(params);
   };
   const methods = new Map([

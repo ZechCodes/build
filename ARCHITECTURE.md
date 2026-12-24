@@ -3824,8 +3824,11 @@ runs in the HTML preview shell: a sandboxed frame with an opaque origin and no
 network, storage or navigation. `frame.js` gives it one message port, and
 `methods.js` is everything it can ask: list and preview assets, and, only just
 after the reader presses something on it, open, download, go to the source task
-or open a request. A press on the app is not one on the page: the focus must be
-in the page's frame too. A page never files a task: it opens the ordinary New task
+or open a request. The browser cannot say which frame was pressed, and a page
+can take the focus for itself, so `pressReporter.js` runs in the page's window
+before the page does and reports real presses on a port the page never holds.
+`pagePresses.js` counts a click or tap there for five seconds, and a key only
+where the reader or the app gave the page the keyboard. A page never files a task: it opens the ordinary New task
 draft, which the reader edits and sends. Each asset version has its own draft,
 apart from the project's. `PAGE_API` is the version of this contract; a page
 asking for another gets "Update Build to open this page". The rules are

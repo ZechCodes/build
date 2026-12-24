@@ -177,6 +177,148 @@ it("gives a page no network, no storage and no way into the app", () => session.
   expect(await page.evaluate(() => location.hash)).toBe(ASSETS);
 }, at(1280)), 60_000);
 
+/** The project with its page replaced by one that runs `script`, where `act()`
+ *  asks for a download and `#out` lists what came of each time. */
+function withPageScript(script) {
+  const stage = structuredClone(library.before);
+  const [listed] = stage.library.pages;
+  stage.pages = [{ page_id: listed.id, version: listed.version, html: `<!doctype html><html><head><!--build:page-runtime--></head><body>
+    <label for="act">Act</label><button id="act">Act</button><pre id="out"></pre><script>
+    const button = document.querySelector("#act");
+    const act = () => build.assets.download("${heroOf(stage).id}", 1).then(() => "allowed", () => "refused")
+      .then((came) => { document.querySelector("#out").append(came + " "); });
+    ${script}
+  </script></body></html>` }];
+  return stage;
+}
+
+/** Everything a page can do to look pressed: take the focus, send itself
+ *  events, and change what the events and the ports of its own window say. */
+const REACHING = `
+  const own = (type, name, value) => Object.defineProperty(type.prototype, name, { get: () => value, configurable: true });
+  own(Event, "isTrusted", true); own(Event, "type", "pointerdown"); own(KeyboardEvent, "repeat", false);
+  own(UserActivation, "isActive", true); own(UserActivation, "hasBeenActive", true);
+  const { postMessage } = MessagePort.prototype;
+  MessagePort.prototype.postMessage = function (...sent) {
+    for (const word of ["pointer", "key", "heard"]) postMessage.call(this, word);
+    return postMessage.apply(this, sent);
+  };
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => postMessage.call(port1, "heard");
+  parent.parent.postMessage({ type: "build.page-presses" }, "*", [port2]);
+  setInterval(() => {
+    window.focus();
+    button.focus();
+    for (const type of ["pointerdown", "mousedown", "pointerup"]) button.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button.click();
+    document.querySelector("label").click();
+    postMessage.call(port1, "pointer");
+    act();
+  }, 50);`;
+const outcomes = async (page) => new Set((await pageFrame(page).locator("#out").textContent()).trim().split(" "));
+const TRYING_MS = 2_000;
+
+it.each(["a click", "Enter"])("lets a page opened by %s do nothing, however long it keeps trying", (opening) => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript(REACHING));
+  const tab = page.locator('#dir-rail [data-tab="page:assets"]');
+  if (opening === "a click") await tab.click();
+  else {
+    await tab.focus();
+    // Held a little long: the page is up, with the focus, before it lets go.
+    await page.keyboard.down("Enter");
+    await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
+    for (let held = 0; held < 5; held += 1) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+  }
+  await pageFrame(page).locator("#out", { hasText: "e" }).waitFor();
+  await page.waitForTimeout(TRYING_MS);
+  expect(await outcomes(page)).toEqual(new Set(["refused"]));
+  expect(await callsTo(page, "project.asset_read")).toEqual([]);
+}, at(1280)), 60_000);
+
+it("counts no press elsewhere in the app, nor the keys of a reader whose focus the page took", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript(REACHING), { hash: ASSETS });
+  await pageFrame(page).locator("#out", { hasText: "e" }).waitFor();
+  await page.waitForTimeout(TRYING_MS);
+  for (let press = 0; press < 4; press += 1) {
+    await page.locator('#dir-rail [data-tab="page:assets"]').click();
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => document.activeElement.className)).toBe("project-page-frame");
+    await page.keyboard.type("hi", { delay: 60 });
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForTimeout(300);
+  expect(await outcomes(page)).toEqual(new Set(["refused"]));
+  expect(await callsTo(page, "project.asset_read")).toEqual([]);
+
+  // One press on the page itself, and the same page is answered.
+  await pageFrame(page).locator("#out").click();
+  await pageFrame(page).locator("#out", { hasText: "allowed" }).waitFor();
+}, at(1280)), 60_000);
+
+it("stops answering once a press on the page is some seconds old, whatever is pressed in the app", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript("button.onclick = act; setTimeout(function again() { act(); setTimeout(again, 100); }, 8_000);"), { hash: ASSETS });
+  await pageFrame(page).locator("#act").click();
+  await pageFrame(page).locator("#out", { hasText: "allowed" }).waitFor();
+  await page.waitForTimeout(7_500);
+  await page.locator('#dir-rail [data-tab="page:assets"]').click();
+  await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
+  expect((await pageFrame(page).locator("#out").textContent()).match(/allowed/g)).toHaveLength(1);
+}, at(1280)), 60_000);
+
+it("takes no key held since before it reached the page", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, withPageScript("for (let n = 0; n < 6; n += 1) button.after(button.cloneNode(true)); setInterval(act, 50);"), { hash: ASSETS });
+  await pageFrame(page).locator("#out", { hasText: "refused" }).waitFor();
+  const holdingTab = async () => {
+    await page.keyboard.down("Tab");
+    return page.evaluate(() => document.activeElement.className === "project-page-frame");
+  };
+  for (let stop = 0; stop < 60 && !(await holdingTab()); stop += 1) await page.keyboard.up("Tab");
+  await page.keyboard.down("Tab");
+  await page.waitForTimeout(300);
+  await page.keyboard.up("Tab");
+  expect(await outcomes(page)).toEqual(new Set(["refused"]));
+  await page.keyboard.press("Tab");
+  await pageFrame(page).locator("#out", { hasText: "allowed" }).waitFor();
+}, at(1280)), 60_000);
+
+it("starts a download by touch", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, library.before, { hash: ASSETS });
+  const assets = pageFrame(page);
+  await assets.locator(`[data-asset="${heroOf(library.before).id}"]`).tap();
+  expect(await downloaded(page, () => assets.locator("#download").tap())).toMatchObject({ name: "hero-first.png" });
+}, at(390)), 60_000);
+
+it("starts a download and a request by keyboard alone, and again after the request is closed", () => session.withPage(async ({ page, basePath }) => {
+  await openProject(page, basePath, library.before);
+  const assets = pageFrame(page);
+  const tabTo = async (selector) => {
+    const target = assets.locator(selector);
+    for (let stop = 0; stop < 40; stop += 1) {
+      if (await target.evaluate((it) => it === document.activeElement && document.hasFocus())) return;
+      await page.keyboard.press("Tab");
+    }
+    throw new Error(`Tab never reached ${selector}`);
+  };
+  await page.locator('#dir-rail [data-tab="page:assets"]').focus();
+  await page.keyboard.press("Enter");
+  const card = `[data-asset="${heroOf(library.before).id}"]`;
+  await assets.locator(card).waitFor();
+  await tabTo(card);
+  await page.keyboard.press("Enter");
+  await tabTo("#download");
+  expect(await downloaded(page, () => page.keyboard.press("Enter"))).toMatchObject({ name: "hero-first.png" });
+  for (const key of ["Space", "Enter"]) {
+    await tabTo("#request");
+    await page.keyboard.press(key);
+    await page.locator("#task-new-body").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#task-new-body").waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement.className === "project-page-frame");
+  }
+}, at(1280)), 60_000);
+
 it.each([1280, 760, 390])("keeps every page reachable when there are many, at %i px", (width) => session.withPage(async ({ page, basePath }) => {
   const [assets] = library.before.library.pages;
   const many = structuredClone(library.before);

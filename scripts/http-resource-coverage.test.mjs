@@ -608,7 +608,8 @@ const sourceFingerprintParts = {
   "core/projectDetails/records.js": ["56869ed4", "44f7e932", "1d9bbd11", "8a50415c", "5897d3e5", "53c3bd7d", "82cddd93", "e80bbc9c"],
   "core/projectFilesRpc.js": ["e84ae7b7", "ceffb0cc", "7ff4c6cd", "cfc0c05f", "13a0d831", "079f3b3e", "5dae2e56", "ce4686ac"],
   // #410: a page's own API. These names never reach the bridge.
-  "core/projectPages/methods.js": ["8adf1d14", "9ffa86da", "251fa502", "11d7a638", "2dfaebf9", "db40c026", "487e6cc9", "8695879c"],
+  // #1957: whether the page was pressed is now a question with a later answer; the methods are unchanged.
+  "core/projectPages/methods.js": ["49ecf0ac", "abdd9fa4", "cf845602", "92978809", "0c14360a", "c30b3ed1", "65b9ec1b", "57f7c890"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
   "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.

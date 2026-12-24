@@ -93,8 +93,9 @@ export function captureOutgoingMessage(box) {
  * `land` runs after every paint of `conversation`; `rowOf(operationId)` answers
  * the painted row or null. Painting another conversation drops the rest: the
  * reader left, and a row found on the way back is history.
+ * `sameConversation(owner, painted)` says whether two stand for one conversation.
  */
-export function createOutgoingSends() {
+export function createOutgoingSends(sameConversation = Object.is) {
   const waiting = new Map();
   return {
     hold(operationId, conversation, sent) {
@@ -102,8 +103,9 @@ export function createOutgoingSends() {
     },
     land(conversation, rowOf) {
       for (const [operationId, { conversation: owner, sent }] of waiting) {
-        const row = owner === conversation ? rowOf(operationId) : null;
-        if (owner === conversation && !row) continue;
+        const stillShown = sameConversation(owner, conversation);
+        const row = stillShown ? rowOf(operationId) : null;
+        if (stillShown && !row) continue;
         waiting.delete(operationId);
         sent.play(row);
       }

@@ -3592,7 +3592,10 @@ function mountRailOnContext(host, context, swap) {
   const loadPaintedPreview = (runs) => {
     if (paintedPreview) void runs.loadPreview(paintedPreview.digests, `${previewVisit}:${paintedPreview.newest}`);
   };
-  const outgoingSends = createOutgoingSends();
+  // A staged send can move its conversation to a new thread before its row is
+  // painted, and the new thread has another controller.
+  const outgoingSends = createOutgoingSends((sender, shown) => sender === shown
+    || Boolean(sender.identity.conversationId) && sender.identity.conversationId === shown.identity.conversationId);
   const paintTimeline = (body, thread, olderItemsPrepended) => {
     const provider = (agentOf(selectedId) || {}).provider;
     const agentLabel = providerLabel(provider);

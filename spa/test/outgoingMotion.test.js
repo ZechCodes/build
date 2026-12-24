@@ -109,6 +109,14 @@ describe("sends waiting for their rows", () => {
     expect(started.map((run) => run.element)).toEqual([second, row]);
   });
 
+  it("land when their conversation is painted under another owner", () => {
+    const sends = createOutgoingSends((one, other) => one.id === other.id);
+    sends.hold("one", { id: "chat" }, captureOutgoingMessage(box));
+    sends.land({ id: "chat" }, () => null);
+    sends.land({ id: "chat" }, () => row);
+    expect(started.map((run) => run.element)).toEqual([row]);
+  });
+
   it("are dropped when another conversation is painted", () => {
     const sends = createOutgoingSends();
     sends.hold("one", chat, captureOutgoingMessage(box));

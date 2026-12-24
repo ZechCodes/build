@@ -536,6 +536,7 @@ describe("when each verb and capability arrived, against the previous minor", ()
     // 3.69.0 adds alerts and attention levels.
     const alerts = ["alerts.answer", "alerts.clear", "alerts.list", "alerts.v1", "conversation.set_level", "tasks.set_level"];
     expect(manifest.api_version).toBe("3.69.0");
+    expect(manifest.verbs).toEqual([...pages.verbs, ...alerts.filter((name) => name !== "alerts.v1")].sort());
     expect(manifest.capabilities).toEqual([...pages.capabilities, ...alerts].sort());
     // 3.70.0 adds only Voice names, which the static greeting leaves out.
     expect(hello.result.capabilities).toEqual(manifest.capabilities);

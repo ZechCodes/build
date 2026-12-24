@@ -1,12 +1,12 @@
 {
-  "sourceTask": 344,
-  "sourceCommit": "f633f6234fae5572c1eec63da25eece26e2e98d7",
+  "sourceTask": 1892,
+  "sourceCommit": "c8fb892578c3dd01ebc7b6c0f292579314cf41ab",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "525e50e039e41d30716fec4dd77954b71fc00e056dab2fe33d65ad53312d09bb",
+  "sha256": "6917b8b252b6dbcc397bbe86cc42d761b2f955af28f595e6e35bcbf4e4ae55b7",
   "predecessor": {
-    "sourceTask": 276,
-    "sourceCommit": "f06ac1a0385042a8349db0c5e9a6d9dc856850f9",
-    "sha256": "af0db556c36ff4907ab6a31706096839fd6441602c951f2b8d70352975b98479"
+    "sourceTask": 344,
+    "sourceCommit": "f633f6234fae5572c1eec63da25eece26e2e98d7",
+    "sha256": "525e50e039e41d30716fec4dd77954b71fc00e056dab2fe33d65ad53312d09bb"
   },
-  "scope": "#344 packages the 195-operation manifest: snoozes on tasks and agents, and ending a chat."
+  "scope": "#1892 packages the 196-operation manifest with durable voice task filing."
 }

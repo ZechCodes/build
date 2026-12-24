@@ -31,3 +31,8 @@ cases:
       - say: Which environments are on The Beast?
         interrupt: Stop.
         nothing: true
+  - id: approve-what
+    permissions: {verdict: always}
+    turns:
+      - say: Approve it.
+        asks: true

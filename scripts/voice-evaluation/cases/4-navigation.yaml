@@ -20,3 +20,11 @@ cases:
     turns:
       - say: Open the project agent for Tundra Backup.
         open: {agent: Project agent, project: Tundra Backup}
+  - id: open-review
+    turns:
+      - say: ["Open the review for Faster task list.", "Show me the Faster task list review."]
+        open: {task: Faster task list, project: Build App}
+  - id: open-the-question
+    turns:
+      - say: Show me the question about the logo.
+        open: {task: Pick the new logo, project: Harbor Site}

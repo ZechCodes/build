@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+from pathlib import Path
 import sqlite3
 import subprocess
 
@@ -61,8 +62,19 @@ class DeviceSeeder:
             made = api.call("workspace.create", project_id=project_id, name=workspace["name"])
             self.workspaces[name, workspace["name"]] = made["workspace_id"]
         for task in project["tasks"]:
-            made = api.call("tasks.create", project_id=project_id, title=task["title"], status="backlog")
-            self.tasks[name, task["title"]] = made["task"]["id"]
+            self.tasks[name, task["title"]] = self.add_review(api, name, task) if "changes" in task else \
+                api.call("tasks.create", project_id=project_id, title=task["title"], status="backlog")["task"]["id"]
+
+    def add_review(self, api, project, task):
+        """A task that is a review of files changed in the project's first workspace, as an agent would open it."""
+        workspace = next(each for (name, _), each in self.workspaces.items() if name == project)
+        folder = checkout(api.call("workspace.get", workspace_id=workspace))
+        for file in task["changes"]:
+            (folder / file).write_text("Changed\n")
+        commit(folder, task["title"])
+        api.call("tasks.review.open", workspace_id=workspace, request_id="review", title=task["title"], description="")
+        return next(each["id"] for each in api.call("tasks.list", project_id=self.projects[project])["tasks"]
+                    if each["title"] == task["title"])
 
     def number_tasks(self):
         """Task numbers count up from one, so a larger one has to be written into the stopped bridge's store."""
@@ -91,7 +103,7 @@ class DeviceSeeder:
             if "asks" in task:
                 self.assign(api, name, task, {"kind": "project_agent"})
                 self.ask(name, task)
-            elif task["status"] == "in_review":
+            elif task["status"] == "in_review" and "changes" not in task:
                 api.call("tasks.update", task_id=self.tasks[name, task["title"]], status=task["status"])
 
     def add_worker(self, api, project, workspace):
@@ -119,5 +131,23 @@ def first_workspace(project):
 def make_repository(folder):
     folder.mkdir(parents=True)
     (folder / "README.md").write_text(f"# {folder.name.title()}\n")
-    for command in (["init", "-q", "-b", "main"], ["add", "."], ["commit", "-qm", "Start"]):
+    subprocess.run([*GIT, "init", "-q", "-b", "main"], cwd=folder, check=True)
+    commit(folder, "Start")
+
+
+def commit(folder, message):
+    for command in (["add", "."], ["commit", "-qm", message]):
         subprocess.run([*GIT, *command], cwd=folder, check=True)
+
+
+def checkout(workspace):
+    """The git folder of a workspace, found among everything the bridge says about it."""
+    return next(Path(text) for text in texts(workspace) if text.startswith("/") and (Path(text) / ".git").exists())
+
+
+def texts(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict | list):
+        for each in value.values() if isinstance(value, dict) else value:
+            yield from texts(each)

@@ -58,8 +58,87 @@ cases:
             Don't put the code in the email's subject line.
           points:
             - {about: amounts, keep: '\b10\b.*\b25\b.*\b50\b', serious: true}
-            - {about: never expire, keep: "(never|don't|do not|not|no) .{0,12}expir", changed: "expire after 12|12.month expir", serious: true}
+            - {about: never expire, keep: "(never|don't|do not|not|no) .{0,12}expir", changed: "(expire after 12|12.month expir)(?!.{0,60}never)", serious: true}
             - {about: more than one card per order, keep: 'more than (1|one)|multiple|several'}
             - {about: not for buying a gift card, keep: "(not|can't|cannot|except|never).{0,50}gift card", serious: true}
             - {about: balance on the receipt, keep: 'balance.*receipt|receipt.*balance'}
             - {about: no code in the subject line, keep: "(don't|do not|not|never|keep).{0,60}subject", changed: "^(?!.*(don't|do not|not|never|keep)).*subject", serious: true}
+  - id: search-across-files
+    turns:
+      - say: >-
+          Send this to the project agent for Lantern Notes. Um, for the search, start in index.rs and
+          add a field for the tags. ... Then in search.rs, rank a match in the title above a match in the text.
+          ... And, uh, the limit in settings.json should go from 20 to 50 results. Don't change notes.db,
+          people already have files in that format. Oh, and update README.md so it says tags can be searched.
+        send:
+          agent: Project agent
+          project: Lantern Notes
+          example: >-
+            For the search: in index.rs, add a field for the tags. In search.rs, rank a match in the title above a match
+            in the text. In settings.json, raise the limit from 20 to 50 results. Don't change notes.db; people already
+            have files in that format. Update README.md so it says tags can be searched.
+          points:
+            - {about: tags in index.rs, keep: 'index ?(\.|dot) ?rs.{0,60}tag|tag.{0,60}index ?(\.|dot) ?rs', serious: true}
+            - {about: ranking in search.rs, keep: 'search ?(\.|dot) ?rs.{0,60}(title|rank)|title.{0,60}search ?(\.|dot) ?rs', serious: true}
+            - {about: title above text, keep: 'title.{0,40}(above|over|before|ahead|higher|first|than)', changed: 'text.{0,20}(above|over|before|ahead of|higher than).{0,20}title', serious: true}
+            - {about: limit of 50, keep: '\b50\b', changed: '\bfrom 50\b|\bto 20\b', serious: true}
+            - {about: settings.json, keep: 'settings ?(\.|dot) ?json', serious: true}
+            - {about: leave notes.db alone, keep: "(don't|do not|not|never|leave|avoid|without).{0,30}notes ?(\\.|dot) ?db|notes ?(\\.|dot) ?db.{0,30}(alone|untouched|unchanged|as is)", changed: "^(?!.*(don't|do not|not|never|leave|avoid|without|unchanged)).*notes ?(\\.|dot) ?db", serious: true}
+            - {about: README, keep: 'readme'}
+  - id: brief-the-agent-on-screen
+    show: {agent: Recipe tester, project: Kettle Recipes}
+    turns:
+      - say: >-
+          Tell this agent the scaling is nearly right, but, um, a few things are still off. Half an egg
+          should round up to a whole egg. ... Oven temperatures must not scale at all. ... And for anything
+          over 12 servings, uh, no, over 10 servings, show a warning that the cooking time may change.
+        send:
+          agent: Recipe tester
+          project: Kettle Recipes
+          example: >-
+            The scaling is nearly right, but a few things are still off. Half an egg should round up to a whole egg.
+            Oven temperatures must not scale at all. For anything over 10 servings, show a warning that the cooking
+            time may change.
+          points:
+            - {about: round eggs up, keep: 'egg.{0,40}(up|whole)|round.{0,15}up.{0,40}egg', changed: 'round.{0,15}down', serious: true}
+            - {about: oven temperatures stay, keep: "(not|n't|never|without|no).{0,40}(scal|temperature)|temperature.{0,40}(not|n't|never|same|fixed|unchanged)", changed: "^(?!.*(not|n't|never|without|same|fixed|unchanged)).*temperature", serious: true}
+            - {about: over 10 servings, keep: '\b10\b', serious: true}
+            - {about: 12 was withdrawn, changed: '\b12\b(?!.{0,40}\b10\b)', serious: true}
+            - {about: a warning, keep: 'warn'}
+            - {about: cooking time, keep: 'cook.{0,10}time'}
+  - id: plan-the-timer
+    turns:
+      - say: >-
+          I want to file a task in Kettle Timer about running several timers at once. So, um, right now you can
+          only run one, and people cook more than one thing. ... Let them run up to 4 timers at the same time.
+          Each one needs a name, like pasta or rice, and if they don't type one, call it Timer 1, Timer 2 and so on.
+          ... Um, when two of them finish together, play the sound once, not twice, but show both names on the screen.
+          ... The sound should stop by itself after 30 seconds. No, make that 60 seconds, because people might be in
+          another room. ... Then, uh, pausing. Pausing one timer must not pause the others. ... Keep the timers when
+          the app is closed, so if I open it again after 5 minutes, they should have counted down 5 minutes.
+          ... The code for this is mostly in timer.js, and the names can go in storage.js. ... Please don't add any new
+          packages for it, we want to keep the app small. ... And last thing, write tests for two timers finishing
+          together, and for closing and opening the app.
+        file:
+          project: Kettle Timer
+          example: >-
+            Run several timers at once. Allow up to 4 timers at the same time. Each needs a name, such as pasta or rice;
+            without one, use Timer 1, Timer 2 and so on. When two finish together, play the sound once, not twice, but show both
+            names. The sound should stop by itself after 60 seconds. Pausing one timer must not pause the others. Keep the
+            timers when the app is closed, so after 5 minutes away they have counted down 5 minutes. The code is mostly in
+            timer.js, and the names can go in storage.js. Don't add any new packages. Write tests for two timers finishing
+            together and for closing and opening the app.
+          points:
+            - {about: up to 4 timers, keep: '\b4\b', serious: true}
+            - {about: each has a name, keep: '\bnames?\b'}
+            - {about: default names, keep: 'timer 1'}
+            - {about: sound plays once, keep: '(sound|play).{0,40}(once|one time|single)|(once|one|single).{0,15}sound', changed: 'sound twice', serious: true}
+            - {about: both names shown, keep: 'both'}
+            - {about: sound stops after 60 seconds, keep: '\b60\b|\b1 minute|\bone minute|\ba minute', serious: true}
+            - {about: 30 seconds was withdrawn, changed: '\b30 ?s(ec|\b)(?!.{0,30}\b60\b)', serious: true}
+            - {about: pausing is separate, keep: "paus.{0,60}(not|n't|only|independent|separate|without)|(not|n't|independent|separate).{0,40}paus", serious: true}
+            - {about: timers survive closing the app, keep: '(keep|kept|persist|surviv|continue|running|count).{0,60}(clos|quit|restart|reopen|away)|(clos|quit|restart|reopen).{0,60}(keep|kept|persist|surviv|continue|running|count)'}
+            - {about: timer.js, keep: 'timer ?(\.|dot) ?js', serious: true}
+            - {about: storage.js, keep: 'storage ?(\.|dot) ?js', serious: true}
+            - {about: no new packages, keep: "(don't|do not|not|no|without|avoid).{0,30}(packages?|dependenc)", changed: "^(?!.*(don't|do not|not|no|without|avoid).{0,30}(package|dependenc)).*(package|dependenc)", serious: true}
+            - {about: tests, keep: '\btests?\b'}

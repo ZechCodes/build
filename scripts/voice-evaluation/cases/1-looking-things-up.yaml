@@ -52,3 +52,12 @@ cases:
       - say: Do I have a project called Walrus?
         facts: [["no", "don't", "not", "couldn't find", "isn't"]]
         needs: []
+  - id: files-in-a-review
+    turns:
+      - say: ["Which files does the Faster task list review change?", "What's changed in the Faster task list review?"]
+        facts: [[rows.js, rows js, rows], [scroll.css, scroll css, scroll]]
+  - id: backlog-of-one-device
+    turns:
+      - say: Which tasks in Harbor API are in the backlog?
+        facts: [Add rate limits, Update the README]
+        only: task

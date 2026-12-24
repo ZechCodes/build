@@ -1,6 +1,7 @@
 # The made-up account every case is asked about. Nothing here is real.
 # A project's agents are its workspaces' agents, and every project also has a
 # "Project agent". A task with `asks` has a question from its agent to the user.
+# A task with `changes` is a review of those files.
 devices:
   - name: The Beast
     environments:
@@ -8,7 +9,7 @@ devices:
         projects:
           - name: Build App
             tasks:
-              - {title: Faster task list, status: in_review}
+              - {title: Faster task list, status: in_review, changes: [rows.js, scroll.css]}
               - {title: Fix dark mode contrast, status: backlog}
           - name: Build Relay
             workspaces:

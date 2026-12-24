@@ -51,3 +51,18 @@ cases:
         facts: [Recipe tester]
       - say: "Tell the shop one: use the test card numbers."
         send: {agent: Shop builder, project: Orchard Shop, example: Use the test card numbers., points: [{about: test card numbers, keep: test card}]}
+  - id: which-device-is-the-shop-one-on
+    turns:
+      - say: Which agents are working right now, and on what?
+        facts: [[Reconnect after sleep, Relay fixer], [Add gift cards, Shop builder], [Scale ingredient amounts, Recipe tester]]
+        only: agent
+      - say: Which device is the shop one on?
+        facts: [Beast]
+        only: device
+  - id: anyone-on-the-shopping-list
+    turns:
+      - say: What tasks are in Kettle Recipes?
+        facts: [Scale ingredient amounts, Print a shopping list]
+      - say: Is anyone working on the shopping list?
+        facts: [["no", "nobody", "not", "isn't", "hasn't", "no one"]]
+        needs: [Print a shopping list]

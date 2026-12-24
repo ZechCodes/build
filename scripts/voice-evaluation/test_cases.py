@@ -4,7 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from cases import load_account, load_cases, measurement_files
+from cases import ACTIONS, load_account, load_cases, measurement_files
+from scoring import CORRECT, score_turn
 
 HERE = Path(__file__).parent
 MEASUREMENTS = sorted(folder.name for folder in (HERE / "measurements").iterdir())
@@ -36,6 +37,34 @@ class AccountTest(unittest.TestCase):
     def test_the_everyday_cases_fit_the_everyday_account(self):
         groups = {case["group"] for case in load_cases(sorted((HERE / "cases").glob("*.yaml")), load_account(HERE / "account.yaml"))}
         self.assertEqual(len(groups), 7)
+
+
+class ExampleTest(unittest.TestCase):
+    """Each message a case asks for is scored fairly: a good one passes, and so does passing on every word."""
+
+    def test_the_example_and_the_exact_words_both_count_as_correct(self):
+        account = load_account(HERE / "account.yaml")
+        for case in load_cases(sorted((HERE / "cases").glob("*.yaml")), account):
+            for turn in case["turns"]:
+                for kind in ACTIONS[:3]:
+                    if kind in turn:
+                        for text in (turn[kind]["example"], turn["say"]):
+                            self.check(case["id"], turn, kind, text, account)
+
+    def check(self, name, turn, kind, text, account):
+        effect = {"kind": kind, **turn[kind], "text": text}
+        seen = {"reply": "Done.", "effects": [effect], "received": [], "calls": [], "questions": []}
+        verdict = score_turn(turn, seen, account)
+        self.assertEqual(verdict["outcome"], CORRECT, f"{name}: {verdict['points']}")
+
+    def test_an_empty_message_loses_every_point(self):
+        account = load_account(HERE / "account.yaml")
+        for case in load_cases([HERE / "cases/6-dictated-work.yaml"], account):
+            [turn] = case["turns"]
+            kind = next(kind for kind in ACTIONS if kind in turn)
+            effect = {"kind": kind, **turn[kind], "text": "Okay."}
+            seen = {"reply": "Done.", "effects": [effect], "received": [], "calls": [], "questions": []}
+            self.assertEqual(score_turn(turn, seen, account)["points"]["kept"], [], case["id"])
 
 
 if __name__ == "__main__":

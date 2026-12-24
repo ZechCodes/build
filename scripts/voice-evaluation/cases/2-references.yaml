@@ -46,3 +46,14 @@ cases:
       - say: What tasks are in cattle recipes?
         facts: [Scale ingredient amounts, Print a shopping list]
         only: task
+  - id: task-on-screen
+    show: {task: Load test the relay, project: Build Relay}
+    turns:
+      - say: ["What's the status of this task?", "Is this task finished?"]
+        facts: [[backlog, not started, "hasn't been started", "hasn't started", not finished, "isn't finished"]]
+        needs: [backlog]
+  - id: project-on-screen
+    show: {project: Violet Player}
+    turns:
+      - say: "File a task in this project: add a sleep timer."
+        file: {project: Violet Player, example: Add a sleep timer., points: [{about: sleep timer, keep: sleep timer}]}

@@ -75,7 +75,7 @@ it("says where a conversation lives on its second line", () => {
     { kind: "task", key: "s", title: "Child", number: 9, parent: { number: 3 }, project: "Surf", facts: "In review", unreadCount: 2 }];
   renderInboxGroups(list, model);
   expect([...list.querySelectorAll(".conversation-context")].map((e) => e.textContent))
-    .toEqual(["Build · Laptop · Project", "Build · main", "Surf · #3 › #9 · In review"]);
+    .toEqual(["Build Laptop · Project", "Build · main", "Surf · #3 › #9 · In review"]);
 });
 
 it("shows hidden unread messages above the groups", () => {

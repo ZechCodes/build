@@ -49,7 +49,7 @@
 .tb-actions-menu button:disabled { color:var(--dim); cursor:default; }
 .tb-none { padding:12px; font-size:13px; }
 .tb-workspace-group {
-  display:flex; align-items:center; gap:8px; min-width:0; min-height:44px;
+  position:relative; display:flex; align-items:center; gap:8px; min-width:0; min-height:44px;
   padding:0 0 0 12px;
 }
 .tb-workspace-group .mi-line { flex:1 1 auto; }
@@ -68,9 +68,21 @@
 .tb-row-icon:is(:hover, :focus-visible) { background:var(--accent-soft); }
 .tb-agent-line { position:relative; display:flex; align-items:center; min-width:0; }
 .tbmenu .tb-agent-row { flex:1 1 auto; width:auto; }
+.tbmenu .tb-agent-row .md { flex:none; }
 /* In the column of the workspaces' new-agent buttons, which have one more
    button to their right. */
-.tb-agent-line > .tb-row-icon { margin-right:36px; }
+.tb-agent-line > .tb-row-icon { margin-right:44px; }
+/* A line from under the workspace's icon down to its last agent, with a branch
+   to each. It is drawn a row at a time, so it ends wherever the agents do. */
+.tb-branch { padding-left:34px; }
+.tbmenu .tb-branch > .tb-agent-row { padding-left:6px; }
+.tb-workspace-group:has(+ .tb-branch)::after, .tb-branch::before, .tb-branch::after {
+  content:""; position:absolute; left:20px; pointer-events:none;
+}
+.tb-workspace-group:has(+ .tb-branch)::after { top:calc(50% + 12px); bottom:0; border-left:1px solid var(--line3); }
+.tb-branch::before { top:0; height:50%; border-left:1px solid var(--line3); }
+.tb-branch:has(+ .tb-branch)::before { height:100%; }
+.tb-branch::after { top:50%; width:14px; border-top:1px solid var(--line3); }
 .tb-agent-icon { display:flex; flex:none; color:var(--dim); }
 /* An agent with a small + over its corner, cut out so the two never touch. */
 .tb-new-agent-icon { position:relative; display:flex; flex:none; color:var(--accent); }

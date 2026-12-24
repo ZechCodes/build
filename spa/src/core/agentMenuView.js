@@ -4,7 +4,7 @@
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_AGENT, ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
+import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
@@ -58,9 +58,10 @@ function agentState(agent) {
   return agent.done ? "Ended" : "";
 }
 
-/** An agent's row: its link, then `control`, which is never inside the link. */
-function agentEntry(agent, control = "") {
-  return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
+/** An agent's row: its link, then `control`, which is never inside the link.
+ *  `branch` hangs it on the line down from the workspace above it. */
+function agentEntry(agent, { branch = false, control = "" } = {}) {
+  return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" title="${esc(agent.name)}">
       <span class="mi-line">${agentIcon}<span class="mt">${esc(agent.name)}</span>${unreadBadgeHtml(agent.unreadCount, agent.name)}</span>
       <span class="md">${agentState(agent)}</span></a>${control}</div>` };
@@ -70,7 +71,7 @@ function agentEntry(agent, control = "") {
 function projectEntries(agents, project, searching) {
   if (!project) return agents.map((agent) => agentEntry(agent));
   if (!agents.length) return searching ? [] : [newProjectAgentEntry(project)];
-  return agents.map((agent, index) => agentEntry(agent, index ? "" : newAgentLink(PROJECT_OWNER, project)));
+  return agents.map((agent, index) => agentEntry(agent, { control: index ? "" : newAgentLink(PROJECT_OWNER, project) }));
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -84,12 +85,12 @@ function workspaceEntry(group) {
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
       <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
       ${group.current ? currentMark : ""}
+      ${group.newAgentRoute ? newAgentLink(group.key, group) : ""}
       <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
-        aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_ARROW_RIGHT}</a>
-      ${group.newAgentRoute ? newAgentLink(group.key, group) : '<span class="tb-row-icon"></span>'}</div>` };
+        aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_CHEVRON_RIGHT}</a></div>` };
 }
 
-const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map((agent) => agentEntry(agent))];
+const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map((agent) => agentEntry(agent, { branch: true }))];
 
 function finishedEntries(finished, expanded) {
   if (!finished.length) return [];

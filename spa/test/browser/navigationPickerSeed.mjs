@@ -58,11 +58,12 @@ const NAVIGATION_AGENTS = {
 
 /** Put rosters in the cached feed of the project on show. `rosters` replaces
  *  whole rosters by workspace id ("project" is the project's own); `idle`
- *  adds that many workspaces with an agent each, to overflow the menu. */
-export async function seedNavigationAgents(page, { rosters = {}, idle = 0 } = {}) {
+ *  adds that many workspaces with an agent each, to overflow the menu;
+ *  `fields` sets a workspace's own fields by its id. */
+export async function seedNavigationAgents(page, { rosters = {}, idle = 0, fields = {} } = {}) {
   const extra = Array.from({ length: idle }, (_, index) => [`idle-${index}`,
     [{ id: `idler-${index}`, name: `Idle agent ${index}`, ageMinutes: 200 + index }]]);
-  await page.evaluate(async ({ project: own, ...byWorkspace }) => {
+  await page.evaluate(async ([{ project: own, ...byWorkspace }, fields]) => {
     const { cache } = window.__layoutModules;
     const deviceId = "nav-device";
     const address = (kind) => ({ deviceId, entityId: "", kind });
@@ -71,7 +72,7 @@ export async function seedNavigationAgents(page, { rosters = {}, idle = 0 } = {}
     const held = (await cache.readCached(address("workspaces"))).value;
     const workspaces = Object.keys(byWorkspace).map((id) => ({
       ...held[0], name: id, ...held.find((row) => row.id === id),
-      id, workspace_id: id, workspaceKey: `${deviceId}/${id}`, entity_id: `run-${id}`,
+      id, workspace_id: id, workspaceKey: `${deviceId}/${id}`, entity_id: `run-${id}`, ...fields[id],
     }));
     const roster = (agents) => agents.map(({ ageMinutes, ...agent }) => ({
       provider: "claude", state: "idle", watched: true, unread_count: 0,
@@ -82,5 +83,5 @@ export async function seedNavigationAgents(page, { rosters = {}, idle = 0 } = {}
     await cache.writeCached(address("workspaces"), workspaces);
     await cache.writeCached(address("feed"), { projects, workspaces, items: [],
       runs: [run("project", own), ...Object.entries(byWorkspace).map(([id, agents]) => run(id, agents))] });
-  }, { ...NAVIGATION_AGENTS, ...Object.fromEntries(extra), ...rosters });
+  }, [{ ...NAVIGATION_AGENTS, ...Object.fromEntries(extra), ...rosters }, fields]);
 }

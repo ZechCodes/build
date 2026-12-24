@@ -1471,6 +1471,21 @@ describe("the agents in the menu", () => {
     }
   });
 
+  it("ends a workspace's row with its new-agent button, then a chevron that opens it", () => {
+    openPicker();
+    for (const row of groupedRows(".tb-workspace-group")) {
+      const [adds, opens] = [...row.children].slice(-2);
+      expect(adds.dataset.newAgent).toBe(opens.dataset.workspace);
+      expect(opens.querySelector("svg.lucide-chevron-right")).not.toBeNull();
+    }
+    expect(groupedRows(".tb-workspace-group")[0].children[1].textContent).toContain("Current");
+  });
+
+  it("branches the agents of a workspace, and no others, off its row", () => {
+    openPicker();
+    expect(labels(".tb-branch")).toEqual(["Builder", "Tester"]);
+  });
+
   it("puts the project's new-agent button on its first agent's row, beside the link", async () => {
     openPicker();
     expect(adder("project").parentElement).toBe(agentRow("Coordinator").parentElement);
@@ -1530,9 +1545,12 @@ describe("the agents in the menu", () => {
 
   it("reaches a + with Tab, walks on from its row, and keeps focus on it through an update", async () => {
     openPicker();
-    menu().querySelector('[data-workspace="dev-1/busy"]').focus();
+    agentRow("Builder").focus();
     press("Tab");
     expect(document.activeElement).toBe(adder("busy"));
+    press("Tab");
+    expect(document.activeElement.dataset.workspace).toBe("dev-1/busy");
+    adder("busy").focus();
     holds([person("lead", "Coordinator")], { "ws-1": [], busy: [person("tester", "Tester")] });
     feed.workspaces = feed.workspaces.map((row) => (row.id === "busy" ? { ...row, name: "renamed" } : row));
     await refreshFeed();

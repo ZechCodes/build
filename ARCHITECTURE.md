@@ -7583,7 +7583,7 @@ Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
 `projectSettingsPage.js`), which lists named child workspaces only; its
 lifecycle, size, filtering, Done and Reclaim controls do not describe the
 original sources. `projectWorkspacesRoute` in `projectSettingsRoute.js` names
-that section for every caller, including **Manage** in the Agents menu, and
+that section for every caller, including the settings cog in the Agents menu, and
 `router.js` reads an old `/project/<id>/workspaces` link as the same place.
 Moving between workspaces stays in the Agents menu. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
@@ -7591,7 +7591,8 @@ commit. Explicit links take precedence. The toolbar shows the project and worksp
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
 restores the saved project face, and the workspace name links to the workspace.
 **Agents** follows them on every project route. Its menu lists the project's own
-agents, then every workspace with the agents working in it and an Open link: the
+agents, then under **Workspaces**, whose + creates one, every workspace with the
+agents working in it branched below it and a chevron that opens it: the
 current workspace first, the rest by latest activity (the newer of the
 workspace's own activity and its agents' last messages, then visit, creation and
 key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
@@ -7600,7 +7601,9 @@ watches (`watched` is false) are listed only under Show background agents, which
 is unchecked each time the menu opens; they still count towards activity, and
 hiding them never hides their workspace. Choosing an agent opens both its chat
 and the workspace or project that owns it. Finished workspaces stay folded, and creation and
-management stay with that project. `agentMenuView.js` draws the rows, read from
+management stay with that project. A new agent starts from the agent icon with a
++ on a workspace's row or, for the project, on its first agent's row; with no
+project agent listed, a New agent row takes its place. `agentMenuView.js` draws the rows, read from
 the cached rosters through `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
 `navigationModel.js` and `navigationRoutes.js` share cached destinations and

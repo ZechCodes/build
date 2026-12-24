@@ -179,7 +179,7 @@ it("stays put when the page refuses to be left, and shows the chat once it agree
   });
 }, 60_000);
 
-const newAgentIn = (page, name) => menu(page).getByRole("link", { name: `Add an agent to ${name}`, exact: true });
+const newAgentIn = (page, name) => menu(page).locator("a[data-new-agent]").and(page.getByTitle(`Add an agent to ${name}`, { exact: true }));
 const composer = (page) => page.locator("#agent-rail #railinput");
 
 const STARTS = [

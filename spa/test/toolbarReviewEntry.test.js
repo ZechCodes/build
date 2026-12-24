@@ -277,7 +277,7 @@ describe("current breadcrumb and picker destinations", () => {
     const filter = menu().querySelector(".tb-filter");
     filter.value = "Other checkout";
     filter.dispatchEvent(new Event("input"));
-    expect(menu().querySelector('.tbmenu-list a[href]').dataset.workspace).toBe("device/sibling");
+    expect(menu().querySelector('.tbmenu-list [data-workspace]').dataset.workspace).toBe("device/sibling");
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(state.go).toHaveBeenCalledExactlyOnceWith({
       name: "workspace", deviceId: "device", projectId: "project", workspaceId: "sibling", tab: "changes",

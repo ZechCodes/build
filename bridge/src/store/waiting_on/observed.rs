@@ -1,6 +1,7 @@
 //! Caller-owned board inputs prepared in the transaction changing the graph.
 
 use super::*;
+use crate::store::task_receipts::{ObservedTaskMutation, TaskReceipt};
 use crate::store::task_secret_receipts::{ObservedTaskCreate, TaskSecretMutation};
 use crate::store::{
     ReadTransaction, TaskEditFootprint, TaskSecretAcceptance, TaskSecretRequest,
@@ -40,6 +41,22 @@ impl Store {
         if let Some(request) = request {
             request.require_create()?;
         }
+        self.create_observed_task_with_receipt(request, prepare, |tx, task| {
+            Ok(TaskSecretAcceptance {
+                task_id: task.id.clone(),
+                task_number: task.number,
+                comment_id: None,
+                secrets: bind(tx, task)?,
+            })
+        })
+    }
+
+    pub(crate) fn create_observed_task_with_receipt<'a, R: TaskReceipt>(
+        &self,
+        request: Option<&R>,
+        prepare: impl FnOnce(&ReadTransaction<'_>) -> Result<ObservedTaskCreate<'a>, StoreError>,
+        accept: impl FnOnce(&Transaction<'_>, &Task) -> Result<R::Acceptance, StoreError>,
+    ) -> Result<ObservedTaskMutation<TrackerTaskPublication, R::Acceptance>, StoreError> {
         self.observe_task_mutation(request, |tx| {
             let ObservedTaskCreate {
                 draft,
@@ -50,16 +67,7 @@ impl Store {
                 request.check_write_target(&draft)?;
             }
             let task = create_task_in_tx(tx, draft, &events, &waiting_on)?;
-            let acceptance = if request.is_some() {
-                Some(TaskSecretAcceptance {
-                    task_id: task.id.clone(),
-                    task_number: task.number,
-                    comment_id: None,
-                    secrets: bind(tx, &task)?,
-                })
-            } else {
-                None
-            };
+            let acceptance = request.map(|_| accept(tx, &task)).transpose()?;
             let observed = ReadTransaction::new(tx).tracker_task_publication(task, &[])?;
             Ok((observed, acceptance))
         })

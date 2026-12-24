@@ -9,6 +9,7 @@ import { mountDiagnosticsSettings } from "./diagnostics.js";
 import { mountDownloadsSettings } from "./downloads.js";
 import { mountNewWorkSettings } from "./newWork.js";
 import { mountNotificationSettings } from "./notifications.js";
+import { mountVoiceSettings } from "./voice.js";
 
 const ACCOUNT = "Your account";
 const THIS_BROWSER = "This browser";
@@ -19,6 +20,7 @@ export const APP_SETTINGS_SECTIONS = {
   appearance: { scope: THIS_BROWSER, mount: mountAppearanceSettings },
   notifications: { scope: THIS_BROWSER, mount: mountNotificationSettings },
   "new-work": { scope: THIS_BROWSER, mount: mountNewWorkSettings },
+  "voice-agent": { scope: THIS_BROWSER, mount: mountVoiceSettings },
   devices: { scope: ACCOUNT, mount: mountDevicesSettings },
   environments: { scope: EVERY_DEVICE, mount: renderEnvironmentsSettings },
   archive: { scope: EVERY_DEVICE, mount: renderArchive },

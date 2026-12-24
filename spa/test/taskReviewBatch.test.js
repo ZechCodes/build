@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { createTaskReviewBatch } from "../src/core/taskReviewBatch.js";
+import { createTaskReviewBatch, readTaskReviewDraft, submitVoiceReviewBatch } from "../src/core/taskReviewBatch.js";
 import { uiAddress } from "../src/core/localUiState.js";
 import { readUiRecord, writeUiRecord } from "../src/core/localUiStore.js";
 
@@ -294,4 +294,74 @@ describe("review batch drafts", () => {
     expect(writeOperations.cancelUnsentBatch).toHaveBeenCalledWith([inputs[2].operationId]);
     model.dispose();
   });
+});
+
+it("queues a voice review once and preserves edits made before acknowledgment", async () => {
+  const taskId = "voice-review";
+  const scope = { ...defaults, taskId };
+  const listeners = new Set();
+  let rows = [];
+  const writeOperations = {
+    enqueueBatch: vi.fn(async (operations) => {
+      rows = operations.map((operation) => ({ ...operation, state: "queued", acknowledged: false }));
+      return operations.map(({ operationId }) => operationId);
+    }),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    readOperations: () => rows,
+  };
+  const normal = create({ taskId, writeOperations });
+  await normal.ready;
+  const id = await normal.add({ body: "Check the first line", anchor });
+  const held = await readTaskReviewDraft(scope);
+  const choice = { summary: "Looks good", verdict: "approve", writeOperations };
+  const offers = await Promise.all([submitVoiceReviewBatch(scope, held, choice), submitVoiceReviewBatch(scope, held, choice)]);
+  expect(offers).toContainEqual({ status: "verdict_queued", revision: 2 });
+  expect(offers).toContainEqual({ error: "review_submission_pending" });
+  expect(writeOperations.enqueueBatch).toHaveBeenCalledTimes(1);
+  await normal.edit(id, { body: "An edit made while the voice review was sending" });
+  expect(rows.map(({ params }) => params.body)).toEqual([
+    "Check the first line",
+    expect.stringContaining("Looks good"),
+  ]);
+  rows = rows.map((row) => ({ ...row, state: "succeeded", acknowledged: true }));
+  for (const listener of listeners) listener();
+  await vi.waitFor(() => expect(normal.read().submission).toBeNull());
+  expect(normal.read().drafts).toEqual([expect.objectContaining({ body: "An edit made while the voice review was sending" })]);
+  normal.dispose();
+});
+
+it.each([0, 1, 2])("retries the same voice review IDs after losing reply %i", async (lostReply) => {
+  const scope = { ...defaults, taskId: `lost-voice-review-${lostReply}` };
+  const applied = new Map();
+  let lost = false;
+  const enqueueBatch = vi.fn(async (operations) => {
+    for (const [index, operation] of operations.entries()) {
+      applied.set(operation.operationId, operation.params);
+      if (!lost && index === lostReply) {
+        lost = true;
+        throw new Error("Reply lost");
+      }
+    }
+    return operations.map(({ operationId }) => operationId);
+  });
+  const writeOperations = { enqueueBatch, readOperations: () => [], subscribe: () => () => {} };
+  const model = create({ ...scope, writeOperations });
+  await model.ready;
+  await model.add({ body: "First", anchor });
+  await model.add({ body: "Second", anchor: { ...anchor, line: 9 } });
+  const held = await readTaskReviewDraft(scope);
+  const choice = { summary: "Correct both comments", verdict: "request_changes", writeOperations };
+  expect(await submitVoiceReviewBatch(scope, held, choice)).toEqual({ status: "unknown" });
+  const saved = await readTaskReviewDraft(scope);
+  expect(saved.submission.enqueueError).toBe("Reply lost");
+  expect(await submitVoiceReviewBatch(scope, saved, choice)).toEqual({ error: "review_submission_pending" });
+  await model.retry();
+  expect(enqueueBatch).toHaveBeenCalledTimes(2);
+  expect(enqueueBatch.mock.calls[1][0]).toEqual(enqueueBatch.mock.calls[0][0]);
+  expect([...applied.values()]).toEqual([
+    expect.objectContaining({ body: "First", anchor }),
+    expect.objectContaining({ body: "Second" }),
+    expect.objectContaining({ opinion: { snapshot_id: "snapshot", verdict: "request_changes" } }),
+  ]);
+  model.dispose();
 });

@@ -78,8 +78,10 @@ const pauseDraftReads = {
   name: "pause-one-tab-draft-reads",
   transform(source, id) {
     if (!id.endsWith("/src/core/localUiStore.js")) return;
-    return source.replace("export async function readUiRecord(address) {",
-      "export async function readUiRecord(address) { await globalThis.pauseDraftRead?.(address);");
+    const paused = source.replace(/export async function readUiRecord\(address\b.*\) \{$/m,
+      "$& await globalThis.pauseDraftRead?.(address);");
+    if (paused === source) throw new Error("readUiRecord changed: draft reads would not pause");
+    return paused;
   },
 };
 

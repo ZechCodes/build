@@ -11,7 +11,7 @@ let nextNoticeId = 1;
  *  kind+summary+detail notice already exists, with that notice's count
  *  incremented (dedupe for repeating failures like a polling RPC). */
 export function addNotice(list, { kind, summary, detail = "" }) {
-  const existing = list.find((n) => n.kind === kind && n.summary === summary && n.detail === detail);
+  const existing = list.find((n) => !n.actions && n.kind === kind && n.summary === summary && n.detail === detail);
   if (existing) return list.map((n) => (n === existing ? { ...n, count: n.count + 1 } : n));
   return [...list, { id: nextNoticeId++, kind, summary, detail, count: 1 }];
 }
@@ -31,16 +31,25 @@ export function noticeHtml(notice) {
     ? `<button class="notice-expand" aria-label="Show details"><span class="disclosure-caret" aria-hidden="true">▾</span></button>`
     : "";
   const detailHtml = notice.detail ? `<pre class="notice-detail" hidden>${esc(notice.detail)}</pre>` : "";
+  const dismiss = notice.actions ? "" : '<button class="notice-x" aria-label="Dismiss">×</button>';
   return (
     `<div class="notice ${esc(notice.kind)}" data-notice="${esc(notice.id)}" role="${role}">` +
     `<div class="notice-head">` +
     `<span class="notice-summary">${esc(notice.summary)}${multiplier}</span>` +
     expandButton +
-    `<button class="notice-x" aria-label="Dismiss">×</button>` +
+    dismiss +
     `</div>` +
     detailHtml +
+    noticeActionsHtml(notice) +
     `</div>`
   );
+}
+
+function noticeActionsHtml({ actions, pending }) {
+  if (!actions) return "";
+  const buttons = actions.map(({ label }, index) =>
+    `<button class="btn" data-notice-action="${index}"${pending ? " disabled" : ""}>${esc(label)}</button>`);
+  return `<div class="notice-actions">${buttons.join("")}</div>`;
 }
 
 // ---- DOM layer (thin, untested — vitest runs without a DOM) ----
@@ -87,7 +96,8 @@ function applyDisclosure(noticeEl, id) {
 
 function wireNotice(noticeEl) {
   const id = Number(noticeEl.dataset.notice);
-  noticeEl.querySelector(".notice-x").onclick = () => dismissById(id);
+  const dismiss = noticeEl.querySelector(".notice-x");
+  if (dismiss) dismiss.onclick = () => dismissById(id);
   const expand = noticeEl.querySelector(".notice-expand");
   if (expand)
     expand.onclick = () => {
@@ -96,6 +106,26 @@ function wireNotice(noticeEl) {
       applyDisclosure(noticeEl, id);
     };
   applyDisclosure(noticeEl, id);
+  const notice = notices.find((entry) => entry.id === id);
+  if (notice?.actions) wireNoticeActions(noticeEl, notice);
+}
+
+function wireNoticeActions(element, notice) {
+  const selector = "[data-notice-action]";
+  const disable = (pending) => {
+    notice.pending = pending;
+    const current = document.querySelector(`[data-notice="${notice.id}"]`);
+    current?.querySelectorAll(selector).forEach((button) => { button.disabled = pending; });
+  };
+  element.querySelectorAll(selector).forEach((button) => {
+    const action = notice.actions[Number(button.dataset.noticeAction)];
+    button.onclick = async () => {
+      if (notice.pending) return;
+      disable(true);
+      try { await action.run(); }
+      finally { disable(false); }
+    };
+  });
 }
 
 /** The same notices in the same order: nothing was added or dismissed, so the
@@ -129,6 +159,14 @@ function repaintNotices() {
 export function notifyError(summary, detail = "") {
   notices = addNotice(notices, { kind: "error", summary, detail });
   repaintNotices();
+}
+
+/** Show recovery actions on a persistent notice until its owner resolves it. */
+export function notifyRecovery(summary, detail, actions) {
+  const id = nextNoticeId++;
+  notices = [...notices, { id, kind: "error", summary, detail, actions, count: 1 }];
+  repaintNotices();
+  return () => dismissById(id);
 }
 
 /** Show a transient success notice; auto-dismisses after a few seconds. */

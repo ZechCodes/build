@@ -706,7 +706,7 @@ class ChatController {
    * not the page's, not a restored draft's, not one the caller stamped.
    * `standalone` sends a message that is not the draft's words, such as a
    * recording: it takes the files and leaves the rest of the draft. */
-  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false } = {}) {
+  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false, preserveDraft = false } = {}) {
     this.#repository.assertActive();
     if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
     assertAddress(this.#identity);
@@ -714,7 +714,7 @@ class ChatController {
     const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
     const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
     const call = this.#repository.currentCall();
-    this.#clearSentDraft(standalone);
+    if (!preserveDraft) this.#clearSentDraft(standalone);
     const submission = Object.freeze({
       operationId,
       address: publicIdentity(this.#identity),

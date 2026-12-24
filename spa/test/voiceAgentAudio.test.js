@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { startVoiceAudio } from "../src/core/voiceAgent/audio.js";
+import { createVoiceRecorder } from "../src/core/voiceRecorder.js";
+
+class FakeContext extends EventTarget {
+  static requested = [];
+  static instance;
+  destination = {};
+  state = "suspended";
+  currentTime = 1;
+  audioWorklet = { addModule: vi.fn(async () => {}) };
+  source = { connect: vi.fn(), disconnect: vi.fn() };
+  createMediaStreamSource = vi.fn(() => this.source);
+  resume = vi.fn(async () => { this.state = "running"; });
+  close = vi.fn(async () => { this.state = "closed"; });
+
+  constructor(options) {
+    super();
+    FakeContext.requested.push(options);
+    FakeContext.instance = this;
+    this.sampleRate = 24_000;
+  }
+}
+
+class FakeNode extends EventTarget {
+  static nodes = new Map();
+  port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null };
+  connect = vi.fn();
+  disconnect = vi.fn();
+
+  constructor(_context, name) {
+    super();
+    FakeNode.nodes.set(name, this);
+  }
+
+  send(data) { this.port.onmessage?.({ data }); }
+}
+
+let media, track, stream, documentRef, windowRef, audio;
+
+function start(options = {}) {
+  return audio = startVoiceAudio({
+    Context: FakeContext, WorkletNode: FakeNode, mediaDevices: media, documentRef, windowRef, ...options,
+  });
+}
+
+const captureNode = () => FakeNode.nodes.get("build-voice-capture");
+const playbackNode = () => FakeNode.nodes.get("build-voice-playback");
+
+function captured({ capturedAt = 1, byte = 9, generation = 1, level = 0.1 } = {}) {
+  const buffer = new ArrayBuffer(1920);
+  new Uint8Array(buffer)[0] = byte;
+  captureNode().send({ kind: "capture", buffer, capturedAt, generation, level });
+  return buffer;
+}
+
+beforeEach(() => {
+  FakeContext.requested = [];
+  FakeNode.nodes.clear();
+  track = Object.assign(new EventTarget(), { stop: vi.fn(), readyState: "live" });
+  stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  media = { getUserMedia: vi.fn(async () => stream) };
+  documentRef = Object.assign(new EventTarget(), { hidden: false });
+  windowRef = new EventTarget();
+});
+
+afterEach(() => audio?.stop());
+
+it("requests once at Start and holds capture until the voice stream is ready", async () => {
+  const onCapture = vi.fn();
+  start({ onCapture });
+  expect(FakeContext.requested).toEqual([{ latencyHint: "interactive" }]);
+  expect(media.getUserMedia).toHaveBeenCalledOnce();
+  await audio.ready;
+  expect(captureNode().port.postMessage).not.toHaveBeenCalled();
+  captured();
+  expect(onCapture).not.toHaveBeenCalled();
+
+  audio.startCapture();
+  const workletBuffer = captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: workletBuffer }, [workletBuffer]);
+  new Uint8Array(workletBuffer)[0] = 253;
+  expect(onCapture.mock.calls[0][0][0]).toBe(9);
+});
+
+it.each([44_100, 48_000])("opens the native %i Hz audio context", async (sampleRate) => {
+  class NativeContext extends FakeContext {
+    constructor(options) { super(options); this.sampleRate = sampleRate; }
+  }
+  await expect(start({ Context: NativeContext }).ready).resolves.toBeUndefined();
+  expect(media.getUserMedia).toHaveBeenCalledOnce();
+  expect(FakeNode.nodes.size).toBe(2);
+});
+
+it("closes the renderer capture gate synchronously and ignores worklet messages from earlier presses", async () => {
+  const onCapture = vi.fn();
+  const onMicLevel = vi.fn();
+  const onFailure = vi.fn();
+  await start({ onCapture, onMicLevel, onFailure }).ready;
+  audio.setCapture(true);
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(onMicLevel).toHaveBeenLastCalledWith(0.1);
+  const current = onCapture.mock.calls[0][1];
+  expect(current()).toBe(true);
+
+  audio.setCapture(false);
+  expect(current()).toBe(false);
+  expect(onMicLevel).toHaveBeenLastCalledWith(0);
+  const workletBuffer = captured();
+  expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: workletBuffer }, [workletBuffer]);
+  audio.setCapture(true);
+  captured({ generation: 1, capturedAt: 0 });
+  captureNode().send({ kind: "stalled", generation: 1 });
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(current()).toBe(false);
+  captured({ generation: 3 });
+  expect(onCapture).toHaveBeenCalledTimes(2);
+});
+
+it("stops phone audio when hidden and fences old worklet output", async () => {
+  const onCapture = vi.fn();
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure, stopWhenHidden: () => true }).ready;
+  audio.setCapture(true);
+  documentRef.hidden = true;
+  documentRef.dispatchEvent(new Event("visibilitychange"));
+  captured();
+  expect(onCapture).not.toHaveBeenCalled();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(onFailure).toHaveBeenCalledWith("audio_interrupted");
+});
+
+it("bounds a partially rendered block by the hardware position and freezes this prefix on cut", async () => {
+  let hardwareTime = 0.99;
+  const onPlaybackLevel = vi.fn();
+  const onConsumed = vi.fn();
+  await start({ onPlaybackLevel, onConsumed }).ready;
+  const context = FakeContext.instance;
+  context.getOutputTimestamp = () => ({ contextTime: hardwareTime, performanceTime: performance.now() });
+  const pcm = new Uint8Array(1920).fill(40);
+  expect(audio.play(pcm, 0)).toBe(true);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.08, spans: [
+    { id: 0, startFrame: 23_520, endFrame: 24_000, phase: 0, complete: false },
+  ] });
+  expect(audio.playedSamples(0)).toBe(240);
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0.08);
+  audio.cut();
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.3, spans: [
+    { id: 0, startFrame: 23_520, endFrame: 24_480, phase: 0, complete: true },
+  ] });
+  hardwareTime = 1.02;
+  expect(audio.playedSamples(0)).toBe(240);
+  expect(onConsumed).toHaveBeenCalledWith(0, false, 240);
+  expect(onPlaybackLevel).toHaveBeenLastCalledWith(0);
+});
+
+it("cuts once per audible response only after sustained voice exceeds the echo reference", async () => {
+  const onBargeIn = vi.fn();
+  await start({ onBargeIn }).ready;
+  audio.setCapture(true);
+  const pcm = new Uint8Array(1920).fill(40);
+  audio.play(pcm, 0);
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.1, spans: [] });
+  captured({ level: 0.025 });
+  captured({ level: 0.025 });
+  expect(onBargeIn).not.toHaveBeenCalled();
+  captured({ level: 0.22 });
+  expect(onBargeIn).not.toHaveBeenCalled();
+  captured({ level: 0.24 });
+  captured({ level: 0.30 });
+  expect(onBargeIn).toHaveBeenCalledOnce();
+  audio.setCapture(false);
+  captured({ level: 1 });
+  expect(onBargeIn).toHaveBeenCalledOnce();
+});
+
+it("keeps input live while output is queued and returns played and discarded credits in order", async () => {
+  const onCapture = vi.fn();
+  const onConsumed = vi.fn();
+  start({ onCapture, onConsumed });
+  await audio.ready;
+  audio.startCapture();
+  const pcm = new Uint8Array(1920);
+  const queued = Array.from({ length: 11 }, (_, index) => index + 1);
+  for (const id of queued) expect(audio.play(pcm, id)).toBe(true);
+  expect(audio.play(pcm, 12)).toBe(false);
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+
+  FakeContext.instance.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: performance.now() });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0, spans: [
+    { id: 1, startFrame: 23_040, endFrame: 24_000, phase: 0, complete: true },
+  ] });
+  audio.cut();
+  expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut", generation: 1 });
+  expect(onConsumed.mock.calls).toEqual([[1, true, 960], ...queued.slice(1).map((id) => [id, false, 0])]);
+  expect(audio.play(pcm, 12)).toBe(true);
+});
+
+it("stops the hardware-clock prefix at a missing block even if later audio reached the device", async () => {
+  await start().ready;
+  const pcm = new Uint8Array(1920);
+  audio.play(pcm, 0, { turn: 1, start: 0 });
+  audio.play(pcm, 2, { turn: 1, start: 1920 });
+  FakeContext.instance.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: performance.now() });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0, spans: [
+    { id: 0, startFrame: 20_160, endFrame: 21_120, phase: 0, complete: true },
+    { id: 2, startFrame: 21_120, endFrame: 22_080, phase: 0, complete: true },
+  ] });
+  audio.cut();
+  expect(audio.playedSamples(2)).toBe(960);
+  expect(audio.heardPrefix(1)).toBe(960);
+});
+
+it("stops a track granted after an abandoned request and releases the lease for the next gesture", async () => {
+  const permission = Promise.withResolvers();
+  media.getUserMedia.mockReturnValueOnce(permission.promise);
+  const controller = new AbortController();
+  const stopped = start({ signal: controller.signal });
+  const rejected = expect(stopped.ready).rejects.toThrow("audio_stopped");
+  controller.abort();
+  await rejected;
+  await expect(start().ready).resolves.toBeUndefined();
+  const oldTrack = { stop: vi.fn() };
+  permission.resolve({ getTracks: () => [oldTrack] });
+  await Promise.resolve();
+  expect(oldTrack.stop).toHaveBeenCalledOnce();
+  expect(track.stop).not.toHaveBeenCalled();
+});
+
+it("declines an occupied composer microphone before prompting", async () => {
+  const composer = createVoiceRecorder({ mediaDevices: media, Recorder: class {} });
+  const permission = Promise.withResolvers();
+  media.getUserMedia.mockReturnValueOnce(permission.promise);
+  const pending = composer.start();
+  try {
+    await expect(start().ready).rejects.toThrow("mic_busy");
+    expect(media.getUserMedia).toHaveBeenCalledOnce();
+  } finally {
+    composer.dispose();
+    permission.resolve(stream);
+    await pending;
+  }
+});
+
+it("declines composer capture until the voice session releases its pending microphone", async () => {
+  const composer = createVoiceRecorder({ mediaDevices: media, Recorder: class {} });
+  await start().ready;
+  await composer.start();
+  expect(composer.state()).toMatchObject({ phase: "idle", error: expect.stringMatching(/stop the voice session/i) });
+  expect(media.getUserMedia).toHaveBeenCalledOnce();
+});
+
+it("clears the lease after a denied request", async () => {
+  media.getUserMedia.mockRejectedValueOnce(new DOMException("private error details", "NotAllowedError"));
+  await expect(start().ready).rejects.toThrow("mic_denied");
+  await expect(start().ready).resolves.toBeUndefined();
+});
+
+it("keeps an explicitly started Chromium microphone active when another tab is selected", async () => {
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  documentRef.hidden = true;
+  documentRef.dispatchEvent(new Event("visibilitychange"));
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+});
+
+it("drops expired capture without sending it or ending a briefly delayed session", async () => {
+  const onCapture = vi.fn(() => true);
+  const onFailure = vi.fn();
+  await start({ onCapture, onFailure }).ready;
+  audio.startCapture();
+  const expired = captured({ capturedAt: 0.8 });
+  expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: expired }, [expired]);
+  expect(onCapture).not.toHaveBeenCalled();
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+  captured();
+  expect(onCapture).toHaveBeenCalledOnce();
+});
+
+it("ends after one second without fresh capture but disables the watchdog while muted", async () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const onFailure = vi.fn();
+  await start({ onFailure }).ready;
+  audio.startCapture();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  audio.setCapture(false);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(onFailure).not.toHaveBeenCalled();
+  audio.setCapture(true);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(onFailure).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onFailure).toHaveBeenCalledExactlyOnceWith("audio_stalled");
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it.each(["sustained capture stall", "backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {
+  const onFailure = vi.fn();
+  const onCapture = vi.fn(() => false);
+  await start({ onFailure, onCapture }).ready;
+  audio.startCapture();
+  if (cause === "sustained capture stall") captured({ capturedAt: -1 });
+  if (cause === "backpressure") captured();
+  if (cause === "track ended") track.dispatchEvent(new Event("ended"));
+  if (cause === "page exit") windowRef.dispatchEvent(new Event("pagehide"));
+  expect(onFailure).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(captureNode().port.close).toHaveBeenCalledOnce();
+  expect(playbackNode().port.close).toHaveBeenCalledOnce();
+  captured();
+  expect(onCapture).toHaveBeenCalledTimes(cause === "backpressure" ? 1 : 0);
+  audio.stop();
+  expect(track.stop).toHaveBeenCalledOnce();
+});

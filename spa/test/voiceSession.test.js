@@ -1,0 +1,104 @@
+import { expect, it, vi } from "vitest";
+import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
+
+function fixture({ schema = async () => [], current = () => true, openStream } = {}) {
+  const calls = [];
+  const audioReady = Promise.withResolvers();
+  const audio = {
+    ready: audioReady.promise, setCapture: vi.fn((open) => calls.push(["capture", open])),
+    play: vi.fn(() => true), cut: vi.fn(), heardPrefix: vi.fn(() => 48), stop: vi.fn(),
+  };
+  const stream = {
+    setInputGate: vi.fn((open) => { calls.push(["gate", open]); return true; }), setHold: vi.fn(), interrupt: vi.fn(),
+    sendAudio: vi.fn((_pcm, current) => current()), consumed: vi.fn(() => true), close: vi.fn(),
+  };
+  const audioStart = vi.fn(() => audio);
+  const open = vi.fn(() => openStream?.() ?? Promise.resolve(stream));
+  const abort = new AbortController();
+  let send = false;
+  const session = connectVoiceSession({
+    authority: { current, open },
+    startAudio: audioStart, canSend: () => send, signal: abort.signal,
+    schema, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
+  });
+  return { audio, audioStart, audioReady, open, stream, session, calls, abort, sending: (value) => { send = value; } };
+}
+
+it("requests audio in the gesture and loads tool definitions before the provider opens", async () => {
+  const schema = vi.fn(async () => [{ name: "read" }]);
+  const { audioStart, audioReady, open, session } = fixture({ schema });
+  expect(audioStart).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+  audioReady.resolve();
+  await session.ready;
+  expect(open.mock.calls[0][0]).toMatchObject({ tools: [{ name: "read" }],
+    onToolCall: expect.any(Function), onToolRetired: expect.any(Function) });
+});
+
+it("closes capture first and rechecks controller intent at the final audio send", async () => {
+  const { audioStart, audioReady, stream, session, calls, sending } = fixture();
+  audioReady.resolve();
+  await session.ready;
+  const { onCapture } = audioStart.mock.calls[0][0];
+  const current = () => true;
+  expect(onCapture(new Uint8Array(), current)).toBe(true);
+  expect(stream.sendAudio).not.toHaveBeenCalled();
+  sending(true);
+  session.capture(true);
+  onCapture(new Uint8Array(), current);
+  const pending = stream.sendAudio.mock.calls[0][1];
+  expect(pending()).toBe(true);
+  sending(false);
+  session.capture(false);
+  expect(pending()).toBe(false);
+  expect(calls).toEqual([["gate", true], ["capture", true], ["capture", false], ["gate", false]]);
+});
+
+it("does not open voice if Stop wins while the tool schema is being read", async () => {
+  const schema = Promise.withResolvers();
+  const { abort, audio, audioReady, open, session } = fixture({ schema: () => schema.promise });
+  audioReady.resolve();
+  abort.abort();
+  session.close();
+  schema.resolve([]);
+  await expect(session.ready).rejects.toThrow();
+  expect(open).not.toHaveBeenCalled();
+  expect(audio.stop).toHaveBeenCalledOnce();
+});
+
+it("does not request a microphone without current provider authority", () => {
+  expect(() => fixture({ current: () => false })).toThrow("voice_unavailable");
+});
+
+it("releases a late stream after authority ends during admission", async () => {
+  const opened = Promise.withResolvers();
+  let active = true;
+  const { audioReady, session, stream, open } = fixture({
+    current: () => active, openStream: () => opened.promise,
+  });
+  audioReady.resolve();
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  active = false;
+  opened.resolve(stream);
+  await session.ready;
+  expect(stream.close).toHaveBeenCalledOnce();
+});
+
+it("keeps input live during playback and forwards the played prefix at a cut", async () => {
+  const { audio, audioStart, audioReady, open, session, stream, sending } = fixture();
+  audioReady.resolve();
+  await session.ready;
+  sending(true);
+  const incoming = open.mock.calls[0][0];
+  const outgoing = audioStart.mock.calls[0][0];
+  const pcm = new Uint8Array(1920);
+  expect(incoming.onAudio(pcm, 3, { turn: 2, start: 0 })).toBe(true);
+  expect(outgoing.onCapture(pcm, () => true)).toBe(true);
+  expect(audio.play).toHaveBeenCalledWith(pcm, 3, { turn: 2, start: 0 });
+  expect(incoming.onCut(2)).toBe(48);
+  expect(audio.cut).toHaveBeenCalledOnce();
+  expect(outgoing.onConsumed(3, false, 48)).toBe(true);
+  expect(stream.consumed).toHaveBeenCalledWith(3, false, 48);
+  outgoing.onBargeIn();
+  expect(stream.interrupt).toHaveBeenCalledOnce();
+});

@@ -30,6 +30,9 @@ import { installMarkdownMermaid } from "./core/markdownMermaid.js";
 import { installMarkdownImages } from "./core/markdownImages.js";
 import { configureHttpManifest, restoreHttpConnections } from "./core/httpConnections.js";
 import { mountHostedTransportNotice } from "./core/hostedTransportNotice.js";
+import { voiceController } from "./core/voiceAgent/controller.js";
+import { mountVoiceControls } from "./core/voiceAgent/controls.js";
+import { mountVoiceRuntime } from "./core/voiceAgent/runtime.js";
 import { resumeAddByUrl } from "./sheets/addByUrl.js";
 import httpManifest from "../../fixtures/api/http/resource-manifest.json";
 
@@ -76,6 +79,8 @@ if (location.pathname.startsWith("/app")) {
 // route reads it, and its approve screen opens over whatever the page shows.
 watchPairLinks(window, openPairingLink);
 initRouter();
+mountVoiceControls(voiceController);
+mountVoiceRuntime();
 void mountDeviceFilterCache();
 // Load captures saved by earlier builds so they can flush after connection.
 initCompose();

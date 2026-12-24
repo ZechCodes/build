@@ -119,7 +119,7 @@ describe("mountKeyBar", () => {
     window.visualViewport = { height: 460, offsetTop: 0, addEventListener() {}, removeEventListener() {} };
     window.innerHeight = 800;
     setup();
-    expect(bar().style.transform).toBe("translateY(-340px)");
+    expect(bar().style.transform).toBe("translateY(calc(var(--voice-keyboard-inset, 0px) - 340px))");
     delete window.visualViewport;
   });
 

@@ -1883,6 +1883,47 @@ invalidates pending tickets, fences pending and active upgrades, and joins
 or aborts their listener tasks within the existing five-second teardown.
 Recovery after restart requires fresh verification and a new Opening.
 
+### Experimental Voice WebSocket
+
+The dev bridge mounts voice only when its state root contains an enabled,
+owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
+the desktop header and in the phone tray. The account opts in and selects its
+inference device and model in App settings → Voice agent. Start uses the
+current greeted HTTPS Opening for that saved device and model. The Opening advertises a separate Voice WSS descriptor
+only to an interactive owner with read and write scopes.
+
+A dedicated one-use ticket binds the credential, Opening, and initiating
+Origin. The bridge reserves the voice socket and model slot before spending
+the ticket. The stream follows a freshly verified rotation of the same identity
+with both scopes. Revocation, Stop, and Opening retirement end the stream.
+Voice tool negotiation uses `voice.tools.v1`. The client can include a
+bounded tool schema in the ticket request. The provider confirms that exact
+schema before the bridge accepts audio. Tool calls carry complete arguments,
+a call ID, and a 12-second browser work budget. The budget pauses while the
+user reads or types in a confirmation. EdgeIn tool sessions request and verify
+a 300-second provider timeout. The bridge retires its call ID after 295 seconds
+or on cancellation, and forwards at most one final result for each live call.
+The SPA checks saved permissions before dispatch.
+The adapter connects to the configured IPv4 loopback port and keeps media
+in small queues off the app mutex, RPC, sync, and terminals. It does not log
+or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.
+Processes under the bridge’s OS account can reach the raw provider port, so
+the proof is limited to the verified lab runtime.
+
+The capture worklet has three 40 ms transfer buffers. It drops samples when the
+pool is exhausted, and the browser discards capture older than 120 ms. The
+bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
+25.25 blocks/s with a three-block burst. Dropped input advances validated wire
+positions without adding a provider queue. The forwarding rate accommodates a
+capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
+of control headroom.
+
+The bridge paces provider output, and the browser can retain eleven 40 ms
+playback blocks (440 ms) to play a delayed delivery burst in order. Excess
+output is dropped and interruption clears pending playback. The rendered prefix
+stops at the first gap. One second without fresh capture, playback progress
+while audio is queued, or progress on a blocked send ends voice.
+
 ### Wire versioning and capabilities
 
 Secret attachment wire 3.36.0 (#1003) registers sealed uploads, metadata
@@ -1900,7 +1941,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.62.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.65.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.65.0 adds `voice.tools.v1` to authorized Voice WSS Openings for optional
+  tool calls (#1890).
+  3.64.0 advertises `tasks.file` and its optional HTTP resource for
+  retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
+  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
   3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
   `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
   on task records, task summaries, Inbox rows and agent digests. It also adds
@@ -3079,6 +3125,18 @@ clear uses the same receipt with an empty descriptor list. Project or row
 deletion retains the operation identity and removes the descriptors.
 Only a fresh result carries the observation used for post-commit publication
 and assignment. Ordinary task calls with no secret intent remain receipt-free.
+
+#### Voice filing receipts (#1892)
+
+`tasks.file` uses the tracker creation validator and the observed receipt
+writer. A verified device-user Opening scopes the UUID to its device.
+The project, normalized title and normalized body determine replay equality.
+One FULL transaction writes the backlog task, its `created` event with
+`source: "voice"`, and the immutable task ID and number receipt. Only the
+fresh commit publishes task changes. A receipt-only request reads that
+identity without writing. Its `receipt_incarnation` uses the database sync
+incarnation, which persists through normal restarts and rotates with store
+replacement, an explicit restore or an incompatible sync definition.
 
 #### Task secret stage storage (#1278)
 

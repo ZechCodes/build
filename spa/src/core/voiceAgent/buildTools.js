@@ -1,0 +1,182 @@
+import { App } from "../../appState.js";
+import { isDotenvPath } from "../secrets.js";
+import { bindVoiceSelectionSharing } from "./selectionShare.js";
+import { readVoiceSettings } from "./settings.js";
+import { onBridgeGreeted } from "../changeEvents.js";
+import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
+import { ACTION_TOOL_PLANS } from "./actionTools.js";
+import { notifyError, notifySuccess } from "../notify.js";
+import { createBuildVoiceDispatch } from "./buildDispatch.js";
+import { createVoiceContext, displayText, publicRow, voiceDeviceName } from "./context.js";
+import { voiceController } from "./controller.js";
+import { cachedRequestRows } from "./dataReads.js";
+import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
+import { createVoicePolicy } from "./policy.js";
+import { READ_TOOL_PLANS } from "./readTools.js";
+import { resolveVoiceTarget, sameVoiceTarget, voiceHandles } from "./resolve.js";
+import { createVoiceConfirmations } from "./toolPreview.js";
+import { VOICE_TOOLS } from "./toolDefinitions.js";
+
+const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
+  create_task(args, directory, lifetime, account, filings) {
+    const { row, code } = directory.resolve(args, ["projects"]);
+    return row ? taskFilingPlan(args, row, directory, lifetime, account, filings) : { error: code };
+  },
+};
+const definitions = new Map(VOICE_TOOLS.map((tool) => [tool.name, tool]));
+const withTasks = new Set(["get_context", "find_tasks", "find_conversations", "status", "read_task",
+  "read_review", "list_requests", "navigate", "open_request", "answer_request", "submit_verdict"]);
+
+const cover = {
+  projects: (info) => info.projectsKnown,
+  workspaces: (info) => info.projectsKnown && info.workspacesKnown,
+  tasks: (info) => info.projectsKnown && info.tasksKnown,
+  agents: (info) => info.agentsKnown,
+};
+
+const allowedDevice = (row, info) => info.devices.some(({ id }) => id === row.target.deviceId);
+
+function selectRows(info, kinds, remembered) {
+  const rows = kinds.flatMap((kind) => info.sources[kind]);
+  if (!kinds.includes("tasks")) return rows;
+  const projects = new Set(info.sources.projects.map(({ target }) => JSON.stringify([target.deviceId, target.projectId])));
+  const extra = [...remembered.values()].filter(({ target }) => projects.has(JSON.stringify([target.deviceId, target.projectId])));
+  return [...rows, ...extra];
+}
+
+function rememberRow(remembered, row) {
+  if (remembered.size < 64) remembered.set(row.key, row);
+}
+
+async function directoryFor({ context, settings, handles, remembered, preview, confirm, lifetime, tasks }) {
+  const info = await context.directory(settings, { tasks });
+  const { revision } = lifetime;
+  let allRequests;
+  const requests = () => allRequests ??= cachedRequestRows(info.sources.tasks, info.taskLists);
+  const describe = (row) => publicRow(row, handles, revision);
+  const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
+
+  function resolve(args, kinds) {
+    const all = selectRows(info, kinds, remembered);
+    const rows = args.device ? all.filter((row) => row.device.toLowerCase() === args.device.toLowerCase()) : all;
+    const complete = kinds.every((kind) => cover[kind](info));
+    return resolveVoiceTarget(args, { rows, complete, handles, revision });
+  }
+
+  async function currentRow(expected) {
+    const next = await context.directory(settings, { tasks: tasks || expected.kind === "task" });
+    if (!lifetime.current() || !allowedDevice(expected, next)) return null;
+    if (expected.kind === "request") {
+      const rows = await cachedRequestRows(next.sources.tasks, next.taskLists);
+      return rows.find((row) => sameVoiceTarget(expected, row));
+    }
+    return selectRows(next, Object.keys(cover), remembered).find((row) => sameVoiceTarget(expected, row));
+  }
+
+  async function request(handle) {
+    return resolveVoiceTarget({ handle }, { handles, revision, rows: await requests() }).row;
+  }
+
+  return { ...info, scopeLabel, describe, resolve, currentRow, requests, request, confirm,
+    remember: (row) => rememberRow(remembered, row),
+    choose: (found) => found.choices.length ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
+      choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
+  };
+}
+
+const resultText = Object.freeze({
+  opened: "Opened", looked_up: "Looked up", answered: "Replied to", delivered: "Delivered to",
+  queued: "Queued message to", verdict_queued: "Queued review verdict for",
+});
+
+const failureText = Object.freeze({
+  request_changed: "The request changed before Build could reply.",
+  review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
+  stale: "The target or voice settings changed before Build could complete the action.",
+});
+
+function report(plan, result) {
+  if (result.error) {
+    notifyError(`Voice action could not finish · ${plan.target}`, failureText[result.error]);
+  } else if (result.status === "filed") {
+    notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
+  } else if (result.status === "unknown" && plan.reportUnknown !== false) {
+    notifyError("Voice action outcome unknown", plan.target);
+  } else if (resultText[result.status]) {
+    notifySuccess(`${resultText[result.status]} ${plan.target}`);
+  }
+}
+
+const selectionItem = () => App.viewingContext.snapshot()?.items.find((item) =>
+  item.kind === "selection" && !item.unsaved && !isDotenvPath(item.path));
+
+function canShareOn(deviceId, settings) {
+  return deviceId === settings.provider?.deviceId || settings.shareAcrossDevices;
+}
+
+function bindSelection(account, context, liveSession) {
+  const available = () => Boolean(liveSession() && voiceController.state().connection === "live" && selectionItem());
+  const stillHere = (session, revision) => session === liveSession() && context.revision() === revision;
+  return bindVoiceSelectionSharing({
+    available,
+    async share() {
+      const session = liveSession();
+      const selection = selectionItem();
+      if (!session || !selection || !available()) return;
+      const revision = context.revision();
+      const deviceId = App.route?.deviceId;
+      const settings = await readVoiceSettings(account).catch(() => null);
+      if (!settings?.enabled || !stillHere(session, revision)) return;
+      if (!canShareOn(deviceId, settings)) {
+        notifyError("Voice can only share a selection from the inference device");
+        return;
+      }
+      session.selection = { revision, deviceId, text: displayText(selection.text, 650) };
+      notifySuccess(`Selection shared with voice on ${voiceDeviceName(settings.provider?.deviceId)}`);
+    },
+  });
+}
+
+export function mountBuildVoiceTools(account) {
+  const context = createVoiceContext();
+  const { preview, confirm } = createVoiceConfirmations(account);
+  const filings = createVoiceFilingRecovery(account);
+  const reconcile = (deviceId) => { void filings.reconcile(deviceId).catch(() => {}); };
+  const stopReconciling = onBridgeGreeted(reconcile);
+  reconcile();
+  let session;
+  const stopSelection = bindSelection(account, context, () => session);
+  const prepare = async (name, args, settings, lifetime) => {
+    const held = session;
+    if (!held || !lifetime.current() || !Object.hasOwn(toolPlans, name)) return { error: "unavailable" };
+    if (held.revision !== lifetime.revision) {
+      held.revision = lifetime.revision;
+      held.remembered.clear();
+      held.selection = null;
+    }
+    const directory = await directoryFor({ context, settings, preview, confirm, lifetime, tasks: withTasks.has(name), ...held });
+    if (held.selection?.revision === lifetime.revision && held.selection.deviceId === App.route?.deviceId) {
+      directory.sharedSelection = held.selection.text;
+    }
+    return lifetime.current() ? toolPlans[name](args, directory, lifetime, account, filings) : { error: "stale" };
+  };
+  const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
+    prepare, preview, report, revision: context.revision, definitions });
+  const tools = async ({ signal }) => {
+    const held = { handles: voiceHandles(), remembered: new Map(), revision: context.revision() };
+    session = held;
+    signal.addEventListener("abort", () => { if (session === held) session = null; }, { once: true });
+    const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });
+    const offered = await policy.offered([...definitions.keys()]);
+    return offered.map((name) => definitions.get(name));
+  };
+  voiceController.setToolCallHandler(handler, { tools });
+  return () => {
+    session = null;
+    voiceController.setToolCallHandler(null);
+    context.dispose();
+    stopReconciling();
+    filings.dispose();
+    stopSelection();
+  };
+}

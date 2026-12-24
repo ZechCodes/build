@@ -1,0 +1,204 @@
+import { claimSurface, releaseSurface } from "../openSurface.js";
+import { PHONE_UP_TO } from "../layoutModel.js";
+import { canShareVoiceSelection, shareVoiceSelection } from "./selectionShare.js";
+import { voiceErrorMessage } from "./status.js";
+
+const WIDTH_QUERY = `(max-width: ${PHONE_UP_TO}px)`;
+const modifierCodes = /^(Alt|Control|Meta|Shift)(Left|Right)$/u;
+const modifiers = [
+  ["ctrlKey", "Ctrl"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "⌘"],
+];
+
+function shortcutName(shortcut) {
+  if (!shortcut) return "Set shortcut";
+  const parts = modifiers.filter(([property]) => shortcut[property]).map(([, label]) => label);
+  return [...parts, shortcut.code.replace(/^(Key|Digit)(?=[A-Z0-9]$)/u, "")].join("+");
+}
+
+function menuButton(label, action, { pressed, primary = false } = {}) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = primary ? "btn primary" : "btn";
+  button.textContent = label;
+  if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));
+  button.onclick = action;
+  return button;
+}
+
+function description(text) {
+  const node = document.createElement("p");
+  node.textContent = text;
+  return node;
+}
+
+function providerDisclosure(destination) {
+  if (!destination) return null;
+  const model = destination.model ? ` (${destination.model})` : "";
+  const host = destination.hostname ? ` at ${destination.hostname}` : "";
+  const trust = destination.trust === "hosted"
+    ? "Cloudflare terminates hosted HTTPS and can read voice audio and text."
+    : `The personal HTTPS endpoint${host} terminates TLS and can read voice audio and text.`;
+  return description(`Voice uses ${destination.label}${model}. ${trust}`);
+}
+
+function place(element, trigger) {
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop || 0;
+  const height = viewport?.height || window.innerHeight;
+  const anchor = trigger.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  const phone = window.matchMedia(WIDTH_QUERY).matches;
+  const targetTop = phone ? anchor.top - box.height - 8 : anchor.bottom + 8;
+  element.style.maxHeight = `${Math.max(0, height - 16)}px`;
+  element.style.left = `${Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8))}px`;
+  element.style.top = `${Math.max(top + 8, Math.min(targetTop, top + height - box.height - 8))}px`;
+}
+
+function changeOpenMode(panel, controller, close) {
+  panel.replaceChildren(description("Switch to open mic? Your microphone can send audio whenever this session is live."),
+    menuButton("Switch to open mic", () => {
+      controller.setMode("open");
+      close(true);
+    }, { primary: true }),
+    menuButton("Cancel", () => close(true)));
+  panel.querySelector("button").focus();
+}
+
+function addShortcutControls(row, controller, repaint) {
+  const button = menuButton(shortcutName(controller.state().shortcut), () => {
+    button.textContent = "Press a keyboard shortcut";
+    button.dataset.recordingShortcut = "";
+  });
+  button.onkeydown = (event) => {
+    if (!("recordingShortcut" in button.dataset) || !event.code || event.repeat || event.isComposing) return;
+    if (event.key === "Escape" || event.key === "Tab" || modifierCodes.test(event.code)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const shortcut = Object.fromEntries(modifiers.map(([property]) => [property, event[property]]));
+    controller.setShortcut({ ...shortcut, code: event.code });
+    repaint();
+  };
+  row.append(button);
+  if (controller.state().shortcut) row.append(menuButton("Clear shortcut", () => {
+    controller.setShortcut(null);
+    repaint();
+  }));
+}
+
+function inputMenu(panel, controller, close) {
+  const { mode, muted } = controller.state();
+  const modes = document.createElement("div");
+  modes.className = "voice-menu-actions";
+  const select = (next) => {
+    if (mode === next) { close(true); return; }
+    if (next === "open") { changeOpenMode(panel, controller, close); return; }
+    controller.setMode(next);
+    close(true);
+  };
+  modes.append(menuButton("Open mic", () => select("open"), { pressed: mode === "open" }),
+    menuButton("Push to talk", () => select("ptt"), { pressed: mode === "ptt" }));
+  const heading = description("Keyboard shortcut");
+  heading.className = "voice-menu-heading";
+  const row = document.createElement("div");
+  row.className = "voice-menu-actions";
+  addShortcutControls(row, controller, () => { inputMenu(panel, controller, close); panel.querySelector(".voice-menu-heading + div button").focus(); });
+  panel.replaceChildren(modes, menuButton(muted ? "Unmute microphone" : "Mute microphone", () => {
+    controller.setMuted(!muted);
+    close(true);
+  }), heading, row);
+  if (canShareVoiceSelection()) panel.append(menuButton("Share selected text with voice", () => {
+    void shareVoiceSelection();
+    close(true);
+  }));
+}
+
+const actionHtml = {
+  start: ["Start voice", "Start voice"],
+  error: ["Voice session", "Retry voice"],
+  settings: ["Voice input settings", ""],
+};
+
+function startMenu(panel, controller, kind, close) {
+  const state = controller.state();
+  const disclosure = providerDisclosure(state.destination);
+  if (kind === "error") panel.append(description(voiceErrorMessage(state.error) || "The voice session ended."));
+  if (disclosure) panel.append(disclosure);
+  const row = document.createElement("div");
+  row.className = "voice-menu-actions";
+  const start = (takeover = false) => {
+    close(true);
+    void controller.start({ takeover, destination: state.destination });
+  };
+  if (state.canStart !== false) row.append(menuButton(actionHtml[kind][1], () => start(), { primary: true }));
+  if (state.canTakeOver) row.append(menuButton("End the other session and start here", () => start(true)));
+  row.append(menuButton("Cancel", () => close(true)));
+  panel.append(row);
+}
+
+export function createVoiceMenu(controller, allowed) {
+  let panel;
+  let anchor;
+  let listeners;
+  const surface = { element: () => panel, close: () => close() };
+
+  function close(restoreFocus = false) {
+    if (!panel) return;
+    const canRestore = panel.contains(document.activeElement) || document.activeElement === document.body;
+    listeners.abort();
+    panel.remove();
+    releaseSurface(surface);
+    if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "false");
+    if (restoreFocus && canRestore && anchor.isConnected && !anchor.closest("[hidden], [inert]")) {
+      anchor.focus({ preventScroll: true });
+    }
+    panel = anchor = null;
+  }
+
+  function outside(event) {
+    if (!panel?.contains(event.target) && !anchor?.contains(event.target)) close();
+  }
+
+  function onKeyDown(event) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    close(true);
+  }
+
+  function open(kind, trigger) {
+    if (!allowed()) return;
+    if (anchor === trigger) { close(true); return; }
+    close();
+    if (kind === "start" && !controller.state().destination) {
+      void controller.start();
+      return;
+    }
+    claimSurface(surface);
+    anchor = trigger;
+    if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "true");
+    panel = document.createElement("div");
+    panel.className = "voice-popup";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", actionHtml[kind][0]);
+    panel.dataset.keepsPanel = "";
+    if (kind === "settings") inputMenu(panel, controller, close);
+    else startMenu(panel, controller, kind, close);
+    document.body.append(panel);
+    const opened = panel;
+    const position = () => { if (panel === opened) place(opened, trigger); };
+    position();
+    panel.querySelector("button")?.focus({ preventScroll: true });
+    listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const size = new ResizeObserver(position);
+    size.observe(panel);
+    listeners.signal.addEventListener("abort", () => size.disconnect(), { once: true });
+    document.addEventListener("pointerdown", outside, options);
+    document.addEventListener("keydown", onKeyDown, { ...options, capture: true });
+    window.addEventListener("resize", position, options);
+    window.visualViewport?.addEventListener("resize", position, options);
+    window.visualViewport?.addEventListener("scroll", position, options);
+  }
+
+  return { open, close, isOpen: () => Boolean(panel), contains: (target) => Boolean(panel?.contains(target)) };
+}

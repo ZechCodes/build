@@ -59,14 +59,11 @@ impl SecretTaskCreate {
 
     fn replay(&self) -> Result<Value, String> {
         self.store
-            .task_secret_reader()
-            .and_then(|mut reader| {
-                reader.read(|snapshot| {
-                    let Some(accepted) = snapshot.replay_task_secret_write(&self.request)? else {
-                        return Ok(Value::Null);
-                    };
-                    self.replay_reply(snapshot, accepted)
-                })?
+            .read_task_receipt(|snapshot| {
+                let Some(accepted) = snapshot.replay_task_secret_write(&self.request)? else {
+                    return Ok(Value::Null);
+                };
+                self.replay_reply(snapshot, accepted)
             })
             .map_err(task_secret_store_message)
     }

@@ -55,6 +55,7 @@ import { trackBridgeUpdateDevices } from "./core/bridgeUpdates.js";
 import { resetWriteOperationRuntime } from "./core/writeOperationRuntime.js";
 import { wipePendingOperations } from "./core/writeOperationCache.js";
 import { resetHttpConnections } from "./core/httpConnections.js";
+import { resetVoiceRuntime } from "./core/voiceAgent/runtime.js";
 
 // Which machines the rail lists (core/deviceFilter.js). Minted here, beside the
 // pick, because this is where both are read off the browser at boot.
@@ -82,6 +83,7 @@ export const DEVICE_FILTER_KEY = "build.deviceFilter";
  */
 export function resetApplication() {
   App.accountEpoch += 1;
+  resetVoiceRuntime();
   App.deviceTransportPolicy = null;
   App.devices = [];
   resetHttpConnections();
@@ -259,22 +261,25 @@ function uncoverPage(left) {
 
 /** The moves that leave the page alone: opening the Device dialog over it, and
  *  following a link in the dialog to that same page. Undefined for the rest. */
-function moveOverPage(route, { trigger, beforeCommit, automaticReviewOpening } = {}) {
+function moveOverPage(route, { trigger, beforeCommit, automaticReviewOpening, authorize } = {}, attempt) {
   const opens = isDeviceDashboard(route);
   const returns = isOnDeviceDialog() && !automaticReviewOpening && hashFromRoute(route) === pageHash();
   if (!opens && !returns) return undefined;
-  if (beforeCommit?.() === false) return false;
-  if (returns) closeDeviceDialog();
-  else {
-    pushDeviceDialog(hashFromRoute(route), trigger);
-    queueMicrotask(settleDeviceDialog); // once the view that navigated has settled
-  }
-  return true;
+  const commit = () => {
+    if (attempt !== routeAttempt || beforeCommit?.() === false) return false;
+    if (returns) closeDeviceDialog();
+    else {
+      pushDeviceDialog(hashFromRoute(route), trigger);
+      queueMicrotask(settleDeviceDialog); // once the view that navigated has settled
+    }
+    return true;
+  };
+  return authorize ? authorize(commit) : commit();
 }
 
 export function go(route, options) {
   const attempt = ++routeAttempt;
-  const moved = moveOverPage(route, options);
+  const moved = moveOverPage(route, options, attempt);
   if (moved !== undefined) return moved;
   if (chatSubviewTransition(App.route, route)) {
     if (options?.beforeCommit?.() === false) return false;
@@ -282,6 +287,11 @@ export function go(route, options) {
     return true;
   }
   const guard = App.routeLeaveGuard;
+  if (options?.authorize) {
+    const commit = () => attempt === routeAttempt && commitRoute(route, options);
+    const authorized = () => options.authorize(commit);
+    return guard ? mayLeaveRoute().then((allowed) => allowed && authorized()) : authorized();
+  }
   if (!guard) return commitRoute(route, options);
   return mayLeaveRoute().then((allowed) => {
     const current = allowed && attempt === routeAttempt;

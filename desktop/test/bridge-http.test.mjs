@@ -314,7 +314,12 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   const prior = JSON.parse(readFileSync(new URL("../../fixtures/api/history/verbs-3.55.json", import.meta.url)));
   assert.equal(prior.api_version, "3.55.0");
   assert.ok(!prior.capabilities.includes("inbox.messageFacts"));
-  assert.equal(greeting.api_version, "3.62.0");
+  assert.equal(greeting.api_version, "3.65.0");
+  const filing = JSON.parse(readFileSync(new URL("../../fixtures/api/verbs-3.64.json", import.meta.url)));
+  assert.equal(filing.api_version, "3.64.0");
+  assert.ok(filing.verbs.includes("tasks.file"));
+  assert.ok(filing.capabilities.includes("tasks.file"));
+  assert.ok(greeting.capabilities.includes("tasks.file"));
   assert.ok(greeting.capabilities.includes("inbox.messageFacts"));
   assert.ok(greeting.capabilities.includes("tasks.waitingOnReviewApproval"));
   assert.ok(greeting.capabilities.includes("webhooks.v1"));
@@ -328,7 +333,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
   assert.ok(release.capabilities.includes("tasks.secretAttachments"));
   const operationId = "tasks_secretDetail";
   const optionalOperations = [operationId, "secrets_inventory", "secrets_edit", "project_set_task_stall_thresholds",
-    "tasks_dismiss_ask", "thread_dismiss_failed"];
+    "tasks_dismiss_ask", "thread_dismiss_failed", "tasks_file"];
   const baseline = current.operations.filter((operation) => !optionalOperations.includes(operation.operationId));
   const legacyIds = baseline.map((operation) => operation.operationId);
   const releasedGreeting = { ...greeting, api_version: release.api_version, capabilities: release.capabilities };
@@ -342,6 +347,7 @@ test("desktop opens legacy, read-only and released task detail inventories", asy
     [current.operations, current.transport.operation_ids, releasedGreeting],
     [current.operations, current.transport.operation_ids.filter((id) => !["tasks_dismiss_ask", "thread_dismiss_failed"].includes(id)), stalled],
     [current.operations, current.transport.operation_ids.filter((id) => id !== "thread_dismiss_failed"), predecessor],
+    [current.operations, current.transport.operation_ids, filing],
     [current.operations, legacyIds, greeting],
     [baseline, current.transport.operation_ids, greeting],
     [current.operations, current.transport.operation_ids, greeting],

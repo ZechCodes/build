@@ -211,9 +211,13 @@ function watchReplica() {
 // ─── Records ─────────────────────────────────────────────────────────────────
 
 /** Read one record: `{ at, value, … }`, or undefined. */
-export async function readUiRecord(address) {
+export async function readUiRecord(address, { strict = false } = {}) {
   await watchReplica();
-  return database.read("readonly", (store) => store.get(recordKey(address)));
+  const get = (store) => store.get(recordKey(address));
+  if (!strict) return database.read("readonly", get);
+  const outcome = await database.transact("readonly", get, false);
+  if (!outcome.committed) throw new Error("Local settings could not be read.");
+  return outcome.result;
 }
 
 /** Capture this device's drafts before asking for their owners. Never infer
@@ -384,7 +388,7 @@ export function subscribeUiRecords(prefixAddress, listener) {
 }
 
 /** Account reset erases UI state and HTTPS grant hints. Only the account-keyed
- *  device address, paired fingerprint, transport choice and disclosure acknowledgement survive. */
+ *  device address, paired fingerprint, transport choice, disclosure and voice preferences survive. */
 export function wipeUiRecords() {
   wipes += 1;
   return database.write((store) => {
@@ -392,7 +396,7 @@ export function wipeUiRecords() {
     scan.onsuccess = () => {
       const cursor = scan.result;
       if (!cursor) return;
-      const settings = retainedHttpSettings(cursor) || retainedHostedNotice(cursor);
+      const settings = retainedHttpSettings(cursor) || retainedHostedNotice(cursor) || retainedVoiceSettings(cursor);
       if (settings) cursor.update(settings);
       else cursor.delete();
       cursor.continue();
@@ -425,4 +429,10 @@ function validRetainedAddress(value) {
   return value && typeof value.deviceId === "string" && value.deviceId.length <= 128
     && typeof value.origin === "string" && value.origin.length <= 2048 && ["http", "webrtc"].includes(value.selected)
     && (value.fingerprint === undefined || typeof value.fingerprint === "string" && value.fingerprint.length <= 128);
+}
+
+function retainedVoiceSettings(cursor) {
+  const [device, account, kind, sub] = partsOfKey(cursor.key);
+  if (!device && account && kind === "ui-voice-agent" && sub === "account%3A") return cursor.value;
+  return null;
 }

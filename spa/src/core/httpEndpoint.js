@@ -47,6 +47,7 @@ export function httpFailure(code, uncertain = false) {
     stream_reset: "Live updates ended. Reconnecting and refreshing current state…",
     unsupported: "This bridge does not provide all required HTTP operations. Use WebRTC or update the bridge.",
     desktop_update_required: "Update the Build desktop app to use this HTTPS connection.",
+    voice_unavailable: "Voice requires a supported HTTPS Opening on this device.",
     terminal_update_required: "Update the Build bridge or desktop app to use HTTPS terminals.",
     timeout: "The HTTPS bridge did not answer before the deadline.",
     network_error: "Could not reach the bridge or verify its HTTPS connection.",

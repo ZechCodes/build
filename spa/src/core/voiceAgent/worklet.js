@@ -1,0 +1,236 @@
+const PCM_RATE = 24_000;
+const BLOCK_SAMPLES = 960;
+const CAPTURE_BLOCKS = 3;
+const PLAYBACK_BLOCKS = 11;
+const CAPTURE_STALL_SECONDS = 1;
+const SAMPLE_BYTES = 2;
+const METER_INTERVAL = Math.round(sampleRate / 100);
+const FILTER_TAPS = 31;
+
+// Low-pass the native capture stream before decimating to provider PCM.
+function lowPass() {
+  const taps = new Float32Array(FILTER_TAPS);
+  const center = (FILTER_TAPS - 1) / 2;
+  const cutoff = 0.41 * PCM_RATE / sampleRate;
+  let total = 0;
+  for (let i = 0; i < taps.length; i++) {
+    const x = i - center;
+    const sinc = x ? Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x) : 2 * cutoff;
+    taps[i] = sinc * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (taps.length - 1)));
+    total += taps[i];
+  }
+  return taps.map((tap) => tap / total);
+}
+
+class CaptureResampler {
+  taps = sampleRate > PCM_RATE ? lowPass() : null;
+  history = new Float32Array(FILTER_TAPS);
+  position = 0;
+  last = 0;
+  phase = 0;
+
+  reset() {
+    this.position = 0;
+    this.last = 0;
+    this.phase = 0;
+    this.history.fill(0);
+  }
+
+  filter(sample) {
+    if (!this.taps) return sample;
+    this.history[this.position] = sample;
+    let index = this.position;
+    let filtered = 0;
+    for (const tap of this.taps) {
+      filtered += tap * this.history[index];
+      index = index === 0 ? this.history.length - 1 : index - 1;
+    }
+    this.position = (this.position + 1) % this.history.length;
+    return filtered;
+  }
+
+  append(sample, emit) {
+    const next = this.filter(sample);
+    this.phase += PCM_RATE;
+    while (this.phase >= sampleRate) {
+      this.phase -= sampleRate;
+      emit(next + (this.last - next) * this.phase / PCM_RATE);
+    }
+    this.last = next;
+  }
+}
+
+class VoiceCapture extends AudioWorkletProcessor {
+  active = false;
+  generation = 0;
+  cursor = 0;
+  energy = 0;
+  block = null;
+  lastPostedAt = 0;
+  resampler = new CaptureResampler();
+  free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      if (data.kind === "gate") this.gate(data.enabled, data.generation);
+      if (data.kind === "recycle") this.free.push(data.buffer);
+    };
+  }
+
+  gate(enabled, generation) {
+    if (generation <= this.generation) return;
+    this.generation = generation;
+    this.active = enabled;
+    this.lastPostedAt = currentTime;
+    this.resampler.reset();
+    if (this.block) this.free.push(this.block.buffer);
+    this.block = null;
+    this.cursor = 0;
+    this.energy = 0;
+  }
+
+  writeSample = (sample) => {
+    if (!this.active) return;
+    if (!this.block) {
+      const buffer = this.free.pop();
+      if (!buffer) return;
+      this.block = new DataView(buffer);
+    }
+    const value = Math.max(-1, Math.min(1, sample));
+    this.energy += value * value;
+    this.block.setInt16(this.cursor * SAMPLE_BYTES, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+    this.cursor += 1;
+    if (this.cursor !== BLOCK_SAMPLES) return;
+    const buffer = this.block.buffer;
+    const level = Math.sqrt(this.energy / BLOCK_SAMPLES);
+    this.block = null;
+    this.cursor = 0;
+    this.energy = 0;
+    this.lastPostedAt = currentTime;
+    this.port.postMessage({
+      kind: "capture", buffer, level, capturedAt: currentTime, generation: this.generation,
+    }, [buffer]);
+  };
+
+  captureHasCredit() {
+    if (this.block || this.free.length) return true;
+    // The renderer can briefly fall behind during a repaint. Drop this quantum
+    // at the source and resume when a buffer returns, without a catch-up burst.
+    this.resampler.reset();
+    if (currentTime - this.lastPostedAt >= CAPTURE_STALL_SECONDS) {
+      this.active = false;
+      this.port.postMessage({ kind: "stalled", generation: this.generation });
+    }
+    return false;
+  }
+
+  process([channels]) {
+    if (!this.active || !channels?.length || !this.captureHasCredit()) return true;
+    for (let frame = 0; this.active && frame < channels[0].length; frame++) {
+      let mono = 0;
+      for (const channel of channels) mono += channel[frame];
+      this.resampler.append(mono / channels.length, this.writeSample);
+    }
+    // The node's output stays silent. Capture never routes to the speakers.
+    return true;
+  }
+}
+
+class VoicePlayback extends AudioWorkletProcessor {
+  queued = [];
+  phase = 0;
+  generation = 0;
+  spans = [];
+  energy = 0;
+  measuredFrames = 0;
+  wasRendering = false;
+
+  constructor() {
+    super();
+    this.port.onmessage = ({ data }) => {
+      if (data.kind === "cut") this.cut(data.generation);
+      if (data.kind === "play" && data.generation === this.generation) this.enqueue(data);
+    };
+  }
+
+  enqueue({ id, buffer }) {
+    if (this.queued.length === PLAYBACK_BLOCKS) {
+      this.port.postMessage({ kind: "stalled", generation: this.generation });
+      return;
+    }
+    this.queued.push({ id, samples: new DataView(buffer), count: buffer.byteLength / SAMPLE_BYTES });
+  }
+
+  cut(generation) {
+    if (generation <= this.generation) return;
+    this.generation = generation;
+    this.queued.length = 0;
+    this.phase = 0;
+    this.resetMeter();
+    this.wasRendering = false;
+  }
+
+  resetMeter() {
+    this.spans = [];
+    this.energy = 0;
+    this.measuredFrames = 0;
+  }
+
+  read(block) {
+    const index = Math.floor(this.phase / sampleRate);
+    const sample = block.samples.getInt16(index * SAMPLE_BYTES, true);
+    const fractional = (this.phase % sampleRate) / sampleRate;
+    if (!fractional) return sample / 32768;
+    const next = index + 1 < block.count
+      ? block.samples.getInt16((index + 1) * SAMPLE_BYTES, true)
+      : (this.queued[1]?.samples.getInt16(0, true) ?? sample);
+    return (sample + (next - sample) * fractional) / 32768;
+  }
+
+  report() {
+    const level = this.measuredFrames ? Math.sqrt(this.energy / this.measuredFrames) : 0;
+    this.port.postMessage({ kind: "rendered", generation: this.generation, level, spans: this.spans });
+    this.resetMeter();
+  }
+
+  recordSpan(span) {
+    const last = this.spans.at(-1);
+    if (last?.id === span.id) {
+      last.endFrame = span.endFrame;
+      last.complete = span.complete;
+    } else this.spans.push(span);
+  }
+
+  render(block, output, frame) {
+    const startFrame = currentFrame + frame;
+    const phase = this.phase;
+    const limit = block.count * sampleRate;
+    while (frame < output.length && this.phase < limit) {
+      const sample = this.read(block);
+      output[frame++] = sample;
+      this.energy += sample * sample;
+      this.phase += PCM_RATE;
+    }
+    const complete = this.phase >= limit;
+    this.recordSpan({ id: block.id, startFrame, endFrame: currentFrame + frame, phase, complete });
+    if (complete) {
+      this.queued.shift();
+      this.phase = this.queued.length ? this.phase - limit : 0;
+    }
+    return frame;
+  }
+
+  process(_inputs, [[output]]) {
+    let frame = 0;
+    while (this.queued.length && frame < output.length) frame = this.render(this.queued[0], output, frame);
+    this.measuredFrames += frame;
+    if (this.spans.some((span) => span.complete) || this.measuredFrames >= METER_INTERVAL) this.report();
+    if (!frame && this.wasRendering) this.report();
+    this.wasRendering = frame > 0;
+    return true;
+  }
+}
+
+registerProcessor("build-voice-capture", VoiceCapture);
+registerProcessor("build-voice-playback", VoicePlayback);

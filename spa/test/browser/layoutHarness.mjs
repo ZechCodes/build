@@ -80,6 +80,22 @@ export async function useLayoutSession(plugins = [], moduleGroups = []) {
   return { withPage: (check, options) => session.withPage(check, options) };
 }
 
+// AudioWorklet module requests can bypass Playwright page routing. Serve the
+// same fixture output from Vite for fetches Chromium makes outside the page.
+function serveFixtureAssets(bundle) {
+  return {
+    name: "layout-fixture-asset-server",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const asset = bundle()?.assets.get(request.url?.split("?", 1)[0]);
+        if (!asset) return next();
+        response.setHeader("Content-Type", asset.contentType);
+        response.end(asset.body);
+      });
+    },
+  };
+}
+
 /** Reuse transformed modules across checks in a file. Each page still has
  * its own context, storage and instances of the client modules. Standalone
  * sessions own their browser. Vitest keeps one local browser per test file. */
@@ -112,7 +128,7 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
   };
   try {
     server = await createServer({
-      root: spaRoot, cacheDir, logLevel: "silent", plugins,
+      root: spaRoot, cacheDir, logLevel: "silent", plugins: [...plugins, serveFixtureAssets(() => bundle)],
       optimizeDeps: {
         // Prebundle CJS grammars before the page imports a renderer. Discovery
         // during an import can invalidate dependency requests already in flight.

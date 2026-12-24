@@ -184,9 +184,10 @@ async function changesAfterAnUpdate(plan = {}) {
   const { voice, ready, attempt } = fixture();
   const effect = vi.fn(() => ({ status: "filed" }));
   const ask = vi.fn();
+  const permissions = {};
   voice.setToolCallHandler(createBuildVoiceDispatch({ preview: ask, report: vi.fn(), revision: () => 1,
     prepare: async () => ({ title: "Create a task", execute: (commit) => commit(effect), ...plan }),
-    policy: () => ({ check: async () => ({ choice: "always", revision: 1, settings: { enabled: true } }),
+    policy: () => ({ check: async (name) => ({ choice: permissions[name] || "always", revision: 1, settings: { enabled: true } }),
       dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
   }));
   const start = voice.start();
@@ -196,7 +197,8 @@ async function changesAfterAnUpdate(plan = {}) {
   let id = 0;
   const change = (call) => attempt().onToolCall({ id: String(id += 1), name: "create_task",
     arguments: { title: "Fix the layout" }, ...call });
-  return { voice, attempt, effect, ask, change };
+  const lookUp = () => change({ name: "get_context", arguments: {} });
+  return { voice, attempt, effect, ask, change, lookUp, permissions };
 }
 
 it("stops asking once a question is approved on screen, until the next update", async () => {
@@ -234,6 +236,21 @@ it("keeps asking after a question is declined, dismissed or ignored", async () =
   ask.mockResolvedValueOnce(true);
   await change();
   expect(ask).toHaveBeenCalledTimes(4);
+  voice.stop();
+});
+
+it.each(["always", "ask"])("keeps asking for changes after a lookup set to %s", async (choice) => {
+  const { voice, effect, ask, change, lookUp, permissions } = await changesAfterAnUpdate();
+  permissions.get_context = choice;
+  ask.mockResolvedValue(true);
+  expect(await lookUp()).toEqual({ status: "filed" });
+  expect(effect).toHaveBeenCalledOnce();
+
+  ask.mockClear();
+  ask.mockResolvedValue(false);
+  expect(await change()).toEqual({ error: "declined" });
+  expect(ask).toHaveBeenCalledOnce();
+  expect(effect).toHaveBeenCalledOnce();
   voice.stop();
 });
 

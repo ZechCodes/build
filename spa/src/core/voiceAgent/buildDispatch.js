@@ -23,7 +23,8 @@ async function chooseExecution({ plan, permission, asks, preview, owned, commit 
 async function selectExecution({ call, gate, permission, asks, owned, ...rest }) {
   const execute = await chooseExecution({ permission, asks, owned, ...rest });
   // A question leaves something to run only when the user pressed to approve it.
-  if (asks && typeof execute === "function") owned.approved();
+  // Approving a lookup says nothing about changes.
+  if (asks && !voiceToolOnlyReads(call.name) && typeof execute === "function") owned.approved();
   if (execute?.error !== "declined") return execute;
 
   // A confirmation closes when its target or permission changes too. Only a

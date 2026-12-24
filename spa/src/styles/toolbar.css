@@ -118,15 +118,15 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel { gap:1px; padding-inline:4px; }
   .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-name { display:none; }
   .tb-breadcrumbs:has(.tb-workspace-item) ~ .tb-sel .tb-control-icon { display:flex; }
-  /* Leave room for the branch title when the Done split button shares the bar. */
+  /* The Done split button and the navigation's trigger leave room for two
+     names, the project's and the branch's. The machine stays in the project
+     link's name and title. */
   .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
     & > .tb-sel { gap:3px; padding-inline:4px; }
-    & .tb-project-item { flex-shrink:2; min-width:90px; gap:3px; }
-    & .tb-project { flex:0 1 auto; }
-    & .tb-project > .identity-kind { display:none; }
-    & .chat-head-device { padding-inline:3px; }
+    & .tb-project-item { min-width:44px; }
+    & .tb-project > .identity-kind, & .chat-head-device { display:none; }
     & .tb-leaf-item { flex-shrink:1; min-width:42px; }
-    & .tb-verb .btn:not(.caret) { padding-inline:8px; }
+    & .tb-verb .btn:not(.caret) { padding-inline:6px; }
   }
 }
 @container view-head (max-width:340px) {
@@ -137,8 +137,10 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
   .toolbar > .workspace-lock-toggle, .tb-workspace-actions { width:36px; min-width:36px; padding:0; }
   .toolbar > .tb-sel { gap:3px; padding-inline:4px; }
   .toolbar:has(.tb-leaf.mono):has(.tb-verb .splitbtn) {
-    & .tb-project-item { min-width:44px; }
-    & .chat-head-device { display:none; }
+    & .tb-project-item, & .tb-project { min-width:36px; }
+    & > .tb-sel { gap:1px; }
+    & > .tb-sel .tb-name { display:none; }
+    & > .tb-sel .tb-control-icon { display:flex; }
   }
 }
 @container view-head (max-width:260px) {

@@ -173,7 +173,7 @@ function measureBranchHeader(bar) {
   };
 }
 
-it.each([390, 375])("keeps the branch name visible beside the machine and split button at %i px", async (width) => {
+it.each([390, 375])("keeps the project and branch names visible beside the split button and the navigation's menu at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     const branch = "build/navigation-evidence";
     await mountProjectFlow(page, basePath, { modules, greeting: false });
@@ -192,11 +192,10 @@ it.each([390, 375])("keeps the branch name visible beside the machine and split 
     const bar = page.locator("#toolbar .toolbar");
     await captureLayout(page, `project-branch-split-${width}.png`);
     const layout = await bar.evaluate(measureBranchHeader);
-    expect(layout).toMatchObject({ height: 44, agentsFit: true, controlsFit: true, controlsReachable: true });
+    expect(layout).toMatchObject({ height: 44, machine: 0, agentsFit: true, controlsFit: true, controlsReachable: true });
+    expect(await bar.locator(".tb-project").getAttribute("aria-label")).toContain("Goblin");
     expect(layout.project, JSON.stringify(layout)).toBeGreaterThanOrEqual(24);
-    expect(layout.machine, JSON.stringify(layout)).toBeGreaterThanOrEqual(20);
     expect(layout.branch, JSON.stringify(layout)).toBeGreaterThanOrEqual(45);
-    expect(layout.branch).toBeGreaterThanOrEqual(layout.machine);
 
     if (width === 375) {
       await page.setViewportSize({ width: 320, height: 844 });
@@ -226,7 +225,7 @@ function measureHeader(bar) {
     chipTruncates: chip.scrollWidth > chip.clientWidth && getComputedStyle(chip).textOverflow === "ellipsis",
     chipShowsText: chip.clientWidth > 23,
     identityWidth: chip.parentElement.getBoundingClientRect().width,
-    rightRoom: header.right - button.right,
+    clearOfNavigation: button.right <= document.querySelector("#dir-rail").getBoundingClientRect().left,
     slotEmpty: right.querySelector("#tb-verb").childElementCount === 0,
   };
 }
@@ -261,12 +260,11 @@ it.each([1280, 375])("keeps the machine and the controls in the project toolbar 
     await expect.poll(() => bar.locator(".tb-project .tb-name").textContent()).toBe(longProject);
     await expect.poll(() => chip.getAttribute("title")).toBe(`Device: ${longDevice}`);
     const layout = await bar.evaluate(measureHeader);
-    expect(layout).toMatchObject({ sameRow: true, buttonFits: true, buttonHit: true, chipShowsText: true, slotEmpty: true });
+    expect(layout).toMatchObject({ sameRow: true, buttonFits: true, buttonHit: true, chipShowsText: true, clearOfNavigation: true, slotEmpty: true });
     if (width === 375) {
       expect(layout).toMatchObject({ nameTruncates: true, chipTruncates: true });
     } else {
       expect(layout.identityWidth).toBeGreaterThan(280);
-      expect(layout.rightRoom).toBeGreaterThan(150);
     }
     await captureLayout(page, `project-machine-long-${width}.png`);
   }, { width, height: width === 375 ? 812 : 800, hasTouch: width === 375 });

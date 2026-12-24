@@ -585,6 +585,15 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
      toward the next one. */
   .dirtab-count { position:absolute; top:-7px; right:-10px; min-width:14px; padding:0 3px; text-align:center; }
 }
+/* The desktop voice controls keep 169px of the row, so the words give way sooner. */
+@container view-head (760px <= width < 1000px) {
+  #toolbar:has([data-voice-toolbar]:not([hidden])) + #dir-rail {
+    & .dirtab { padding:0; }
+    & .dirtab-label { display:none; }
+    & .dirtab-icon { position:relative; display:flex; flex:none; }
+    & .dirtab-count { position:absolute; top:-7px; right:-10px; min-width:14px; padding:0 3px; text-align:center; }
+  }
+}
 @container view-head (max-width:559.98px) {
   #dir-rail { padding-right:2px; }
   .dirtrigger { display:flex; min-width:44px; height:44px; gap:3px; }

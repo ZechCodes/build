@@ -1451,6 +1451,74 @@ fn set_compaction(
     )
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ProjectDiscardUnusedParams {
+    pub project_id: String,
+    pub creation_operation_id: String,
+}
+#[derive(Debug, Deserialize, Serialize)]
+pub struct EmptyResult {}
+fn project_discard_unused(
+    app: &mut AppState,
+    params: ProjectDiscardUnusedParams,
+) -> Result<Answer<EmptyResult>, ApiError> {
+    let value = app
+        .project_discard_unused(&params.wire())
+        .map_err(discard_unused_error)?;
+    answer(Ok(value))
+}
+
+pub(super) fn discard_unused_error(message: String) -> ApiError {
+    if message == "discard needs a durable store" {
+        return ApiError::unavailable(message);
+    }
+    if message == "creation attempt not found" {
+        return ApiError::not_found(message);
+    }
+    if message.starts_with("creation is still") {
+        return ApiError::busy(message);
+    }
+    if message.starts_with("project has ")
+        || message == "project was not created by this attempt"
+        || message.starts_with("environment has ")
+        || message == "environment was not created by this attempt"
+    {
+        return ApiError::conflict(message, None);
+    }
+    ApiError::classify(message)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ProjectRenameParams {
+    pub project_id: String,
+    pub name: String,
+}
+fn project_rename(
+    app: &mut AppState,
+    params: ProjectRenameParams,
+) -> Result<Answer<ProjectRow>, ApiError> {
+    answer(app.project_rename(&params.wire())).map_err(refine)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ProjectArchiveResult {
+    pub project: ProjectRow,
+}
+
+fn project_archive(
+    app: &mut AppState,
+    params: ProjectParams,
+) -> Result<Answer<ProjectArchiveResult>, ApiError> {
+    answer(Ok(app.project_archive(&params.project_id)?))
+}
+
+fn project_restore(
+    app: &mut AppState,
+    params: ProjectParams,
+) -> Result<Answer<ProjectArchiveResult>, ApiError> {
+    answer(Ok(app.project_restore(&params.project_id)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1681,72 +1749,4 @@ mod tests {
             assert_eq!(named.message(), message, "a code never rewrites the wire");
         }
     }
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct ProjectDiscardUnusedParams {
-    pub project_id: String,
-    pub creation_operation_id: String,
-}
-#[derive(Debug, Deserialize, Serialize)]
-pub struct EmptyResult {}
-fn project_discard_unused(
-    app: &mut AppState,
-    params: ProjectDiscardUnusedParams,
-) -> Result<Answer<EmptyResult>, ApiError> {
-    let value = app
-        .project_discard_unused(&params.wire())
-        .map_err(discard_unused_error)?;
-    answer(Ok(value))
-}
-
-pub(super) fn discard_unused_error(message: String) -> ApiError {
-    if message == "discard needs a durable store" {
-        return ApiError::unavailable(message);
-    }
-    if message == "creation attempt not found" {
-        return ApiError::not_found(message);
-    }
-    if message.starts_with("creation is still") {
-        return ApiError::busy(message);
-    }
-    if message.starts_with("project has ")
-        || message == "project was not created by this attempt"
-        || message.starts_with("environment has ")
-        || message == "environment was not created by this attempt"
-    {
-        return ApiError::conflict(message, None);
-    }
-    ApiError::classify(message)
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct ProjectRenameParams {
-    pub project_id: String,
-    pub name: String,
-}
-fn project_rename(
-    app: &mut AppState,
-    params: ProjectRenameParams,
-) -> Result<Answer<ProjectRow>, ApiError> {
-    answer(app.project_rename(&params.wire())).map_err(refine)
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct ProjectArchiveResult {
-    pub project: ProjectRow,
-}
-
-fn project_archive(
-    app: &mut AppState,
-    params: ProjectParams,
-) -> Result<Answer<ProjectArchiveResult>, ApiError> {
-    answer(Ok(app.project_archive(&params.project_id)?))
-}
-
-fn project_restore(
-    app: &mut AppState,
-    params: ProjectParams,
-) -> Result<Answer<ProjectArchiveResult>, ApiError> {
-    answer(Ok(app.project_restore(&params.project_id)?))
 }

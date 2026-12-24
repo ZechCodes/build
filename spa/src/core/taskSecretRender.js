@@ -71,7 +71,7 @@ export const pendingTaskSecretChips = refs =>
 
 /** A comment's secrets: as sent while it is on its way, then with their status. */
 export const taskCommentSecretsHtml = (row, model) =>
-  (row.pending ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, model));
+  (row.pending && row.secrets ? pendingTaskSecretChips(row.secrets) : taskSecretChipsHtml(row.secrets, model));
 
 export function pendingTaskCreateHtml(attempt) {
   if (!attempt) return "";

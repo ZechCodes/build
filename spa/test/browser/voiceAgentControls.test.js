@@ -10,6 +10,7 @@ const modules = {
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
   controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
   http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
+  notify: "src/core/notify.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
@@ -392,6 +393,37 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
 
+it("keeps a spoken update clear of the phone's voice strip, push to talk, Hold and Stop", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await update(page, { connection: "live", mode: "ptt", mic: "muted" });
+    await page.evaluate(() => {
+      const titles = Array.from({ length: 12 }, (_, index) => `Task ${index + 1}: Tidy the settings page`);
+      window.__layoutModules.notify.notifyUpdate("12 tasks are finished.", titles.join("\n"));
+    });
+    const notice = page.locator(".notice.update");
+    const covered = (selectors) => page.evaluate((selectors) => selectors.filter((selector) => {
+      const control = document.querySelector(selector);
+      const { left, top, width, height } = control.getBoundingClientRect();
+      const points = [[left + width / 2, top + height / 2], [left + 3, top + height / 2], [left + width - 3, top + height / 2],
+        [left + width / 2, top + 3], [left + width / 2, top + height - 3]];
+      return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
+    }), selectors);
+    const tray = ["press-large", "hold", "stop"].map((name) => `#voice-tray [data-voice-action="${name}"]`);
+
+    // Touching the notice closes the tray, so open it afresh for each size of notice.
+    for (const picture of ["voice-phone-update", "voice-phone-update-details"]) {
+      expect(await covered([".voice-strip"])).toEqual([]);
+      await captureLayout(page, `${picture}-tray-closed.png`);
+      await page.locator(".voice-strip").tap();
+      await page.locator("#voice-tray").waitFor();
+      expect(await covered(tray)).toEqual([]);
+      await captureLayout(page, `${picture}-tray-open.png`);
+      await notice.getByRole("button", { name: /details$/ }).tap();
+    }
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
 const writeProjectTasks = (page, rows) => page.evaluate((tasks) => {
   const { cache, tasks: tracker } = window.__layoutModules;
   return cache.writeCached(tracker.tasksAddress("flow-device", "p"), tracker.tasksRecord(tasks, []));
@@ -416,10 +448,12 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
 
     await controls.getByRole("button", { name: "Hold voice" }).click();
     const older = [41, "Older work", { status: "done", state: "closed", done_at: "2026-01-01" }];
-    const finished = [42, "Pair a phone from settings", { status: "done", state: "closed", done_at: "2026-01-02" }];
+    const changedAt = new Date().toISOString();
+    const finished = [42, "Pair a phone from settings", { status: "done", state: "closed", done_at: changedAt }];
     await writeProjectTasks(page, [older, finished]);
     await writeProjectTasks(page, [older, finished,
-      [17, "Roll the bridge", { dependencies: { blocked: true } }], [51, "Review the relay", { status: "in_review" }]]);
+      [17, "Roll the bridge", { dependencies: { blocked: true }, updated_at: changedAt }],
+      [51, "Review the relay", { status: "in_review", updated_at: changedAt }]]);
     await page.waitForTimeout(4000);
     expect(await announced()).toEqual([]);
     expect(await page.locator(".notice.update").count()).toBe(0);

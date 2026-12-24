@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { deviceKey } from "../src/core/deviceKey.js";
 import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 
 const world = vi.hoisted(() => ({
   feed: {}, tasks: {}, details: {}, selected: null, settings: null, handler: null, tools: null, filed: [], sent: [], answered: [],
+  live: [], reviews: {}, verdicts: [],
 }));
 
 vi.mock("../src/core/taskFeed.js", async (original) => ({
@@ -46,7 +48,28 @@ vi.mock("../src/core/voiceAgent/actionTools.js", async (original) => {
   } };
 });
 
-const project = (id, name, deviceId = "goblin") => ({ key: `${deviceId}:${id}`, id, projectId: id, name, deviceId, kind: "project" });
+vi.mock("../src/core/taskAggregateReads.js", async (original) => ({
+  ...await original(),
+  createTaskLookupReader: ({ scope }) => ({ refresh: async () => true, read: async (number) => {
+    const found = world.live.find((entry) => entry.project_id === scope.projectId && entry.number === number);
+    return found ? { status: "found", task: found } : { status: "missing" };
+  } }),
+}));
+vi.mock("../src/core/voiceAgent/dataReads.js", async (original) => {
+  const reads = await original();
+  return { ...reads,
+    taskDetail: async (target, ...rest) => world.reviews[target.taskId]
+      ? { value: world.details[target.taskId] } : reads.taskDetail(target, ...rest),
+    reviewMetadata: async ({ taskId }) => ({ value: world.reviews[taskId] }),
+  };
+});
+vi.mock("../src/core/taskReviewBatch.js", async (original) => ({ ...await original(), readTaskReviewDraft: async () => ({ drafts: [] }) }));
+vi.mock("../src/core/taskReviewVerdictConfirm.js", async (original) => ({
+  ...await original(),
+  confirmReviewVerdict: async ({ verdict, target }) => { world.verdicts.push([verdict, target]); return { confirmed: false }; },
+}));
+
+const project = (id, name, deviceId = "goblin") => ({ key: `${deviceId}:${id}`, projectKey: deviceKey(deviceId, id), id, projectId: id, name, deviceId, kind: "project" });
 const task = (id, number, title, rest = {}) => ({ id, number, title, status: "backlog", ...rest });
 const known = { listKnowledge: { projects: { present: true }, workspaces: { present: true } }, resolutionReady: true };
 
@@ -58,7 +81,7 @@ beforeEach(() => {
     feed: { devices: { goblin: known, beast: known }, items: [], runs: [], workspaces: [],
       projects: [project("garden", "Garden"), project("site", "smarter-dev"), project("shed", "Shed")] },
     tasks: { garden: [task("t1", 1, "Water the plants")], site: [task("t2", 1, "Fix layout"), task("t3", 7, "Ship the site")] },
-    details: {}, selected: null, filed: [], sent: [], answered: [],
+    details: {}, selected: null, filed: [], sent: [], answered: [], live: [], reviews: {}, verdicts: [],
     settings: { enabled: true, revision: 1, provider: { deviceId: "goblin" }, shareAcrossDevices: false,
       permissions: { lookup: "always", create: "always", navigate: "always", answer: "always", message: "always" } },
   });
@@ -166,7 +189,7 @@ it("points at the kind of thing that was said, not at another kind", async () =>
 
 it("looks up the open agent but never sends to it unless it is named", async () => {
   const agent = { id: "a1", name: "Gardener", provider: "claude", state: "idle", watched: true };
-  Object.assign(world.feed.projects[0], { projectKey: "goblin:garden", entity_id: "garden-chat", projectRoster: { agents: [agent] } });
+  Object.assign(world.feed.projects[0], { entity_id: "garden-chat", projectRoster: { agents: [agent] } });
   world.selected = everyAgentRow(world.feed)[0].key;
   const call = await voice();
   expect(await call("status", { name: "this agent" })).toMatchObject({ name: "Gardener" });
@@ -187,6 +210,48 @@ it("hears past the punctuation in a project's name", async () => {
   const call = await voice();
   await call("create_task", { project: "Smarter Dev", title: "Fix the header" });
   expect(world.filed[0].project).toBe("site");
+});
+
+it("never files into a project whose name differs by a + or a #", async () => {
+  world.feed.projects.push(project("sharp", "C#"));
+  const call = await voice();
+  for (const spoken of ["C++", "C", "the C++ project", "C ++", "C+"]) {
+    expect((await call("create_task", { project: spoken, title: "Fix the build" })).error).toBe("no_exact_match");
+  }
+  expect(world.filed).toEqual([]);
+  world.feed.projects.push(project("plus", "C++"), project("plain", "C"), project("sprint", "Sprint #7"));
+  for (const spoken of ["c#", "the C# project", "C #", "c++", "project C", "sprint 7", "Sprint #7"]) {
+    expect(await call("create_task", { project: spoken, title: "Fix the build" })).toMatchObject({ status: "filed" });
+  }
+  expect(world.filed.map((entry) => entry.project)).toEqual(["sharp", "sharp", "sharp", "plus", "plain", "sprint", "sprint"]);
+});
+
+const archived = (...args) => ({ ...project(...args), archived_at: "2026-12-01T00:00:00Z" });
+
+it("never files into an archived project, by name, by handle or because it is open", async () => {
+  world.feed.projects[0] = archived("garden", "Garden");
+  const call = await voice();
+  const { project: open } = await call("get_context");
+  expect(open.name).toBe("Garden");
+  const calls = [[{}, "missing_target"], [{ project: "this project" }, "missing_target"],
+    [{ project: "Garden" }, "no_exact_match"], [{ project: open.handle }, "stale"], [{ project: "Orchard" }, "no_exact_match"]];
+  for (const [place, error] of calls) {
+    const answer = await call("create_task", { ...place, title: "Water the plants" });
+    expect(answer.error).toBe(error);
+    expect(names(answer)).not.toContain("Garden");
+  }
+  expect(names(await call("create_task", { title: "Water" })).sort()).toEqual(["Shed", "smarter-dev"]);
+  expect(world.filed).toEqual([]);
+  expect(await call("status", { name: "garden" })).toMatchObject({ name: "Garden", status: "Archived" });
+});
+
+it("files into the live project when an archived one has the same name", async () => {
+  world.feed.projects.push(archived("old", "Garden"));
+  App.route = { name: "inbox" };
+  const call = await voice();
+  expect(await call("create_task", { project: "garden", title: "Water the plants" })).toEqual({ status: "filed", number: 1 });
+  expect(world.filed[0].project).toBe("garden");
+  expect(names(await call("create_task", { title: "Water" })).filter((name) => name === "Garden")).toHaveLength(1);
 });
 
 it("asks which project by name when none is open", async () => {
@@ -284,17 +349,56 @@ it("finds tasks inside a project named aloud", async () => {
   expect((await call("find_tasks", { project: "orchard", query: "7" })).error).toBe("no_exact_match");
 });
 
+const openAsk = (id) => ({ id, type: "comment", body: "Ship it?", author: { kind: "agent" }, ask: true, ask_pending: true });
+
+function shipTheSite() {
+  const ship = task("t3", 7, "Ship the site", { project_id: "site", has_pending_asks: true });
+  world.details = { t3: { task: ship, timeline: [openAsk("a1")] } };
+  world.reviews = { t3: { mode: "pull_request", pull_request: { status: "open", latest_published_snapshot_id: "s2" }, snapshots: [{ id: "s2", number: 2 }] } };
+  world.live = [ship];
+  return ship;
+}
+
+it("reads, answers and reviews a task by name after looking it up by number", async () => {
+  world.tasks.site[1] = shipTheSite();
+  const call = await voice();
+  const { rows: [found] } = await call("find_tasks", { project: "smarter dev", query: "#7" });
+  expect(found).toEqual((await call("find_tasks", { query: "ship the site" })).rows[0]);
+  const spoken = ["#7", "ship the site", found.handle];
+  for (const name of spoken) {
+    expect(await call("read_task", { task: name })).toMatchObject({ status: "looked_up", number: 7 });
+    expect(await call("answer_request", { request: name, text: "Yes" })).toEqual({ status: "looked_up" });
+    expect(await call("submit_verdict", { task: name, revision: 2, verdict: "approve" })).toEqual({ error: "declined" });
+  }
+  expect(world.answered).toHaveLength(spoken.length);
+  expect(world.verdicts).toEqual(spoken.map(() => ["approve", "#7 Ship the site · smarter-dev · Goblin"]));
+});
+
+it("still names a looked-up task once the saved list catches up with it", async () => {
+  const ship = shipTheSite();
+  world.tasks.site.pop();
+  const call = await voice();
+  expect(await call("read_task", { task: "#7" })).toMatchObject({ error: "no_exact_match" });
+  const { rows: [found] } = await call("find_tasks", { project: "smarter dev", query: "7" });
+  const spoken = ["#7", "ship the site", found.handle];
+  for (const name of spoken) expect(await call("read_task", { task: name })).toMatchObject({ number: 7 });
+  world.tasks.site.push(ship);
+  for (const name of spoken) {
+    expect(await call("read_task", { task: name })).toMatchObject({ number: 7 });
+    expect(await call("answer_request", { request: name, text: "Yes" })).toEqual({ status: "looked_up" });
+  }
+});
+
 it("finds a request by its task and asks when the task has several", async () => {
   world.tasks.site[1].has_pending_asks = true;
-  const ask = (id) => ({ id, type: "comment", body: "Ship it?", author: { kind: "agent" }, ask: true, ask_pending: true });
-  world.details = { t3: { task: world.tasks.site[1], timeline: [ask("a1")] } };
+  world.details = { t3: { task: world.tasks.site[1], timeline: [openAsk("a1")] } };
   const call = await voice();
   const { rows } = await call("list_requests");
   expect(rows).toHaveLength(1);
   await call("answer_request", { request: "ship the site", text: "Yes" });
   await call("answer_request", { request: rows[0].handle, text: "Yes" });
   expect(world.answered).toHaveLength(2);
-  world.details.t3.timeline.push(ask("a2"));
+  world.details.t3.timeline.push(openAsk("a2"));
   expect(await call("answer_request", { request: "ship the site", text: "Yes" })).toMatchObject({ error: "ambiguous" });
   expect(await call("answer_request", { request: "fix layout", text: "Yes" })).toMatchObject({ error: "request_unavailable" });
   expect(world.answered).toHaveLength(2);

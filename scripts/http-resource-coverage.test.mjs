@@ -712,7 +712,7 @@ const sourceFingerprintParts = {
   "core/voiceAgent/actionTools.js": ["4de2cfe7", "ad4c92c4", "f29cf192", "059bcd3b", "d1e4dd41", "7fe24b3d", "7978bd1b", "09392d2f"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
-  "core/voiceAgent/readTools.js": ["616f47bb", "2ae07071", "57dfa75f", "adef9425", "d1441332", "fd89f97a", "33cf339c", "28d56501"],
+  "core/voiceAgent/readTools.js": ["4f281e61", "63acb0da", "13eeb9a1", "8c89c5c4", "d1f7558d", "d35898a2", "7be998d1", "0c761b8e"],
   "core/voiceAgent/toolFrames.js": ["478c8c62", "ae6ffa6c", "9f6e6782", "11836f6d", "a7b10f14", "0219003e", "665ad3d5", "59433a6e"],
   "core/voiceAgent/wss.js": ["286980c3", "60f80764", "b579f1ec", "ddeeec5a", "8566e513", "e8c2f987", "5fb4fc65", "05d641e6"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],

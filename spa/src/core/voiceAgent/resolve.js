@@ -41,7 +41,9 @@ export function voiceHandles() {
   };
 }
 
-const wordsOf = (value) => folded(value).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+const NUMBER_SIGN = /(?<![\p{L}\p{M}\p{N}+#])#(?=\p{N})/gu;
+/** Punctuation never tells two names apart, except the "+" and "#" of C++ and C#. */
+const wordsOf = (value) => folded(value).replace(NUMBER_SIGN, "").match(/[\p{L}\p{M}\p{N}]+[+#]*|[+#]+/gu) ?? [];
 const joined = (words, value) => words.join("") || folded(value);
 
 /** A name as it can be said, so "the smarter dev project" finds smarter-dev. */

@@ -19,7 +19,7 @@ import { VOICE_TOOLS } from "./toolDefinitions.js";
 
 const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
   create_task(args, directory, lifetime, account, filings) {
-    const found = directory.resolve(args.project, ["projects"], { orOpen: true });
+    const found = directory.resolve(args.project, ["projects"], { orOpen: true, live: true });
     return found.row ? taskFilingPlan(args, found.row, directory, lifetime, account, filings) : directory.refuse(found);
   },
 };
@@ -41,7 +41,7 @@ function selectRows(info, kinds, remembered) {
   if (!kinds.includes("tasks")) return rows;
   const projects = new Set(info.sources.projects.map(({ target }) => JSON.stringify([target.deviceId, target.projectId])));
   const extra = [...remembered.values()].filter(({ target }) => projects.has(JSON.stringify([target.deviceId, target.projectId])));
-  return [...rows, ...extra];
+  return [...rows, ...extra.filter((row) => !rows.some((listed) => sameVoiceTarget(listed, row)))];
 }
 
 function rememberRow(remembered, row) {
@@ -57,19 +57,21 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
   /** `orOpen` lets a request that names nothing, or says "this project", mean
-   * what is open on screen. */
-  function resolve(value, kinds, { device, orOpen = false } = {}) {
+   * what is open on screen. `live` leaves archived projects out. */
+  function resolve(value, kinds, { device, orOpen = false, live = false } = {}) {
+    const usable = (row) => !live || !row.target.archived;
     const pointed = value ? pointedKinds(value, kinds) : kinds;
     const shown = orOpen ? openVoiceRows(info.sources) : {};
-    const open = pointed.map((kind) => shown[kind]).find(Boolean);
-    const all = selectRows(info, kinds, remembered);
+    const open = pointed.map((kind) => shown[kind]).find((row) => row && usable(row));
+    const all = selectRows(info, kinds, remembered).filter(usable);
     const rows = device ? all.filter((row) => row.device.toLowerCase() === device.toLowerCase()) : all;
     const complete = kinds.every((kind) => cover[kind](info));
-    return { ...resolveVoiceTarget(value, { rows, complete, handles, revision, open, pointing: pointed.length > 0 }), kinds };
+    const found = resolveVoiceTarget(value, { rows, complete, handles, revision, open, pointing: pointed.length > 0 });
+    return { ...found, kinds, projects: info.sources.projects.filter(usable) };
   }
 
-  function refuse({ kinds, ...found }) {
-    const offered = found.choices.length || kinds[0] !== "projects" ? found.choices : info.sources.projects.slice(0, PAGE_SIZE);
+  function refuse({ kinds, projects, ...found }) {
+    const offered = found.choices.length || kinds[0] !== "projects" ? found.choices : projects.slice(0, PAGE_SIZE);
     return voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds);
   }
 

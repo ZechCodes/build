@@ -3,6 +3,7 @@ import { environmentsAddress, readCachedEnvironments } from "../environmentCache
 import { searchResults } from "../globalSearchModel.js";
 import { createTaskLookupReader } from "../taskAggregateReads.js";
 import { knownDeviceContext } from "../deviceContexts.js";
+import { taskConversationKey } from "../inboxConversations.js";
 import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext, displayText, fromDevices, PAGE_SIZE, voiceDeviceName } from "./context.js";
 import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
@@ -57,12 +58,21 @@ async function pointTask(project, number, directory, lifetime, commit) {
   const result = await reader.read(number);
   if (result.status !== "found") return { status: "looked_up", rows: [], incomplete: result.status === "unknown" };
   const { task } = result;
-  const route = inboxTaskRoute(project.target.project, task, null, []);
-  const row = { kind: "task", key: `point:${project.key}:${task.id}`, device: project.device, name: task.title,
-    number, status: task.status, qualified: `#${number} ${task.title} · ${project.qualified}`,
-    target: { kind: "task", ...scope, taskId: task.id, route } };
-  directory.remember(row);
+  const listed = directory.sources.tasks.filter(inProject(project)).find(({ target }) => target.taskId === task.id);
+  const row = listed ?? pointedRow(project, task);
+  if (!listed) directory.remember(row);
   return { status: "looked_up", rows: [directory.describe(row)], incomplete: false };
+}
+
+/** A task the saved list does not hold yet. It has the key its listed row will
+ * have, so both are one target. */
+function pointedRow(project, task) {
+  const { deviceId, projectId, projectKey } = project.target;
+  const key = taskConversationKey({ projectKey, taskId: task.id });
+  const route = inboxTaskRoute(project.target.project, task, null, []);
+  return { kind: "task", key, device: project.device, name: task.title,
+    number: task.number, status: task.status, qualified: `#${task.number} ${task.title} · ${project.qualified}`,
+    target: { kind: "task", key, deviceId, projectId, projectKey, taskId: task.id, route } };
 }
 
 async function reviewDirectorySummary(target, snapshot, directory, lifetime, commit) {

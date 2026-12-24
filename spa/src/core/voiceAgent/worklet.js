@@ -3,6 +3,9 @@ const BLOCK_SAMPLES = 960;
 const CAPTURE_BLOCKS = 3;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_STALL_SECONDS = 1;
+// A microphone delivers sound a little late, so what arrives first after an
+// unmute can still be from the mute.
+const CAPTURE_SETTLE_SECONDS = 0.05;
 const SAMPLE_BYTES = 2;
 const METER_INTERVAL = Math.round(sampleRate / 100);
 const FILTER_TAPS = 31;
@@ -68,6 +71,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   energy = 0;
   block = null;
   lastPostedAt = 0;
+  opensAt = 0;
   resampler = new CaptureResampler();
   free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
 
@@ -85,6 +89,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.generation = generation;
     this.active = enabled;
     this.lastPostedAt = currentTime;
+    this.opensAt = currentTime + CAPTURE_SETTLE_SECONDS;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
     this.block = null;
@@ -129,7 +134,7 @@ class VoiceCapture extends AudioWorkletProcessor {
 
   process([channels]) {
     if (this.ended) return false;
-    if (!this.active || !channels?.length || !this.captureHasCredit()) return true;
+    if (!this.active || currentTime < this.opensAt || !channels?.length || !this.captureHasCredit()) return true;
     for (let frame = 0; this.active && frame < channels[0].length; frame++) {
       let mono = 0;
       for (const channel of channels) mono += channel[frame];

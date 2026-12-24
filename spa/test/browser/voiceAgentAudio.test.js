@@ -46,21 +46,17 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
           let playbackStarted = false;
           let captureDuringPlayback = false;
           let observedOutput = false;
-          let captureCount = 0;
-          let reopened;
           const credits = [];
           const done = Promise.withResolvers();
           const audio = startVoiceAudio({
             Context: MeasuredContext, WorkletNode: MeasuredWorklet, mediaDevices,
             onFailure: (code) => done.reject(new Error(code)),
             onCapture(pcm) {
-              captureCount++;
               const samples = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
               let crossings = 0;
               for (let offset = 2; offset < pcm.length; offset += 2) {
                 if (samples.getInt16(offset, true) > 0 && samples.getInt16(offset - 2, true) <= 0) crossings++;
               }
-              if (reopened) { reopened.resolve(crossings); return; }
               if (crossings < 38 || crossings > 42) return;
               if (playbackStarted && credits.length < burstBlocks) captureDuringPlayback = true;
               if (credits.length === burstBlocks) done.resolve();
@@ -85,19 +81,6 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
               if (!audio.play(pcm, i)) throw new Error("playback reservation refused");
             }
             await done.promise;
-            audio.setCapture(false);
-            const countWhenClosed = captureCount;
-            tone.frequency.value = 2000;
-            await new Promise((resolve) => setTimeout(resolve, 90));
-            if (captureCount !== countWhenClosed) throw new Error("Muted capture reached the renderer");
-            reopened = Promise.withResolvers();
-            audio.setCapture(true);
-            const firstLiveCrossings = await Promise.race([reopened.promise, new Promise((_, reject) => {
-              setTimeout(() => reject(new Error("Capture did not reopen")), 500);
-            })]);
-            if (firstLiveCrossings < 78 || firstLiveCrossings > 82) {
-              throw new Error("Pre-mute audio reached the reopened capture block");
-            }
             tone.stop();
             audio.stop();
             resolve({ captureDuringPlayback, observedOutput, credits, rate: context.sampleRate, trackState: track.readyState });
@@ -116,6 +99,126 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
       captureDuringPlayback: true, observedOutput: true,
       credits: Array.from({ length: BURST_BLOCKS }, (_, block) => [block, true]),
       rate: nativeRate, trackState: "ended",
+    });
+  });
+}, 20_000);
+
+// The tone plays only until the microphone reopens, so any sound in the blocks
+// sent after that was heard by the microphone while it was still off.
+// Like a real microphone, this one delivers its sound a little late.
+it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reopens at %i Hz", async (nativeRate) => {
+  await browser.withPage(async ({ page, basePath }) => {
+    await loadBrowserModules(page, {
+      controller: "src/core/voiceAgent/controller.js", session: "src/core/voiceAgent/session.js",
+      wss: "src/core/voiceAgent/wss.js", audio: "src/core/voiceAgent/audio.js",
+      descriptor: "src/core/voiceAgent/descriptor.js",
+    }, basePath);
+    await page.evaluate((sampleRate) => {
+      const { controller, session, wss, audio, descriptor } = window.__layoutModules;
+      const button = document.createElement("button");
+      button.textContent = "Start";
+      document.body.append(button);
+
+      let context, volume;
+      class NativeContext extends AudioContext {
+        constructor(options) {
+          super({ ...options, sampleRate });
+          context = this;
+        }
+      }
+      const mediaDevices = {
+        async getUserMedia() {
+          const tone = context.createOscillator();
+          volume = context.createGain();
+          const delivery = new DelayNode(context, { delayTime: 0.02 });
+          const destination = context.createMediaStreamDestination();
+          tone.connect(volume).connect(delivery).connect(destination);
+          tone.start();
+          return destination.stream;
+        },
+      };
+      const peaks = [];
+      class FakeSocket extends EventTarget {
+        protocol = descriptor.VOICE_PROTOCOL;
+        extensions = "";
+        readyState = 1;
+        bufferedAmount = 0;
+        close() {}
+        send(bytes) {
+          const frame = JSON.parse(new TextDecoder().decode(bytes));
+          if (frame.kind !== "input_audio_buffer.append") return;
+          const pcm = Uint8Array.from(atob(frame.audio), (byte) => byte.charCodeAt(0));
+          peaks.push(new Int16Array(pcm.buffer).reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0));
+        }
+      }
+      const openSocket = (options) => {
+        const socket = new FakeSocket();
+        const opened = wss.attachVoiceSocket(socket, { ...options, controls: true });
+        const created = { v: 1, stream: crypto.randomUUID(), seq: 0, kind: "session.created" };
+        socket.dispatchEvent(new MessageEvent("message", { data: new TextEncoder().encode(JSON.stringify(created)).buffer }));
+        return opened;
+      };
+      const voice = controller.createVoiceController({
+        connect: (options) => session.connectVoiceSession({
+          ...options, schema: () => [], authority: { current: () => true, open: openSocket },
+          startAudio: (audioOptions) => audio.startVoiceAudio({ ...audioOptions, Context: NativeContext, mediaDevices }),
+        }),
+      });
+
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const sent = async (ready) => {
+        const from = peaks.length;
+        const deadline = performance.now() + 900;
+        while (!ready(peaks.slice(from))) {
+          if (performance.now() > deadline) throw new Error(`No microphone audio: ${voice.state().error}`);
+          await wait(5);
+        }
+        return peaks.slice(from);
+      };
+      const unmute = () => voice.setMuted(false);
+      const ways = {
+        unmute: { close: () => voice.setMuted(true), reopen: unmute },
+        hold: {
+          close: () => { voice.setHold(true); voice.setMuted(true); },
+          whileClosed: () => voice.setHold(false),
+          reopen: unmute,
+        },
+        restart: {
+          close: () => voice.interrupt("audio_stalled"),
+          whileClosed: () => voice.start(),
+          reopen: unmute,
+        },
+        pushToTalk: { close: () => voice.setMode("ptt"), reopen: () => voice.press("button") },
+        pushAgain: { close: () => voice.release(), reopen: () => voice.press("button") },
+      };
+      const heardAfter = async ({ close, whileClosed, reopen }) => {
+        volume.gain.value = 1;
+        await sent((blocks) => blocks.at(-1) > 10_000);
+        close();
+        const count = peaks.length;
+        await wait(40);
+        await whileClosed?.();
+        await wait(90);
+        const sentWhileClosed = peaks.length - count;
+        volume.gain.value = 0;
+        reopen();
+        return { sentWhileClosed, loudest: Math.max(...(await sent((blocks) => blocks.length >= 3))) };
+      };
+
+      button.onclick = () => {
+        globalThis.voiceTest = (async () => {
+          voice.configure({ enabled: true, providerDeviceId: "test-device" });
+          await voice.start();
+          const heard = {};
+          for (const [way, steps] of Object.entries(ways)) heard[way] = await heardAfter(steps);
+          return heard;
+        })().finally(voice.stop);
+      };
+    }, nativeRate);
+    await page.getByRole("button", { name: "Start" }).click();
+    const nothing = { sentWhileClosed: 0, loudest: 0 };
+    await expect(page.evaluate(() => globalThis.voiceTest)).resolves.toEqual({
+      unmute: nothing, hold: nothing, restart: nothing, pushToTalk: nothing, pushAgain: nothing,
     });
   });
 }, 20_000);

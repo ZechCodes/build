@@ -718,9 +718,11 @@ const sourceFingerprintParts = {
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
   "core/voiceAgent/readTools.js": ["4f281e61", "63acb0da", "13eeb9a1", "8c89c5c4", "d1f7558d", "d35898a2", "7be998d1", "0c761b8e"],
-  "core/voiceAgent/toolFrames.js": ["478c8c62", "ae6ffa6c", "9f6e6782", "11836f6d", "a7b10f14", "0219003e", "665ad3d5", "59433a6e"],
+  // #1934: names a call the bridge cancelled because the user spoke; no method.
+  "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["07302426", "35b0bd80", "cd174cce", "28763d87", "d27249da", "9d9a5652", "073cc491", "f9bd6844"],
+  // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["a841eb79", "8a696de9", "bdf99fb9", "7442ff69", "ee9f20e3", "c74642b8", "a6de8c11", "73912234"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

@@ -154,6 +154,14 @@ export function startVoiceAudio(options = {}) {
     else captureTimer = setTimeout(checkCaptureProgress, remaining);
   }
 
+  // Browsers queue microphone audio in the source node. A new one for each
+  // unmute leaves behind whatever was queued during the mute.
+  function listen(enabled) {
+    source?.disconnect();
+    source = enabled ? context.createMediaStreamSource(stream) : undefined;
+    source?.connect(capture);
+  }
+
   function setCapture(enabled) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
@@ -166,6 +174,7 @@ export function startVoiceAudio(options = {}) {
     voiceCheck.reset();
     captureGeneration += 1;
     capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
+    listen(enabled);
     if (!enabled) onMicLevel?.(0);
   }
 
@@ -270,8 +279,6 @@ export function startVoiceAudio(options = {}) {
     playback.port.onmessage = onPlaybackMessage;
     capture.addEventListener("processorerror", interrupted, { once: true });
     playback.addEventListener("processorerror", interrupted, { once: true });
-    source = context.createMediaStreamSource(stream);
-    source.connect(capture);
     capture.connect(context.destination);
     playback.connect(context.destination);
   }

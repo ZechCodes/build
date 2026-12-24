@@ -36,7 +36,8 @@ builds can fill the system disk and run in parallel until they do.
   straight through instead of deadlocking.
 - **Smaller, slower output.** The gate sets `CARGO_TARGET_DIR` to
   `<heavy root>/cargo-target/<parent dir>/<checkout dir>`, plus
-  `CARGO_BUILD_JOBS=1`, `CARGO_INCREMENTAL=0`, line-tables-only debug info for
+  `CARGO_BUILD_JOBS` (the policy's `HEAVY_CARGO_JOBS`, 1 when it is not set),
+  `CARGO_INCREMENTAL=0`, line-tables-only debug info for
   `dev`/`test`, and `TMPDIR` and `npm_config_cache` under the heavy root. The
   command runs under `nice -n 10`. `BUILD_HEAVY_CARGO_TARGET_DIR` repeats the
   target for scripts that pass their own `--target-dir`; `scripts/build-bridge.sh`
@@ -49,7 +50,7 @@ builds can fill the system disk and run in parallel until they do.
 - `scripts/heavy-build.sh <command>`: the gate itself.
 - `scripts/shared-gate.sh bridge-test|bridge-clippy|spa-test`: where a policy
   is installed it hands its command to the gate (one machine-wide lock, output
-  on the policy drive, one Cargo job). Without one it keeps its own per-user
+  on the policy drive, the policy's Cargo job count). Without one it keeps its own per-user
   queue, unchanged.
 - **Bare `cargo`.** The repo's `.cargo/config.toml` sets
   `rustc-wrapper = "scripts/rustc-guard.sh"`. Cargo needs `/bin/bash` to run
@@ -121,7 +122,17 @@ HEAVY_FS_UUID=<output of: findmnt -no UUID -T HEAVY_ROOT>
 HEAVY_MIN_FREE_GIB=40
 SOURCE_MIN_FREE_GIB=5
 HEAVY_LOCK_WAIT_SECONDS=3600
+HEAVY_CARGO_JOBS=1
 ```
+
+`HEAVY_CARGO_JOBS` is optional: how many compile jobs one Rust build may run.
+Leave it out, or set 1, for the smallest builds; 0 or anything that isn't a
+whole number is refused (exit 78). Each job is a compiler process with its own
+memory, and the largest crates here need several GiB each, so raise it by what
+the machine has free, not by its CPU count. A job reads the policy once it
+holds the lock, so a change applies to the next job to start, including ones
+already waiting, and never to a running one. Checkouts whose copy of the gate
+predates the setting ignore it and keep using one job.
 
 Create `HEAVY_ROOT` yourself; the gate never creates it. That way a missing
 mount can't turn into a fresh directory on the system disk.
@@ -177,8 +188,8 @@ with no bridge sources.
 These are the known ways a heavy build can still reach the system disk or skip
 the queue on a machine with a policy, with the proposed project-scoped fix.
 
-- **`cargo -j N` overrides the job cap.** The gate sets `CARGO_BUILD_JOBS=1`,
-  but an explicit `-j`/`--jobs` on the command line wins. Output still stays
+- **`cargo -j N` overrides the job cap.** The gate sets `CARGO_BUILD_JOBS`
+  from the policy, but an explicit `-j`/`--jobs` on the command line wins. Output still stays
   on the drive and the run is still serialized; only its parallelism (and
   peak memory) grows. Nothing in this repository passes `-j` under the gate.
 - **`RUSTC_WRAPPER` in the environment** overrides the config's wrapper, and

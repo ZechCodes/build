@@ -16,6 +16,7 @@
 #   HEAVY_MIN_FREE_GIB=40                        (free on the heavy drive)
 #   SOURCE_MIN_FREE_GIB=5                        (free beside the checkout)
 #   HEAVY_LOCK_WAIT_SECONDS=3600                 (wait for other heavy jobs)
+#   HEAVY_CARGO_JOBS=1                           (optional; Cargo jobs per build)
 #
 # Every refusal happens before the command starts. 78: the policy or drive is
 # wrong or missing (fix the machine). 75: the drive is too full or another
@@ -32,8 +33,9 @@
 #
 # The command runs under `nice -n 10` with Cargo output, temp files and the npm
 # cache on the heavy root: CARGO_TARGET_DIR is one directory per checkout
-# (cargo-target/<parent dir>/<checkout dir>), one job at a time, no incremental
-# cache, line-tables-only debug info. BUILD_HEAVY_CARGO_TARGET_DIR repeats the
+# (cargo-target/<parent dir>/<checkout dir>), HEAVY_CARGO_JOBS compile jobs (1
+# unless the policy says otherwise), no incremental cache, line-tables-only
+# debug info. BUILD_HEAVY_CARGO_TARGET_DIR repeats the
 # target for scripts that otherwise pass their own --target-dir.
 set -eu
 
@@ -67,6 +69,11 @@ require_whole_number() {
     esac
 }
 
+require_positive_number() {
+    require_whole_number "$1" "$2"
+    [ "$2" -ge 1 ] || refuse "$EX_CONFIG" "$1 must be at least 1 in $POLICY, got '$2'"
+}
+
 load_policy() {
     POLICY=$(policy_path)
     [ -r "$POLICY" ] || refuse "$EX_CONFIG" "no heavy-build policy at $POLICY (see docs/heavy-builds.md)"
@@ -75,6 +82,8 @@ load_policy() {
     HEAVY_MIN_FREE_GIB=$(policy_value HEAVY_MIN_FREE_GIB)
     SOURCE_MIN_FREE_GIB=$(policy_value SOURCE_MIN_FREE_GIB)
     LOCK_WAIT=${BUILD_HEAVY_LOCK_WAIT_SECONDS:-$(policy_value HEAVY_LOCK_WAIT_SECONDS)}
+    HEAVY_CARGO_JOBS=$(policy_value HEAVY_CARGO_JOBS)
+    HEAVY_CARGO_JOBS=${HEAVY_CARGO_JOBS:-1}
     case "$HEAVY_ROOT" in
         /*) ;;
         *) refuse "$EX_CONFIG" "HEAVY_ROOT must be an absolute path in $POLICY" ;;
@@ -83,6 +92,7 @@ load_policy() {
     require_whole_number HEAVY_MIN_FREE_GIB "$HEAVY_MIN_FREE_GIB"
     require_whole_number SOURCE_MIN_FREE_GIB "$SOURCE_MIN_FREE_GIB"
     require_whole_number HEAVY_LOCK_WAIT_SECONDS "$LOCK_WAIT"
+    require_positive_number HEAVY_CARGO_JOBS "$HEAVY_CARGO_JOBS"
 }
 
 # A path counts as on the policy drive only by the filesystem it resolves to,
@@ -178,7 +188,7 @@ require_existing_on_policy_drive() {
 
 describe_environment() {
     printf 'CARGO_TARGET_DIR=%s\n' "$OUT_TARGET"
-    printf 'CARGO_BUILD_JOBS=1\n'
+    printf 'CARGO_BUILD_JOBS=%s\n' "$HEAVY_CARGO_JOBS"
     printf 'CARGO_INCREMENTAL=0\n'
     printf 'CARGO_PROFILE_DEV_DEBUG=line-tables-only\n'
     printf 'CARGO_PROFILE_TEST_DEBUG=line-tables-only\n'
@@ -193,7 +203,7 @@ export_environment() {
     BUILD_HEAVY_CARGO_TARGET_DIR=$OUT_TARGET
     TMPDIR=$OUT_TMP
     npm_config_cache=$OUT_NPM
-    CARGO_BUILD_JOBS=1
+    CARGO_BUILD_JOBS=$HEAVY_CARGO_JOBS
     CARGO_INCREMENTAL=0
     CARGO_PROFILE_DEV_DEBUG=line-tables-only
     CARGO_PROFILE_TEST_DEBUG=line-tables-only

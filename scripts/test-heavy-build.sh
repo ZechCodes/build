@@ -216,6 +216,30 @@ else
     pass "policy run executes the command with the heavy-build environment"
 fi
 
+# The Cargo job count is the machine's to choose; without the setting it is 1
+# (checked above), and it never comes from the caller's environment.
+reset_machine
+printf 'HEAVY_CARGO_JOBS=4\n' >> "$WORK/policy.conf"
+status=0; CARGO_BUILD_JOBS=9 run_gate sh -c "$(record_command)" || status=$?
+if [ "$status" -eq 0 ] && [ "$(env_value CARGO_BUILD_JOBS)" = 4 ]; then
+    pass "HEAVY_CARGO_JOBS sets the cargo job count"
+else
+    fail "HEAVY_CARGO_JOBS sets the cargo job count" "exit $status, jobs=$(env_value CARGO_BUILD_JOBS): $(cat "$WORK/out")"
+fi
+status=0; run_gate --check || status=$?
+if [ "$status" -eq 0 ] && grep -qx "CARGO_BUILD_JOBS=4" "$WORK/out"; then
+    pass "--check reports HEAVY_CARGO_JOBS"
+else
+    fail "--check reports HEAVY_CARGO_JOBS" "exit $status: $(cat "$WORK/out")"
+fi
+
+for bad_jobs in 0 00 -1 four "4 "; do
+    reset_machine
+    printf 'HEAVY_CARGO_JOBS=%s\n' "$bad_jobs" >> "$WORK/policy.conf"
+    status=0; run_gate sh -c "$(record_command)" || status=$?
+    expect_refused "HEAVY_CARGO_JOBS '$bad_jobs' fails closed" "$status" 78 "HEAVY_CARGO_JOBS"
+done
+
 reset_machine
 status=0; run_gate sh -c 'exit 3' || status=$?
 if [ "$status" -eq 3 ]; then

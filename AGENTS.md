@@ -377,7 +377,8 @@ the same for the rest. `scripts/shared-gate.sh` delegates to it on its own, and
 `SHARED_GATE_SLOTS` has no effect there. The gate fails closed when the policy
 drive is missing or too full. It runs one heavy job at a time across every
 workspace and puts Cargo output, temp files and the npm cache on the policy
-drive, with one Cargo job, no incremental cache and reduced debug info. On such a machine the repo's `.cargo/config.toml`
+drive, with the policy's Cargo job count (`HEAVY_CARGO_JOBS`, one by default),
+no incremental cache and reduced debug info. On such a machine the repo's `.cargo/config.toml`
 refuses any ungated `cargo` that would compile. Don't work around a refusal:
 exit 78 is a machine problem to report, and exit 75 means busy or full.
 `cargo fmt`, eslint, ruff, shellcheck and the scans don't need the gate;

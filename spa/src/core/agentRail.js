@@ -147,6 +147,7 @@ import {
   createThreadCache,
   cutRunKeyAt,
   digestsOf,
+  operationRowElement,
   paintThreadEntries,
   paintThreadKeepingPlace,
   jumpToUserMessage,
@@ -210,6 +211,7 @@ import {
 import { notifyCommandFailure } from "./commandRefusal.js";
 import { providerInSameFamily, providerShortName } from "./providerCatalog.js";
 import { mountComposerClearance } from "./composerClearance.js";
+import { captureOutgoingMessage, createOutgoingSends } from "./outgoingMotion.js";
 import { createChatPanelMotion } from "./chatPanelMotion.js";
 import { createChatTitleMotion } from "./chatTitleMotion.js";
 import { createRailBubbleTooltip } from "./railBubbleTooltip.js";
@@ -3590,6 +3592,7 @@ function mountRailOnContext(host, context, swap) {
   const loadPaintedPreview = (runs) => {
     if (paintedPreview) void runs.loadPreview(paintedPreview.digests, `${previewVisit}:${paintedPreview.newest}`);
   };
+  const outgoingSends = createOutgoingSends();
   const paintTimeline = (body, thread, olderItemsPrepended) => {
     const provider = (agentOf(selectedId) || {}).provider;
     const agentLabel = providerLabel(provider);
@@ -3659,6 +3662,7 @@ function mountRailOnContext(host, context, swap) {
       }, { olderItemsPrepended, activityChanged, ...landing });
       chatLanding.painted(body.querySelector(".review-thread"));
       syncUserMessageTicks(body);
+      outgoingSends.land(controller, (operationId) => operationRowElement(body, built, operationId));
     });
     paintedPreview = { digests: built.previewDigests, newest };
     loadPaintedPreview(runs);
@@ -4913,6 +4917,8 @@ function mountRailOnContext(host, context, swap) {
    *  or finishes. One send path, one flag. */
   const sendFrom = (controller, body, attachments, { interrupt = false, standalone = false } = {}) => {
     if (resettingConversation) return undefined;
+    // Read before the submission is captured, which empties the composer.
+    const sent = captureOutgoingMessage(host.querySelector("#rail-composer .composer"));
     const message = stamped({ body, attachments, ...(interrupt ? { interrupt: true } : {}) });
     if (!controller.identity.agentId) {
       assertNewAgentName();
@@ -4921,12 +4927,14 @@ function mountRailOnContext(host, context, swap) {
         { ...newAgentChoice(), projectWorkerCreation: entity.kind === "project" && !!entity.pinnedAgentId },
         { ...sharing(), standalone },
       );
+      outgoingSends.hold(submission.operationId, controller, sent);
       void postProvisional(controller, submission);
       return undefined;
     }
     const agentRunning = agentSessionIsLive(agentInFocus());
     const stageDraft = bindConversationCache().generationMismatch();
     const submission = controller.captureSubmission(message, { ...sharing(), standalone, agentRunning, stageDraft });
+    outgoingSends.hold(submission.operationId, controller, sent);
     const delivered = deliverSubmission(controller, submission);
     if (submission.waitsForStaging) return delivered;
     void delivered.catch((error) => {

@@ -15,8 +15,9 @@ export const SHELL_STYLES = "#toolbar{padding:12px 20px} #root{padding:24px} #ro
  *  `bigCounts` puts four-digit counts on the surface rows (the wrap check). */
 /** `names` renames the project, the workspace, the agent and the account's one
  *  machine (#203). `models` is the machine's catalog, `agentOver` changes the
- *  agent's row and `extraItems` lengthens its transcript (#261). */
-export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {}, models = [], agentOver = {}, extraItems = [] }) {
+ *  agent's row and `extraItems` lengthens its transcript (#261). `holdPosts`
+ *  leaves each post waiting until `__answerMenuPost(sequence)` takes it (#418). */
+export async function seedChatMenu({ theme, bigCounts, resetCapable = false, holdSettings = false, settingsDelayMs = 0, olderBridge = false, harnessDefaultCapable = false, names = {}, models = [], agentOver = {}, extraItems = [], holdPosts = false }) {
   document.documentElement.dataset.theme = theme;
   const { App } = window.__layoutModules.app;
   const { mountAgentRail } = window.__layoutModules.rail;
@@ -110,6 +111,11 @@ export async function seedChatMenu({ theme, bigCounts, resetCapable = false, hol
   const effectiveTokens = (limit) => limit === "harness_default" ? null : limit ?? 200000;
   const call = async (method, params) => {
     if (method === "thread.post") window.__menuPosts.push(params);
+    if (method === "thread.post" && holdPosts) return new Promise((resolve) => {
+      window.__answerMenuPost = (sequence) => resolve({ posted_sequence: sequence, items: [] });
+    });
+    // The new agent is still being made for as long as the test looks.
+    if (method === "agent.add" && holdPosts) return new Promise(() => {});
     if (method === "conversation.settings") {
       window.__menuSettingsAsked.push(params);
       if (holdSettings) await new Promise((resolve, reject) => {

@@ -7,7 +7,7 @@ import { trackDraftInput } from "./draftEdits.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
 import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
-import { patchList } from "./patchList.js";
+import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
 import { paintRunsShowingLatest } from "./activityRunScroll.js";
@@ -1928,8 +1928,13 @@ export function revealThreadSequence(scroller, sequence) {
 /// Keyed by the item's own sequence, which is what makes a row's identity (and
 /// a run's, which is its first row's) stable while the conversation grows. A
 /// conversation rendered without sequences (the tests, and the initial-message
-/// row) falls back to where the item sits.
-const rowKey = (data, index) => String(data.sequence ?? `at-${index}`);
+/// row) falls back to where the item sits. A message still being sent has no
+/// sequence, or a made-up one, and is named by its operation: where it sits
+/// changes under it when a reply lands first.
+const operationKey = (operationId) => `operation:${operationId}`;
+const isUnacknowledged = (data) => Boolean(data.operation_id) && !Number.isFinite(Number(data.sequence ?? NaN));
+const rowKey = (data, index) =>
+  isUnacknowledged(data) ? operationKey(data.operation_id) : String(data.sequence ?? `at-${index}`);
 
 /// A row whose html is written the first time something reads it.
 ///
@@ -2066,7 +2071,7 @@ function drawnBefore(topLevelItems, index, pastActivity = false) {
 
 /// A pending row's paint identity survives its acknowledgement and real echo.
 const sliceAnchor = (data, index) => {
-  if (data.operation_id) return `operation:${data.operation_id}`;
+  if (data.operation_id) return operationKey(data.operation_id);
   if (data.id) return `message:${data.id}`;
   return rowKey(data, index);
 };
@@ -2553,7 +2558,30 @@ export function paintThreadEntries(container, built, options = {}) {
   return framed;
 }
 
+const rowOfOperation = (rows, operationId) => rows.find((row) => row.item?.data?.operation_id === operationId);
+
+/// The element that draws an operation's message, whichever key it stands
+/// under by now, or null while nothing drawn carries it.
+export function operationRowElement(container, built, operationId) {
+  const row = rowOfOperation(built.entries, operationId);
+  if (!row) return null;
+  const drawn = container.querySelectorAll(".thread-items > [data-key]");
+  return [...drawn].find((element) => element.getAttribute("data-key") === row.key) ?? null;
+}
+
+/// A receipt gives a message being sent its sequence, and with it another key.
+/// The row moves to that key first, so it is patched rather than made again,
+/// which would play it in a second time.
+function carryAcknowledgedRows(timeline, rows) {
+  for (const element of timeline.querySelectorAll(`:scope > [data-key^="${operationKey("")}"]`)) {
+    const key = element.getAttribute("data-key");
+    const row = rowOfOperation(rows, key.slice(operationKey("").length));
+    if (row && row.key !== key) rekeyEntry(timeline, key, row.key);
+  }
+}
+
 function paintTimelineRows(timeline, rows, motion) {
+  carryAcknowledgedRows(timeline, rows);
   const arrivals = watchArrivals(timeline);
   const painted = patchList(timeline, rows, { keyOf: (row) => row.key, render: (row) => row.html, onEnter: arrivals.onEnter });
   arrivals.settle();

@@ -9,7 +9,8 @@ import { comment, columns, task as wireTask } from "./trackerWireFixture.js";
 import { deviceId, useVoiceBridge } from "./voiceBridgeFixture.js";
 import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
-import { writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
+import { writeCached } from "../src/core/localCache.js";
+import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 
 const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
@@ -168,17 +169,22 @@ it.each(TRANSPORTS)("lists every request over %s, whether or not its task was op
   expect(server.reads).toEqual([{ task_id: "task-2" }]);
 });
 
-it("finds a request older than the page's saved comments, and one the saved task doesn't have yet", async () => {
-  const long = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?"), comment({ id: "tc-2", body: "Still waiting." })]);
-  const changed = waitingTask(2, "Delete snapshots", [ask("tc-3", "All of them?"), ask("tc-4", "Tonight?")]);
-  changed.task.updated_at = "2026-08-21T12:00:00Z";
-  const server = taskBridge(long, changed);
-  const call = await voiceOn(server);
-  await openPage({ ...long, timeline: long.timeline.slice(1) }, { has_more: true, next_cursor: "older" });
-  await openPage({ task: { ...changed.task, updated_at: "2026-08-21T11:00:00Z" }, timeline: changed.timeline.slice(0, 1) });
+/** Saved copies holding only one of a task's two requests. */
+const INCOMPLETE_COPIES = {
+  "stops at the page's first comments": { has_more: true, next_cursor: "older" },
+  "is older than the task list": { task: { updated_at: "2026-08-21T11:00:00Z" } },
+  "sync marked as out of date": { stale: true },
+};
+it.each(Object.keys(INCOMPLETE_COPIES))("lists every request of a task whose saved copy %s", async (kind) => {
+  const waiting = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?"), ask("tc-2", "Which font?")]);
+  waiting.task.updated_at = "2026-08-21T12:00:00Z";
+  const call = await voiceOn(taskBridge(waiting));
+  const { task, ...window } = INCOMPLETE_COPIES[kind];
+  await writeCached(taskAddress(deviceId, "relay", "task-1"),
+    { ...window, task: { ...waiting.task, ...task }, timeline: waiting.timeline.slice(1) });
 
   const answer = await call("list_requests");
-  expect(askedOf(answer).map(([, request]) => request).sort()).toEqual(["All of them?", "Blue or green?", "Tonight?"]);
+  expect(askedOf(answer).map(([, request]) => request)).toEqual(["Blue or green?", "Which font?"]);
   expect(answer.incomplete).toBe(false);
 });
 
@@ -203,12 +209,12 @@ it("names a waiting task it could not read, and says its request is missing", as
     expect.objectContaining({ name: "Delete snapshots", kind: "task" })]);
 });
 
-it("doesn't wait on a task that is never answered", async () => {
+it.each(TRANSPORTS)("doesn't wait on a task that is never answered over %s", async (transport) => {
   const opened = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
   const server = taskBridge(opened, waitingTask(2, "Delete snapshots", [ask("tc-2", "All of them?")]));
   const asked = Promise.withResolvers();
   server.operations["tasks.get"] = () => { asked.resolve(); return new Promise(() => {}); };
-  const call = await voiceOn(server);
+  const call = await voiceOn(server, { transport });
   await openPage(opened);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -294,4 +300,37 @@ it("submits no verdict on a revision other than the one the user heard", async (
   server.reviews.set("task-1", publishedReview("task-1", 3));
   await press("#confirm-scrim [data-confirm-ok]");
   await expect(verdict).resolves.toMatchObject({ error: "review_changed" });
+});
+
+it("submits no verdict when another review replaces the one the user approved", async () => {
+  const server = taskBridge(waitingTask(1, "Pick the logo", []));
+  const review = publishedReview("task-1", 1);
+  server.reviews.set("task-1", review);
+  const call = await voiceOn(server);
+  const verdict = call("submit_verdict", { task: "#1", revision: 1, verdict: "approve" });
+  await dialog("#confirm-scrim");
+  server.reviews.set("task-1", { ...review, version: 2, pull_request: { status: "open", latest_published_snapshot_id: "snapshot-other" },
+    snapshots: [{ id: "snapshot-other", number: 1, directories: [] }] });
+  await press("#confirm-scrim [data-confirm-ok]");
+  await expect(verdict).resolves.toMatchObject({ error: "review_changed" });
+});
+
+it("still asks the user when the request can't be read a second time, and checks it before replying", async () => {
+  world.settings.permissions.answer = "ask";
+  const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
+  const server = taskBridge(asked);
+  const call = await voiceOn(server);
+  const readTask = server.operations["tasks.get"];
+  // The task changes, and can't be read again, just after voice has read it.
+  server.operations["tasks.get"] = async (params) => {
+    const answer = await readTask(params);
+    server.failing.add("task-1");
+    await writeTasksRecord(deviceId, "relay", { tasks: [{ ...asked.task, updated_at: "2026-08-21T12:00:00Z" }], columns: columns() });
+    return answer;
+  };
+  const answered = call("answer_request", { request: "#1", text: "Blue." });
+  await dialog("#voice-action-scrim");
+  await press("[data-voice-choice]");
+  await expect(answered).resolves.toMatchObject({ error: "request_not_read" });
+  expect(server.comments).toEqual([]);
 });

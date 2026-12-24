@@ -127,8 +127,12 @@ it.each([1280, 390])("shows a second page nobody changed Build for, and drops a 
 it("shows the page now published under an id, not the removed one it still holds", () => session.withPage(async ({ page, basePath }) => {
   await openProject(page, basePath, library.after, { hash: `${PROJECT}/page/my-page` });
   await pageFrame(page).locator("#summary", { hasText: "Bookshop has 3 assets." }).waitFor();
-  // Removed and published again while this browser heard of neither.
+  // Removed and published again while this browser heard of neither. Playwright
+  // fails a wait inside a frame that is removed under it, so see the old frame
+  // out before looking in the new one.
+  const removed = await page.locator(".project-page-frame").elementHandle();
   await publish(page, library.replaced);
+  await page.waitForFunction((frame) => !frame.isConnected, removed);
   await pageFrame(page).locator("h1", { hasText: "Another page entirely" }).waitFor({ timeout: 10_000 });
 }, at(1280)), 60_000);
 

@@ -1,9 +1,11 @@
 """python -m unittest test_evaluate"""
 
 from argparse import Namespace
+from pathlib import Path
 import time
 import unittest
 
+from app import AppError
 import evaluate
 from evaluate import Evaluation, choose, spoken_texts
 
@@ -64,6 +66,42 @@ class CalmTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_waits_after_somebody_was_turned_away(self):
         self.assertGreaterEqual(await self.waited(wanted=True), 0.6)
+
+
+class AttemptTest(unittest.IsolatedAsyncioTestCase):
+    async def attempted(self, seen):
+        class App:
+            async def do(self, command, **_details):
+                return "Voice ended." if command == "stop" else None
+
+        class World:
+            async def undo(self, _effects):
+                return []
+
+        class Talk:
+            effects = ()
+
+            def __init__(self, *_parts, **_options):
+                pass
+
+            async def run(self, _case):
+                if isinstance(seen, Exception):
+                    raise seen
+                return seen
+
+        for name, value in {"Talk": Talk, "others": lambda _port: {}}.items():
+            self.addCleanup(setattr, evaluate, name, getattr(evaluate, name))
+            setattr(evaluate, name, value)
+        evaluation = object.__new__(Evaluation)
+        evaluation.app, evaluation.world, evaluation.line, evaluation.model_port = App(), World(), None, 1
+        evaluation.options = Namespace(output=Path("/nowhere"))
+        return await evaluation.attempt(case("devices"), None)
+
+    async def test_keeps_what_was_seen_when_voice_ended_by_itself_afterwards(self):
+        self.assertEqual(await self.attempted(["a turn"]), (["a turn"], None, "Voice ended."))
+
+    async def test_a_case_that_could_not_run_says_why(self):
+        self.assertEqual(await self.attempted(AppError("start: no")), ([], "start: no", "Voice ended."))
 
 
 if __name__ == "__main__":

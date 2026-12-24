@@ -131,10 +131,17 @@ async function failure() {
   return said.replace(/\s+/g, " ");
 }
 
+/** Ends the conversation. Answers why if voice had already ended by itself. */
 async function stop() {
-  const button = page.locator('#toolbar [data-voice-action="stop"]');
-  if (await button.isVisible()) await button.click();
+  // Looked for and pressed in one step, because voice may end by itself in between.
+  const pressed = await page.evaluate(() => {
+    const button = document.querySelector('#toolbar .voice-active:not([hidden]) [data-voice-action="stop"]');
+    button?.click();
+    return Boolean(button);
+  });
   await page.locator(`#toolbar [data-voice-action="start"]:not([disabled]):visible, ${FAILED}`).waitFor({ timeout: LOADED });
+  if (pressed) return null;
+  return await page.locator(FAILED).isVisible() ? failure() : "Voice was off.";
 }
 
 /** Starts playing a recording into the microphone. Answers when its first and last sounds are due. */

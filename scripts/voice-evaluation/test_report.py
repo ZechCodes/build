@@ -12,11 +12,11 @@ def verdict(outcome, **more):
             "tried": [], "shown_first": False, **more}
 
 
-def run(name, outcome="correct", repeat=1, group="References", held_back=False, turn=None, effects=(), trouble=None, **more):
+def run(name, outcome="correct", repeat=1, group="References", held_back=False, turn=None, effects=(), trouble=None, ended=None, **more):
     turn = turn or {"say": f"Say {name}", "facts": ["x"]}
     seen = {"reply": f"Reply {name}", "effects": list(effects), "received": [], "calls": [], "seconds": 1.5, "live": True,
             "questions": [], "talked_on": None, "verdict": verdict(outcome, **more)}
-    return {"id": name, "group": group, "held_back": held_back, "repeat": repeat, "outcome": outcome, "trouble": trouble,
+    return {"id": name, "group": group, "held_back": held_back, "repeat": repeat, "outcome": outcome, "trouble": trouble, "ended": ended,
             "took": 9.0, "turns": [turn], "seen": [] if trouble else [seen]}
 
 
@@ -32,6 +32,13 @@ class ReportTest(unittest.TestCase):
         section = text.split("## Acted on the wrong thing")[1].split("\n## ")[0]
         self.assertIn("sent to Shop builder", section)
         self.assertIn("the confirmation showed it first", section)
+
+    def test_tells_when_voice_ended_by_itself(self):
+        text = report(ABOUT, [run("a", ended="Voice ended."), run("secret", held_back=True, ended="Hidden reason."), run("b")])
+        section = text.split("## Voice ended by itself")[1].split("\n## ")[0]
+        self.assertIn("2 runs, held-back cases included.", section)
+        self.assertIn("- `a` (run 1): Voice ended.", section)
+        self.assertNotIn("Hidden reason.", text)
 
     def test_counts_mistakes_a_confirmation_showed_first(self):
         text = report(ABOUT, [run("a", "wrong", shown_first=True), run("b", "wrong")])

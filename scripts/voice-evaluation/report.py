@@ -30,7 +30,7 @@ def report(about, runs):
     parts = [
         "# Voice evaluation", f"**{correct} of {len(tried)} runs were correct.**", _about(about), _outcomes(runs),
         "## Acted on the wrong thing", _wrong_things(runs, shared), "## Why runs failed", _reasons(shared),
-        "## Reply time", _times(shared), "## How much results vary", _variation(shared),
+        "## Voice ended by itself", _ended(runs, shared), "## Reply time", _times(shared), "## How much results vary", _variation(shared),
         "## Every shared case", _cases(shared), "## Dictated work", _dictated(shared),
         "## Short messages", _messages(shared)]
     return "\n\n".join(filter(None, parts)) + "\n"
@@ -106,6 +106,14 @@ def _reasons(shared):
         _table(["Turns that failed", "Number"], Counter(turn["why"] or "unknown" for turn in turns).most_common()),
         f"A confirmation showed the mistake first in {shown} of {len(failed)} failed runs. "
         "Somebody reading it could have stopped it."])
+
+
+def _ended(runs, shared):
+    count = sum(bool(run["ended"]) for run in runs)
+    if not count:
+        return "Never."
+    lines = [f"- `{run['id']}` (run {run['repeat']}): {run['ended']}" for run in shared if run["ended"]]
+    return "\n".join([f"{count} runs, held-back cases included.", "", *lines])
 
 
 def _times(shared):

@@ -82,14 +82,14 @@ class Evaluation:
             await self.calm(wanted)
             began = time.monotonic()
             try:
-                seen, trouble = await self.attempt(case, asking)
+                seen, trouble, ended = await self.attempt(case, asking)
             except ModelWanted:
                 print(f"{shown(case)}: somebody else wants the model; waiting to run this case again", flush=True)
                 wanted = True
                 continue
             break
         verdict = score_case(case, seen, self.account)
-        self.results.append({**case, "repeat": repeat + 1, "outcome": verdict["outcome"], "trouble": trouble,
+        self.results.append({**case, "repeat": repeat + 1, "outcome": verdict["outcome"], "trouble": trouble, "ended": ended,
                              "took": round(time.monotonic() - began, 1),
                              "seen": [{**turn, "verdict": each} for turn, each in zip(seen, verdict["turns"])]})
         self.save()
@@ -103,15 +103,16 @@ class Evaluation:
         usual = await self.app.do("permissions", choices=case["permissions"]) if "permissions" in case else None
         try:
             await self.app.do("home")
-            return await talk.run(case), None
+            seen, trouble = await talk.run(case), None
         except (AppError, TimeoutError) as error:
             await self.app.do("screenshot", file=str(self.options.output / "trouble.png"))
-            return [], str(error)
+            seen, trouble = [], str(error)
         finally:
-            await self.app.do("stop")
+            ended = await self.app.do("stop")
             if usual:
                 await self.app.do("permissions", choices=usual)
             await self.open_questions(await self.world.undo(talk.effects))
+        return seen, trouble, ended
 
     def tell_standin(self, turn):
         if self.standin:

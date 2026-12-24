@@ -48,6 +48,8 @@ builds can fill the system disk and run in parallel until they do.
 ## Entry points
 
 - `scripts/heavy-build.sh <command>`: the gate itself.
+- `scripts/heavy-build.sh --short-test <files>`: a few quick SPA test files, in
+  [the short lane](#the-short-lane) when the machine has one.
 - `scripts/shared-gate.sh bridge-test|bridge-clippy|spa-test`: where a policy
   is installed it hands its command to the gate (one machine-wide lock, output
   on the policy drive, the policy's Cargo job count). Without one it keeps its own per-user
@@ -109,6 +111,50 @@ misconfigured (report it). Exit 75 means it's busy or full (wait, or report
 it). Set `BUILD_HEAVY_LOCK_WAIT_SECONDS=0` to fail fast rather than wait for
 the lock.
 
+## The short lane
+
+A quick SPA test can wait an hour behind Rust builds it has nothing to do with.
+On a machine whose policy sets `SHORT_LANE_SECONDS`, this runs beside them:
+
+```bash
+# from spa/
+../scripts/heavy-build.sh --short-test test/browser/chatBridgeRestart.test.js
+```
+
+- **Test files only.** It takes one or more `*.test.js` files under this
+  checkout's `spa/test/`, and no Vitest options, directories or other commands.
+  Everything else, including `npm ci` and the SPA build, stays in the main
+  queue.
+- **Never Rust.** It refuses (exit 78) any suite listed in
+  `CARGO_BACKED_SUITES` (`spa/test/bridgeFixture.js`), and refuses everything if
+  it cannot read that list. A compile that starts anyway is refused by the rustc
+  guard, because the lane does not hold `heavy.lock`, and a test in the lane
+  cannot start a gated job. Run those suites with
+  `../scripts/heavy-build.sh npx vitest run <file>`.
+- **One run at a time**, machine-wide, on its own lock:
+  `<heavy root>/short.lock`. A run waits for it as long as for the main lock.
+- **A time limit.** A run is stopped `SHORT_LANE_SECONDS` after it starts, not
+  counting its wait, and exits 124. Run it through the main queue instead.
+- **Few workers.** `SHORT_LANE_WORKERS` Vitest workers, 2 unless set.
+- **The same checks.** Drive, output directories and free space are checked
+  before and after taking the lock, as for a heavy job.
+
+With `SHORT_LANE_SECONDS` missing or 0 the lane is off, and the same command
+waits in the main queue with no time limit, so nothing has to change when a
+machine turns the lane on or off. Install the SPA's dependencies first. Don't
+start a short test while a heavy job in the same checkout is replacing
+`node_modules`.
+
+## Checkouts with different copies of the gate
+
+Each checkout runs its own copy of `scripts/heavy-build.sh`. All copies, old and
+new, take the same `<heavy root>/heavy.lock` for heavy jobs, so two of them can
+never both hold it. A checkout gets the newer gate when it merges or rebases
+onto a `dev` that has it. Until then its copy ignores the settings it doesn't
+know, builds with one Cargo job, and has no short lane: given `--short-test`, it
+waits in the main queue and then fails with `nice: unrecognized option` (exit
+125) without running anything.
+
 ## Installing a machine's policy
 
 The policy is per machine and never committed. Its default path is
@@ -123,6 +169,8 @@ HEAVY_MIN_FREE_GIB=40
 SOURCE_MIN_FREE_GIB=5
 HEAVY_LOCK_WAIT_SECONDS=3600
 HEAVY_CARGO_JOBS=1
+SHORT_LANE_SECONDS=300
+SHORT_LANE_WORKERS=2
 ```
 
 `HEAVY_CARGO_JOBS` is optional: how many compile jobs one Rust build may run.
@@ -133,6 +181,15 @@ the machine has free, not by its CPU count. A job reads the policy once it
 holds the lock, so a change applies to the next job to start, including ones
 already waiting, and never to a running one. Checkouts whose copy of the gate
 predates the setting ignore it and keep using one job.
+
+`SHORT_LANE_SECONDS` and `SHORT_LANE_WORKERS` are optional too, and set up
+[the short lane](#the-short-lane). Leave out `SHORT_LANE_SECONDS`, or set 0, to
+keep it off. Workers must be at least 1. A bad value in either refuses every
+gated job (exit 78), so run `scripts/heavy-build.sh --check` after editing.
+
+To go back to one compile job and no short lane, delete the `HEAVY_CARGO_JOBS`,
+`SHORT_LANE_SECONDS` and `SHORT_LANE_WORKERS` lines. Running jobs finish as they
+started.
 
 Create `HEAVY_ROOT` yourself; the gate never creates it. That way a missing
 mount can't turn into a fresh directory on the system disk.
@@ -194,8 +251,8 @@ the queue on a machine with a policy, with the proposed project-scoped fix.
   peak memory) grows. Nothing in this repository passes `-j` under the gate.
 - **`RUSTC_WRAPPER` in the environment** overrides the config's wrapper, and
   `--config build.rustc-wrapper=...` does too. Nothing in this repository sets
-  either. A deliberate bypass is out of scope, but the gate already replaces
-  both with its own environment.
+  either, except the short lane, which names the guard itself. A deliberate bypass
+  is out of scope.
 - **Old refs deployed by an old buildctl.** The deploy worker is confined only
   when the operator checkout it runs from carries this change. Run deploys
   from an up-to-date checkout (the AGENTS.md pre-rollout checks already

@@ -591,6 +591,266 @@ else
     fail "the repo's cargo config routes rustc through the guard" ".cargo/config.toml lacks the rustc-wrapper line"
 fi
 
+# --- the short lane -----------------------------------------------------------
+# --short-test runs named SPA test files under a second lock, beside a heavy
+# job. These cases use a stand-in checkout whose vitest is a script, with the
+# repo's real list of Rust-backed suites.
+
+SPA_SUITE_LIST="$SCRIPT_DIR/../spa/test/bridgeFixture.js"
+LANE_CHECKOUT="$WORK/source/checkout"
+
+reset_lane() {
+    reset_machine
+    rm -f "$WORK/vitest.args" "$WORK/outlived" "$WORK/compiled"
+    mkdir -p "$LANE_CHECKOUT/scripts" "$LANE_CHECKOUT/spa/test/browser" "$LANE_CHECKOUT/spa/node_modules/.bin"
+    git -C "$LANE_CHECKOUT" init -q
+    cp "$GATE" "$SCRIPT_DIR/rustc-guard.sh" "$LANE_CHECKOUT/scripts/"
+    cp "$SPA_SUITE_LIST" "$LANE_CHECKOUT/spa/test/bridgeFixture.js"
+    touch "$LANE_CHECKOUT/spa/test/quick.test.js" "$LANE_CHECKOUT/spa/test/browser/view.test.js"
+    stub_vitest ''
+    lane_policy "$@"
+}
+
+lane_policy() {
+    write_policy "$GOOD_UUID"
+    for lp_line do printf '%s\n' "$lp_line" >> "$WORK/policy.conf"; done
+}
+
+# A vitest that records what it was given, then runs the case's own body.
+stub_vitest() {
+    cat > "$LANE_CHECKOUT/spa/node_modules/.bin/vitest" <<EOF
+#!/bin/sh
+touch "$WORK/ran"
+env > "$WORK/env.out"
+{ pwd -P; printf '%s\n' "\$@"; } > "$WORK/vitest.args"
+$1
+EOF
+    chmod +x "$LANE_CHECKOUT/spa/node_modules/.bin/vitest"
+}
+
+run_lane_from() {
+    rl_from=$1; shift
+    (
+        cd "$rl_from"
+        PATH="$WORK/bin:$PATH" BUILD_HEAVY_POLICY="$WORK/policy.conf" \
+            "$LANE_CHECKOUT/scripts/heavy-build.sh" "$@"
+    ) > "$WORK/out" 2>&1
+}
+run_lane() { run_lane_from "$LANE_CHECKOUT/spa" "$@"; }
+
+hold_lock() {
+    : > "$WORK/heavy-real/$1"
+    flock "$WORK/heavy-real/$1" sleep 5 &
+    holder=$!
+    sleep 0.3
+}
+release_lock() {
+    kill "$holder" 2>/dev/null || true
+    wait "$holder" 2>/dev/null || true
+}
+
+expect_ran() {
+    if [ "$2" -eq 0 ] && [ -e "$WORK/ran" ]; then
+        pass "$1"
+    else
+        fail "$1" "exit $2: $(cat "$WORK/out")"
+    fi
+}
+
+reset_lane SHORT_LANE_SECONDS=60 SHORT_LANE_WORKERS=3
+hold_lock heavy.lock
+status=0; BUILD_HEAVY_LOCK_WAIT_SECONDS=0 run_lane --short-test test/quick.test.js test/browser/view.test.js || status=$?
+release_lock
+expect_ran "the short lane runs beside a heavy job" "$status"
+if [ "$(cat "$WORK/vitest.args" 2>/dev/null)" = "$(printf '%s\n' "$LANE_CHECKOUT/spa" run --maxWorkers=3 \
+    "$LANE_CHECKOUT/spa/test/quick.test.js" "$LANE_CHECKOUT/spa/test/browser/view.test.js")" ]; then
+    pass "the short lane passes only its worker limit and the named files"
+else
+    fail "the short lane passes only its worker limit and the named files" "$(cat "$WORK/vitest.args" 2>/dev/null)"
+fi
+if [ "$(env_value TMPDIR)" = "$WORK/heavy-real/tmp" ] &&
+    [ "$(env_value CARGO_TARGET_DIR)" = "$WORK/heavy-real/cargo-target/source/checkout" ] &&
+    [ "$(env_value RUSTC_WRAPPER)" = "$LANE_CHECKOUT/scripts/rustc-guard.sh" ]; then
+    pass "the short lane keeps the heavy-build environment and names the rustc guard"
+else
+    fail "the short lane keeps the heavy-build environment and names the rustc guard" "$(grep 'TMPDIR\|CARGO\|RUSTC' "$WORK/env.out" 2>/dev/null)"
+fi
+
+reset_lane SHORT_LANE_SECONDS=60
+status=0; run_lane_from "$LANE_CHECKOUT" --short-test spa/test/quick.test.js || status=$?
+expect_ran "a test file is found from the directory the caller is in" "$status"
+if grep -qx -- --maxWorkers=2 "$WORK/vitest.args" 2>/dev/null; then
+    pass "the short lane uses two workers unless told otherwise"
+else
+    fail "the short lane uses two workers unless told otherwise" "$(cat "$WORK/vitest.args" 2>/dev/null)"
+fi
+
+for off in "" SHORT_LANE_SECONDS=0; do
+    reset_lane "$off"
+    hold_lock heavy.lock
+    status=0; BUILD_HEAVY_LOCK_WAIT_SECONDS=0 run_lane --short-test test/quick.test.js || status=$?
+    release_lock
+    expect_refused "with the lane off ('$off') a short test waits in the main queue" "$status" 75 "another heavy job"
+    status=0; run_lane --short-test test/quick.test.js || status=$?
+    expect_ran "with the lane off ('$off') a short test still runs in the main queue" "$status"
+done
+
+for bad in SHORT_LANE_SECONDS=-1 SHORT_LANE_SECONDS=5m SHORT_LANE_WORKERS=0 SHORT_LANE_WORKERS=two; do
+    reset_lane SHORT_LANE_SECONDS=60 "$bad"
+    status=0; run_lane --short-test test/quick.test.js || status=$?
+    expect_refused "$bad fails closed" "$status" 78 "${bad%%=*}"
+done
+
+reset_lane SHORT_LANE_SECONDS=60
+hold_lock short.lock
+status=0; BUILD_HEAVY_LOCK_WAIT_SECONDS=0 run_lane --short-test test/quick.test.js || status=$?
+expect_refused "the short lane runs one job at a time" "$status" 75 "another short test"
+status=0; BUILD_HEAVY_LOCK_WAIT_SECONDS=0 run_lane sh -c "$(record_command)" || status=$?
+release_lock
+expect_ran "a short test does not hold up a heavy job" "$status"
+
+reset_lane SHORT_LANE_SECONDS=1
+stub_vitest "(sleep 3; touch '$WORK/outlived') & wait"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+if [ "$status" -eq 124 ] && grep -q "SHORT_LANE_SECONDS" "$WORK/out"; then
+    pass "a short test over the time limit is stopped"
+else
+    fail "a short test over the time limit is stopped" "exit $status: $(cat "$WORK/out")"
+fi
+sleep 2.5
+if [ -e "$WORK/outlived" ]; then
+    fail "the time limit stops the test's own children" "a child outlived it"
+else
+    pass "the time limit stops the test's own children"
+fi
+
+# The limit belongs to the job, not to its place in the queue.
+reset_lane SHORT_LANE_SECONDS=2
+: > "$WORK/heavy-real/short.lock"
+flock "$WORK/heavy-real/short.lock" sleep 3 &
+holder=$!
+sleep 0.3
+status=0; run_lane --short-test test/quick.test.js || status=$?
+wait "$holder" 2>/dev/null || true
+expect_ran "waiting for the lane does not use up the time limit" "$status"
+
+# If the lock's holder dies, its test must not run on beside the next one.
+reset_lane SHORT_LANE_SECONDS=60
+stub_vitest "sleep 3; touch '$WORK/outlived'"
+run_lane --short-test test/quick.test.js &
+lane=$!
+sleep 1
+pkill -KILL -f "^flock .*$WORK/heavy-real/short.lock" || true
+wait "$lane" 2>/dev/null || true
+sleep 3
+if [ -e "$WORK/ran" ] && [ ! -e "$WORK/outlived" ]; then
+    pass "a short test ends with the lock that covers it"
+else
+    fail "a short test ends with the lock that covers it" "$(cat "$WORK/out")"
+fi
+
+reset_lane SHORT_LANE_SECONDS=60
+stub_vitest 'exit 3'
+status=0; run_lane --short-test test/quick.test.js || status=$?
+if [ "$status" -eq 3 ]; then
+    pass "the short lane returns the tests' exit status"
+else
+    fail "the short lane returns the tests' exit status" "exit $status"
+fi
+
+# --- the short lane never compiles Rust ---------------------------------------
+
+rust_suites=$(sed -n '/CARGO_BACKED_SUITES = /,/\]/s/^ *"\(.*\)",$/\1/p' "$SPA_SUITE_LIST")
+[ -n "$rust_suites" ] || fail "the repo lists its Rust-backed suites" "none found in $SPA_SUITE_LIST"
+for suite in $rust_suites; do
+    reset_lane SHORT_LANE_SECONDS=60
+    touch "$LANE_CHECKOUT/spa/$suite"
+    status=0; run_lane --short-test test/quick.test.js "$suite" || status=$?
+    expect_refused "the short lane refuses $suite" "$status" 78 "compiles Rust"
+done
+
+reset_lane SHORT_LANE_SECONDS=60
+touch "$LANE_CHECKOUT/spa/test/voiceOfferWire.test.js"
+ln -s voiceOfferWire.test.js "$LANE_CHECKOUT/spa/test/alias.test.js"
+status=0; run_lane --short-test test/alias.test.js || status=$?
+expect_refused "a link to a Rust-backed suite is refused as that suite" "$status" 78 "compiles Rust"
+
+reset_lane SHORT_LANE_SECONDS=60
+printf 'export const CARGO_BACKED_SUITES = elsewhere;\n' > "$LANE_CHECKOUT/spa/test/bridgeFixture.js"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "an unreadable list of Rust-backed suites fails closed" "$status" 78 "CARGO_BACKED_SUITES"
+rm "$LANE_CHECKOUT/spa/test/bridgeFixture.js"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "a missing list of Rust-backed suites fails closed" "$status" 78 "CARGO_BACKED_SUITES"
+
+reset_lane SHORT_LANE_SECONDS=60
+stub_vitest "exec '$LANE_CHECKOUT/scripts/rustc-guard.sh' sh -c 'touch \"$WORK/compiled\"'"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+if [ "$status" -eq 78 ] && [ ! -e "$WORK/compiled" ]; then
+    pass "rustc is refused inside the short lane"
+else
+    fail "rustc is refused inside the short lane" "exit $status: $(cat "$WORK/out")"
+fi
+stub_vitest "exec '$LANE_CHECKOUT/scripts/heavy-build.sh' touch '$WORK/compiled'"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+if [ "$status" -eq 78 ] && [ ! -e "$WORK/compiled" ]; then
+    pass "a heavy job cannot be started from the short lane"
+else
+    fail "a heavy job cannot be started from the short lane" "exit $status: $(cat "$WORK/out")"
+fi
+
+reset_lane SHORT_LANE_SECONDS=60
+touch "$WORK/source/outside.test.js" "$LANE_CHECKOUT/spa/test/helper.js" "$LANE_CHECKOUT/spa/loose.test.js"
+for bad in --config=x test test/helper.js test/missing.test.js ../../outside.test.js loose.test.js; do
+    status=0; run_lane --short-test "$bad" || status=$?
+    expect_refused "the short lane refuses '$bad'" "$status" 78 "is not a test file"
+done
+status=0; run_lane --short-test || status=$?
+expect_refused "the short lane needs a test file" "$status" 78 "name the test files"
+
+reset_lane SHORT_LANE_SECONDS=60
+rm "$LANE_CHECKOUT/spa/node_modules/.bin/vitest"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "the short lane does not install dependencies" "$status" 78 "npm ci"
+
+# --- the short lane keeps the disk checks -------------------------------------
+
+reset_lane SHORT_LANE_SECONDS=60
+printf '%s\n' "$OTHER_UUID" > "$WORK/uuid"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "the short lane refuses the wrong drive" "$status" 78 "is not on the policy drive"
+
+reset_lane SHORT_LANE_SECONDS=60
+printf '%s\n' "$SCARCE_KIB" > "$WORK/heavy-avail"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "the short lane refuses a full heavy drive" "$status" 75 "free on the heavy drive"
+
+reset_lane SHORT_LANE_SECONDS=60
+: > "$WORK/heavy-real/short.lock"
+flock "$WORK/heavy-real/short.lock" sh -c "sleep 1; printf '%s\n' '$OTHER_UUID' > '$WORK/uuid'" &
+holder=$!
+sleep 0.3
+status=0; run_lane --short-test test/quick.test.js || status=$?
+wait "$holder" 2>/dev/null || true
+expect_refused "the short lane re-checks the drive once it holds its lock" "$status" 78 "is not on the policy drive"
+
+reset_lane SHORT_LANE_SECONDS=60
+ln -s "$WORK/elsewhere" "$WORK/heavy-real/tmp"
+status=0; run_lane --short-test test/quick.test.js || status=$?
+expect_refused "the short lane refuses output linked off the drive" "$status" 78 "is not on the policy drive"
+
+reset_lane SHORT_LANE_SECONDS=60
+status=0; run_lane "$LANE_CHECKOUT/scripts/heavy-build.sh" --short-test test/quick.test.js || status=$?
+expect_ran "a short test nested in a gated job does not deadlock" "$status"
+
+reset_lane SHORT_LANE_SECONDS=60 SHORT_LANE_WORKERS=3
+status=0; run_lane --check || status=$?
+if [ "$status" -eq 0 ] && grep -qx "short lane: on, 60s and 3 workers per run" "$WORK/out"; then
+    pass "--check reports the short lane"
+else
+    fail "--check reports the short lane" "exit $status: $(cat "$WORK/out")"
+fi
+
 if [ "$FAILURES" -ne 0 ]; then
     printf '%s case(s) failed\n' "$FAILURES"
     exit 1

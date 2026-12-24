@@ -319,7 +319,9 @@ commit. A new function over the cap is split, not annotated.
 
 - **SPA:** the affected unit tests, plus a narrow Chromium test that renders the
   changed view and exercises its interaction. From `spa/`:
-  `npx vitest run test/<unit>.test.js test/browser/<view>.test.js`. Also run
+  `npx vitest run test/<unit>.test.js test/browser/<view>.test.js`, or on a
+  machine with a heavy-build policy
+  `../scripts/heavy-build.sh --short-test` with the same files. Also run
   lint and the build.
 - **Bridge:** the affected tests, such as `cargo test --test <suite>` or
   `cargo test --lib <module>`, plus `cargo fmt --check` and `cargo build`. After
@@ -381,6 +383,10 @@ drive, with the policy's Cargo job count (`HEAVY_CARGO_JOBS`, one by default),
 no incremental cache and reduced debug info. On such a machine the repo's `.cargo/config.toml`
 refuses any ungated `cargo` that would compile. Don't work around a refusal:
 exit 78 is a machine problem to report, and exit 75 means busy or full.
+For a few SPA test files that don't compile Rust, use
+`../scripts/heavy-build.sh --short-test test/<file>.test.js ...` from `spa/`:
+where the policy turns the short lane on, it runs beside a Rust build instead of
+queueing behind it, under a time limit (exit 124).
 `cargo fmt`, eslint, ruff, shellcheck and the scans don't need the gate;
 `cargo clippy` compiles, so it does. Without a policy (CI, other machines)
 nothing changes. `buildctl bridge deploy` builds through the gate of the

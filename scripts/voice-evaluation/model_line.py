@@ -149,7 +149,10 @@ class ModelLine:
     def _note(self, by, message):
         if message["type"] == "input_audio_buffer.append":
             return
-        self.events.append({"at": now(), "by": by, **{key: value for key, value in message.items() if key != "delta"}})
+        event = {"at": now(), "by": by, **message}
+        if message["type"] == "response.output_audio.delta":
+            event.pop("delta", None)
+        self.events.append(event)
 
     async def _ready(self, _request):
         async with self.client.get(self.upstream + "/readyz") as answer:

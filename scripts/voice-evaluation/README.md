@@ -58,6 +58,9 @@ only takes an answer from somebody it has heard.
 
 ## Reading the report
 
+`line/` in the report folder has one file per run with every message between the
+bridge and the model, without the sound. Start there when voice stayed silent.
+
 `report.md` starts with the outcomes, from best to worst:
 
 - **correct**, or **asked** a sensible question where that was needed
@@ -81,5 +84,6 @@ come of it. The comment at the top of [`cases.py`](cases.py) names every field.
 
 About a quarter of the cases are held back, so that nobody tunes voice to them.
 They live in a file outside the repository. Their details go only to
-`held-back.md` and `held-back.json` in the report folder, which only their owner
-can read. Don't put those in a task, a message or a commit.
+`held-back.md`, `held-back.json` and `held-back-line/` in the report folder,
+which only their owner can read. Don't put those in a task, a message or a
+commit.

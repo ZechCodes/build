@@ -9,7 +9,7 @@ import unittest
 
 from app import AppError
 import evaluate
-from evaluate import Evaluation, choose, earlier_results, spoken_texts
+from evaluate import Evaluation, choose, earlier_results, keep_line, spoken_texts
 
 
 def case(name, group="Looking things up", **more):
@@ -64,6 +64,23 @@ class ContinueTest(unittest.IsolatedAsyncioTestCase):
         evaluation.cases = [case("devices"), case("open")]
         evaluation.results = [self.DONE]
         self.assertEqual([(each["id"], repeat) for each, repeat in evaluation.missing()], [("open", 0), ("devices", 1), ("open", 1)])
+
+
+class KeepLineTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name)
+
+    def test_every_run_keeps_what_passed_between_voice_and_the_model(self):
+        keep_line(self.output, case("devices/1"), 2, [{"type": "session.created"}])
+        self.assertEqual(json.loads((self.output / "line/devices-1.2.json").read_text()), [{"type": "session.created"}])
+
+    def test_held_back_runs_are_kept_where_only_their_owner_can_read(self):
+        keep_line(self.output, {**case("secret"), "held_back": True}, 1, [])
+        kept = self.output / "held-back-line/secret.1.json"
+        self.assertEqual([kept.stat().st_mode & 0o777, kept.parent.stat().st_mode & 0o777], [0o600, 0o700])
+        self.assertFalse((self.output / "line").exists())
 
 
 class CalmTest(unittest.IsolatedAsyncioTestCase):

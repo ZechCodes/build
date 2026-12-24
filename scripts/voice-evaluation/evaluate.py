@@ -84,6 +84,7 @@ class Evaluation:
         wanted = False
         while True:
             await self.calm(wanted)
+            self.line.events = []
             began = time.monotonic()
             try:
                 seen, trouble, ended = await self.attempt(case, asking)
@@ -92,6 +93,7 @@ class Evaluation:
                 wanted = True
                 continue
             break
+        keep_line(self.options.output, case, repeat + 1, self.line.events)
         verdict = score_case(case, seen, self.account)
         self.results.append({**case, "repeat": repeat + 1, "outcome": verdict["outcome"], "trouble": trouble, "ended": ended,
                              "took": round(time.monotonic() - began, 1),
@@ -138,6 +140,15 @@ class Evaluation:
 
 def shown(case):
     return "held back" if case["held_back"] else case["id"]
+
+
+def keep_line(output, case, repeat, events):
+    """Everything that passed between the bridge and the model, to find out later who dropped what."""
+    folder = output / ("held-back-line" if case["held_back"] else "line")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    file = folder / f"{case['id'].replace('/', '-')}.{repeat}.json"
+    file.touch(mode=0o600)
+    file.write_text(json.dumps(events, indent=1))
 
 
 def spoken_texts(cases):

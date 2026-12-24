@@ -106,15 +106,19 @@ class ModelLineTest(unittest.IsolatedAsyncioTestCase):
         return socket
 
     async def test_passes_messages_both_ways_and_writes_them_down_without_sound(self):
-        self.model_says = [{"type": "session.created"}]
+        self.model_says = [{"type": "session.created"}, {"type": "response.output_audio.delta", "delta": "AAAA"},
+                           {"type": "response.output_audio_transcript.delta", "delta": "Two"}]
         async with self.client.ws_connect(self.address + "/v1/realtime") as bridge:
-            self.assertEqual(await bridge.receive_json(timeout=2), {"type": "session.created"})
+            for said_by_model in self.model_says:
+                self.assertEqual(await bridge.receive_json(timeout=2), said_by_model)
             await bridge.send_json({"type": "input_audio_buffer.append", "audio": "AAAA"})
             await bridge.send_json({"type": "session.update", "session": {"instructions": "Be kind."}})
             await self.until(lambda: len(self.model_heard) == 2)
         self.assertEqual(self.model_heard[0]["audio"], "AAAA")
         events = [{**event, "at": 0} for event in self.line.events]
         self.assertEqual(events, [{"at": 0, "by": "model", "type": "session.created"},
+                                  {"at": 0, "by": "model", "type": "response.output_audio.delta"},
+                                  {"at": 0, "by": "model", "type": "response.output_audio_transcript.delta", "delta": "Two"},
                                   {"at": 0, "by": "bridge", "type": "session.update", "session": {"instructions": "Be kind."}}])
         self.assertEqual(self.line.given, ["Be kind."])
 

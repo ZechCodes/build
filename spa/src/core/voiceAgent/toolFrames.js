@@ -7,7 +7,9 @@ const MAX_WORK_MS = 12_000;
 const callKind = "response.function_call_arguments.done";
 const retireKind = "build.call_retired";
 const invalid = () => { throw new Error("protocol"); };
-const reasons = new Set(["cancelled", "expired"]);
+/** The bridge cancels a call only when it hears the user speak. The app's own
+ * "cancelled" means the session ended, so speech gets its own name here. */
+const reasons = new Map([["cancelled", "interrupted"], ["expired", "expired"]]);
 
 export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind;
 const isId = (value) => typeof value === "string" && id.test(value);
@@ -58,7 +60,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
     if (frame.kind === retireKind) {
       only(frame, ["call_id", "reason"]);
       if (!seen.has(frame.call_id) || !reasons.has(frame.reason)) invalid();
-      return retire(frame.call_id, frame.reason);
+      return retire(frame.call_id, reasons.get(frame.reason));
     }
     only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms",
       ...(Object.hasOwn(frame, "unprompted") ? ["unprompted"] : [])]);

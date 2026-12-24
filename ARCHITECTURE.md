@@ -1900,8 +1900,11 @@ Recovery after restart requires fresh verification and a new Opening.
 ### Experimental Voice WebSocket
 
 The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
-the desktop header and in the phone tray. The account opts in and selects its
+owner-only `voice.json` for EdgeInstant. The file names either a loopback
+`port` or a `socket`. Before every connection to a socket the bridge checks that
+it and its folder belong to the bridge's account and are closed to all others.
+Programs under the same account can still open it. Dev Chromium has voice
+controls at the desktop header and in the phone tray. The account opts in and selects its
 inference device and model in App settings → Voice agent. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
@@ -1911,6 +1914,8 @@ A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
 the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
+When the owner moves voice to another device, the bridge closes the old socket
+with code 4001, `taken_over`, so that device can say why voice ended.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
 schema before the bridge accepts audio. Tool calls carry complete arguments,
@@ -1968,6 +1973,10 @@ bridge allows 26 arriving blocks/s with a 12-block burst but forwards at most
 positions without adding a provider queue. The forwarding rate accommodates a
 capture clock 0.1% fast. Browser WSS buffering allows 12 KiB of media and 1 KiB
 of control headroom.
+
+Stop releases the microphone and disconnects both worklets at once, tells them
+to end, and closes the audio context 100 ms later. Chromium never frees a
+context that closes while a worklet is still running.
 
 The bridge paces provider output, and the browser can retain eleven 40 ms
 playback blocks (440 ms) to play a delayed delivery burst in order. Excess

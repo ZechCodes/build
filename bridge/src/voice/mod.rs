@@ -4,6 +4,7 @@ mod announcement;
 mod config;
 mod controls;
 mod edgeinstant;
+mod endpoint;
 mod output;
 mod slot;
 mod tools;
@@ -11,6 +12,8 @@ mod wire;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod voicechat_contract;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
     send_synthetic_call, send_synthetic_response, send_synthetic_speech, synthetic_provider,
@@ -30,6 +33,7 @@ use announcement::Announcement;
 use config::VoiceConfig;
 use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
+use endpoint::Endpoint;
 use output::Output;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
@@ -76,7 +80,7 @@ impl VoiceService {
         Self {
             config: VoiceConfig {
                 model: "Synthetic EdgeIn".into(),
-                port,
+                endpoint: Endpoint::Port(port),
             },
             slot: VoiceSlot::default(),
         }
@@ -121,7 +125,7 @@ impl VoiceService {
             wire: Wire::new(Uuid::new_v4()),
             is_live,
         };
-        if let Err(error) = connect_and_run(&mut peer, self.config.port, tools).await {
+        if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
             if let Some(code) = error.notice() {
                 let _ = peer.send(ServerFrame::Error { code }).await;
             }
@@ -198,7 +202,7 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
 
 async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
-    port: u16,
+    endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
@@ -207,7 +211,7 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect(port, tools) => result?,
+        result = edgeinstant::connect(endpoint, tools) => result?,
     };
     peer.send(ServerFrame::Ready).await?;
     drive(peer, &mut input, &mut output).await

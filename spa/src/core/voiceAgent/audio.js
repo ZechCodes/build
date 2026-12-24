@@ -6,6 +6,8 @@ const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
 const CAPTURE_STALL_MS = 1000;
+// Chromium never frees a context that closes while its worklets still run.
+const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;
 const ECHO_DECAY = 0.8;
 const MIC_CONSTRAINTS = {
@@ -33,8 +35,13 @@ function stopTracks(stream) {
 function releaseNode(node) {
   if (!node) return;
   node.port.onmessage = null;
+  node.port.postMessage({ kind: "end" });
   node.port.close();
   node.disconnect();
+}
+
+function closeContext(context) {
+  if (context.state !== "closed") void context.close().catch(() => {});
 }
 
 function usableContext(context) {
@@ -126,7 +133,8 @@ export function startVoiceAudio(options = {}) {
     releaseNode(capture);
     releaseNode(playback);
     queued.clear();
-    if (context && context.state !== "closed") void context.close().catch(() => {});
+    if (capture) setTimeout(closeContext, WORKLET_END_MS, context);
+    else if (context) closeContext(context);
   }
 
   function clearMeters() {
@@ -146,6 +154,14 @@ export function startVoiceAudio(options = {}) {
     else captureTimer = setTimeout(checkCaptureProgress, remaining);
   }
 
+  // Browsers queue microphone audio in the source node. A new one for each
+  // unmute leaves behind whatever was queued during the mute.
+  function listen(enabled) {
+    source?.disconnect();
+    source = enabled ? context.createMediaStreamSource(stream) : undefined;
+    source?.connect(capture);
+  }
+
   function setCapture(enabled) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
@@ -158,6 +174,7 @@ export function startVoiceAudio(options = {}) {
     voiceCheck.reset();
     captureGeneration += 1;
     capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
+    listen(enabled);
     if (!enabled) onMicLevel?.(0);
   }
 
@@ -262,8 +279,6 @@ export function startVoiceAudio(options = {}) {
     playback.port.onmessage = onPlaybackMessage;
     capture.addEventListener("processorerror", interrupted, { once: true });
     playback.addEventListener("processorerror", interrupted, { once: true });
-    source = context.createMediaStreamSource(stream);
-    source.connect(capture);
     capture.connect(context.destination);
     playback.connect(context.destination);
   }

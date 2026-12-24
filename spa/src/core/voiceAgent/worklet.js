@@ -3,6 +3,9 @@ const BLOCK_SAMPLES = 960;
 const CAPTURE_BLOCKS = 3;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_STALL_SECONDS = 1;
+// A microphone delivers sound a little late, so what arrives first after an
+// unmute can still be from the mute.
+const CAPTURE_SETTLE_SECONDS = 0.05;
 const SAMPLE_BYTES = 2;
 const METER_INTERVAL = Math.round(sampleRate / 100);
 const FILTER_TAPS = 31;
@@ -61,12 +64,14 @@ class CaptureResampler {
 }
 
 class VoiceCapture extends AudioWorkletProcessor {
+  ended = false;
   active = false;
   generation = 0;
   cursor = 0;
   energy = 0;
   block = null;
   lastPostedAt = 0;
+  opensAt = 0;
   resampler = new CaptureResampler();
   free = Array.from({ length: CAPTURE_BLOCKS }, () => new ArrayBuffer(BLOCK_SAMPLES * SAMPLE_BYTES));
 
@@ -75,6 +80,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.kind === "gate") this.gate(data.enabled, data.generation);
       if (data.kind === "recycle") this.free.push(data.buffer);
+      if (data.kind === "end") this.ended = true;
     };
   }
 
@@ -83,6 +89,7 @@ class VoiceCapture extends AudioWorkletProcessor {
     this.generation = generation;
     this.active = enabled;
     this.lastPostedAt = currentTime;
+    this.opensAt = currentTime + CAPTURE_SETTLE_SECONDS;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
     this.block = null;
@@ -126,7 +133,8 @@ class VoiceCapture extends AudioWorkletProcessor {
   }
 
   process([channels]) {
-    if (!this.active || !channels?.length || !this.captureHasCredit()) return true;
+    if (this.ended) return false;
+    if (!this.active || currentTime < this.opensAt || !channels?.length || !this.captureHasCredit()) return true;
     for (let frame = 0; this.active && frame < channels[0].length; frame++) {
       let mono = 0;
       for (const channel of channels) mono += channel[frame];
@@ -138,6 +146,7 @@ class VoiceCapture extends AudioWorkletProcessor {
 }
 
 class VoicePlayback extends AudioWorkletProcessor {
+  ended = false;
   queued = [];
   phase = 0;
   generation = 0;
@@ -151,6 +160,7 @@ class VoicePlayback extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.kind === "cut") this.cut(data.generation);
       if (data.kind === "play" && data.generation === this.generation) this.enqueue(data);
+      if (data.kind === "end") this.ended = true;
     };
   }
 
@@ -222,6 +232,7 @@ class VoicePlayback extends AudioWorkletProcessor {
   }
 
   process(_inputs, [[output]]) {
+    if (this.ended) return false;
     let frame = 0;
     while (this.queued.length && frame < output.length) frame = this.render(this.queued[0], output, frame);
     this.measuredFrames += frame;

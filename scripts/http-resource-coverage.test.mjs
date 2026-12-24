@@ -626,7 +626,7 @@ const sourceFingerprintParts = {
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
-  "core/session.js": ["7b32e809", "38d46fae", "cb3e5f25", "fa3ff8b2", "15511be0", "0ebeb540", "7ff9484a", "aebdbeef"],
+  "core/session.js": ["f960f60e", "885eedda", "abd35cf3", "04c4bf09", "2a0cfb1c", "c7b4f674", "3b53f7bc", "2b5302ba"],
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.

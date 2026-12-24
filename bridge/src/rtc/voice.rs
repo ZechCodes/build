@@ -20,7 +20,7 @@ use std::{
 
 use futures_util::{sink, stream, Sink, SinkExt, Stream, StreamExt};
 use serde_json::{json, Value};
-use tokio::time::{sleep, timeout, Instant};
+use tokio::time::{sleep, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use webrtc::data_channel::{DataChannel, DataChannelEvent};
 
@@ -40,7 +40,10 @@ const MESSAGE_BYTES: usize = 64 * 1024;
 /// app and terminal channels sharing the association.
 const BUFFERED_HIGH: usize = 64 * 1024;
 const DRAIN_POLL: Duration = Duration::from_millis(10);
-const REPLY_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The most that may wait once replies queue behind a stalled session's voice.
+/// Only a client that keeps asking and never reads gets there.
+const BUFFERED_MOST: usize = BUFFERED_HIGH + 2 * MESSAGE_BYTES;
 
 /// How a greeting tells the client this channel exists and what it speaks.
 pub(super) fn descriptor() -> Value {
@@ -82,10 +85,7 @@ async fn serve(channel: Arc<dyn DataChannel>, voice: &VoiceService, grant: Grant
         let Some(message) = admission::read(&codec, &text) else {
             return;
         };
-        let line = Line {
-            channel: &channel,
-            codec: &codec,
-        };
+        let line = Line::new(&channel, &codec);
         let carries = match admission.step(message, &codec, Instant::now()) {
             Step::Nothing => true,
             Step::Challenge => match admission.challenge() {
@@ -119,7 +119,9 @@ async fn converse(
         _ = line.codec.opening().closed() => {}
         _ = voice.run(&mut link, permit, tools, || line.codec.is_live()) => {}
     }
-    link.is_intact() && line.end(&attempt, None).await
+    let refused = link.refused;
+    drop(link);
+    !refused && !line.is_torn() && line.end(&attempt, None).await
 }
 
 /// The channel's messages put back together, ending when it closes or sends one
@@ -151,27 +153,56 @@ fn channel_texts(channel: Arc<dyn DataChannel>) -> Texts {
 struct Line<'a> {
     channel: &'a Arc<dyn DataChannel>,
     codec: &'a VoiceCodec,
+    /// Set while a message is part sent: a send abandoned then has left the
+    /// client a reassembly that cannot finish.
+    torn: AtomicBool,
 }
 
-impl Line<'_> {
+impl<'a> Line<'a> {
+    fn new(channel: &'a Arc<dyn DataChannel>, codec: &'a VoiceCodec) -> Self {
+        Self {
+            channel,
+            codec,
+            torn: AtomicBool::new(false),
+        }
+    }
+
+    fn is_torn(&self) -> bool {
+        self.torn.load(Ordering::Relaxed)
+    }
+
     async fn end(&self, attempt: &str, code: Option<&'static str>) -> bool {
         self.reply(ServerMessage::End { attempt, code }).await
     }
 
+    /// Queue one of admission's few short messages without waiting for room. A
+    /// network that stalled a session delivers its end when it returns, and the
+    /// channel serves the next.
     async fn reply(&self, message: ServerMessage<'_>) -> bool {
-        timeout(REPLY_DEADLINE, self.send(message))
-            .await
-            .is_ok_and(|sent| sent.is_some())
+        let has_room = self.waiting().await.is_some_and(|it| it <= BUFFERED_MOST);
+        has_room && self.queue(message).await.is_some()
     }
 
-    async fn send(&self, message: ServerMessage<'_>) -> Option<()> {
-        let sealed = self.codec.seal(serde_json::to_value(message).ok()?)?;
-        while self.channel.outstanding_bytes().await.ok()? > BUFFERED_HIGH {
+    /// Send a session's own message once the channel has room for it.
+    async fn speak(&self, message: ServerMessage<'_>) -> Option<()> {
+        while self.waiting().await? > BUFFERED_HIGH {
             sleep(DRAIN_POLL).await;
         }
-        for part in chunk::split(&sealed) {
+        self.queue(message).await
+    }
+
+    async fn waiting(&self) -> Option<usize> {
+        self.channel.outstanding_bytes().await.ok()
+    }
+
+    async fn queue(&self, message: ServerMessage<'_>) -> Option<()> {
+        let sealed = self.codec.seal(serde_json::to_value(message).ok()?)?;
+        let parts = chunk::split(&sealed);
+        self.torn.store(parts.len() > 1, Ordering::Relaxed);
+        for part in parts {
             self.channel.send_text(&part).await.ok()?;
         }
+        self.torn.store(false, Ordering::Relaxed);
         Some(())
     }
 }
@@ -183,9 +214,6 @@ struct VoiceLink<'a> {
     texts: &'a mut Texts,
     attempt: &'a str,
     outbound: Pin<Box<dyn Sink<Message, Error = SocketError> + Send + 'a>>,
-    /// Set while a message is part sent: a send abandoned then has left the
-    /// client a reassembly that cannot finish.
-    torn: Arc<AtomicBool>,
     ended: bool,
     refused: bool,
 }
@@ -199,32 +227,19 @@ enum Heard {
 
 impl<'a> VoiceLink<'a> {
     fn new(line: &'a Line<'a>, texts: &'a mut Texts, attempt: &'a str) -> Self {
-        let torn = Arc::new(AtomicBool::new(false));
-        let sending = torn.clone();
-        let outbound = sink::unfold((), move |(), message: Message| {
-            let sending = sending.clone();
-            async move {
-                sending.store(true, Ordering::Relaxed);
-                send_voice(line, attempt, message)
-                    .await
-                    .ok_or(SocketError::ConnectionClosed)?;
-                sending.store(false, Ordering::Relaxed);
-                Ok(())
-            }
+        let outbound = sink::unfold((), move |(), message: Message| async move {
+            send_voice(line, attempt, message)
+                .await
+                .ok_or(SocketError::ConnectionClosed)
         });
         Self {
             line,
             texts,
             attempt,
             outbound: Box::pin(outbound),
-            torn,
             ended: false,
             refused: false,
         }
-    }
-
-    fn is_intact(&self) -> bool {
-        !self.refused && !self.torn.load(Ordering::Relaxed)
     }
 
     fn hear(&self, text: &str) -> Heard {
@@ -254,9 +269,9 @@ async fn send_voice(line: &Line<'_>, attempt: &str, message: Message) -> Option<
     match message {
         Message::Binary(frame) => {
             let frame = std::str::from_utf8(&frame).ok()?;
-            line.send(ServerMessage::Frame { attempt, frame }).await
+            line.speak(ServerMessage::Frame { attempt, frame }).await
         }
-        Message::Ping(_) => line.send(ServerMessage::Ping { attempt }).await,
+        Message::Ping(_) => line.speak(ServerMessage::Ping { attempt }).await,
         _ => None,
     }
 }

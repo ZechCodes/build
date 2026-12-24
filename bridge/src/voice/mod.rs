@@ -12,7 +12,7 @@ mod wire;
 mod tests;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
-    send_synthetic_response, synthetic_provider, synthetic_provider_sequence,
+    send_synthetic_response, send_synthetic_speech, synthetic_provider, synthetic_provider_sequence,
 };
 
 use std::{path::Path, time::Duration};

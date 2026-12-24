@@ -4,6 +4,7 @@
 
 use std::collections::hash_map::{Entry, HashMap};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ use tokio::task::JoinSet;
 
 pub(super) struct ForwardingTurn {
     pub(super) url: String,
+    stalled: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -33,10 +35,21 @@ impl ForwardingTurn {
     pub(super) async fn start() -> Self {
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let url = format!("turn:{}?transport=udp", socket.local_addr().unwrap());
+        let stalled = Arc::new(AtomicBool::new(false));
         Self {
             url,
-            task: tokio::spawn(serve(socket)),
+            stalled: stalled.clone(),
+            task: tokio::spawn(serve(socket, stalled)),
         }
+    }
+
+    /// Lose every datagram, both ways, until [`Self::restore`].
+    pub(super) fn stall(&self) {
+        self.stalled.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) fn restore(&self) {
+        self.stalled.store(false, Ordering::Relaxed);
     }
 }
 
@@ -53,11 +66,14 @@ struct Allocation {
     channels: Channels,
 }
 
-async fn serve(socket: Arc<UdpSocket>) {
+async fn serve(socket: Arc<UdpSocket>, stalled: Arc<AtomicBool>) {
     let mut allocations = HashMap::new();
     let mut forwarders = JoinSet::new();
     let mut buffer = [0; 2048];
     while let Ok((length, client)) = socket.recv_from(&mut buffer).await {
+        if stalled.load(Ordering::Relaxed) {
+            continue;
+        }
         let allocation = match allocations.entry(client) {
             Entry::Occupied(held) => held.into_mut(),
             Entry::Vacant(free) => {
@@ -68,6 +84,7 @@ async fn serve(socket: Arc<UdpSocket>) {
                     channels.clone(),
                     socket.clone(),
                     client,
+                    stalled.clone(),
                 ));
                 free.insert(Allocation { relay, channels })
             }
@@ -84,9 +101,13 @@ async fn forward(
     channels: Channels,
     socket: Arc<UdpSocket>,
     client: SocketAddr,
+    stalled: Arc<AtomicBool>,
 ) {
     let mut buffer = [0; 2048];
     while let Ok((length, peer)) = relay.recv_from(&mut buffer).await {
+        if stalled.load(Ordering::Relaxed) {
+            continue;
+        }
         let data = buffer[..length].to_vec();
         let channel = channels.lock().unwrap().get(&peer).copied();
         let raw = match channel {

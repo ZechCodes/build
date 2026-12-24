@@ -5,6 +5,9 @@ import * as transport from "@build/secure-transport";
 import offered from "../../fixtures/api/voice/peer-greeting.json";
 import { definitions as tools } from "../../fixtures/api/voice/tools.json";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
+import * as deviceContexts from "../src/core/deviceContexts.js";
+import { captureVoiceAuthority } from "../src/core/voiceAgent/authority.js";
+import { voiceErrorMessage } from "../src/core/voiceAgent/status.js";
 import { createSessionVoice } from "../src/core/voiceAgent/sessionVoice.js";
 import { openSession } from "../src/core/session.js";
 import { BRIDGE_EPOCH, CHALLENGE, voiceFrame, voicePeer } from "./voicePeerFixture.js";
@@ -17,7 +20,7 @@ const greeting = {
 const silence = new Uint8Array(1920);
 const silenceDelta = btoa(String.fromCharCode(...silence));
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 function wire() {
   const closing = new Set();
@@ -176,6 +179,39 @@ describe("a voice session on a peer", () => {
     await again.ready;
   });
 
+  it("starts again on the same channel after the network stalled mid-speech", async () => {
+    const { session, peer, attempt, stream, onAudio, onEnd } = await talking();
+    stream.setInputGate(true);
+    peer.channel().bufferedAmount = 64 * 1024;
+    vi.useFakeTimers();
+    stream.sendAudio(silence);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    expect(onEnd).toHaveBeenCalledExactlyOnceWith("slow_peer");
+    await peer.waitFor("voice_end_v1");
+
+    // The network is back: what the bridge had waiting arrives all at once.
+    peer.channel().bufferedAmount = 0;
+    const from = (await peer.heard()).length;
+    for (let block = 0; block < 18; block += 1) {
+      await peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(block + 1, {
+        kind: "response.output_audio.delta", block, turn: 1, start: block * 960, delta: silenceDelta })) });
+    }
+    await peer.say({ domain: "voice_ping_v1", attempt });
+    await peer.say({ domain: "voice_end_v1", attempt });
+    const next = start(session);
+    const second = await admit(peer, from);
+    const again = await next.ready;
+    again.setInputGate(true);
+    expect(again.sendAudio(silence)).toBe(true);
+    await peer.say({ domain: "voice_frame_v1", attempt: second.attempt, frame: JSON.stringify(voiceFrame(1, {
+      kind: "response.output_audio.delta", block: 0, turn: 1, start: 0, delta: silenceDelta })) });
+    await vi.waitFor(() => expect(next.onAudio).toHaveBeenCalledOnce());
+    expect(onAudio).not.toHaveBeenCalled();
+    expect(next.onEnd).not.toHaveBeenCalled();
+    expect(peer.link.voiceChannel).toHaveBeenCalledOnce();
+  });
+
   it("does not prove itself to another bridge process", async () => {
     const { session, peer } = await greeted();
     const { ready } = start(session);
@@ -272,5 +308,29 @@ describe("what ends voice, and nothing else", () => {
     stood.stream.sendAudio(silence);
     await vi.advanceTimersByTimeAsync(1000);
     expect(stood.onEnd).toHaveBeenCalledExactlyOnceWith("slow_peer");
+  });
+});
+
+describe("what Start says when voice was offered and cannot be had", () => {
+  const destination = { transportKey: "webrtc", hostname: undefined, model: offered.voice.model };
+  const startOn = (session) => {
+    vi.spyOn(deviceContexts, "contextFor").mockReturnValue({ deviceId: DEVICE, session, accountActive: () => true });
+    return captureVoiceAuthority(DEVICE, destination);
+  };
+
+  it.each([
+    ["its channel closed", ({ peer }) => peer.channel().close()],
+    ["the peer is finding a new path", ({ peer }) => peer.recover(true)],
+  ])("asks for a reconnection when %s", async (_name, lose) => {
+    const stood = await talking();
+    lose(stood);
+    expect(() => startOn(stood.session)).toThrow(/^voice_reconnect$/u);
+    await expect(stood.session.openVoice({})).rejects.toThrow(/^voice_reconnect$/u);
+    expect(voiceErrorMessage("voice_reconnect")).toMatch(/reconnects.*[Rr]eload/u);
+  });
+
+  it("still names what is missing when the bridge never offered it", async () => {
+    const { session } = await greeted({ ...greeting, voice_datachannel: undefined });
+    expect(startOn(session)).toBeNull();
   });
 });

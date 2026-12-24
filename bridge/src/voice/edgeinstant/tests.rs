@@ -158,6 +158,25 @@ pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStre
     send(socket, delta(0, 1920, &pcm)).await;
 }
 
+/// Speak without a pause, as fast as it is heard, until the bridge hangs up.
+pub(crate) async fn send_synthetic_speech(mut socket: WebSocketStream<TcpStream>, marker: u8) {
+    const SAMPLES: u64 = 1920;
+    let pcm = STANDARD.encode([marker; 2 * SAMPLES as usize]);
+    let mut pace = tokio::time::interval(std::time::Duration::from_millis(80));
+    assistant(&mut socket).await;
+    for block in 0.. {
+        pace.tick().await;
+        let spoken = delta(block * SAMPLES, SAMPLES, &pcm).to_string();
+        if socket
+            .send(tungstenite::Message::Text(spoken))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
 async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {
     let (port, synthetic) = synthetic_provider().await;
     let (input, output) = connect(port, ToolDefinitions::default()).await.unwrap();

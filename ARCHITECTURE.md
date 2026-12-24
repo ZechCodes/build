@@ -1940,8 +1940,8 @@ The channel is `voice`, id 2, negotiated beside `app` (0) and `term` (1). The
 bridge creates its end with the peer; the SPA creates its end when voice first
 starts. It is not a carrier: neither end waits for it to open, judges the
 connection by it, keeps a session alive with it or reports it in signaling
-diagnostics. If it fails, voice is unavailable until the next peer, and the app
-and terminal channels carry on.
+diagnostics. If it fails, voice is unavailable until the next peer, Start says
+so, and the app and terminal channels carry on.
 
 `bridge/src/rtc/voice.rs` serves it. Each message is one JSON object sealed
 under the app session's key (`carrier/voice_codec.rs`, which hands out no key),
@@ -1954,9 +1954,12 @@ challenge. The bridge then reserves the same single model slot HTTPS uses and
 runs the same voice service. `voice_frame_v1` carries each `build.voice.v1`
 message unchanged, so a message added to that protocol works on both paths.
 `voice_ping_v1` and `voice_pong_v1` replace the WebSocket ping, and
-`voice_end_v1` ends a session and leaves the channel ready for another. A taken
-slot answers `busy`; there is no takeover on this path, because the bridge
-cannot prove who owns the slot across paths.
+`voice_end_v1` ends a session and leaves the channel ready for another. A
+network stall ends the session, not the channel: a session's audio waits for
+room and gives up after a second, while its end queues behind what is already
+unsent and arrives when the network returns. A taken slot answers `busy`; there
+is no takeover on this path, because the bridge cannot prove who owns the slot
+across paths.
 
 In the SPA, `core/voiceAgent/sessionVoice.js` gives a peer session the same
 `voiceSupport` and `openVoice` an HTTPS session has, over

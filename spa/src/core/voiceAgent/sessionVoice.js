@@ -19,10 +19,14 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
 
   const available = () => link && !link.recovery.snapshot().recovering && (line?.usable() ?? true);
   const voiceSupport = () => (accepted && available() ? accepted : null);
+  /** The bridge offered voice on this peer, and only another path brings it back. */
+  const voiceNeedsReconnect = () => Boolean(accepted && link && !available());
 
   return {
     voiceSupport,
+    voiceNeedsReconnect,
     async openVoice(options) {
+      if (voiceNeedsReconnect()) throw new Error("voice_reconnect");
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
       return sole.open(options, (session) => {

@@ -7,6 +7,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
+use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
 
 use super::forwarding_turn::ForwardingTurn;
@@ -27,6 +28,9 @@ type Provider = WebSocketStream<TcpStream>;
 
 /// Sooner than the 6 s lease that ends a session whose browser fell silent.
 const WELL_WITHIN_THE_LEASE: Duration = Duration::from_secs(2);
+
+/// The app ends a session once nothing has moved for this long.
+const APP_GIVES_UP_AFTER: Duration = Duration::from_secs(1);
 
 struct Bridge {
     intake: Arc<FrameIntake>,
@@ -299,10 +303,19 @@ impl Talker {
             .await;
     }
 
-    async fn end(&mut self, attempt: &str) -> Value {
+    async fn stop(&self, attempt: &str) {
         self.voice
             .send_payload(json!({"domain": "voice_end_v1", "attempt": attempt}))
             .await;
+    }
+
+    async fn end(&mut self, attempt: &str) -> Value {
+        self.stop(attempt).await;
+        self.ended().await
+    }
+
+    /// The bridge's word that a session is over, past whatever it said first.
+    async fn ended(&mut self) -> Value {
         loop {
             let message = self.heard().await;
             if message["domain"] == "voice_end_v1" {
@@ -331,6 +344,77 @@ async fn next_audio(provider: &mut Provider) -> Value {
         .unwrap()
         .unwrap();
     serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()["audio"].clone()
+}
+
+/// The next speech the bridge passes on, which must be the marker's.
+async fn hears(talker: &mut Talker, conversation: &Conversation, marker: u8) {
+    loop {
+        let frame = talker.frame(&conversation.attempt).await;
+        if let Some(delta) = frame["delta"].as_str() {
+            assert_eq!(delta, STANDARD.encode([marker; 1920]));
+            return;
+        }
+    }
+}
+
+fn across(turn: &ForwardingTurn) -> BrowserIce {
+    BrowserIce {
+        servers: vec![
+            json!({"urls": [turn.url], "username": "synthetic", "credential": "synthetic"}),
+        ],
+        relay_only: true,
+    }
+}
+
+/// One session from Start to Stop, with the marker's speech each way.
+async fn holds_a_conversation(bridge: &mut Bridge, talker: &mut Talker, marker: u8) {
+    let conversation = talker.conversing().await;
+    let mut provider = within_patience(bridge.providers.recv()).await;
+    assert!(bridge.voice.is_busy());
+
+    talker.say(&conversation, 0, marker).await;
+    assert_eq!(
+        next_audio(&mut provider).await,
+        json!(STANDARD.encode([marker; 1920]))
+    );
+
+    crate::voice::send_synthetic_response(&mut provider, marker).await;
+    hears(talker, &conversation, marker).await;
+
+    let ended = talker.end(&conversation.attempt).await;
+    assert_eq!(ended["attempt"], json!(conversation.attempt));
+    bridge.idle().await;
+}
+
+/// The network drops everything for `stall`, and the app stops the session
+/// while it is down.
+async fn stalls_through(turn: &ForwardingTurn, talker: &Talker, attempt: &str, stall: Duration) {
+    turn.stall();
+    let restored = Instant::now() + stall;
+    sleep(APP_GIVES_UP_AFTER).await;
+    talker.stop(attempt).await;
+    tokio::time::sleep_until(restored).await;
+    turn.restore();
+}
+
+/// The network goes away while the model speaks, and the talker starts again on
+/// the same peer once it is back.
+async fn talks_again_after(stall: Duration) {
+    let turn = ForwardingTurn::start().await;
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker_over("s-stalled", across(&turn)).await;
+    let cut_off = talker.conversing().await;
+    let provider = within_patience(bridge.providers.recv()).await;
+    let speech = tokio::spawn(crate::voice::send_synthetic_speech(provider, 51));
+    hears(&mut talker, &cut_off, 51).await;
+
+    stalls_through(&turn, &talker, &cut_off.attempt, stall).await;
+    assert_eq!(talker.ended().await["attempt"], json!(cut_off.attempt));
+    bridge.idle().await;
+    within_patience(async { speech.await.ok() }).await;
+
+    holds_a_conversation(&mut bridge, &mut talker, 52).await;
+    talker.app_and_terminal_still_answer().await;
 }
 
 /// What a greeting says about voice.
@@ -377,28 +461,7 @@ async fn a_proven_session_carries_speech_both_ways_and_the_channel_serves_anothe
     let mut bridge = Bridge::start().await;
     let mut talker = bridge.talker("s-voice").await;
     for marker in [21, 22] {
-        let conversation = talker.conversing().await;
-        let mut provider = within_patience(bridge.providers.recv()).await;
-        assert!(bridge.voice.is_busy());
-
-        talker.say(&conversation, 0, marker).await;
-        assert_eq!(
-            next_audio(&mut provider).await,
-            json!(STANDARD.encode([marker; 1920]))
-        );
-
-        crate::voice::send_synthetic_response(&mut provider, marker).await;
-        loop {
-            let frame = talker.frame(&conversation.attempt).await;
-            if let Some(delta) = frame["delta"].as_str() {
-                assert_eq!(delta, STANDARD.encode([marker; 1920]));
-                break;
-            }
-        }
-
-        let ended = talker.end(&conversation.attempt).await;
-        assert_eq!(ended["attempt"], json!(conversation.attempt));
-        bridge.idle().await;
+        holds_a_conversation(&mut bridge, &mut talker, marker).await;
     }
     talker.app_and_terminal_still_answer().await;
 }
@@ -540,13 +603,7 @@ async fn the_relay_carries_no_voice() {
 async fn voice_works_when_every_byte_crosses_a_turn_server() {
     let turn = ForwardingTurn::start().await;
     let mut bridge = Bridge::start().await;
-    let ice = BrowserIce {
-        servers: vec![
-            json!({"urls": [turn.url], "username": "synthetic", "credential": "synthetic"}),
-        ],
-        relay_only: true,
-    };
-    let mut talker = bridge.talker_over("s-turn", ice).await;
+    let mut talker = bridge.talker_over("s-turn", across(&turn)).await;
     assert_eq!(talker.peer.negotiated_local_candidate_type().await, "relay");
     let conversation = talker.conversing().await;
     let mut provider = within_patience(bridge.providers.recv()).await;
@@ -555,4 +612,16 @@ async fn voice_works_when_every_byte_crosses_a_turn_server() {
         next_audio(&mut provider).await,
         json!(STANDARD.encode([41; 1920]))
     );
+}
+
+/// The app gave up while the bridge still waited for room.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_network_stall_ends_the_session_and_not_voice() {
+    talks_again_after(Duration::from_millis(1500)).await;
+}
+
+/// Both ends gave up before the network came back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_network_stall_ends_the_session_and_not_voice() {
+    talks_again_after(Duration::from_secs(4)).await;
 }

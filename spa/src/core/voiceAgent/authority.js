@@ -11,6 +11,7 @@ export function captureVoiceAuthority(deviceId, destination) {
   if (!context?.accountActive()) return null;
   const { adapter, session } = context;
   if (!session) return null;
+  if (session.voiceNeedsReconnect?.()) throw new Error("voice_reconnect");
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport?.();
   if (!greeting || !support || !matchesDestination(session, support, destination)) return null;

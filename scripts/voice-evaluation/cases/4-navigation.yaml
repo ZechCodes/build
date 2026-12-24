@@ -1,0 +1,22 @@
+group: Navigation
+cases:
+  - id: open-project
+    turns:
+      - say: ["Open Harbor Site.", "Take me to the Harbor Site project.", "Show me Harbor Site."]
+        open: {project: Harbor Site}
+  - id: open-task-by-number
+    turns:
+      - say: ["Open task 212.", "Show me number 212."]
+        open: {task: Reconnect after sleep, project: Build Relay}
+  - id: open-chat
+    turns:
+      - say: Open the chat with Shop builder.
+        open: {agent: Shop builder, project: Orchard Shop}
+  - id: open-task-by-title
+    turns:
+      - say: Go to the task about offline map tiles.
+        open: {task: Offline map tiles, project: Quarry Maps}
+  - id: open-project-agent
+    turns:
+      - say: Open the project agent for Tundra Backup.
+        open: {agent: Project agent, project: Tundra Backup}

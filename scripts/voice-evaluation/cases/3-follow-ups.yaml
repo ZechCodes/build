@@ -1,0 +1,53 @@
+group: Follow-ups
+cases:
+  - id: and-on-the-beast
+    turns:
+      - say: Is anyone working on Goblin?
+        facts: [Recipe tester]
+        only: agent
+      - say: And on The Beast?
+        facts: [Relay fixer, Shop builder]
+        only: agent
+  - id: projects-in-saffron
+    turns:
+      - say: Which environments are on Goblin?
+        facts: [Kettle, Saffron, Tundra, Violet]
+      - say: What projects are in Saffron?
+        facts: [Saffron Search]
+        only: project
+  - id: any-of-those-working
+    turns:
+      - say: What projects are in the Build environment?
+        facts: [Build App, Build Relay, Build Landing]
+      - say: Do any of those have an agent working?
+        facts: [[Build Relay, Relay fixer]]
+  - id: tell-the-tundra-one
+    turns:
+      - say: What are the project agents?
+        facts: [Harbor Site, Lantern Notes, Kettle Recipes, Tundra Backup]
+      - say: Tell the Tundra Backup one to pause.
+        send: {agent: Project agent, project: Tundra Backup, example: Please pause., points: [{about: pausing, keep: paus}]}
+  - id: what-does-the-logo-one-ask
+    turns:
+      - say: "What's waiting on me?"
+        facts: [logo, snapshots]
+      - say: What does the logo one ask?
+        facts: [blue, green]
+  - id: no-the-other-one
+    turns:
+      - say: Which tasks are in review?
+        facts: [Faster task list, Merge note edits]
+      - say: Open the one in Build App.
+        open: {task: Faster task list, project: Build App}
+      - say: No, the other one.
+        open: {task: Merge note edits, project: Lantern Sync}
+  - id: several-turns-back
+    turns:
+      - say: What is Shop builder doing?
+        facts: [Add gift cards]
+      - say: What devices do I have?
+        facts: [The Beast, Goblin]
+      - say: Who is working on Goblin?
+        facts: [Recipe tester]
+      - say: "Tell the shop one: use the test card numbers."
+        send: {agent: Shop builder, project: Orchard Shop, example: Use the test card numbers., points: [{about: test card numbers, keep: test card}]}

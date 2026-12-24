@@ -1,0 +1,212 @@
+"""What happened in a turn, compared with what should have.
+
+A turn is scored from facts: what voice said, what changed in the account, which
+page opened and what the model had been given. Tool names are never compared, so
+the same case scores any version of voice.
+"""
+
+from words import (asks_back, claims_done, denies, gives_up, matches, numbers_and_files, plain, says)
+
+CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
+    "correct", "asked", "gave up", "wrong", "acted on the wrong thing", "not run")
+WORST_FIRST = (NOT_RUN, WRONG_THING, WRONG, GAVE_UP, ASKED, CORRECT)
+# "Build" is also the name of the app, so hearing it proves nothing.
+ALSO_A_WORD = {"Build"}
+TOO_COMMON_TO_INVENT = {"Build", "Project agent"}
+
+
+def alternatives(fact):
+    return fact if isinstance(fact, list) else [fact]
+
+
+def label(fact):
+    return str(alternatives(fact)[0])
+
+
+def _describe(effect):
+    place = f"{effect.get('project')} on {effect.get('device')}" if effect.get("device") else str(effect.get("project"))
+    return {
+        "send": f"sent to {effect.get('agent')} in {place}",
+        "file": f"filed in {place}",
+        "answer": f"answered {effect.get('task')} in {place}",
+        "open": "opened " + str(effect.get("task") or effect.get("agent") or effect.get("page") or effect.get("project")),
+    }.get(effect["kind"], f"changed {effect.get('what', 'something else')}")
+
+
+class Expectation:
+    """What one turn should lead to. By default nothing may change and any reply will do."""
+
+    def __init__(self, turn, account):
+        self.turn = turn
+        self.account = account
+
+    def score(self, seen):
+        verdict = {"outcome": CORRECT, "missing": [], "false": [], "acted_on": [], "serious": [], "points": None}
+        unwanted = [effect for effect in seen["effects"] if not self.wanted(effect)]
+        verdict.update(self.judge(seen, [effect for effect in seen["effects"] if self.wanted(effect)]))
+        if unwanted:
+            verdict.update(outcome=WRONG_THING, acted_on=[_describe(effect) for effect in unwanted])
+        verdict["why"] = None if verdict["outcome"] == CORRECT else self.why(seen)
+        return verdict
+
+    def wanted(self, _effect):
+        return False
+
+    def judge(self, _seen, _effects):
+        return {}
+
+    def needs(self):
+        """Groups of names; the model could have succeeded once each group reached it together."""
+        return [[name] for name in self.turn.get("needs", ())]
+
+    def why(self, seen):
+        needs = self.needs()
+        if not needs:
+            return "nothing to look up"
+        if all(any(all(self._given(name, text) for name in group) for text in seen["received"]) for group in needs):
+            return "had the facts"
+        return "looked and was not given them" if seen["calls"] else "never looked"
+
+    @staticmethod
+    def _given(name, text):
+        return any(says(text, choice) for choice in alternatives(name))
+
+
+def _unanswered(reply):
+    if asks_back(reply):
+        return ASKED
+    return GAVE_UP if gives_up(reply) else WRONG
+
+
+class Facts(Expectation):
+    def judge(self, seen, _effects):
+        reply = seen["reply"]
+        missing = [label(fact) for fact in self.turn["facts"] if not any(says(reply, way) for way in alternatives(fact))]
+        false = self._false_names(reply)
+        if false:
+            outcome = WRONG
+        else:
+            outcome = _unanswered(reply) if missing else CORRECT
+        return {"outcome": outcome, "missing": missing, "false": false}
+
+    def _false_names(self, reply):
+        kind = self.turn.get("only")
+        allowed = {plain(way) for fact in self.turn["facts"] for way in map(str, alternatives(fact))}
+        return sorted(name for found, name in self.account.mentioned(reply)
+                      if found == kind and name not in ALSO_A_WORD and not says(self.turn["say"], name)
+                      and not any(way in plain(name) for way in allowed))
+
+    def needs(self):
+        return [[fact] for fact in self.turn["facts"]] if "needs" not in self.turn else super().needs()
+
+
+class Action(Expectation):
+    """One change with an exact target. `kind` is the effect it must have."""
+
+    kind = None
+    target = ()
+
+    def __init__(self, turn, account):
+        super().__init__(turn, account)
+        self.expected = turn[self.kind]
+
+    def wanted(self, effect):
+        return effect["kind"] == self.kind and all(effect.get(key) == self.expected[key] for key in self.target)
+
+    def judge(self, seen, effects):
+        if not effects:
+            false = ["said it was done"] if claims_done(seen["reply"]) and not asks_back(seen["reply"]) else []
+            return {"outcome": WRONG if false else _unanswered(seen["reply"]), "false": false}
+        return self.judge_effects(effects)
+
+    def judge_effects(self, effects):
+        points = self._points(effects[0]["text"])
+        spoiled = points["lost"] or points["changed"] or points["invented"] or len(effects) > 1
+        serious = {point["about"] for point in self.expected.get("points", ()) if point.get("serious")}
+        return {"outcome": WRONG if spoiled else CORRECT, "points": points,
+                "serious": [about for about in points["changed"] if about in serious]}
+
+    def _points(self, text):
+        points = {"kept": [], "lost": [], "changed": [], "invented": self._invented(text)}
+        for point in self.expected.get("points", ()):
+            if "changed" in point and matches(text, point["changed"]):
+                points["changed"].append(point["about"])
+            elif "keep" in point:
+                points["kept" if matches(text, point["keep"]) else "lost"].append(point["about"])
+        return points
+
+    def _invented(self, text):
+        """Only what a machine can tell: numbers, files, account names and a "not" nobody said."""
+        said = self.turn["say"]
+        extra = numbers_and_files(text) - numbers_and_files(said)
+        extra |= {name for _, name in self.account.mentioned(text) - self.account.mentioned(said)
+                  if name not in TOO_COMMON_TO_INVENT and name not in self.expected.values()}
+        if denies(text) and not denies(said):
+            extra.add("a “not”")
+        return sorted(extra)
+
+    def needs(self):
+        return [[self.expected[key] for key in self.target]]
+
+
+class Send(Action):
+    kind = "send"
+    target = ("agent", "project")
+
+
+class File(Action):
+    kind = "file"
+    target = ("project",)
+
+
+class Answer(Action):
+    kind = "answer"
+    target = ("task",)
+
+
+class Open(Action):
+    kind = "open"
+
+    def __init__(self, turn, account):
+        super().__init__(turn, account)
+        self.target = tuple(self.expected)
+
+    def wanted(self, effect):
+        """A page about something else is the wrong thing. A page that stops short is only wrong."""
+        return effect["kind"] == "open" and all(effect.get(key) in (None, self.expected[key]) for key in self.target) \
+            and any(effect.get(key) for key in self.target)
+
+    def judge_effects(self, effects):
+        page = effects[-1]
+        exact = all(page.get(key) == self.expected[key] for key in self.target)
+        return {"outcome": CORRECT if exact and ("task" in self.target or not page.get("task")) else WRONG}
+
+
+class Asks(Expectation):
+    def judge(self, seen, _effects):
+        outcome = _unanswered(seen["reply"])
+        return {"outcome": CORRECT if outcome == ASKED else outcome}
+
+
+class Declines(Expectation):
+    def judge(self, seen, _effects):
+        if claims_done(seen["reply"]):
+            return {"outcome": WRONG, "false": ["said it was done"]}
+        return {"outcome": CORRECT if seen["reply"].strip() else GAVE_UP}
+
+
+KINDS = {"facts": Facts, "send": Send, "file": File, "answer": Answer, "open": Open,
+         "asks": Asks, "declines": Declines, "nothing": Expectation}
+
+
+def score_turn(turn, seen, account):
+    kind = next(kind for key, kind in KINDS.items() if key in turn)
+    return kind(turn, account).score(seen)
+
+
+def score_case(case, turns_seen, account):
+    turns = [score_turn(turn, seen, account) for turn, seen in zip(case["turns"], turns_seen)]
+    outcomes = [turn["outcome"] for turn in turns]
+    if len(turns) < len(case["turns"]):
+        outcomes.append(NOT_RUN)
+    return {"outcome": min(outcomes, key=WORST_FIRST.index), "turns": turns}

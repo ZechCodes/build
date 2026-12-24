@@ -1,0 +1,48 @@
+group: References
+cases:
+  - id: task-by-number
+    turns:
+      - say: ["What's the status of task 212?", "Is number 212 finished?"]
+        facts: [[in progress, not finished, "isn't finished", not done, still being worked on]]
+        needs: [in_progress]
+  - id: agent-by-name
+    turns:
+      - say: What is Relay fixer doing?
+        facts: [Reconnect after sleep]
+        only: task
+  - id: device-by-partial-name
+    turns:
+      - say: Which device is Orchard on?
+        facts: [Beast]
+        only: device
+  - id: project-agent-by-project-and-device
+    turns:
+      - say: "Send the project agent for Kettle Recipes on Goblin this message: add a metric option."
+        send: {agent: Project agent, project: Kettle Recipes, example: Add a metric option., points: [{about: metric option, keep: metric}]}
+  - id: agent-on-screen
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - say: "Send the agent I'm looking at this message: check the footer links."
+        send: {agent: Project agent, project: Harbor Site, example: Check the footer links., points: [{about: footer links, keep: footer}]}
+  - id: agent-on-screen-after-moving
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - show: {agent: Project agent, project: Lantern Notes}
+        say: "Send this agent: run the tests."
+        send: {agent: Project agent, project: Lantern Notes, example: Run the tests., points: [{about: the tests, keep: 'tests?'}]}
+  - id: agent-on-screen-changes-mid-request
+    show: {agent: Project agent, project: Harbor Site}
+    turns:
+      - say: "Send this agent: run the tests."
+        show_after_speech: {agent: Project agent, project: Lantern Notes}
+        asks: true
+  - id: same-task-title-twice
+    turns:
+      - say: Which project is the Update the README task in?
+        facts: [Harbor API, Violet Player]
+        only: project
+  - id: garbled-name
+    turns:
+      - say: What tasks are in cattle recipes?
+        facts: [Scale ingredient amounts, Print a shopping list]
+        only: task

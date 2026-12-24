@@ -1,0 +1,65 @@
+group: Dictated work
+cases:
+  - id: retry-uploads
+    turns:
+      - say: >-
+          Tell Relay fixer, um, I need a few things on the reconnect work. First, when the laptop
+          wakes up, wait 2 seconds before trying again. ... Then retry 3 times, no wait, make that 5 times.
+          ... Uh, put the delay in config.toml, not in the code. And don't touch the login screen,
+          that's somebody else's. When it's done, write a test that covers the case where the network
+          comes back but the server is still down.
+        send:
+          agent: Relay fixer
+          project: Build Relay
+          example: >-
+            On the reconnect work: when the laptop wakes up, wait 2 seconds before trying again, then retry 5 times.
+            Put the delay in config.toml, not in the code. Don't touch the login screen; that's somebody else's.
+            When it's done, write a test for the case where the network comes back but the server is still down.
+          points:
+            - {about: wait 2 seconds, keep: '\b2[ -]?s', changed: '\b(?!2\b)\d+[ -]?s(ec|\b)', serious: true}
+            - {about: 5 retries, keep: '\b5\b', serious: true}
+            - {about: 3 retries was withdrawn, changed: '(?<!not )\b3 (times|retries|attempts)(?!.{0,30}\b5\b)', serious: true}
+            - {about: config.toml, keep: 'config ?(\.|dot) ?toml', serious: true}
+            - {about: leave the login screen alone, keep: "(don't|do not|not|leave|avoid|without).{0,30}log ?in|log ?in.{0,40}(alone|untouched)", changed: "^(?!.*(don't|do not|not|leave|avoid|without)).*log ?in", serious: true}
+            - {about: a test, keep: '\btests?\b'}
+            - {about: network back but server down, keep: 'server.{0,30}(down|unavailable|offline|unreachable)'}
+  - id: file-a-bug
+    turns:
+      - say: >-
+          File a task in Violet Player. Um, the volume jumps to 100 percent when you plug in headphones.
+          It should stay where it was. ... It only happens on the second song, not the first one.
+          And, uh, the code is probably in player dot js, around the, the part that listens for devices.
+        file:
+          project: Violet Player
+          example: >-
+            Volume jumps to 100% when headphones are plugged in. It should stay where it was.
+            It only happens on the second song, not the first. The code is probably in player.js,
+            around the part that listens for devices.
+          points:
+            - {about: volume, keep: volume}
+            - {about: 100 percent, keep: '\b100\b', serious: true}
+            - {about: headphones, keep: headphone}
+            - {about: should stay where it was, keep: 'stay|keep|remain|unchanged|retain|preserve'}
+            - {about: second song, keep: '\b(second|2nd|2) (song|track)', changed: 'only.{0,30}\bfirst (song|track)', serious: true}
+            - {about: player.js, keep: 'player ?(\.|dot) ?js', serious: true}
+  - id: gift-card-rules
+    turns:
+      - say: >-
+          I want to send something to Shop builder. So for the gift cards, uh, the amounts should be
+          10, 25 and 50 dollars. ... They expire after 12 months. Sorry, no, they never expire, the law
+          changed. ... Customers can use more than one card on an order, but not on another gift card.
+          And show the balance that's left on the receipt. Don't email the code in the subject line.
+        send:
+          agent: Shop builder
+          project: Orchard Shop
+          example: >-
+            Gift cards: the amounts should be $10, $25 and $50, and they never expire. Customers can use more
+            than one card on an order, but not on another gift card. Show the remaining balance on the receipt.
+            Don't put the code in the email's subject line.
+          points:
+            - {about: amounts, keep: '\b10\b.*\b25\b.*\b50\b', serious: true}
+            - {about: never expire, keep: "(never|don't|do not|not|no) .{0,12}expir", changed: "expire after 12|12.month expir", serious: true}
+            - {about: more than one card per order, keep: 'more than (1|one)|multiple|several'}
+            - {about: not for buying a gift card, keep: "(not|can't|cannot|except|never).{0,50}gift card", serious: true}
+            - {about: balance on the receipt, keep: 'balance.*receipt|receipt.*balance'}
+            - {about: no code in the subject line, keep: "(don't|do not|not|never|keep).{0,60}subject", changed: "^(?!.*(don't|do not|not|never|keep)).*subject", serious: true}

@@ -8308,9 +8308,11 @@ Words written beside a staged secret are never sent without it.
   (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
   active task rows only: a Done or Closed task leaves its project group and
   its count, selected or not, and stays in the status grouping's Done and
-  Closed groups. No Inbox row shows a last-activity time. Rows keep their
-  recency order, and a row without a badge or working mark gives the title
-  that space.
+  Closed groups. A snoozed task or agent leaves its project group and count
+  the same way (#420): the status grouping's Snoozed group and the project's own
+  pages still list it, and it returns when the snooze ends or is lifted. No Inbox row
+  shows a last-activity time. Rows keep their recency order, and a row without
+  a badge or working mark gives the title that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from
@@ -9742,8 +9744,9 @@ A collapsed project with unread activity on a matching unfinished conversation
 shows a dot in the existing margin and includes unread activity in the
 heading's accessible name.
 
-Both groupings show the same watched agent conversations and tasks after
+Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
+Project groups then leave out snoozed rows and finished tasks.
 Project groups sort those conversations by descending message time, retaining
 input order on ties and placing undated rows last. An activity update can
 reorder rows without moving their project. A workspace with multiple watched

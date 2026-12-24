@@ -38,7 +38,8 @@ details, which can include messages received between clicks. Keep collapsed
 group headings accessible at the bottom. Maintain Unread, Working, Idle,
 Done and Closed order independently in the scrolling list and in the bottom
 stack. Status and Project show the same watched agents and tasks, including
-the same expiry for finished and closed items. Project groups keep their
+the same expiry for finished and closed items. Project groups leave out
+snoozed items and finished tasks, which Status still lists. They keep their
 registration order. Manage workspaces in Project settings → Workspaces,
 which the Agents menu’s Manage opens.
 

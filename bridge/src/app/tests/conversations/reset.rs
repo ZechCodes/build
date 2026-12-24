@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::AppMutex;
 
-fn reset_params(state: &AppState, owner: &str) -> Value {
+pub(super) fn reset_params(state: &AppState, owner: &str) -> Value {
     let agent = state.entity_agents(owner).unwrap().primary().unwrap();
     json!({
         "project_id": state.projects.project_id_of(owner).unwrap(),

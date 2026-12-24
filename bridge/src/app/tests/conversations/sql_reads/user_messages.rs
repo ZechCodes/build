@@ -1,5 +1,6 @@
 //! `thread.user_messages` in both lanes: the SQL snapshot and the app.
 
+use super::super::reset::reset_params;
 use super::*;
 use crate::thread::user_message_cases::shared_conversation;
 
@@ -7,7 +8,7 @@ const METHOD: &str = "thread.user_messages";
 
 /// The shared cases as a stored run's conversation, and the sequences listed.
 fn shared_run(state: &mut AppState, owner: &str) -> (PersistedRun, Vec<u64>) {
-    let mut record = stored_read_run(state, owner, 0);
+    let mut record = fake_run_record(owner);
     let (shared, listed) = shared_conversation();
     let thread = &mut record.agents[0].thread;
     let last = shared.last_sequence();
@@ -90,16 +91,11 @@ async fn a_reset_leaves_none_of_the_earlier_messages() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
     let (record, _) = shared_run(&mut state, "run-reset-marks");
-    let agent = &record.agents[0];
-    let earlier = agent.thread.id.clone();
-    let reset = state.handle(req(
-        "conversation.reset",
-        json!({
-            "entity_id": record.id,
-            "agent_id": agent.id,
-            "expected_thread_id": earlier,
-        }),
-    ));
+    let project_id = state.project_at(0).id.clone();
+    state.projects.bind_entity(record.id.clone(), project_id);
+    let earlier = record.agents[0].thread.id.clone();
+    let params = reset_params(&state, &record.id);
+    let reset = state.handle(req("conversation.reset", params));
     assert_eq!(reset["ok"], true, "{reset}");
     let answer = stored(&state, &json!({"entity_id": record.id}))
         .await

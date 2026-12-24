@@ -633,7 +633,9 @@ const sourceFingerprintParts = {
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["7c99ea7b", "2bb33126", "2e37ed74", "f2aa5ff7", "1628de7b", "797af77c", "4a9501bb", "a0d5395b"],
+  // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
+  // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
+  "core/shell.js": ["26d4f2b1", "d5fecdb3", "95aa376e", "f83b852f", "4f76d535", "97eb7549", "7d047789", "137e181c"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
@@ -649,7 +651,9 @@ const sourceFingerprintParts = {
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
   // #303: the unread Back badge follows a local count; no RPC or method producer.
   // #367: passes the archive lock's readOnly to the task chat; context.rpc is still its only caller.
-  "core/conversationHost.js": ["bd1dc813", "259cfbe2", "b9f79448", "58279340", "79cf34c7", "7d85025e", "9fa4ee58", "9a8385b7"],
+  // #405: openConversationPage passes the app's navigate a beforeCommit that arms showChatWhenStood. Its callback restores the
+  // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
+  "core/conversationHost.js": ["44a65167", "15858652", "08e4e245", "dc47878a", "5a8e6354", "d4c28b20", "d4a717c6", "fce71747"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],

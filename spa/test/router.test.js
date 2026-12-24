@@ -101,6 +101,13 @@ const workRoute = (hash) => {
 };
 
 describe("routeFromHash", () => {
+  it("round-trips a page the project's agents made, and lands a page with no id on Tasks (#410)", () => {
+    const route = { name: "project", deviceId: "d 1", projectId: "p", tab: "page", pageId: "launch-plan", agent: "a1" };
+    expect(hashFromRoute(route)).toBe("#/device/d%201/project/p/page/launch-plan?agent=a1");
+    expect(routeFromHash(hashFromRoute(route))).toEqual(route);
+    expect(workRoute("#/project/p/page")).toEqual({ name: "project", projectId: "p", tab: "tasks" });
+  });
+
   it.each(["terminal", "term-2"])("lands retired project %s deep links on Tasks", (tab) => {
     const hash = `#/device/d/project/p/${tab}`;
     expect(routeFromHash(hash)).toEqual({ name: "project", deviceId: "d", projectId: "p", tab: "tasks" });

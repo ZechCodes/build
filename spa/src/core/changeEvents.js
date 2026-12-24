@@ -69,6 +69,7 @@ import { modelsChangedOn } from "./modelCatalog.js";
 import { harnessesChangedOn } from "./harnessInventoryEvents.js";
 import { secretsChangedOn } from "./secretMetadataEvents.js";
 import { webhooksChangedOn } from "./webhookEvents.js";
+import { projectLibraryChangedOn } from "./projectPages/events.js";
 import { rememberWebhookSupport } from "./webhookCache.js";
 import { secretManagementSupport, supportsManagementCoverage } from "./secretManagementSupport.js";
 import { rememberNeedsYouRule } from "./needsYouRule.js";
@@ -1090,6 +1091,7 @@ const DEVICE_EVENTS = new Map([
     const state = bridgeFor(deviceId);
     if (state?.current() && state.adapter?.capabilities.webhooks?.v1) webhooksChangedOn(deviceId, payload);
   }],
+  ["project.library_changed", (payload, deviceId) => projectLibraryChangedOn(deviceId, payload)],
 ]);
 
 function refreshCompactionOn(deviceId, event) {

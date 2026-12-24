@@ -18,6 +18,7 @@ export const CARGO_BACKED_SUITES = Object.freeze([
   "test/voiceOfferWire.test.js",
   "test/watchedTaskInboxWire.test.js",
   "test/browser/agentAttachmentPages.test.js",
+  "test/browser/projectPages.test.js",
 ]);
 const cargoBackedPaths = new Set(CARGO_BACKED_SUITES.map((suite) => resolve(suite)));
 export const isCargoBackedSuite = (path) => cargoBackedPaths.has(path);

@@ -7,7 +7,7 @@ const contexts = [
   { label: "active project", grouped: true, activeProject: true },
   { label: "inactive project", grouped: true, activeProject: false },
   { label: "ungrouped inbox", grouped: false },
-  { label: "project settings workspaces", grouped: false, projectWorkspaces: true },
+  { label: "project workspaces", grouped: false, projectWorkspaces: true },
 ];
 // Start with the reported regression; cover every hover/selection/focus combination.
 const states = [

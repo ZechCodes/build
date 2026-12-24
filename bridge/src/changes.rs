@@ -116,7 +116,7 @@ pub const CHANGES_EVENT: &str = "changes";
 /// The change events a browser session can be told about, announced in the
 /// `session.hello` greeting after capability filtering so a client knows what
 /// it may hear. `changes` is what a subscription delivers.
-pub const ANNOUNCED_EVENTS: [&str; 11] = [
+pub const ANNOUNCED_EVENTS: [&str; 12] = [
     CHANGES_EVENT,
     "bridge.restarting",
     "writes.confirmed",
@@ -128,6 +128,7 @@ pub const ANNOUNCED_EVENTS: [&str; 11] = [
     COMPACTION_CHANGED_EVENT,
     SECRETS_CHANGED_EVENT,
     WEBHOOKS_CHANGED_EVENT,
+    LIBRARY_CHANGED_EVENT,
 ];
 
 /// Feature events and their subscription kinds share the capability gate.
@@ -172,6 +173,19 @@ pub const SECRETS_CHANGED_EVENT: &str = "secrets.changed";
 /// This device's webhook registry moved (#1519): which project's hooks, at
 /// what registry revision. Carries no hook contents; a client re-reads.
 pub const WEBHOOKS_CHANGED_EVENT: &str = "webhooks.changed";
+
+/// A project's pages or assets moved to `revision` (#410). No project means
+/// this session missed some: every library it holds may be behind.
+pub const LIBRARY_CHANGED_EVENT: &str = "project.library_changed";
+
+/// The whole of a [`LIBRARY_CHANGED_EVENT`] push.
+pub fn library_changed_payload(change: &crate::project_library::LibraryChange) -> Value {
+    json!({
+        "type": LIBRARY_CHANGED_EVENT,
+        "project_id": change.project_id,
+        "revision": change.revision,
+    })
+}
 
 mod secrets;
 pub(crate) use secrets::{SecretPublication, SecretPublicationSource};

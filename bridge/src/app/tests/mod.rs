@@ -274,6 +274,7 @@ mod project_agent_base;
 mod project_conversation;
 mod project_coordinator;
 mod project_details;
+mod project_library;
 mod project_workers;
 mod protocol;
 mod push;

@@ -162,7 +162,7 @@ impl AppState {
 /// Open the file an agent named, check from the handle that it is a regular
 /// one, and read it once: the bytes answered are within the cap and not empty.
 /// They are what is stored.
-fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> {
+pub(in crate::app) fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> {
     let mut file =
         open_without_following(Path::new(path)).map_err(|error| unopenable(path, &error))?;
     let metadata = file.metadata().map_err(|_| cannot_be_read(path))?;

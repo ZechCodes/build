@@ -10,6 +10,13 @@ protocol versions; see
 
 ### Added
 
+- Agents can publish files to a project's Assets page. Every version is kept
+  apart from chats and workspaces, with its preview, source task and download.
+  Request changes opens a task draft about that exact version (#410, wire
+  3.68.0).
+- Agents can add their own pages to a project, shown beside Tasks, Changes and
+  Files. `buildctl pages skill` has the guide, a starter and a preview (#410,
+  wire 3.68.0).
 - Agents can attach any regular, nonempty file to a chat message, a task or a
   task comment, up to 50 MB each: PDFs, archives, office documents, binaries and
   files without an extension. The file keeps its own name and bytes. Images and
@@ -52,6 +59,10 @@ protocol versions; see
 
 ### Rolling back
 
+- A bridge older than wire 3.68.0 shows no pages or assets and leaves them on
+  disk; they return after upgrading. A project deleted while the older bridge
+  runs leaves its files behind in `project-library/`. This comes from inspecting
+  the older code, not from running a rollback (#410).
 - A bridge older than wire 3.62.0 ignores snoozes and alerts as before. When it
   saves a snoozed task or conversation it can drop the snooze, and a chat you
   ended by hand can show as open again. Set them again after upgrading. This

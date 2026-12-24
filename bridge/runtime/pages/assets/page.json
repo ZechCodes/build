@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "assets",
+  "title": "Assets",
+  "icon": "images",
+  "html": "index.html",
+  "styles": ["style.css"],
+  "scripts": ["page.js"]
+}

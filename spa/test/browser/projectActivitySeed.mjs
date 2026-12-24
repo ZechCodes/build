@@ -113,14 +113,16 @@ export async function mountProjectActivityPage(page, basePath, { theme = "light"
   if (day) await page.locator(".pa-commit").first().waitFor();
 }
 
-/** The app itself at `hash`, its device away. */
-export async function openProjectDashboard(page, basePath, { theme = "light", hash }) {
+/** The app itself at `hash`, its device away unless `beforeApp` connects one.
+ *  `added` is the modules that takes. */
+export async function openProjectDashboard(page, basePath, { theme = "light", hash, added = {}, beforeApp = null }) {
   page.setDefaultTimeout(15_000);
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [] } }));
   await openSeeded(page, basePath, {
     theme, markup: APP, styles: "",
-    added: { router: "src/app.js", rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", settings: "src/core/settingsRecords.js" },
+    added: { router: "src/app.js", rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", settings: "src/core/settingsRecords.js", ...added },
   });
+  await beforeApp?.();
   await page.evaluate(async (hash) => {
     const { app, cache, rail, router, settings, toolbar } = window.__layoutModules;
     await cache.writeCached(settings.deviceProjectsAddress("device"), [

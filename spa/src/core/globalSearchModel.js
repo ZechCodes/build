@@ -45,7 +45,7 @@ const READINGS = [
 function writtenScore(row, asked) {
   const name = plain(row.name);
   const number = row.number == null ? "" : `#${row.number}`;
-  const reading = { row, name, text: plain(`${number} ${row.name} ${row.context}`), ...asked };
+  const reading = { row, name, text: plain(`${number} ${row.name} ${row.project ?? ""} ${row.device ?? ""} ${row.context}`), ...asked };
   return READINGS.find(([, matches]) => matches(reading))?.[0] ?? null;
 }
 

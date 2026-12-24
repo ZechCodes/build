@@ -10,7 +10,9 @@ import { environmentSupportAddress, environmentWizardSupported } from "../core/e
 import { admitEnvironmentListWrite, environmentsAddress, writeCachedEnvironments } from "../core/environmentCache.js";
 import { watchSettingsRecord } from "../core/settingsRecords.js";
 import { watchEnvironmentSettingsProjects } from "../core/environmentSettingsProjects.js";
-import { identityDeviceLabel, rowIdentityBadgeHtml } from "../core/environmentIdentity.js";
+import { projectWithDeviceHtml } from "../core/deviceChip.js";
+import { rowIdentityBadgeHtml } from "../core/environmentIdentity.js";
+import { projectDeviceName } from "../core/projectDevice.js";
 import { taskCountText } from "../core/taskCountText.js";
 import { esc } from "../core/text.js";
 import { retainMarkup } from "../core/retainedMarkup.js";
@@ -36,10 +38,10 @@ function environmentWorkspaceText(projects) {
   return counts.length ? `${counts.reduce((total, count) => total + count, 0)} workspaces` : "";
 }
 
-function deviceTagHtml(device) {
-  const label = identityDeviceLabel({ deviceId: device.id }, App.devices);
-  return label ? `<span class="dim inbox-device">${esc(label)}</span>` : "";
-}
+/** A project's or environment's name on this device, with the device's chip. */
+const namedHtml = (nameHtml, device) =>
+  projectWithDeviceHtml(nameHtml, projectDeviceName({ deviceId: device.id }, App.devices));
+const offlineHtml = device => (App.devices.length > 1 && device.status === "offline" ? ' <span class="dim inbox-away">Offline</span>' : "");
 
 function projectSettingsLink(projectId, deviceId) {
   const hash = hashFromRoute(projectSettingsRoute(deviceId, projectId));
@@ -48,7 +50,7 @@ function projectSettingsLink(projectId, deviceId) {
 
 function projectHtml(project, device, countsKnown) {
   const folders = countsKnown && Array.isArray(project.added_sources) ? `+${project.added_sources.length} folders` : "";
-  return `<div class="projrow" data-patch-key="${esc(project.project_id)}"><span class="pname">${rowIdentityBadgeHtml({ ...project, deviceId: device.id }, "project")} ${esc(project.name)} ${deviceTagHtml(device)}</span>
+  return `<div class="projrow" data-patch-key="${esc(project.project_id)}"><span class="pname">${rowIdentityBadgeHtml({ ...project, deviceId: device.id }, "project")} ${namedHtml(esc(project.name), device)}${offlineHtml(device)}</span>
     <span class="dim">${folders}</span>
     <span class="dim">${countsKnown ? esc(projectCountText(project)) : ""}</span>
     ${projectSettingsLink(project.project_id, device.id)}</div>`;
@@ -83,7 +85,7 @@ function environmentProjectsHtml(members, listing, device, error) {
 function environmentHtml(environment, listing, device, error, support) {
   const members = listing.rows?.filter(project => project.environment_id === environment.environment_id);
   return `<article class="panel" data-environment="${esc(environment.environment_id)}" data-patch-key="${esc(environment.environment_id)}">
-    <h3>${rowIdentityBadgeHtml({ ...environment, deviceId: device.id }, "environment")} ${esc(environment.name)} ${deviceTagHtml(device)}</h3>
+    <h3>${rowIdentityBadgeHtml({ ...environment, deviceId: device.id }, "environment")} ${namedHtml(esc(environment.name), device)}${offlineHtml(device)}</h3>
     ${support?.environmentRename ? `<button class="btn mini" data-environment-settings="${esc(environment.environment_id)}">Settings…</button>` : ""}
     <p class="ppath">${esc(environment.home_path)}</p>
     <p class="dim">${environmentTotalsText(environment, members, listing.countsKnown)}</p>
@@ -95,7 +97,7 @@ function archivedProjectsHtml(members = [], device, support) {
   const archived = members?.filter(projectIsArchived) || [];
   if (!archived.length || !support?.archive) return "";
   return `<details data-archived-projects><summary>Archived (${archived.length})</summary>${archived.map(project =>
-    `<div class="projrow" data-patch-key="${esc(project.project_id)}"><a href="#/device/${encodeURIComponent(device.id)}/project/${encodeURIComponent(project.project_id)}">${esc(project.name)}</a>
+    `<div class="projrow" data-patch-key="${esc(project.project_id)}">${namedHtml(`<a href="#/device/${encodeURIComponent(device.id)}/project/${encodeURIComponent(project.project_id)}">${esc(project.name)}</a>`, device)}
     <span class="dim">Archived</span>${projectSettingsLink(project.project_id, device.id)}<button class="btn mini" data-restore-project="${esc(project.project_id)}">Restore</button><span class="adderr" role="alert"></span></div>`).join("")}</details>`;
 }
 

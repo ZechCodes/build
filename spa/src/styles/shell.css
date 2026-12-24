@@ -280,7 +280,7 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
 .inbox-entry[data-key^="workspace:"] .stitle { white-space:pre; }
 .inbox-where { gap:8px; font-size:11.5px; color:var(--dim); }
 .inbox-project-line { font-size:11.5px; }
-.inbox-tag { flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis;
+.inbox-tag { flex:0 1 auto; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; color:var(--ink2); font-weight:550; }
 .inbox-mark { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; }
@@ -475,35 +475,24 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    was open when it had nothing to be open; the button keeps its column so the
    name stands where every other name does. */
 .inbox-fold[disabled] { visibility:hidden; cursor:default; }
-.inbox-project-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
+.inbox-project-name { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
   white-space:nowrap; text-align:left; background:none; border:0; padding:4px 4px;
   border-radius:6px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:650;
   color:var(--ink2); }
 .inbox-project-name:hover { color:var(--ink); }
+.inbox-project-head > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
 /* A folded head's dot fills the gutter left of the chevron, 2px clear of it. */
 .inbox-project-head > .inbox-status-dot { position:absolute;
   left:calc(var(--inbox-row-inset-left) - 10px); top:50%; transform:translateY(-50%); }
 .inbox-project-tools { flex:none; display:grid; align-items:center; justify-items:end; margin-left:auto; }
-/* Chat reserves its own column ahead of the device tag and the other actions. */
+/* Chat reserves its own column ahead of the other actions. */
 .inbox-project-chat { grid-area:1 / 1; }
-.inbox-project-device, .inbox-project-actions { grid-area:1 / 2; }
-/* Which machine a block is on is a secondary tag, not a second name: it reads
-   once, when the reader wonders which of two `relaydb`s this is (or why a block
-   is inert — an offline machine says "Offline" here). Smaller, lighter and
-   quieter than the name it hangs off, so it qualifies rather than competes. The
-   same mark rides on the rows, where `.inbox-device` is the class it wears. */
-.inbox-project-device { max-width:88px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  padding:0 4px; pointer-events:none; transition:opacity 120ms ease;
-  font-size:10px; font-weight:400; opacity:.72; }
-.inbox-device { font-size:.86em; font-weight:400; opacity:.78; }
+.inbox-project-actions { grid-area:1 / 2; }
 .inbox-project-actions { display:flex; }
 .inbox-project-chat, .inbox-project-actions { opacity:0; pointer-events:none; transition:opacity 120ms ease; }
-.inbox-project-head:hover .inbox-project-device,
-.inbox-project-head:focus-within .inbox-project-device { opacity:0; }
 .inbox-project-head:is(:hover, :focus-within) :is(.inbox-project-chat, .inbox-project-actions) { opacity:1; pointer-events:auto; }
 .inbox-project-chat, .inbox-project-create, .inbox-project-hide { flex:none; }
 @media (hover:none) {
-  .inbox-project-device { opacity:0; }
   .inbox-project-chat, .inbox-project-actions { opacity:1; pointer-events:auto; }
 }
 .inbox-project-rows { display:flex; flex-direction:column; gap:4px; }

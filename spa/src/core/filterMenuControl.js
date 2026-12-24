@@ -18,6 +18,7 @@
 // core/filterMenu.js holds every decision this makes; what is left here is the
 // DOM and the listeners.
 
+import { projectWithDeviceHtml } from "./deviceChip.js";
 import { esc } from "./text.js";
 import { patchList } from "./patchList.js";
 import { watchUiState } from "./localUiState.js";
@@ -56,11 +57,14 @@ const frameHtml = (id, name, multi) => `<div class="filter-menu" data-filter-men
 const PRESS_PARTS = ["fmenu-press-name", "fmenu-press-more"];
 const pressPart = (text, index) => Object.assign(document.createElement("span"), { className: PRESS_PARTS[index], textContent: text });
 
+/** A project row draws its device as the chip; every other row is its words. */
+const labelHtml = (row) => row.deviceName ? projectWithDeviceHtml(esc(row.name), row.deviceName) : esc(row.label);
+
 const rowHtml = (row, id, index) =>
   row.kind === "group"
     ? `<li class="fmenu-group" role="presentation">${esc(row.label)}</li>`
     : `<li class="fmenu-row" id="${id}-r${index}" role="option" aria-selected="${row.checked}" data-value="${esc(row.value)}">
-        <span class="fmenu-tick" aria-hidden="true"></span><span class="fmenu-label">${esc(row.label)}</span>
+        <span class="fmenu-tick" aria-hidden="true"></span><span class="fmenu-label">${labelHtml(row)}</span>
       </li>`;
 
 /**

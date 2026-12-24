@@ -1,5 +1,6 @@
 import { esc } from './text.js';
 import { fieldTraits } from './fieldTraits.js';
+import { projectDeviceName } from './projectDevice.js';
 import { isolationOptionsHtml } from './isolation.js';
 import { folderDraftsHtml, folderDraftError, wireFolderDrafts } from './createWorkspaceFolders.js';
 
@@ -21,7 +22,7 @@ export function draftEnvironmentTarget(draft, devices) {
   const name = draft.name.trim() || draft.sources[0]?.name || 'New environment';
   return {kind:'new-environment',id:'draft',key:`${draft.deviceId}/draft`,deviceId:draft.deviceId,
     name,label:`${name} (new)`,summaryLabel:`${name} (new environment)`,sources:draft.sources,
-    deviceLabel:devices.length > 1 ? devices.find(row => row.id === draft.deviceId)?.name || draft.deviceId : ''};
+    deviceLabel:projectDeviceName(draft, devices)};
 }
 export function environmentDraftError(draft) {
   return draft.deviceId ? folderDraftError(draft.sources, true) : 'Choose a device.';

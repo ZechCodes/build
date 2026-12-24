@@ -1988,13 +1988,11 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .create-name-heading .create-label { flex:none; }
 .create-workspace-sheet .create-name-heading .create-target-summary { flex:1; min-width:0; margin:0;
   display:block; font-size:12px; line-height:1.25; }
-.create-workspace-wizard .create-summary-name, .create-workspace-wizard .create-summary-device-name { display:block; min-width:0; max-width:100%;
+.create-workspace-wizard .create-summary-line { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; }
+.create-workspace-wizard .create-summary-name { display:block; min-width:0; max-width:100%; line-height:20px;
   overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.create-summary-name { line-height:20px; }
-.create-summary-name .create-kind { margin-right:5px; line-height:1; vertical-align:middle; }
-.create-workspace-wizard .create-summary-device { display:flex; gap:6px; min-width:0; max-width:100%; font-size:11px; white-space:nowrap; }
-.create-summary-device-name { flex:1 1 auto; min-width:0; }
-.create-summary-offline { flex:none; }
+.create-summary-line .create-kind { flex:none; line-height:1; }
+.create-summary-offline { flex:none; font-size:11px; }
 .create-workspace-wizard .create-outcome { min-width:0; white-space:nowrap; }
 .create-workspace-wizard .create-error, .create-workspace-wizard .create-resume { max-height:3lh;
   overflow-y:auto; overflow-wrap:anywhere; min-width:0; line-height:1.4; }
@@ -2039,7 +2037,7 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .create-workspace-sheet .create-kind { flex:none; color:var(--dim); font-size:18px; }
 .create-workspace-sheet .create-target-summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:14px 0 8px; }
 .create-workspace-sheet .create-target-summary > span { overflow-wrap:anywhere; min-width:0; }
-.create-workspace-sheet .inbox-device, .create-workspace-sheet .inbox-away { font-size:11px; }
+.create-workspace-sheet .inbox-away { font-size:11px; }
 .create-workspace-sheet .create-sources { padding-left:20px; color:var(--ink2); font-size:13px; overflow-wrap:anywhere; }
 .create-workspace-sheet .create-row { flex-wrap:wrap; }
 .create-workspace-sheet .create-row .btn { min-height:44px; }

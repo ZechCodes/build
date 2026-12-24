@@ -1,16 +1,11 @@
 // Cached, device-qualified identity shared by navigation and inbox renderers.
 import { deviceKey } from "./deviceKey.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { esc } from "./text.js";
 
 export const environmentIdOf = (row) => row.environment_id || row.id;
 export const environmentKeyOf = (row) => deviceKey(row.deviceId, environmentIdOf(row));
 export const environmentNavigationSupported = (context, deviceId) => context?.support?.[deviceId] === true;
-
-export function identityDeviceLabel(row, devices = []) {
-  const device = devices.find((device) => device.id === row.deviceId);
-  if (device?.status === "offline") return "Offline";
-  return devices.length > 1 ? device?.name || row.device || row.deviceId : "";
-}
 
 export function projectEnvironmentIdentity(project, projects = [], context = {}) {
   if (!project?.environment_id || !environmentNavigationSupported(context, project.deviceId)) return null;
@@ -25,7 +20,7 @@ function environmentProjectIdentity(project, environment, siblings, context) {
   return {
     key: deviceKey(project.deviceId, project.environment_id), environmentName: environment?.name || project.environment_name || project.environment_id,
     projectName: project.name || project.id, showEnvironment: count > 1,
-    deviceLabel: identityDeviceLabel(project, context.devices),
+    deviceLabel: projectDeviceName(project, context.devices),
   };
 }
 

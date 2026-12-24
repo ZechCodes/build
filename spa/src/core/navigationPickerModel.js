@@ -16,7 +16,7 @@ function countNames(names) {
 function projectDetails(group, identity, ambiguous) {
   const environmentName = identity?.environmentName;
   const showEnvironment = environmentName && (identity.showEnvironment || ambiguous) && environmentName !== group.name;
-  return [showEnvironment ? environmentName : "", group.clash ? group.deviceName : ""].filter(Boolean);
+  return [showEnvironment ? environmentName : ""].filter(Boolean);
 }
 
 function qualifyProjects(groups, options) {
@@ -26,13 +26,13 @@ function qualifyProjects(groups, options) {
     const environment = projectEnvironmentIdentity(group.destination.project, projects, options);
     const ambiguous = names.get(normalizedName(group.name)) > 1;
     const details = projectDetails(group, environment, ambiguous);
-    return { key: group.key, name: group.name, details, badgeKey: environment?.key ?? group.key };
+    return { key: group.key, name: group.name, details, device: group.shownDevice || "", badgeKey: environment?.key ?? group.key };
   });
-  const label = ({ name, details }) => [name, ...details].join(" · ");
+  const label = ({ name, details, device }) => [name, ...details, device].join(" · ");
   const labels = countNames(identities.map(label));
   return new Map(identities.map(identity => [
     identity.key,
-    { badgeKey: identity.badgeKey, projectContext: [
+    { badgeKey: identity.badgeKey, device: identity.device, projectContext: [
       ...identity.details, labels.get(normalizedName(label(identity))) > 1 ? identity.key : "",
     ].filter(Boolean).join(" · ") },
   ]));
@@ -42,18 +42,19 @@ function qualifyProjects(groups, options) {
  * Every cached project and workspace, on every device, as somewhere to go.
  *
  * `projectContext` is what tells a project apart from another of the same
- * name: its environment, its device, or its key when neither does. `options`
+ * name: its environment, or its key when neither that nor its
+ * device does. The device is `shownDevice`, for the chip. `options`
  * is `{ route, devices, visits, environments, support }`.
  */
 export function globalDestinations(catalog, options = {}) {
   const qualifications = qualifyProjects(catalog.projects, options);
   const current = routeProjectKey(options.route) ?? catalog.destinations.find(row => row.current)?.projectKey;
   const groups = datedDestinations(catalog.projects, options).map(({ key, project, workspaces }) => {
-    const { badgeKey, projectContext } = qualifications.get(key);
+    const { badgeKey, projectContext, device: shownDevice } = qualifications.get(key);
     return {
-      project: { ...project, badgeKey, projectContext, currentProject: key === current },
+      project: { ...project, badgeKey, projectContext, shownDevice, currentProject: key === current },
       workspaces: workspaces.map(row => ({
-        ...row, badgeKey, projectContext, projectName: project.name, archived: project.archived,
+        ...row, badgeKey, projectContext, shownDevice, projectName: project.name, archived: project.archived,
       })),
     };
   });

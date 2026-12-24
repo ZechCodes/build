@@ -17,6 +17,7 @@ import { projectIsArchived } from "./archivedProjectModel.js";
 import { canAnswer, creationDevice, deviceFeedView, homeContext } from "./deviceContexts.js";
 import { deviceCall, deviceCatalog } from "./inboxDevices.js";
 import { deviceNameOf } from "./devicePolicy.js";
+import { projectDeviceName, projectNameText } from "./projectDevice.js";
 import { UNASKED_CATALOG } from "./modelCatalog.js";
 import { agentDefaultsFor, agentDefaultsIn, loadAgentDefaults } from "./agentDefaults.js";
 import { isConfirmOpen } from "./confirm.js";
@@ -327,7 +328,7 @@ function advancedHtml() {
   const projectOptions = activeProjects()
     .map(
       (project) =>
-        `<option value="${esc(project.id)}"${project.id === box.projectId ? " selected" : ""}>${esc(project.name || project.id)}</option>`,
+        `<option value="${esc(project.id)}"${project.id === box.projectId ? " selected" : ""}>${esc(projectOptionText(project))}</option>`,
     )
     .join("");
   return `<div class="compose-advanced">
@@ -520,6 +521,10 @@ function loadCatalogForPanel() {
 
 // ---- opening, closing, sending ------------------------------------------------
 
+/** An option holds only text, so the project's device follows in words. */
+const projectOptionText = (project) => projectNameText(project.name || project.id,
+  projectDeviceName({ deviceId: captureDeviceId() }, App.devices));
+
 function activeProjects() {
   return feed.projects.filter(project => !projectIsArchived(project));
 }
@@ -530,7 +535,7 @@ function availableProjectId(preferred = "") {
 }
 
 function refreshProjectChoices() {
-  const next = JSON.stringify(activeProjects().map(project => [project.id, project.name]));
+  const next = JSON.stringify(activeProjects().map(project => [project.id, projectOptionText(project)]));
   if (next === projectChoicesKey) return;
   projectChoicesKey = next;
   if (!box) return;

@@ -36,6 +36,8 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 //
 // No DOM, no app imports — the wiring (core/inboxView.js) renders these.
 
+import { projectWithDeviceHtml } from "./deviceChip.js";
+import { projectDeviceName, projectNameText } from "./projectDevice.js";
 import { projectIdentityHtml } from "./environmentIdentity.js";
 import { taskActivityGroup, taskHasReadiness, taskIsBlocked, taskIsHeld, taskWaitingText, unresolvedTaskBlockers } from "./trackerTaskReadiness.js";
 import { taskInboxFactsHtml } from "./trackerTaskReadinessRender.js";
@@ -691,8 +693,8 @@ function toEntry(item, projects) {
     projectKey: item.projectKey,
     projectId: item.project_id,
     project: item.project || item.project_id || "",
-    // The machine this row is on, said after the project name — only where two
-    // machines use that name, which the list decides once (core/inboxView.js).
+    // The machine this row is on, said after the project name when
+    // the account has several, which the list decides once (core/projectDevice.js).
     deviceName: item.deviceName || null,
     branch: item.branch || null,
     taskId: item.task_id || null,
@@ -957,46 +959,20 @@ function menuButtonHtml(entry, open, items) {
     ${railMenuHtml(open, `Actions for ${entry.name}`, items)}`;
 }
 
-/** The machine something is on, said dim after its name. Minted here because a
- *  row wears it (projectTagHtml) and so does a project block's head
- *  (core/inboxProjects.js deviceTagHtml): it is one mark, in one place.
- *
- *  It wears a class of its own beside `dim` so it can be sized as well as
- *  greyed: which machine a thing is on is a secondary fact about it — the
- *  answer to "which of the two `relaydb`s is this", read once — and at the
- *  row's own size it competed with the name it qualifies. */
-export const dimDeviceHtml = (deviceName) => (deviceName ? ` <span class="dim inbox-device">${esc(deviceName)}</span>` : "");
-
-/** The names in a list that more than one machine holds. A name the account
- *  uses once says which thing it is; one two machines both use does not, and
- *  whatever wears it says its machine after it. The rail's project blocks and
- *  the archive's rows both ask here, so the two pages agree about when a name
- *  needs its machine said. */
-export function clashingNames(rows, nameOf) {
-  const devicesByName = new Map();
-  for (const row of rows) {
-    const name = nameOf(row);
-    if (!devicesByName.has(name)) devicesByName.set(name, new Set());
-    devicesByName.get(name).add(row.deviceId);
-  }
-  return new Set([...devicesByName].filter(([, devices]) => devices.size > 1).map(([name]) => name));
-}
-
-/** What a row says it is in: its project, and — only where two machines use
- *  that name — the machine it is on, after it. Whether the name needs its
- *  machine said is decided once for the whole list and carried on the entry, so
- *  this prints what it is given. A row under its project's own block has
+/** What a row says it is in: its project, then the chip of the device it is on
+ *  while the account has several. That is decided once for the whole list
+ *  (core/projectDevice.js) and carried on the entry, so this prints what it is
+ *  given. A row under its project's own block has
  *  already been told which project it is in, and says nothing. */
 function projectTagHtml(entry, ui) {
   if (ui.showProject === false) return "";
   const identity = entry.environmentIdentity;
   const name = identity ? projectIdentityHtml(identity) : esc(entry.project || "unknown project");
-  return `<div class="inbox-line inbox-project-line"><span class="inbox-tag">${name}${dimDeviceHtml(identity ? identity.deviceLabel : entry.deviceName)}</span></div>`;
+  return `<div class="inbox-line inbox-project-line"><span class="inbox-tag">${projectWithDeviceHtml(name, identity ? identity.deviceLabel : entry.deviceName)}</span></div>`;
 }
 
-/** The project a row's title names, with the machine after it where two
- *  machines share the name. */
-const titleProject = (entry) => (entry.deviceName ? `${entry.project} (${entry.deviceName})` : entry.project);
+/** The project a row's title names, with its device by the same rule. */
+const titleProject = (entry) => projectNameText(entry.project, entry.deviceName);
 
 /** How each blocker the bridge names reads to a person. The bridge decides
  *  whether Done is available; this is only how the row says why it is not. */
@@ -1189,7 +1165,7 @@ function rerouteBranchHtml(projectId, branches) {
 function rerouteMenuHtml(entry, ui = {}) {
   const rows = (ui.projects || []).filter(project => project.archived_at == null)
     .map(
-      (project) => `<div class="reroute-project"><span class="mt">${esc(project.name || project.id)}</span>
+      (project) => `<div class="reroute-project"><span class="mt">${projectWithDeviceHtml(esc(project.name || project.id), projectDeviceName(project, ui.devices))}</span>
         <span class="reroute-kinds"><button class="btn mini${project.id === ui.rerouteBranchProject ? " primary" : ""}" type="button"
             data-reroute-branch-open="${esc(project.id)}">Branch</button>
         </span></div>${project.id === ui.rerouteBranchProject ? rerouteBranchHtml(project.id, ui.rerouteBranches) : ""}`,

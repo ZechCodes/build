@@ -28,7 +28,7 @@ import { $ } from "../dom.js";
 import { App, go } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
 import { subscribeFeed } from "./taskFeed.js";
-import { shownDeviceName } from "./devicePolicy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { notifyError } from "./notify.js";
 import { openCreateWorkspaceWizard } from "./createWorkspaceWizard.js";
 import { readCreateWorkspaceTargets, followCreateWorkspaceTargets } from "./createWorkspaceTargets.js";
@@ -347,7 +347,7 @@ const shownIdentity = (standing) => ({
   label: standing.label,
   route: App.route,
   currentHash: currentHash(),
-  deviceName: shownDeviceName(App.devices, App.route.deviceId),
+  deviceName: projectDeviceName(App.route, App.devices),
   environmentIdentity: projectEnvironmentIdentity(projectFor(standing.projectKey), feed.projects, { ...environmentNavigation, devices: App.devices }),
   workspaceLock: standing.kind === "workspace" ? standingWorkspaceLock() : null,
 });

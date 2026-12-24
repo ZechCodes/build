@@ -30,7 +30,7 @@ const itemHtml = (html, className, separated = true) =>
 
 function ancestryHtml(shown) {
   const { project, workspace, tasks, leaf } = toolbarBreadcrumbs(shown);
-  const items = [itemHtml(projectCrumbHtml(project, shown) + deviceChipHtml(shown.deviceName), "tb-project-item", false)];
+  const items = [itemHtml(projectCrumbHtml(project, shown) + deviceChipHtml(shown.deviceName, { spoken: false }), "tb-project-item", false)];
   if (workspace) items.push(itemHtml(linkHtml(workspace, "tb-workspace-link"), "tb-workspace-item"));
   if (leaf && !tasks) items.push(itemHtml(linkHtml(leaf, `tb-leaf${shown.kind === "branch" ? " mono" : ""}`), "tb-leaf-item"));
   return `<nav class="tb-breadcrumbs" aria-label="Breadcrumb"><ol>${items.join("")}</ol></nav>`;

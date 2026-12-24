@@ -33,10 +33,10 @@ function rowAlerts(row) {
   return alertsAt(deviceId, kind, id);
 }
 
-/** The rows of the feed with their open alerts, each saying its device where project names clash. */
+/** The rows of the feed with their open alerts, each saying the device its project is followed by. */
 function namedRows(feed, projects) {
   const rows = visibleProjectRows(inboxConversations(feed), feed.projects);
-  const names = new Map(projects.filter((item) => item.clash).map((item) => [item.key, item.deviceName || item.deviceId]));
+  const names = new Map(projects.map((item) => [item.key, item.shownDevice]));
   for (const row of rows) {
     row.deviceName = names.get(row.projectKey);
     row.alerts = rowAlerts(row);
@@ -196,11 +196,7 @@ const foldedAlerts = (groups, expanded) => new Map(Object.entries(groups)
 const projectAlerts = (projects) => new Map(projects.map((project) =>
   [`project:${project.projectKey}`, alertsAt(project.deviceId, "project", project.id)]));
 
-function projectGroupLabel(project, rows) {
-  if (!project) return rows[0]?.project || "Unassigned";
-  const device = project.clash && (project.deviceName || project.deviceId);
-  return [project.name, device].filter(Boolean).join(" · ");
-}
+const projectGroupLabel = (project, rows) => project?.name || rows[0]?.project || "Unassigned";
 
 /** The project header's own tile, from the cached row that carries its environment. */
 const projectTile = (row, project) => (row && project ? rowIdentityBadgeHtml({ ...row, name: project.name }, "project") : "");
@@ -216,7 +212,7 @@ function projectProjection(status, catalog, projects, shell, options) {
     const projectKey = id.slice("project:".length);
     const project = names.get(projectKey);
     const label = projectGroupLabel(project, groupRows);
-    metadata.set(id, { projectKey, label, tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
+    metadata.set(id, { projectKey, label, device: project?.shownDevice || "", tile: projectTile(cached.get(projectKey), project), actions: Boolean(project) });
     if (!shell.folds?.get(projectKey)) expanded.add(id);
   }
   return { result, metadata, headingAlerts: projectAlerts(listed), options: { ...options, expanded } };

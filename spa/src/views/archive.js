@@ -10,6 +10,7 @@
 
 import { $ } from "../dom.js";
 import { App } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { subscribeBoardWrites } from "../core/feedRows.js";
 import { liveContexts } from "../core/deviceContexts.js";
 import { deviceKey } from "../core/deviceKey.js";
@@ -113,8 +114,11 @@ export function renderArchive(options = {}) {
     }
   });
   const unwatchBoard = subscribeBoardWrites(load);
+  // A renamed, added or removed device changes what follows a project's name.
+  const unwatchDevices = onDevicesChanged(() => { if (painted) draw(); });
   const dispose = () => {
     disposed = true;
+    unwatchDevices();
     unwatchArchive();
     unwatchBoard();
   };

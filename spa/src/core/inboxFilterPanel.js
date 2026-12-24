@@ -7,6 +7,7 @@
 
 import { mountFilterMenu } from "./filterMenuControl.js";
 import { projectChoices } from "./inboxFilters.js";
+import { projectNameText } from "./projectDevice.js";
 import { createInboxPanel } from "./inboxPanel.js";
 import "../styles/inboxPanels.css";
 
@@ -31,10 +32,9 @@ const FRAME = `<div class="inbox-filter-row">
 const EVERY_DEVICE = { value: "", label: "All Devices" };
 const EVERY_PROJECT = { value: "", label: "All Projects" };
 
-const projectLabel = (project) => project.clash ? `${project.name} · ${project.deviceName || project.deviceId}` : project.name;
 const deviceOptions = (devices) => [EVERY_DEVICE, ...devices.map((device) => ({ value: device.id, label: device.name || device.id }))];
 const projectOptions = (projects, deviceIds) => [EVERY_PROJECT, ...projectChoices(projects, deviceIds)
-  .map((project) => ({ value: project.key, label: projectLabel(project) }))];
+  .map((project) => ({ value: project.key, label: projectNameText(project.name, project.shownDevice), name: project.name, deviceName: project.shownDevice }))];
 
 /**
  * `button` opens the panel. `onChange(control, chosen)` reports a filter as the

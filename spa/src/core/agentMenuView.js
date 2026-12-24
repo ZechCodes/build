@@ -6,12 +6,14 @@ import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { projectNameText } from "./projectDevice.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
 
-export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
-const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
+const projectLabel = (group) => projectNameText(group.name, group.shownDevice);
+export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name ? projectLabel(group) : "this project"}`;
+const createLabel = (group) => (group ? `New workspace in ${projectLabel(group)}` : "New workspace…");
 
 const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
 

@@ -64,7 +64,8 @@
   padding:8px 0; border:0; border-radius:0; font-size:12px; color:var(--text, var(--ink)); }
 .conversation-heading-label { display:flex; align-items:center; gap:6px; min-width:0;
   padding-inline:calc(var(--bar-start) + 4px) 9px; }
-.conversation-heading b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
+.conversation-heading b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
+.conversation-heading-label > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
 .conversation-heading-label:has(> .conversation-project-unread) { position:relative; }
 .conversation-heading-label > .conversation-project-unread { position:absolute; inset-inline-start:calc(var(--bar-start) - 6px); inset-block-start:50%; translate:0 -50%;
   width:6px; height:6px; }

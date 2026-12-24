@@ -1,0 +1,70 @@
+"""python -m unittest test_evaluate"""
+
+from argparse import Namespace
+import time
+import unittest
+
+import evaluate
+from evaluate import Evaluation, choose, spoken_texts
+
+
+def case(name, group="Looking things up", **more):
+    return {"id": name, "group": group, "held_back": False, "turns": [{"say": f"Say {name}.", "nothing": True}], **more}
+
+
+class ChooseTest(unittest.TestCase):
+    CASES = [case("devices/1"), case("devices/2"), case("devices-and-more"), case("open", "Navigation")]
+
+    def chosen(self, **options):
+        return [each["id"] for each in choose(self.CASES, Namespace(**{"case": None, "group": None, **options}))]
+
+    def test_one_case_brings_all_its_wordings_and_no_other_case(self):
+        self.assertEqual(self.chosen(case=["devices"]), ["devices/1", "devices/2"])
+        self.assertEqual(self.chosen(case=["devices/2"]), ["devices/2"])
+
+    def test_part_of_a_group_name_is_enough(self):
+        self.assertEqual(self.chosen(group=["navi"]), ["open"])
+
+    def test_an_unknown_name_is_refused_instead_of_running_nothing(self):
+        with self.assertRaises(SystemExit):
+            self.chosen(case=["device"])
+
+
+class SpokenTextsTest(unittest.TestCase):
+    def test_what_is_said_over_the_reply_is_recorded_too(self):
+        talked_over = case("stop", turns=[{"say": "List them.", "interrupt": "Stop.", "nothing": True}])
+        self.assertEqual(spoken_texts([talked_over, talked_over]), ["List them.", "Stop."])
+
+
+class CalmTest(unittest.IsolatedAsyncioTestCase):
+    """The real model belongs to whoever is talking to it; the suite only takes it once it has been quiet."""
+
+    def setUp(self):
+        for name, value in {"CALM_SECONDS": 0.6, "others": lambda _port: self.in_use()}.items():
+            self.addCleanup(setattr, evaluate, name, getattr(evaluate, name))
+            setattr(evaluate, name, value)
+        self.evaluation = object.__new__(Evaluation)
+        self.evaluation.model_port = 1
+        self.busy_until = 0
+
+    def in_use(self):
+        return {"someone": time.monotonic() < self.busy_until}
+
+    async def waited(self, wanted):
+        began = time.monotonic()
+        await self.evaluation.calm(wanted)
+        return time.monotonic() - began
+
+    async def test_starts_at_once_when_nobody_uses_the_model(self):
+        self.assertLess(await self.waited(wanted=False), 0.3)
+
+    async def test_waits_until_the_other_conversation_has_been_over_for_a_while(self):
+        self.busy_until = time.monotonic() + 0.8
+        self.assertGreaterEqual(await self.waited(wanted=False), 1.2)
+
+    async def test_waits_after_somebody_was_turned_away(self):
+        self.assertGreaterEqual(await self.waited(wanted=True), 0.6)
+
+
+if __name__ == "__main__":
+    unittest.main()

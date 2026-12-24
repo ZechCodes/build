@@ -36,6 +36,7 @@ export const SELECT_SOURCES = {
   "sheets/newRepo.js": "new project",
   "sheets/workspaceSettings.js": "workspace settings",
   "views/appSettings/newWork.js": "local settings",
+  "views/appSettings/voice.js": "appSettingsPage.test.js / Voice agent device, model and permissions selectors",
 };
 
 export const SELECT_SURFACES = [

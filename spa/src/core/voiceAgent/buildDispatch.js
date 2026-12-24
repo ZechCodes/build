@@ -1,6 +1,15 @@
 import { parseVoiceArguments } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
+/** Names go to the model only where it may look things up without asking. */
+async function refusalOf(plan, gate) {
+  if (!plan?.choices) return plan || refusal("unavailable");
+  const { choices, ...answer } = plan;
+  if (!choices.length) return answer;
+  const shared = await gate.dispatch("get_context", () => choices);
+  return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
+}
+
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
 async function approve({ plan, permission, preview, lifetime }) {
@@ -40,7 +49,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     if (!allowed(initial)) return refusal("denied");
     const plan = await prepare(call.name, args, initial.settings, owned);
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return plan || refusal("unavailable");
+    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate);
     return executePlan({ call, gate, plan, initial, preview, report, owned });
   };
 }

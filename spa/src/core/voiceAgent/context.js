@@ -127,18 +127,27 @@ export function publicRow(row, handles, revision) {
     device: displayText(row.device, 64), handle: handles.hold(row, revision) };
   if (row.number) safe.number = row.number;
   if (row.status) safe.status = displayText(row.status, 48);
+  if (row.requestId) safe.request = displayText(row.text, 160);
   return safe;
 }
 
-export function currentBuildContext(directory, describe, revision, sharedSelection) {
+/** What is open on screen, by kind. A place voice cannot see has no row here. */
+export function openVoiceRows(sources) {
   const route = App.route;
-  const { sources, taskLists } = directory;
-  const sameProject = (target) => route?.deviceId === target.deviceId && route?.projectId === target.projectId;
-  const project = sources.projects.find((row) => sameProject(row.target));
-  const workspace = sources.workspaces.find((row) => sameProject(row.target) && route.workspaceId === row.target.workspaceId);
-  const task = sources.tasks.find((row) => sameProject(row.target) && route.taskId === row.target.taskId);
+  const sameProject = ({ target }) => route?.deviceId === target.deviceId && route?.projectId === target.projectId;
   const selected = selectedConversationKey();
-  const conversation = [...sources.agents, ...sources.tasks].find((row) => row.key === selected);
+  return {
+    projects: sources.projects.find(sameProject),
+    workspaces: sources.workspaces.find((row) => sameProject(row) && route.workspaceId === row.target.workspaceId),
+    tasks: sources.tasks.find((row) => sameProject(row) && route.taskId === row.target.taskId),
+    agents: sources.agents.find((row) => row.key === selected),
+  };
+}
+
+export function currentBuildContext(directory, describe, revision, sharedSelection) {
+  const { sources, taskLists } = directory;
+  const { projects: project, workspaces: workspace, tasks: task, agents: agent } = openVoiceRows(sources);
+  const conversation = agent ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const outstanding = new Set(taskLists.flatMap(({ tasks }) => tasks.filter((row) => row.has_pending_asks).map(({ id }) => id)));
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
   const describeCurrent = (row) => row ? describe(row) : null;

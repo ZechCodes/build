@@ -7,20 +7,20 @@ import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, displayText, publicRow, voiceDeviceName } from "./context.js";
+import { createVoiceContext, displayText, openVoiceRows, PAGE_SIZE, publicRow, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { cachedRequestRows } from "./dataReads.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
-import { resolveVoiceTarget, sameVoiceTarget, voiceHandles } from "./resolve.js";
+import { resolveVoiceTarget, sameVoiceTarget, voiceHandles, voiceTargetRefusal } from "./resolve.js";
 import { createVoiceConfirmations } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
 
 const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
   create_task(args, directory, lifetime, account, filings) {
-    const { row, code } = directory.resolve(args, ["projects"]);
-    return row ? taskFilingPlan(args, row, directory, lifetime, account, filings) : { error: code };
+    const found = directory.resolve(args.project, ["projects"], { orOpen: true });
+    return found.row ? taskFilingPlan(args, found.row, directory, lifetime, account, filings) : directory.refuse(found);
   },
 };
 const definitions = new Map(VOICE_TOOLS.map((tool) => [tool.name, tool]));
@@ -56,11 +56,20 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
   const describe = (row) => publicRow(row, handles, revision);
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
-  function resolve(args, kinds) {
+  /** `orOpen` lets a request that names nothing mean what is open on screen. */
+  function resolve(value, kinds, { device, orOpen = false } = {}) {
+    const open = orOpen && !value && openVoiceRows(info.sources);
+    const shown = open && kinds.map((kind) => open[kind]).find(Boolean);
+    if (shown) return { row: shown };
     const all = selectRows(info, kinds, remembered);
-    const rows = args.device ? all.filter((row) => row.device.toLowerCase() === args.device.toLowerCase()) : all;
+    const rows = device ? all.filter((row) => row.device.toLowerCase() === device.toLowerCase()) : all;
     const complete = kinds.every((kind) => cover[kind](info));
-    return resolveVoiceTarget(args, { rows, complete, handles, revision });
+    return { ...resolveVoiceTarget(value, { rows, complete, handles, revision }), kinds };
+  }
+
+  function refuse({ kinds, ...found }) {
+    const offered = found.choices.length || kinds[0] !== "projects" ? found.choices : info.sources.projects.slice(0, PAGE_SIZE);
+    return voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds);
   }
 
   async function currentRow(expected) {
@@ -73,11 +82,20 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
     return selectRows(next, Object.keys(cover), remembered).find((row) => sameVoiceTarget(expected, row));
   }
 
-  async function request(handle) {
-    return resolveVoiceTarget({ handle }, { handles, revision, rows: await requests() }).row;
+  /** A request is named by its handle or its task. A task with several
+   * pending requests never picks one. */
+  async function request(value, options) {
+    const rows = await requests();
+    const held = handles.issued(value) && resolveVoiceTarget(value, { rows, handles, revision });
+    if (held?.row) return held;
+    const task = resolve(value, ["tasks"], options);
+    if (!task.row) return task;
+    const asked = rows.filter(({ target }) => target.key === task.row.target.key);
+    if (asked.length === 1) return { row: asked[0] };
+    return { code: asked.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: asked.slice(0, PAGE_SIZE) };
   }
 
-  return { ...info, scopeLabel, describe, resolve, currentRow, requests, request, confirm,
+  return { ...info, scopeLabel, describe, resolve, refuse, currentRow, requests, request, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,

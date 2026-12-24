@@ -173,20 +173,21 @@ async function confirmVerdict(row, args, lifetime, read, account, confirm) {
 
 export const ACTION_TOOL_PLANS = {
   send_instruction(args, directory) {
-    const { row, code } = directory.resolve(args, ["agents"]);
-    return row ? instructionPlan(row, args, directory) : blocked(code);
+    const found = directory.resolve(args.agent, ["agents"]);
+    return found.row ? instructionPlan(found.row, args, directory) : directory.refuse(found);
   },
   async answer_request(args, directory, lifetime) {
-    const row = await directory.request(args.handle);
-    return row ? requestPlan(row, args, lifetime, directory) : blocked("request_unavailable");
+    const found = await directory.request(args.request);
+    return found.row ? requestPlan(found.row, args, lifetime, directory) : directory.refuse(found);
   },
   submit_verdict(args, directory, lifetime, account) {
     if (!verdicts.has(args.verdict)) return blocked("invalid_verdict");
-    const { row, code } = directory.resolve(args, ["tasks"]);
+    const found = directory.resolve(args.task, ["tasks"]);
+    const { row } = found;
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
-    } : blocked(code);
+    } : directory.refuse(found);
   },
 };

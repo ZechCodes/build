@@ -13,8 +13,8 @@ const page = (rows, at, describe = (value) => value) => {
   return { rows: rows.slice(start, end).map(describe), ...(rows.length > end ? { next_offset: end } : {}) };
 };
 
-const searchRows = (directory, tab, args) => {
-  const result = searchResults(directory.sources, { tab, query: args.query });
+const searchRows = (directory, tab, args, sources = directory.sources) => {
+  const result = searchResults(sources, { tab, query: args.query });
   const rows = result.sections.flatMap((section) => section.rows);
   return page(rows, args.offset, directory.describe);
 };
@@ -44,6 +44,9 @@ async function environments(directory, offset) {
 }
 
 const exactNumber = (text) => /^#?[1-9]\d{0,8}$/u.test(text ?? "") ? Number(text.replace("#", "")) : null;
+
+const inProject = ({ target: project }) => ({ target }) =>
+  target.deviceId === project.deviceId && target.projectId === project.projectId;
 
 async function pointTask(project, number, directory, lifetime, commit) {
   const scope = { deviceId: project.target.deviceId, projectId: project.target.projectId };
@@ -86,6 +89,20 @@ async function reviewSummary(row, lifetime, commit) {
     incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
 }
 
+function findProjectTasks(args, directory, lifetime) {
+  const found = directory.resolve(args.project, ["projects"]);
+  if (!found.row) return directory.refuse(found);
+  const project = found.row;
+  const number = exactNumber(args.query);
+  const plan = number
+    ? lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit))
+    : lookedUp("Find tasks", project.qualified, () => cachedResult({
+      ...searchRows(directory, "tasks", args, { ...directory.sources, tasks: directory.sources.tasks.filter(inProject(project)) }),
+      ...coverage(directory),
+    }));
+  return { ...plan, revalidate: () => directory.currentRow(project) };
+}
+
 function searchPlan(tab, name, args, directory, incomplete) {
   return lookedUp(name, directory.scopeLabel, () => cachedResult({
     ...searchRows(directory, tab, args), incomplete,
@@ -101,13 +118,7 @@ export const READ_TOOL_PLANS = {
   list_workspaces: (args, directory) => searchPlan("workspaces", "List workspaces", args, directory, !directory.workspacesKnown),
   list_agents: (args, directory) => searchPlan("agents", "List agents", args, directory, !directory.agentsKnown),
   find_tasks: (args, directory, lifetime) => {
-    const number = exactNumber(args.query);
-    const project = args.project && directory.resolve({ handle: args.project }, ["projects"]).row;
-    if (args.project) {
-      if (!project || !number) return { error: "expected_project_and_task_number" };
-      return { ...lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)),
-        revalidate: () => directory.currentRow(project) };
-    }
+    if (args.project) return findProjectTasks(args, directory, lifetime);
     return lookedUp("Find tasks", directory.scopeLabel, () => cachedResult({
       ...searchRows(directory, "tasks", args), ...coverage(directory),
     }));
@@ -118,24 +129,24 @@ export const READ_TOOL_PLANS = {
       { query: args.query, expanded: new Set(["agents", "tasks"]) }).sections.flatMap((section) => section.rows);
     return cachedResult({ ...page(rows, args.offset, directory.describe), ...coverage(directory) });
   }),
-  status: (args, directory) => withTarget(args, directory, ["agents", "tasks", "projects", "workspaces"],
+  status: (args, directory) => withTarget(args.name, directory, ["agents", "tasks", "workspaces", "projects"],
     (row) => lookedUp("Read status", row.qualified, () => cachedResult(directory.describe(row)))),
-  read_task: (args, directory, lifetime) => withTarget(args, directory, ["tasks"],
+  read_task: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
     (row) => lookedUp("Read task", row.qualified, (commit) => readTask(row.target, lifetime, commit))),
-  recent_messages: (args, directory, lifetime) => withTarget(args, directory, ["agents"],
+  recent_messages: (args, directory, lifetime) => withTarget(args.agent, directory, ["agents"],
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
-  read_review: (args, directory, lifetime) => withTarget(args, directory, ["tasks"],
+  read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
     (row) => lookedUp("Read review", row.qualified, (commit) => reviewSummary(row, lifetime, commit))),
   list_requests: (args, directory) => lookedUp("List pending requests", directory.scopeLabel, async () => {
     const rows = await directory.requests();
-    return cachedResult({ ...page(rows, args.offset, (row) => ({ ...directory.describe(row), request: displayText(row.text, 160) })),
+    return cachedResult({ ...page(rows, args.offset, directory.describe),
       ...coverage(directory), incomplete: true });
   }),
 };
 
-function withTarget(args, directory, kinds, plan) {
-  const resolved = directory.resolve(args, kinds);
-  return resolved.row ? { ...plan(resolved.row), revalidate: () => directory.currentRow(resolved.row) } : { error: resolved.code };
+function withTarget(value, directory, kinds, plan) {
+  const found = directory.resolve(value, kinds, { orOpen: true });
+  return found.row ? { ...plan(found.row), revalidate: () => directory.currentRow(found.row) } : directory.refuse(found);
 }
 
 export function sameOpenAsk(detail, request) {

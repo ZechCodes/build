@@ -101,12 +101,12 @@ export const NAVIGATION_TOOL_PLANS = {
   async navigate(args, directory, lifetime) {
     if (args.kind && !Object.hasOwn(KINDS, args.kind)) return noTarget("unknown_page_kind");
     const kinds = args.kind ? [KINDS[args.kind]] : Object.values(KINDS);
-    const found = directory.resolve(args, [...new Set(kinds)]);
+    const found = directory.resolve(args.name, [...new Set(kinds)], { device: args.device, orOpen: Boolean(args.kind) });
     const row = found.row ?? await directory.choose(found);
-    return row ? navigationPlan(row, args, directory, lifetime) : noTarget(found.code ?? "missing_target");
+    return row ? navigationPlan(row, args, directory, lifetime) : directory.refuse(found);
   },
   async open_request(args, directory, lifetime) {
-    const request = await directory.request(args.handle);
-    return request ? navigationPlan(request, args, directory, lifetime) : noTarget("request_unavailable");
+    const found = await directory.request(args.request, { orOpen: true });
+    return found.row ? navigationPlan(found.row, args, directory, lifetime) : directory.refuse(found);
   },
 };

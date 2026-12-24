@@ -5,9 +5,9 @@ const refusal = (error) => ({ error });
 /** Names go to the model only where it may look things up without asking. */
 async function refusalOf(plan, gate) {
   if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, ...answer } = plan;
+  const { choices, onShared, ...answer } = plan;
   if (!choices.length) return answer;
-  const shared = await gate.dispatch("get_context", () => choices);
+  const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
   return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
 }
 
@@ -54,7 +54,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
     if (!args) return refusal("invalid_arguments");
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held };
+    const owned = { ...lifetime, current, revision: held, heardAt: call.heardAt };
     const gate = policy(current);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");

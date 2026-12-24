@@ -273,6 +273,35 @@ it("counts a confirmed review verdict as an approval, and a declined one not", a
   voice.stop();
 });
 
+it("tells each call when the user last spoke or pressed, which approving a question is not", async () => {
+  const { voice, ready, attempt } = fixture();
+  const run = vi.fn(async (_call, controls) => { controls.approved(); return { ok: true }; });
+  voice.setToolCallHandler(run);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  let id = 0;
+  const heardAt = async () => {
+    await attempt().onToolCall({ id: String(id += 1), name: "test", arguments: {} });
+    return run.mock.lastCall[0].heardAt;
+  };
+  expect(await heardAt()).toBe(-Infinity);
+  expect(await heardAt()).toBe(-Infinity);
+
+  const beforeSpeech = performance.now();
+  attempt().onHeard();
+  const spoke = await heardAt();
+  expect(spoke).toBeGreaterThanOrEqual(beforeSpeech);
+  expect(await heardAt()).toBe(spoke);
+
+  voice.setMode("ptt");
+  attempt().onHeard();
+  expect(await heardAt()).toBe(spoke);
+  voice.press("button");
+  expect(await heardAt()).toBeGreaterThan(spoke);
+  voice.stop();
+});
+
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {
   const { voice, ready, announce, attempt } = fixture();
   const run = vi.fn(async () => ({ ok: true }));

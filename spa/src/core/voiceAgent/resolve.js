@@ -112,7 +112,10 @@ const nextStep = Object.freeze({
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
   request_unavailable: () => "That task has no open request Build can use.",
   request_not_read: () => "Build could not read what that task is asking just now.",
-  stale: () => "The page changed since that answer. Try again with the name.",
+  request_changed: () => "Nothing was done, because the user has not heard what that task is asking now. Read the request to them, then wait for their answer.",
+  stale: (noun) => noun === NOUNS.requests
+    ? "That request may have changed since that answer. Read the request to the user again before answering it."
+    : "The page changed since that answer. Try again with the name.",
 });
 
 /** What the model hears instead of a row: why, what to do next, and names to offer. */

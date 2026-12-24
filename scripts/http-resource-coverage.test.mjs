@@ -725,12 +725,15 @@ const sourceFingerprintParts = {
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1945: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
   // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["300b6cda", "7d45eae0", "abec1660", "c8d0d237", "2e978023", "fa35321a", "0a772437", "d197b511"],
+  // #1950: answers only a request voice has been given; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["f5b8d033", "07c13d51", "302d365e", "74c9e594", "b60ee8d8", "93871386", "6b28f6a0", "c60d73bc"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
-  "core/voiceAgent/dataReads.js": ["3715d39d", "5be66ca8", "5610bb55", "37dba7e7", "91430887", "eecf4a3f", "74affb4c", "cf678e27"],
+  // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["c874c469", "b0e1a4b5", "6e68bef3", "d4f6d494", "1742bc9d", "a269cd29", "da143239", "81d0503c"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["ae2dd1cf", "a10513d3", "5bdbaa44", "62a68308", "74863f3b", "b2284fc2", "d50c5e53", "bd41fc9a"],
+  // #1950: request pages come from one held list; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["f8352786", "d418b6a9", "3751dc16", "3a0192f6", "353427b5", "a08c9a98", "e82aa916", "9e1df5dc"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.

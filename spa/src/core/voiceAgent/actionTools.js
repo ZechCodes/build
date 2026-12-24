@@ -204,7 +204,7 @@ export const ACTION_TOOL_PLANS = {
     return found.row ? instructionPlan(found.row, args, directory) : directory.refuse(found);
   },
   async answer_request(args, directory, lifetime) {
-    const found = await directory.request(args.request);
+    const found = await directory.heardRequest(args.request);
     return found.row ? requestPlan(found.row, args, lifetime, directory) : directory.refuse(found);
   },
   submit_verdict(args, directory, lifetime, account) {

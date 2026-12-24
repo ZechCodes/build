@@ -6,11 +6,12 @@ import { knownDeviceContext } from "../deviceContexts.js";
 import { taskConversationKey } from "../inboxConversations.js";
 import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext, displayText, fromDevices, PAGE_SIZE, voiceDeviceName } from "./context.js";
+import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 
 const page = (rows, at, describe = (value) => value) => {
-  const start = Math.min(at ?? 0, 100);
+  const start = at ?? 0;
   const end = start + PAGE_SIZE;
   return { rows: rows.slice(start, end).map(describe), ...(rows.length > end ? { next_offset: end } : {}) };
 };
@@ -27,10 +28,15 @@ const coverage = (directory) => ({
 });
 
 const cachedResult = (value) => ({ status: "looked_up", cached: true, ...value });
+/** `onShared` in a result runs once voice is really given the rest of it. */
 const lookedUp = (title, target, load) => ({
   title, target, execute: async (commit) => {
-    const result = await load(commit);
-    return commit(() => result?.error ? result : { status: "looked_up", ...result });
+    const { onShared, ...result } = await load(commit) ?? {};
+    return commit(() => {
+      if (result.error) return result;
+      onShared?.();
+      return { status: "looked_up", ...result };
+    });
   },
 });
 
@@ -101,13 +107,17 @@ async function reviewSummary(row, lifetime, commit) {
     incomplete: snapshot.directories.length > 3 || directories.some((directory) => directory.incomplete) };
 }
 
-/** Pending requests, then the tasks known to be waiting whose request Build could not read. */
+/** Pending requests, and the tasks known to be waiting whose request Build could not read. */
 async function listRequests(args, directory) {
-  const [requests, unread] = [await directory.requests(), await directory.unreadRequests()];
-  const covered = coverage(directory);
-  return cachedResult({ ...page([...requests, ...unread], args.offset, directory.describe), ...covered,
-    ...(unread.length && { incomplete: true,
-      note: "Rows of kind task are waiting on the user too, but Build could not read what they ask." }) });
+  const listing = await directory.requestListing(args.offset, coverage(directory));
+  const { rows, ...rest } = page(listing.entries, args.offset);
+  return cachedResult({ rows: rows.map(directory.describe), ...rest, ...listing.covered,
+    ...(!listing.entries.every(isRequest) && { incomplete: true,
+      note: "Rows of kind task are waiting on the user too, but Build could not read what they ask." }),
+    onShared() {
+      directory.keepRequestListing(listing);
+      directory.giveRequests(rows);
+    } });
 }
 
 function findProjectTasks(args, directory, lifetime) {
@@ -153,7 +163,10 @@ export const READ_TOOL_PLANS = {
   status: (args, directory) => withTarget(args.name, directory, ["agents", "tasks", "workspaces", "projects"],
     (row) => lookedUp("Read status", row.qualified, () => cachedResult(directory.describe(row)))),
   read_task: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
-    (row) => lookedUp("Read task", row.qualified, (commit) => readTask(row.target, lifetime, commit))),
+    (row) => lookedUp("Read task", row.qualified, async (commit) => {
+      const { requests = [], ...result } = await readTask(row.target, lifetime, commit);
+      return { ...result, onShared: () => directory.giveRequests(requests) };
+    })),
   recent_messages: (args, directory, lifetime) => withTarget(args.agent, directory, ["agents"],
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
   read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],

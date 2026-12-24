@@ -3,116 +3,13 @@
 // Voice reading, answering and reviewing tasks through the app's own requests,
 // to a bridge whose greeting is the real one. HTTPS carries a task read only in
 // its plain form, so a task nobody had opened could not be read at all (#1950).
-import "fake-indexeddb/auto";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { comment, columns, task as wireTask } from "./trackerWireFixture.js";
-import { deviceId, useVoiceBridge } from "./voiceBridgeFixture.js";
-import { App } from "../src/appState.js";
-import { deviceKey } from "../src/core/deviceKey.js";
+import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, publishedReview, taskBridge,
+  TRANSPORTS, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
+import { expect, it, vi } from "vitest";
+import { columns } from "./trackerWireFixture.js";
+import { deviceId } from "./voiceBridgeFixture.js";
 import { writeCached } from "../src/core/localCache.js";
-import { taskAddress, writeTaskRecord, writeTasksRecord } from "../src/core/trackerCache.js";
-import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
-
-const world = vi.hoisted(() => ({ feed: {}, settings: null, handler: null, tools: null }));
-
-vi.mock("../src/core/taskFeed.js", async (original) => ({
-  ...await original(), subscribeFeed: (listener) => { listener(world.feed); return () => {}; },
-}));
-vi.mock("../src/core/conversationHost.js", async (original) => ({
-  ...await original(), selectedConversationKey: () => null, subscribeConversation: () => () => {},
-}));
-vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
-  ...await original(), readVoiceSettings: async () => world.settings, watchVoiceSettings: () => () => {},
-}));
-vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
-  state: () => ({ connection: "live" }),
-  setToolCallHandler: (handler, options) => { world.handler = handler; world.tools = options?.tools; },
-} }));
-
-const bridge = useVoiceBridge();
-const TRANSPORTS = ["https", "webrtc"];
-const PERMISSIONS = ["ask", "always"];
-const project = { key: `${deviceId}:relay`, projectKey: deviceKey(deviceId, "relay"), id: "relay", projectId: "relay",
-  name: "Build Relay", deviceId, kind: "project" };
-const refusal = (error_code) => Object.assign(new Error(error_code), { error_code });
-const everyTransport = (choices) => TRANSPORTS.flatMap((transport) => choices.map((choice) => [transport, choice]));
-
-const ask = (id, body, over = {}) => comment({ id, body, author: { kind: "agent", agent_id: "agent-1" },
-  mentions_user: true, ask_pending: true, ...over });
-
-function waitingTask(number, title, asks) {
-  const task = wireTask({ id: `task-${number}`, number, title, project_id: "relay", status: "in_progress", has_pending_asks: true });
-  return { task, timeline: asks.map((entry) => ({ ...entry, task_id: task.id })) };
-}
-
-const publishedReview = (taskId, number, version = number) => ({
-  id: `review-${taskId}`, task_id: taskId, version, mode: "pull_request",
-  pull_request: { status: "open", latest_published_snapshot_id: `snapshot-${number}` },
-  snapshots: Array.from({ length: number }, (_, index) => ({ id: `snapshot-${index + 1}`, number: index + 1, directories: [] })),
-});
-
-/** The tasks and reviews on the bridge, and what it was asked. */
-function taskBridge(...details) {
-  const tasks = new Map(details.map((detail) => [detail.task.id, detail]));
-  const reviews = new Map();
-  const comments = [];
-  const reads = [];
-  const failing = new Set();
-  const operations = {
-    "tasks.get": async (params) => {
-      reads.push(params);
-      if (failing.has(params.task_id)) throw refusal("unavailable");
-      return structuredClone(tasks.get(params.task_id));
-    },
-    "tasks.comment": async (params) => {
-      comments.push(params);
-      return { comment: comment({ id: "tc-reply", task_id: params.task_id, body: params.body, reply_to: params.reply_to }) };
-    },
-    "tasks.review.get": async ({ task_id }) => {
-      if (failing.has(`review of ${task_id}`)) throw refusal("unavailable");
-      return { review: structuredClone(reviews.get(task_id) ?? null) };
-    },
-  };
-  const answer = async (method, params) => {
-    if (!Object.hasOwn(operations, method)) throw refusal("unavailable");
-    return operations[method](params);
-  };
-  return { answer, tasks, reviews, comments, reads, failing, operations };
-}
-
-let unmount;
-beforeEach(() => {
-  App.route = { name: "inbox" };
-  world.feed = { devices: { [deviceId]: { listKnowledge: { projects: { present: true }, workspaces: { present: true } }, resolutionReady: true } },
-    items: [], runs: [], workspaces: [], projects: [project] };
-  world.settings = { enabled: true, revision: 1, provider: { deviceId }, shareAcrossDevices: false,
-    permissions: { lookup: "always", navigate: "always", answer: "always", verdict: "always" } };
-});
-afterEach(() => {
-  unmount?.();
-  document.body.replaceChildren();
-});
-
-/** Voice on a bridge whose task list the app holds, and none of the tasks. */
-async function voiceOn(server, { transport = "https" } = {}) {
-  await bridge.connect({ transport, answer: server.answer });
-  await writeTasksRecord(deviceId, "relay", { tasks: [...server.tasks.values()].map(({ task }) => task), columns: columns() });
-  unmount = mountBuildVoiceTools({ id: "account", current: () => true });
-  await world.tools({ signal: new AbortController().signal });
-  return (name, args = {}) => world.handler({ name, arguments: args },
-    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
-}
-
-/** What opening the task's page leaves in the cache. */
-const openPage = (detail, window = {}) => writeTaskRecord(deviceId, "relay", detail.task.id, { ...structuredClone(detail), ...window });
-
-const dialog = (selector) => vi.waitFor(() => {
-  const found = document.querySelector(selector);
-  if (!found) throw new Error(`${selector} is not on screen`);
-  return found;
-});
-const press = async (selector) => (await dialog(selector)).click();
-const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, request]);
+import { taskAddress, writeTasksRecord } from "../src/core/trackerCache.js";
 
 it.each(everyTransport(["never opened", "opened"]))("reads a task over %s that was %s", async (transport, before) => {
   const detail = waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries or five?")]);
@@ -127,9 +24,10 @@ it.each(everyTransport(["never opened", "opened"]))("reads a task over %s that w
 });
 
 it.each(everyTransport(PERMISSIONS))("answers a request over %s with %s permission, on a task never opened", async (transport, permission) => {
-  world.settings.permissions.answer = permission;
+  voiceSettings().permissions.answer = permission;
   const server = taskBridge(waitingTask(7, "Retry uploads", [ask("tc-1", "Three tries or five?")]));
   const call = await voiceOn(server, { transport });
+  await call.thenUserSpeaks("read_task", { task: "retry uploads" });
 
   const answered = call("answer_request", { request: "retry uploads", text: "Three." });
   if (permission === "ask") {
@@ -233,7 +131,7 @@ it("answers a listed request by its handle, and says so when it can't be read ag
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?"), ask("tc-2", "Which font?")]);
   const server = taskBridge(asked);
   const call = await voiceOn(server);
-  const { rows } = await call("list_requests");
+  const { rows } = await call.thenUserSpeaks("list_requests");
   const { handle } = rows.find(({ request }) => request === "Which font?");
   await openPage({ ...asked, timeline: [] }, { has_more: true, next_cursor: "older" });
   server.failing.add("task-1");
@@ -269,10 +167,11 @@ it("says it could not read a review, or that there is none", async () => {
 });
 
 it("sends no reply when the request changes, or can't be read, after the user approves", async () => {
-  world.settings.permissions.answer = "ask";
+  voiceSettings().permissions.answer = "ask";
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
   const server = taskBridge(asked);
   const call = await voiceOn(server);
+  await call.thenUserSpeaks("list_requests");
   const answerWhile = async (change) => {
     const answered = call("answer_request", { request: "#1", text: "Blue." });
     await dialog("#voice-action-scrim");
@@ -316,10 +215,12 @@ it("submits no verdict when another review replaces the one the user approved", 
 });
 
 it("still asks the user when the request can't be read a second time, and checks it before replying", async () => {
-  world.settings.permissions.answer = "ask";
+  voiceSettings().permissions.answer = "ask";
   const asked = waitingTask(1, "Pick the logo", [ask("tc-1", "Blue or green?")]);
   const server = taskBridge(asked);
   const call = await voiceOn(server);
+  await call.thenUserSpeaks("list_requests");
+  await writeTasksRecord(deviceId, "relay", { tasks: [{ ...asked.task, updated_at: "2026-08-21T11:00:00Z" }], columns: columns() });
   const readTask = server.operations["tasks.get"];
   // The task changes, and can't be read again, just after voice has read it.
   server.operations["tasks.get"] = async (params) => {

@@ -66,17 +66,20 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
-function comments(timeline) {
-  return timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed)
-    .slice(-PAGE_SIZE).map((entry) => ({ role: entry.author?.kind === "user" ? "user" : "other", text: displayText(entry.body, 180) }));
-}
+const latestComments = (timeline) =>
+  timeline.filter((entry) => entry.type === "comment" && entry.body && !entry.dismissed).slice(-PAGE_SIZE);
+const spokenComment = ({ author, body }) => ({ role: author?.kind === "user" ? "user" : "other", text: displayText(body, 180) });
 
+/** `requests` are the comments shown, as a request row names one. Any of them
+ * may be what the user is asked. */
 export async function readTask(target, lifetime, commit) {
   const result = await taskDetail(target, lifetime, commit);
   if (!result) return refused("task_not_read");
   const { task, timeline = [] } = result.value;
+  const shown = latestComments(timeline);
   return { status: "looked_up", cached: result.cached, number: task.number,
-    title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: comments(timeline) };
+    title: displayText(task.title), task_status: task.status, body: displayText(task.body, 640), comments: shown.map(spokenComment),
+    requests: shown.map(({ id, body }) => ({ target, requestId: id, text: body })) };
 }
 
 export async function recentMessages(target, lifetime, commit) {

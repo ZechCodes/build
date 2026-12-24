@@ -11,6 +11,8 @@ import { createVoiceContext, displayText, openVoiceRows, PAGE_SIZE, publicRow, v
 import { voiceController } from "./controller.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { pendingRequests } from "./pendingRequests.js";
+import { requestDirectory } from "./requestDirectory.js";
+import { createRequestMemory } from "./requestMemory.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceHandles, voiceTargetRefusal } from "./resolve.js";
@@ -34,8 +36,6 @@ const cover = {
   agents: (info) => info.agentsKnown,
 };
 
-const notRead = Object.freeze({ code: "request_not_read", kinds: ["requests"], choices: [] });
-
 const allowedDevice = (row, info) => info.devices.some(({ id }) => id === row.target.deviceId);
 
 function selectRows(info, kinds, remembered) {
@@ -50,13 +50,10 @@ function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
 
-async function directoryFor({ context, settings, handles, remembered, preview, confirm, lifetime, tasks }) {
+async function directoryFor({ context, settings, handles, remembered, memory, preview, confirm, lifetime, tasks }) {
   const info = await context.directory(settings, { tasks });
   const { revision } = lifetime;
   const requestsIn = (found) => pendingRequests({ taskRows: selectRows(found, ["tasks"], remembered), taskLists: found.taskLists, lifetime });
-  const pending = requestsIn(info);
-  const requests = () => pending.all().then(({ rows }) => rows);
-  const unreadRequests = () => pending.all().then(({ unread }) => unread);
   const describe = (row) => publicRow(row, handles, revision);
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
@@ -76,8 +73,11 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
 
   function refuse({ kinds, projects, ...found }) {
     const offered = found.choices.length || kinds[0] !== "projects" ? found.choices : projects.slice(0, PAGE_SIZE);
-    return voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds);
+    return { ...voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds), onShared: () => memory.give(offered) };
   }
+
+  const requests = requestDirectory({ pending: requestsIn(info), resolve, handles, memory, lifetime,
+    scope: JSON.stringify([settings.revision, info.devices.map(({ id }) => id)]) });
 
   async function currentRow(expected) {
     const next = await context.directory(settings, { tasks: tasks || expected.kind === "task" });
@@ -90,23 +90,7 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
     return selectRows(next, Object.keys(cover), remembered).find((row) => sameVoiceTarget(expected, row));
   }
 
-  /** A request is named by its handle or its task. A task with several
-   * pending requests never picks one. */
-  async function request(value, options) {
-    const issued = handles.issued(value) && handles.read(value, revision);
-    if (issued?.kind === "request") {
-      const { rows, unread } = await pending.of(issued);
-      return unread.length ? notRead : { ...resolveVoiceTarget(value, { rows, handles, revision }), kinds: ["requests"] };
-    }
-    const task = resolve(value, ["tasks"], options);
-    if (!task.row) return task;
-    const { rows, unread } = await pending.of(task.row);
-    if (unread.length) return notRead;
-    if (rows.length === 1) return { row: rows[0] };
-    return { code: rows.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: rows.slice(0, PAGE_SIZE) };
-  }
-
-  return { ...info, scopeLabel, describe, resolve, refuse, currentRow, requests, unreadRequests, request, confirm,
+  return { ...info, ...requests, scopeLabel, describe, resolve, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
@@ -191,7 +175,7 @@ export function mountBuildVoiceTools(account) {
   const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
     prepare, preview, report, revision: context.revision, definitions });
   const tools = async ({ signal }) => {
-    const held = { handles: voiceHandles(), remembered: new Map(), revision: context.revision() };
+    const held = { handles: voiceHandles(), remembered: new Map(), memory: createRequestMemory(), revision: context.revision() };
     session = held;
     signal.addEventListener("abort", () => { if (session === held) session = null; }, { once: true });
     const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });

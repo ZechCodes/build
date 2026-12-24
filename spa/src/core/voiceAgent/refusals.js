@@ -3,7 +3,7 @@
 const REASONS = Object.freeze({
   task_not_read: () => "Build could not read that task just now.",
   request_not_read: () => "Build could not read what that task is asking just now, so no reply was sent.",
-  request_changed: () => "That request changed before Build could reply, so no reply was sent.",
+  request_changed: () => "That request changed before Build could reply, so no reply was sent. It has to be read again before it is answered.",
   no_review: () => "That task has no review.",
   review_not_read: () => "Build could not read that review just now.",
   review_not_open: () => "That task has no review open for a verdict.",

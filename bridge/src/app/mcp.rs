@@ -1153,6 +1153,9 @@ impl AgentWrite<'_> {
         if let Some(answered) = self.webhook_tool_action(entity_id, agent_id, &action) {
             return answered;
         }
+        if let Some(answered) = self.alert_tool_action(agent_id, &action) {
+            return answered.map(VerbReply::from);
+        }
         // Copying a file in happens off the app mutex, with the reply.
         if let Some(answered) = self.library_tool_action(entity_id, agent_id, &action) {
             return answered;

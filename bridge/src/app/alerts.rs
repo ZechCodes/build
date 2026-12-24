@@ -1,6 +1,7 @@
 //! Alerts for the apps: the list, and the user's answers. What an alert is and
 //! who holds it is the store's (`store/alerts.rs`).
 
+mod agent_tools;
 mod feed;
 mod notice;
 mod phone;
@@ -94,6 +95,7 @@ fn list(
         project_id: params.project_id,
         agent_id: params.agent_id,
         task_id: params.task_id,
+        party: None,
         states: params
             .states
             .map_or_else(|| vec![AlertState::Open], each_once),

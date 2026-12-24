@@ -219,6 +219,21 @@ pub(super) fn workspace_id(
         .optional()?)
 }
 
+/// Who gets what is raised on this agent or task when the user does not.
+pub(super) fn owner_of(conn: &Connection, source_id: &str) -> Result<Option<String>, StoreError> {
+    if let Some(facts) = agent(conn, source_id)? {
+        let project = Project::read(conn, &project_path(conn, &facts.entity_id)?)?;
+        return Ok(project.owners(source_id)?.into_iter().next());
+    }
+    let path: Option<String> = conn
+        .prepare_cached("SELECT project_key FROM tracker_tasks WHERE id=?1")?
+        .query_row([source_id], |row| row.get(0))
+        .optional()?;
+    let Some(path) = path else { return Ok(None) };
+    let task = Project::read(conn, &path)?.task(source_id)?;
+    Ok(task.and_then(|found| found.owners.into_iter().next()))
+}
+
 /// One project's agents and tasks, as routing asks about them.
 pub(super) struct Project<'a> {
     conn: &'a Connection,

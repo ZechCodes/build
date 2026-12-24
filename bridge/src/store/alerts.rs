@@ -30,7 +30,7 @@ mod venue;
 pub(super) use conditions::agent_written;
 #[cfg(test)]
 pub(crate) use listing::AlertPage;
-pub(crate) use listing::{AlertFilter, AlertPageBounds};
+pub(crate) use listing::{AlertFilter, AlertPageBounds, AlertParty};
 pub(super) use migrate::migrate;
 pub(crate) use notices::{AlertNotice, AlertNoticeKind};
 pub(super) use outgoing::CommitSignals;
@@ -178,8 +178,7 @@ pub(crate) enum AlertEnding {
     Clear {
         reason: Option<String>,
     },
-    /// The raiser takes it back, with the agent tool #426 adds.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no tool withdraws yet"))]
+    /// The raiser takes it back.
     Withdraw {
         reason: Option<String>,
     },
@@ -592,7 +591,6 @@ impl Store {
         self.writer.alerts.reroute(true);
     }
 
-    #[cfg(test)]
     pub(crate) fn load_alert(&self, id: &str) -> Result<Option<Alert>, StoreError> {
         Ok(load(&self.connection(), id)?.map(|row| row.alert))
     }
@@ -702,6 +700,16 @@ pub(in crate::store) fn note_user_removal(
 }
 
 impl ReadTransaction<'_> {
+    /// Whether this agent gets what is raised on `source_id`, an agent or a
+    /// task, when the user does not.
+    pub(crate) fn owns_alert_source(
+        &self,
+        agent_id: &str,
+        source_id: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(venue::owner_of(self.connection(), source_id)?.as_deref() == Some(agent_id))
+    }
+
     /// The alert each of these messages of one agent, or comments of one task,
     /// carries, open or ended, by the message's or comment's id.
     pub(crate) fn alerts_carried(

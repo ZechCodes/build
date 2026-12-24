@@ -1,0 +1,157 @@
+//! The alert tools an agent calls: what it raised and what it holds.
+
+use super::{AppState, PAGE_BYTES};
+use crate::agent::new_ulid_body;
+use crate::alert::AlertState;
+use crate::mcp::BridgeAction;
+use crate::store::{
+    AlertEnding, AlertFilter, AlertPageBounds, AlertParty, AlertRefusal, ReadTransaction,
+    StoreError,
+};
+use crate::tracker::Actor;
+use serde_json::{json, Value};
+
+/// An agent reads every row into its context, so a page is short.
+const AGENT_PAGE: usize = 50;
+
+const EVERY_STATE: [AlertState; 4] = [
+    AlertState::Open,
+    AlertState::Answered,
+    AlertState::Cleared,
+    AlertState::Withdrawn,
+];
+
+/// What `list_alerts` was asked for.
+struct Asked<'a> {
+    caller: &'a str,
+    held: bool,
+    agent_id: Option<&'a str>,
+    task_id: Option<&'a str>,
+    all: bool,
+}
+
+impl Asked<'_> {
+    fn filter(&self, read: &ReadTransaction<'_>) -> Result<AlertFilter, StoreError> {
+        let everything_there = !self.held && self.owns_what_it_names(read)?;
+        Ok(AlertFilter {
+            project_id: None,
+            agent_id: self.agent_id.map(str::to_owned),
+            task_id: self.task_id.map(str::to_owned),
+            party: (!everything_there).then(|| AlertParty {
+                agent_id: self.caller.into(),
+                raised: !self.held,
+            }),
+            states: if self.all {
+                EVERY_STATE.to_vec()
+            } else {
+                vec![AlertState::Open]
+            },
+        })
+    }
+
+    /// Whether it named an agent or a task, and owns each one it named.
+    fn owns_what_it_names(&self, read: &ReadTransaction<'_>) -> Result<bool, StoreError> {
+        let mut named = self.agent_id.into_iter().chain(self.task_id).peekable();
+        if named.peek().is_none() {
+            return Ok(false);
+        }
+        for source in named {
+            if !read.owns_alert_source(self.caller, source)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl AppState {
+    pub(in crate::app) fn alert_tool_action(
+        &self,
+        agent_id: &str,
+        action: &BridgeAction,
+    ) -> Option<Result<Value, String>> {
+        Some(match action {
+            BridgeAction::ListAlerts {
+                held,
+                agent_id: named_agent,
+                task_id,
+                all,
+                cursor,
+            } => self.list_alerts_for_agent(
+                &Asked {
+                    caller: agent_id,
+                    held: *held,
+                    agent_id: named_agent.as_deref(),
+                    task_id: task_id.as_deref(),
+                    all: *all,
+                },
+                cursor.as_deref(),
+            ),
+            BridgeAction::AnswerAlert { alert_id, answer } => {
+                self.end_alert_as_agent(agent_id, alert_id, &AlertEnding::Answer(answer.clone()))
+            }
+            BridgeAction::ClearAlert { alert_id, reason } => {
+                self.clear_alert_as_agent(agent_id, alert_id, reason.clone())
+            }
+            _ => return None,
+        })
+    }
+
+    fn list_alerts_for_agent(
+        &self,
+        asked: &Asked<'_>,
+        cursor: Option<&str>,
+    ) -> Result<Value, String> {
+        let bounds = AlertPageBounds {
+            rows: AGENT_PAGE,
+            bytes: PAGE_BYTES,
+        };
+        let page = self
+            .tracker_store()?
+            .read_task_projection(|read| {
+                asked
+                    .filter(read)
+                    .and_then(|filter| read.alert_page(&filter, cursor, bounds))
+                    .map_err(|error| error.to_string())
+            })?
+            .ok_or("cursor is not one this list gave out")?;
+        Ok(json!({ "alerts": page.alerts, "next_cursor": page.next_cursor }))
+    }
+
+    /// Its own alert is taken back; one it was handed is dismissed.
+    fn clear_alert_as_agent(
+        &self,
+        agent_id: &str,
+        alert_id: &str,
+        reason: Option<String>,
+    ) -> Result<Value, String> {
+        let alert = self
+            .tracker_store()?
+            .load_alert(alert_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| AlertRefusal::Unknown.to_string())?;
+        let ending = if alert.raised_by.agent_id() == Some(agent_id) {
+            AlertEnding::Withdraw { reason }
+        } else {
+            AlertEnding::Clear { reason }
+        };
+        self.end_alert_as_agent(agent_id, alert_id, &ending)
+    }
+
+    fn end_alert_as_agent(
+        &self,
+        agent_id: &str,
+        alert_id: &str,
+        ending: &AlertEnding,
+    ) -> Result<Value, String> {
+        let by = Actor::Agent {
+            agent_id: agent_id.into(),
+        };
+        let now = crate::store::now_rfc3339();
+        let resolved = self
+            .tracker_store()?
+            .end_alert(alert_id, &new_ulid_body(), &by, ending, &now)
+            .map_err(|error| error.to_string())?;
+        Ok(json!({ "alert": resolved.alert, "applied": resolved.applied }))
+    }
+}

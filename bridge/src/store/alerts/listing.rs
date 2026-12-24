@@ -12,7 +12,17 @@ pub(crate) struct AlertFilter {
     /// Raised in this agent's thread, or counted there.
     pub agent_id: Option<String>,
     pub task_id: Option<String>,
+    /// Only the alerts one agent has to do with.
+    pub party: Option<AlertParty>,
     pub states: Vec<AlertState>,
+}
+
+/// The agent whose alerts are asked for: those it holds, and with `raised`
+/// those it raised too.
+#[derive(Debug, Clone)]
+pub(crate) struct AlertParty {
+    pub agent_id: String,
+    pub raised: bool,
 }
 
 /// How much one page may hold; it stops short of `rows` to stay in `bytes`.
@@ -94,6 +104,7 @@ impl ReadTransaction<'_> {
         cursor: Option<&Cursor>,
         limit: usize,
     ) -> Result<Vec<Alert>, StoreError> {
+        let party = filter.party.as_ref();
         let rows = self
             .connection()
             .prepare_cached(&format!(
@@ -102,6 +113,8 @@ impl ReadTransaction<'_> {
                  AND (?3 IS NULL OR source_id=?3 OR place_agent=?3)
                  AND (?4 IS NULL OR source_id=?4)
                  AND (?5 IS NULL OR (created_at,id)<(?5,?6))
+                 AND (?8 IS NULL OR holder_agent=?8
+                      OR (?9 AND json_extract(record,'$.raised_by.agent_id')=?8))
                  ORDER BY created_at DESC, id DESC LIMIT ?7"
             ))?
             .query_map(
@@ -113,6 +126,8 @@ impl ReadTransaction<'_> {
                     cursor.map(|cursor| &cursor.created_at),
                     cursor.map(|cursor| &cursor.id),
                     limit as i64,
+                    party.map(|party| &party.agent_id),
+                    party.is_some_and(|party| party.raised),
                 ],
                 AlertRow::decode,
             )?

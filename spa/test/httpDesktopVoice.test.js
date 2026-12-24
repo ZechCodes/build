@@ -1,0 +1,204 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDesktopHttpEndpoint } from "../src/core/httpDesktopEndpoint.js";
+import voiceTools from "../../fixtures/api/voice/tools.json";
+
+const streamId = "c95a77b5-fe48-4e52-820e-0e11c58acb01";
+const handle = "0b7d3c1e-6b0a-4c53-9a77-1f3f6f4c2a10";
+const silence = btoa(String.fromCharCode(...new Uint8Array(1920)));
+const ok = (value) => ({ ok: true, value });
+const refused = (code, extra) => ({ ok: false, error: { code, message: `Bridge HTTP ${code}`, ...extra } });
+const opening = ({ capabilities = [], transport = { voice_websocket: { version: 1, protocol: "build.voice.v1" } }, controls } = {}) => ({
+  session_id: "session", opening_generation: "generation", transport,
+  greeting: { bridge_epoch: "epoch", capabilities: ["voice.duplex.v1", ...capabilities],
+    voice: { adapter: "edgeinstant", model: "EdgeIn-Omni-2B-INT8", ...(controls && { controls }) } },
+});
+const oldBridge = () => ({ session_id: "session", opening_generation: "generation", transport: {},
+  greeting: { bridge_epoch: "epoch", capabilities: [] } });
+
+/** The preload as a page sees it, with main's side played by the test. */
+function nativeApi(held) {
+  const listeners = new Set();
+  const answers = [];
+  const quiet = () => vi.fn(async () => ok());
+  const api = {
+    open: vi.fn(async () => ok(held)), close: quiet(), onEvent: () => () => {},
+    voiceOpen: vi.fn(() => new Promise((resolve) => { answers.push(resolve); })),
+    voiceSend: quiet(), voiceConsume: quiet(), voiceClose: quiet(),
+    onVoiceEvent(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+  const id = () => api.voiceOpen.mock.lastCall[1];
+  const emit = (event) => { for (const listener of listeners) listener({ voice: id(), ...event }); };
+  let sequence = 0;
+  return {
+    api, listeners, id, emit,
+    answer: (value) => answers.shift()(value),
+    frame(body, seq = sequence) {
+      const data = new TextEncoder().encode(JSON.stringify({ v: 1, stream: streamId, seq, ...body }));
+      sequence = seq + 1;
+      emit({ type: "message", sequence, data });
+    },
+  };
+}
+
+async function setup(held = opening()) {
+  const native = nativeApi(held);
+  const endpoint = createDesktopHttpEndpoint({ api: native.api, identity: { handle, deviceId: "beast" } });
+  await endpoint.open("range");
+  const stop = new AbortController();
+  const events = { onAudio: vi.fn(() => true), onCut: vi.fn(), onEnd: vi.fn() };
+  const start = (options) => {
+    const ready = endpoint.openVoice(held, { deviceId: "beast", signal: stop.signal, ...events, ...options });
+    void ready.catch(() => {});
+    return ready;
+  };
+  async function talk(options) {
+    const before = native.api.voiceOpen.mock.calls.length;
+    const ready = start(options);
+    await vi.waitFor(() => expect(native.api.voiceOpen).toHaveBeenCalledTimes(before + 1));
+    native.answer(ok());
+    native.frame({ kind: "session.created" }, 0);
+    return ready;
+  }
+  return { ...native, held, endpoint, stop, start, talk, ...events };
+}
+
+beforeEach(() => vi.stubGlobal("window", undefined));
+afterEach(() => vi.unstubAllGlobals());
+
+describe("voice in the desktop app", () => {
+  it("opens through the app with only the Opening and an attempt id", async () => {
+    const f = await setup();
+    expect(f.endpoint.voiceCurrent(f.held)).toBe(true);
+    const session = await f.talk({ takeover: null, tools: voiceTools.definitions });
+    expect(f.api.voiceOpen).toHaveBeenCalledExactlyOnceWith(handle, f.id(), { opening_generation: "generation" });
+    expect(f.api.voiceConsume).toHaveBeenCalledWith(f.id(), 1);
+
+    expect(session.sendAudio(new Uint8Array(1920))).toBe(true);
+    const [voice, bytes] = f.api.voiceSend.mock.lastCall;
+    expect(voice).toBe(f.id());
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toMatchObject({ kind: "input_audio_buffer.append", seq: 0 });
+
+    f.frame({ kind: "response.output_audio.delta", block: 0, turn: 1, start: 0, delta: silence });
+    expect(f.onAudio).toHaveBeenCalledOnce();
+    expect(f.api.voiceConsume).toHaveBeenLastCalledWith(f.id(), 2);
+    session.close();
+    expect(f.api.voiceClose).toHaveBeenCalledExactlyOnceWith(f.id());
+    expect(f.listeners.size).toBe(0);
+    expect(f.api.close).not.toHaveBeenCalled();
+  });
+
+  it("offers tools only to a bridge that takes them", async () => {
+    const f = await setup(opening({ capabilities: ["voice.tools.v1"], controls: 2 }));
+    await f.talk({ tools: voiceTools.definitions });
+    expect(f.api.voiceOpen.mock.lastCall[2]).toEqual({ opening_generation: "generation", tools: voiceTools.definitions });
+  });
+
+  it("keeps frames that arrive before the app says voice is open", async () => {
+    const f = await setup();
+    const ready = f.start();
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalled());
+    f.frame({ kind: "session.created" });
+    f.emit({ voice: "another-attempt", type: "close", code: "slow_peer" });
+    expect(f.api.voiceConsume).not.toHaveBeenCalled();
+    f.answer(ok());
+    await ready;
+    expect(f.api.voiceConsume).toHaveBeenCalledExactlyOnceWith(f.id(), 1);
+  });
+
+  it("passes the app's takeover id back once the user chooses it", async () => {
+    const f = await setup();
+    const takeover = "5f0c2a34-3f0e-4c7f-8a51-6a6b8f3f0a01";
+    const first = f.start();
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalled());
+    f.answer(refused("takeover_available", { takeover }));
+    await expect(first).rejects.toMatchObject({ code: "takeover_available", takeover });
+    await f.talk({ takeover });
+    expect(f.api.voiceOpen.mock.lastCall[2]).toEqual({ opening_generation: "generation", takeover });
+  });
+
+  it.each(["busy", "voice_forbidden", "authentication", "connection_lost"])("reports %s and can start again", async (code) => {
+    const f = await setup();
+    const first = f.start();
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalled());
+    f.answer(refused(code));
+    await expect(first).rejects.toMatchObject({ code });
+    expect(f.listeners.size).toBe(0);
+    expect(f.endpoint.voiceCurrent(f.held)).toBe(true);
+    await f.talk();
+  });
+
+  it("stops offering voice when the app says this connection no longer has it", async () => {
+    const f = await setup();
+    const first = f.start();
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalled());
+    f.answer(refused("voice_unavailable"));
+    await expect(first).rejects.toMatchObject({ code: "voice_unavailable" });
+    expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
+  });
+
+  it.each(["slow_peer", "scope_ended", "connection_lost"])("reports why the app ended voice: %s", async (code) => {
+    const f = await setup();
+    await f.talk();
+    f.emit({ type: "close", code });
+    expect(f.onEnd).toHaveBeenCalledExactlyOnceWith(code);
+    expect(f.api.voiceClose).not.toHaveBeenCalled();
+    expect(f.api.close).not.toHaveBeenCalled();
+    await f.talk();
+  });
+
+  it("ends voice when a send is refused, and counts what is still queued", async () => {
+    const f = await setup();
+    const session = await f.talk();
+    let settle;
+    f.api.voiceSend.mockImplementation(() => new Promise((resolve) => { settle = resolve; }));
+    for (let block = 0; block < 6; block += 1) session.sendAudio(new Uint8Array(1920));
+    // Each 40 ms block is about 2.6 KB, so three fit under the page's 10 KiB limit.
+    expect(f.api.voiceSend).toHaveBeenCalledTimes(3);
+    settle(refused("invalid_voice_handle"));
+    await vi.waitFor(() => expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("connection_lost"));
+  });
+
+  it("closes the attempt when it is stopped before voice opens", async () => {
+    const f = await setup();
+    const ready = f.start();
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalled());
+    f.stop.abort();
+    expect(f.api.voiceClose).toHaveBeenCalledWith(f.id());
+    f.answer(refused("scope_ended"));
+    await expect(ready).rejects.toMatchObject({ code: "scope_ended" });
+  });
+
+  it("runs one voice session at a time and ends it with the connection", async () => {
+    const f = await setup();
+    await f.talk();
+    await expect(f.start()).rejects.toMatchObject({ code: "busy" });
+    f.endpoint.close();
+    expect(f.api.voiceClose).toHaveBeenCalledWith(f.id());
+    expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
+  });
+
+  it("refuses another device or a replaced Opening without asking the app", async () => {
+    const f = await setup();
+    await expect(f.start({ deviceId: "other" })).rejects.toMatchObject({ code: "voice_unavailable" });
+    await expect(f.endpoint.openVoice(opening(), { deviceId: "beast" })).rejects.toMatchObject({ code: "voice_unavailable" });
+    expect(f.api.voiceOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("older versions", () => {
+  it.each(["voiceOpen", "voiceSend", "voiceConsume", "voiceClose", "onVoiceEvent"])("an app without %s offers no voice", async (missing) => {
+    const { api } = nativeApi(opening());
+    delete api[missing];
+    const endpoint = createDesktopHttpEndpoint({ api, identity: { handle, deviceId: "beast" } });
+    await endpoint.open("range");
+    expect(endpoint.voiceCurrent).toBeUndefined();
+    expect(endpoint.openVoice).toBeUndefined();
+  });
+
+  it("a bridge without voice offers none", async () => {
+    const f = await setup(oldBridge());
+    expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
+    await expect(f.start()).rejects.toMatchObject({ code: "voice_unavailable" });
+    expect(f.api.voiceOpen).not.toHaveBeenCalled();
+  });
+});

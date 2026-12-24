@@ -167,7 +167,7 @@ export async function openVoiceWebSocket({
   );
 }
 
-function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;

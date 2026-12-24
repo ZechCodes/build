@@ -12,6 +12,8 @@ import time
 
 from isolation import require_private_namespace
 import arp_case
+import link_settle
+import preflight
 
 HERE = Path(__file__).resolve().parent
 
@@ -210,6 +212,7 @@ table inet hold_checks {
         wait_file(artifacts / "network-ready", network)
         bridge = start("bridge", ["env", "-i", *(f"{key}={value}" for key, value in environment.items()), str(binary), "late_mdns_host_is_checked_before_the_spa_restarts_ice", "--ignored", "--exact", "--nocapture"])
         wait_file(artifacts / "bridge-ready", bridge)
+        link_settle.wait_until_settled(namespace_command(peer))
         check = "arp-check.mjs" if arp else "check.mjs"
         browser = start("browser", namespace_command(peer, "node", str(HERE / check), str(artifacts)))
         wait_file(artifacts / "browser-ready", browser)
@@ -292,6 +295,10 @@ if __name__ == "__main__":
     else:
         binary, temporary_directory = sys.argv[1:3]
         artifacts = Path(os.environ.get("BUILD_RTC_LAN_ARTIFACTS", temporary_directory))
-        result = subprocess.run(["unshare", "-Urn", "python3", str(HERE / "run.py"),
-                                 "--inside", binary, str(artifacts)])
+        try:
+            path = preflight.fixture_path(os.environ["PATH"], HERE.parents[1])
+        except preflight.CannotStart as problem:
+            sys.exit(str(problem))
+        result = subprocess.run(["unshare", "-Urn", sys.executable, str(HERE / "run.py"),
+                                 "--inside", binary, str(artifacts)], env={**os.environ, "PATH": path})
         sys.exit(result.returncode)

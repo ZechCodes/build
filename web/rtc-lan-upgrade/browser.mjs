@@ -162,6 +162,8 @@ export async function run() {
     }
     return rpc.call(method, params);
   };
+  // The page drops every other answer until it accepts this bridge's epoch.
+  const greet = async () => rpc.bridgeEpoch.acceptGreeting(await applicationCall("session.hello"));
   const pull = async () => {
     const board = await applicationCall("board.list");
     const { projects } = await applicationCall("project.list");
@@ -171,10 +173,10 @@ export async function run() {
     return { board, projectCount: projects.length, tasks, sessionId: rpc.sessionId };
   };
   if (mode === "recovery-unresolved") {
-    return observeRecovery({ rpc, signaling, fixture, link, stats, pull, applicationCall, hostCandidate, appRpcPaths });
+    return observeRecovery({ rpc, signaling, fixture, link, stats, pull, greet, hostCandidate, appRpcPaths });
   }
   if (mode.startsWith("arp-")) {
-    const result = await observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, applicationCall });
+    const result = await observeArp({ mode, rpc, signaling, fixture, link, hostCandidate, stats, pull, greet });
     return { ...result, appRpcPaths, diagnostics: connectionDiagnosticHistory() };
   }
   if (["early-unresolved", "far-edge-unresolved"].includes(mode)) {
@@ -185,7 +187,7 @@ export async function run() {
     if (!hostCandidate || before.restarts !== 0 || before.connections !== 1) {
       throw new Error("the early win must use its original real host candidate and peer");
     }
-    await applicationCall("session.hello");
+    await greet();
     const directPull = await pull();
     await waitFor(async () => {
       const current = await stats();
@@ -204,7 +206,7 @@ export async function run() {
     fixture.close();
     return result;
   }
-  await applicationCall("session.hello");
+  await greet();
   const before = await stats();
   if (!["never-arps-unresolved", "never-arps-clustered"].includes(mode)
     && before.selected?.localType !== "relay" && before.selected?.remoteType !== "relay") throw new Error(`initial path must use TURN: ${JSON.stringify(before)}`);

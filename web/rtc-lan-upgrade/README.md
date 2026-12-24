@@ -8,13 +8,21 @@ From `bridge/`, after installing the SPA dependencies:
 nice -n 10 cargo test --test rtc_lan_upgrade -- --ignored --nocapture
 ```
 
-It requires `python3`, `node`, Chromium at `/usr/bin/chromium`, `ip`, `nft`,
-`unshare`, and `nsenter`; the pressure control also uses `ss`. Every network process and firewall rule lives in a
+It requires `python3`, `node`, Chromium at `/usr/bin/chromium`, `ip`, `ss`, `nft`,
+`sysctl`, `unshare`, `nsenter`, unprivileged user namespaces, and the installed
+transport and SPA packages. `preflight.py` checks all of these first and names
+everything that is missing. Version-manager launchers for `python3` and `node`
+are fine: the fixture finds the real programs before it changes `HOME`.
+
+Every network process and firewall rule lives in a
 temporary user/network namespace. In every mode, `run.py` launches the bridge
 test process through `env -i` with an explicit fixture environment, a temporary
 `HOME` and `BRIDGE_IDENTITY_FILE` path. It uses a new database and an unsigned
 test repository; it cannot inherit the host's bridge identity. Chromium uses
-a fresh profile.
+a fresh profile. It starts only once the phone's link has settled
+(`link_settle.py`), because an IPv6 address finishing its duplicate check
+mid-load fails the page with `ERR_NETWORK_CHANGED`. `server.mjs` serves the page
+through the app's own Vite config.
 
 Task #377's [passive-ARP findings](arp-findings.md) led to permanent production
 controls: `arp-cold`, `arp-cached`, `arp-refresh`, `arp-stale` and
@@ -269,7 +277,8 @@ nice -n 10 python3 -m unittest discover -s web/rtc-lan-upgrade -p 'test_*.py'
 ```
 
 These tests mock UID mappings, sockets and firewall commands to verify that
-host namespace entry is rejected before any side effects.
+host namespace entry is rejected before any side effects. They also cover the
+preflight messages and the wait for the phone's link to settle.
 
 `BUILD_RTC_LAN_MODE=recovery-unresolved` starts with an encrypted pull on
 direct, then drops only native browser STUN Binding requests in the disposable
@@ -283,8 +292,10 @@ and eligible-unresolved evidence remains set. After 16 seconds of recovered
 checks the loss gate opens; the unchanged production 20-second monitor must
 perform its single optional restart and nominate direct on the same peer and
 encrypted session. A complete final pull must increase both byte counters on
-that selected native pair. Each credential boundary clears candidate counters;
-both restart sweeps begin without an old followed-PRFLX flag.
+that selected native pair. Each restart clears candidate counters;
+both restart sweeps begin without an old followed-PRFLX flag. The page never
+sees the first generation's report: the bridge pushes it before the channels
+open, and the session reads only ICE pushes until it accepts the greeting.
 
 Results retain the genuine offer/answer candidate types, native selected-pair
 snapshots, all application RPC paths and the reconnect-to-direct interval

@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { assertRecovery } from "./recovery-check.mjs";
-import { createServer } from "../../spa/node_modules/vite/dist/node/index.js";
+import { createFixtureServer } from "./server.mjs";
 import { chromium } from "../../spa/node_modules/playwright-core/index.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,22 +21,7 @@ const save = async (name, value) => {
   await writeFile(`${target}.tmp`, typeof value === "string" ? value : JSON.stringify(value, null, 2));
   await rename(`${target}.tmp`, target);
 };
-const server = await createServer({
-  root: path.resolve(here, "../../spa"),
-  configFile: false,
-  server: { host: "127.0.0.1", port: 9001, strictPort: true, hmr: false, watch: null,
-    fs: { allow: [path.resolve(here, "../../..")] } },
-  plugins: [{ name: "lan-fixture", resolveId(id) {
-    if (id === "/__lan_fixture__.mjs") return path.join(here, "browser.mjs");
-    if (id === "/__recovery_observation__.mjs") return path.join(here, "recovery-browser.mjs");
-    if (id === "/__arp_observation__.mjs") return path.join(here, "arp-browser.mjs");
-  }, configureServer(vite) {
-    vite.middlewares.use("/fixture", async (_request, response) => {
-      response.setHeader("Content-Type", "text/html");
-      response.end('<script type="module" src="/__lan_fixture__.mjs"></script>');
-    });
-  } }],
-});
+const server = await createFixtureServer(artifacts);
 let browser;
 let page;
 const droppedHostChecks = async () => {
@@ -52,6 +37,7 @@ try {
   page = await browser.newPage();
   page.on("console", (event) => console.log(event.type(), event.text()));
   page.on("pageerror", (error) => console.error("page error", error));
+  page.on("requestfailed", (request) => console.error("request failed", request.url(), request.failure()?.errorText));
   await page.exposeFunction("fixtureReady", () => save("browser-ready", "ready"));
   await page.exposeFunction("fixtureMode", () => mode);
   const initialCheckWindow = async (sourcePort, destinationPort) => {

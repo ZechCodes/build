@@ -10,6 +10,12 @@ protocol versions; see
 
 ### Added
 
+- Experimental: talk to Build. A voice agent in the browser and desktop app
+  answers questions about your work, moves around the app and acts through the
+  same permissions and approvals as the screen. It is off until a machine runs a
+  supported voice model and names it in `~/.build/voice.json`, and each user
+  turns it on in App settings. Build ships no model. See the
+  [setup guide](docs/voice-agent.md) (#1883, wire 3.70.0).
 - Alerts and attention levels: an agent's question, or a run that failed,
   raises an alert that stays open until it is answered, cleared or no longer
   true. Each task and chat has a level (alerts, messages or muted) that decides

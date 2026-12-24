@@ -741,8 +741,7 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
                 send_retirements(peer, flow.calls.retire_expired(Instant::now()), "expired").await?;
             }
             incoming = peer.socket.next() => {
-                let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
-                flow.inbound(peer, input, output, message).await?;
+                flow.inbound(peer, input, output, received(incoming)?).await?;
             }
             event = output.recv() => flow.provider(peer, input, output, event?).await?,
             () = at(flow.controls.silence_at()) => flow.silence(peer, input).await?,
@@ -750,6 +749,11 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
             () = at(flow.output.next_at()), if flow.cut.is_none() && !flow.controls.held => flow.play(peer).await?,
         }
     }
+}
+
+/// A socket that failed is as closed as one that ended.
+fn received<E>(incoming: Option<Result<Message, E>>) -> Result<Message, Failure> {
+    incoming.and_then(Result::ok).ok_or(Failure::Closed)
 }
 
 async fn at(deadline: Option<Instant>) {

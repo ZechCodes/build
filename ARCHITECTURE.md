@@ -1988,7 +1988,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.65.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.66.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.66.0 adds the Voice channel to a verified peer's greeting (#1909). See
+  [Voice over WebRTC](#voice-over-webrtc-1909).
   3.65.0 adds `voice.tools.v1` to authorized Voice WSS Openings for optional
   tool calls (#1890).
   3.64.0 advertises `tasks.file` and its optional HTTP resource for

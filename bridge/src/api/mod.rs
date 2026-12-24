@@ -104,7 +104,8 @@ use std::collections::BTreeSet;
 /// 3.63.0 adds experimental Voice WSS to authorized, opted-in HTTPS Openings.
 /// 3.64.0 adds durable voice filing through `tasks.file` (#1892).
 /// 3.65.0 adds optional tool calls to the authorized Voice WSS Opening (#1890).
-pub const API_VERSION: &str = "3.65.0";
+/// 3.66.0 adds Voice over WebRTC to a verified peer's greeting (#1909).
+pub const API_VERSION: &str = "3.66.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

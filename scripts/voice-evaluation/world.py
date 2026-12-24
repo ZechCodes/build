@@ -9,6 +9,8 @@ import agent_voice
 from cases import PROJECT_AGENT
 
 ASK_SECONDS = 10
+# How the bridge itself recognises its own reminders about tasks nobody looks after.
+REMINDER_ENDS = "This task custody notice is from Build."
 
 
 class World:
@@ -141,9 +143,10 @@ class World:
 
 
 def from_the_person(items):
-    """Build itself also writes to agents, for instance when a task is assigned."""
+    """Build itself also writes to agents, for instance when a task is assigned or left alone for a while."""
     messages = [item["data"] for item in items if item["type"] == "message"]
-    return [message for message in messages if message["role"] == "user" and "from_task" not in message]
+    return [message for message in messages if message["role"] == "user" and "from_task" not in message
+            and not message["body"].endswith(REMINDER_ENDS)]
 
 
 def milliseconds(moment):

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 from cases import PROJECT_AGENT
-from world import World
+from world import World, from_the_person
 
 
 def seeder(device, project):
@@ -17,6 +17,17 @@ def seeder(device, project):
 def two_devices():
     seeders = [seeder("goblin", "Kettle Recipes"), seeder("beast", "Harbor Site")]
     return World(SimpleNamespace(bridges=[each.bridge for each in seeders]), seeders, account=None)
+
+
+def written(body, role="user", **more):
+    return {"type": "message", "data": {"role": role, "body": body, **more}}
+
+
+class FromThePersonTest(unittest.TestCase):
+    def test_what_build_or_an_agent_writes_by_itself_was_not_sent_by_voice(self):
+        items = [written("Pause."), written("Pausing.", role="assistant"), written("Task #1 is yours.", from_task="task-1"),
+                 written("In review task #1 has no assigned agent\n\nThis task custody notice is from Build."), {"type": "turn"}]
+        self.assertEqual([message["body"] for message in from_the_person(items)], ["Pause."])
 
 
 class PageTest(unittest.TestCase):

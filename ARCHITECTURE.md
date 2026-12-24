@@ -3793,7 +3793,9 @@ and Files. `bridge/src/project_library/` owns both, under
 `<state root>/project-library/<project>/`. A `library.json` catalog names what
 exists, and nothing is read that it does not name. Every write is a new file
 renamed into place, and the catalog is written last. A catalog that is damaged
-or from a newer Build is refused, never overwritten.
+or from a newer Build is refused, never overwritten. `files.rs` opens each folder
+below the library's root from the one above it and follows no link there; the
+root itself may be behind one.
 
 An asset version is a copy, so it outlives the file it came from, the message
 that mentioned it, its workspace and any page. Publishing the same bytes again

@@ -277,7 +277,7 @@ fn a_project_holds_a_limited_number_of_asset_versions() {
     let (_dir, library) = library();
     let asset = library.publish_asset(P, file(b"one")).unwrap();
     let home = library.project_home(P);
-    let mut catalog = Catalog::load(&home).unwrap();
+    let mut catalog = Catalog::load(&library.files, &home).unwrap();
     let first = catalog.assets[0].versions[0].clone();
     catalog.assets[0].versions = (1..VERSIONS_MAX as u64)
         .map(|version| AssetVersion {
@@ -285,7 +285,7 @@ fn a_project_holds_a_limited_number_of_asset_versions() {
             ..first.clone()
         })
         .collect();
-    catalog.commit(&home).unwrap();
+    catalog.commit(&library.files, &home).unwrap();
 
     library.publish_asset(P, next(&asset, b"last")).unwrap();
     let another = NewVersion {
@@ -298,7 +298,10 @@ fn a_project_holds_a_limited_number_of_asset_versions() {
         };
         assert!(message.contains("2000 asset versions"), "{message}");
     }
-    assert_eq!(Catalog::load(&home).unwrap().versions(), VERSIONS_MAX);
+    assert_eq!(
+        Catalog::load(&library.files, &home).unwrap().versions(),
+        VERSIONS_MAX
+    );
 }
 
 #[test]
@@ -584,5 +587,39 @@ mod links {
             linked.outside() != before
         });
         assert!(followed.is_empty(), "followed: {followed:?}");
+    }
+
+    #[test]
+    fn a_linked_page_leaves_the_others_readable() {
+        let linked = Linked::new("pages/plan");
+        publish(&linked.library, "notes", "still here").unwrap();
+        let refused = linked.library.page(P, "plan").unwrap_err();
+        assert!(
+            matches!(&refused, LibraryError::Io(why) if why.starts_with("cannot read the page")),
+            "{refused:?}"
+        );
+        let notes = linked.library.page(P, "notes").unwrap();
+        assert_eq!(notes.html, "still here");
+    }
+
+    /// People move Build's state to another disk and leave a link behind.
+    #[test]
+    fn a_library_whose_own_folder_is_behind_a_link_works() {
+        for link in ["state", "state/project-library"] {
+            let dir = tempfile::tempdir().unwrap();
+            let disk = dir.path().join("disk");
+            std::fs::create_dir(&disk).unwrap();
+            let link = dir.path().join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&disk, &link).unwrap();
+
+            let library = ProjectLibrary::new(library_root(&dir.path().join("state")));
+            let asset = library.publish_asset(P, file(b"one")).unwrap();
+            publish(&library, "plan", "one").unwrap();
+            assert_eq!(bytes(&library, &asset, 1), b"one");
+            assert_eq!(library.page(P, "plan").unwrap().html, "one");
+            library.remove_page(P, "plan").unwrap();
+            assert!(library.read(P).unwrap().pages.is_empty());
+        }
     }
 }

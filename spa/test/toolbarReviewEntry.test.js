@@ -240,7 +240,7 @@ describe("current breadcrumb and picker destinations", () => {
     await initToolbar();
     openPicker();
     const filter = menu().querySelector(".tb-filter");
-    const first = menu().querySelector('.tbmenu-list a[href]:not([data-new-agent])');
+    const first = menu().querySelector('.tbmenu-list a[href]:not(.tb-row-icon[data-new-agent])');
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(first);
   });
@@ -343,8 +343,9 @@ describe("arrow keys in the workspace picker", () => {
     openPicker();
   });
 
-  it("walks the rows and wraps around both ends", () => {
-    expect(walk(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"])).toEqual([first, second, first, second, first]);
+  it("walks the rows from New agent, which has no workspace, and wraps around both ends", () => {
+    expect(walk(["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"]))
+      .toEqual([undefined, first, second, undefined, second, first]);
   });
 
   it("enters from the search box at the end the arrow points from", () => {

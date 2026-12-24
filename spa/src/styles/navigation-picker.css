@@ -40,9 +40,8 @@
   padding:10px 10px 5px; color:var(--ink2); font-size:12px; font-weight:650;
 }
 .tb-group > :last-child { color:var(--dim); font-size:11px; font-weight:400; }
-.tb-group.tb-agents-heading { min-height:44px; padding:0 0 0 12px; }
-:is(.tb-agents-heading, .tb-workspaces-heading) > .mt { color:var(--ink2); font-size:12px; font-weight:650; }
-:is(.tb-agents-heading, .tb-workspaces-heading) > .tb-row-icon { color:var(--accent); }
+.tb-workspaces-heading > .mt { color:var(--ink2); font-size:12px; font-weight:650; }
+.tb-workspaces-heading > .tb-row-icon { color:var(--accent); }
 /* The rule between the project's agents and the workspaces runs to both edges. */
 .tb-group.tb-workspaces-heading { min-height:44px; margin:4px -8px 0; padding:0 8px 0 20px; border-top:1px solid var(--line); }
 .tb-group.tb-workspaces-heading:first-child { margin-top:0; border-top:0; }
@@ -67,7 +66,17 @@
 .tb-row-icon[hidden] { display:none; }
 .tb-row-icon + .tb-row-icon { margin-left:-8px; }
 .tb-row-icon:is(:hover, :focus-visible) { background:var(--accent-soft); }
-.tbmenu .tb-agent-row { padding-left:36px; }
+.tb-agent-line { position:relative; display:flex; align-items:center; min-width:0; }
+.tbmenu .tb-agent-row { flex:1 1 auto; width:auto; }
+/* In the column of the workspaces' new-agent buttons, which have one more
+   button to their right. */
+.tb-agent-line > .tb-row-icon { margin-right:36px; }
+.tb-agent-icon { display:flex; flex:none; color:var(--dim); }
+/* An agent with a small + over its corner, cut out so the two never touch. */
+.tb-new-agent-icon { position:relative; display:flex; flex:none; color:var(--accent); }
+.tb-new-agent-icon > svg { mask-image:radial-gradient(circle at 15px 14px, transparent 5px, var(--ink) 5.5px); }
+.tb-new-agent-icon > span { position:absolute; right:-4px; bottom:-3px; }
+.tbmenu .tb-new-agent-icon > span > svg { width:10px; height:10px; stroke-width:4; }
 .tb-background {
   display:flex; flex:1 1 auto; align-items:center; gap:8px; min-width:0; min-height:44px; padding-left:12px;
   color:var(--ink2); font-size:13px; cursor:pointer;

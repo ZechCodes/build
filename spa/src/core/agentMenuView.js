@@ -4,7 +4,7 @@
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
+import { ICON_AGENT, ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
@@ -29,16 +29,21 @@ export function agentMenuShellHtml(group, query) {
 /** What `data-new-agent` says for the project; a workspace's says its key. */
 export const PROJECT_OWNER = "project";
 
-function newAgentLink(owner, { name, newAgentRoute }) {
-  const label = esc(`Add an agent to ${name}`);
-  return `<a class="tb-row-icon" data-new-agent="${esc(owner)}" href="${esc(hashFromRoute(newAgentRoute))}"
-      aria-label="${label}" title="${label}">${ICON_PLUS}</a>`;
+const agentIcon = `<span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span>`;
+const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
+const newAgentLabel = ({ name }) => esc(`Add an agent to ${name}`);
+
+function newAgentLink(owner, place) {
+  const label = newAgentLabel(place);
+  return `<a class="tb-row-icon" data-new-agent="${esc(owner)}" href="${esc(hashFromRoute(place.newAgentRoute))}"
+      aria-label="${label}" title="${label}">${newAgentIcon}</a>`;
 }
 
-/** The project's heading, which stands without agents too: its + starts the first. */
-function projectHeading(project) {
-  const add = project ? newAgentLink(PROJECT_OWNER, project) : "";
-  return { key: "project-agents", html: `<div class="tb-group tb-agents-heading"><strong class="mt">Project agents</strong>${add}</div>` };
+/** What stands for the project's agents when none is listed: a row that starts one. */
+function newProjectAgentEntry(project) {
+  return { key: "new-project-agent", html: `<a class="mi tb-new-agent-row" data-new-agent="${PROJECT_OWNER}"
+      href="${esc(hashFromRoute(project.newAgentRoute))}" title="${newAgentLabel(project)}">
+      <span class="mi-line">${newAgentIcon}<span class="mt">New agent</span></span></a>` };
 }
 
 /** The workspaces' heading, which stands without any: its + creates the first. */
@@ -53,11 +58,19 @@ function agentState(agent) {
   return agent.done ? "Ended" : "";
 }
 
-function agentEntry(agent) {
-  return { key: `agent:${agent.key}`, html: `<a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
+/** An agent's row: its link, then `control`, which is never inside the link. */
+function agentEntry(agent, control = "") {
+  return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
       href="${esc(hashFromRoute(agent.route))}" title="${esc(agent.name)}">
-      <span class="mi-line"><span class="mt">${esc(agent.name)}</span>${unreadBadgeHtml(agent.unreadCount, agent.name)}</span>
-      <span class="md">${agentState(agent)}</span></a>` };
+      <span class="mi-line">${agentIcon}<span class="mt">${esc(agent.name)}</span>${unreadBadgeHtml(agent.unreadCount, agent.name)}</span>
+      <span class="md">${agentState(agent)}</span></a>${control}</div>` };
+}
+
+/** The project's own agents, the first with the project's new-agent button. */
+function projectEntries(agents, project, searching) {
+  if (!project) return agents.map((agent) => agentEntry(agent));
+  if (!agents.length) return searching ? [] : [newProjectAgentEntry(project)];
+  return agents.map((agent, index) => agentEntry(agent, index ? "" : newAgentLink(PROJECT_OWNER, project)));
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -76,7 +89,7 @@ function workspaceEntry(group) {
       ${group.newAgentRoute ? newAgentLink(group.key, group) : '<span class="tb-row-icon"></span>'}</div>` };
 }
 
-const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map(agentEntry)];
+const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map((agent) => agentEntry(agent))];
 
 function finishedEntries(finished, expanded) {
   if (!finished.length) return [];
@@ -108,10 +121,8 @@ function noteEntries({ hiddenMatches }, empty, context) {
  */
 export function agentMenuEntries(model, { searching, finishedOpen, listed, project }) {
   const { projectAgents, active, finished } = model;
-  const agentRows = projectAgents.map(agentEntry);
   const workspaceRows = [...active.flatMap(groupEntries), ...finishedEntries(finished, searching || finishedOpen)];
-  const empty = !workspaceRows.length && !(searching && agentRows.length);
-  const headed = projectAgents.length || (project && !searching);
-  return [...(headed ? [projectHeading(project)] : []), ...agentRows,
-    workspacesHeading(project), ...workspaceRows, ...noteEntries(model, empty, { searching, listed })];
+  const empty = !workspaceRows.length && !(searching && projectAgents.length);
+  return [...projectEntries(projectAgents, project, searching), workspacesHeading(project), ...workspaceRows,
+    ...noteEntries(model, empty, { searching, listed })];
 }

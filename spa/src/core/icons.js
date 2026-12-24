@@ -15,6 +15,8 @@
 // place that renders one states its size once, near the rule that styles the
 // control it sits in.
 
+// An agent, wherever one is listed. Its own name, so another icon is one line.
+export { default as ICON_AGENT } from "lucide-static/icons/bot.svg?raw";
 export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
 export { default as ICON_CIRCLE_DOT } from "lucide-static/icons/circle-dot.svg?raw";

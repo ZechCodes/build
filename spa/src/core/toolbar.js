@@ -584,8 +584,17 @@ function paintMenu() {
 const NEW_AGENT = "[data-new-agent]";
 const entryOf = (node) => node?.closest(".tbmenu-list [data-key]");
 
-/** The rows the arrows walk and Enter opens. A row's + is reached with Tab. */
-const pickerRows = (list) => [...list.querySelectorAll(`a[href]:not(${NEW_AGENT})`)];
+/** The rows the arrows walk. A row's new-agent button is reached with Tab. */
+const pickerRows = (list) => [...list.querySelectorAll(`a[href]:not(.tb-row-icon${NEW_AGENT})`)];
+
+/** What takes the focus of a redrawn control: the same owner's new-agent
+ *  button wherever it stands now, else the first link of the entry it was in. */
+function focusReplacement(list, focused, key) {
+  const links = [...list.querySelectorAll("a[href]")];
+  const owner = focused.dataset.newAgent;
+  return (owner && links.find((link) => link.dataset.newAgent === owner))
+    || links.find((link) => entryOf(link).dataset.key === key);
+}
 
 function reconcileMenuRows(entries) {
   const list = open.element.querySelector(".tbmenu-list");
@@ -594,9 +603,7 @@ function reconcileMenuRows(entries) {
   const key = list.contains(focused) ? entryOf(focused)?.dataset.key : null;
   patchList(list, entries, { keyOf: (entry) => entry.key, render: (entry) => entry.html });
   if (key && document.activeElement !== focused) {
-    const links = [...list.querySelectorAll("a[href]")].filter((link) => entryOf(link).dataset.key === key);
-    const replacement = links.find((link) => link.matches(NEW_AGENT) === focused.matches(NEW_AGENT)) || links[0];
-    (replacement || open.element.querySelector(".tb-filter")).focus({ preventScroll: true });
+    (focusReplacement(list, focused, key) || open.element.querySelector(".tb-filter")).focus({ preventScroll: true });
   }
   list.scrollTop = scroll;
 }
@@ -640,7 +647,7 @@ function pickAgent(element) {
   void openConversationPage(row.route, go);
 }
 
-/** Where the menu's + starts an agent, read again in case its owner has gone. */
+/** Where a new-agent button starts an agent, read again in case its owner has gone. */
 function newAgentRouteFor(owner) {
   if (owner === PROJECT_OWNER) return localProject() && projectNewAgentRoute(localProject());
   const row = scopedGroup()?.workspaces.find((candidate) => candidate.key === owner);
@@ -713,10 +720,12 @@ function movePickerFocus(event) {
   rows.at(next % rows.length).focus();
 }
 
-/** What Enter in the search opens: the row the words name best, else the first. */
+/** What Enter in the search opens: the row the words name best, else
+ *  the first place listed. Starting an agent is only ever chosen. */
 function searchedRow() {
   const rows = pickerRows(open.element.querySelector(".tbmenu-list"));
-  return rows.find(({ dataset }) => (dataset.agent || dataset.workspace) === open.bestMatch) || rows[0];
+  return rows.find(({ dataset }) => (dataset.agent || dataset.workspace) === open.bestMatch)
+    || rows.find((row) => !row.matches(NEW_AGENT));
 }
 
 function onMenuKeydown(event) {

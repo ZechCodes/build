@@ -1,0 +1,31 @@
+/* The shade over the side that does not match (#470, core/mismatchShade.js).
+   What it covers stays legible as a shape behind it; its own words stand on a
+   card of the panel's colour, so they read the same in light and dark. */
+.mismatch-shade { display:grid; place-items:safe center; padding:16px; overflow:auto;
+  background:color-mix(in srgb, var(--app) 74%, transparent); cursor:pointer; }
+.mismatch-shade[hidden] { display:none; }
+/* Over the bar and the console, under the floating panel and every menu. */
+#view > .mismatch-shade { position:absolute; inset:0; z-index:40; }
+/* Beside a floating panel, the card stands in the strip the panel leaves. */
+body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
+/* The conversation's parts share one cell of the host's grid. */
+#conversation-host > .mismatch-shade { position:relative; z-index:40; }
+.shade-card { box-sizing:border-box; width:min(340px, 100%); display:flex; flex-direction:column; gap:14px;
+  padding:18px; border:1px solid var(--line3); border-radius:14px; background:var(--panel); color:var(--ink);
+  box-shadow:0 12px 32px var(--shadow); }
+.shade-heading { margin:0; font-size:14px; font-weight:600; text-align:center; text-wrap:balance; }
+.shade-choices { display:flex; flex-direction:column; gap:8px; }
+.shade-choice { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:6px 12px; text-align:left; }
+.shade-icon, .shade-more { flex:none; display:inline-flex; color:var(--ink2); }
+.shade-icon svg { width:18px; height:18px; }
+.shade-more { margin-left:auto; }
+.shade-more svg { width:16px; height:16px; }
+.shade-words { min-width:0; display:flex; flex-direction:column; }
+.shade-kind { font-size:12px; font-weight:500; color:var(--ink2); }
+.shade-kind:only-child { font-size:13px; font-weight:600; color:var(--ink); }
+.shade-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.shade-note { min-height:44px; margin:-4px 0 -8px; padding:6px 8px; border:0; border-radius:8px; background:none;
+  color:var(--ink2); font:inherit; font-size:13px; text-align:center; overflow-wrap:anywhere;
+  text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.shade-note:hover { color:var(--ink); }
+.shade-note:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }

@@ -391,8 +391,14 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
     });
     expect(await strip.locator(".voice-strip-track").evaluate(element =>
       Math.round(element.getBoundingClientRect().bottom))).toBe(572);
-    const consoleBottom = await page.locator("#console-region").evaluate(element => element.getBoundingClientRect().bottom);
-    expect(consoleBottom).toBeLessThanOrEqual((await strip.boundingBox()).y);
+    // Reduced motion shortens transitions rather than removing them, so the
+    // strip and the page above it land a frame after the resize. Both are read
+    // in one frame, once the strip stands on the keyboard.
+    await expect.poll(() => page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const stripBox = box("#voice-mobile .voice-strip");
+      return { onKeyboard: Math.round(stripBox.bottom) === 572, pageIsAbove: box("#console-region").bottom <= stripBox.top };
+    })).toEqual({ onKeyboard: true, pageIsAbove: true });
     await captureLayout(page, "voice-phone-overlay-keyboard.png");
     await page.evaluate(() => document.querySelector("#scrim").classList.add("show"));
     await page.locator("#voice-mobile[inert]").waitFor({ state: "attached" });

@@ -27,6 +27,7 @@ import { App, replaceChatSelection, setChatAgentView } from "../app.js";
 import { mountAgentRail } from "./agentRail.js";
 import { mountArchivedProjectLock } from "./archivedProjectView.js";
 import { waitingHead, waitingHeadHtml } from "./hostedChatHead.js";
+import { CHAT_SIDE, PAGE_SIDE, setFocusedSide } from "./focusedSide.js";
 import { layoutFloats, layoutState, paneShown, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { mountConsole } from "./console.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -192,7 +193,8 @@ export const chatIsShown = () => Boolean(chat?.chosen) && paneShown("detail");
 /** The conversation the reader chose, as the route that opens it, or null. */
 export function chosenChat() {
   if (!chat?.chosen || !stoodAt) return null;
-  return { route: routeFromHash(stoodAt), agentId: chat.selection.get() || stoodAgent, projectOrigin: chat.projectOrigin };
+  return { route: routeFromHash(stoodAt), agentId: chat.selection.get() || stoodAgent, projectOrigin: chat.projectOrigin,
+    preservePageRoute: Boolean(chat.preservePageRoute) };
 }
 
 /** `listener()` whenever the chosen conversation or its visibility may have changed. */
@@ -220,6 +222,7 @@ export function standShell(route) {
   watchLayout();
   const asked = { fromNotification: takeNotificationOpen() };
   const awaited = takeAwaitedChat(route);
+  const keepsPanel = takeKeptPanel(route);
   asked.awaited = Boolean(awaited);
   const parts = shellPartsForRoute(route);
   // The rail and the console page what they show out of the records, so they
@@ -234,11 +237,19 @@ export function standShell(route) {
   const opens = opensChat(route, standing, asked, moved);
   const pageChanged = standPage(parts, standing);
   standChat(route, parts, standing, { ...asked, pageChanged, opens });
+  turnTo({ opens, moved });
   if (opens) revealFace("detail", { still: arriving });
-  else if (moved) collapseChatOverPage();
+  else if (moved && !keepsPanel) collapseChatOverPage();
   chatChanged();
   if (opens) awaited?.onShown();
   return page.selection;
+}
+
+/** The reader is on what they last asked for: the chat a stand brought forward,
+ *  or the page they moved to. */
+function turnTo({ opens, moved }) {
+  if (opens) setFocusedSide(CHAT_SIDE);
+  else if (moved) setFocusedSide(PAGE_SIDE);
 }
 
 /** The page's own parts: its console, the facts it refines, its selection. */
@@ -356,6 +367,21 @@ export function showChatWhenStood(route, onShown) {
   awaitedChat = { hash: hashFromRoute(route), onShown };
 }
 
+let keptPanelAt = null;
+
+/** The next stand on `route` leaves a floating panel open over its page: the
+ *  page was asked for from beside the chat, to go with it. One-shot, and asked
+ *  only once the navigation is committed, as `showChatWhenStood` is. */
+export function keepPanelOverPage(route) {
+  keptPanelAt = hashFromRoute(route);
+}
+
+function takeKeptPanel(route) {
+  const kept = keptPanelAt === hashFromRoute(route);
+  keptPanelAt = null;
+  return kept;
+}
+
 function takeAwaitedChat(route) {
   const awaited = awaitedChat?.hash === hashFromRoute(route) ? awaitedChat : null;
   awaitedChat = null;
@@ -366,6 +392,7 @@ function showAwaitedChat(route) {
   const awaited = takeAwaitedChat(route);
   if (!awaited) return;
   chat.chosen = true;
+  setFocusedSide(CHAT_SIDE);
   revealFace("detail");
   chatChanged();
   awaited.onShown();
@@ -472,6 +499,7 @@ export function openChatRoute(route, { projectOrigin = null, preservePageRoute =
   chat.projectOrigin = projectOrigin;
   if (!preservePageRoute) writeChatPlace(route);
   recordChatRoute(route);
+  setFocusedSide(CHAT_SIDE);
   revealFace("detail");
   chatChanged();
   return true;

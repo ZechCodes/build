@@ -15,6 +15,7 @@ import { initConversationHost } from "./conversationHost.js";
 import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
 import { panelEndHtml } from "./hostedChatHead.js";
 import { mountLayoutMenu } from "./layoutMenu.js";
+import { mountMismatchShade } from "./mismatchShade.js";
 import { mountPushPrompt } from "./pushPrompt.js";
 import "../styles/shell.css";
 import "../styles/layout.css";
@@ -127,6 +128,7 @@ export function initInboxRail() {
   const layoutReady = initLayout();
   mountLayoutMenu();
   initConversationHost({ showProjects });
+  mountMismatchShade();
   wireOpener();
   watchGrouping();
   mountInboxList({ onGrouping: chooseView });

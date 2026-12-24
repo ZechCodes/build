@@ -16,6 +16,9 @@ export const TWO_COLUMNS_FROM = 1280;
 /** The widest viewport that is a phone (styles/layout.css's phone width): the
  *  floating panel takes the whole screen. */
 export const PHONE_UP_TO = 520;
+/** The narrowest viewport where the floating panel, open, leaves a strip of the
+ *  page wide enough to read and press beside it. */
+export const PAGE_BESIDE_FLOAT_FROM = 740;
 
 const NARROWEST = Object.freeze({ two: TWO_COLUMNS_FROM, one: ONE_COLUMN_FROM, workspace: 0 });
 const FALLBACK = Object.freeze({ two: "one", one: "workspace" });
@@ -88,6 +91,9 @@ export function paneVisibility(state) {
     detail: panel && (both || state.face === "detail"),
   };
 }
+
+/** The page and an open panel are both in reach: one does not hide the other. */
+export const pageBesidePanel = (state) => state.effective !== "workspace" || state.width >= PAGE_BESIDE_FLOAT_FROM;
 
 /** A floating panel on a phone: its heads close it rather than offering
  *  layouts, none of which a phone has room for. */

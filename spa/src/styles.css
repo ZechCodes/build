@@ -2227,8 +2227,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-activity-group-head > .thread-activity-preview { flex-basis:0; }
 .thread-activity-group-head time { flex:none; margin-inline-start:auto; }
 /* What went wrong inside the group, beside its count. On a narrow line the
-   preview goes, whole, and then the date, which every row inside says for
-   itself, so neither count is cut. Two kinds of trouble need the room sooner. */
+   preview goes, whole, and then the date, so the count is never cut. Two kinds
+   of trouble need the room sooner. */
 .thread-activity-group-head { container-type:inline-size; }
 .thread-activity-trouble { flex:none; color:var(--red); font-weight:600; white-space:nowrap; }
 .thread-activity-trouble > [aria-hidden] { margin-inline-end:4px; }

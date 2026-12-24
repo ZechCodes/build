@@ -2908,7 +2908,7 @@ function mountRailOnContext(host, context, swap) {
       void watchConversation();
     }
     const held = threadCache.readWindow() || retainedConversationWindow;
-    return held ? { items: held.items, activityDigests: held.activityDigests } : null;
+    return held ? { items: held.items, activityDigests: held.activityDigests, userMarks: held.userMarks } : null;
   };
 
   /// Open the record this conversation is held in, and hear it move. Every

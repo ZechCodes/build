@@ -81,12 +81,13 @@ const inLongChat = ({ size }, seed, check) => session.withPage(async ({ page, ba
   }, basePath);
   await page.evaluate(standHostedLayout);
   await page.evaluate(() => {
-    // Every count the column ever shows, so one that crept up is seen.
+    // Every count the column shows once the conversation is drawn, so one that
+    // crept up, or fell back to nothing, is seen.
     window.__counts = [];
     const count = () => {
       const source = document.querySelector("#rail-body .thread-user-nav-source");
       const ticks = source?.content.childElementCount;
-      if (ticks !== undefined && ticks !== window.__counts.at(-1)) window.__counts.push(ticks);
+      if (ticks !== undefined && ticks !== (window.__counts.at(-1) ?? 0)) window.__counts.push(ticks);
       requestAnimationFrame(count);
     };
     count();

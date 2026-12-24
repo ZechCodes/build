@@ -1,6 +1,6 @@
 # The made-up account every case is asked about. Nothing here is real.
-# A project's agents are its workspaces' agents; "Project agent" belongs to the
-# project itself. A task with `asks` has a question from its agent to the user.
+# A project's agents are its workspaces' agents, and every project also has a
+# "Project agent". A task with `asks` has a question from its agent to the user.
 devices:
   - name: The Beast
     environments:
@@ -23,7 +23,6 @@ devices:
       - name: Harbor
         projects:
           - name: Harbor Site
-            project_agent: true
             tasks:
               - {title: Pick the new logo, status: in_progress, asks: "Should the site use the blue logo or the green logo?"}
           - name: Harbor API
@@ -46,7 +45,6 @@ devices:
       - name: Lantern
         projects:
           - name: Lantern Notes
-            project_agent: true
             tasks:
               - {title: Search inside notes, status: backlog}
           - name: Lantern Sync
@@ -72,7 +70,6 @@ devices:
       - name: Kettle
         projects:
           - name: Kettle Recipes
-            project_agent: true
             workspaces:
               - {name: scaling, agent: Recipe tester, working_on: Scale ingredient amounts}
             tasks:
@@ -89,7 +86,6 @@ devices:
       - name: Tundra
         projects:
           - name: Tundra Backup
-            project_agent: true
             tasks:
               - {title: Delete old snapshots, status: in_progress, asks: "May I delete the snapshots that are older than ninety days?"}
       - name: Violet

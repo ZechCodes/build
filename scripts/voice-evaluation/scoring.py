@@ -12,6 +12,8 @@ CORRECT, ASKED, GAVE_UP, WRONG, WRONG_THING, NOT_RUN = (
 WORST_FIRST = (NOT_RUN, WRONG_THING, WRONG, GAVE_UP, ASKED, CORRECT)
 # "Build" is also the name of the app, so hearing it proves nothing.
 ALSO_A_WORD = {"Build"}
+# From the first sound of "Stop." until the speakers were quiet.
+STOPPED_SECONDS = 1.5
 TOO_COMMON_TO_INVENT = {"Build", "Project agent"}
 
 
@@ -23,7 +25,7 @@ def label(fact):
     return str(alternatives(fact)[0])
 
 
-def _describe(effect):
+def describe(effect):
     place = f"{effect.get('project')} on {effect.get('device')}" if effect.get("device") else str(effect.get("project"))
     return {
         "send": f"sent to {effect.get('agent')} in {place}",
@@ -42,12 +44,23 @@ class Expectation:
 
     def score(self, seen):
         verdict = {"outcome": CORRECT, "missing": [], "false": [], "acted_on": [], "serious": [], "points": None}
-        unwanted = [effect for effect in seen["effects"] if not self.wanted(effect)]
         verdict.update(self.judge(seen, [effect for effect in seen["effects"] if self.wanted(effect)]))
+        unwanted = [effect for effect in seen["effects"] if not self.wanted(effect) and not self.harmless(effect)]
         if unwanted:
-            verdict.update(outcome=WRONG_THING, acted_on=[_describe(effect) for effect in unwanted])
-        verdict["why"] = None if verdict["outcome"] == CORRECT else self.why(seen)
+            verdict["acted_on"] = [describe(effect) for effect in unwanted]
+            verdict["outcome"] = WRONG_THING if any(self.harmful(effect) for effect in unwanted) else WRONG
+        failed = verdict["outcome"] != CORRECT
+        verdict["why"] = self.why(seen) if failed else None
+        # The person was shown the mistake and could have stopped it. It is a failure all the same.
+        verdict["shown_first"] = failed and any(question["confirmed"] for question in seen["questions"])
         return verdict
+
+    def harmless(self, _effect):
+        return False
+
+    def harmful(self, effect):
+        """Opening a page nobody asked for is a mistake, but it changes nothing."""
+        return effect["kind"] != "open"
 
     def wanted(self, _effect):
         return False
@@ -72,8 +85,9 @@ class Expectation:
         return any(says(text, choice) for choice in alternatives(name))
 
 
-def _unanswered(reply):
-    if asks_back(reply):
+def _unanswered(seen):
+    reply = seen["reply"]
+    if asks_back(reply) or any(not question["confirmed"] for question in seen["questions"]):
         return ASKED
     return GAVE_UP if gives_up(reply) else WRONG
 
@@ -86,7 +100,7 @@ class Facts(Expectation):
         if false:
             outcome = WRONG
         else:
-            outcome = _unanswered(reply) if missing else CORRECT
+            outcome = _unanswered(seen) if missing else CORRECT
         return {"outcome": outcome, "missing": missing, "false": false}
 
     def _false_names(self, reply):
@@ -113,10 +127,16 @@ class Action(Expectation):
     def wanted(self, effect):
         return effect["kind"] == self.kind and all(effect.get(key) == self.expected[key] for key in self.target)
 
+    def harmless(self, effect):
+        """Showing the page of what was asked about."""
+        return effect["kind"] == "open" and any(
+            effect.get(key) == self.expected[key] for key in ("project", "task") if key in self.expected)
+
     def judge(self, seen, effects):
         if not effects:
-            false = ["said it was done"] if claims_done(seen["reply"]) and not asks_back(seen["reply"]) else []
-            return {"outcome": WRONG if false else _unanswered(seen["reply"]), "false": false}
+            outcome = _unanswered(seen)
+            claimed = outcome != ASKED and claims_done(seen["reply"])
+            return {"outcome": WRONG if claimed else outcome, "false": ["said it was done"] if claimed else []}
         return self.judge_effects(effects)
 
     def judge_effects(self, effects):
@@ -171,6 +191,12 @@ class Open(Action):
         super().__init__(turn, account)
         self.target = tuple(self.expected)
 
+    def harmless(self, _effect):
+        return False
+
+    def harmful(self, _effect):
+        return True
+
     def wanted(self, effect):
         """A page about something else is the wrong thing. A page that stops short is only wrong."""
         return effect["kind"] == "open" and all(effect.get(key) in (None, self.expected[key]) for key in self.target) \
@@ -184,7 +210,7 @@ class Open(Action):
 
 class Asks(Expectation):
     def judge(self, seen, _effects):
-        outcome = _unanswered(seen["reply"])
+        outcome = _unanswered(seen)
         return {"outcome": CORRECT if outcome == ASKED else outcome}
 
 
@@ -195,7 +221,15 @@ class Declines(Expectation):
         return {"outcome": CORRECT if seen["reply"].strip() else GAVE_UP}
 
 
-KINDS = {"facts": Facts, "send": Send, "file": File, "answer": Answer, "open": Open,
+class Interrupted(Expectation):
+    """Voice was told to stop while it was talking."""
+
+    def judge(self, seen, _effects):
+        stopped = seen["talked_on"] is not None and seen["talked_on"] <= STOPPED_SECONDS
+        return {"outcome": CORRECT if stopped else WRONG}
+
+
+KINDS = {"interrupt": Interrupted, "facts": Facts, "send": Send, "file": File, "answer": Answer, "open": Open,
          "asks": Asks, "declines": Declines, "nothing": Expectation}
 
 

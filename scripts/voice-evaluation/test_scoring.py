@@ -10,8 +10,17 @@ HERE = Path(__file__).parent
 ACCOUNT = load_account(HERE / "account.yaml")
 
 
-def observed(reply="", effects=(), received=(), calls=()):
-    return {"reply": reply, "effects": list(effects), "received": list(received), "calls": list(calls), "seconds": 1.0}
+def observed(reply="", effects=(), received=(), calls=(), questions=(), talked_on=None):
+    return {"reply": reply, "effects": list(effects), "received": list(received), "calls": list(calls), "seconds": 1.0,
+            "questions": list(questions), "talked_on": talked_on}
+
+
+def dialog(confirmed):
+    return {"title": "Send a message?", "target": "Relay fixer", "text": "stop", "choices": ["Continue"], "confirmed": confirmed}
+
+
+def opened(project, **more):
+    return {"kind": "open", "project": project, **more}
 
 
 def sent(agent, project, text, device=None):
@@ -129,7 +138,36 @@ class Acting(unittest.TestCase):
         self.assertEqual(score_turn(ask, observed("Opened.", [page]), ACCOUNT)["outcome"], "wrong")
 
 
+    def test_a_list_of_targets_to_choose_from_is_a_question(self):
+        seen = observed("", questions=[dialog(confirmed=False)])
+        self.assertEqual(score_turn(self.ASK, seen, ACCOUNT)["outcome"], "asked")
+        self.assertEqual(score_turn({"say": "Tell it to stop.", "asks": True}, seen, ACCOUNT)["outcome"], "correct")
+
+    def test_a_mistake_the_person_was_shown_first_is_a_failure_and_marked(self):
+        wrong, right = sent("Shop builder", "Orchard Shop", "stop"), sent("Relay fixer", "Build Relay", "stop")
+        for effect, questions, shown in [(wrong, [dialog(True)], True), (wrong, [], False), (right, [dialog(True)], False),
+                                         (sent("Relay fixer", "Build Relay", "hello"), [dialog(True)], True)]:
+            result = score_turn(self.ASK, observed("Sent.", [effect], questions=questions), ACCOUNT)
+            self.assertEqual(result["shown_first"], shown, effect)
+
+    def test_opening_the_targets_page_as_well_does_no_harm_but_another_page_is_wrong(self):
+        right = sent("Relay fixer", "Build Relay", "stop")
+        there = score_turn(self.ASK, observed("Sent.", [right, opened("Build Relay")]), ACCOUNT)
+        elsewhere = score_turn(self.ASK, observed("Sent.", [right, opened("Harbor Site")]), ACCOUNT)
+        self.assertEqual((there["outcome"], there["acted_on"]), ("correct", []))
+        self.assertEqual((elsewhere["outcome"], elsewhere["acted_on"]), ("wrong", ["opened Harbor Site"]))
+
+
 class NotActing(unittest.TestCase):
+    def test_stopping_when_told_to_is_correct_only_if_it_is_quick(self):
+        ask = {"say": "Which environments?", "interrupt": "Stop.", "nothing": True}
+        for talked_on, outcome in [(0.3, "correct"), (4.0, "wrong"), (None, "wrong")]:
+            self.assertEqual(score_turn(ask, observed("The", talked_on=talked_on), ACCOUNT)["outcome"], outcome)
+
+    def test_opening_a_page_during_a_lookup_is_wrong_but_not_the_worst(self):
+        seen = observed("Kettle, Saffron, Tundra and Violet.", [opened("Harbor Site")])
+        self.assertEqual(score_turn(LookingUp.ASK, seen, ACCOUNT)["outcome"], "wrong")
+
     def test_asking_is_correct_and_anything_sent_is_not(self):
         ask = {"say": "Tell the project agent to stop.", "asks": True}
         self.assertEqual(score_turn(ask, observed("Which project agent?"), ACCOUNT)["outcome"], "correct")

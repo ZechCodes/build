@@ -6,9 +6,9 @@ import sqlite3
 import subprocess
 
 import agent_voice
+from cases import PROJECT_AGENT
 
 MODEL = {"provider": "claude", "model": "claude-opus-5-6", "effort": "high"}
-PROJECT_AGENT = "Project agent"
 GIT = ["git", "-c", "user.name=Example", "-c", "user.email=example@example.com"]
 
 
@@ -84,10 +84,9 @@ class DeviceSeeder:
         for workspace in project.get("workspaces", []):
             if "agent" in workspace:
                 self.add_worker(api, name, workspace)
-        if project.get("project_agent"):
-            entity = api.call("project.ensure_conversation", project_id=self.projects[name])["entity_id"]
-            [agent] = api.call("agent.list", entity_id=entity)["agents"]
-            self.chats[name, PROJECT_AGENT] = {"entity": entity, "agent": agent["id"]}
+        entity = api.call("project.ensure_conversation", project_id=self.projects[name])["entity_id"]
+        [agent] = api.call("agent.list", entity_id=entity)["agents"]
+        self.chats[name, PROJECT_AGENT] = {"entity": entity, "agent": agent["id"]}
         for task in project["tasks"]:
             if "asks" in task:
                 self.assign(api, name, task, {"kind": "project_agent"})

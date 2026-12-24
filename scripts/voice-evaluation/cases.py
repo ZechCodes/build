@@ -6,6 +6,7 @@ import yaml
 
 from words import plain
 
+PROJECT_AGENT = "Project agent"
 ACTIONS = ("send", "file", "answer", "open")
 OUTCOMES = ("facts", *ACTIONS, "asks", "declines", "nothing")
 TURN_KEYS = {"say", "only", "needs", "show", "show_after_speech", "interrupt", *OUTCOMES}
@@ -26,9 +27,7 @@ class Account:
                     self._add(device["name"], environment["name"], project)
 
     def _add(self, device, environment, project):
-        agents = {space["agent"] for space in project.get("workspaces", ()) if "agent" in space}
-        if project.get("project_agent"):
-            agents.add("Project agent")
+        agents = {PROJECT_AGENT, *(space["agent"] for space in project.get("workspaces", ()) if "agent" in space)}
         tasks = {task["title"] for task in project["tasks"]}
         self.names["project"].add(project["name"])
         self.names["agent"] |= agents

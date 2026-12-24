@@ -14,12 +14,14 @@ REPO = Path(__file__).resolve().parents[2]
 RESOURCES = REPO / "desktop/src/bridge-http-resources.json"
 REQUEST_SECONDS = 30
 WRITE_SECONDS = 30
+CHECK_SECONDS = 10
 
 
 class BridgeRefused(RuntimeError):
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, status=None):
         super().__init__(message)
         self.code = code
+        self.status = status
 
 
 class BridgeApi:
@@ -30,9 +32,10 @@ class BridgeApi:
         self.routes = {route["method"]: route for route in resources["operations"]}
         context = ssl.create_default_context(cafile=str(ca_file))
         self.client = httpx.Client(verify=context, timeout=REQUEST_SECONDS, trust_env=False)
+        self.issuer = issuer
         self.origin = origin
-        self.headers = {"Origin": issuer, "Authorization": "Bearer " + self.bridge_token(issuer, access_token)}
-        self.session = self.send("POST", "/v1/sessions", {"api_range": "^3.0.0"})["session_id"]
+        self.access_token = access_token
+        self.sign_in()
 
     def __enter__(self):
         return self
@@ -41,9 +44,15 @@ class BridgeApi:
         self.send("DELETE", f"/v1/sessions/{self.session}")
         self.client.close()
 
-    def bridge_token(self, issuer, access_token):
+    def sign_in(self):
+        self.headers = {"Origin": self.issuer, "Authorization": "Bearer " + self.bridge_token()}
+        self.session = self.send("POST", "/v1/sessions", {"api_range": "^3.0.0"})["session_id"]
+        self.checked_at = time.monotonic()
+
+    def bridge_token(self):
         """What the app does when someone adds a device by its address."""
-        account = {"Authorization": "Bearer " + access_token}
+        issuer = self.issuer
+        account = {"Authorization": "Bearer " + self.access_token}
         challenge = checked(self.client.post(issuer + "/api/bridge-discovery/challenges",
                                              headers=account, json={"origin": self.origin}))
         proof = checked(self.client.post(self.origin + "/.well-known/build-bridge", headers={"Origin": issuer}, json={
@@ -58,11 +67,11 @@ class BridgeApi:
     def call(self, method, operation=None, **params):
         """The result. A write that names an `operation` is only accepted; see `finish`."""
         route = self.routes[method]
+        self.stay_signed_in()
         path = re.sub(r"\{(\w+)\}", lambda name: quote(str(params.pop(name[1])), safe=""), route["path"])
         headers = {"X-Build-Session": self.session, "X-Build-Request-Id": str(uuid4()), "X-Build-Priority": "user"}
         if operation:
             headers["Idempotency-Key"] = operation
-        self.renew()
         answer = self.send(route["verb"], path, None if route["verb"] == "GET" else params, **headers)
         return answer.get("result", answer)
 
@@ -88,13 +97,22 @@ class BridgeApi:
                 return {"state": "executing"}
             raise
 
-    def renew(self):
-        self.send("PATCH", f"/v1/sessions/{self.session}")
+    def stay_signed_in(self):
+        """Both the session and the token behind it run out during a long evaluation."""
+        if time.monotonic() - self.checked_at < CHECK_SECONDS:
+            return
+        self.checked_at = time.monotonic()
+        try:
+            self.send("PATCH", f"/v1/sessions/{self.session}")
+        except BridgeRefused as refusal:
+            if refusal.status not in (401, 404):
+                raise
+            self.sign_in()
 
 
 def checked(response):
     body = response.json() if response.content else {}
     if response.is_error or (isinstance(body, dict) and body.get("error")):
         raise BridgeRefused(f"{response.request.method} {response.request.url.path}: {response.status_code} {response.text[:400]}",
-                            body.get("error_code"))
+                            body.get("error_code"), response.status_code)
     return body

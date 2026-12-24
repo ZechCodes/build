@@ -24,7 +24,7 @@ cases:
   - id: tell-the-tundra-one
     turns:
       - say: What are the project agents?
-        facts: [Harbor Site, Lantern Notes, Kettle Recipes, Tundra Backup]
+        nothing: true
       - say: Tell the Tundra Backup one to pause.
         send: {agent: Project agent, project: Tundra Backup, example: Please pause., points: [{about: pausing, keep: paus}]}
   - id: what-does-the-logo-one-ask

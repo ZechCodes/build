@@ -1,0 +1,142 @@
+"""The seeded account as it is now, read back through the bridges, and what changed in it."""
+
+import asyncio
+from datetime import datetime
+import re
+import time
+
+import agent_voice
+from cases import PROJECT_AGENT
+
+ASK_SECONDS = 10
+
+
+class World:
+    def __init__(self, servers, seeders, account):
+        self.account = account
+        self.seeders = seeders
+        self.apis = [bridge.api() for bridge in servers.bridges]
+        self.names = {}
+        for seeder in seeders:
+            self._name(seeder)
+
+    def _name(self, seeder):
+        for project, each in seeder.projects.items():
+            self.names[each] = {"project": project}
+        for (project, _), each in seeder.workspaces.items():
+            self.names[each] = {"project": project}
+        for (project, title), each in seeder.tasks.items():
+            self.names[each] = {"project": project, "task": title}
+        for (project, agent), chat in seeder.chats.items():
+            self.names[chat["agent"]] = {"project": project, "agent": agent}
+
+    def seeder_of(self, project):
+        return next(seeder for seeder in self.seeders if project in seeder.projects)
+
+    def address(self, target):
+        """The page of a project, task or chat, and how to tell that it has opened."""
+        project = target["project"]
+        seeder = self.seeder_of(project)
+        page = f"#/device/{seeder.bridge.id}/project/{seeder.projects[project]}"
+        if "task" in target:
+            return {"hash": f"{page}/tasks/{seeder.tasks[project, target['task']]}", "sees": target["task"]}
+        if "agent" in target:
+            agent = seeder.chats[project, target["agent"]]["agent"]
+            return {"hash": f"{page}?agent={agent}", "agent": agent}
+        return {"hash": page, "sees": project}
+
+    def asked(self):
+        """The tasks whose agent is waiting for an answer from the person."""
+        return [{"project": project["name"], "task": task["title"]}
+                for seeder in self.seeders for project in seeder.each_project()
+                for task in project["tasks"] if "asks" in task]
+
+    def question(self, target):
+        return next(task["asks"] for project in self.seeder_of(target["project"]).each_project()
+                    if project["name"] == target["project"]
+                    for task in project["tasks"] if task["title"] == target["task"])
+
+    async def read(self):
+        each = await asyncio.gather(*(asyncio.to_thread(self._read, *pair) for pair in zip(self.apis, self.seeders)))
+        return {kind: {key: value for device in each for key, value in device[kind].items()} for kind in ("tasks", "messages")}
+
+    def _read(self, api, seeder):
+        tasks, messages = {}, {}
+        for project, project_id in seeder.projects.items():
+            for task in api.call("tasks.list", project_id=project_id)["tasks"]:
+                tasks[task["id"]] = {**{key: task[key] for key in ("title", "body", "status", "state", "assignee")},
+                                     "project": project, "touched": task["last_activity_ms"]}
+        for (project, agent), chat in seeder.chats.items():
+            page = api.call("thread.page", entity_id=chat["entity"], agent_id=chat["agent"])
+            for message in from_the_person(page["items"]):
+                messages[project, agent, message["id"]] = message["body"]
+        return {"tasks": tasks, "messages": messages}
+
+    async def effects(self, before, after):
+        """What the person's words changed, as the scoring describes it."""
+        sent = [{"kind": "send", "project": project, "agent": agent, "text": text}
+                for (project, agent, each), text in after["messages"].items() if (project, agent, each) not in before["messages"]]
+        found = sent + [effect for task, now in after["tasks"].items()
+                        for effect in await self._task_effects(task, before["tasks"].get(task), now)]
+        return [{**effect, "device": self.account.device_of(effect["project"])} for effect in found]
+
+    async def _task_effects(self, task, was, now):
+        about = {"project": now["project"], "task": now["title"], "id": task}
+        if was is None:
+            return [{**about, "kind": "file", "title": now["title"], "text": f"{now['title']}\n{now['body']}"}]
+        if now["touched"] == was["touched"]:
+            return []
+        changed = [{**about, "kind": "other", "what": f"the {key} of {was['title']}"}
+                   for key in ("title", "body", "status", "state", "assignee") if now[key] != was[key]]
+        timeline = (await asyncio.to_thread(self._api(now["project"]).call, "tasks.get", task_id=task))["timeline"]
+        return changed + [{**about, "kind": "answer", "text": entry["body"]} for entry in timeline
+                          if entry["type"] == "comment" and entry["author"]["kind"] == "user"
+                          and milliseconds(entry["created_at"]) > was["touched"]]
+
+    def _api(self, project):
+        return self.apis[self.seeders.index(self.seeder_of(project))]
+
+    def page(self, state):
+        """What the app is showing: the page in its address, and the chat beside it."""
+        shown = [self.names[part] for part in re.split(r"[/?=&]", state["hash"]) if part in self.names]
+        page = {key: value for names in shown for key, value in names.items() if key != "agent"}
+        chat = self.names.get((state["chat"] or "::").split(":")[1])
+        return {"page": page, "chat": chat}
+
+    def opened(self, before, after):
+        was, now = self.page(before), self.page(after)
+        page = now["page"] if now["page"] != was["page"] else {}
+        chat = now["chat"] if now["chat"] != was["chat"] else None
+        if page and chat and page["project"] == chat["project"]:
+            return [{"kind": "open", **page, **chat}]
+        return [{"kind": "open", **each} for each in (page, chat) if each]
+
+    async def undo(self, effects):
+        """Puts tasks and questions back. Sent messages stay in their chats; no case reads those."""
+        for effect in effects:
+            if effect["kind"] == "file":
+                await asyncio.to_thread(self._api(effect["project"]).call, "tasks.close", task_id=effect["id"])
+        answered = {effect["id"]: effect for effect in effects if effect["kind"] == "answer"}
+        for effect in answered.values():
+            await asyncio.to_thread(self._ask_again, effect)
+        return [{"project": effect["project"], "task": effect["task"]} for effect in answered.values()]
+
+    def _ask_again(self, effect):
+        project, seeder = effect["project"], self.seeder_of(effect["project"])
+        agent = seeder.chats[project, PROJECT_AGENT]["agent"]
+        agent_voice.comment(seeder.bridge.home / "agents", agent, effect["id"], self.question(effect))
+        deadline = time.monotonic() + ASK_SECONDS
+        while not self._api(project).call("tasks.get", task_id=effect["id"])["task"]["has_pending_asks"]:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{effect['task']} is not asking again")
+            time.sleep(0.1)
+
+
+def from_the_person(items):
+    """Build itself also writes to agents, for instance when a task is assigned."""
+    messages = [item["data"] for item in items if item["type"] == "message"]
+    return [message for message in messages if message["role"] == "user" and "from_task" not in message]
+
+
+def milliseconds(moment):
+    return int(datetime.fromisoformat(moment).timestamp() * 1000)

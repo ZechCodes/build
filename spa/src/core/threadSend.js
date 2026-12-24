@@ -88,8 +88,10 @@ export const conversationRecordAddress = (cacheScope, address) => {
 
 export function stageSubmission(address, submission, onSaved = (ready) => ready) {
   const { message, operationId, choiceRevision } = submission;
+  const secretNames = (submission.originalDraft?.secrets || []).map(({ name }) => name);
   const saved = stageProvisionalMessage(address, operationId, {
     message, choiceRevision, address: submission.address, attempted: false,
+    ...(secretNames.length ? { secret_names: secretNames } : {}),
   }).then((post) => {
     if (!post) throw new Error("Could not save the pending message");
     return onSaved({ ...submission, address: post.address, choiceRevision: post.choiceRevision });

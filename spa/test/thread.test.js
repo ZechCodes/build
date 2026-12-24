@@ -345,13 +345,15 @@ describe("local thread post actions", () => {
 
   it("keeps the current offer open alongside a recoverable message from the previous thread", () => {
     const recovery = post("retired", "failed");
-    Object.assign(recovery.data, { retired_post_thread_id: "old-thread", attachments: [{ path: "old.png", name: "old.png", mime: "image/png" }] });
+    Object.assign(recovery.data, { retired_post_thread_id: "old-thread", retired_secret_names: ["API_KEY"],
+      attachments: [{ path: "old.png", name: "old.png", mime: "image/png" }] });
     const offer = { type: "message", data: { id: "current", sequence: 1, role: "agent", body: "Choose",
       options: [{ id: "yes", label: "Yes" }] } };
     document.body.innerHTML = threadHtml({ items: [offer, recovery] });
 
     expect(document.querySelector(".thread-option").disabled).toBe(false);
     expect(document.querySelector(".thread-items").textContent).toContain("Attach old.png again to send.");
+    expect(document.querySelector(".thread-items").textContent).toContain("Attach API_KEY again to send.");
     expect(document.querySelector("[data-attachment-path]")).toBeNull();
     expect(actOn("retired", "retry")).toBeNull();
     expect(actOn("retired", "edit-failed")).not.toBeNull();
@@ -982,7 +984,7 @@ describe("sending a message that carries files", () => {
     const sent = [];
     let draft = "";
     let attachments = [];
-    wireThreadComposer(host, {
+    const control = wireThreadComposer(host, {
       ids: { input: "ti", send: "ts", hint: "th" },
       readDraft: () => draft,
       writeDraft: (value) => { draft = value; },
@@ -992,7 +994,7 @@ describe("sending a message that carries files", () => {
       onSubmit: (body, files) => { sent.push({ body, files }); return Promise.resolve(); },
       ...overrides,
     });
-    return { host, sent };
+    return { host, sent, control };
   };
   const drop = (host, files) => {
     const event = new Event("drop", { bubbles: true, cancelable: true });
@@ -1002,6 +1004,55 @@ describe("sending a message that carries files", () => {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   };
+
+  describe("with a secret the conversation left behind", () => {
+    const mountLeftBehind = () => {
+      const failed = { size: 0, mime: "", status: "failed", descriptor: null };
+      let attachments = [{ ...failed, kind: "secret", name: "API_KEY", error: "The conversation changed. Attach this secret again." }];
+      let staged = [];
+      const mounted = mountWithTray({
+        readDraft: () => "Use the key",
+        readAttachments: () => attachments,
+        writeAttachments: (next) => { attachments = next; },
+        secretComposer: { open() {}, chipsHtml: () => "", wire() {}, entries: () => staged },
+      });
+      const send = () => mounted.host.querySelector("#ts").click();
+      return { ...mounted, send, saved: () => attachments,
+        stage: (name) => { staged = [{ secret_id: "sec_2", name }]; mounted.control.refreshSecrets(); },
+        chip: () => mounted.host.querySelector(".composer-chip.secret-chip.failed") };
+    };
+
+    it("asks for it by name and refuses to send without it", async () => {
+      const { host, sent, send, chip } = mountLeftBehind();
+      expect(chip().textContent.trim()).toBe("Attach API_KEY again");
+      send();
+      await settle();
+      expect(sent).toEqual([]);
+      expect(host.querySelector("#th").textContent).toBe("Attach API_KEY again or remove it.");
+    });
+
+    it("sends once it is removed", async () => {
+      const { sent, send, chip, saved } = mountLeftBehind();
+      chip().click();
+      expect([...document.querySelectorAll("[data-file-action]")].map((button) => button.textContent)).toEqual(["Remove"]);
+      document.querySelector('[data-file-action="remove"]').click();
+      expect(saved()).toEqual([]);
+      send();
+      await settle();
+      expect(sent).toEqual([{ body: "Use the key", files: [] }]);
+    });
+
+    it("sends once a secret of the same name is attached, and not for another name", async () => {
+      const { sent, send, chip, stage } = mountLeftBehind();
+      stage("OTHER_KEY");
+      expect(chip()).not.toBeNull();
+      stage("API_KEY");
+      await vi.waitFor(() => expect(chip()).toBeNull());
+      send();
+      await settle();
+      expect(sent).toEqual([{ body: "Use the key", files: [] }]);
+    });
+  });
 
   it("changes Stop to Send when a file is attached without any text", async () => {
     const { host } = mountWithTray({}, { canInterrupt: true });

@@ -74,6 +74,30 @@ it("preserves local pending messages as recoverable rows while discarding cleare
   expect((await readCached(address)).value.items.map(({ data }) => data.body)).toEqual(["on the wire", "reply lost"]);
 });
 
+it("names the secrets of an undelivered message without keeping what could send them", async () => {
+  const old = { ...address, threadId: "thread:conversation-1" };
+  await writeCached(address, { thread_id: old.threadId, thread_generation_revision: 0, deliveredSequence: 0, items: [] });
+  await stageSubmission(old, {
+    operationId: "with-secret",
+    address: { entityId: address.entityId, conversationId: address.sub, agentId: "agent-1", threadId: old.threadId },
+    message: { body: "use the key", secret_ids: ["sec_1"] },
+    originalDraft: { body: "use the key", secrets: [{ secret_id: "sec_1", name: "API_KEY" }] },
+  }).persisted;
+  const beforeNames = provisionalThreadItem({ operationId: "older-app", message: { body: "older", secret_ids: ["sec_2"] } });
+  const window = (await readCached(address)).value;
+  await writeCached(address, { ...window, items: [...window.items, beforeNames] });
+
+  for (const revision of [1, 2]) {
+    await reconcileConversationGeneration({ ...address, agent: { id: "agent-1", conversation_id: address.sub,
+      thread_id: `replacement-${revision}`, thread_generation_revision: revision } });
+    const rows = (await readCached(address)).value.items.map(({ data }) => data);
+    expect(rows.map(({ body, retired_secret_names }) => [body, retired_secret_names])).toEqual([
+      ["use the key", ["API_KEY"]], ["older", ["the secret"]],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("sec_");
+  }
+});
+
 it("keeps text staged after its generation was retired out of the new thread's send queue", async () => {
   const old = { ...address, threadId: "thread:conversation-1" };
   const agent = { id: "agent-1", owner_id: address.entityId, conversation_id: address.sub,

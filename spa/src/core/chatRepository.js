@@ -11,6 +11,7 @@ import { uiAddress, watchUiState } from "./localUiState.js";
 import { deleteUiDraftsIfUnwritten, readUiRecord, writeUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
+import { isSecretPlaceholder, placeholderOfStaged, secretPlaceholder } from "./secretPlaceholder.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
 import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost, restartUndeliveredPost } from "./conversationCache.js";
 import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
@@ -161,6 +162,7 @@ const storedAttachments = (attachments = [], includeIds = true) => attachments.m
   status: attachment.status === "uploading" ? "failed" : attachment.status,
   descriptor: attachment.descriptor || null,
   error: attachment.status === "uploading" ? "Attach this file again" : attachment.error || "",
+  ...(attachment.kind ? { kind: attachment.kind } : {}),
   ...(includeIds && attachment.draftAttachmentId ? { draftAttachmentId: attachment.draftAttachmentId } : {}),
 }));
 const draftAttachmentIds = new WeakMap();
@@ -182,9 +184,14 @@ const draftAttachmentsForMessage = (attachments) => attachments.map((attachment)
     ? storedAttachments([attachment], false)[0]
     : { name: attachment.name ?? attachment.filename, size: attachment.size, mime: attachment.mime,
       status: "ready", descriptor: attachment, error: "" });
-const attachAgain = (attachment) => ({
+const attachAgain = (attachment) => isSecretPlaceholder(attachment) ? attachment : ({
   ...attachment, status: "failed", descriptor: null, error: "The conversation changed. Attach this file again.",
 });
+const attachmentsOfFailedRow = ({ attachments, retired_post_thread_id, retired_secret_names }) => {
+  const files = draftAttachmentsForMessage(attachments || []);
+  if (!retired_post_thread_id) return files;
+  return [...files.map(attachAgain), ...(retired_secret_names || []).map((name) => secretPlaceholder(name))];
+};
 
 const generationDraftParts = (parts, key) => parts.map(part => part.id === "legacy" ? { ...part, id: key } : part);
 
@@ -414,6 +421,7 @@ class ChatController {
   // A retry keeps its claim even when delivery replaces the operation record.
   #retryingRecoveries = new Set();
   #draftSuccessor = null;
+  #carrying = null;
   #draftRetired = false;
   #carriedFiles = new Map();
 
@@ -635,8 +643,8 @@ class ChatController {
     const carried = successor.#receiveGenerationDraft(this.#identity, this.#draft,
       this.#bodyParts.length ? this.#bodyParts : draftBodyParts(this.#draft));
     if (!this.#cacheDraft) return;
-    if (!this.#draftRead) {
-      void successor.carrySavedDraft(this.#identity).catch(() => {});
+    if (!this.#draftRead || this.#carrying) {
+      void Promise.resolve(this.#carrying).then(() => successor.carrySavedDraft(this.#identity)).catch(() => {});
       return;
     }
     const address = this.#repository.draftAddress(this.#identity);
@@ -663,15 +671,26 @@ class ChatController {
     }
     if (this.#draftRetired) return;
     const key = storedControllerKey(previous);
-    const attachments = (source.attachments || []).map((attachment, index) => attachAgain({
+    const files = (source.attachments || []).map((attachment, index) => attachAgain({
       ...attachment, draftAttachmentId: attachment.draftAttachmentId || JSON.stringify([key, index]),
     }));
+    const attachments = [...files, ...savedSecretsOf(source).map(placeholderOfStaged)];
     if (!parts.length && !attachments.length) return true;
     const join = { id: key, generation: true, clearMarker: this.#repository.clearMarkerAddress(previous), parts: generationDraftParts(parts, key),
       draft: { attachments: storedAttachments(attachments), secrets: [], viewing_context: draftContext(source) } };
-    if (this.#cacheDraft) return this.#commitCarriedDraft(join, attachments);
+    if (this.#cacheDraft) return this.#holdForCarry(this.#commitCarriedDraft(join, attachments));
     if (!stored) this.#paintCarriedDraft(join, attachments);
     return false;
+  }
+
+  /** The next repair can land while an earlier draft is still being saved here.
+   *  It waits for that draft, and so does the store it is written to. */
+  #holdForCarry(committing) {
+    const carrying = Promise.allSettled([this.#carrying, committing]).then(() => {
+      if (this.#carrying === carrying) this.#carrying = null;
+    });
+    this.#carrying = carrying;
+    return committing;
   }
 
   async #commitCarriedDraft(join, attachments) {
@@ -1107,10 +1126,9 @@ class ChatController {
     await this.#cacheDraft?.flush();
     const address = this.#repository.draftAddress(this.identity);
     const held = await this.#readStoredDraft(address);
-    const attachments = draftAttachmentsForMessage(row.attachments || []);
     const restored = {
       body: row.body || "",
-      attachments: row.retired_post_thread_id ? attachments.map(attachAgain) : attachments,
+      attachments: attachmentsOfFailedRow(row),
       viewing_context: row.viewing_context || null,
     };
     if (this.#alreadyRestoredFailedDraft(row, restored, held)) return;
@@ -1615,6 +1633,10 @@ class ChatController {
   /** Words still waiting for the saved draft leave with it, once it is read. */
   #releaseDraftCache({ discardDraft }) {
     const writer = this.#cacheDraft;
+    if (this.#draftSuccessor && this.#carrying) {
+      void this.#carrying.then(() => writer.dispose({ flushPending: false }));
+      return;
+    }
     if (this.#joining && !discardDraft) {
       void writer.ready.catch(() => {}).then(() => {
         this.#endJoin();

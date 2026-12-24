@@ -7807,8 +7807,9 @@ as can happen after restoring or replacing a bridge store. The browser keeps
 its generation checks until the bridge supplies ordered evidence.
 
 When repair advances a conversation, the open composer carries its unsent
-words to the current generation. Files retain their names and need upload to
-the new thread before Send. A deliberate clear discards the draft in every tab
+words to the current generation. Files and secrets retain their names and need
+attaching to the new thread before Send; a secret staged for the old thread is
+never sent to the new one. A deliberate clear discards the draft in every tab
 of that browser: a marker saved before the request stops any tab carrying it,
 and only a refused clear removes the marker. Another device cannot tell a clear
 from a repair, so unsent words typed there move to its composer for the new

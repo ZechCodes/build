@@ -7,6 +7,7 @@ import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { retireConversationFeed } from "./conversationFeedReset.js";
 import { notePush } from "./pushFence.js";
+import { UNNAMED_SECRET } from "./secretPlaceholder.js";
 import { isProvisionalItem } from "./thread.js";
 
 export { conversationResetSupportAddress, rememberConversationResetSupport } from "./conversationResetSupport.js";
@@ -187,9 +188,11 @@ const isPendingLocalMessage = (item) => isProvisionalItem(item) && pendingDelive
 /** Keep the reader's recoverable words in the cache, with no transport grant.
  * Neither opening the new thread nor a late receipt can submit this row. */
 export function retireLocalPost(item, previousThreadId) {
-  const { local_post, legacy_post: _legacy, secret_ids: _secrets, ...data } = item.data;
+  const { local_post, legacy_post: _legacy, secret_ids, ...data } = item.data;
+  const secretNames = data.retired_secret_names || local_post?.secret_names || (secret_ids || []).map(() => UNNAMED_SECRET);
   const deliveryStatus = uncertainOldPost(data, local_post) ? "uncertain" : "failed";
   return { ...item, data: { ...data, sequence: null, delivery_status: deliveryStatus,
+    ...(secretNames.length ? { retired_secret_names: secretNames } : {}),
     retired_post_thread_id: data.retired_post_thread_id || previousThreadId } };
 }
 

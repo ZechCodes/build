@@ -15,7 +15,9 @@ const message = (body, sequence = 1) => ({ type: "message", data: {
   id: body, sequence, role: "agent", body, created_at: "2026-12-24T01:00:00Z",
 } });
 
-async function installFixture({ records, before, version, changed, reverse, ownsSync = true }) {
+const SECRET_CAPABILITIES = ["message_context", "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents"];
+
+async function installFixture({ records, before, version, changed, reverse, ownsSync = true, secretDraft, secretCapabilities = [] }) {
   const { app, cache, contexts, events, recovery, rail } = window.__layoutModules;
   const deviceId = "fixture-device";
   const entityId = "owner-1", projectId = "proj-1", workspaceId = "workspace-1";
@@ -43,7 +45,7 @@ async function installFixture({ records, before, version, changed, reverse, owns
       const request = { version, method, params };
       calls.push(request);
       if (method === "session.hello") return { api_version: version, bridge_epoch: version, push_events: true,
-        capabilities: ["bridge.epoch", "sync.device", "sync.projectTasks", "sync.task", "changes.subscriptions", "conversation.reset",
+        capabilities: ["bridge.epoch", "sync.device", "sync.projectTasks", "sync.task", "changes.subscriptions", "conversation.reset", ...secretCapabilities,
           ...(version === "3.62.0" ? ["inbox.snooze", "inbox.completeChat"] : [])] };
       if (method === "sync.snapshot") return { ...opening, scope: params.scope,
         watermark: revision, cursor: revision, consistency: "leased", lease: { id: "lease", expires_at_ms: Date.now() + 60_000 }, records: fresh() };
@@ -97,6 +99,7 @@ async function installFixture({ records, before, version, changed, reverse, owns
       contexts.adoptBridgeSelection(context, selection, adapter);
       return adapter;
     } });
+    if (secretDraft) contexts.contextFor(deviceId).chatRepository.configureCapabilities({ api_version: version, capabilities: secretCapabilities });
     await recovery.captureScopedSync(deviceId);
   };
   if (!(await cache.readCached(thread))) {
@@ -113,9 +116,15 @@ async function installFixture({ records, before, version, changed, reverse, owns
         knownTotalItems: 1, activityDigests: [], olderItemsRemain: false },
     ], { notify: false });
   }
+  const { chatRepository, secretMetadataCache, cacheScope } = contexts.contextFor(deviceId);
+  if (secretDraft) {
+    chatRepository.controller({ entityId, agentId: "agent-1", conversationId: "agent-1", threadId: "thread-1",
+      threadGenerationRevision: "1" }).writeDraft(secretDraft);
+  }
   const mountedRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "workspace", deviceId, projectId, workspaceId, entityId, openAgentId: "agent-1",
     hosted: true, call: (method, params) => server.call(method, params),
+    ...(secretDraft ? { chatRepository, secretMetadataCache, cacheScope } : {}),
   });
   window.chatFixture = { calls, connect, releasePage: () => pageGate.resolve(), releaseRoster: () => rosterGate.resolve(),
     blockPosts: () => { postGate = Promise.withResolvers(); },
@@ -144,11 +153,11 @@ async function installFixture({ records, before, version, changed, reverse, owns
   }) };
 }
 
-async function mountChat(page, basePath, version, changed, reverse = false, ownsSync = true) {
+async function mountChat(page, basePath, version, changed, reverse = false, ownsSync = true, secrets = {}) {
   await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
   await loadChatOverviewModules(page, basePath, modules);
   await page.evaluate(standHostedLayout);
-  await page.evaluate(installFixture, { records: deviceRecords(), before: message("Cached history before upgrade"), version, changed, reverse, ownsSync });
+  await page.evaluate(installFixture, { records: deviceRecords(), before: message("Cached history before upgrade"), version, changed, reverse, ownsSync, ...secrets });
 }
 
 async function send(page, body) {
@@ -340,6 +349,64 @@ it("preserves a refused file draft when a stale roster catches up", async () => 
       .map(({ params }) => [params.body, params.thread_id, params.attachments.map(({ path }) => path)]))).toEqual([
       ["See the notes", "thread-2", ["uploads/thread-2/notes.txt"]],
     ]);
+  });
+}, 90_000);
+
+const secret = {
+  secret_id: "sec_1", request_id: "11111111-1111-4111-8111-111111111111", name: "API_KEY", ttl_seconds: null,
+  created_at: 1, attached_at: null, expires_at: null, revoked_at: null, revision: 1, status: "staged",
+  grant: { scope: "environment", environment_id: "fixture-device" },
+  scope: { owner_id: "owner-1", conversation_id: "agent-1", generation: "thread-1", draft_id: null },
+};
+
+async function mountSecretDraft(page, basePath, body) {
+  await mountChat(page, basePath, "3.61.0", false, false, true,
+    { secretDraft: { body, secrets: [secret] }, secretCapabilities: SECRET_CAPABILITIES });
+  await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+  await expect.poll(() => page.locator("#agent-rail .secret-chip").count()).toBe(1);
+}
+
+const secretToAttachAgain = (page) => page.getByRole("button", { name: "Attach API_KEY again", exact: true });
+const removeSecret = async (page) => {
+  await secretToAttachAgain(page).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+};
+const secretPosts = (page) => page.evaluate(() => window.chatFixture.calls.filter(({ method }) => method === "thread.post")
+  .map(({ params }) => [params.body, params.thread_id, params.secret_ids || []]));
+
+it.each(["Use the key I attached", ""])("asks for a drafted secret again before sending to the current thread (words: %j)", async (body) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountSecretDraft(page, basePath, body);
+    await advanceThread(page);
+    await expect.poll(() => secretToAttachAgain(page).isVisible()).toBe(true);
+    expect(await draft(page).inputValue()).toBe(body);
+    await draft(page).press("End");
+    await page.keyboard.insertText("!");
+    await page.locator("#railsend").click();
+    await expect.poll(() => page.getByText("Attach API_KEY again or remove it.", { exact: true }).isVisible()).toBe(true);
+    expect(await secretPosts(page)).toEqual([]);
+    await removeSecret(page);
+    await page.locator("#railsend").click();
+    await expect.poll(() => secretPosts(page)).toEqual([[`${body}!`, "thread-2", []]]);
+  });
+}, 90_000);
+
+it("asks for an old message's secret again when it is edited in the current thread", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountSecretDraft(page, basePath, "Use the key I attached");
+    await page.evaluate(() => window.chatFixture.losePostReply());
+    await page.locator("#railsend").click();
+    await expect.poll(() => page.getByText("Delivery uncertain", { exact: true }).count()).toBeGreaterThan(0);
+    const original = [["Use the key I attached", "thread-1", ["sec_1"]]];
+    expect(await secretPosts(page)).toEqual(original);
+    await advanceThread(page);
+    await expect.poll(() => page.getByText("Attach API_KEY again to send.", { exact: true }).isVisible()).toBe(true);
+    await deliveryActions(page).getByRole("button", { name: "Edit" }).click();
+    await expect.poll(() => draft(page).inputValue()).toBe("Use the key I attached");
+    await secretToAttachAgain(page).waitFor({ timeout: 5000 });
+    await page.locator("#railsend").click();
+    await expect.poll(() => page.getByText("Attach API_KEY again or remove it.", { exact: true }).isVisible()).toBe(true);
+    expect(await secretPosts(page)).toEqual(original);
   });
 }, 90_000);
 

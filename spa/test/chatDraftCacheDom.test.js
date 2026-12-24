@@ -197,3 +197,61 @@ describe("a draft another view still holds when the reader clears the conversati
     expect(await draftAfterClear(async () => { throw new Error("Agent is busy"); })).toContain("old words");
   });
 });
+
+describe("a draft carried through repairs", () => {
+  const generation = (revision) => ({ entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1",
+    threadId: `thread-${revision}`, threadGenerationRevision: revision });
+  const secret = {
+    secret_id: "sec_1", request_id: "11111111-1111-4111-8111-111111111111", name: "API_KEY", ttl_seconds: null,
+    grant: { scope: "environment", environment_id: "device-1" },
+    scope: { owner_id: "run-1", conversation_id: "conversation-1", generation: "thread-1", draft_id: null },
+    created_at: 1, attached_at: null, expires_at: null, revoked_at: null, revision: 1, status: "staged",
+  };
+  const attachAgain = { kind: "secret", name: "API_KEY", status: "failed", descriptor: null,
+    error: "The conversation changed. Attach this secret again." };
+
+  async function openRepository() {
+    vi.resetModules();
+    globalThis.indexedDB = new IDBFactory();
+    globalThis.IDBKeyRange = IDBKeyRange;
+    const { createChatRepository } = await import("../src/core/chatRepository.js");
+    const { readUiRecord } = await import("../src/core/localUiStore.js");
+    const repository = createChatRepository({ scope: { deviceId: "device-1" }, call: vi.fn() });
+    const saved = async (revision) => (await readUiRecord(repository.draftAddress(generation(revision))))?.value;
+    const repairTo = (revision) => repository.observeThreadGeneration("conversation-1", `thread-${revision}`, revision);
+    return { repository, saved, repairTo };
+  }
+
+  it.each([["beside words", "Use the key"], ["on its own", ""]])("asks for a secret %s again", async (_, body) => {
+    const { repository, saved, repairTo } = await openRepository();
+    repository.controller(generation(1)).writeDraft({ body, secrets: [secret] });
+    await vi.waitFor(async () => expect((await saved(1))?.secrets).toHaveLength(1));
+
+    repairTo(2);
+    const current = repository.controller(generation(2));
+    await vi.waitFor(() => expect(current.readDraft()).toMatchObject({ body, secrets: [], attachments: [attachAgain] }));
+    await vi.waitFor(async () => expect(await saved(1)).toBeUndefined());
+    expect(JSON.stringify((await saved(2)).secrets)).toBe("[]");
+
+    repairTo(3);
+    await vi.waitFor(() => expect(repository.controller(generation(3)).readDraft())
+      .toMatchObject({ body, secrets: [], attachments: [attachAgain] }));
+    repository.dispose();
+  });
+
+  // The gaps span the whole save that the first repair starts.
+  it.each([0, 6, 10, 14, 18, 20, 22, 26])("keeps the words when a second repair lands %i ticks after the first", async (gap) => {
+    const { repository, saved, repairTo } = await openRepository();
+    repository.controller(generation(1)).writeDraft({ body: "Half-typed words" });
+    await vi.waitFor(async () => expect((await saved(1))?.body).toBe("Half-typed words"));
+
+    repairTo(2);
+    for (let tick = 0; tick < gap; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    repairTo(3);
+    await vi.waitFor(() => expect(repository.controller(generation(3)).readDraft().body).toBe("Half-typed words"));
+    await vi.waitFor(async () => expect((await saved(3))?.body).toBe("Half-typed words"));
+    await vi.waitFor(async () => expect([await saved(1), await saved(2)]).toEqual([undefined, undefined]));
+    expect(repository.controller(generation(3)).readDraft().body).toBe("Half-typed words");
+    repository.dispose();
+  });
+});

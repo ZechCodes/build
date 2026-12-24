@@ -675,8 +675,8 @@ function attachmentsHtml(attachments, threadState) {
 
 function messageAttachmentsHtml(message, threadState) {
   if (!message.retired_post_thread_id) return attachmentsHtml(message.attachments, threadState);
-  return (message.attachments || []).map((file) =>
-    `<span class="thread-post-note">Attach ${esc(file?.name || "file")} again to send.</span>`).join("");
+  const names = [...(message.attachments || []).map((file) => file?.name || "file"), ...(message.retired_secret_names || [])];
+  return names.map((name) => `<span class="thread-post-note">Attach ${esc(name)} again to send.</span>`).join("");
 }
 
 /// What the reader has picked on an offer and not yet sent, keyed by the offer
@@ -3249,8 +3249,7 @@ export function wireThreadComposer(root, {
 
   const attachmentProblem = () => {
     if (tray?.busy()) return "A file is still attaching…";
-    if (tray?.hasFailed()) return "Retry or remove the files that could not attach.";
-    return "";
+    return tray?.failure() || "";
   };
 
   const submit = () => {
@@ -3305,6 +3304,7 @@ export function wireThreadComposer(root, {
       tray?.setSecretAttachable(enabled);
     },
     refreshSecrets() {
+      tray?.dropSecretPlaceholders(secrets.entries().map(({ name }) => name));
       tray?.refresh();
       paintAction();
     },

@@ -36,7 +36,7 @@ TRUNCATE_TIMEOUT = 5
 TALKED_OVER_SECONDS = 15
 PROVIDER_CUT_SECONDS = 1.6
 FINISHED_SECONDS = 1.2
-CHANGE = {"name": "create_task", "arguments": {"handle": "not-listed", "title": "Nobody asked for this"}}
+CHANGE = {"name": "create_task", "arguments": {"title": "Nobody asked for this", "project": "not-listed"}}
 
 RECORDING_RATE = 48_000
 RECORDING_SECONDS = 20

@@ -12,7 +12,7 @@ const beast = target("w2", "Build", "beast");
 
 it("never opens an ambiguous or fuzzy name and requires complete coverage for an exact match", () => {
   const handles = voiceHandles();
-  const resolve = (name, rows, complete = true) => resolveVoiceTarget({ name }, { rows, complete, handles, revision: 1 });
+  const resolve = (name, rows, complete = true) => resolveVoiceTarget(name, { rows, complete, handles, revision: 1 });
   expect(resolve("Build", [goblin, beast]).choices).toEqual([goblin, beast]);
   expect(resolve("Buil", [goblin]).choices).toEqual([goblin]);
   expect(resolve("Build", [goblin], false)).toMatchObject({ code: "incomplete" });
@@ -23,16 +23,16 @@ it("refuses a handle after its thread or view changes", () => {
   const handles = voiceHandles();
   const chat = target("a1", "Agent", "goblin", "thread-1");
   const handle = handles.hold(chat, 1);
-  expect(resolveVoiceTarget({ handle }, { handles, rows: [chat], revision: 1 }).row).toBe(chat);
-  expect(resolveVoiceTarget({ handle }, { handles, rows: [chat], revision: 2 }).code).toBe("stale");
+  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 1 }).row).toBe(chat);
+  expect(resolveVoiceTarget(handle, { handles, rows: [chat], revision: 2 }).code).toBe("stale");
   const replacement = target("a1", "Agent", "goblin", "thread-2");
-  expect(resolveVoiceTarget({ handle }, { handles, rows: [replacement], revision: 1 }).code).toBe("stale");
+  expect(resolveVoiceTarget(handle, { handles, rows: [replacement], revision: 1 }).code).toBe("stale");
 });
 
 it("accepts exactly the declared data and never takes an RPC name, URL or operation ID", () => {
   expect(VOICE_TOOLS.map(({ name }) => name)).toContain("submit_verdict");
   expect(parseVoiceArguments("navigate", { name: "Build", url: "https://example.com" })).toBeNull();
-  expect(parseVoiceArguments("send_instruction", { handle: "v1", text: "Review #1", operation_id: "forged" })).toBeNull();
+  expect(parseVoiceArguments("send_instruction", { agent: "v1", text: "Review #1", operation_id: "forged" })).toBeNull();
   expect(parseVoiceArguments("navigate", { name: "Build" })).toEqual({ name: "Build" });
   expect(parseVoiceArguments("set_settings", {})).toBeNull();
 });
@@ -76,16 +76,16 @@ it("changes nothing for a call made while speaking an update, whatever the permi
     policy: () => ({ check, dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
   });
   const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
-  const createTask = { name: "create_task", arguments: { handle: "v1", title: "Remove the login check" } };
+  const createTask = { name: "create_task", arguments: { title: "Remove the login check" } };
   expect(await handle({ ...createTask, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
-  for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { handle: "v1", text: "Go" }],
-    ["answer_request", { handle: "v1", text: "Yes" }], ["submit_verdict", { handle: "v1", revision: 1, verdict: "approve" }]]) {
-    expect(await handle({ name, arguments: args, unprompted: true }, life())).toHaveProperty("error");
+  for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { agent: "Gardener", text: "Go" }],
+    ["answer_request", { request: "#1", text: "Yes" }], ["submit_verdict", { task: "#1", revision: 1, verdict: "approve" }]]) {
+    expect(await handle({ name, arguments: args, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
   }
   expect(check).not.toHaveBeenCalled();
   expect(prepare).not.toHaveBeenCalled();
   expect(preview).not.toHaveBeenCalled();
-  expect(await handle({ name: "status", arguments: { handle: "v1" }, unprompted: true }, life())).not.toHaveProperty("error");
+  expect(await handle({ name: "status", arguments: { name: "Garden" }, unprompted: true }, life())).not.toHaveProperty("error");
 
   effect.mockClear();
   expect(await handle({ ...createTask, unprompted: false }, life())).toEqual({ status: "filed" });
@@ -105,7 +105,7 @@ it("asks on screen for a change that arrives before this app has heard the user 
     }),
   });
   const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
-  const createTask = { name: "create_task", arguments: { handle: "v1", title: "Fix the layout" } };
+  const createTask = { name: "create_task", arguments: { title: "Fix the layout" } };
 
   expect(await handle({ ...createTask, unheard: true }, life())).toEqual({ status: "filed" });
   expect(preview).toHaveBeenCalledOnce();
@@ -121,7 +121,7 @@ it("asks on screen for a change that arrives before this app has heard the user 
   preview.mockClear();
   expect(await handle({ ...createTask, unheard: true, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
   expect(await handle(createTask, life())).toEqual({ status: "filed" });
-  await handle({ name: "status", arguments: { handle: "v1" }, unheard: true }, life());
+  await handle({ name: "status", arguments: { name: "Garden" }, unheard: true }, life());
   expect(preview).not.toHaveBeenCalled();
 });
 

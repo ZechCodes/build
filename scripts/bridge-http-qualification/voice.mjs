@@ -290,8 +290,8 @@ async function speaksAnUpdateNobodyCanActOn(after) {
   console.log("PASS an update was spoken, and the change the model tried after it was refused");
 
   const asked = await providerEvent("answered", { session: 2, call: "call-3" });
-  assert.equal(typeof asked.output.error, "string", "the change names nothing the app listed");
-  assert.notEqual(asked.output.error, "user_must_ask");
+  assert.ok(["no_exact_match", "incomplete"].includes(asked.output.error),
+    `the app looked for the project named, which is not listed: ${JSON.stringify(asked.output)}`);
   console.log(`PASS the same change is considered once the person has spoken (${asked.output.error})`);
 }
 

@@ -265,7 +265,7 @@ const asksFor = (text) => ({ kind: "conversation.item.create",
 
 describe("spoken updates on a peer", () => {
   const FINISHED = "Read this sentence aloud exactly as written: Task 7 is finished.";
-  const createTask = { name: "create_task", arguments: { handle: "v1", title: "Nobody asked for this" } };
+  const createTask = { name: "create_task", arguments: { title: "Nobody asked for this" } };
   const running = [];
   afterEach(() => { for (const stop of running.splice(0)) stop(); });
 

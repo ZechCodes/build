@@ -78,7 +78,8 @@ import { notifyCommandFailure } from "./commandRefusal.js";
 import { createTaskHeader } from "./trackerTaskHeader.js";
 import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
 import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
-import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
+import { taskMetadataEditsAddress } from "./taskMetadataEdits.js";
+import { createTaskMetadataActions } from "./taskMetadataActions.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
@@ -295,15 +296,12 @@ export function mountTaskPage(host, options) {
     busy: bodyWrites.busy,
     save: bodyWrites.save,
   });
-  const update = (field, whatFailed) => (value) => write({ field, value, ...(field === "status" ? { columns: state.columns } : {}) }, whatFailed);
   const header = createTaskHeader({
     scope: { ...secretFormScope, onEdgesChanged: () => void refresh() },
     catalog: state.catalog, refreshCatalog: state.refreshCatalog,
     navigate: state.navigate,
     actions: {
-      status: update("status", "Could not move this task"),
-      priority: update("priority", "Could not set the priority"),
-      labels: (label, present) => write({ field: "labels", label, present }, "Could not set the labels"),
+      ...createTaskMetadataActions({ state, readOnly: () => archiveView.readOnly(), dispatch: dispatchMetadata }),
       subtasks: subtasks.open,
       editBody: (opener) => { if (!archiveView.readOnly()) bodyEditor.open(opener); },
     },
@@ -1222,16 +1220,6 @@ export function mountTaskPage(host, options) {
       // can still be required after the write's own read completes.
       if (!state.disposed) void readContentHeader();
     }
-  }
-
-  function write(edit, whatFailed) {
-    if (archiveView.readOnly()) return Promise.resolve(false);
-    const owner = captureTaskAction(state);
-    return enqueueTaskMetadataEdit({
-      owner, base: taskAddress(owner.deviceId, owner.projectId, owner.taskId), edit,
-      dispatch: dispatchMetadata,
-      onFailure: (error) => { if (!state.disposed) notifyError(whatFailed, messageOf(error)); },
-    });
   }
 
   /// What a comment would carry, or null when there is nothing to send yet.

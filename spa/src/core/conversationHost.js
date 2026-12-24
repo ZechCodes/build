@@ -248,7 +248,9 @@ function mountTask(row, context, projectOrigin) {
   releaseChat({ preserveRoute: Boolean(projectOrigin) });
   // The discussion refuses changes while its own project is archived, whatever
   // page stands beside it.
-  const lock = mountArchivedProjectLock($("#task-chat"), { deviceId: row.deviceId, projectId: row.projectId });
+  const lock = mountArchivedProjectLock($("#task-chat"), {
+    deviceId: row.deviceId, projectId: row.projectId, onArchiveChanged: () => task?.chat.feedMoved(),
+  });
   const mounted = { key: row.key, row, projectOrigin, chat: null, snapshot: null, header: headerFor(), visible: detailShown(), stopFeed: null, lock };
   mounted.stopFeed = subscribeFeed((snapshot) => {
     mounted.snapshot = snapshot;
@@ -268,6 +270,9 @@ function mountTask(row, context, projectOrigin) {
     readOnly: lock.readOnly,
     onBack: closeConversation,
     onOpenInProject: openInProject,
+    navigate: openInProject,
+    catalog: () => context.modelCatalog(),
+    refreshCatalog: () => context.refreshModelCatalog(),
   });
   task = mounted;
   fillTaskHeaderSlot();

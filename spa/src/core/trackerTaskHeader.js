@@ -48,8 +48,9 @@ function moreMenu(task, { canEditBody, review, subtaskSupport }, request) {
 }
 
 const hasPriority = (task) => Boolean(task.priority && task.priority !== "none");
+const priorityWords = (task) => (hasPriority(task) ? priorityLabel(task.priority) : "No priority");
 const priorityChip = (task) =>
-  `<button type="button" class="task-meta-chip task-meta-priority" data-task-priority-chip aria-label="Priority: ${esc(priorityLabel(task.priority))}" aria-haspopup="dialog">${esc(priorityLabel(task.priority))}</button>`;
+  `<button type="button" class="task-meta-chip task-meta-priority" data-task-priority-chip aria-label="Priority: ${esc(priorityWords(task))}" aria-haspopup="dialog">${esc(priorityWords(task))}</button>`;
 
 export function taskMetaHtml(task, context, live) {
   return `<div class="task-meta" role="group" aria-label="Task metadata">
@@ -72,10 +73,12 @@ export function taskHeaderActionsHtml(task, context) {
   </div>`;
 }
 
-function syncPriority(button, before, task) {
-  if (!hasPriority(task)) { button.remove(); return; }
+/** The page leaves out a priority nobody set; the chat keeps the chip as the
+ *  way to set one. */
+function syncPriority(button, before, task, { keepPriority }) {
+  if (!keepPriority && !hasPriority(task)) { button.remove(); return; }
   if (!button.parentElement) before.before(button);
-  const label = priorityLabel(task.priority);
+  const label = priorityWords(task);
   if (button.textContent !== label) button.textContent = label;
   button.setAttribute("aria-label", `Priority: ${label}`);
 }
@@ -139,7 +142,7 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       status.update(statusMenu(task, context));
       status.button.disabled = Boolean(context.readOnly);
       syncActions(task, context);
-      syncPriority(priority, labels, task);
+      syncPriority(priority, labels, task, context);
       patchList(labels, task.labels || [], {
         keyOf: (label) => label,
         render: labelChip,
@@ -148,7 +151,7 @@ export function mountTaskHeader(host, { openInfo, openPicker, changeStatus, choo
       assignee.setAttribute("aria-label", `Assignee: ${taskAssigneeName(task, context)}`);
       assignee.disabled = Boolean(context.readOnly);
       patchInnerHtml(assignee, assigneeChipContents(task, context));
-      patchParts(linksHost, links, [{ name: "links", html: taskHeaderLinksHtml(task, context) }]);
+      if (linksHost) patchParts(linksHost, links, [{ name: "links", html: taskHeaderLinksHtml(task, context) }]);
     },
     prepareScrollLayout(collapsed) {
       const active = host.ownerDocument.activeElement;

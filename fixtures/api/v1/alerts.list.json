@@ -1,0 +1,444 @@
+{
+  "method": "alerts.list",
+  "since": "3.69.0",
+  "params": {
+    "project_id": "proj-1"
+  },
+  "result": {
+    "alerts": [
+      {
+        "id": "al-41",
+        "revision": 418,
+        "kind": "ask",
+        "state": "open",
+        "source": {
+          "kind": "task",
+          "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "number": 12,
+          "comment_id": "tc-41"
+        },
+        "place": {
+          "project_id": "proj-1",
+          "workspace_id": "ws-3f2a91c4",
+          "task_ids": [
+            "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+            "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+          ]
+        },
+        "title": "Kanban drag does not persist",
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+        },
+        "text": "Which boards should keep the new order?",
+        "options": [
+          {
+            "id": "option-1",
+            "label": "Project board"
+          },
+          {
+            "id": "option-2",
+            "label": "Workspace board"
+          },
+          {
+            "id": "option-3",
+            "label": "Archive"
+          }
+        ],
+        "selection": "multi",
+        "holder": {
+          "kind": "user"
+        },
+        "created_at": "2026-12-23T09:40:00Z"
+      },
+      {
+        "id": "al-40",
+        "revision": 415,
+        "kind": "update",
+        "state": "open",
+        "source": {
+          "kind": "agent",
+          "entity_id": "run-7",
+          "agent_id": "agent-1",
+          "message_id": "message-40"
+        },
+        "place": {
+          "project_id": "proj-1",
+          "workspace_id": "ws-3f2a91c4",
+          "agent_id": "agent-1"
+        },
+        "title": "Rail scroll",
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "text": "The preview deploy succeeded.",
+        "holder": {
+          "kind": "user"
+        },
+        "created_at": "2026-12-23T09:20:00Z"
+      },
+      {
+        "id": "al-39",
+        "revision": 411,
+        "kind": "ask",
+        "state": "open",
+        "source": {
+          "kind": "agent",
+          "entity_id": "run-7",
+          "agent_id": "agent-2",
+          "message_id": "message-39"
+        },
+        "place": {
+          "project_id": "proj-1",
+          "workspace_id": "ws-3f2a91c4",
+          "agent_id": "agent-2"
+        },
+        "title": "Flaky test fixer",
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "text": "Delete the quarantined test?",
+        "options": [
+          {
+            "id": "option-1",
+            "label": "Delete it"
+          },
+          {
+            "id": "option-2",
+            "label": "Keep it"
+          }
+        ],
+        "selection": "single",
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+        },
+        "created_at": "2026-12-23T09:10:00Z"
+      },
+      {
+        "id": "al-38",
+        "revision": 409,
+        "kind": "update",
+        "state": "open",
+        "source": {
+          "kind": "agent",
+          "entity_id": "run-9",
+          "agent_id": "agent-4"
+        },
+        "place": {
+          "project_id": "proj-1",
+          "agent_id": "agent-4"
+        },
+        "title": "Docs writer",
+        "raised_by": {
+          "kind": "build"
+        },
+        "text": "Docs writer stopped unexpectedly.",
+        "holder": {
+          "kind": "user"
+        },
+        "created_at": "2026-12-23T09:05:00Z"
+      },
+      {
+        "id": "al-37",
+        "revision": 402,
+        "kind": "ask",
+        "state": "open",
+        "source": {
+          "kind": "agent",
+          "entity_id": "run-project",
+          "agent_id": "project-1",
+          "message_id": "message-37"
+        },
+        "place": {
+          "project_id": "proj-1",
+          "agent_id": "project-1"
+        },
+        "title": "Project agent",
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "text": "What should the release be called?",
+        "holder": {
+          "kind": "user"
+        },
+        "created_at": "2026-12-23T09:01:00Z"
+      }
+    ],
+    "next_cursor": null,
+    "revision": 418
+  },
+  "errors": [
+    "invalid_params",
+    "internal",
+    "unsupported_feature"
+  ],
+  "examples": [
+    {
+      "params": {
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+        "states": [
+          "answered",
+          "cleared",
+          "withdrawn"
+        ],
+        "limit": 1
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-41",
+            "revision": 421,
+            "kind": "ask",
+            "state": "answered",
+            "source": {
+              "kind": "task",
+              "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+              "number": 12,
+              "comment_id": "tc-41"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4",
+              "task_ids": [
+                "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+              ]
+            },
+            "title": "Kanban drag does not persist",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+            },
+            "text": "Which boards should keep the new order?",
+            "options": [
+              {
+                "id": "option-1",
+                "label": "Project board"
+              },
+              {
+                "id": "option-2",
+                "label": "Workspace board"
+              },
+              {
+                "id": "option-3",
+                "label": "Archive"
+              }
+            ],
+            "selection": "multi",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T09:40:00Z",
+            "resolution": {
+              "by": {
+                "kind": "user"
+              },
+              "at": "2026-12-23T09:44:00Z",
+              "option_ids": [
+                "option-1",
+                "option-2"
+              ],
+              "text": "Leave the archive for now."
+            }
+          }
+        ],
+        "next_cursor": "synthetic-alerts-older-page",
+        "revision": 424
+      }
+    },
+    {
+      "params": {
+        "agent_id": "agent-4",
+        "states": [
+          "withdrawn"
+        ],
+        "cursor": "synthetic-alerts-older-page"
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-38",
+            "revision": 424,
+            "kind": "update",
+            "state": "withdrawn",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-9",
+              "agent_id": "agent-4"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "agent_id": "agent-4"
+            },
+            "title": "Docs writer",
+            "raised_by": {
+              "kind": "build"
+            },
+            "text": "Docs writer stopped unexpectedly.",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T09:05:00Z",
+            "resolution": {
+              "by": {
+                "kind": "build"
+              },
+              "at": "2026-12-23T09:47:00Z",
+              "reason": "condition_ended"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": 424
+      }
+    },
+    {
+      "params": {
+        "agent_id": "agent-1"
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-42",
+            "revision": 430,
+            "kind": "ask",
+            "state": "open",
+            "source": {
+              "kind": "task",
+              "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4F",
+              "number": 14,
+              "comment_id": "tc-42"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4",
+              "agent_id": "agent-1"
+            },
+            "title": "Rail scroll follow-up",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-1"
+            },
+            "text": "Fix this now or after the release?",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T10:05:00Z"
+          }
+        ],
+        "next_cursor": null,
+        "revision": 430
+      }
+    },
+    {
+      "params": {
+        "agent_id": "agent-6"
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-36",
+            "revision": 426,
+            "kind": "ask",
+            "state": "open",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-8",
+              "agent_id": "agent-6",
+              "message_id": "message-36"
+            },
+            "place": {
+              "project_id": "proj-1"
+            },
+            "title": "Migration helper",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-6"
+            },
+            "text": "Keep the old table for a week?",
+            "options": [
+              {
+                "id": "option-1",
+                "label": "Keep it"
+              },
+              {
+                "id": "option-2",
+                "label": "Drop it"
+              }
+            ],
+            "selection": "single",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T08:50:00Z",
+            "detached": {
+              "body": "Keep the old table for a week?\n\nThe copy is verified. Keeping it costs 2 GB; dropping it cannot be undone."
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": 426
+      }
+    },
+    {
+      "params": {
+        "agent_id": "agent-5",
+        "states": [
+          "withdrawn"
+        ]
+      },
+      "result": {
+        "alerts": [
+          {
+            "id": "al-35",
+            "revision": 425,
+            "kind": "update",
+            "state": "withdrawn",
+            "source": {
+              "kind": "agent",
+              "entity_id": "run-7",
+              "agent_id": "agent-5",
+              "message_id": "message-35"
+            },
+            "place": {
+              "project_id": "proj-1",
+              "workspace_id": "ws-3f2a91c4"
+            },
+            "title": "Log reader",
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-5"
+            },
+            "text": "The nightly job failed twice.",
+            "holder": {
+              "kind": "user"
+            },
+            "created_at": "2026-12-23T08:40:00Z",
+            "resolution": {
+              "by": {
+                "kind": "user"
+              },
+              "at": "2026-12-23T09:50:00Z",
+              "reason": "agent_removed"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": 426
+      }
+    },
+    {
+      "params": {},
+      "result": {
+        "alerts": [],
+        "next_cursor": null,
+        "revision": 0
+      }
+    }
+  ],
+  "notes": "Withheld until the bridge keeps levels and alerts: alerts.v1 is not in the greeting and the verb refuses with unsupported_feature. Filters combine; none means the whole device. Absent states means open. Alerts held by an owner are listed too. Alerts on finished tasks stay listed until they are resolved. An alert whose source is a task but whose place names an agent was raised on a muted task by the agent that filed it, so it counts in that agent's thread. agent_id filters on place.agent_id, or on the source when the thread is gone. An alert with detached outlived its agent: something other than the user removed it, so the whole message is in detached.body and source opens nothing. A page can hold fewer than limit to stay within the reply bound; follow next_cursor. Newest first."
+}

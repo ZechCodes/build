@@ -1,0 +1,1142 @@
+{
+  "notes": "Who holds a new alert, how an ask climbs, what removing an agent does, and when the agent holding an alert is told it lost it (held). bridge/src/alert.rs runs every case. owner is already resolved: the creator or filer, else the project agent (project-1), else null. above_owner is the owner's owner and so on, ending with the project agent.",
+  "routing": [
+    {
+      "case": "a thread at messages",
+      "alert": {
+        "raised_in": {
+          "level": "messages",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "messages",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a thread at alerts",
+      "alert": {
+        "raised_in": {
+          "level": "alerts",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "alerts",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a muted thread",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a muted project agent, which nobody owns",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": null
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": null
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a muted agent on a task at alerts: the task decides",
+      "alert": {
+        "raised_in": {
+          "level": "alerts",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "an agent at messages on a muted task: the task decides",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "messages",
+          "owner": "project-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a muted task the user filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "project-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "messages",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "self-owned: a watched agent on the muted task it filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "alerts",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "self-owned: a muted agent on the muted task it filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "push": false,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "self-owned: a muted project agent on the muted task it filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "project-1"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": null
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": false,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "an agent on the task it filed, at alerts: nothing to redirect",
+      "alert": {
+        "raised_in": {
+          "level": "alerts",
+          "owner": "agent-2"
+        },
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "agent-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "above the owner: the project agent on a review its worker filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "raiser_thread": {
+          "level": "messages",
+          "owner": null
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "above the owner: a muted project agent there",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "agent-1",
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": null
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": false,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "above the owner: a watched parent on a muted task its child filed",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "agent-1",
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "raiser_thread": {
+          "level": "alerts",
+          "owner": "project-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "above the owner: a muted parent there goes up, never down to its child",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "agent-1",
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "project-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "push": false,
+        "in_raiser_thread": true
+      }
+    },
+    {
+      "case": "an unrelated agent on that task still goes to the filer",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "agent-1",
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-3"
+        },
+        "raiser_thread": {
+          "level": "messages",
+          "owner": "project-1"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "an agent below the filer still goes to the filer",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "above_owner": [
+          "agent-1",
+          "project-1"
+        ],
+        "raised_by": {
+          "kind": "agent",
+          "agent_id": "agent-4"
+        },
+        "raiser_thread": {
+          "level": "muted",
+          "owner": "agent-2"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "Build reports a crash in a muted thread",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "build"
+        }
+      },
+      "route": {
+        "holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a review assigned to the user on a task muted by default",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "level_set_by": "build",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "build"
+        },
+        "assigned_to_user": true
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a review assigned to the user on a task its filer muted",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "level_set_by": "agent",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "build"
+        },
+        "assigned_to_user": true
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": true,
+        "in_raiser_thread": false
+      }
+    },
+    {
+      "case": "a review assigned to the user on a task the user muted",
+      "alert": {
+        "raised_in": {
+          "level": "muted",
+          "level_set_by": "user",
+          "owner": "agent-1"
+        },
+        "raised_by": {
+          "kind": "build"
+        },
+        "assigned_to_user": true
+      },
+      "route": {
+        "holder": {
+          "kind": "user"
+        },
+        "push": false,
+        "in_raiser_thread": false
+      }
+    }
+  ],
+  "comments": [
+    {
+      "case": "the filer comments on its own muted task while another agent holds it",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "audience": [
+          "agent-2"
+        ]
+      },
+      "agents": [
+        "agent-2"
+      ]
+    },
+    {
+      "case": "the filer's alert there goes up from its thread, and the holder is still told",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        },
+        "audience": [
+          "agent-2"
+        ],
+        "alert_holder": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        }
+      },
+      "agents": [
+        "agent-2",
+        "project-1"
+      ]
+    },
+    {
+      "case": "the holder comments and the owner also tracks the task",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "audience": [
+          "agent-2",
+          "agent-1",
+          "agent-3"
+        ]
+      },
+      "agents": [
+        "agent-1",
+        "agent-3"
+      ]
+    },
+    {
+      "case": "the holder raises an alert and the owner also tracks the task",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "audience": [
+          "agent-2",
+          "agent-1"
+        ],
+        "alert_holder": {
+          "kind": "agent",
+          "agent_id": "agent-1"
+        }
+      },
+      "agents": [
+        "agent-1"
+      ]
+    },
+    {
+      "case": "the holder comments and the owner is not on the task",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "audience": [
+          "agent-2"
+        ]
+      },
+      "agents": [
+        "agent-1"
+      ]
+    },
+    {
+      "case": "a plain comment at messages is not handed to the owner",
+      "comment": {
+        "task": {
+          "level": "messages",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "agent-2"
+        },
+        "audience": [
+          "agent-2",
+          "agent-3"
+        ]
+      },
+      "agents": [
+        "agent-3"
+      ]
+    },
+    {
+      "case": "the user's own comment is not handed to the owner",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-1"
+        },
+        "author": {
+          "kind": "user"
+        },
+        "audience": [
+          "agent-2"
+        ]
+      },
+      "agents": [
+        "agent-2"
+      ]
+    },
+    {
+      "case": "the project agent's plain comment on a review its worker filed still goes to the filer",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "audience": []
+      },
+      "agents": [
+        "agent-2"
+      ]
+    },
+    {
+      "case": "the project agent's alert there is not handed down to the filer",
+      "comment": {
+        "task": {
+          "level": "muted",
+          "owner": "agent-2"
+        },
+        "author": {
+          "kind": "agent",
+          "agent_id": "project-1"
+        },
+        "audience": [],
+        "alert_holder": {
+          "kind": "user"
+        }
+      },
+      "agents": []
+    }
+  ],
+  "chains": [
+    {
+      "case": "two muted agents, then a watched one",
+      "steps": [
+        {
+          "case": "agent-3 asks in its muted thread",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "agent-2"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-3"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "agent-2"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        },
+        {
+          "case": "agent-2 raises its own, muted too",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "agent-1"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "agent-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "agent-1"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        },
+        {
+          "case": "agent-1 is watched, so the user sees it",
+          "alert": {
+            "raised_in": {
+              "level": "messages",
+              "owner": "project-1"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-1"
+            },
+            "raiser_thread": {
+              "level": "messages",
+              "owner": "project-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "user"
+            },
+            "push": true,
+            "in_raiser_thread": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "a muted task, then a muted agent, ending at the project agent",
+      "steps": [
+        {
+          "case": "agent-3 asks on the muted task agent-2 filed",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "agent-2"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-3"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "agent-2"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        },
+        {
+          "case": "agent-2 is muted, created by the project agent",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "project-1"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "project-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "project-1"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        },
+        {
+          "case": "the project agent raises it",
+          "alert": {
+            "raised_in": {
+              "level": "messages",
+              "owner": null
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "project-1"
+            },
+            "raiser_thread": {
+              "level": "messages",
+              "owner": null
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "user"
+            },
+            "push": true,
+            "in_raiser_thread": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "the project agent is muted too",
+      "steps": [
+        {
+          "case": "agent-2 asks",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "project-1"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "project-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "project-1"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        },
+        {
+          "case": "the chain still ends with the user",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": null
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "project-1"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": null
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "user"
+            },
+            "push": false,
+            "in_raiser_thread": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "a muted agent on the muted task it filed",
+      "steps": [
+        {
+          "case": "it counts as raised in agent-2's thread, not handed back to agent-2",
+          "alert": {
+            "raised_in": {
+              "level": "muted",
+              "owner": "agent-2"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-2"
+            },
+            "raiser_thread": {
+              "level": "muted",
+              "owner": "agent-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "agent",
+              "agent_id": "agent-1"
+            },
+            "push": false,
+            "in_raiser_thread": true
+          }
+        },
+        {
+          "case": "agent-1 raises its own",
+          "alert": {
+            "raised_in": {
+              "level": "alerts",
+              "owner": "project-1"
+            },
+            "raised_by": {
+              "kind": "agent",
+              "agent_id": "agent-1"
+            },
+            "raiser_thread": {
+              "level": "alerts",
+              "owner": "project-1"
+            }
+          },
+          "route": {
+            "holder": {
+              "kind": "user"
+            },
+            "push": true,
+            "in_raiser_thread": false
+          }
+        }
+      ]
+    }
+  ],
+  "removal": [
+    {
+      "case": "the user removes the agent",
+      "source": {
+        "kind": "agent",
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "message_id": "message-39"
+      },
+      "removed": "agent-2",
+      "removed_by": {
+        "kind": "user"
+      },
+      "withdrawn": true
+    },
+    {
+      "case": "another agent removes it",
+      "source": {
+        "kind": "agent",
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "message_id": "message-39"
+      },
+      "removed": "agent-2",
+      "removed_by": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "withdrawn": false
+    },
+    {
+      "case": "automatic cleanup removes it",
+      "source": {
+        "kind": "agent",
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "message_id": "message-39"
+      },
+      "removed": "agent-2",
+      "removed_by": {
+        "kind": "build"
+      },
+      "withdrawn": false
+    },
+    {
+      "case": "the user removes the agent, but the alert is on a task",
+      "source": {
+        "kind": "task",
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+        "number": 12,
+        "comment_id": "tc-41"
+      },
+      "removed": "agent-2",
+      "removed_by": {
+        "kind": "user"
+      },
+      "withdrawn": false
+    },
+    {
+      "case": "the user removes the agent; another agent's thread",
+      "source": {
+        "kind": "agent",
+        "entity_id": "run-7",
+        "agent_id": "agent-3",
+        "message_id": "message-39"
+      },
+      "removed": "agent-2",
+      "removed_by": {
+        "kind": "user"
+      },
+      "withdrawn": false
+    }
+  ],
+  "held": [
+    {
+      "case": "the user answers it",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "user"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "the user clears it",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "user"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "the raiser takes it back",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "agent",
+        "agent_id": "agent-2"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "the user removes the agent whose thread it is in",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "user"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "Build's own condition ends",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "build"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "the user unmutes the agent or task, so it returns to the user",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "user"
+      },
+      "told": "agent-1"
+    },
+    {
+      "case": "the holder answers or clears it itself",
+      "holder": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "changed_by": {
+        "kind": "agent",
+        "agent_id": "agent-1"
+      },
+      "told": null
+    },
+    {
+      "case": "the raiser takes back an alert the user holds",
+      "holder": {
+        "kind": "user"
+      },
+      "changed_by": {
+        "kind": "agent",
+        "agent_id": "agent-2"
+      },
+      "told": null
+    }
+  ]
+}

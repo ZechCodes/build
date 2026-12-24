@@ -120,7 +120,8 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
     "term.list",
 ];
 
-const LEGACY_READ_METHODS: &[&str] = &["archived.list"];
+/// `alerts.list` moves to the SQL reads with its table (#424).
+const LEGACY_READ_METHODS: &[&str] = &["alerts.list", "archived.list"];
 
 const WRITE_METHODS: &[&str] = &[
     "environment.delete",
@@ -148,6 +149,8 @@ const WRITE_METHODS: &[&str] = &[
     "agent.interrupt",
     "agent.remove",
     "agent.start",
+    "alerts.answer",
+    "alerts.clear",
     "branch.dispatch",
     "branch.finish",
     "bridge.check_update",
@@ -161,6 +164,7 @@ const WRITE_METHODS: &[&str] = &[
     "changes.unsubscribe",
     "conversation.complete",
     "conversation.reset",
+    "conversation.set_level",
     "conversation.settings",
     "conversation.snooze",
     "conversation.unsnooze",
@@ -230,6 +234,7 @@ const WRITE_METHODS: &[&str] = &[
     "tasks.review.retryDelivery",
     "tasks.review.snapshot",
     "tasks.review.update",
+    "tasks.set_level",
     "tasks.snooze",
     "tasks.unsnooze",
     "tasks.unwatch",

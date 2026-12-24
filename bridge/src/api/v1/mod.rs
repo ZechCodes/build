@@ -35,7 +35,8 @@
 //!
 //! Families: [`board`] (`board.list`, `archived.list`, `project.*`,
 //! `capture.*`, `settings.*`, `models.list`), [`thread`] (`thread.*`,
-//! `agent.add/choose/remove`), [`changes`] (`changes.subscribe/unsubscribe`),
+//! `agent.add/choose/remove`), [`alerts`] (`alerts.*` and the `set_level`
+//! verbs), [`changes`] (`changes.subscribe/unsubscribe`),
 //! [`device_metrics`] (`device.metrics`, `device.metrics_history`),
 //! [`project_details`] (`project.activity`,
 //! `project.activity_commits`, `project.disk`, `project.measure_disk`),
@@ -50,6 +51,7 @@
 //! tracker — NOT `lifecycle`'s singular `task.*`, which is the retired plan
 //! flow).
 
+pub mod alerts;
 pub mod board;
 pub mod changes;
 pub mod device_metrics;
@@ -480,8 +482,9 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 21] {
+fn families() -> [&'static [(&'static str, Handler)]; 22] {
     [
+        alerts::methods(),
         board::methods(),
         environment::methods(),
         changes::methods(),

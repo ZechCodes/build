@@ -765,6 +765,10 @@ pub struct ThreadMessage {
     /// said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_options_of: Option<String>,
+    /// Since 3.69.0 (`alerts.v1`): the alert this message carries, as it
+    /// stands. Filled in when the message is read; never stored with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<Box<crate::alert::Alert>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

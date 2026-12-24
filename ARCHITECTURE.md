@@ -2052,11 +2052,20 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.68.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.69.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.69.0 settles the shapes for alerts and attention levels ahead of their
+  behaviour (#423): `alerts.list`, `alerts.answer`, `alerts.clear`,
+  `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
+  optional `level` and `alert` fields on the records that will carry them. All of
+  it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
+  `bridge/src/api/v1/alerts.rs` withholds: the verbs refuse as unsupported, no
+  record carries the fields and nothing is pushed. The manifest has 204
+  operations and the opening lists 199. The rules are in
+  [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
   the event `project.library_changed` (#410). Each method name is its
-  capability and each operation is optional, because older bridges have none;
-  the opening lists all 199. See
+  capability and each operation is optional, because older bridges have none.
+  The 3.68.0 opening listed 199 operations. See
   [Project pages and assets](#project-pages-and-assets).
   3.67.0 adds the Voice channel to a verified peer's greeting (#1909). See
   [Voice over WebRTC](#voice-over-webrtc-1909).

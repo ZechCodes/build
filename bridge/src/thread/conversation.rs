@@ -946,6 +946,7 @@ impl Thread {
             secrets: Vec::new(),
             options: Vec::new(),
             selected_options: Vec::new(),
+            alert: None,
             answers_options_of: None,
         }));
         self.last_message_sequence_summary = sequence;

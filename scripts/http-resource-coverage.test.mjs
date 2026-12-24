@@ -83,7 +83,8 @@ const metadataUses = {
     ["writes.progress",", \"writes.confirmed\" , [\"writes.progress\"] , \"bridge.restarting\" ,",eventTypesFingerprint],
     ["bridge.restarting",", \"writes.progress\" , [\"bridge.restarting\"] , \"webhooks.changed\" ,",eventTypesFingerprint],
     ["webhooks.changed",", \"bridge.restarting\" , [\"webhooks.changed\"] , \"project.library_changed\" ,",eventTypesFingerprint],
-    ["project.library_changed",", \"webhooks.changed\" , [\"project.library_changed\"] , ] )",eventTypesFingerprint],
+    ["project.library_changed",", \"webhooks.changed\" , [\"project.library_changed\"] , \"alerts.changed\" ,",eventTypesFingerprint],
+    ["alerts.changed",", \"project.library_changed\" , [\"alerts.changed\"] , ] )",eventTypesFingerprint],
     // This capability selects the WSS carrier.
     ["term.websocket",". has ( [\"term.websocket\"] ) ; }","9b25792f01ce809172a3cef251b079f5646e96934ad29f1f3f54ebbd039e88f2"],
     ["secrets.attachments",". has ( [\"secrets.attachments\"] ) , sealedUpload","7bb78ae88368517d4112053e77e2808e7e821ab9ff080f53624ae97b42fa3e7e"],
@@ -467,6 +468,7 @@ const sourceFingerprintParts = {
   // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
   // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
   // #410: project.library_changed is a push event; no request added.
+  // #423: alerts.changed is a push event; no request added.
   "core/bridgeApi/v1/index.js": ["dd7baa7e", "a92c31b5", "90c7c4d0", "8c750517", "bc45de3e", "5cdd9aa4", "ffa9f328", "a3ff8187"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -1779,7 +1781,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /199 explicit resource routes; generated artifacts current/);
+  assert.match(output, /204 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1806,7 +1808,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 199);
+  assert.equal(manifest.operations.length, 204);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

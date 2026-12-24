@@ -12,10 +12,34 @@
     "entity_id": "run-8c41d2f0",
     "run_id": "run-8c41d2f0"
   },
+  "examples": [
+    {
+      "params": {
+        "workspace_id": "ws-3f2a91c4",
+        "provider": "claude_code",
+        "model": "opus",
+        "effort": "high",
+        "level": "messages"
+      },
+      "result": {
+        "workspace_id": "ws-3f2a91c4",
+        "entity_id": "run-8c41d2f0",
+        "run_id": "run-8c41d2f0"
+      }
+    }
+  ],
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "params": [
+      "level"
+    ]
+  },
   "errors": [
     "not_found",
     "invalid_params",
     "conflict",
-    "internal"
+    "internal",
+    "unsupported_feature"
   ]
 }

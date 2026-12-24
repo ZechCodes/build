@@ -76,10 +76,77 @@
       "agent.turn_open"
     ]
   },
+  "examples": [
+    {
+      "params": {
+        "entity_id": "run-7",
+        "creation_id": "creation-12",
+        "name": "Rail scroll",
+        "provider": "codex",
+        "model": "gpt-5",
+        "effort": "high",
+        "level": "alerts"
+      },
+      "result": {
+        "entity_id": "run-7",
+        "created": true,
+        "agent": {
+          "id": "agent-2",
+          "conversation_id": "conversation-5",
+          "ordinal": 2,
+          "provider": "codex",
+          "model": "gpt-5",
+          "effort": "high",
+          "active_model": "gpt-5",
+          "state": "idle",
+          "unread_count": 0,
+          "read_through_sequence": 0,
+          "working": false,
+          "turn_open": false,
+          "choice_revision": 0,
+          "has_terminal": true,
+          "compact_at_tokens": 200000,
+          "can_interrupt": false,
+          "created_at": "2026-09-13T10:05:00Z",
+          "name": "Rail scroll",
+          "compaction": {
+            "configured": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "inherited": {
+              "tokens": 200000,
+              "source": {
+                "kind": "device"
+              }
+            },
+            "active": null,
+            "enforcement": "unsupported",
+            "reason": "active_policy_unknown",
+            "pending_change": null
+          },
+          "level": "alerts"
+        }
+      }
+    }
+  ],
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "params": [
+      "level"
+    ],
+    "fields": [
+      "agent.level"
+    ]
+  },
   "errors": [
     "not_found",
     "invalid_params",
     "conflict",
-    "internal"
+    "internal",
+    "unsupported_feature"
   ]
 }

@@ -21,6 +21,9 @@
       "agent_list",
       "agent_remove",
       "agent_start",
+      "alerts_answer",
+      "alerts_clear",
+      "alerts_list",
       "archived_list",
       "board_list",
       "branch_dispatch",
@@ -40,6 +43,7 @@
       "changes_unsubscribe",
       "conversation_complete",
       "conversation_reset",
+      "conversation_set_level",
       "conversation_settings",
       "conversation_snooze",
       "conversation_unsnooze",
@@ -173,6 +177,7 @@
       "tasks_review_snapshot",
       "tasks_review_update",
       "tasks_secretDetail",
+      "tasks_set_level",
       "tasks_snooze",
       "tasks_unsnooze",
       "tasks_unwatch",
@@ -335,6 +340,64 @@
         "source": "bridge/src/app/runtime/agents/endpoints.rs",
         "params": "legacy normalized by execution::Invocation",
         "result": "legacy wire result"
+      }
+    },
+    {
+      "method": "alerts.answer",
+      "operationId": "alerts_answer",
+      "verb": "PUT",
+      "path": "/v1/alerts/{alert_id}/answer",
+      "pathParams": [
+        "alert_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "AlertsAnswerParams",
+        "result": "AlertResolved"
+      }
+    },
+    {
+      "method": "alerts.clear",
+      "operationId": "alerts_clear",
+      "verb": "PUT",
+      "path": "/v1/alerts/{alert_id}/dismissal",
+      "pathParams": [
+        "alert_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "AlertsClearParams",
+        "result": "AlertResolved"
+      }
+    },
+    {
+      "method": "alerts.list",
+      "operationId": "alerts_list",
+      "verb": "POST",
+      "path": "/v1/alert-queries",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "AlertsListParams",
+        "result": "AlertsListed"
       }
     },
     {
@@ -695,6 +758,26 @@
         "source": "bridge/src/api/v1/thread.rs",
         "params": "ConversationResetParams",
         "result": "ConversationReset"
+      }
+    },
+    {
+      "method": "conversation.set_level",
+      "operationId": "conversation_set_level",
+      "verb": "PUT",
+      "path": "/v1/entities/{entity_id}/conversation-level",
+      "pathParams": [
+        "entity_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "ConversationSetLevelParams",
+        "result": "ConversationLevel"
       }
     },
     {
@@ -3299,6 +3382,26 @@
         "source": "bridge/src/api/v1/tasks.rs",
         "params": "TasksSecretDetailParams",
         "result": "TaskSecretDetail"
+      }
+    },
+    {
+      "method": "tasks.set_level",
+      "operationId": "tasks_set_level",
+      "verb": "PUT",
+      "path": "/v1/tasks/{task_id}/level",
+      "pathParams": [
+        "task_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "TasksSetLevelParams",
+        "result": "super::tasks::TaskAnswer"
       }
     },
     {

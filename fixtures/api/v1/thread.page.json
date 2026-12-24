@@ -61,7 +61,7 @@
             },
             "action": "unblocked"
           },
-          "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 \u2014 Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
+          "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 — Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
           "created_at": "2026-10-12T18:00:00Z"
         }
       },
@@ -183,7 +183,7 @@
           "updated_sequence": 45,
           "role": "user",
           "from_build": true,
-          "body": "You reported Complete, but 1 task assigned to you is still open. This message is from Build, not from the user \u2014 nobody is waiting on an answer to it.\n\n- #13 Kanban drag does not persist (In progress)\n\nEach one needs finishing, or a comment saying where it got to, or \u2014 if you cannot do it \u2014 handing back with a comment saying why, so whoever assigned it knows. Move a task to In review when it is ready to be looked at, and close it only when it is done with.",
+          "body": "You reported Complete, but 1 task assigned to you is still open. This message is from Build, not from the user — nobody is waiting on an answer to it.\n\n- #13 Kanban drag does not persist (In progress)\n\nEach one needs finishing, or a comment saying where it got to, or — if you cannot do it — handing back with a comment saying why, so whoever assigned it knows. Move a task to In review when it is ready to be looked at, and close it only when it is done with.",
           "created_at": "2026-09-20T15:06:00Z"
         }
       },
@@ -369,7 +369,7 @@
                 },
                 "action": "unblocked"
               },
-              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 \u2014 Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
+              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 — Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
               "created_at": "2026-10-12T18:00:00Z"
             }
           }
@@ -493,7 +493,7 @@
                 },
                 "action": "unblocked"
               },
-              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 \u2014 Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
+              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 — Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
               "created_at": "2026-10-12T18:00:00Z"
             }
           }
@@ -618,7 +618,7 @@
                 },
                 "action": "unblocked"
               },
-              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 \u2014 Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
+              "body": "#12 is no longer blocked. Prerequisites closed without Done:\n- #11 — Discard old approach (task_id: task-prerequisite-2)\n\nRead each listed task with get_task and assess whether its closure clearly permits this task to proceed. When it does, proceed. If unclear, use comment_task with mention_user: true on dependent #12 (task_id: task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D), naming the uncertain prerequisites and the decision needed.",
               "created_at": "2026-10-12T18:00:00Z"
             }
           }
@@ -655,7 +655,9 @@
       "result": {
         "id": "thread:agent-2",
         "thread_id": "thread:agent-2",
-        "agent": { "id": "agent-2" },
+        "agent": {
+          "id": "agent-2"
+        },
         "sessions": [],
         "items": [],
         "dismissed_items": [
@@ -694,7 +696,9 @@
       "result": {
         "id": "thread:agent-2",
         "thread_id": "thread:agent-2",
-        "agent": { "id": "agent-2" },
+        "agent": {
+          "id": "agent-2"
+        },
         "sessions": [],
         "items": [],
         "dismissed_items": [
@@ -718,12 +722,91 @@
         "thread_last_sequence": 35,
         "has_more": false
       }
+    },
+    {
+      "since": "3.69.0",
+      "params": {
+        "entity_id": "run-7",
+        "agent_id": "agent-2",
+        "thread_id": "thread:agent-2"
+      },
+      "result": {
+        "id": "thread:agent-2",
+        "thread_id": "thread:agent-2",
+        "agent": {
+          "id": "agent-2"
+        },
+        "sessions": [],
+        "items": [
+          {
+            "type": "message",
+            "data": {
+              "id": "message-39",
+              "sequence": 39,
+              "updated_sequence": 39,
+              "role": "agent",
+              "body": "Delete the quarantined test?",
+              "created_at": "2026-12-23T09:10:00Z",
+              "options": [
+                {
+                  "id": "option-1",
+                  "label": "Delete it"
+                },
+                {
+                  "id": "option-2",
+                  "label": "Keep it"
+                }
+              ],
+              "alert": {
+                "id": "al-39",
+                "revision": 411,
+                "kind": "ask",
+                "state": "open",
+                "source": {
+                  "kind": "agent",
+                  "entity_id": "run-7",
+                  "agent_id": "agent-2",
+                  "message_id": "message-39"
+                },
+                "place": {
+                  "project_id": "proj-1",
+                  "workspace_id": "ws-3f2a91c4",
+                  "agent_id": "agent-2"
+                },
+                "title": "Flaky test fixer",
+                "raised_by": {
+                  "kind": "agent",
+                  "agent_id": "agent-2"
+                },
+                "text": "Delete the quarantined test?",
+                "options": [
+                  {
+                    "id": "option-1",
+                    "label": "Delete it"
+                  },
+                  {
+                    "id": "option-2",
+                    "label": "Keep it"
+                  }
+                ],
+                "selection": "single",
+                "holder": {
+                  "kind": "agent",
+                  "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4F"
+                },
+                "created_at": "2026-12-23T09:10:00Z"
+              }
+            }
+          }
+        ],
+        "activity_digests": [],
+        "revisions": [],
+        "thread_total": 1,
+        "thread_last_sequence": 39,
+        "oldest_sequence": 39,
+        "has_more": false
+      }
     }
-  ],
-  "errors": [
-    "not_found",
-    "invalid_params",
-    "internal"
   ],
   "project_identities": {
     "since": "3.21.0",
@@ -777,5 +860,17 @@
     "capability": "thread.retention",
     "field": "history_start_sequence",
     "note": "Optional inclusive creation-sequence floor, scoped to thread_id and generation. Older rows no longer exist. It never certifies gaps above the floor. Page, activity and push tips carry the same boundary."
-  }
+  },
+  "alerts": {
+    "since": "3.69.0",
+    "capability": "alerts.v1",
+    "fields": [
+      "items[].data.alert"
+    ]
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "internal"
+  ]
 }

@@ -180,7 +180,7 @@ const metadataUses = {
     ["threads.postOperations",". has ( [\"threads.postOperations\"] ) , attachmentChunks",baseCapabilitiesFingerprint],
     ["thread.attachmentChunks",". has ( [\"thread.attachmentChunks\"] ) , leanActivity",baseCapabilitiesFingerprint],
     ["threads.leanActivity",". has ( [\"threads.leanActivity\"] ) , dismissFailed",baseCapabilitiesFingerprint],
-    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , }",baseCapabilitiesFingerprint],
+    ["threads.dismissFailed",". has ( [\"threads.dismissFailed\"] ) , userMessages",baseCapabilitiesFingerprint],
     ["branches.finishDelete",". has ( [\"branches.finishDelete\"] ) } ,",baseCapabilitiesFingerprint],
     ["push.registerKey",". has ( [\"push.registerKey\"] ) , revokeKey",baseCapabilitiesFingerprint],
     ["push.revokeKey",". has ( [\"push.revokeKey\"] ) } ,",baseCapabilitiesFingerprint],
@@ -471,9 +471,11 @@ const sourceFingerprintParts = {
   // #463: a press gathers every digest its folded group covers, and hidden activity is not counted. Each read is the same
   // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
   // #448: the agents overview and its cache reads are gone; no RPC method, parameter or producer changes.
+  // #462: the rail reads where the reader's messages are and pages to a pressed marker; thread.page keeps its route.
   "core/agentRail.js": ["4d5b364f", "f8c04368", "04cf731b", "b435d61c", "9e89a7c9", "f82d6a89", "f00cbfd9", "d9ce0f72"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
-  "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
+  // #462: olderPage takes an optional page limit; thread.page is unchanged.
+  "core/agentRailContext.js": ["5645b57b", "88093b6d", "716d3024", "3dc8efb0", "43f09b5d", "6952e1f4", "d7480e32", "d76108ca"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["c137c51a", "84e7ba3f", "27d492b8", "aac5563b", "34389051", "03907933", "7a116426", "a2c0f763"],
@@ -486,6 +488,7 @@ const sourceFingerprintParts = {
   // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
   // #410: project.library_changed is a push event; no request added.
   // #423: alerts.changed is a push event; no request added.
+  // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   "core/bridgeApi/v1/index.js": ["9ee40664", "68ef8343", "016f3b0b", "d998a76c", "254b9c03", "7e005049", "42dfdba4", "5db3d5ac"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -516,6 +519,7 @@ const sourceFingerprintParts = {
   // #1911: The unread voice default is gone; event dispatch is unchanged.
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
+  // #462: the userMessages capability starts off; no request added.
   "core/changeEvents.js": ["273fcb78", "77908eb3", "20783e37", "440c0913", "5063eaaa", "fba7cfc9", "c24ce507", "5e6a425c"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
@@ -581,6 +585,7 @@ const sourceFingerprintParts = {
   // #1909: one-voice-at-a-time moved to soleVoice.js; resources are unchanged.
   // #410: the library reads join the operations an older opening may omit; dispatch is unchanged.
   // #425: the Opening may omit the five alert and level operations; no request added.
+  // #462: thread.user_messages joins the paged thread reads.
   "core/httpSession.js": ["3d05527c", "feebbec6", "9117109c", "61616d31", "6cee2693", "4de236b6", "521a1f26", "d560c7c0"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
@@ -701,6 +706,7 @@ const sourceFingerprintParts = {
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   // #424: alerts.list takes a SQL read credit.
+  // #462: thread.user_messages takes a SQL read credit.
   "core/sqlReadCredits.js": ["322fdf9f", "6722b809", "ef72d12b", "b5c247b3", "aabf9978", "8aef217d", "cafa4371", "4c021d70"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
   "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
@@ -775,7 +781,8 @@ const sourceFingerprintParts = {
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
   "core/threadAttachmentPages.js": ["df0b246c", "a850af5a", "c612aeac", "414feaa5", "03db6170", "9511cd9c", "372279a6", "9c417822"],
-  "core/threadSync.js": ["e0f76479", "5e370808", "2b8722b3", "3a8c57f0", "ce3bb688", "1d2fde27", "6b473807", "d2c59bcc"],
+  // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
+  "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
@@ -797,6 +804,8 @@ const sourceFingerprintParts = {
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   "core/trackerTasksPane.js": ["acc5716a", "b4803c56", "3120dca5", "701a25a2", "3e95e931", "ed741998", "5f5ccd9c", "cc74caeb"],
+  // #462: reads thread.user_messages, one conversation at a time.
+  "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["5f4ec6a0", "86f9fcbf", "ea54ee2c", "2cdcd8f0", "2d88571c", "0aad9c6a", "e8cd677b", "8b32665e"],
@@ -1825,7 +1834,7 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /204 explicit resource routes; generated artifacts current/);
+  assert.match(output, /205 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -1852,7 +1861,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 204);
+  assert.equal(manifest.operations.length, 205);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

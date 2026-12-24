@@ -328,7 +328,8 @@ export function createThreadCache() {
   let knownTotalItems = null;
   // What the record knows about where the stored conversation starts: the
   // bridge's retained floor, and the floor a check found nothing before
-  // (core/historyStart.js).
+  // (core/historyStart.js). And where the reader's own messages are, above the
+  // window too (core/userMessageMarks.js).
   let historyBounds = {};
 
   const highestCursorSequence = (items) =>
@@ -388,7 +389,8 @@ export function createThreadCache() {
       deliveredSequence = saved.deliveredSequence || highestCursorSequence(accumulatedItems);
       knownTotalItems = saved.knownTotalItems ?? null;
       activityDigests = saved.activityDigests || [];
-      historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom };
+      historyBounds = { historyStartSequence: saved.historyStartSequence, historyCheckedFrom: saved.historyCheckedFrom,
+        userMarks: saved.userMarks };
       return true;
     },
   };
@@ -1149,7 +1151,7 @@ export function incomingKindOf(message) {
   return INCOMING_KINDS.user;
 }
 
-const isReaderMessage = (message) => message?.role === "user" && !message.task_action
+export const isReaderMessage = (message) => message?.role === "user" && !message.task_action
   && !message.sent_to && incomingKindOf(message) === INCOMING_KINDS.user;
 
 function messageHtml(message, agentLabel, context) {
@@ -1270,11 +1272,28 @@ function keepUserTickInView(list, tick) {
 function markNearestUserTick(list, previous) {
   for (const tick of list.querySelectorAll(".thread-user-tick")) {
     const active = Number(tick.dataset.userTickIndex) === previous;
+    markTickLoading(list, tick);
     tick.classList.toggle("active", active);
     if (active) setAttr(tick, "aria-current", "location");
     else tick.removeAttribute("aria-current");
     if (active) keepUserTickInView(list, tick);
   }
+}
+
+/// The tick's own message is being fetched. Kept on the list, so a repaint
+/// under the read draws it again.
+function markTickLoading(list, tick) {
+  if (tick.dataset.key === list.dataset.loadingKey) setAttr(tick, "aria-busy", "true");
+  else tick.removeAttribute("aria-busy");
+}
+
+/** Show which tick's message is being loaded, or none. */
+export function showUserTickLoading(scroller, key) {
+  const list = scroller?.querySelector(".thread-user-nav-list");
+  if (!list) return;
+  if (key === null) delete list.dataset.loadingKey;
+  else list.dataset.loadingKey = String(key);
+  for (const tick of list.querySelectorAll(".thread-user-tick")) markTickLoading(list, tick);
 }
 
 /** The last reader message whose top has reached the viewport, never the next
@@ -1286,19 +1305,39 @@ export function syncUserMessageTicks(scroller) {
   if (!timeline || !list || !source) return;
   const boundary = scroller.getBoundingClientRect().top + scroller.clientTop + userMessageTopInset(scroller);
   const rows = timeline.querySelectorAll(":scope > .thread-message.user");
-  // The ticks map every message the conversation holds and the rows are the
-  // drawn slice of them, whose top is cut (core/timelineSlice.js): the first
-  // row drawn is tick `above`, and above the first row is the tick before it.
-  const above = ticksAboveTheSlice(source, rows);
-  const previous = above + nearestUserMessageIndex(rows, boundary);
+  const previous = activeUserTick(source, rows, nearestUserMessageIndex(rows, boundary));
   paintUserTickWindow(list, source, userTickWindowStart(source.childElementCount, previous));
   markNearestUserTick(list, previous);
 }
 
-/// How many of the reader's messages sit above the drawn slice: the ticks there
-/// are no rows for. They are all above it, because a slice only ever cuts the
-/// top of a conversation.
-const ticksAboveTheSlice = (source, rows) => Math.max(0, source.childElementCount - rows.length);
+/** Where each message's tick is, by the source content it was read from. */
+const tickIndexes = new WeakMap();
+
+function tickIndexesOf(source) {
+  const first = source.firstElementChild;
+  if (!first) return new Map();
+  if (!tickIndexes.has(first)) {
+    tickIndexes.set(first, new Map([...source.children].map((tick, index) => [tick.dataset.key, index])));
+  }
+  return tickIndexes.get(first);
+}
+
+/// A row and its tick are the same message, never the same count from an end:
+/// the ticks reach over everything the bridge holds, and the rows are what is
+/// loaded and drawn of it. A row drawn without a sequence has no name, and
+/// stands where it does from the end.
+const tickIndexOfRow = (source, rows, position) => {
+  const { key, sequence } = rows[position].dataset;
+  const indexes = tickIndexesOf(source);
+  return indexes.get(key) ?? indexes.get(sequence) ?? source.childElementCount - rows.length + position;
+};
+
+/// The tick the reader is at: the nearest row's, or above every drawn row the
+/// tick before the first of them. With none drawn, they are all above.
+function activeUserTick(source, rows, nearest) {
+  if (!rows.length) return source.childElementCount - 1;
+  return nearest < 0 ? tickIndexOfRow(source, rows, 0) - 1 : tickIndexOfRow(source, rows, nearest);
+}
 
 const pendingTickSyncs = new WeakSet();
 
@@ -1318,11 +1357,12 @@ export function scheduleUserMessageTickSync(scroller) {
 }
 
 /// The drawn row of the reader's message a tick stands for, if it is drawn.
-function userMessageRowOf(thread, index) {
-  const rows = thread.querySelectorAll(".thread-items > .thread-message.user");
+function userMessageRowOf(thread, key) {
   const source = thread.querySelector(".thread-user-nav-source")?.content;
-  const above = source ? ticksAboveTheSlice(source, rows) : 0;
-  return rows[index - above] || null;
+  const index = source && tickIndexesOf(source).get(key);
+  if (index === undefined) return null;
+  const rows = [...thread.querySelectorAll(".thread-items > .thread-message.user")];
+  return rows.find((row, position) => tickIndexOfRow(source, rows, position) === index) || null;
 }
 
 /** Called by the rail's delegated click handler so a repainted tick needs no
@@ -1330,26 +1370,41 @@ function userMessageRowOf(thread, index) {
  *
  * A tick for a message above the drawn slice has no row yet: `reveal(key)` is
  * the caller drawing the slice down to that message, after which the row is
- * there to go to. */
-export function jumpToUserMessage(event, { reveal = null } = {}) {
+ * there to go to. One that is not loaded has nothing to draw, and
+ * `load(sequence)` is the caller fetching it. `arrived()` is told of a jump
+ * that needed no loading. */
+export function jumpToUserMessage(event, { reveal = null, load = null, arrived = null } = {}) {
   const tick = event.target.closest?.(".thread-user-tick");
   const thread = tick?.closest(".review-thread");
   if (!thread) return false;
-  const row = userMessageRowDrawn(thread, tick, reveal);
+  const { key } = tick.dataset;
+  if (goToUserMessage(thread, key, { reveal })) {
+    arrived?.();
+    return true;
+  }
+  if (!load || !Number.isFinite(Number(key))) return false;
+  load(Number(key));
+  return true;
+}
+
+/** Bring the reader's message a tick is keyed by to the top. False when it
+ *  has no row to go to. */
+export function goToUserMessage(within, key, { reveal = null, behavior = "smooth" } = {}) {
+  const thread = within?.closest(".review-thread") || within?.querySelector(".review-thread");
+  const row = thread && userMessageRowDrawn(thread, key, reveal);
   if (!row) return false;
-  const scroller = tick.closest(".rail-body, #tabbody") || thread.parentElement;
-  if (scroller) scrollWithin(scroller, row, { insets: { top: userMessageTopInset(scroller), bottom: 0 } });
+  const scroller = thread.closest(".rail-body, #tabbody") || thread.parentElement;
+  if (scroller) scrollWithin(scroller, row, { behavior, insets: { top: userMessageTopInset(scroller), bottom: 0 } });
   return true;
 }
 
 /// A tick's row, drawn down to first when it is above the slice and the caller
 /// can draw it.
-function userMessageRowDrawn(thread, tick, reveal) {
-  const index = Number(tick.dataset.userTickIndex);
-  const row = userMessageRowOf(thread, index);
+function userMessageRowDrawn(thread, key, reveal) {
+  const row = userMessageRowOf(thread, key);
   if (row || !reveal) return row;
-  reveal(tick.dataset.key);
-  return userMessageRowOf(thread, index);
+  reveal(key);
+  return userMessageRowOf(thread, key);
 }
 
 
@@ -1926,7 +1981,7 @@ function activityRow(item, index, agentLabel, folding) {
 /// `spoken` is whether this is the last thing said, which is the whole of
 /// whether its offer can still be answered.
 /// The two messages the timeline does not draw.
-const drawsNoRow = (message) =>
+export const drawsNoRow = (message) =>
   // Old bridges persisted the noisy structured handoff as a chat message.
   (message.source === "completion" && String(message.body || "").includes("Completion report"))
   // A choice is drawn on the chips that offered it, so the message it sent
@@ -2084,13 +2139,20 @@ function entryKeyOfTimeline({ folding, topLevelItems }, spans, duplicateOf) {
   };
 }
 
-/// Every message of the reader's the timeline holds, as ticks for the column
-/// that maps them — drawn or not, so a tick above the slice is a way down to it.
-const userMessageTicksOf = (topLevelItems) =>
-  topLevelItems
+/// Every message of the reader's, as ticks for the column that maps them: the
+/// ones the timeline holds, drawn or not, under the ones listed above it. Keyed
+/// as rows are, so a message in both has one tick.
+function userMessageTicksOf(topLevelItems, marksAbove) {
+  const held = topLevelItems
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.type === "message" && !drawsNoRow(item.data || {}) && isReaderMessage(item.data))
-    .map(({ item, index }, tickIndex) => ({ key: rowKey(item.data, index), message: item.data, index: tickIndex }));
+    .map(({ item, index }) => ({ key: rowKey(item.data, index), message: item.data }));
+  const heldKeys = new Set(held.map(({ key }) => key));
+  const above = marksAbove
+    .map((mark) => ({ key: rowKey(mark), message: mark }))
+    .filter(({ key }) => !heldKeys.has(key));
+  return [...above, ...held].map((tick, index) => ({ ...tick, index }));
+}
 
 /// The timeline: what was said, and what happened, as keyed entries.
 ///
@@ -2136,6 +2198,9 @@ export function timelineEntries(
     // Whether the bridge holds conversation above everything passed in, which
     // keeps the row that shows more standing once the held entries run out.
     olderOnBridge,
+    // Where the reader's messages above everything passed in are
+    // (core/userMessageMarks.js), so they have ticks before they are loaded.
+    userMarksAbove = [],
     // The row that says why the conversation starts where it does, once there
     // is nothing above to show (core/historyStart.js), or nothing.
     historyStartEntry,
@@ -2176,7 +2241,7 @@ export function timelineEntries(
       ...topRow(slice, sliced, olderOnBridge, historyStartEntry),
       ...withDateLines(withUnreadLine(entries, unreadFrom, sourceItems), view.now),
     ],
-    userTicks: userMessageTicksOf(timeline.topLevelItems),
+    userTicks: userMessageTicksOf(timeline.topLevelItems, userMarksAbove),
     previewDigests: trailingPreviewDigests(entries),
     sliced: { hidden: sliced.hidden, floor: sliced.floor, topThrough: sliced.topThrough, anchors: sliced.anchors, tail: sliced.tail },
     entryKeyOf: entryKeyOfTimeline(timeline, spans, duplicateOf),

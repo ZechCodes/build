@@ -52,7 +52,7 @@ export function widenCachedThread(address, page, beforeSequence) {
 /** The one read a rail makes: the page above the window, written where the
  *  panel reads it from. Shared by every kind of work item — a conversation is
  *  paged the same way whatever holds it. */
-async function olderThreadPage(call, { entityId, agentId, beforeSequence, address, threadId }) {
+async function olderThreadPage(call, { entityId, agentId, beforeSequence, address, threadId, limit }) {
   const page = await call("thread.page", {
     entity_id: entityId,
     ...(agentId ? { agent_id: agentId } : {}),
@@ -60,6 +60,7 @@ async function olderThreadPage(call, { entityId, agentId, beforeSequence, addres
     ...threadActivityParam(address?.deviceId),
     ...threadDismissalsParam(address?.deviceId),
     before_sequence: beforeSequence,
+    ...(limit ? { limit } : {}),
   });
   await widenCachedThread(address, page, beforeSequence);
   return page;

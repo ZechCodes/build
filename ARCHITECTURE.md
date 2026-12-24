@@ -8917,6 +8917,18 @@ Words written beside a staged secret are never sent without it.
   open or scroll. An empty answer with `has_more: false` is kept as
   `historyCheckedFrom` for that floor and generation, so the offer is not
   repeated; without a retained floor it says only that none are stored (#368).
+  The markers at a chat's right edge cover every message the user sent, loaded
+  or not (#462). The loaded window speaks for itself; `userMarks` in the same
+  record says where the user's messages above it are, from
+  `thread.user_messages` (`core/userMessageMarks.js`). It is read only while
+  history the window does not hold is not covered, and only from where the last
+  read ended. Every page is written at once, so the markers appear together.
+  Messages sent or received later join through the window, with no list read.
+  A reset, the history floor and dismissals trim the list with the window. The
+  lit marker is matched by message, never by position. Pressing a marker above
+  the window reads full pages into the record without drawing them, then goes
+  there once (`core/userMarkJump.js`). Without the capability the markers cover
+  the loaded messages only.
   A leading folded run on a newest page
   means `has_more` describes omitted activity, so held message context survives;
   load-older seeks above that run's digest start. A lean repair refreshes any

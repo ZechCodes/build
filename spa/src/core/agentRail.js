@@ -104,6 +104,8 @@ import { deviceCatalog, followDeviceCatalog, modelPickerOpened } from "./inboxDe
 import { createConversationCache, deletePendingPost, editPendingPost, withdrawProvisionalMessage } from "./conversationCache.js";
 import { applyConversationReset, conversationResetSupportAddress, cachedConversationThreadId } from "./conversationReset.js";
 import { syncThreadWindow, threadGenerationParam } from "./threadSync.js";
+import { createUserMarksReader, userMarksAbove, userMarksSignature } from "./userMessageMarks.js";
+import { createUserMarkJump } from "./userMarkJump.js";
 import {
   conversationRecordAddress,
   creationMessageHasArrived,
@@ -150,7 +152,9 @@ import {
   operationRowElement,
   paintThreadEntries,
   paintThreadKeepingPlace,
+  goToUserMessage,
   jumpToUserMessage,
+  showUserTickLoading,
   scheduleUserMessageTickSync,
   syncUserMessageTicks,
   readThroughSequence,
@@ -233,6 +237,10 @@ import { fieldTraits } from "./fieldTraits.js";
  *  its way before they land, so the join is one they scroll through rather
  *  than wait at. */
 const OLDER_ITEMS_TRIGGER_PX = 120;
+
+/** How many messages a page holds on the way to one the reader pressed a
+ *  marker for: the most the bridge ships, since nobody watches them arrive. */
+const JUMP_PAGE_MESSAGES = 200;
 
 /** Where the reader's pin choice is kept. Named for what the flag used to mean
  *  — the panel out or shut — and holding what it means now: docked beside the
@@ -3060,7 +3068,7 @@ function mountRailOnContext(host, context, swap) {
     return { seek, call, addressed, asked: selectedId, address: bindConversationCache().address() };
   };
 
-  const fetchOlderPage = async ({ call, addressed, seek, asked, address }) => {
+  const fetchOlderPage = async ({ call, addressed, seek, asked, address }, { quiet, pageLimit }) => {
     try {
       return await railContext.olderPage(call, {
         entityId: addressed?.identity.entityId || entity.entityId,
@@ -3068,9 +3076,10 @@ function mountRailOnContext(host, context, swap) {
         threadId: addressed?.identity.threadId,
         beforeSequence: seek.before_sequence,
         address,
+        limit: pageLimit,
       });
     } catch (error) {
-      notifyError("Could not load older messages", error.message);
+      if (!quiet) notifyError("Could not load older messages", error.message);
       return null;
     }
   };
@@ -3124,9 +3133,11 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /// One page of older history, read and painted. False when it did not land.
-  const readOlderPage = async (asked, checking) => {
-    const request = asked === selectedId ? olderReadRequest(checking) : null;
-    const page = request && await fetchOlderPage(request);
+  /// A `quiet` page goes into the record and is not shown yet: it is on the way
+  /// to one the reader asked for (core/userMarkJump.js).
+  const readOlderPage = async (asked, options) => {
+    const request = asked === selectedId ? olderReadRequest(options.checking) : null;
+    const page = request && await fetchOlderPage(request, options);
     if (!page || !standing() || asked !== selectedId) return false;
     // The record is what the page went into; this is the paint that keeps the
     // reader's place as the history arrives above them.
@@ -3135,6 +3146,7 @@ function mountRailOnContext(host, context, swap) {
     await bindConversationCache().reread();
     // Another conversation's rows are not history arriving above this one's.
     if (!standing() || asked !== selectedId) return false;
+    if (options.quiet) return true;
     // The page is above the floor of what is drawn, so it is shown as the next
     // entries would have been from the cache. Asked for only once the page is
     // in hand: any paint before that, such as one for a retained floor the page
@@ -3149,25 +3161,66 @@ function mountRailOnContext(host, context, swap) {
   const canReadOlder = (checking) => !loadingOlderItems && !!olderReadRequest(checking);
 
   /// Read older pages until `reached`, one walk at a time (core/olderPageWalk.js).
-  const readOlderItems = async (reached, { limit, checking = false } = {}) => {
-    if (!canReadOlder(checking)) return;
+  let olderWalk = null;
+  const readOlderItems = (reached, options = {}) => {
+    if (!canReadOlder(options.checking)) return Promise.resolve(WALK.stopped);
+    olderWalk = walkOlderItems(reached, options);
+    return olderWalk;
+  };
+
+  const walkOlderItems = async (reached, { limit, ...options }) => {
     const asked = selectedId;
     const visit = openingVisit;
     loadingOlderItems = true;
     const ended = await walkOlderPages({
-      readPage: () => readOlderPage(asked, checking),
+      readPage: () => readOlderPage(asked, options),
       reached,
       floor: olderPageFloor,
       hasOlder: () => threadCache.hasOlderItems(),
       limit,
     });
     loadingOlderItems = false;
-    if (!standing()) return;
+    if (!standing()) return ended;
     // The conversation gone to meanwhile may owe a read this one held back.
     if (asked !== selectedId || visit !== openingVisit) paintChat();
     else if (ended === WALK.reached) loadOpeningHistory();
     // A capped or failed walk is the reader's to carry on, not the next paint's.
     else if (limit !== Infinity) visit.fillAsked = true;
+    return ended;
+  };
+
+  /// Read history until it reaches down to one of the reader's own messages,
+  /// a full page at a time and drawing none of it on the way.
+  const loadHistoryUntil = async (reached) => {
+    const asked = selectedId;
+    const there = () => asked !== selectedId || reached(olderPageFloor());
+    await olderWalk;
+    if (there() || !threadCache.hasOlderItems()) return asked === selectedId ? "loaded" : "left";
+    const ended = await readOlderItems(there, { limit: Infinity, quiet: true, pageLimit: JUMP_PAGE_MESSAGES });
+    if (!standing() || asked !== selectedId || (ended === WALK.stopped && !olderReadRequest())) return "left";
+    return ended === WALK.reached || ended === WALK.exhausted ? "loaded" : "failed";
+  };
+
+  const userMarkJump = createUserMarkJump({
+    load: loadHistoryUntil,
+    land: (sequence) => goToUserMessage(host.querySelector("#rail-body"), String(sequence), { reveal: drawDownTo, behavior: "auto" }),
+    showLoading: (sequence) => showUserTickLoading(host.querySelector("#rail-body"), sequence),
+    notify: notifyError,
+  });
+
+  /// Learn where the reader's messages above the window are, where the record
+  /// does not say yet. The list lands in the record, which repaints the panel.
+  const readOwedMarks = createUserMarksReader();
+  const loadUserMarks = () => {
+    const identity = cacheIdentity();
+    if (!identity || bridgeCapabilities(identity.deviceId)?.threads?.userMessages !== true) return;
+    const conversation = bindConversationCache();
+    const generation = conversationGenerationKey(conversation.address());
+    void readOwedMarks({
+      window: threadCache.readWindow(), address: conversation.address(), call: chatRepository.currentCall(),
+      entityId: identity.entityId, agentId: identity.agentId, threadId: identity.threadId,
+      active: () => standing() && generation === conversationGenerationKey(conversation.address()),
+    });
   };
 
   /// An ask for earlier messages is answered by a row the reader did not have.
@@ -3412,7 +3465,7 @@ function mountRailOnContext(host, context, swap) {
       detailLevel: detailLevel(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}`,
       secretMetadata: secretMetadataSignature(),
-      slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}`,
+      slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}:${userMarksSignature(thread)}`,
       ...threadOfferState(controller.threadState),
     }) + `|${controller.canDismissFailed()}|${alertPaints}`;
   };
@@ -3495,6 +3548,7 @@ function mountRailOnContext(host, context, swap) {
       slice: timelineSlice.request(),
       olderOnBridge: threadCache.hasOlderItems(),
       historyStartEntry: historyStart().entry,
+      userMarksAbove: userMarksAbove(thread),
     });
     if (opening && runs.preparePreview(built.previewDigests)) {
       chatLanding.reset();
@@ -3589,6 +3643,7 @@ function mountRailOnContext(host, context, swap) {
     syncUserMessageTicks(body);
     reportAfterLanding(body);
     loadOpeningHistory();
+    loadUserMarks();
   };
 
   /// Where the reader left off is the row's to say. A timeline drawn before
@@ -3880,7 +3935,7 @@ function mountRailOnContext(host, context, swap) {
         retryActivityRun(retry.dataset.activityRetry);
         return;
       }
-      if (jumpToUserMessage(event, { reveal: drawDownTo })) return;
+      if (jumpToUserMessage(event, { reveal: drawDownTo, load: userMarkJump.to, arrived: userMarkJump.cancel })) return;
       if (event.target.closest?.("[data-history-check]")) {
         checkForEarlierMessages();
         return;

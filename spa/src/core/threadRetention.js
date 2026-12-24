@@ -24,6 +24,8 @@ export function trimThreadHistory(window, page) {
     ...(first && repairThrough ? { repairThrough } : {}),
     items,
     historyStartSequence: floor,
+    ...(window.userMarks ? { userMarks: { ...window.userMarks,
+      messages: window.userMarks.messages.filter(({ sequence }) => sequence >= floor) } } : {}),
     activityDigests: (window.activityDigests || []).filter((digest) => digest.from_sequence >= floor),
     deliveredSequence: Math.max(Number(window.deliveredSequence || 0), floor - 1),
     olderItemsRemain: historyRemainsAbove(first, floor, window),

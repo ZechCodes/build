@@ -499,7 +499,7 @@ const sourceFingerprintParts = {
   // fences newer pushes and rechecks project-worker support.
   "core/cacheSync.js": ["5a46d039", "21b9d8fb", "4cc1e559", "c558dc86", "b956d040", "3c6df612", "2a076a94", "376b8576"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
-  "core/captureDecisionView.js": ["66de7f78", "fbbd155f", "c29e58b8", "da80c68a", "2069fabf", "03333d95", "69b155a6", "382df322"],
+  "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
   // #1065: concrete hello gates cached capability evidence; greeting refusal still disarms. RPC edges are unchanged.
   // #1099: Default environment secret flag is false; event dispatch is unchanged.
@@ -531,7 +531,7 @@ const sourceFingerprintParts = {
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
-  "core/composeView.js": ["fb7163d8", "3fe42e99", "fde99794", "a40974c3", "29737a90", "dae2e9ec", "c18b53c2", "f10f3885"],
+  "core/composeView.js": ["fd29ecaa", "47bf0725", "8bc752d4", "dc8fda43", "f2943b7c", "2f3c18f4", "a0c28c30", "21dcf970"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   "core/connectionMenuRows.js": ["d9d5aa27", "c43ae1f7", "bef4b63e", "66d5f613", "63caede0", "05076b05", "514fd467", "815fda6b"],
@@ -582,7 +582,7 @@ const sourceFingerprintParts = {
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
-  "core/inboxCreate.js": ["42cfc15c", "2f7c0fbd", "489dda35", "68631652", "2b86e3f2", "8391ff6d", "4e596e55", "aa90bf9d"],
+  "core/inboxCreate.js": ["0ec3c42d", "afc2cdac", "f192a013", "ed0a5fb7", "bbe31da4", "895226af", "ffc355f2", "ef72032c"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
@@ -853,7 +853,7 @@ const sourceFingerprintParts = {
   "terminal/session.js": ["9243910d", "807bb2d7", "f42ae6b3", "8d16a483", "056ccbea", "7717cf1b", "1211a1f7", "2a85b224"],
   "terminal/webSocketBinding.js": ["9ea70ee5", "2a1734a9", "204d8419", "652c5d0b", "65e14904", "efd0c921", "81227336", "41f6f0c8"],
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
-  "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
+  "views/archive.js": ["86d361e2", "f7fb72a6", "71626aa2", "63d00470", "5c805a9b", "2891f7cb", "ab291fb2", "ea4af442"],
   // #402: leaving hands the navigation back through releaseDirectoryRail. RPC call sites and params are unchanged.
   "views/branchView.js": ["73e47f00", "a2738d06", "bba40e1b", "bb49714c", "e25b8037", "c4c13f37", "a222d8d0", "749697f2"],
   // #277: names project.activity only to look up support; reads go through core/projectDetails/records.js.
@@ -874,7 +874,7 @@ const sourceFingerprintParts = {
   // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.
   "views/deviceSettings/settingsConnection.js": ["bb2f5cdc", "9b3f6b8a", "c3509f69", "dcdaac7c", "04d8fcc7", "5591e4d9", "46ff4f3c", "532489a9"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
-  "views/environmentsSettings.js": ["dba27f7e", "e8ec1d92", "5d897106", "e507a4e3", "0a9b0c01", "f5ac710b", "e65bf775", "79f6bbf9"],
+  "views/environmentsSettings.js": ["a68e1beb", "34a29539", "69a70ebe", "cd55eaa2", "a8a331b0", "b1665a67", "7d40a7f8", "ca420a4c"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
@@ -905,7 +905,7 @@ const sourceFingerprintParts = {
   "core/taskTimelinePages.js": ["ee1e6ee5", "100abc04", "feb11946", "cac0acbc", "84d2a5c6", "e00fa7bb", "06502fe3", "27d34342"],
 
   // #1087: progress reads retained landing evidence; no RPC or producer changes.
-  "core/createWorkspaceProgress.js": ["774ea6cd", "e84b3539", "c76a7764", "831e2b3c", "98f58220", "bf239489", "5ad0cc33", "4ed21c74"],
+  "core/createWorkspaceProgress.js": ["1e403db8", "ef151f7d", "ab2b1c6a", "47be6c18", "b8634ce2", "8e735b98", "a326613a", "b980828e"],
   // #1087: project and environment discards keep their existing methods/selectors,
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
@@ -913,7 +913,7 @@ const sourceFingerprintParts = {
   "core/createWorkspaceTargets.js": ["519afb0f", "2c42c52e", "8b77f907", "4ef16939", "8979a53f", "b0660acc", "1795947f", "c9e09e7a"],
   "core/writeOperationProgress.js": ["612c1fc7", "78d4b658", "fb001a3b", "01eb5aba", "a6a82b1a", "0389924d", "06c8355f", "bdae5355"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
-  "core/createWorkspaceWizardModel.js": ["5d81122c", "1546b1ba", "be508131", "f44fad44", "fd3f6ba2", "3a54045f", "e036bae4", "5751fd4b"],
+  "core/createWorkspaceWizardModel.js": ["93ddbfa5", "73d6a302", "2563b38e", "c2e75c18", "b26bd4f6", "b4aad15c", "4dae54d6", "49bf8994"],
   // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.
   "core/deviceMetricHistory.js": ["daca389e", "edc495a2", "1f2eee82", "7862d34f", "114805a1", "dae6631a", "044e275c", "ea39ce1b"],
   // #275: Reads device.metrics while a device menu or overview is open, one read per device at a time.

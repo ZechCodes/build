@@ -149,7 +149,8 @@ async function singleLineSummaries(page){
   expect(await page.locator(selector).count()).toBe(1);
   const details=await page.locator(selector).evaluate(el=>{
    const style=getComputedStyle(el);
-   return {noWrap:style.whiteSpace==='nowrap',ellipsis:style.textOverflow==='ellipsis',fullText:el.title.replace(/^Device: /,'')===el.textContent.trim(),height:el.getBoundingClientRect().height,lineHeight:parseFloat(style.lineHeight)};
+   const edges=['paddingTop','paddingBottom','borderTopWidth','borderBottomWidth'].reduce((sum,edge)=>sum+parseFloat(style[edge]),0);
+   return {noWrap:style.whiteSpace==='nowrap',ellipsis:style.textOverflow==='ellipsis',fullText:el.title.replace(/^Device: /,'')===el.textContent.trim(),height:el.getBoundingClientRect().height-edges,lineHeight:parseFloat(style.lineHeight)};
   });
   expect(details.noWrap).toBe(true);expect(details.ellipsis).toBe(true);expect(details.fullText).toBe(true);
   expect(details.height).toBeLessThanOrEqual(details.lineHeight+1);

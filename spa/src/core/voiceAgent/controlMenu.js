@@ -133,7 +133,7 @@ function startMenu(panel, controller, kind, close) {
     void controller.start({ takeover, destination: state.destination });
   };
   if (state.canStart !== false) row.append(menuButton(actionHtml[kind][1], () => start(), { primary: true }));
-  if (state.canTakeOver) row.append(menuButton("End the other session and start here", () => start(true)));
+  if (state.canStart !== false && state.canTakeOver) row.append(menuButton("End the other session and start here", () => start(true)));
   row.append(menuButton("Cancel", () => close(true)));
   panel.append(row);
 }

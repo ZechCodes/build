@@ -333,11 +333,12 @@ it.each([1280, 375])("closes Start and Retry when the machine's voice offer goes
     expect(await focused(action(controls, "error"))).toBe(true);
 
     // A failure stays readable on a machine that already had no voice to retry.
-    await update(page, { canStart: false, destination: null });
+    await update(page, { canStart: false, destination: null, canTakeOver: true });
     await action(controls, "error").click();
     await redrawToolbar(page);
     await update(page, { inputLevel: 0.1 });
     expect(await dialogs.error[0].textContent()).toContain("The voice model is already in use.");
+    expect(await dialogs.error[0].getByRole("button").allTextContents()).toEqual(["Cancel"]);
     expect(await events(page)).toEqual([]);
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);

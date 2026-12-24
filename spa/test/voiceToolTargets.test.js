@@ -95,7 +95,7 @@ async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, ...heard },
-    { signal: new AbortController().signal, isCurrent: () => true, waitForUser: (show) => show() });
+    { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
 }
 const names = (answer) => answer.choices.map(({ name }) => name);
 

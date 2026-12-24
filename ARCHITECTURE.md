@@ -1919,8 +1919,10 @@ A noise can look like speech to the provider and lift that mark. So the SPA
 keeps its own flag: `controller.js` sets it when a line is sent and clears it
 when `audio.js` hears a voice above this device's own playback and its fading
 echo, or on a push to talk press. A call that changes something while the flag
-is set is confirmed on screen, even when its permission is Always. Loud speech
-in the background still counts as the user.
+is set is confirmed on screen, even when its permission is Always. Approving
+such a question also clears the flag until the next line is sent; declining,
+dismissing or ignoring it does not. Calls marked `unprompted` are still
+refused. Loud speech in the background still counts as the user.
 
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
 connected and reads the same cached tasks and agents as the Inbox

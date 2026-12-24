@@ -13,18 +13,18 @@ async function refusalOf(plan, gate) {
 
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
-async function approve({ plan, permission, asks, preview, lifetime }) {
-  if (!asks) return true;
-  return preview(plan, { ...lifetime, policyRevision: permission.revision });
+async function chooseExecution({ plan, permission, asks, preview, owned, commit }) {
+  if (plan.confirm) return plan.confirm(commit, permission.revision);
+  if (!asks) return plan.execute;
+  const approved = await preview(plan, { ...owned, policyRevision: permission.revision });
+  return approved === true ? plan.execute : refusal(approved === false ? "declined" : "stale");
 }
 
-async function selectExecution({ call, gate, plan, permission, asks, preview, owned, commit }) {
-  let execute = plan.execute;
-  if (plan.confirm) execute = await plan.confirm(commit, permission.revision);
-  else {
-    const approved = await approve({ plan, permission, asks, preview, lifetime: owned });
-    if (approved !== true) execute = refusal(approved === false ? "declined" : "stale");
-  }
+async function selectExecution({ call, gate, permission, asks, owned, ...rest }) {
+  const execute = await chooseExecution({ permission, asks, owned, ...rest });
+  // A question leaves something to run only when the user pressed to approve it.
+  // Approving a lookup says nothing about changes.
+  if (asks && !voiceToolOnlyReads(call.name) && typeof execute === "function") owned.approved();
   if (execute?.error !== "declined") return execute;
 
   // A confirmation closes when its target or permission changes too. Only a
@@ -42,8 +42,8 @@ async function runExecution(execute, commit) {
  * it, so no saved permission covers a change. */
 const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
 
-/** This app has not heard the user since the last spoken update, so a change is
- * confirmed on screen even when its permission is Always. */
+/** This app has not heard the user, nor seen them approve a question, since the last
+ * spoken update, so a change is confirmed on screen even when its permission is Always. */
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 

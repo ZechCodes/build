@@ -50,7 +50,7 @@ function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
     prepare: (name, args, _, lifetime) => ACTION_TOOL_PLANS[name](args, directory, lifetime, account),
     preview, report, revision: () => 1,
   });
-  const life = { signal: new AbortController().signal, isCurrent: () => true, waitForUser: (show) => show() };
+  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
   return { preview, report, settings, run: (call) => run(call, life) };
 }
 

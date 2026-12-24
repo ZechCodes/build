@@ -17,12 +17,12 @@ function workBudget(remaining, expire) {
   };
 }
 
-function callControls(lifetime, isLive, isHeld, remainingMs) {
+function callControls(lifetime, { isLive, isHeld, onApproved }, remainingMs) {
   const { signal } = lifetime;
   const budget = workBudget(remainingMs, () => lifetime.abort("expired"));
   const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
   return {
-    signal, isCurrent, close: budget.close,
+    signal, isCurrent, approved: onApproved, close: budget.close,
     async waitForUser(show) {
       if (!isCurrent()) return false;
       budget.pause();
@@ -33,7 +33,7 @@ function callControls(lifetime, isLive, isHeld, remainingMs) {
 }
 
 /** Each admitted call has authority only until its session or call is retired. */
-export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isRegistered }) {
+export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isRegistered, onApproved = () => {} }) {
   const pending = new Map();
 
   function retire(id, reason = "cancelled") {
@@ -63,7 +63,7 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
     if (error) return { error };
     const lifetime = new AbortController();
     pending.set(call.id, lifetime);
-    const controls = callControls(lifetime, isLive, isHeld, call.remainingMs ?? 12_000);
+    const controls = callControls(lifetime, { isLive, isHeld, onApproved }, call.remainingMs ?? 12_000);
     const cancelled = Promise.withResolvers();
     lifetime.signal.addEventListener("abort", () => {
       cancelled.resolve({ error: lifetime.signal.reason });

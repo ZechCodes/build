@@ -2,6 +2,7 @@ import { canonicalBridgeOrigin, httpFailure } from "../httpEndpoint.js";
 
 export const VOICE_CAPABILITY = "voice.duplex.v1";
 export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
+export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -23,7 +24,12 @@ export function voiceOpeningSupport(opening, greeting = opening?.greeting) {
   if (!hasVoiceSocket(opening?.transport?.voice_websocket)) return null;
   const offered = voiceGreetingSupport(opening.greeting);
   if (!offered || !sameBridgeProcess(opening.greeting, greeting)) return null;
-  return opening.greeting.capabilities.includes(VOICE_TOOLS_CAPABILITY) ? { ...offered, tools: true } : offered;
+  const names = (capability) => opening.greeting.capabilities.includes(capability);
+  return {
+    ...offered,
+    ...(names(VOICE_TOOLS_CAPABILITY) ? { tools: true } : {}),
+    ...(names(VOICE_ANNOUNCEMENTS_CAPABILITY) ? { announcements: true } : {}),
+  };
 }
 
 const hasVoiceSocket = (descriptor) => descriptor?.version === 1 && descriptor.protocol === VOICE_PROTOCOL;

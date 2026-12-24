@@ -324,3 +324,36 @@ it.each(["sustained capture stall", "backpressure", "track ended", "page exit"])
   audio.stop();
   expect(track.stop).toHaveBeenCalledOnce();
 });
+
+it("hears the user in silence or over playback, but not playback or its fading echo", async () => {
+  const onHeard = vi.fn();
+  await start({ onHeard }).ready;
+  audio.setCapture(true);
+  captured({ level: 0.2 });
+  captured({ level: 0.02 });
+  captured({ level: 0.2 });
+  expect(onHeard).not.toHaveBeenCalled();
+  captured({ level: 0.2 });
+  expect(onHeard).toHaveBeenCalledOnce();
+  captured({ level: 0.02 });
+
+  onHeard.mockClear();
+  const played = (level) => playbackNode().send({ kind: "rendered", generation: 0, level, spans: [] });
+  played(0.3);
+  captured({ level: 0.15 });
+  captured({ level: 0.15 });
+  played(0);
+  captured({ level: 0.12 });
+  captured({ level: 0.1 });
+  expect(onHeard).not.toHaveBeenCalled();
+  played(0.3);
+  captured({ level: 0.4 });
+  captured({ level: 0.4 });
+  expect(onHeard).toHaveBeenCalledOnce();
+
+  onHeard.mockClear();
+  audio.setCapture(false);
+  captured({ level: 1, generation: 2 });
+  captured({ level: 1, generation: 2 });
+  expect(onHeard).not.toHaveBeenCalled();
+});

@@ -6,6 +6,8 @@ const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
 const CAPTURE_STALL_MS = 1000;
+const VOICE_BLOCKS = 2;
+const ECHO_DECAY = 0.8;
 const MIC_CONSTRAINTS = {
   audio: {
     channelCount: { ideal: 1 },
@@ -43,6 +45,22 @@ function validPcm(pcm) {
   return pcm instanceof Uint8Array && pcm.length > 0 && pcm.length <= BLOCK_BYTES && pcm.length % 2 === 0;
 }
 
+const louderThanEcho = (level, echoLevel) => level > 0.045 + 0.6 * echoLevel;
+
+/** Tells a voice in the room from this device's own playback and its fading echo. */
+function createVoiceCheck(onHeard) {
+  let echoLevel = 0;
+  let blocks = 0;
+  return {
+    reset() { blocks = 0; },
+    listen(level, playbackLevel) {
+      echoLevel = Math.max(playbackLevel, echoLevel * ECHO_DECAY);
+      blocks = louderThanEcho(level, echoLevel) ? blocks + 1 : 0;
+      if (blocks >= VOICE_BLOCKS) onHeard?.();
+    },
+  };
+}
+
 function requireForeground(documentRef, windowRef) {
   const foreground = !documentRef?.hidden;
   const mainFrame = !windowRef?.top || windowRef.top === windowRef;
@@ -62,7 +80,7 @@ export function startVoiceAudio(options = {}) {
     windowRef: globalThis.window,
     ...options,
   };
-  const { onMicLevel, onPlaybackLevel, onBargeIn, stopWhenHidden = () => false } = options;
+  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, stopWhenHidden = () => false } = options;
   let stopped = false;
   let initialized = false;
   let capturing = false;
@@ -70,6 +88,7 @@ export function startVoiceAudio(options = {}) {
   let playbackGeneration = 0;
   let playbackLevel = 0;
   let voiceFrames = 0;
+  const voiceCheck = createVoiceCheck(onHeard);
   let interruptedTurn = null;
   let playbackTurn = null;
   let clock;
@@ -136,6 +155,7 @@ export function startVoiceAudio(options = {}) {
       captureTimer = setTimeout(checkCaptureProgress, CAPTURE_STALL_MS);
     }
     voiceFrames = 0;
+    voiceCheck.reset();
     captureGeneration += 1;
     capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
     if (!enabled) onMicLevel?.(0);
@@ -146,8 +166,8 @@ export function startVoiceAudio(options = {}) {
       voiceFrames = 0;
       return;
     }
-    voiceFrames = level > 0.045 + 0.6 * playbackLevel ? voiceFrames + 1 : 0;
-    if (voiceFrames < 2) return;
+    voiceFrames = louderThanEcho(level, playbackLevel) ? voiceFrames + 1 : 0;
+    if (voiceFrames < VOICE_BLOCKS) return;
     interruptedTurn = playbackTurn;
     onBargeIn?.();
   }
@@ -163,10 +183,12 @@ export function startVoiceAudio(options = {}) {
     }
     if (age > CAPTURE_MAX_AGE) {
       voiceFrames = 0;
+      voiceCheck.reset();
       return;
     }
     captureDeadline = now + CAPTURE_STALL_MS;
     onMicLevel?.(data.level);
+    voiceCheck.listen(data.level, playbackLevel);
     listenForInterruption(data.level);
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.

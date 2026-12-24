@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::tools::ToolResult;
+use super::{announcement::Announcement, tools::ToolResult};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
 pub(super) const BLOCK_SAMPLES: usize = 960;
@@ -35,7 +35,23 @@ enum ClientBody {
     #[serde(rename = "heartbeat")]
     Heartbeat {},
     #[serde(rename = "conversation.item.create")]
-    ToolResult { item: ToolResult },
+    Item { item: ClientItem },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ClientItem {
+    ToolResult(ToolResult),
+    Announcement(Announcement),
+}
+
+impl ClientItem {
+    fn validate(self) -> Result<ClientFrame, Protocol> {
+        match self {
+            Self::ToolResult(result) => result.validate().map(ClientFrame::ToolResult),
+            Self::Announcement(line) => line.validate().map(ClientFrame::Announcement),
+        }
+    }
 }
 
 pub(super) enum ClientFrame {
@@ -62,6 +78,7 @@ pub(super) enum ClientFrame {
     },
     Heartbeat,
     ToolResult(ToolResult),
+    Announcement(Announcement),
 }
 
 #[derive(Serialize)]
@@ -85,6 +102,8 @@ pub(super) enum ServerFrame<'a> {
         name: &'a str,
         arguments: &'a Map<String, Value>,
         remaining_ms: u64,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unprompted: bool,
     },
     #[serde(rename = "build.call_retired")]
     ToolRetired {
@@ -150,7 +169,7 @@ impl Wire {
             },
             ClientBody::Interrupt { turn, samples } => ClientFrame::Interrupt { turn, samples },
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
-            ClientBody::ToolResult { item } => ClientFrame::ToolResult(item.validate()?),
+            ClientBody::Item { item } => item.validate()?,
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

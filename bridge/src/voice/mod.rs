@@ -1,5 +1,6 @@
 //! Private, bounded voice streams with no application dispatch or agent state.
 
+mod announcement;
 mod config;
 mod controls;
 mod edgeinstant;
@@ -12,7 +13,8 @@ mod wire;
 mod tests;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
-    send_synthetic_response, send_synthetic_speech, synthetic_provider, synthetic_provider_sequence,
+    send_synthetic_response, send_synthetic_speech, synthetic_provider,
+    synthetic_provider_sequence,
 };
 
 use std::{path::Path, time::Duration};
@@ -24,6 +26,7 @@ use tokio::time::{sleep_until, timeout, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use uuid::Uuid;
 
+use announcement::Announcement;
 use config::VoiceConfig;
 use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
@@ -89,6 +92,7 @@ impl VoiceService {
         if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
             capabilities.push(json!("voice.duplex.v1"));
             capabilities.push(json!("voice.tools.v1"));
+            capabilities.push(json!("voice.announcements.v1"));
         }
         greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
     }
@@ -309,7 +313,7 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
-        provider: &ProviderOutput,
+        provider: &mut ProviderOutput,
         message: Message,
     ) -> Result<(), Failure> {
         peer.check()?;
@@ -329,7 +333,7 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
-        provider: &ProviderOutput,
+        provider: &mut ProviderOutput,
         bytes: &[u8],
     ) -> Result<(), Failure> {
         let frame = peer.wire.receive(bytes)?;
@@ -364,6 +368,7 @@ impl Flow {
                     .await
             }
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
+            ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -416,6 +421,31 @@ impl Flow {
         peer.check()?;
         input.tool_result(result).await?;
         Ok(())
+    }
+
+    /// The browser waits for quiet before it announces. Speech, a reply or a
+    /// Hold that began meanwhile wins, and the line is dropped, not queued.
+    async fn announce<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &mut ProviderOutput,
+        line: &Announcement,
+    ) -> Result<(), Failure> {
+        if self.controls.held || provider.user_is_speaking() || self.is_replying(provider) {
+            return Ok(());
+        }
+        peer.check()?;
+        provider.announced();
+        input.announce(line).await?;
+        Ok(())
+    }
+
+    fn is_replying(&self, provider: &ProviderOutput) -> bool {
+        provider.current_interruption().is_some()
+            || self.output.next_at().is_some()
+            || self.cut.is_some()
+            || self.calls.next_deadline().is_some()
     }
 
     async fn add_input<S: VoiceSocket, F: Fn() -> bool>(
@@ -573,6 +603,7 @@ impl Flow {
             name: &call.name,
             arguments: &call.arguments,
             remaining_ms: TOOL_WORK_BUDGET_MS,
+            unprompted: call.unprompted,
         })
         .await
     }

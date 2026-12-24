@@ -504,7 +504,7 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(newVerbsFiledAtTheWrongMinor({ methodFixtures, manifest, current: versions.current })).toEqual([]);
   });
 
-  it("keeps snoozing in 3.62 and filing in 3.64, with Voice capabilities kept out of the static greeting", () => {
+  it("keeps snoozing in 3.62 and filing in 3.64, with later Voice capabilities scoped to Openings", () => {
     const snoozes = readJson(`${apiDirectory}history/verbs-3.62.json`);
     const voice = readJson(`${apiDirectory}history/verbs-3.63.json`);
     expect(snoozes.api_version).toBe("3.62.0");

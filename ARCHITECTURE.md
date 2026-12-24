@@ -1905,6 +1905,40 @@ user reads or types in a confirmation. EdgeIn tool sessions request and verify
 a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
+
+`voice.announcements.v1` lets the browser send one line of typed text, at most
+512 bytes, for the model to say aloud. The bridge drops the line while Hold is
+on, the user is speaking or a reply is in progress. A spoken line can look like
+a request to the model, so nothing it triggers may change anything. The bridge
+marks every tool call as `unprompted` from the first turn after the line until
+the provider reports that the user has started speaking. Whatever the saved
+permissions say, `buildDispatch.js` refuses a marked call with `user_must_ask`
+before parsing it, unless its tool is in the Look things up row.
+
+A noise can look like speech to the provider and lift that mark. So the SPA
+keeps its own flag: `controller.js` sets it when a line is sent and clears it
+when `audio.js` hears a voice above this device's own playback and its fading
+echo, or on a push to talk press. A call that changes something while the flag
+is set is confirmed on screen, even when its permission is Always. Loud speech
+in the background still counts as the user.
+
+`voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
+connected and reads the same cached tasks and agents as the Inbox
+(`updateSources.js`). `updateModel.js` holds what counts as an update. The first
+read of each source is silent, and after that a watched, unread, unsnoozed
+task or agent is news once per version, if it last changed after voice started.
+A list that catches up late is therefore silent. `bridgeClock.js` holds the
+offset of each device's clock, so both times are read on the clock of the
+device that reported the change. Updates gather for 3 s, then wait for
+1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
+shown during Hold or push to talk. What is waiting is checked again just before
+speaking, so releasing Hold gives one summary of what is still true. The spoken
+line holds only counts and task numbers. Titles and agent names are other
+people's text, so they appear only in the notice, below the exact words. The
+notice appears even if the bridge can't speak the line. App settings → Voice
+agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
+saved choice is spoken, and an invalid saved choice counts as Off.
+
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
 or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.
@@ -1992,8 +2026,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
   `3.66.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.66.0 adds the Voice channel to a verified peer's greeting (#1909). See
-  [Voice over WebRTC](#voice-over-webrtc-1909).
+  3.66.0 adds `voice.announcements.v1` to authorized Voice WSS Openings for
+  spoken updates (#1893).
   3.65.0 adds `voice.tools.v1` to authorized Voice WSS Openings for optional
   tool calls (#1890).
   3.64.0 advertises `tasks.file` and its optional HTTP resource for

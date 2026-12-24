@@ -413,8 +413,14 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       expect(await select.locator("option").allTextContents()).toEqual(["Always", "Ask", "Never"]);
       expect(await select.inputValue()).toBe(index < 3 ? "always" : "ask");
     }
+    for (const label of ["Approval requests", "Blocked and failed work", "Ready for review", "Finished work"]) {
+      const select = page.getByLabel(label, { exact: true });
+      expect(await select.locator("option").allTextContents()).toEqual(["Spoken", "Off"]);
+      expect(await select.inputValue()).toBe("spoken");
+    }
     await voice.check();
     await page.getByLabel("Message an agent", { exact: true }).selectOption("never");
+    await page.getByLabel("Finished work", { exact: true }).selectOption("off");
     await expectNoSidewaysScroll(page);
     expect(await page.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
     const focus = page.getByLabel("Message an agent", { exact: true });
@@ -426,8 +432,12 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     await page.waitForFunction(() => document.querySelector("#voice-permission-message")?.value === "never");
     expect(await voice.isChecked()).toBe(true);
     expect(await page.getByLabel("Look things up", { exact: true }).inputValue()).toBe("always");
+    expect(await page.getByLabel("Finished work", { exact: true }).inputValue()).toBe("off");
+    expect(await page.getByLabel("Ready for review", { exact: true }).inputValue()).toBe("spoken");
     await page.locator(".app-settings-detail").evaluate((detail) => { detail.scrollTop = 0; });
     await captureLayout(page, `voice-agent-settings-${width}.png`);
+    await page.locator("#voice-update-finished").scrollIntoViewIfNeeded();
+    await captureLayout(page, `voice-agent-spoken-updates-${width}.png`);
     expect(await device.inputValue()).toBe("workstation");
     expect(await model.inputValue()).toBe("EdgeIn-Omni-2B-INT8");
     expect(await page.getByLabel("Message an agent", { exact: true }).inputValue()).toBe("never");

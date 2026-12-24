@@ -11,6 +11,7 @@ import { installVoiceSession, voiceController } from "./controller.js";
 import { captureVoiceSettingsAccount, watchVoiceSettings } from "./settings.js";
 import { mountVoiceLifecycle, voicePhoneDetector } from "./lifecycle.js";
 import { captureVoiceAuthority } from "./authority.js";
+import { mountSpokenUpdates } from "./spokenUpdates.js";
 import { connectVoiceSession } from "./session.js";
 import { readVoiceControls, rememberVoiceControls, voiceControlsAddress } from "./support.js";
 
@@ -30,6 +31,7 @@ export function mountVoiceRuntime() {
   const current = () => active && account.current();
   let disposeSession;
   let provider;
+  let updateChoices;
   const unsubscribe = watchVoiceSettings(account, (settings) => {
     if (!current()) return;
     const enabled = settings?.enabled === true;
@@ -39,7 +41,10 @@ export function mountVoiceRuntime() {
       disposeSession = null;
     }
     provider = chosen;
-    if (enabled && !disposeSession) disposeSession = mountAccountVoice(current, provider, account);
+    if (settings) updateChoices = settings.announcements;
+    if (enabled && !disposeSession) {
+      disposeSession = mountAccountVoice(current, provider, { account, updateChoices: () => updateChoices });
+    }
   });
   disposeRuntime = () => {
     active = false;
@@ -50,7 +55,7 @@ export function mountVoiceRuntime() {
 
 const sameProvider = (first, next) => first?.deviceId === next?.deviceId && first?.model === next?.model;
 
-function mountAccountVoice(accountCurrent, provider, account) {
+function mountAccountVoice(accountCurrent, provider, { account, updateChoices }) {
   const stopTools = mountBuildVoiceTools(account);
   let disposed = false;
   let authority;
@@ -74,9 +79,11 @@ function mountAccountVoice(accountCurrent, provider, account) {
   };
   const stopLifecycle = mountVoiceLifecycle(voiceController);
   const stopProvider = followProvider(current, retireLostAuthority, provider);
+  const stopUpdates = mountSpokenUpdates({ voice: voiceController, choices: updateChoices });
   const stopDeviceState = onDeviceStateChanged(retireLostAuthority);
   return () => {
     disposed = true;
+    stopUpdates();
     stopProvider();
     stopDeviceState();
     stopLifecycle();

@@ -130,7 +130,7 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.65.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.66.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.64.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.63.0", withoutFiling), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.62.0", withoutFiling), routes)).not.toThrow();
@@ -450,6 +450,26 @@ describe("dedicated HTTPS voice access", () => {
     await expect(session.openVoice({})).rejects.toMatchObject({ code: "voice_unavailable" });
     expect(endpoint.openVoice).not.toHaveBeenCalled();
     expect(endpoint.openTerminal).not.toHaveBeenCalled();
+    session.close();
+  });
+
+  it.each([
+    ["tools", "voice.tools.v1"],
+    ["announcements", "voice.announcements.v1"],
+  ])("takes %s from the Opening alone", async (name, capability) => {
+    const offer = { ...enabledGreeting, capabilities: [...enabledGreeting.capabilities, capability] };
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...enabledOpening, greeting: offer }), voiceCurrent: () => true });
+    const session = await open(endpoint);
+    session.acceptGreeting(greeting);
+    expect(session.voiceSupport()).toEqual({ ...voice, [name]: true });
+    session.close();
+  });
+
+  it("ignores announcements only the later greeting names", async () => {
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue(enabledOpening), voiceCurrent: () => true });
+    const session = await open(endpoint);
+    session.acceptGreeting({ ...enabledGreeting, capabilities: [...enabledGreeting.capabilities, "voice.announcements.v1"] });
+    expect(session.voiceSupport()).toEqual(voice);
     session.close();
   });
 

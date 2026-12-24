@@ -132,6 +132,44 @@ pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<Tcp
     synthetic(json!({"type":"session.updated","session":settings(24000)})).await
 }
 
+pub(crate) async fn synthetic_provider_offered(
+    tools: &ToolDefinitions,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    let mut configured = settings(24000);
+    configured["tools"] = json!(tools.provider_schema());
+    configured["tool_choice"] = json!("auto");
+    configured["tool_timeout_seconds"] = json!(300);
+    synthetic_with_tools(
+        json!({"type":"session.updated","session":configured}),
+        tools,
+    )
+    .await
+}
+
+/// A whole reply that makes one tool call.
+pub(crate) async fn send_synthetic_call(
+    socket: &mut WebSocketStream<TcpStream>,
+    turn: u64,
+    name: &str,
+    arguments: &Value,
+) {
+    let (response, item, call) = (
+        format!("resp_{turn}"),
+        format!("call_item_{turn}"),
+        format!("call_{turn}"),
+    );
+    begin_assistant(socket, turn).await;
+    for event in [
+        json!({"type":"response.output_item.added","turn":turn,"response_id":response,"output_index":1,
+            "item":{"type":"function_call","id":item,"name":name,"call_id":call}}),
+        json!({"type":"response.function_call_arguments.done","turn":turn,"response_id":response,
+            "output_index":1,"item_id":item,"name":name,"call_id":call,"arguments":arguments.to_string()}),
+        json!({"type":"response.done","turn":turn,"response":{"id":response,"status":"completed"}}),
+    ] {
+        send(socket, event).await;
+    }
+}
+
 pub(crate) async fn synthetic_provider_sequence(
 ) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
     let listener = listener().await;
@@ -475,15 +513,7 @@ async fn translates_the_offered_runtime_call_and_sends_its_result() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../../fixtures/api/voice/tools.json")).unwrap();
     let tools: ToolDefinitions = serde_json::from_value(fixture["definitions"].clone()).unwrap();
-    let mut configured = settings(24000);
-    configured["tools"] = json!(tools.provider_schema());
-    configured["tool_choice"] = json!("auto");
-    configured["tool_timeout_seconds"] = json!(300);
-    let (port, provider) = synthetic_with_tools(
-        json!({"type":"session.updated","session":configured}),
-        &tools,
-    )
-    .await;
+    let (port, provider) = synthetic_provider_offered(&tools).await;
     let (mut input, mut output) = connect(port, tools).await.unwrap();
     let mut provider = provider.await.unwrap();
     send(

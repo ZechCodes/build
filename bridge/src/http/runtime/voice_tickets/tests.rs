@@ -516,7 +516,8 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         json!([
             "voice.duplex.v1",
             "voice.tools.v1",
-            "voice.announcements.v1"
+            "voice.announcements.v1",
+            "voice.context.v1"
         ])
     );
     assert_eq!(
@@ -579,7 +580,8 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
         json!([
             "voice.duplex.v1",
             "voice.tools.v1",
-            "voice.announcements.v1"
+            "voice.announcements.v1",
+            "voice.context.v1"
         ])
     );
 

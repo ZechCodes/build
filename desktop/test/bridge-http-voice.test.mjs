@@ -33,7 +33,7 @@ function voiceOpening(change = () => {}) {
     grant_expires_at: new Date(Date.now() + 30_000).toISOString(),
     greeting: {
       api_version: "3.41.0", bridge_epoch: "epoch-one", journal_incarnation: "journal",
-      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1"],
+      capabilities: ["bridge.epoch", "term.websocket", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1"],
       voice: { adapter: "edgeinstant", model: "Test voice", controls: 2 },
     },
     transport: {
@@ -571,6 +571,7 @@ for (const [name, change] of [
   ["voice controls", (value) => { delete value.greeting.voice.controls; }],
   ["voice tools", (value) => dropCapability(value, "voice.tools.v1")],
   ["spoken updates", (value) => dropCapability(value, "voice.announcements.v1")],
+  ["the starting map", (value) => dropCapability(value, "voice.context.v1")],
   ["voice protocol", (value) => { delete value.transport.voice_websocket; }],
 ]) test("a renewal that changes the " + name + " ends voice for this Opening", { timeout: 5000 }, async (t) => {
   const h = await renewable(t);

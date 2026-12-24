@@ -71,13 +71,18 @@ starting.
    the **Inference device** and its model.
 4. Check **Permissions** on the same page. **Always** acts without asking, **Ask** shows you a preview
    to confirm, and **Never** blocks the action. Looking things up, opening pages and creating tasks
-   start as **Always**. The others start as **Ask**.
+   start as **Always**. The others start as **Ask**. While looking things up is **Always**, the model is
+   given the names of your devices, environments and projects as each session starts.
 
 ## Use it
 
 Press **Start voice** and allow the microphone. The voice controls are in the toolbar, or in a strip at
 the bottom of the screen on a phone. Use headphones if you can, so the model does not hear itself.
 
+- **Ask about one place**: "Which environments are on Goblin?", "Which agents are working in Kettle
+  Recipes?" Names that repeat are told apart by project and device.
+- **Say "this agent"** for the chat you have open: "Send this agent: run the tests." If you open another
+  chat before the message goes, voice asks which one you meant.
 - **Interrupt** by talking over the answer.
 - **Confirm** a preview by pressing **Continue**. Speaking cancels it. So does opening another
   page or chat, or a change to the selected code or the file list in **Changes**. A notice says so.

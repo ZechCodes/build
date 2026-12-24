@@ -130,7 +130,7 @@ describe("HTTP session adapter and fences", () => {
     const withheld = before.filter((id) => !webhookOperations.includes(id));
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
-    expect(() => validateHttpOpening(at("3.67.0", all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.68.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.64.0", all), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.63.0", withoutFiling), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.62.0", withoutFiling), routes)).not.toThrow();

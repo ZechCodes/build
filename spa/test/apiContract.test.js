@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.67.0");
+    expect(versions.current).toBe("3.68.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -520,9 +520,13 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(tools.api_version).toBe("3.65.0");
     expect(tools.verbs).toEqual(filing.verbs);
     expect(tools.capabilities).toEqual(filing.capabilities);
-    expect(manifest.api_version).toBe("3.66.0");
-    expect(manifest.verbs).toEqual(tools.verbs);
-    expect(manifest.capabilities).toEqual(tools.capabilities);
+    const updates = readJson(`${apiDirectory}history/verbs-3.66.json`);
+    expect(updates.api_version).toBe("3.66.0");
+    expect(updates.verbs).toEqual(tools.verbs);
+    expect(updates.capabilities).toEqual(tools.capabilities);
+    expect(manifest.api_version).toBe("3.67.0");
+    expect(manifest.verbs).toEqual(updates.verbs);
+    expect(manifest.capabilities).toEqual(updates.capabilities);
     expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 

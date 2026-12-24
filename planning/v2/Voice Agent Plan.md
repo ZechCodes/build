@@ -74,7 +74,7 @@ means no voice mounts, provider connection, subscriptions, worklet, ticket or mi
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0 and Voice over WebRTC uses 3.67.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map uses 3.68.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -448,7 +448,7 @@ Spoken updates has one Spoken or Off choice per kind, all Spoken at first. An in
 
 | Row | Proposed initial choice | Complete tool membership |
 | --- | --- | --- |
-| Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_workspaces`, `list_agents`, `find_tasks`, `find_conversations`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
+| Look things up | Always | `get_context`, `list_devices`, `list_environments`, `list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `status`, `read_task`, `recent_messages`, `read_review`, `list_requests` |
 | Open pages | Always | `navigate`, `open_request` |
 | Create a task | Always | `create_task` |
 | Message an agent | Ask | `send_instruction` |
@@ -480,12 +480,21 @@ active project/workspace, separately selected chat or task, a selection descript
 outstanding items. Share only fields authorized by lookup policy. Target ≤2 KiB. Share selected text only on an explicit gesture from the
 matching scope. Keep drafts, attachments, secrets, terminal output, raw diffs and hidden prompts out.
 Require explicit opt-in before sharing another device's content. View changes update the local
-revision. Keep third-party content out of system instructions.
+revision.
 
-Resolve all targets locally against the current account. Model arguments use short session handles mapped
+**Names go into the system instructions (#1941). Nothing else the user or a third party wrote does.**
+Without the names of the user's devices, environments and projects, the model could not tell what
+"the Goblin" was or which tool to ask, and the runtime takes no other text before the first audio
+that does not make it speak. The names are sent once as the starting map, only when **Look things up** is Always
+and only from devices voice may use. Safeguards: at most 2 KiB, 64 bytes a name, no control characters, quoted JSON
+headed as names only, with `<` escaped so a name cannot form one of the model's own markers. A name
+can still read like a command. Limit that by what a call can do: permissions, confirmations and
+exact targets are checked in the SPA whatever the model was told. Task titles, messages, agent output
+and review text stay out of the instructions and reach the model only as tool results or spoken updates.
+
+Resolve all targets locally against the current account. Model arguments use short session IDs mapped
 to device, project, entity, task, agent, conversation/thread generation and review snapshot as
-applicable. Limit fan-out (two concurrent devices, five matches per page), return incomplete coverage and
-label cached results. Revalidate membership, generation, current greeting and capabilities at dispatch
+applicable. Limit fan-out (two concurrent devices). Fill a 4,096-byte result with as many rows as fit, always with the total and a plain word about what is left out. Revalidate membership, generation, current greeting and capabilities at dispatch
 and after waits. Missing detail requests use the existing cache-writing readers. An unavailable target
 never redirects to the home device or provider. For “open Build” with matches on Goblin and The Beast,
 show both qualified choices and speak them if authorized. For “it” after navigation, stale IDs or duplicate task numbers,
@@ -493,20 +502,20 @@ ask again.
 
 **Only the SPA resolves a target.** Open a page by voice on exactly one authorized full-name match
 across the complete scope. Otherwise show choices and ask. Accept deliberate selections via
-revalidated handles. Fuzzy results are suggestions only. Keep choices local unless authorized to
+revalidated IDs. Fuzzy results are suggestions only. Keep choices local unless authorized to
 share them.
 
 `get_context` reads the scoped snapshot above on demand. Register permitted read tools with the other
 allowed schemas before the first mic frame, including synthetic zeros. An open-task change increments the
 revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
 supports tested idle text injection, it may instead send the new bounded facts as data on a requested
-turn. Never depend on a mid-session `session.update`.
+turn. Never depend on a `session.update` after the first audio. The starting map is a second one before it.
 
 | Model operation | SPA path and boundary |
 | --- | --- |
 | `list_devices`, `list_environments` | Approved `App.devices`, `localCache.js::DEVICES_ADDRESS`, `environmentCache.js::readCachedEnvironments` and `environmentSupport.js`. Return allowed aliases and scope availability, no keys or endpoints. |
-| `list_workspaces`, `list_agents` | `taskFeed.js::subscribeFeed` → `navigationModel.js::navigationCatalog`. `projectAgentsCache.js::readProjectAgents` and `inboxConversations.js::everyAgentRow` cover project and workspace owners. |
-| `find_tasks`, `find_conversations`, `status` | Share `toolbar.js` search sources via `globalSearchSources.js` and `globalSearchModel.js::searchResults`, `navigationTaskUnread.js` task lists and `taskAggregateReads.js::createTaskLookupReader` for exact project numbers. Use `trackerModel.js` and `inbox.js` status facts. Report missing projects. Do not claim full-text history search. |
+| `list_projects`, `list_workspaces`, `list_agents` | `taskFeed.js::subscribeFeed` → `navigationModel.js::navigationCatalog`. `projectAgentsCache.js::readProjectAgents` and `inboxConversations.js::everyAgentRow` cover project and workspace owners. |
+| `find_tasks`, `status` | Share `toolbar.js` search sources via `globalSearchSources.js` and `globalSearchModel.js::searchResults`, `navigationTaskUnread.js` task lists and `taskAggregateReads.js::createTaskLookupReader` for exact project numbers. Use `trackerModel.js` and `inbox.js` status facts. Report missing projects. Do not claim full-text history search. |
 | `read_task`, `recent_messages` | `trackerCache.js::readTaskRecord` and `taskTimelinePages.js::requestTaskDetail` (`tasks.get`), `conversationCache.js::threadCacheAddress` and `threadSync.js::syncThreadWindow` (`thread.page`). Limit to recent visible text, omit dismissed content. No read receipt or new conversation. |
 | `read_review` | `taskReviewCache.js::createTaskReviewRepository`, `taskReviewReads.js` and `taskReviewSupport.js::reviewRpc` for `tasks.review.get/diff`. Return revision, reviewer, verdict and bounded change summary. |
 | `navigate` | Reuse `navigationRoutes.js::navigationSelectionTarget` and `spa/src/app.js::go` for workspace or task page, `conversationHost.js::openConversation` for the matching row, `taskReviewSelection.js::reviewAnchorSelection/routeReviewSelection` plus `reviewFileReference.js` and `reviewCommitReference.js` for a saved review/diff. Require exact directory, range, revision and resolved path. Only local typed routes. Honor draft and leave guards. |

@@ -20,14 +20,15 @@ const baseCapabilitiesFingerprint = ["510bafc6", "daa01ce9", "74a67edf", "bc5d6d
 // count, never every same-valued string in a file or namespace. Changed uses
 // must be reviewed, and direct RPC arguments always remain consumers.
 const metadataUses = {
-  // #1888, #1890 and #1893: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893 and #1941: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
     ["voice.announcements.v1","const VOICE_ANNOUNCEMENTS_CAPABILITY = [\"voice.announcements.v1\"] ; export const","b8e5409a609503fa33b98443cbed3595dc0b935636373bc6cad53ab5a2a64b25"],
-    ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const displayModel","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
+    ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
+    ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891 and #1893: Media, control and announcement frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893 and #1941: Media, control, announcement and starting map frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
@@ -39,6 +40,7 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
+    ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
   ],
   // #1890: The call and result events use only the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
@@ -710,19 +712,23 @@ const sourceFingerprintParts = {
   "core/trackerTasksPane.js": ["a07850bb", "2e6568a7", "1a72b7e0", "ee29397e", "e71e9b9d", "dbf18656", "1131ceac", "79c40b53"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
-  "core/voiceAgent/browserAccess.js": ["5f4ec6a0", "86f9fcbf", "ea54ee2c", "2cdcd8f0", "2d88571c", "0aad9c6a", "e8cd677b", "8b32665e"],
+  // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
+  "core/voiceAgent/browserAccess.js": ["dc90fb7f", "2be5a147", "db765262", "d4540542", "81158940", "4849dfde", "c7f3ebe6", "5a40537b"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
-  "core/voiceAgent/descriptor.js": ["ab7d778d", "1195708e", "484bf888", "e6857987", "bd1713e7", "67ae68aa", "31d9538f", "7899bf74"],
+  // #1941: reads whether the bridge takes a starting map; no method.
+  "core/voiceAgent/descriptor.js": ["bb48960e", "61c92aee", "f7606c68", "6d4b3943", "9cce7b38", "1dcac9f1", "c629a70a", "1092154e"],
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["4de2cfe7", "ad4c92c4", "f29cf192", "059bcd3b", "d1e4dd41", "7fe24b3d", "7978bd1b", "09392d2f"],
-  "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
+  // #1941: actionTools, dataReads and readTools act on session IDs and place each row; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["e4236732", "95de12e0", "8b68c28c", "7a0f6808", "05d096bc", "c93d002b", "165217f4", "8d5bdc4e"],
+  "core/voiceAgent/dataReads.js": ["853d6093", "b7e13d52", "65d434a2", "098081f5", "9b79a4cb", "805d0287", "1f04264d", "be722d8d"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
-  "core/voiceAgent/readTools.js": ["4f281e61", "63acb0da", "13eeb9a1", "8c89c5c4", "d1f7558d", "d35898a2", "7be998d1", "0c761b8e"],
+  "core/voiceAgent/readTools.js": ["762a9096", "138c2a4f", "c5e21bc0", "b3ed5cdd", "1a307529", "728a56f6", "e4caf71d", "61e88dde"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
-  "core/voiceAgent/wss.js": ["a841eb79", "8a696de9", "bdf99fb9", "7442ff69", "ee9f20e3", "c74642b8", "a6de8c11", "73912234"],
+  // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["cf9c6a79", "9cebe6d7", "6cb28d39", "31b485e6", "855f9bbd", "165fd58e", "cb27dbcd", "1b08ba9b"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

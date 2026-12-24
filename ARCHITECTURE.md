@@ -1908,6 +1908,47 @@ a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
 
+The bridge tells the model what Build is before anyone speaks:
+`voice/edgeinstant/instructions.rs` says what a device, environment, project,
+workspace, task and agent are and how they nest, to act on IDs from results and
+to ask when it cannot tell what is meant. These replace the model's own
+instructions, so they also say how to speak.
+
+`voice.context.v1` lets the browser add the names that belong to this user. It
+sends one `build.context` frame straight after `session.created`:
+`{devices: [{name, environments: [{name, projects}], projects?}], complete}`, at
+most 2,048 bytes, each name at most 64 bytes with no control characters. The
+bridge refuses anything else in it, a second one, and one sent after audio or a
+spoken update. It adds the map to the instructions as JSON, headed as names only.
+`voiceAgent/startingMap.js` builds it from the cache, from devices voice may
+use, and only when Look things up is Always. `complete` is false when a device's
+projects were not loaded or some did not fit; projects are dropped first. The map
+stays as it was at Start, and the tools give current details. A bridge without
+the capability gets no map, and an app that sends none still gets the explanation.
+
+The model's vocabulary has markers such as `<|im_end|>`, and its server reads them
+wherever they appear in text. Every one starts with `<`, so the bridge escapes `<`
+in the map and in tool results, which are both JSON.
+
+A tool result is at most 4,096 bytes. The bridge asks the provider for 4,096
+result tokens in a turn (its default is 1,024) and checks that it agreed. A list
+holds as many rows as fit, always with `total`, and says when some are left out
+(`listAnswers.js`). `list_environments`, `list_projects`, `list_workspaces`,
+`list_agents`, `find_tasks` and `list_requests` can be narrowed by the device,
+environment or project they are in (`placeFilters.js`), and every row names the
+ones it lives in (`voiceRows.js`).
+
+Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
+target accepts it. `targetIds.js` draws them at random, never reuses one and
+keeps them for the whole voice session, so names and messages cannot contain a
+working one except by copying it from a result. Using one still checks that
+the target exists, is in scope and is permitted, and an ID whose target is gone
+says so. A full name works when exactly one thing has it. `send_instruction`
+needs `agent`; the value `this agent` means the chat that was open while the user
+was speaking. If the open chat changed between then and the call, nothing is sent
+and the model is told to ask which of the two is meant. The preview names the
+agent, project and device, and a sent message reports where it went.
+
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is
 on, the user is speaking or a reply is in progress. A spoken line can look like
@@ -1988,7 +2029,7 @@ app loads production.
 
 A WebRTC connection has no Opening, so the bridge
 advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, `voice.announcements.v1`, the `voice` description and
+`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`, the `voice` description and
 `voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
 greeted over its own peer gets them, and only when this bridge has a voice model
 configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
@@ -2057,7 +2098,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.67.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.68.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.68.0 adds `voice.context.v1` to authorized Voice Openings and a verified
+  peer's greeting, so voice can start with the names of the user's devices,
+  environments and projects (#1941).
   3.67.0 adds the Voice channel to a verified peer's greeting (#1909). See
   [Voice over WebRTC](#voice-over-webrtc-1909).
   3.66.0 adds `voice.announcements.v1` to authorized Voice WSS Openings for

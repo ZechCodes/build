@@ -6,6 +6,8 @@
 .mismatch-shade[hidden] { display:none; }
 /* Over the bar and the console, under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:0; z-index:40; }
+/* Beside a floating panel, the card stands in the strip the panel leaves. */
+body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
 /* The conversation's parts share one cell of the host's grid. */
 #conversation-host > .mismatch-shade { position:relative; z-index:40; }
 .shade-card { box-sizing:border-box; width:min(340px, 100%); display:flex; flex-direction:column; gap:14px;

@@ -9764,8 +9764,8 @@ scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
 lays a shade over the other side and makes everything under it inert without
 unmounting it. The shade's buttons bring the two sides back in line; its note,
 and a press anywhere else on it, turn to the greyed side as it is. A change of
-page, chat and side is answered once, after the turn that made it. A phone shows
-one side at a time and is never greyed.
+page, chat and side is answered once, after the turn that made it. A phone, and a
+floating panel under 740 px, show one side at a time and are never greyed.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and

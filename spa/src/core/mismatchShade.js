@@ -20,7 +20,7 @@ import { patchInnerHtml } from "./domPatch.js";
 import { CHAT_SIDE, PAGE_SIDE, focusedSide, setFocusedSide, subscribeFocusedSide, watchFocusedSide } from "./focusedSide.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { layoutFloats, layoutState, paneShown, subscribeLayout } from "./layoutController.js";
-import { paneVisibility, phonePanel } from "./layoutModel.js";
+import { pageBesidePanel, paneVisibility } from "./layoutModel.js";
 import { subscribeCache } from "./localCache.js";
 import { AGENT_CHOICE, PICK_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
 import { shadeHtml } from "./mismatchShadeRender.js";
@@ -139,9 +139,10 @@ function followTasks(onChange) {
   };
 }
 
-/** Both sides are in front of the reader, with a chat open beside a page. */
+/** Both sides are in front of the reader, with a chat open beside a page. A
+ *  phone, and a floating panel with no room beside it, show one at a time. */
 const sidesShown = () => !App.gated && !document.body.classList.contains("gated")
-  && paneShown("detail") && !phonePanel(layoutState());
+  && paneShown("detail") && pageBesidePanel(layoutState());
 
 /** Stand both shades. Returns the way out. */
 export function mountMismatchShade() {

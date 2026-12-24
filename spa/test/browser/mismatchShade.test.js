@@ -281,6 +281,24 @@ it("places an open task with its project and its agent's workspace", async () =>
   });
 }, 60_000);
 
+it("greys the page beside a floating panel only where both fit", async () => {
+  await onPage({ ...IPAD_UPRIGHT, width: 740 }, async (page) => {
+    await openChat(page, "Builder");
+    await expectGreyed(page, "page");
+    const card = await pageShade(page).locator(".shade-card").boundingBox();
+    const panel = await page.locator("#side-panel").boundingBox();
+    expect(card.x).toBeGreaterThanOrEqual(panel.x + panel.width);
+    expect(card.x + card.width).toBeLessThanOrEqual(740);
+    await note(pageShade(page)).click();
+    await settled(page);
+    await expectGreyed(page, "chat");
+  });
+  await onPage({ ...IPAD_UPRIGHT, width: 739 }, async (page) => {
+    await openChat(page, "Builder");
+    await expectGreyed(page, null);
+  });
+}, 60_000);
+
 it("greys nothing on a phone, or while the panel is away", async () => {
   await onPage(PHONE, async (page) => {
     await openChat(page, "Builder");

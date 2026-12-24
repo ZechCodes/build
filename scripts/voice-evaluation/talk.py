@@ -10,6 +10,8 @@ LOOK_SECONDS = 0.2
 SETTLED_SECONDS = 1.5
 NO_REPLY_SECONDS = 10
 LONGEST_SECONDS = 75
+# Without speech, voice takes a request to have begun up to 15 seconds ago. A page opened since then leaves "this agent" unclear.
+MOVED_SECONDS = 15.5
 CONFIRM = "Continue"
 
 
@@ -30,11 +32,17 @@ class Typed:
 
     def __init__(self, line):
         self.line = line
+        self.unclear_until = 0
+
+    def moved(self):
+        """Another page has opened."""
+        self.unclear_until = time.monotonic() + MOVED_SECONDS
 
     def can(self, case):
         return not any("interrupt" in turn for turn in case["turns"])
 
     async def ask(self, _app, text):
+        await asyncio.sleep(max(0, self.unclear_until - time.monotonic()))
         await self.line.type(as_typed(text))
         return now()
 
@@ -45,6 +53,9 @@ class Spoken:
     def __init__(self, speech, voice):
         self.speech = speech
         self.voice = voice
+
+    def moved(self):
+        """Voice hears when the request began, so nothing has to wait."""
 
     def can(self, _case):
         return True
@@ -75,6 +86,7 @@ class Talk:
     async def show(self, step, key="show"):
         if key in step:
             await self.app.do("open", **self.world.address(step[key]))
+            self.asking.moved()
 
     async def turn(self, turn):
         self.prepare_turn(turn)
@@ -98,7 +110,10 @@ class Talk:
         state, account = await self.app.do("state"), await self.world.read()
         changes = await self.world.effects(self.account, account)
         self.effects += changes
-        effects = changes + self.world.opened(self.state, state)
+        opened = self.world.opened(self.state, state)
+        if opened:
+            self.asking.moved()
+        effects = changes + opened
         self.account, self.state = account, state
         heard = exchange.sound_after(ended)
         return {"reply": exchange.reply, "effects": effects, "received": self.line.given, "calls": exchange.calls,

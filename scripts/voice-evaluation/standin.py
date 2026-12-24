@@ -70,7 +70,7 @@ class Conversation:
     def __init__(self, standin, socket):
         self.standin = standin
         self.socket = socket
-        self.tools = {}
+        self.session = {"type": "realtime", "audio": AUDIO}
         self.turns = 0
         self.calls = 0
         self.answers = {}
@@ -78,7 +78,7 @@ class Conversation:
         self.quiet_samples = None
 
     async def run(self):
-        await self.socket.send_json({"type": "session.created", "session": {"type": "realtime", "audio": AUDIO}})
+        await self.socket.send_json({"type": "session.created", "session": self.session})
         try:
             async for raw in self.socket:
                 if raw.type != WSMsgType.TEXT:
@@ -90,14 +90,18 @@ class Conversation:
     async def receive(self, message):
         match message["type"]:
             case "session.update":
-                self.tools = {tool["name"]: tool["parameters"]["properties"] for tool in message["session"]["tools"]}
-                await self.socket.send_json({"type": "session.updated", "session": {**message["session"], "audio": AUDIO}})
+                self.session = {**self.session, **message["session"], "audio": AUDIO}
+                await self.socket.send_json({"type": "session.updated", "session": self.session})
             case "input_audio_buffer.append":
                 await self.listen(base64.b64decode(message["audio"]))
             case "conversation.item.create" if message["item"]["type"] == "function_call_output":
                 self.answered(message["item"])
             case "response.create":
                 await self.reply()
+
+    def takes(self, tool):
+        """What the tool can be asked for, or None if this version of voice has no such tool."""
+        return next((offered["parameters"]["properties"] for offered in self.session["tools"] if offered["name"] == tool), None)
 
     def answered(self, item):
         answer = self.answers[item["call_id"]]
@@ -239,7 +243,7 @@ class Answer:
         return f"{name} · {project} · {self.conversation.standin.account.device_of(project)}"
 
     async def rows(self, tool, name, project):
-        offered = self.conversation.tools.get(tool)
+        offered = self.conversation.takes(tool)
         if offered is None:
             return []
         arguments = {"query": name, "project": project}

@@ -1,4 +1,9 @@
-"""Run the built app's voice agent in Chromium against a real cargo-built bridge."""
+"""Run the built app's voice agent in Chromium against a real cargo-built bridge.
+
+`--transport webrtc` puts a real relay between them instead of the bridge's
+HTTPS listener, which is then off. `--electron` drives the desktop app instead of
+Chromium; it opens a window on `DISPLAY`.
+"""
 
 import argparse
 from contextlib import ExitStack
@@ -15,6 +20,8 @@ from voice_provider import write_recording
 
 MODEL = "EdgeIn-Omni-2B-INT8"
 DRIVER_SECONDS = 240
+# The relay a default SPA build dials, and the only one app.dev.yaml's CSP allows.
+RELAY_PORT = 18090
 
 
 def parse_arguments():
@@ -24,18 +31,31 @@ def parse_arguments():
     parser.add_argument("--issuer-port", type=int, default=18486)
     parser.add_argument("--bridge-port", type=int, default=19486)
     parser.add_argument("--provider-port", type=int, default=18686)
+    parser.add_argument("--transport", choices=sorted(TRANSPORTS), default="https")
+    parser.add_argument("--electron", type=Path, help="the desktop lock's Electron executable")
     args = parser.parse_args()
+    if args.electron and args.transport != "webrtc":
+        parser.error("the desktop app's HTTPS voice has its own check: fixture.py --client electron-voice")
+    args.transport = TRANSPORTS[args.transport]
     args.scratch_root = args.scratch_root.resolve()
-    args.ports = [args.issuer_port, args.bridge_port, args.provider_port]
+    args.ports = [args.issuer_port, args.bridge_port, args.provider_port, *args.transport.ports]
     if not all(1024 <= port <= 65535 for port in args.ports):
         parser.error("ports must be unprivileged loopback ports")
     run.SCRATCH = args.scratch_root
     try:
         args.binary = run.qualification_binary(os.environ.get("BUILD_HTTP_QUALIFICATION_BINARY"))
+        args.transport.check(args.binary)
+        args.client = desktop_client(args.electron) if args.electron else {}
         run.ensure_free_ports(args.ports)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     return args
+
+
+def desktop_client(electron):
+    """What the driver needs to open the desktop app on this display."""
+    display = {name: os.environ[name] for name in ("DISPLAY", "XAUTHORITY") if name in os.environ}
+    return {"VOICE_ELECTRON": str(electron.resolve(strict=True)), **display}
 
 
 def write_voice_config(home, port):
@@ -47,32 +67,79 @@ def write_voice_config(home, port):
     path.write_text(json.dumps({"enabled": True, "adapter": "edgeinstant", "model": MODEL, "port": port}))
 
 
+class Https:
+    """The app reaches the bridge's own HTTPS listener."""
+
+    name = "https"
+    ports = ()
+
+    def check(self, binary):
+        pass
+
+    def start_services(self, stack, args, fixture, env):
+        pass
+
+    def bridge_environment(self, env):
+        return env
+
+    def wait_ready(self, process, fixture, log):
+        run.wait_ready(process, fixture["bridgeOrigin"] + "/.well-known/build-bridge", fixture["caFile"], log)
+
+
+class WebRtc:
+    """The app and the bridge meet at a real relay and then talk peer to peer."""
+
+    name = "webrtc"
+    ports = (RELAY_PORT,)
+
+    def check(self, binary):
+        binary.with_name("relay").resolve(strict=True)
+
+    def start_services(self, stack, args, fixture, env):
+        run_dir = Path(fixture["runDir"])
+        log = run_dir / "relay.log"
+        relay = run.launch(stack, [args.binary.with_name("relay")], cwd=run_dir, log=log, env={
+            **env, "RELAY_PORT": str(RELAY_PORT), "API_INTERNAL_URL": fixture["hostedOrigin"],
+            "SSL_CERT_FILE": fixture["caFile"], "SSL_CERT_DIR": str(run_dir / "empty-ca-dir")})
+        wait_for(relay, lambda: "RELAY_LISTENING" in log.read_text(), time.monotonic() + 30, log)
+
+    def bridge_environment(self, env):
+        return {**env, "BRIDGE_HTTP_ENABLED": "false", "BRIDGE_RELAY_URL": f"ws://localhost:{RELAY_PORT}"}
+
+    def wait_ready(self, process, fixture, log):
+        wait_for(process, lambda: "relay: authenticated" in log.read_text(), time.monotonic() + 30, log)
+
+
+TRANSPORTS = {transport.name: transport for transport in (Https(), WebRtc())}
+
+
 class QualifiedBridge:
     """One bridge identity that the runner can start, stop and start again."""
 
     def __init__(self, stack, args, fixture, env):
         self.stack = stack
         self.command = [args.binary, "serve"]
-        self.env = run.bridge_environment(env, fixture, args.bridge_port)
+        self.transport = args.transport
+        self.fixture = fixture
+        self.env = self.transport.bridge_environment(run.bridge_environment(env, fixture, args.bridge_port))
         self.run_dir = Path(fixture["runDir"])
-        self.url = fixture["bridgeOrigin"] + "/.well-known/build-bridge"
         self.process = None
 
     def start(self, name):
         log = self.run_dir / f"{name}.log"
         self.process = run.launch(self.stack, self.command, env=self.env, cwd=self.run_dir, log=log)
-        run.wait_ready(self.process, self.url, self.run_dir / "ca.pem", log)
+        self.transport.wait_ready(self.process, self.fixture, log)
 
     def stop(self):
         run.stop_process(self.process)
 
 
-def wait_for(driver, ready, deadline, log):
+def wait_for(process, ready, deadline, log):
     while not ready():
         if time.monotonic() > deadline:
-            raise TimeoutError(f"The browser did not finish; see {log}")
-        if driver.poll() is not None:
-            raise RuntimeError(f"The browser exited {driver.returncode}; see {log}")
+            raise TimeoutError(f"The process was not ready in time; see {log}")
+        if process.poll() is not None:
+            raise RuntimeError(f"The process exited {process.returncode}; see {log}")
         time.sleep(0.1)
 
 
@@ -83,9 +150,9 @@ def drive_browser(stack, args, fixture_path, fixture, env, bridge):
     enable = run_dir / "enable-voice"
     deadline = time.monotonic() + DRIVER_SECONDS
     driver = run.launch(stack, ["node", Path(__file__).with_name("voice.mjs")], cwd=args.repo, log=log, env={
-        **env, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
+        **env, **args.client, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
         "VOICE_EVIDENCE": str(run_dir / "provider.jsonl"), "VOICE_RECORDING": str(run_dir / "microphone.wav"),
-        "VOICE_MODEL": MODEL})
+        "VOICE_MODEL": MODEL, "VOICE_TRANSPORT": args.transport.name})
     wait_for(driver, enable.exists, deadline, log)
     bridge.stop()
     write_voice_config(run_dir / "home", args.provider_port)
@@ -123,10 +190,12 @@ def main():
         run.launch(stack, [sys.executable, script_dir / "voice_provider.py", "--port", args.provider_port,
             "--evidence", run_dir / "provider.jsonl"], env=env, cwd=run_dir, log=run_dir / "provider.log")
         run.wait_ready(issuer, fixture["hostedOrigin"] + "/auth/dummy/login", run_dir / "ca.pem", issuer_log)
+        args.transport.start_services(stack, args, fixture, env)
         bridge = QualifiedBridge(stack, args, fixture, env)
         bridge.start("bridge-without-voice")
         drive_browser(stack, args, fixture_path, fixture, env, bridge)
-    print(f"Voice qualification passed; evidence: {run_dir}", flush=True)
+    app = "the desktop app" if args.client else "Chromium"
+    print(f"Voice qualification passed over {args.transport.name} in {app}; evidence: {run_dir}", flush=True)
 
 
 if __name__ == "__main__":

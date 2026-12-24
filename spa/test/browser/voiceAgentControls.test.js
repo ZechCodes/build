@@ -372,10 +372,12 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture(hello) {
+async function mountRuntimeFixture({ kind = "http", hello } = {}) {
   const { app, cache, controller, contexts, events, http, preference, runtime, toolbar, voice } = window.__layoutModules;
   const deviceId = "flow-device";
-  const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
+  const transport = kind === "http"
+    ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false }
+    : { source: "webrtc", rtc_allowed: true };
   const listing = app.App.devices.map((device) => device.id === deviceId ? { ...device, transport } : device);
   app.App.devices = listing;
   app.App.selectedDeviceId = "other-device";
@@ -400,9 +402,11 @@ async function mountRuntimeFixture(hello) {
     return destination.stream;
   };
   const epoch = { bridge_epoch: "voice-fixture-epoch" };
+  const reached = () => kind === "http"
+    ? { transport: kind, transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test" }
+    : {};
   const makeSession = () => ({
-    deviceId, transport: "http", call: async () => ({}), close() {},
-    transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test",
+    deviceId, ...reached(), call: async () => ({}), close() {},
     voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
@@ -422,7 +426,7 @@ async function mountRuntimeFixture(hello) {
   });
   const context = contexts.adoptDeviceSession(makeSession());
   const authority = contexts.greetingInFlight(context);
-  contexts.adoptBridgeSelection(context, { version: "3.66.0" }, { capabilities: {
+  contexts.adoptBridgeSelection(context, { version: "3.67.0" }, { capabilities: {
     writes: { epoch: true },
   } }, authority);
   toolbar.initToolbar();
@@ -459,18 +463,26 @@ async function mountRuntimeFixture(hello) {
   };
 }
 
-it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i px", async (width) => {
+const TURN_DISCLOSURE = "Voice audio and text are encrypted between this browser and that device.";
+
+it.each([
+  ["http", 1280, "Cloudflare terminates hosted HTTPS"], ["http", 375, "Cloudflare terminates hosted HTTPS"],
+  ["webrtc", 1280, TURN_DISCLOSURE], ["webrtc", 375, TURN_DISCLOSURE],
+])("runs the account voice runtime over %s with Chromium audio at %i px", async (kind, width, reader) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
     await clearFlowPage(page);
-    await page.evaluate(mountRuntimeFixture);
+    await page.evaluate(mountRuntimeFixture, { kind });
     const phone = width === 375;
     if (phone) await page.locator(".voice-strip").click();
     const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
     await controls.getByRole("button", { name: "Start voice" }).click();
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.grants)).toBe(0);
-    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    const disclosure = page.getByRole("dialog", { name: "Start voice" });
+    expect(await disclosure.textContent()).toContain(reader);
+    if (kind === "webrtc") await captureLayout(page, `voice-${phone ? "phone" : "desktop"}-direct-disclosure.png`);
+    await disclosure.getByRole("button", { name: "Start voice" }).click();
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().error || window.__voiceRuntimeEvidence.stats.pcm >= 2);
     const started = await page.evaluate(() => ({ state: window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats }));
     expect(started, JSON.stringify(started)).toMatchObject({ state: { connection: "live", destination: { deviceId: "flow-device", model: "Fixture voice" } }, stats: { grants: 1, openings: 1 } });
@@ -513,7 +525,7 @@ it("keeps the Start dialog through a reconnect that still offers voice, and clos
   await session.withPage(async ({ page, basePath }) => {
     await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
     await clearFlowPage(page);
-    await page.evaluate(mountRuntimeFixture, epochGreeting.result);
+    await page.evaluate(mountRuntimeFixture, { hello: epochGreeting.result });
     const controls = page.locator("[data-voice-toolbar]");
     await controls.getByRole("button", { name: "Start voice" }).click();
     const dialog = page.getByRole("dialog", { name: "Start voice" });

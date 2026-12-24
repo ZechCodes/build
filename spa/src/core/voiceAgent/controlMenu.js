@@ -34,12 +34,15 @@ function description(text) {
 function providerDisclosure(destination) {
   if (!destination) return null;
   const model = destination.model ? ` (${destination.model})` : "";
-  const host = destination.hostname ? ` at ${destination.hostname}` : "";
-  const trust = destination.trust === "hosted"
-    ? "Cloudflare terminates hosted HTTPS and can read voice audio and text."
-    : `The personal HTTPS endpoint${host} terminates TLS and can read voice audio and text.`;
-  return description(`Voice uses ${destination.label}${model}. ${trust}`);
+  return description(`Voice uses ${destination.label}${model}. ${(trustOf[destination.trust] ?? trustOf.personal)(destination)}`);
 }
+
+const trustOf = {
+  hosted: () => "Cloudflare terminates hosted HTTPS and can read voice audio and text.",
+  personal: ({ hostname }) =>
+    `The personal HTTPS endpoint${hostname ? ` at ${hostname}` : ""} terminates TLS and can read voice audio and text.`,
+  device: () => "Voice audio and text are encrypted between this browser and that device. A TURN server between them cannot read either.",
+};
 
 function place(element, trigger) {
   const viewport = window.visualViewport;

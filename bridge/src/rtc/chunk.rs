@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub const CHUNK_BYTES: usize = 16 * 1024;
 
 /// The largest application frame a channel accepts, whole or reassembled.
+/// The voice channel, whose messages are small, sets a lower limit of its own.
 /// Application traffic rides the DataChannel and nothing else, so this cap is
 /// set by what a peer may spend of the device's memory. Past it the channel
 /// closes.
@@ -39,7 +40,7 @@ pub enum ChunkError {
         index: usize,
         expected: usize,
     },
-    #[error("a message past the {MAX_REASSEMBLED_BYTES} byte reassembly limit")]
+    #[error("a message past the channel's reassembly limit")]
     TooLarge,
     #[error("a part that is not one: {0}")]
     Malformed(String),
@@ -104,9 +105,16 @@ fn slices(text: &str) -> Vec<&str> {
 /// **Hides** the wrapper and the partial buffer. **Interface** one verb: hand
 /// it what arrived and it answers with an envelope, with nothing yet, or with
 /// the error that closes the channel.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Reassembler {
     pending: Option<Pending>,
+    limit: usize,
+}
+
+impl Default for Reassembler {
+    fn default() -> Self {
+        Self::with_limit(MAX_REASSEMBLED_BYTES)
+    }
 }
 
 #[derive(Debug)]
@@ -118,6 +126,14 @@ struct Pending {
 }
 
 impl Reassembler {
+    /// A reassembler for a channel whose messages are never past `limit`.
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            pending: None,
+            limit,
+        }
+    }
+
     /// The envelope this message completes, if it completes one.
     pub fn accept(&mut self, text: &str) -> Result<Option<String>, ChunkError> {
         if !text.starts_with(PART_PREFIX) {
@@ -127,7 +143,7 @@ impl Reassembler {
                     index: pending.count,
                     expected: pending.next_index,
                 }),
-                None if text.len() > MAX_REASSEMBLED_BYTES => Err(ChunkError::TooLarge),
+                None if text.len() > self.limit => Err(ChunkError::TooLarge),
                 None => Ok(Some(text.to_string())),
             };
         }
@@ -141,7 +157,7 @@ impl Reassembler {
             )));
         }
         let mut pending = self.due(&part)?;
-        if pending.envelope.len() + message.data.len() > MAX_REASSEMBLED_BYTES {
+        if pending.envelope.len() + message.data.len() > self.limit {
             self.pending = None;
             return Err(ChunkError::TooLarge);
         }

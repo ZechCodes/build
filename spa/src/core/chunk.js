@@ -110,9 +110,10 @@ function validPart(part, data) {
  *
  * **Hides** the wrapper and the partial buffer. **Interface** one verb: hand it
  * what arrived and it answers with an envelope, with null, or throws the
- * ChunkError that closes the channel.
+ * ChunkError that closes the channel. `limit` is the most bytes one envelope
+ * may take on this channel.
  */
-export function createReassembler() {
+export function createReassembler(limit = MAX_REASSEMBLED_BYTES) {
   let pending = null;
 
   const due = (part) => {
@@ -136,8 +137,8 @@ export function createReassembler() {
         const open = pending;
         pending = null;
         if (open) throw new ChunkError(`a whole message arrived where part ${open.nextIndex} was due`);
-        if (utf8Length(text) > MAX_REASSEMBLED_BYTES) {
-          throw new ChunkError(`a message past the ${MAX_REASSEMBLED_BYTES} byte reassembly limit`);
+        if (utf8Length(text) > limit) {
+          throw new ChunkError(`a message past the ${limit} byte reassembly limit`);
         }
         return text;
       }
@@ -148,8 +149,8 @@ export function createReassembler() {
       }
       const open = due(part);
       open.bytes += utf8Length(data);
-      if (open.bytes > MAX_REASSEMBLED_BYTES) {
-        throw new ChunkError(`a message past the ${MAX_REASSEMBLED_BYTES} byte reassembly limit`);
+      if (open.bytes > limit) {
+        throw new ChunkError(`a message past the ${limit} byte reassembly limit`);
       }
       open.envelope += data;
       open.nextIndex += 1;

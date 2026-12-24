@@ -135,15 +135,19 @@ pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<Tcp
 pub(crate) async fn synthetic_provider_offered(
     tools: &ToolDefinitions,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    synthetic_with_tools(updated_with(tools), tools).await
+}
+
+/// The provider's word that it took these tools.
+fn updated_with(tools: &ToolDefinitions) -> Value {
     let mut configured = settings(24000);
-    configured["tools"] = json!(tools.provider_schema());
-    configured["tool_choice"] = json!("auto");
-    configured["tool_timeout_seconds"] = json!(300);
-    synthetic_with_tools(
-        json!({"type":"session.updated","session":configured}),
-        tools,
-    )
-    .await
+    let schema = tools.provider_schema();
+    if !schema.is_empty() {
+        configured["tools"] = json!(schema);
+        configured["tool_choice"] = json!("auto");
+        configured["tool_timeout_seconds"] = json!(300);
+    }
+    json!({"type":"session.updated","session":configured})
 }
 
 /// A whole reply that makes one tool call.
@@ -170,17 +174,19 @@ pub(crate) async fn send_synthetic_call(
     }
 }
 
+/// A provider for one session after another, each offered `tools`.
 pub(crate) async fn synthetic_provider_sequence(
+    tools: ToolDefinitions,
 ) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let (send_socket, receive_socket) = tokio::sync::mpsc::channel(1);
     tokio::spawn(async move {
         loop {
-            let update = json!({"type":"session.updated","session":settings(24000)});
+            let (update, schema) = (updated_with(&tools), tools.provider_schema());
             let socket = tokio::select! {
                 _ = send_socket.closed() => return,
-                socket = accept_synthetic_provider(&listener, update, Vec::new()) => socket,
+                socket = accept_synthetic_provider(&listener, update, schema) => socket,
             };
             if send_socket.send(socket).await.is_err() {
                 return;
@@ -194,6 +200,25 @@ pub(crate) async fn send_synthetic_response(socket: &mut WebSocketStream<TcpStre
     assistant(socket).await;
     let pcm = STANDARD.encode([marker; 3840]);
     send(socket, delta(0, 1920, &pcm)).await;
+}
+
+/// Speak without a pause, as fast as it is heard, until the bridge hangs up.
+pub(crate) async fn send_synthetic_speech(mut socket: WebSocketStream<TcpStream>, marker: u8) {
+    const SAMPLES: u64 = 1920;
+    let pcm = STANDARD.encode([marker; 2 * SAMPLES as usize]);
+    let mut pace = tokio::time::interval(std::time::Duration::from_millis(80));
+    assistant(&mut socket).await;
+    for block in 0.. {
+        pace.tick().await;
+        let spoken = delta(block * SAMPLES, SAMPLES, &pcm).to_string();
+        if socket
+            .send(tungstenite::Message::Text(spoken))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
 }
 
 async fn open() -> (ProviderInput, ProviderOutput, WebSocketStream<TcpStream>) {

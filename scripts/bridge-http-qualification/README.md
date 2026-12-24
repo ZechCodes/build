@@ -115,12 +115,41 @@ has no voice. The runner then restarts it with voice on, and the device must
 become available in App settings with nothing clicked. The run chooses the
 device, starts voice, talks over one reply, lets the provider cut a second, and
 hears a third to its end. It stays live through a session renewal, then stops
-and starts again. What reaches the speakers is measured in the page. Each run
+and starts again. In that second conversation an agent finishes: the app must
+have the update read out, refuse the change the model then tries, and consider
+the same change once the person has spoken. The finished agent is a row the run
+writes into the app's cache, so this covers the page, the bridge and the
+provider, but not how a bridge reports an agent. What reaches the speakers is measured in the page. Each run
 keeps its logs, screenshots, `voice-evidence.json` and `provider.jsonl` in a new
 `voice-*` folder in the scratch directory. That folder also holds the run's
 throwaway credentials, so don't attach all of it. Ports 18486 (issuer), 19486
 (bridge) and 18686 (provider) must be free, or pass `--issuer-port`,
 `--bridge-port` and `--provider-port`.
+
+`--transport webrtc` runs the same conversation over a peer connection. The
+bridge starts with its HTTPS listener off and signs in to a real relay on port
+18090, which the runner starts. Beside the conversation, it checks that the
+session outlives the bridge's voice lease, that all audio crossed the voice
+channel and that the relay only carried signaling. Build the relay next to the
+bridge, and point the SPA build at that port:
+
+```sh
+CARGO_TARGET_DIR="$VOICE_SCRATCH/target" nice -n 10 cargo build \
+  --manifest-path bridge/Cargo.toml --bin build-bridge --bin relay
+(cd spa && VITE_BUILD_CHANNEL=dev VITE_RELAY_URL=ws://localhost:18090 nice -n 10 npm run build)
+BUILD_HTTP_QUALIFICATION_BINARY="$VOICE_SCRATCH/target/debug/build-bridge" \
+  nice -n 10 skriftapp/.venv/bin/python \
+  scripts/bridge-http-qualification/voice.py --transport webrtc --scratch-root "$VOICE_SCRATCH"
+```
+
+Add `--electron <path>` to hold that WebRTC conversation in the desktop app
+instead of Chromium. It is the desktop lock's Electron executable, running the
+shipped main, policies and preload, and nothing in the run grants it the
+microphone. It opens a real window on the X display in `DISPLAY`, so run it
+under Xvfb. Give Xvfb a display number of its own, such as `Xvfb :97`: with
+`-displayfd` it takes no lock and can pick the number your desktop is using. The
+desktop app's HTTPS voice is a different path, checked by the `electron-voice`
+group below.
 
 ## Terminal WSS qualification
 

@@ -4,6 +4,8 @@ import { bindCarrier } from "./carrier.js";
 import { createChannelBinding, DTLS_JSON_PROTOCOL } from "./peerBinding.js";
 
 export const CHANNELS = Object.freeze([Object.freeze(["app", 0]), Object.freeze(["term", 1])]);
+/** Beside them, and never needed for a peer to be usable. */
+export const VOICE_CHANNEL = Object.freeze(["voice", 2]);
 
 const CONTROL_LIMIT_BYTES = 64 * 1024;
 const BIND_TIMEOUT_MS = 10000;

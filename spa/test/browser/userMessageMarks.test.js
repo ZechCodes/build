@@ -1,5 +1,6 @@
 // The markers at a chat's right edge: one for every message the user sent,
 // loaded or not (#462). On a phone and on a desktop, over synthetic history.
+import { writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
@@ -181,11 +182,12 @@ it.each(LAYOUTS)("goes to the oldest message on $layout in one move", async (at)
 }, 60_000);
 
 it.each(LAYOUTS)("shows a marker loading on $layout, says when it failed, and tries again", async (at) => {
-  await inLongChat(at, { total: 401, every: 20, slow: 400, failing: 1 }, async (page) => {
+  await inLongChat(at, { total: 401, every: 20, slow: 900, failing: 1 }, async (page) => {
     await waitForTicks(page, 21);
     const tick = page.locator('#rail-body .thread-user-tick[data-key="201"]');
     await tick.click();
     await page.waitForSelector('#rail-body .thread-user-tick[data-key="201"][aria-busy="true"]');
+    await page.waitForTimeout(300); // the marker has widened
     await captureLayout(page, `user-marks-loading-${at.layout}.png`);
     await page.getByText("Could not load that message").first().waitFor();
     await captureLayout(page, `user-marks-failed-${at.layout}.png`);
@@ -234,7 +236,7 @@ it("starts the markers over when the conversation is reset", async () => {
   });
 }, 60_000);
 
-// BUILD_MARK_TIMINGS=1 prints how long a very long conversation takes.
+// BUILD_MARK_TIMINGS=<file> writes there how long a very long conversation takes.
 it.skipIf(!process.env.BUILD_MARK_TIMINGS)("times the markers of a 20,000-message conversation", async () => {
   await inLongChat(LAYOUTS[1], { total: 20_001, every: 10 }, async (page) => {
     const started = Date.now();
@@ -243,7 +245,7 @@ it.skipIf(!process.env.BUILD_MARK_TIMINGS)("times the markers of a 20,000-messag
     const from = Date.now();
     await pressMarker(page, "1");
     await page.waitForFunction(() => document.querySelector('#rail-body .thread-message.user[data-sequence="1"]'), null, { timeout: 120_000 });
-    console.log(JSON.stringify({ messages: 20_001, marks: 2001, marksAfterFirstPaintMs: listed, jumpToOldestMs: Date.now() - from,
+    await writeFile(process.env.BUILD_MARK_TIMINGS, JSON.stringify({ messages: 20_001, marks: 2001, marksAfterFirstPaintMs: listed, jumpToOldestMs: Date.now() - from,
       pagesRead: (await reads(page, "thread.page")).length, listReads: (await reads(page, "thread.user_messages")).length }));
   });
 }, 200_000);

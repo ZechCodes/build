@@ -2057,9 +2057,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of
   it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
-  `bridge/src/api/v1/alerts.rs` withholds until the agent tools and the notices
-  to owners exist (#426): the verbs refuse as unsupported and nothing is
-  pushed. What the bridge does behind them is in
+  `bridge/src/api/v1/alerts.rs` withholds until it is turned on: the verbs
+  refuse as unsupported and nothing is pushed. What the bridge does behind them is in
   [Alerts and levels](#alerts-and-levels). The manifest has 204
   operations and the opening lists 199. The rules are in
   [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
@@ -2873,11 +2872,33 @@ store tests both run.
 - **Older apps.** `ask_pending`, `mentions_user` and `has_pending_asks` come from
   the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
   watch verbs set `messages` or `muted`.
-- **The seam for owners.** `AlertRouting::route` decides who holds an alert a
-  level suppresses. While `ALERTS_ENABLED` is off the writer keeps every alert
-  with the user and sends no phone notification for a suppressed one. With it
-  on, the holder moves to the owner and `alert_notices` queues a `handed` or
-  `taken` row, which #426 delivers.
+- **Owners.** What a level keeps from the user goes to the owner: the agent that
+  created an agent or filed a task, else the project agent (`venue.rs`, which
+  asks `venue::available` whether that agent can still be told).
+  `AlertRouting::route` decides who holds an alert. There is one owner, its own
+  level does not matter, and mutual creators do not loop: everything an owner
+  hears is a notice from Build, and no notice is ever rerouted. Build never
+  passes an ask up or an answer down.
+- **What an owner is told.** `alert_notices` queues a `handed` or `taken` row
+  when an alert changes hands, and one notice lists every alert that moved
+  together. `alert_posts` (`alerts/posts.rs`) queues a plain message the level
+  keeps from the user, and every Blocked report whatever the level. Both are
+  written with the change that caused them, so a restart loses none, and the
+  owner is chosen again if it goes before it was told. A Blocked report with no
+  owner raises an ask for the user. A plain comment on a muted task goes to the
+  owner as an ordinary tracker notice. `courier.rs` delivers the queues and
+  wakes the owner. A notice overtaken by an answer is followed by a correction.
+- **Agent tools.** `post_thread_message` and `comment_task` take an `alert`.
+  `list_alerts`, `answer_alert` and `clear_alert` (`mcp/alert_tools.rs`,
+  `app/alerts/agent_tools.rs`) work on alerts the caller raised or holds. The
+  first resolution wins and records who gave it. `Waiting` is refused without an
+  ask attached or already open. An agent or task made by an agent starts
+  `muted` unless its creator passes `level`; a project agent starts at
+  `messages`. What agents are told about posting lives in
+  `bridge/src/alert/words.rs`, and tests hold the templates to it.
+- **The switch.** While `ALERTS_ENABLED` is off the writer keeps every alert
+  with the user, sends no phone notification for a suppressed one, and reroutes
+  nothing. The agent tools work either way.
 
 ### Task custody
 
@@ -2953,7 +2974,7 @@ such as a task assignment, tell an agent to record each blocker on its
 task first: a `waiting_on` link for other work (after moving its own task to
 Ready; the store refuses the link on an active task and its refusal names that
 move, and creating an active task with an unfinished wait is refused with a
-retry as Ready; both keep the `conflict:` prefix), a `mention_user` ask for the user's decision, or a comment before
+retry as Ready; both keep the `conflict:` prefix), a comment with an ask alert for the user's decision, or a comment before
 `Blocked` for a problem only the coordinator can fix (a coordinator that
 cannot fix it asks the user on the task).
 
@@ -6669,15 +6690,15 @@ The task board's column and assignee carry routine status. Agent prompts and
 MCP descriptions tell agents to comment on tasks only for a decision or
 finding that changes the plan, a question, a handoff, or the final result with
 its evidence. Questions about assigned tasks belong on the task, with
-`mention_user` only when the answer is the user's call. Agents do not comment
+an ask alert only when the answer is the user's call. Agents do not comment
 just to say they are still working. The shared task-tools note and conversation
 protocol carry this rule; wording tests keep them consistent with the tool
 descriptions and assignment prompts.
 
 `bridge/templates/notes/user_ask.md` supplies the same instructions for
 user requests to the project and coding role prompts, the cold workspace
-protocol, and `comment_task`. An ask is a self-contained comment with
-`mention_user: true`. For hands-on work, the agent also assigns the task or
+protocol, and `comment_task`. An ask is a self-contained comment with an ask
+alert. For hands-on work, the agent also assigns the task or
 the relevant sub-task to the user. A thread message reported as Waiting links
 to the task that carries the ask.
 
@@ -6686,8 +6707,8 @@ The same note (`bridge/templates/notes/task_tools.md`) and the `create_task`,
 where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
 finished this turn gets no task. They say a user comment on a task an agent
-holds is that agent's to answer, and that `notify_user` on a sub-task watches
-its top-level task (no longer so; #426 rewrites these notes). The project agent's prompt adds one top-level task per
+holds is that agent's to answer, and that a task an agent files starts muted.
+The project agent's prompt adds one top-level task per
 ask, with reviews filed under the work they review. Wording only: nothing is
 refused for filing elsewhere.
 
@@ -6916,8 +6937,7 @@ the user, with no unfinished sub-task, and with no unread ask
 (`attention_asked` in the query facts). Each gets `later` and one `placed`
 event by Build with `by: "triage"`; nothing else changes, `updated_at`
 included, so Promote (`later: false`) undoes it.
-`notify_user` and `mention_user` on a comment raise an alert on that task and
-follow nothing. `open_review` with `for_task_id` goes through the same
+An alert on a comment follows nothing: the task's level stays as it was. `open_review` with `for_task_id` goes through the same
 placement check before anything is reserved (`check_new_child_placement`;
 a too-deep chain is refused), and the published review's timeline says
 `created` then `placed`.

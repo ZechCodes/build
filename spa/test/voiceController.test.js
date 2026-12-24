@@ -6,14 +6,16 @@ function fixture() {
   const capture = vi.fn();
   const hold = vi.fn();
   const close = vi.fn();
+  const announce = vi.fn(() => true);
+  const setTalking = vi.fn();
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
-  return { voice, connect, ready, capture, hold, close, attempt: () => attempt };
+  return { voice, connect, ready, capture, hold, close, announce, setTalking, attempt: () => attempt };
 }
 
 describe("voice session controller", () => {
@@ -79,6 +81,41 @@ describe("voice session controller", () => {
     await expect(call).resolves.toEqual({ error: "held" });
     expect(attempt().canSend()).toBe(true);
   });
+});
+
+it("announces only on a live, free session and lets push to talk silence it", async () => {
+  const { voice, ready, announce, setTalking, attempt } = fixture();
+  const work = Promise.withResolvers();
+  voice.setToolCallHandler(() => work.promise);
+  voice.setMode("ptt");
+  expect(voice.announce("Task 7 is finished.")).toBe(false);
+  const start = voice.start();
+  expect(voice.announce("Task 7 is finished.")).toBe(false);
+  ready.resolve();
+  await start;
+  expect(voice.announce("Task 7 is finished.")).toBe(true);
+  expect(announce).toHaveBeenCalledExactlyOnceWith("Task 7 is finished.");
+
+  const button = Symbol("button");
+  voice.press(button);
+  expect(setTalking).toHaveBeenLastCalledWith(true);
+  expect(voice.announce("Pressed")).toBe(false);
+  voice.release(button);
+  expect(setTalking).toHaveBeenLastCalledWith(false);
+
+  voice.setHold(true);
+  expect(voice.announce("Held")).toBe(false);
+  voice.setHold(false);
+
+  const call = attempt().onToolCall({ id: "one", name: "test", arguments: {} });
+  expect(voice.announce("Working")).toBe(false);
+  work.resolve({ ok: true });
+  await call;
+  voice.setMuted(true);
+  expect(voice.announce("Muted input still hears updates.")).toBe(true);
+  voice.stop();
+  expect(voice.announce("Off")).toBe(false);
+  expect(announce).toHaveBeenCalledTimes(2);
 });
 
 it("requires fresh approval if the disclosed destination changes", () => {

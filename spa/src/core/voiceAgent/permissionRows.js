@@ -24,6 +24,9 @@ export function voicePermission(permissions, tool) {
   return isChoice(value) ? value : "ask";
 }
 
+/** Only looking things up is free of effects the user would have to ask for. */
+export const voiceToolOnlyReads = (tool) => rowsByTool.get(tool) === "lookup";
+
 export function validVoicePermissions(values) {
   return Object.fromEntries(VOICE_PERMISSION_ROWS
     .filter(({ key }) => isChoice(values?.[key]))

@@ -4,6 +4,7 @@ import { uiAddress, updateUiState } from "../localUiState.js";
 import { readUiRecord, subscribeUiRecords } from "../localUiStore.js";
 import { isVoiceModelName } from "./descriptor.js";
 import { validVoicePermissions, VOICE_PERMISSION_ROWS } from "./permissionRows.js";
+import { spokenUpdateChoices, validSpokenUpdates } from "./updateRows.js";
 
 const VERSION = 1;
 const initialPermissions = Object.fromEntries(VOICE_PERMISSION_ROWS.map(({ key, initial }) => [key, initial]));
@@ -36,7 +37,7 @@ function settingsFrom(value) {
     enabled: saved.enabled === true,
     provider: providerChoice(saved.provider),
     shareAcrossDevices: saved.shareAcrossDevices === true,
-    announcements: { enabled: saved.announcements?.enabled === true },
+    announcements: spokenUpdateChoices(saved.announcements),
     permissions: validVoicePermissions(saved.permissions),
   };
 }
@@ -97,6 +98,7 @@ export async function saveVoiceSettings(account, edit, { useInitialPermissions =
       const held = settingsFrom(value);
       const defaults = useInitialPermissions && !held.revision ? initialPermissions : {};
       return settingsFrom({ ...held, ...edit, version: VERSION, revision: held.revision + 1,
+        announcements: { ...held.announcements, ...validSpokenUpdates(edit.announcements) },
         permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
     }, account.current);
   } finally {

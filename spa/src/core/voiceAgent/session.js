@@ -52,6 +52,8 @@ export function connectVoiceSession({
   return {
     ready: open(), capture,
     hold: (held) => stream?.setHold(held),
+    announce: (text) => current() && canPlay() && stream?.announce(text) === true,
+    setTalking: (talking) => stream?.setTalking(talking),
     close: () => {
       closed = true;
       audio.stop();

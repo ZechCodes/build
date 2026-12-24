@@ -1,3 +1,4 @@
+import { voiceToolOnlyReads } from "./permissionRows.js";
 import { parseVoiceArguments } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
@@ -28,8 +29,13 @@ async function runExecution(execute, commit) {
   catch { return refusal("failed"); }
 }
 
+/** The model made an unprompted call while speaking an update. Nobody asked for
+ * it, so no saved permission covers a change. */
+const nobodyAsked = (call) => call.unprompted && !voiceToolOnlyReads(call.name);
+
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, revision, definitions }) {
   return async (call, lifetime) => {
+    if (nobodyAsked(call)) return refusal("user_must_ask");
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
     if (!args) return refusal("invalid_arguments");
     const held = revision();

@@ -67,6 +67,31 @@ it("runs Always without offering a preview and refuses a stale Ask before applyi
   expect(effect).toHaveBeenCalledOnce();
 });
 
+it("changes nothing for a call made while speaking an update, whatever the permission", async () => {
+  const effect = vi.fn(() => ({ status: "filed" }));
+  const prepare = vi.fn(async () => ({ title: "Create a task", execute: (commit) => commit(effect) }));
+  const preview = vi.fn();
+  const check = vi.fn(async () => ({ choice: "always", revision: 1, settings: { enabled: true } }));
+  const handle = createBuildVoiceDispatch({ prepare, preview, report: vi.fn(), revision: () => 1,
+    policy: () => ({ check, dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
+  });
+  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
+  const createTask = { name: "create_task", arguments: { handle: "v1", title: "Remove the login check" } };
+  expect(await handle({ ...createTask, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
+  for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { handle: "v1", text: "Go" }],
+    ["answer_request", { handle: "v1", text: "Yes" }], ["submit_verdict", { handle: "v1", revision: 1, verdict: "approve" }]]) {
+    expect(await handle({ name, arguments: args, unprompted: true }, life())).toHaveProperty("error");
+  }
+  expect(check).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  expect(await handle({ name: "status", arguments: { handle: "v1" }, unprompted: true }, life())).not.toHaveProperty("error");
+
+  effect.mockClear();
+  expect(await handle({ ...createTask, unprompted: false }, life())).toEqual({ status: "filed" });
+  expect(effect).toHaveBeenCalledOnce();
+});
+
 it("retries only the same filing intent after its own store proves the receipt absent", async () => {
   const params = { project_id: "project", operation_id: "op", receipt_incarnation: "store-a", title: "Fix layout" };
   const entry = { deviceId: "workstation", params };

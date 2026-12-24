@@ -169,6 +169,15 @@ export function notifyRecovery(summary, detail, actions) {
   return () => dismissById(id);
 }
 
+/** Show news that is neither a failure nor a result of what the user just did.
+ *  It stays until dismissed; the returned function dismisses it. */
+export function notifyUpdate(summary, detail = "") {
+  const id = nextNoticeId++;
+  notices = [...notices, { id, kind: "update", summary, detail, count: 1 }];
+  repaintNotices();
+  return () => dismissById(id);
+}
+
 /** Show a transient success notice; auto-dismisses after a few seconds. */
 export function notifySuccess(summary) {
   notices = addNotice(notices, { kind: "success", summary });

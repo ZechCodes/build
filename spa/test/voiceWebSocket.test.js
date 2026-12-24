@@ -251,7 +251,79 @@ describe("Voice WSS", () => {
 
 });
 
+describe("Voice announcements", () => {
+  const delta = btoa(String.fromCharCode(...new Uint8Array(1920)));
+  const output = (seq, block, turn, start = 0) =>
+    frame(seq, { kind: "response.output_audio.delta", block, turn, start, delta });
+  const line = (text) => ({ kind: "conversation.item.create", item: {
+    type: "message", role: "user", content: [{ type: "input_text", text }],
+  } });
+
+  it("sends one line of text, and none during Hold or without bridge support", async () => {
+    const f = fixture({ controls: true, announcements: true });
+    const stream = await handshake(f);
+    expect(stream.announce("Task 7 is finished.")).toBe(true);
+    stream.setHold(true);
+    expect(stream.announce("Task 8 is finished.")).toBe(false);
+    expect(f.socket.sent.map(({ v, stream: id, seq, ...body }) => body)).toEqual([
+      line("Task 7 is finished."), expect.objectContaining({ kind: "build.hold" }),
+    ]);
+    stream.close();
+    expect(stream.announce("Task 9 is finished.")).toBe(false);
+
+    const older = fixture({ controls: true });
+    const oldStream = await handshake(older);
+    expect(oldStream.announce("Task 7 is finished.")).toBe(false);
+    expect(older.socket.sent).toHaveLength(0);
+    oldStream.close();
+  });
+
+  it("cuts an announcement that is playing when the user starts to talk, but not their own reply", async () => {
+    const f = fixture({ controls: true, announcements: true, onCut: () => 48 });
+    const stream = await handshake(f);
+    stream.announce("Task 7 is finished.");
+    f.socket.receive(output(1, 0, 1));
+    expect(f.onAudio).toHaveBeenCalledOnce();
+    stream.setTalking(true);
+    f.socket.receive(output(2, 1, 1, 960));
+    expect(f.onAudio).toHaveBeenCalledOnce();
+    f.socket.receive(output(3, 2, 2));
+    expect(f.onAudio).toHaveBeenCalledTimes(2);
+    stream.setTalking(false);
+    stream.setTalking(true);
+    f.socket.receive(output(4, 3, 2, 960));
+    expect(f.onAudio).toHaveBeenCalledTimes(3);
+    expect(f.socket.sent.slice(1)).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 48 }]);
+    stream.close();
+  });
+
+  it("cuts an announcement that would start while the user is talking", async () => {
+    const f = fixture({ controls: true, announcements: true, onCut: () => 0 });
+    const stream = await handshake(f);
+    stream.announce("Task 7 is finished.");
+    stream.setTalking(true);
+    f.socket.receive(output(1, 0, 1));
+    f.socket.receive(output(2, 1, 1, 960));
+    expect(f.onAudio).not.toHaveBeenCalled();
+    expect(f.socket.sent.slice(1)).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 0 }]);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+});
+
 describe("Voice tool frames", () => {
+  it("tells the dispatcher which calls nobody asked for", async () => {
+    const onToolCall = vi.fn(async () => ({ ok: true }));
+    const f = fixture({ tools: tools.definitions, onToolCall });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, { ...tools.call, call_id: "one", unprompted: true }));
+    f.socket.receive(frame(2, { ...tools.call, call_id: "two" }));
+    expect(onToolCall.mock.calls.map(([call]) => call.unprompted)).toEqual([true, undefined]);
+    f.socket.receive(frame(3, { ...tools.call, call_id: "three", unprompted: false }));
+    expect(f.onEnd).toHaveBeenCalledWith("protocol");
+    stream.close();
+  });
+
   it("returns one bounded result for the matching call", async () => {
     const onToolCall = vi.fn(async () => ({ tasks: [] }));
     const f = fixture({ tools: tools.definitions, onToolCall });

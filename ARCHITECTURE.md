@@ -1904,6 +1904,30 @@ user reads or types in a confirmation. EdgeIn tool sessions request and verify
 a 300-second provider timeout. The bridge retires its call ID after 295 seconds
 or on cancellation, and forwards at most one final result for each live call.
 The SPA checks saved permissions before dispatch.
+
+`voice.announcements.v1` lets the browser send one line of typed text, at most
+512 bytes, for the model to say aloud. The bridge drops the line while Hold is
+on, the user is speaking or a reply is in progress. A spoken line can look like
+a request to the model, so nothing it triggers may change anything. The bridge
+marks every tool call as `unprompted` from the first turn after the line until
+the provider reports that the user has started speaking. Whatever the saved
+permissions say, `buildDispatch.js` refuses a marked call with `user_must_ask`
+before parsing it, unless its tool is in the Look things up row.
+
+`voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
+connected and reads the same cached tasks and agents as the Inbox
+(`updateSources.js`). `updateModel.js` holds what counts as an update. The first
+read of each source is silent, and after that a watched, unread, unsnoozed
+task or agent is news once per version. Updates gather for 3 s, then wait for
+1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
+shown during Hold or push to talk. What is waiting is checked again just before
+speaking, so releasing Hold gives one summary of what is still true. The spoken
+line holds only counts and task numbers. Titles and agent names are other
+people's text, so they appear only in the notice, below the exact words. The
+notice appears even if the bridge can't speak the line. App settings → Voice
+agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
+saved choice is spoken, and an invalid saved choice counts as Off.
+
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log
 or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.

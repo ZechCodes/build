@@ -87,7 +87,7 @@ export function createBrowserVoiceAccess({
       });
     };
     return openVoiceWebSocket({ ...events, url, issueTicket, createWebSocket, signal, isCurrent,
-      controls: support?.controls === 2, tools: enabledTools,
+      controls: support?.controls === 2, announcements: support?.announcements === true, tools: enabledTools,
       onEnd: (code) => { release(); onEnd?.(code); } });
   }
 
@@ -96,6 +96,7 @@ export function createBrowserVoiceAccess({
     const initial = voiceOpeningSupport(held);
     const next = voiceOpeningSupport(renewed);
     if (!initial || next?.model === initial.model && next.controls === initial.controls && next.tools === initial.tools
+      && next.announcements === initial.announcements
       && renewed.greeting.bridge_epoch === held.greeting.bridge_epoch) return;
     retired = true;
     retire();

@@ -5,13 +5,15 @@ import { shownDeviceName } from "../../core/devicePolicy.js";
 import { subscribeCache } from "../../core/localCache.js";
 import { VOICE_PERMISSION_CHOICES, VOICE_PERMISSION_ROWS } from "../../core/voiceAgent/permissionRows.js";
 import { readVoiceProvider, voiceProviderAddress } from "../../core/voiceAgent/providerCache.js";
+import { SPOKEN_UPDATE_CHOICES, SPOKEN_UPDATE_ROWS } from "../../core/voiceAgent/updateRows.js";
 import { captureVoiceSettingsAccount, readVoiceSettings, saveVoiceSettings, watchVoiceSettings } from "../../core/voiceAgent/settings.js";
 
-const rowId = (key) => `voice-permission-${key}`;
-const permission = ({ key, label }) => `
+const permissionId = (key) => `voice-permission-${key}`;
+const updateId = (key) => `voice-update-${key}`;
+const choiceRow = (id, label, choices) => `
   <div class="voice-permission-row">
-    <label for="${rowId(key)}">${label}</label>
-    <select id="${rowId(key)}">${Object.entries(VOICE_PERMISSION_CHOICES)
+    <label for="${id}">${label}</label>
+    <select id="${id}">${Object.entries(choices)
       .map(([value, text]) => `<option value="${value}">${text}</option>`).join("")}</select>
   </div>`;
 
@@ -47,7 +49,12 @@ const form = `
         <h2 id="voice-agent-permissions" tabindex="-1">Permissions</h2>
         <p class="settings-intro">Always runs without a tap and shows the result. Ask shows a preview for you to confirm. Never blocks the action.</p>
         <p class="settings-intro">With Always, instructions in task or chat text could trigger an action, including sending a command to a coding agent.</p>
-        ${VOICE_PERMISSION_ROWS.map(permission).join("")}
+        ${VOICE_PERMISSION_ROWS.map(({ key, label }) => choiceRow(permissionId(key), label, VOICE_PERMISSION_CHOICES)).join("")}
+      </section>
+      <section class="panel">
+        <h2>Spoken updates</h2>
+        <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk.</p>
+        ${SPOKEN_UPDATE_ROWS.map(({ key, label }) => choiceRow(updateId(key), label, SPOKEN_UPDATE_CHOICES)).join("")}
       </section>
       <p class="settings-intro" role="status"></p>
     </fieldset>
@@ -108,7 +115,8 @@ function readForm(root) {
     model: root.querySelector("#voice-agent-model"),
     note: root.querySelector("#voice-agent-provider-note"),
     status: root.querySelector("[role=status]"),
-    rows: VOICE_PERMISSION_ROWS.map((row) => ({ ...row, select: root.querySelector(`#${rowId(row.key)}`) })),
+    rows: VOICE_PERMISSION_ROWS.map((row) => ({ ...row, select: root.querySelector(`#${permissionId(row.key)}`) })),
+    updates: SPOKEN_UPDATE_ROWS.map(({ key }) => ({ key, select: root.querySelector(`#${updateId(key)}`) })),
   };
 }
 
@@ -127,6 +135,7 @@ function settingsForm(root, { active, read, save }) {
     controls.share.checked = valueFor("shareAcrossDevices", saved?.shareAcrossDevices) ?? false;
     showProvider(controls, selected(), support);
     for (const row of controls.rows) row.select.value = permissionOf(row);
+    for (const { key, select } of controls.updates) select.value = valueFor(updateId(key), saved?.announcements[key] ?? "spoken");
   }
 
   async function settleWrite(key, token, success) {
@@ -160,6 +169,9 @@ function settingsForm(root, { active, read, save }) {
   };
   for (const { key, select } of controls.rows) {
     select.onchange = () => { void write(key, select.value, { permissions: { [key]: select.value } }); };
+  }
+  for (const { key, select } of controls.updates) {
+    select.onchange = () => { void write(updateId(key), select.value, { announcements: { [key]: select.value } }); };
   }
 
   return {

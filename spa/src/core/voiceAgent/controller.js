@@ -43,6 +43,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function clearPress() {
+    if (press) attempt?.session?.setTalking(false);
     press = null;
     clearTimeout(pressTimer);
   }
@@ -97,6 +98,7 @@ export function createVoiceController({ connect } = {}) {
     if (!owner || press || snapshot.connection !== "live" || snapshot.mode !== "ptt" || snapshot.muted) return false;
     press = owner;
     pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
+    attempt.session.setTalking(true);
     updateInput();
     return press === owner;
   }
@@ -109,6 +111,11 @@ export function createVoiceController({ connect } = {}) {
       active.session.hold(hold);
     });
   }
+
+  const canAnnounce = () => snapshot.connection === "live" && !snapshot.hold && !press && !attempt.tools.busy();
+
+  /** Ask the model to say one line. False means nothing was sent. */
+  const announce = (text) => canAnnounce() && attempt.session.announce(text) === true;
 
   function configure({ enabled = snapshot.enabled, providerDeviceId: device = providerDeviceId,
     canStart = enabled && Boolean(device), destination = snapshot.destination } = {}) {
@@ -191,7 +198,7 @@ export function createVoiceController({ connect } = {}) {
   return {
     configure, start, reset, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
     state: () => snapshot, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    setMuted, setMode, setHold, setShortcut, press: beginPress, release, setToolCallHandler,
+    setMuted, setMode, setHold, setShortcut, press: beginPress, release, canAnnounce, announce, setToolCallHandler,
   };
 }
 

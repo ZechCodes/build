@@ -431,7 +431,7 @@ const sourceFingerprintParts = {
   // #1884: The toolbar and the agent rail share the device chip renderer.
   // #324: the rail reads the page's own hash under an open Device dialog; no RPC edge changed.
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
-  "core/agentRail.js": ["d6c9aa02", "b1941c6b", "279a2462", "fc528829", "bbf0b3cc", "c343a574", "f139f404", "6a132a1d"],
+  "core/agentRail.js": ["2a2bc70d", "13ad1959", "c1a71271", "296ba213", "4eaedd05", "54e9f628", "97b09555", "e6288d33"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -480,7 +480,7 @@ const sourceFingerprintParts = {
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
-  "core/chatRepository.js": ["51ca6105", "c8f4130d", "5a323cec", "52e12eb5", "cfa812f0", "ffca3490", "bc13d140", "a8111871"],
+  "core/chatRepository.js": ["6190a2d5", "a5923e27", "a092d306", "8ccf8b0d", "3ad089e3", "c5b7e055", "accbf9bc", "1489feef"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.

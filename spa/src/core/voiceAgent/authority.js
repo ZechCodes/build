@@ -9,7 +9,7 @@ export function captureVoiceAuthority(deviceId, destination) {
   const context = contextFor(deviceId);
   if (!context?.accountActive()) return null;
   const { adapter, session } = context;
-  if (session?.transport !== "http" || !duplexSupported(adapter)) return null;
+  if (session?.transport !== "http") return null;
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport();
   if (!greeting || !support || !matchesDestination(session, support, destination)) return null;
@@ -25,9 +25,6 @@ function matchesDestination(session, support, destination) {
 
 const providerStillPaired = (deviceId, transportKey) => App.devices.some((device) => device.id === deviceId)
   && deviceTransportFor(deviceId).key === transportKey;
-
-
-const duplexSupported = (adapter) => adapter?.capabilities?.voice?.duplex === true;
 
 async function openVoice(context, session, current, options) {
   const request = await whenGreeted(context, (stands) => {

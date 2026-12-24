@@ -318,7 +318,9 @@ it.each(callerOrigins.flatMap(caller => [1280, 390].map(width => ({ ...caller, w
       if (width < 760) await frame.getByRole("link", { name: "General" }).click();
       const name = frame.getByLabel("Project name");
       expect(await name.inputValue()).toBe("Cached Build");
-      expect(await frame.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
+      // The breadcrumb names the device too, so look only in the details.
+      const details = frame.getByRole("region", { name: "Project details" });
+      expect(await details.getByText("Fixture computer", { exact: true }).isVisible()).toBe(true);
       await name.fill("Pending project name");
       await name.evaluate(node => { window.__entryName = node; });
 

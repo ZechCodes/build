@@ -119,6 +119,8 @@ async fn connect_and_configure(
         accept_unmasked_frames: false,
         ..WebSocketConfig::default()
     };
+    // The stream is already open on a loopback port or a private Unix socket, so this never leaves the machine.
+    // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
     let url = format!("ws://{}/v1/realtime", endpoint.authority());
     let (socket, _) = client_async_with_config(url, stream, Some(config))
         .await

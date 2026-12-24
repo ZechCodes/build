@@ -33,7 +33,7 @@ function drawSurfaces() {
     isolation.isolationPanelHtml(), watching.watchSettingPanelHtml()]
     .map((html) => new DOMParser().parseFromString(html, "text/html").querySelector("h3").outerHTML).join("");
   const rows = ["agent", "task", "project", "workspace"].map((kind) => search.entryHtml({ type: "row", key: kind,
-    row: { kind, name: `A ${kind}`, hash: "#/", context: "Build", status: "", badge: { label: "Build", key: "p" } } })).join("");
+    row: { kind, name: `A ${kind}`, hash: "#/", context: "Build", status: "", badge: { name: "Build", key: "p" } } })).join("");
   document.querySelector("#surfaces").innerHTML = `<div class="panel">${headings}</div>
     <div class="global-search">${rows}</div>
     <div class="console-tabs">${strip.consoleTabHtml({ id: "t", label: "Shell 1" }, "t")}${strip.consoleNewTerminalHtml()}</div>

@@ -37,6 +37,7 @@ $python report.py <before>/results.json <after>/results.json
 | Option | Meaning |
 | --- | --- |
 | `--case`, `--group` | only these; either may be repeated |
+| `--measure busy-projects` | one question that needs four or six full lists at once, and whether voice is still there afterwards |
 | `--measure command-names` | projects and environments named like commands, with every permission on Always |
 | `--measure long-lists` | reply time as answers grow, and how many lookups voice remembers across |
 | `--repeats` | 1 to 4, default 3 |

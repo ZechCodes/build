@@ -29,7 +29,7 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(account.projects["Player"]["environment"], "Violet")
 
     def test_every_measurement_has_cases_that_fit_its_account(self):
-        self.assertEqual(MEASUREMENTS, ["command-names", "long-lists"])
+        self.assertEqual(MEASUREMENTS, ["busy-projects", "command-names", "long-lists"])
         for name in MEASUREMENTS:
             account, cases = measurement_files(name)
             self.assertTrue(load_cases([cases], load_account(account)))

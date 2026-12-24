@@ -709,7 +709,8 @@ const sourceFingerprintParts = {
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
   "core/voiceAgent/readTools.js": ["ba016e0e", "2df354f7", "8cff9e85", "052f820b", "a503e0cf", "4ea618b3", "a8be9f11", "5c990977"],
   "core/voiceAgent/toolFrames.js": ["3d1d12dd", "593b6326", "18828d42", "b93f571f", "2343e37d", "d0ed29a9", "5ac41c4d", "f3026b9a"],
-  "core/voiceAgent/wss.js": ["39604463", "ab2803ab", "138a81b0", "7b4a5243", "244bf65c", "5091fc81", "60940cc2", "fc221e11"],
+  // #1908: the desktop socket shares this frame handling; producers are unchanged.
+  "core/voiceAgent/wss.js": ["9281948b", "3a5cbce4", "508b6997", "b5728966", "e527d3cf", "dabb1161", "bd8aa8e2", "65d7f576"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

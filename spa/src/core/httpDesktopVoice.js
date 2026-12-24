@@ -44,7 +44,7 @@ class NativeVoiceSocket extends EventTarget {
 
   send(bytes) {
     this.bufferedAmount += bytes.byteLength;
-    this.#call("voiceSend", bytes).then(() => { this.bufferedAmount -= bytes.byteLength; });
+    this.#settle(() => this.#api.voiceSend(this.#id, bytes)).then(() => { this.bufferedAmount -= bytes.byteLength; });
   }
 
   close() {
@@ -56,13 +56,13 @@ class NativeVoiceSocket extends EventTarget {
     if (this.readyState !== 1) return;
     if (event.type === "close") return this.#lose(event.code);
     this.dispatchEvent(new MessageEvent("message", { data: Uint8Array.from(event.data).buffer }));
-    if (this.readyState === 1) void this.#call("voiceConsume", event.sequence);
+    if (this.readyState === 1) void this.#settle(() => this.#api.voiceConsume(this.#id, event.sequence));
   }
 
   // The app sends the reason it ended voice ahead of refusing the calls that
   // were still waiting, so a refusal on its own is a lost connection.
-  async #call(name, value) {
-    try { voiceValue(await this.#api[name](this.#id, value)); } catch { this.#lose(this.closeCode); }
+  async #settle(request) {
+    try { voiceValue(await request()); } catch { this.#lose(this.closeCode); }
   }
 
   #lose(code) {

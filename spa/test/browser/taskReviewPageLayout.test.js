@@ -78,6 +78,7 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
       reviewRoute: { revision: 2, mode: "all", view: "changes" },
       callRpc: (method) => {
         if (method === "tasks.comment") window.__reviewSending = true;
+        if (method === "tasks.get" && window.__taskAnswers) return Promise.resolve(detail);
         return unanswered;
       }, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }),
       feed: () => ({ projects: [{ id: "p1", projectKey: `${scope.deviceId}|p1`, name: "Build" }], items: [], workspaces: [] }),
@@ -207,6 +208,8 @@ it("mirrors verdict controls and their disabled state on an active review", asyn
     await revision.selectOption("revision-2");
     await expect.poll(() => primary.isEnabled()).toBe(true);
 
+    // The task's comments are read before the first one of a review is sent.
+    await page.evaluate(() => { window.__taskAnswers = true; });
     await primary.click();
     await page.locator("#confirm-scrim [data-confirm-ok]").click();
     await page.waitForFunction(() => window.__reviewSending);

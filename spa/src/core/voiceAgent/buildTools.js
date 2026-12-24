@@ -107,13 +107,15 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
 
 const resultText = Object.freeze({
   opened: "Opened", looked_up: "Looked up", answered: "Replied to", delivered: "Delivered to",
-  queued: "Queued message to", verdict_queued: "Queued review verdict for",
+  queued: "Queued message to", verdict_queued: "Queued review verdict for", verdict_sent: "Sent review verdict for",
 });
 
 const failureText = Object.freeze({
   message_not_sent: "The message was not sent. You can ask again.",
   request_changed: "The request changed before Build could reply.",
   review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
+  review_not_sent: "The review is saved but hasn't been sent. Open it to retry.",
+  review_part_sent: "Some of the review's comments were sent, but the verdict wasn't. Open the review to retry.",
   stale: "The target or voice settings changed before Build could complete the action.",
 });
 

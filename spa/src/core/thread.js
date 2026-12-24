@@ -1373,7 +1373,7 @@ function userMessageRowOf(thread, key) {
  * there to go to. One that is not loaded has nothing to draw, and
  * `load(sequence)` is the caller fetching it. `arrived()` is told of a jump
  * that needed no loading. */
-export function jumpToUserMessage(event, { reveal = null, load = null, arrived = null } = {}) {
+export function jumpToUserMessage(event, { reveal, load, arrived } = {}) {
   const tick = event.target.closest?.(".thread-user-tick");
   const thread = tick?.closest(".review-thread");
   if (!thread) return false;
@@ -1382,8 +1382,14 @@ export function jumpToUserMessage(event, { reveal = null, load = null, arrived =
     arrived?.();
     return true;
   }
-  if (!load || !Number.isFinite(Number(key))) return false;
-  load(Number(key));
+  return loadUserMessage(key, load);
+}
+
+/// Only a message the bridge has numbered can be fetched.
+function loadUserMessage(key, load) {
+  const sequence = Number(key);
+  if (!load || !Number.isFinite(sequence)) return false;
+  load(sequence);
   return true;
 }
 
@@ -1393,9 +1399,13 @@ export function goToUserMessage(within, key, { reveal = null, behavior = "smooth
   const thread = within?.closest(".review-thread") || within?.querySelector(".review-thread");
   const row = thread && userMessageRowDrawn(thread, key, reveal);
   if (!row) return false;
+  scrollToUserMessage(thread, row, behavior);
+  return true;
+}
+
+function scrollToUserMessage(thread, row, behavior) {
   const scroller = thread.closest(".rail-body, #tabbody") || thread.parentElement;
   if (scroller) scrollWithin(scroller, row, { behavior, insets: { top: userMessageTopInset(scroller), bottom: 0 } });
-  return true;
 }
 
 /// A tick's row, drawn down to first when it is above the slice and the caller
@@ -2142,7 +2152,7 @@ function entryKeyOfTimeline({ folding, topLevelItems }, spans, duplicateOf) {
 /// Every message of the reader's, as ticks for the column that maps them: the
 /// ones the timeline holds, drawn or not, under the ones listed above it. Keyed
 /// as rows are, so a message in both has one tick.
-function userMessageTicksOf(topLevelItems, marksAbove) {
+function userMessageTicksOf(topLevelItems, marksAbove = []) {
   const held = topLevelItems
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.type === "message" && !drawsNoRow(item.data || {}) && isReaderMessage(item.data))
@@ -2200,7 +2210,7 @@ export function timelineEntries(
     olderOnBridge,
     // Where the reader's messages above everything passed in are
     // (core/userMessageMarks.js), so they have ticks before they are loaded.
-    userMarksAbove = [],
+    userMarksAbove,
     // The row that says why the conversation starts where it does, once there
     // is nothing above to show (core/historyStart.js), or nothing.
     historyStartEntry,

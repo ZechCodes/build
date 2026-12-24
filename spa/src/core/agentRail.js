@@ -3139,21 +3139,28 @@ function mountRailOnContext(host, context, swap) {
     const request = asked === selectedId ? olderReadRequest(options.checking) : null;
     const page = request && await fetchOlderPage(request, options);
     if (!page || !standing() || asked !== selectedId) return false;
-    // The record is what the page went into; this is the paint that keeps the
-    // reader's place as the history arrives above them.
-    if (chatLanding.active()) unreadMarker?.leave();
-    olderItemsAwaitingPaint = true;
-    await bindConversationCache().reread();
+    await rereadOlderItems();
     // Another conversation's rows are not history arriving above this one's.
     if (!standing() || asked !== selectedId) return false;
-    if (options.quiet) return true;
+    if (!options.quiet) showOlderPage();
+    return true;
+  };
+
+  /// The record is what the page went into; this is the paint that keeps the
+  /// reader's place as the history arrives above them.
+  const rereadOlderItems = () => {
+    if (chatLanding.active()) unreadMarker?.leave();
+    olderItemsAwaitingPaint = true;
+    return bindConversationCache().reread();
+  };
+
+  const showOlderPage = () => {
     // The page is above the floor of what is drawn, so it is shown as the next
     // entries would have been from the cache. Asked for only once the page is
     // in hand: any paint before that, such as one for a retained floor the page
     // brought, would spend the ask on the old window (#368).
     timelineSlice.showEarlier();
     paintChat({ olderItemsPrepended: true });
-    return true;
   };
 
   const olderPageFloor = () => threadCache.olderPageParam()?.before_sequence ?? null;

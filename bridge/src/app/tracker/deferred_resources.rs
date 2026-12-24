@@ -329,7 +329,11 @@ fn creating_agent_params(
     let mut params = choice.args().wire();
     params["creation_id"] = json!(creation_id);
     params["made_by_agent"] = json!(true);
-    params["notify_user"] = json!(notify_user.unwrap_or(matches!(actor, Actor::User)));
+    // Only the user's own app still says this. One an agent asks for starts
+    // muted.
+    if matches!(actor, Actor::User) {
+        params["notify_user"] = json!(notify_user.unwrap_or(true));
+    }
     if let Some(name) = agent_name {
         params["name"] = json!(name);
     }

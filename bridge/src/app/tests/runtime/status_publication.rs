@@ -96,7 +96,8 @@ fn a_working_report_received_after_session_exit_cannot_reopen_the_clock() {
                 body: "I was still checking the tests".into(),
                 still_working: true,
                 attachments: Vec::new(),
-                options: Vec::new(),
+                waiting: false,
+                alert: None,
             },
         )
         .unwrap();

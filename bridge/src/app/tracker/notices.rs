@@ -979,7 +979,7 @@ mod tests {
             opinion: None,
             mentions_user: false,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
         });
         let notice = notice_of(&write, None).unwrap();
         assert_eq!(notice.action, "commented");
@@ -1043,7 +1043,7 @@ mod tests {
             opinion: None,
             mentions_user: false,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
         });
         let reading = reader_body_of(&write, "Rail scroll");
         assert_eq!(reading, "New comment from Rail scroll");

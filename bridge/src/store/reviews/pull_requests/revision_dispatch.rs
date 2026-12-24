@@ -47,7 +47,7 @@ pub(super) fn enqueue(
                 opinion: None,
                 mentions_user: true,
                 ask_pending: false,
-                notifies_user: false,
+                raises: None,
                 refs: Vec::new(),
                 attachments: Vec::new(),
                 created_at: now.clone(),

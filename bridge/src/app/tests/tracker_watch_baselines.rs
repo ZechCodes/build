@@ -32,8 +32,7 @@ fn comment(state: &mut AppState, who: &(String, String), id: &str, ask: bool) {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: Some(ask),
-                mention_user: None,
+                alert: ask.then(crate::alert::AlertDraft::update),
             },
         )
         .expect("an agent comments");

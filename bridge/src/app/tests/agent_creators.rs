@@ -14,7 +14,7 @@ use crate::mcp::BridgeAction;
 fn add_workspace_agent(workspace_id: &str) -> BridgeAction {
     BridgeAction::AddWorkspaceAgent {
         workspace_id: workspace_id.to_string(),
-        notify_user: None,
+        level: None,
         harness: None,
         model: None,
         effort: None,
@@ -119,7 +119,6 @@ fn a_task_assigned_to_a_new_agent_names_the_agent_that_assigned_it() {
                 assignee: json!({ "kind": "new_agent", "workspace_id": workspace_id }),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .expect("the MCP call assigns to a new agent");
@@ -158,7 +157,6 @@ fn a_task_assigned_to_a_new_workspace_names_the_agent_that_assigned_it() {
                 assignee: json!({ "kind": "new_workspace", "isolation": "worktree" }),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .expect("the MCP call cuts a workspace and assigns its agent");

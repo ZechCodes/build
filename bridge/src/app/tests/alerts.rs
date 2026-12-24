@@ -4,7 +4,7 @@
 use super::tracker::{filed, tracked};
 use super::web_push::{act, agent_on, agent_says, forget_debounce, listening, sent};
 use super::*;
-use crate::alert::{AttentionLevel, LevelSetBy};
+use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
 use crate::app::alerts::AlertSender;
 use crate::app::AppMutex;
 use crate::mcp::BridgeAction;
@@ -131,8 +131,11 @@ impl Scene {
             attachments: Vec::new(),
             refs: Vec::new(),
             track: Some(false),
-            notify_user: Some(!ask),
-            mention_user: Some(ask),
+            alert: Some(if ask {
+                AlertDraft::ask()
+            } else {
+                AlertDraft::update()
+            }),
         };
         self.with(|app| act(app, &self.who, comment));
     }
@@ -411,7 +414,6 @@ fn work_given_to_the_user_reaches_them_unless_they_muted_it() {
             task_id: task.into(),
             note: None,
             track: Some(false),
-            notify_user: None,
         };
         scene.with(|app| act(app, &scene.who, assign));
     };

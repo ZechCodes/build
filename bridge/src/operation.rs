@@ -254,7 +254,6 @@ impl OperationPayload {
                     ("task_id", &task.task_id),
                     ("get_task", &tool_name(provider, BuildTool::GetTask)),
                     ("comment_task", &tool_name(provider, BuildTool::CommentTask)),
-                    ("mention_user", &tool_name(provider, BuildTool::MentionUser)),
                     ("move_task", &tool_name(provider, BuildTool::MoveTask)),
                 ],
             );
@@ -339,7 +338,6 @@ impl OperationPayload {
             tools.extend([
                 BuildTool::GetTask,
                 BuildTool::CommentTask,
-                BuildTool::MentionUser,
                 BuildTool::MoveTask,
             ]);
         }
@@ -1014,7 +1012,6 @@ mod tests {
             vec![
                 BuildTool::GetTask,
                 BuildTool::CommentTask,
-                BuildTool::MentionUser,
                 BuildTool::MoveTask,
             ]
         );
@@ -1128,7 +1125,6 @@ mod tests {
             for said in [
                 format!("read it with {} before you start.", named("get_task")),
                 format!("Comment on the task with {} when", named("comment_task")),
-                format!("(use {} only when", named("mention_user")),
                 format!("In review with {} when", named("move_task")),
             ] {
                 assert!(

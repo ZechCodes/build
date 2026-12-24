@@ -676,19 +676,17 @@ pub struct TaskComment {
     pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opinion: Option<Box<ReviewOpinion>>,
-    /// A durable request for the user to read or answer this comment.
+    /// Whether this comment carried an ask when it was written, for clients
+    /// that know mentions and not alerts.
     #[serde(default, skip_serializing_if = "is_false")]
     pub mentions_user: bool,
     /// Pending attention for an agent's explicit ask, independent of the read cursor.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ask_pending: bool,
-    /// The agent asked for the user to be told (`notify_user`, #144). Kept
-    /// on the comment rather than only turning on the task's watch, so a
-    /// reader can tell a question put to the user from the agents' own
-    /// traffic on a task the user watches. Announced as
-    /// `tasks.commentUserNotifies`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub notifies_user: bool,
+    /// The alert storing this comment raises. The alerts table keeps it, so
+    /// neither the record nor the wire carries it.
+    #[serde(skip)]
+    pub raises: Option<Box<crate::alert::AlertDraft>>,
     /// Typed references, fenced twice: shape by `validate_thread_links`, then
     /// ownership by the task. See the spec's "Typed references".
     #[serde(default)]
@@ -708,7 +706,7 @@ pub struct TaskComment {
 impl TaskComment {
     /// Whether an agent asked for more than its words to be posted.
     pub fn raises_an_alert(&self) -> bool {
-        self.mentions_user || self.notifies_user
+        self.mentions_user || self.raises.is_some()
     }
 }
 

@@ -1459,7 +1459,8 @@ pub struct TaskCommentView {
     pub mentions_user: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub ask_pending: bool,
-    /// An agent's comment written with `notify_user` (#144). Absent otherwise.
+    /// Never set since 3.64.0, when a comment's `alert` took its place. Kept
+    /// declared for clients of an older bridge.
     #[serde(default, skip_serializing_if = "is_false")]
     pub notifies_user: bool,
     pub refs: Vec<crate::thread::ThreadLink>,

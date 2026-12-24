@@ -973,8 +973,7 @@ fn task_identity_survives_workspace_finish() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("agent comments");
@@ -1187,8 +1186,7 @@ fn unread_legacy_identities_survive_roster_removal() {
                         refs: Vec::new(),
                         track: Some(false),
                         attachments: Vec::new(),
-                        notify_user: None,
-                        mention_user: None,
+                        alert: None,
                     },
                 )
                 .unwrap();
@@ -1473,8 +1471,7 @@ fn nothing_an_agent_says_lands_on_the_task_as_a_comment() {
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
             },
         )
         .expect("comment_task writes a comment");

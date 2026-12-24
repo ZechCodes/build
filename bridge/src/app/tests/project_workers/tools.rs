@@ -7,7 +7,7 @@ use crate::mcp::{BridgeAction, DoneServer, McpSurface};
 fn add_project_agent(name: &str) -> BridgeAction {
     BridgeAction::AddProjectAgent {
         name: Some(name.into()),
-        notify_user: None,
+        level: None,
         harness: None,
         model: None,
         effort: None,

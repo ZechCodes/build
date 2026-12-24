@@ -491,6 +491,13 @@ impl Thread {
         message.thread_post = true;
     }
 
+    /// The message just posted raises this alert when it is stored.
+    pub(crate) fn wear_alert(&mut self, draft: crate::alert::AlertDraft) {
+        if let Some(ThreadItem::Message(message)) = self.items.last_mut() {
+            message.raises = Some(Box::new(draft));
+        }
+    }
+
     pub fn wear_task(&mut self, from_task: super::TaskEnvelope) {
         let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
             return;
@@ -979,6 +986,7 @@ impl Thread {
             selected_options: Vec::new(),
             alert: None,
             settles_alert_notice: None,
+            raises: None,
             answers_options_of: None,
         }));
         self.last_message_sequence_summary = sequence;

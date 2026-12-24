@@ -11,19 +11,23 @@ use crate::thread::{MessageOptionDraft, ThreadItem, ThreadMessage};
 use crate::tracker::{Actor, TaskComment};
 use rusqlite::{OptionalExtension, Transaction};
 
-/// The alert a comment carries: `mention_user` asks and `notify_user` updates.
+/// The alert a comment carries. One read back from before alerts has only the
+/// mark that it asked.
 fn comment_draft(comment: &TaskComment) -> Option<CheckedAlertDraft> {
     comment.author.agent_id()?;
-    let kind = match (comment.mentions_user, comment.notifies_user) {
-        (true, _) => AlertKind::Ask,
-        (false, true) => AlertKind::Update,
-        (false, false) => return None,
-    };
-    draft(kind, Vec::new(), &comment.body)
+    match &comment.raises {
+        Some(raised) => attached(raised, &comment.body),
+        None if comment.mentions_user => draft(AlertKind::Ask, Vec::new(), &comment.body),
+        None => None,
+    }
 }
 
-/// The alert a posted message carries: suggested options ask.
+/// The alert a posted message carries. One read back from before alerts asks
+/// by the options it suggested.
 fn message_draft(message: &ThreadMessage) -> Option<CheckedAlertDraft> {
+    if let Some(raised) = &message.raises {
+        return attached(raised, &message.body);
+    }
     if !message.offers_a_choice() {
         return None;
     }
@@ -39,6 +43,15 @@ fn option_drafts(message: &ThreadMessage) -> Vec<MessageOptionDraft> {
         message: option.message.clone(),
     });
     drafts.collect()
+}
+
+/// A draft its sending tool checked against the same words. With nothing to
+/// take a line from it still raises.
+fn attached(raised: &AlertDraft, body: &str) -> Option<CheckedAlertDraft> {
+    match raised.checked(body) {
+        Ok(checked) => Some(checked),
+        Err(_) => draft(raised.kind, raised.options.clone(), body),
+    }
 }
 
 /// A comment or message that says nothing still asks, so it gets a line.

@@ -197,7 +197,7 @@ impl AppState {
             opinion: None,
             mentions_user: true,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
             refs: vec![],
             attachments: vec![],
             created_at: now.clone(),

@@ -18,7 +18,7 @@ use super::{
     secret_receipts::{claim_descriptors, task_secret_store_message},
     AssignTarget, TaskWrite,
 };
-use crate::alert::{AttentionLevel, LevelSetBy};
+use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
 use crate::app::conversations::AttachmentAuthor;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::VerbReply;
@@ -114,8 +114,7 @@ impl AppState {
                 labels,
                 priority,
                 attachments,
-                notify_user,
-                mention_user,
+                level,
                 placement,
                 ..
             } => self.create_task_as_agent(
@@ -126,8 +125,7 @@ impl AppState {
                 labels,
                 priority,
                 attachments,
-                notify_user,
-                mention_user,
+                *level,
                 placement,
                 waiting_on,
                 secret.as_ref(),
@@ -138,8 +136,7 @@ impl AppState {
                 body,
                 refs,
                 attachments,
-                mention_user,
-                notify_user,
+                alert,
                 ..
             } => match split_deferred(self.comment_task_as_agent(
                 &scope,
@@ -148,8 +145,7 @@ impl AppState {
                 refs,
                 attachments,
                 CommentAsks {
-                    mentions_user: mention_user.unwrap_or(false),
-                    notifies_user: notify_user.unwrap_or(false),
+                    alert: alert.clone(),
                     metadata: Value::Null,
                     post: None,
                     secret,
@@ -166,8 +162,7 @@ impl AppState {
                 anchor,
                 reply_to,
                 opinion,
-                mention_user,
-                notify_user,
+                alert,
                 ..
             } => match split_deferred(self.comment_task_as_agent(
                 &scope,
@@ -176,8 +171,7 @@ impl AppState {
                 refs,
                 attachments,
                 CommentAsks {
-                    mentions_user: mention_user.unwrap_or(false),
-                    notifies_user: notify_user.unwrap_or(false),
+                    alert: alert.clone(),
                     metadata: json!({"anchor": anchor, "reply_to": reply_to, "opinion": opinion}),
                     post: anchor
                         .as_ref()
@@ -483,9 +477,6 @@ impl AppState {
         if let Some(notice) = comment.review_notice {
             read["review_notice"] = json!(notice);
         }
-        if comment.notifies_user {
-            read["notifies_user"] = json!(true);
-        }
         if let Some(reading) = &comment.author_context {
             read["author_context"] = json!(reading);
         }
@@ -532,8 +523,7 @@ impl AppState {
         labels: &[String],
         priority: &Option<String>,
         attachments: &[Value],
-        notify_user: &Option<bool>,
-        mention_user: &Option<bool>,
+        level: Option<AttentionLevel>,
         placement: &Placement,
         waiting_on: &[crate::store::WaitingOnEdge],
         secret: Option<&TaskSecretRequest>,
@@ -549,9 +539,6 @@ impl AppState {
         let mut params = asked(&[("body", body), ("status", status), ("priority", priority)]);
         params["title"] = json!(title);
         params["labels"] = json!(labels);
-        if let Some(asked) = notify_user {
-            params["notify_user"] = json!(asked);
-        }
         let mut draft = edits::drafted_task(&params, &project_path, scope.actor.clone(), &now)?;
         if let Some(id) = new_task_id {
             draft.id = id.to_owned();
@@ -560,22 +547,20 @@ impl AppState {
         // title should not leave a copied recording behind it.
         params["attachments"] = json!(self.take_in_agent_files(attachments)?);
         draft.attachments = self.parse_task_attachments(&params, AttachmentAuthor::Agent)?;
-        // A task an agent files starts muted. The filing agent can ask for more
-        // because the user wants to follow it, and so can the device's own
-        // setting.
-        if mention_user.unwrap_or(false) || notify_user_asked(&params) {
-            draft.set_level(AttentionLevel::Messages, LevelSetBy::Agent);
+        // A task an agent files starts muted. The filing agent can name another
+        // level, and the device's own setting can start them all on messages.
+        if let Some(level) = level {
+            draft.set_level(level, LevelSetBy::Agent);
         } else if self.watch_agent_filed_tasks {
             draft.set_level(AttentionLevel::Messages, LevelSetBy::Build);
         }
-        let mut created = crate::tracker::TaskEvent::new(
+        let created = crate::tracker::TaskEvent::new(
             &draft.id,
             scope.actor.clone(),
             crate::tracker::TaskEventKind::Created,
             json!({ "title": draft.title }),
             &now,
         );
-        created.mentions_user = mention_user.unwrap_or(false);
         let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
         let mut records = Vec::new();
         let result = self
@@ -732,9 +717,9 @@ impl AppState {
             anchor: metadata.anchor.map(Box::new),
             reply_to: metadata.reply_to,
             opinion: metadata.opinion.map(Box::new),
-            mentions_user: asks.mentions_user,
+            mentions_user: asks.alert.as_ref().is_some_and(AlertDraft::is_ask),
             ask_pending: false,
-            notifies_user: asks.notifies_user,
+            raises: asks.alert.map(Box::new),
             refs,
             attachments: Vec::new(),
             created_at: now.clone(),
@@ -929,20 +914,10 @@ impl AppState {
     }
 }
 
-/// The params a tool asked for: the keys it named, and no key at all for the
-/// ones it did not.
-///
-/// An absent argument is absent, never `null`. The verbs underneath read the
-/// PRESENCE of a key to tell "narrow by this" from "do not narrow", and a
-/// `null` is a value that says neither — `json!` would write one for every
-/// `None`, which is how a tool that filtered nothing would be refused for
-/// sending a status that is not a string.
-/// What an agent's comment asked of the user, kept on the comment: a mention
-/// (`mention_user`) and a notice (`notify_user`). Neither changes the task's
-/// level.
+/// What an agent's comment carries besides its words: the alert it raises, its
+/// review anchor and opinion, and any secret request.
 struct CommentAsks {
-    mentions_user: bool,
-    notifies_user: bool,
+    alert: Option<AlertDraft>,
     metadata: Value,
     post: Option<DeferredCommentPost>,
     secret: Option<TaskSecretRequest>,
@@ -977,14 +952,6 @@ impl AppState {
     }
 }
 
-/// Whether a tool call asked for the user to be told. Absent is no.
-pub(in crate::app) fn notify_user_asked(params: &Value) -> bool {
-    params
-        .get("notify_user")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
 /// Where a task now sits, in the one word an agent's answer carries.
 fn placed_word(task: &Task) -> &'static str {
     if task.links.parent_task_id.is_some() {
@@ -996,6 +963,14 @@ fn placed_word(task: &Task) -> &'static str {
     }
 }
 
+/// The params a tool asked for: the keys it named, and no key at all for the
+/// ones it did not.
+///
+/// An absent argument is absent, never `null`. The verbs underneath read the
+/// PRESENCE of a key to tell "narrow by this" from "do not narrow", and a
+/// `null` is a value that says neither — `json!` would write one for every
+/// `None`, which is how a tool that filtered nothing would be refused for
+/// sending a status that is not a string.
 fn asked(fields: &[(&str, &Option<String>)]) -> Value {
     let mut params = json!({});
     for (key, value) in fields {

@@ -313,7 +313,7 @@ fn asking_comment(task: &Task) -> TaskComment {
         opinion: None,
         mentions_user: true,
         ask_pending: true,
-        notifies_user: false,
+        raises: None,
         refs: Vec::new(),
         attachments: Vec::new(),
         created_at: NOW.into(),

@@ -527,7 +527,6 @@ fn the_agent_that_asked_for_the_workspace_hears_its_base_may_be_stale() {
                 assignee: json!({ "kind": "new_workspace", "isolation": "worktree" }),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .expect("the dispatch goes ahead");

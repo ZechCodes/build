@@ -662,6 +662,18 @@ impl Store {
         ReadTransaction::new(&self.connection()).users_alerts_on_task(task_id)
     }
 
+    /// Whether an ask this agent raised, in its thread or on a task, is open.
+    pub(crate) fn agent_has_open_ask(&self, agent_id: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .connection()
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM alerts WHERE state='open'
+                 AND json_extract(record,'$.kind')='ask'
+                 AND json_extract(record,'$.raised_by.agent_id')=?1)",
+            )?
+            .query_row([agent_id], |row| row.get(0))?)
+    }
+
     /// Whether the user has commented on this task after `at`.
     pub(crate) fn user_commented_since(&self, task_id: &str, at: &str) -> Result<bool, StoreError> {
         Ok(self

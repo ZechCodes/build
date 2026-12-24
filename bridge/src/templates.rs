@@ -96,7 +96,7 @@ pub(crate) const MESSAGE_DELIVERY_PRIOR_CONTEXT: &str =
 pub(crate) const MESSAGE_DELIVERY_WORKSPACE: &str = template!("messages/delivery_workspace.md");
 
 /// What to do with a task handed over: `{task_id}` and the tools `{get_task}`,
-/// `{comment_task}`, `{mention_user}`, `{move_task}`.
+/// `{comment_task}`, `{move_task}`.
 pub(crate) const MESSAGE_DELIVERY_HANDED_TASK: &str = template!("messages/delivery_handed_task.md");
 
 /// The task the user was looking at: `{number}`, `{title}`, `{task_id}`, and
@@ -816,7 +816,7 @@ mod tests {
                 "Move your own task to Ready with `move_task`, call `link_task` with `waiting_on`",
                 "read whether the task it returns is blocked. If it is, stop",
                 "If it is not, that work finished meanwhile: check with `get_task` how it ended, move your task back to In progress, and continue.",
-                "Blocked on the user's decision: ask on your task with `comment_task` and `mention_user: true`",
+                "Blocked on the user's decision: ask on your task with `comment_task` and an ask alert",
                 "Blocked on something only your coordinator can fix",
                 "say on your task with `comment_task` what is wrong",
                 "If you are the project's coordinator and cannot fix it yourself, ask the user on the task instead",
@@ -1386,8 +1386,7 @@ mod tests {
                 "When you are not sure whether something is an ask, it is a sub-task or later.",
                 "when the user asks you directly in your thread and no task holds it yet, file it with `later: false`",
                 "**Who answers.** When the user comments on a task an agent holds, that agent answers.",
-                "**Reaching the user.** The user follows top-level asks.",
-                "`notify_user` on a sub-task watches its top-level task instead, unless that task is finished.",
+                "**What starts muted.** A task you file, and an agent you create, starts muted",
                 // Rule 3: ask where both readers are.
                 "When a task came from outside this conversation, ask ON the task.",
                 "not this thread and not a message to whoever assigned it",
@@ -1454,7 +1453,6 @@ mod tests {
         let t = Templates::default();
         for (name, template) in templates_with_the_task_tools(&t) {
             for rule in [
-                FLAG_SPLIT,
                 REPORTED,
                 ON_A_TASK,
                 TASK_COMMENT_EVENTS,
@@ -1463,10 +1461,12 @@ mod tests {
                 RESULT_ON_TASK,
                 ALREADY_NOTIFIED,
                 BUILD_ON,
-                COMMENT_NOTIFY,
-                REQUEST_MENTION,
-                "Put every task request for the user in a comment_task comment addressed to them with mention_user: true.",
-                "Use a mention for a question, decision or approval.",
+                POST_ONLY,
+                PLAIN_UPDATE_OR_ASK,
+                ASK_STAYS_OPEN,
+                WAITING_AND_BLOCKED,
+                REQUEST_ASK,
+                "Use an ask for a question, decision or approval.",
                 "If the user must do the work themselves, also assign the task to kind: user.",
                 "When only part is theirs, create and assign a sub-task",
                 "Write one self-contained ask per comment.",

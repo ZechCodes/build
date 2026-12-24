@@ -170,7 +170,11 @@ fn every_way_a_snoozed_task_makes_news_is_silent() {
     sent(&mut state);
 
     agent_comments(&mut state, &who, &id);
-    act(&mut state, &who, agent_comment_action(&id, Some(true)));
+    act(
+        &mut state,
+        &who,
+        agent_comment_action(&id, Some(crate::alert::AlertDraft::ask())),
+    );
     agent_moves(&mut state, &who, &id, "in_progress");
     act(
         &mut state,
@@ -180,7 +184,6 @@ fn every_way_a_snoozed_task_makes_news_is_silent() {
             task_id: id.clone(),
             note: None,
             track: Some(false),
-            notify_user: None,
         },
     );
     assert!(!pushed_about(&mut state, &id));

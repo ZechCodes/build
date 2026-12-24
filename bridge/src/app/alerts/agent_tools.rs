@@ -2,7 +2,8 @@
 
 use super::{AppState, PAGE_BYTES};
 use crate::agent::new_ulid_body;
-use crate::alert::AlertState;
+use crate::alert::words::WAITING_WITHOUT_ASK;
+use crate::alert::{AlertDraft, AlertState};
 use crate::mcp::BridgeAction;
 use crate::store::{
     AlertEnding, AlertFilter, AlertPageBounds, AlertParty, AlertRefusal, ReadTransaction,
@@ -95,6 +96,24 @@ impl AppState {
             }
             _ => return None,
         })
+    }
+
+    /// Refuse a post that says Waiting while nobody was asked for anything.
+    pub(in crate::app) fn require_an_open_ask(
+        &self,
+        agent_id: &str,
+        attached: Option<&AlertDraft>,
+    ) -> Result<(), String> {
+        if attached.is_some_and(AlertDraft::is_ask) {
+            return Ok(());
+        }
+        let asked = self
+            .tracker_store()?
+            .agent_has_open_ask(agent_id)
+            .map_err(|error| error.to_string())?;
+        asked
+            .then_some(())
+            .ok_or_else(|| WAITING_WITHOUT_ASK.into())
     }
 
     fn list_alerts_for_agent(

@@ -14,10 +14,10 @@ use std::io::{BufRead, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::alert::words::{ASK_STAYS_OPEN, PLAIN_UPDATE_OR_ASK, POST_ONLY, WAITING_AND_BLOCKED};
+use crate::alert::{AlertDraft, AttentionLevel};
 use crate::renamed_ids::current_id;
 use crate::templates::USER_ASK_NOTE;
-
-const THREAD_WAITING_GUIDANCE: &str = "A Waiting message links to the task that carries the ask. Put the ask in a task comment with `mention_user: true`.";
 
 const TITLE_GUIDANCE: &str = "Keep the title short and glanceable, aiming for roughly 3–7 words. Lead with the overall idea; add brief context only where necessary. Put details in the body. For example, replace \"Project settings as a full settings view with secrets management (project + agent secrets), per-agent secrets view, editable secrets\" with \"Project Settings Refactor w/ Secrets Editor\".";
 
@@ -167,9 +167,13 @@ pub enum BridgeAction {
         /// Whether the agent keeps working after this post (a progress note)
         /// rather than handing the turn back. See the tool description.
         still_working: bool,
+        /// Whether the turn ends here for an answer, which takes an ask.
+        #[serde(default)]
+        waiting: bool,
         body: String,
-        /// Actions suggested beside the message, already numbered.
-        options: Vec<crate::thread::MessageOption>,
+        /// What it pins above the reader's composer, checked against the body.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alert: Option<AlertDraft>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<Value>,
     },
@@ -326,8 +330,8 @@ pub enum BridgeAction {
     /// reachable are this project's.
     AddWorkspaceAgent {
         workspace_id: String,
-        /// Make the new agent watched, so its conversation appears in the user's inbox.
-        notify_user: Option<bool>,
+        /// How much of it reaches the user; muted when absent.
+        level: Option<AttentionLevel>,
         /// The harness the agent runs on; the account's default when absent.
         harness: Option<String>,
         model: Option<String>,
@@ -349,8 +353,8 @@ pub enum BridgeAction {
     /// working surfaces. Always a worker: the bridge alone makes the
     /// coordinator, so no argument names a purpose.
     AddProjectAgent {
-        /// Make the new agent watched, so its conversation appears in the user's inbox.
-        notify_user: Option<bool>,
+        /// How much of it reaches the user; muted when absent.
+        level: Option<AttentionLevel>,
         harness: Option<String>,
         model: Option<String>,
         effort: Option<String>,
@@ -469,10 +473,8 @@ pub enum BridgeAction {
         /// and nowhere else: an agent that files a task almost always wants
         /// to know how it goes.
         track: Option<bool>,
-        /// Watch it for the user, without asking them for a decision.
-        notify_user: Option<bool>,
-        /// File this task as a question for the user.
-        mention_user: Option<bool>,
+        /// How much of it reaches the user; muted when absent.
+        level: Option<AttentionLevel>,
         /// Where it goes: under a parent, and in or out of Later (#1217).
         /// `default` so an action serialised before placement existed reads
         /// as one that asked nothing.
@@ -497,7 +499,6 @@ pub enum BridgeAction {
         task_id: String,
         retry_deferred_id: String,
         track: Option<bool>,
-        notify_user: Option<bool>,
     },
     TrackerCreateTaskWithSecrets(task_secret::Write),
     TrackerCommentTaskWithSecrets(task_secret::Write),
@@ -510,8 +511,7 @@ pub enum BridgeAction {
         attachments: Vec<Value>,
         refs: Vec<crate::thread::ThreadLink>,
         track: Option<bool>,
-        notify_user: Option<bool>,
-        mention_user: Option<bool>,
+        alert: Option<AlertDraft>,
     },
     /// A comment carrying saved review context; kept separate so existing
     /// callers of the plain comment action retain their simple shape.
@@ -521,8 +521,7 @@ pub enum BridgeAction {
         attachments: Vec<Value>,
         refs: Vec<crate::thread::ThreadLink>,
         track: Option<bool>,
-        notify_user: Option<bool>,
-        mention_user: Option<bool>,
+        alert: Option<AlertDraft>,
         anchor: Option<crate::tracker::ReviewCommentAnchor>,
         reply_to: Option<String>,
         opinion: Option<crate::tracker::ReviewOpinion>,
@@ -537,7 +536,6 @@ pub enum BridgeAction {
         task_id: String,
         note: Option<String>,
         track: Option<bool>,
-        notify_user: Option<bool>,
     },
     /// Move one to another column.
     TrackerMoveTask {
@@ -584,8 +582,6 @@ pub enum BridgeAction {
         #[serde(default)]
         placement: crate::tracker::Placement,
         track: Option<bool>,
-        /// Watch the top-level task this one is part of for the user.
-        notify_user: Option<bool>,
     },
     /// Review metadata and its saved directory snapshots.
     TrackerGetReview {
@@ -1096,12 +1092,12 @@ impl DoneServer {
                 // means it is the ONE statement guaranteed to still be
                 // in context when an ambiguous message actually arrives.
                 // A pointer would resolve to nothing exactly then.
-                "description": format!("Send a message in this thread. The user reads this thread and the Build tasks they are on. In this thread, this tool is the only way they see what you say; terminal output and ordinary assistant responses are not visible to them. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Every call needs a status: Complete when the objective is met, Blocked when an environment or implementation problem prevents progress, Waiting when you need a user response, or Working for a progress update while you continue. When work or a question you were given reaches its outcome, always call post_thread_message once with Complete or Blocked to report it. A turn that only brought a task comment notice, and gave you nothing to do, answer or add, has no outcome to report: end it without calling post_thread_message. {THREAD_WAITING_GUIDANCE}"),
+                "description": format!("Send a message in this thread. The user reads this thread and the Build tasks they are on. In this thread, this tool is the only way they see what you say; terminal output and ordinary assistant responses are not visible to them. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Every call needs a status: Complete when the objective is met, Blocked when an environment or implementation problem prevents progress, Waiting when you need a user response, or Working for a progress update while you continue. When work or a question you were given reaches its outcome, always call post_thread_message once with Complete or Blocked to report it. A turn that only brought a task comment notice, and gave you nothing to do, answer or add, has no outcome to report: end it without calling post_thread_message. A Waiting message links to the task that carries the ask. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} {WAITING_AND_BLOCKED}"),
                 "inputSchema": Self::message_input_schema()
             }),
             json!({
                 "name": "message_agent",
-                "description": MESSAGE_AGENT_DESCRIPTION,
+                "description": format!("{MESSAGE_AGENT_DESCRIPTION} {POST_ONLY}"),
                 "inputSchema": Self::message_agent_input_schema()
             }),
             json!({
@@ -1361,7 +1357,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "create_task",
-                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question in the body alone does not ask the user; pass mention_user: true. For user input, post the ask in a comment with `mention_user: true` after filing. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
+                "description": "File a Build task: a card on your project's board, not an entry in your harness's own task or todo list. Choose where it goes. A top-level task is one direct ask from the user: file one when the user asked for something and no task holds it yet. Work that serves an existing ask is a sub-task: pass `parent_task_id`. Something you noticed that nobody needs now is a later item: pass `later: true`, with `parent_task_id` when it belongs to a task. File nothing for a step you will finish in this turn; your own todo list is for that. With no parent, a task filed by the project's coordinator is top-level and one filed by any other agent goes to Later unless you pass `later: false`; the answer says where it went. It is filed, not started; assign it to start anyone on it, yourself included. A question in the body alone asks nobody: post the ask in a comment with an ask alert after filing. The task starts muted unless you pass `level`. A task filed from something the user reported is not one they asked to follow. If the user must do only part of the work, file a sub-task for that work and assign it to them.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1375,14 +1371,7 @@ impl DoneServer {
                             "type": "boolean",
                             "description": "Follow this task: every later change to it arrives as a message here. Defaults to TRUE — a task you filed is one you almost always want to hear about. Pass false for one you are filing for somebody else. Following ends when the task reaches Done or Closed. You hear that last change. Tasks filed directly into either status start without trackers."
                         },
-                        "notify_user": {
-                            "type": "boolean",
-                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. To ask, pass mention_user: true when filing, comment later with mention_user: true, or assign the task to the user. Always put the request itself in a task comment with `mention_user: true`."
-                        },
-                        "mention_user": {
-                            "type": "boolean",
-                            "description": "For an active task, put this new task in the user's Needs you until they read it, and watch it for them. Off by default: use it only when the body asks the user for a decision or feedback; leave it off for bookkeeping. The creation mention lasts until the user reads the creation event. Post the actual request in a separate task comment with `mention_user: true`."
-                        },
+                        "level": alert_tools::task_level_schema(),
                         "parent_task_id": {
                             "type": "string",
                             "description": "The task this one is part of. Work for an ask goes under the ask; a cycle is refused."
@@ -1394,7 +1383,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "comment_task",
-                "description": format!("Say something on an active task. Done and Closed refuse new comments and replies with a message such as “Task #45 is Closed. Change its status to an active status before commenting.” The device RPC code is `task_terminal`. Post evidence and handoffs while the task is active. Move an ordinary task to an active status before commenting only when work genuinely resumes. Leave finished tasks finished for cleanup. Never change a task status to bypass a review rejection. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. Pass mention_user: true for a decision or feedback you need from the user now; it keeps the active task in Needs you until they comment on the task, dismiss the ask, or the task becomes Done or Closed. Reading the comment leaves the request pending. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use `mention_user` for requests to the user. On a sub-task, notify_user watches the top-level task instead, unless that task is finished. A question left only in the task body does not ask them.\n\n{}", USER_ASK_NOTE.trim()),
+                "description": format!("Say something on an active task. Done and Closed refuse new comments and replies with a message such as “Task #45 is Closed. Change its status to an active status before commenting.” The device RPC code is `task_terminal`. Post evidence and handoffs while the task is active. Move an ordinary task to an active status before commenting only when work genuinely resumes. Leave finished tasks finished for cleanup. Never change a task status to bypass a review rejection. When the user comments on a task an agent holds, that agent answers. If you only track it, you are woken with a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment. The task is where the user and the other agents look. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. When they write on it, reply there. A question asked in your thread is answered in your thread, even when it is about a task. The task is also where you ANSWER: a comment on a task you hold is a question, and it is answered here rather than in your own thread. The same goes for asking: a question about a task that came from outside your conversation goes here, because the assigner and the user both read the task and the answer comes back to you. When you answer what the user wrote, move it forward: settle the question, make the call, or add the detail that was missing. Do not quote it or say it back. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} A question left only in the task body asks nobody.\n\n{}", USER_ASK_NOTE.trim()),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1412,14 +1401,7 @@ impl DoneServer {
                         }, "required": ["snapshot_id", "verdict"]},
                         "track": track,
                         "attachments": attachments,
-                        "notify_user": {
-                            "type": "boolean",
-                            "description": "Watch this task for the user and mark this comment as needing their attention; the unread comment puts it in Needs you until they read it. Off by default. On a comment, notify_user is only for feedback you need from the user; leave it off for progress on a task the user follows, since watching already shows it. Use mention_user: true for a question or decision addressed to the user. Use `mention_user` for requests to the user."
-                        },
-                        "mention_user": {
-                            "type": "boolean",
-                            "description": "Watch this task for the user and keep it in Needs you until the user posts a later comment, dismisses the ask, or the task becomes Done or Closed. Use it for a decision or feedback the user must give. Leave it off for progress and bookkeeping. Use it for each request the user must answer, approve or carry out."
-                        },
+                        "alert": alert_tools::alert_schema(),
                         "refs": {
                             "type": "array",
                             "maxItems": 20,
@@ -1439,7 +1421,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "assign_task",
-                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with `mention_user: true` and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone.",
+                "description": "Hand a task to somebody. Assigning IS dispatching: it delivers the task into that agent's conversation and starts it. Assigning a sub-task to an agent does not put it in front of the user. This is how you hand work off — anything beyond a quick question or a one-line correction is filed and assigned rather than sent as a message, because the task is where the user and the other agents look and a brief sent as a message is a brief only its reader has. Assign it to yourself to plan and track work you are doing yourself. The assignee of a review task becomes its deciding reviewer. For a new_workspace, new_agent or new_project_agent assignee, give the agent a short job name in agent_name. new_project_agent puts a new worker in the project's original sources, shared with the user and its other agents; new_workspace gives the work a checkout of its own. For hands-on work the user must do, post a comment with an ask alert and assign the task to `kind: user`. Create and assign a sub-task if only part is theirs. A question or approval uses the comment alone.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1456,8 +1438,7 @@ impl DoneServer {
                                 "isolation": { "type": "string", "enum": ["worktree", "rift"], "description": "With kind=new_workspace. Omit for the project's own setting." },
                                 "harness": { "type": "string", "description": "What a new agent runs on. Omit for the user's default." },
                                 "model": { "type": "string" },
-                                "effort": { "type": "string" },
-                                "notify_user": { "type": "boolean", "description": "With kind=new_workspace, new_agent or new_project_agent: watch the new agent and show its workspace in the USER's inbox. Off by default: pass true only when the user asked to follow its work; starting work they asked for is not that. This is separate from the top-level notify_user, which watches the task." }
+                                "effort": { "type": "string" }
                             },
                             "required": ["kind"],
                             "allOf": [
@@ -1467,18 +1448,14 @@ impl DoneServer {
                             ]
                         },
                         "note": { "type": "string", "description": "Extra instruction delivered under the task. The task's body is the task; this is what you would have said in a message." },
-                        "track": track,
-                        "notify_user": {
-                            "type": "boolean",
-                            "description": "Watch this task for the user. Off by default: pass true only when the user asked to follow it. A task filed from something the user reported is not one they asked to follow. Watching alone does not put it in Needs you or ask them for an answer. Assign it to kind=user to ask them directly, or use mention_user on create_task or comment_task. On a sub-task it watches the top-level task instead, unless that task is finished. Put the request in a task comment with `mention_user: true`. Also assign hands-on work to the user."
-                        }
+                        "track": track
                     },
                     "required": ["task_id", "assignee"]
                 }
             }),
             json!({
                 "name": "move_task",
-                "description": "Change the status of a task. Move it to In review when you report Complete and it is ready for review. Done means completed. Closed means discarded. Post evidence and handoffs before either transition. Explicitly move an ordinary task to an active status before commenting when work genuinely resumes. Moving a task with an open legacy review to Done records review completion as 'Marked done', attributed to the mover. Use merge_review, close_review, and reopen_review for PR lifecycle actions. Never change a task status to bypass a review rejection. When the next step needs the user, post a comment with `mention_user: true` as soon as you start waiting. Assign hands-on work to the user before you stop.",
+                "description": "Change the status of a task. Move it to In review when you report Complete and it is ready for review. Done means completed. Closed means discarded. Post evidence and handoffs before either transition. Explicitly move an ordinary task to an active status before commenting when work genuinely resumes. Moving a task with an open legacy review to Done records review completion as 'Marked done', attributed to the mover. Use merge_review, close_review, and reopen_review for PR lifecycle actions. Never change a task status to bypass a review rejection. When the next step needs the user, post a comment with an ask alert as soon as you start waiting. Assign hands-on work to the user before you stop.",
                 "inputSchema": {
                     "type": "object",
                     "properties": { "task_id": task_id, "status": status, "track": track },
@@ -1537,11 +1514,7 @@ impl DoneServer {
                             "description": "The task this one is part of, or null to make it top-level. Work for an ask goes under the ask; a cycle is refused."
                         },
                         "later": later,
-                        "track": track,
-                        "notify_user": {
-                            "type": "boolean",
-                            "description": "Watch the top-level task this one is part of for the user (this task itself when it has no parent). Off by default: pass true only when the user asked to follow it."
-                        }
+                        "track": track
                     },
                     "required": ["task_id"]
                 }
@@ -1613,7 +1586,6 @@ impl DoneServer {
                         assignee,
                         note: optional_argument(params, "note"),
                         track: optional_flag(params, "track"),
-                        notify_user: optional_flag(params, "notify_user"),
                     },
                 ),
                 Err(message) => refused(id.clone(), message),
@@ -1763,7 +1735,8 @@ impl DoneServer {
             "properties": {
                 "status": { "type": "string", "enum": ["Complete", "Blocked", "Waiting", "Working"] },
                 "attachments": Self::agent_attachments_input_schema(),
-                "body": { "type": "string", "description": concat!("What you have to say, in the user's terms. Complete for an outcome or an answer, Waiting when the next step is their call, Working only while a long read on their question is still going, never as a progress report.", reference_shapes_note!()) }
+                "body": { "type": "string", "description": concat!("What you have to say, in the user's terms. Complete for an outcome or an answer, Waiting when the next step is their call, Working only while a long read on their question is still going, never as a progress report.", reference_shapes_note!()) },
+                "alert": alert_tools::alert_schema()
             },
             "required": ["status", "body"]
         })
@@ -1810,7 +1783,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_workspace_agent",
-                "description": "Put a new agent on one of your workspaces, in its own conversation there. The workspace gets a conversation of its own if it has none yet. Nothing is said to the agent until you message it. The agent is unwatched unless you pass notify_user: true.",
+                "description": "Put a new agent on one of your workspaces, in its own conversation there. The workspace gets a conversation of its own if it has none yet. Nothing is said to the agent until you message it. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1821,7 +1794,7 @@ impl DoneServer {
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
-                        "notify_user": { "type": "boolean", "description": "Watch this new agent and show its workspace in the USER's inbox. Off by default: pass true only when the user asked to follow its work; starting work they asked for is not that." }
+                        "level": alert_tools::agent_level_schema()
                     },
                     "required": ["workspace_id", "name"]
                 }
@@ -1845,7 +1818,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "message_workspace_agent",
-                "description": "Say something to an existing agent on one of your workspaces: what to work on, or a question about what it is doing. With no agent_id, this addresses the existing primary agent; an empty workspace roster is refused, so call add_workspace_agent with a name first. It arrives knowing you sent it and not the user, and its reply comes back to you. Use post_thread_message to talk to the user; this one talks to an agent.",
+                "description": format!("Say something to an existing agent on one of your workspaces: what to work on, or a question about what it is doing. With no agent_id, this addresses the existing primary agent; an empty workspace roster is refused, so call add_workspace_agent with a name first. It arrives knowing you sent it and not the user, and its reply comes back to you. Use post_thread_message to talk to the user; this one talks to an agent. {POST_ONLY}"),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1901,7 +1874,7 @@ impl DoneServer {
             }),
             json!({
                 "name": "add_project_agent",
-                "description": "Put a new worker on your project's own conversation. It works directly in the project's original sources, shared with the user and every other agent there; use create_workspace and add_workspace_agent instead for work that should not touch them. Nothing is said to the agent until you message it or assign it a task. The agent is unwatched unless you pass notify_user: true.",
+                "description": "Put a new worker on your project's own conversation. It works directly in the project's original sources, shared with the user and every other agent there; use create_workspace and add_workspace_agent instead for work that should not touch them. Nothing is said to the agent until you message it or assign it a task. The agent starts muted unless you pass `level`.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -1911,7 +1884,7 @@ impl DoneServer {
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
-                        "notify_user": { "type": "boolean", "description": "Watch this new agent and show it in the USER's inbox. Off by default: pass true only when the user asked to follow its work." }
+                        "level": alert_tools::agent_level_schema()
                     },
                     "required": ["name"]
                 }
@@ -1986,11 +1959,11 @@ impl DoneServer {
             }
         }), compaction::compact_agent_tool(), model_tools::set_agent_model_tool(), json!({
             "name": "post_thread_message",
-            "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or asked to follow it), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question (use mention_user only when it is the user's call), a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. {THREAD_WAITING_GUIDANCE}"),
+            "description": format!("Send a message in your thread with the user. In this thread it is the only way they see what you say. Once the user is on a task (they filed it, commented on it, were asked on it, or chose to get its messages), talk to them about it on the task with comment_task. Comment on the task with comment_task when something changes what the reader should know: a decision or finding that changes the plan, a question, a handoff, or the final result with its evidence. The board already shows the task's column and assignee; do not comment to say you are still working. A question asked in your thread is answered in your thread, even when it is about a task. When the result is on a task the user is on, the Complete in your thread is one line that points to it. A task comment notice says who else was told of the comment: user notified, agents notified, or both. Never post a thread message or message another agent only to announce or forward that comment to anyone notified. Still read it with read_comment when it matters to you, act on the task, reply there when an answer is needed, and share meaningful new information. If you have none, end the turn without posting. Use status=Complete for an outcome or an answer, Waiting when the next step is the user's call, Blocked when you cannot proceed without them, or Working only while a long read on their question is still going, never as a progress report. A Waiting message links to the task that carries the ask. {POST_ONLY} {PLAIN_UPDATE_OR_ASK} {ASK_STAYS_OPEN} {WAITING_AND_BLOCKED}"),
             "inputSchema": Self::project_message_input_schema()
         }), json!({
             "name": "message_agent",
-            "description": MESSAGE_AGENT_DESCRIPTION,
+            "description": format!("{MESSAGE_AGENT_DESCRIPTION} {POST_ONLY}"),
             "inputSchema": Self::message_agent_input_schema()
         }), json!({
             "name": "search_conversation",
@@ -2015,12 +1988,7 @@ impl DoneServer {
                 "status": { "type": "string", "enum": ["Complete", "Blocked", "Waiting", "Working"] },
                 "attachments": Self::agent_attachments_input_schema(),
                 "body": { "type": "string", "description": SUMMARY_DESCRIPTION },
-                "options": {
-                    "type": "array", "maxItems": crate::thread::MAX_MESSAGE_OPTIONS,
-                    "items": { "type": "object", "properties": {
-                        "label": { "type": "string" }, "message": { "type": "string" }
-                    }, "required": ["label"] }
-                }
+                "alert": alert_tools::alert_schema()
             },
             "required": ["status", "body"]
         })
@@ -2236,81 +2204,12 @@ impl DoneServer {
             return message_agent_action(id, params);
         }
         if name == "post_thread_message" {
-            let arguments = params
-                .and_then(|p| p.get("arguments"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            let status: MessageStatus =
-                match arguments.get("status").cloned().map(serde_json::from_value) {
-                    Some(Ok(status)) => status,
-                    Some(Err(error)) => {
-                        return Handled {
-                            reply: Some(tool_error(id, format!("invalid status: {error}"))),
-                            ..Handled::default()
-                        }
-                    }
-                    None => {
-                        return Handled {
-                            reply: Some(tool_error(id, "status is required".to_string())),
-                            ..Handled::default()
-                        }
-                    }
-                };
-            let body = arguments
-                .get("body")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|body| !body.is_empty());
-            let Some(body) = body else {
-                return Handled {
-                    reply: Some(tool_error(id, "body is required".to_string())),
-                    ..Handled::default()
-                };
-            };
-            let options = match arguments.get("options") {
-                None | Some(Value::Null) => Vec::new(),
-                Some(value) => {
-                    let drafts: Vec<crate::thread::MessageOptionDraft> =
-                        match serde_json::from_value(value.clone()) {
-                            Ok(drafts) => drafts,
-                            Err(error) => {
-                                return Handled {
-                                    reply: Some(tool_error(
-                                        id,
-                                        format!("invalid options: {error}"),
-                                    )),
-                                    ..Handled::default()
-                                }
-                            }
-                        };
-                    match crate::thread::numbered_message_options(&drafts) {
-                        Ok(options) => options,
-                        Err(error) => {
-                            return Handled {
-                                reply: Some(tool_error(id, error)),
-                                ..Handled::default()
-                            }
-                        }
-                    }
-                }
-            };
-            let attachments = match message_attachment_arguments(&arguments) {
-                Ok(attachments) => attachments,
-                Err(error) => return refused(id, error),
-            };
-            let report = status
-                .report()
-                .map(|status| DoneReport::new(status, body.to_string()));
-            return Handled {
-                action: Some(BridgeAction::PostThreadMessage {
-                    body: body.to_string(),
-                    options,
-                    attachments,
-                    still_working: status == MessageStatus::Working,
-                }),
-                action_id: Some(id),
-                report,
-                ..Handled::default()
+            return match thread_post(params) {
+                Ok(post) => Handled {
+                    report: post.report(),
+                    ..acted(id, post.into_action())
+                },
+                Err(error) => refused(id, error),
             };
         }
         Handled {
@@ -2635,7 +2534,20 @@ pub(crate) fn legacy_task_secret_refusal(fields: Option<&Value>) -> Option<&'sta
         .then_some(TASK_SECRET_MCP_UNAVAILABLE)
 }
 
+const COMMENT_ARGUMENTS: &[&str] = &[
+    "task_id",
+    "body",
+    "attachments",
+    "refs",
+    "track",
+    "alert",
+    "anchor",
+    "reply_to",
+    "opinion",
+];
+
 fn comment_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
+    only_known_arguments(params, COMMENT_ARGUMENTS)?;
     let task_id = current_id(&required_argument(params, "task_id")?);
     let body = required_argument(params, "body")?;
     comment_task_with_body(params, task_id, body)
@@ -2649,8 +2561,7 @@ fn comment_task_with_body(
     let refs = task_refs(params)?;
     let attachments = value_list_argument(params, "attachments");
     let track = optional_flag(params, "track");
-    let notify_user = optional_flag(params, "notify_user");
-    let mention_user = optional_flag(params, "mention_user");
+    let alert = alert_argument(params, &body)?;
     let anchor =
         optional_json_argument::<crate::tracker::ReviewCommentAnchorInput>(params, "anchor")?
             .map(Into::into);
@@ -2664,8 +2575,7 @@ fn comment_task_with_body(
             refs,
             attachments,
             track,
-            notify_user,
-            mention_user,
+            alert,
             anchor,
             reply_to,
             opinion,
@@ -2677,8 +2587,7 @@ fn comment_task_with_body(
             refs,
             attachments,
             track,
-            notify_user,
-            mention_user,
+            alert,
         })
     }
 }
@@ -2793,7 +2702,7 @@ fn workspace_tool_action(
                 let name = required_created_agent_name(params, "name")?;
                 Ok(BridgeAction::AddWorkspaceAgent {
                     workspace_id,
-                    notify_user: optional_flag(params, "notify_user"),
+                    level: optional_json_argument(params, "level")?,
                     harness: optional_argument(params, "harness"),
                     model: optional_argument(params, "model"),
                     effort: optional_argument(params, "effort"),
@@ -2821,9 +2730,9 @@ fn workspace_tool_action(
             })
         }
         "list_project_agents" => Ok(BridgeAction::ListProjectAgents),
-        "add_project_agent" => {
-            required_created_agent_name(params, "name").map(|name| BridgeAction::AddProjectAgent {
-                notify_user: optional_flag(params, "notify_user"),
+        "add_project_agent" => required_created_agent_name(params, "name").and_then(|name| {
+            Ok(BridgeAction::AddProjectAgent {
+                level: optional_json_argument(params, "level")?,
                 harness: optional_argument(params, "harness"),
                 model: optional_argument(params, "model"),
                 effort: optional_argument(params, "effort"),
@@ -2831,7 +2740,7 @@ fn workspace_tool_action(
                 role: optional_argument(params, "role"),
                 capability: optional_argument(params, "capability"),
             })
-        }
+        }),
         "delete_workspace" => required_argument(params, "workspace_id")
             .map(|workspace_id| BridgeAction::DeleteWorkspace { workspace_id }),
         "add_workspace_directory" => {
@@ -2910,8 +2819,7 @@ fn create_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
         priority: optional_argument(params, "priority"),
         attachments: value_list_argument(params, "attachments"),
         track: optional_flag(params, "track"),
-        notify_user: optional_flag(params, "notify_user"),
-        mention_user: optional_flag(params, "mention_user"),
+        level: optional_json_argument(params, "level")?,
         placement: placement_argument(params)?,
     })
 }
@@ -2922,7 +2830,6 @@ fn place_task_action(params: Option<&Value>) -> Result<BridgeAction, String> {
         task_id: current_id(&required_argument(params, "task_id")?),
         placement: placement_argument(params)?,
         track: optional_flag(params, "track"),
-        notify_user: optional_flag(params, "notify_user"),
     })
 }
 
@@ -3132,40 +3039,79 @@ pub(crate) fn normalized_workspace_name(raw: &str) -> Result<String, String> {
 /// Complete and Blocked end the turn the way they do everywhere else; they end
 /// no phase, because a project agent runs none.
 fn project_message(id: Value, params: Option<&Value>) -> Handled {
-    let arguments = params
-        .and_then(|p| p.get("arguments"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let status = match arguments
-        .get("status")
-        .cloned()
-        .map(serde_json::from_value::<MessageStatus>)
-    {
-        Some(Ok(status)) => status,
-        Some(Err(error)) => return refused(id, format!("invalid status: {error}")),
-        None => return refused(id, "status is required"),
-    };
-    let body = arguments
-        .get("body")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|body| !body.is_empty());
-    let Some(body) = body else {
-        return refused(id, "body is required");
-    };
-    let attachments = match message_attachment_arguments(&arguments) {
-        Ok(attachments) => attachments,
-        Err(error) => return refused(id, error),
-    };
-    acted(
-        id,
+    match thread_post(params) {
+        Ok(post) => acted(id, post.into_action()),
+        Err(error) => refused(id, error),
+    }
+}
+
+/// What one `post_thread_message` call says, on either surface that has it.
+struct ThreadPost {
+    status: MessageStatus,
+    body: String,
+    alert: Option<AlertDraft>,
+    attachments: Vec<Value>,
+}
+
+impl ThreadPost {
+    fn report(&self) -> Option<DoneReport> {
+        let status = self.status.report()?;
+        Some(DoneReport::new(status, self.body.clone()))
+    }
+
+    fn into_action(self) -> BridgeAction {
         BridgeAction::PostThreadMessage {
-            still_working: status == MessageStatus::Working,
-            body: body.to_string(),
-            options: Vec::new(),
-            attachments,
-        },
-    )
+            still_working: self.status == MessageStatus::Working,
+            waiting: self.status == MessageStatus::Waiting,
+            body: self.body,
+            alert: self.alert,
+            attachments: self.attachments,
+        }
+    }
+}
+
+fn thread_post(params: Option<&Value>) -> Result<ThreadPost, String> {
+    only_known_arguments(params, &["status", "body", "alert", "attachments"])?;
+    let status = argument(params, "status").ok_or("status is required")?;
+    let status =
+        serde_json::from_value(status).map_err(|error| format!("invalid status: {error}"))?;
+    let body = required_argument(params, "body")?;
+    Ok(ThreadPost {
+        status,
+        alert: alert_argument(params, &body)?,
+        attachments: message_attachment_arguments(
+            params
+                .and_then(|params| params.get("arguments"))
+                .unwrap_or(&Value::Null),
+        )?,
+        body,
+    })
+}
+
+/// The alert a message or comment carries, refused here when it could not be
+/// raised from these words.
+fn alert_argument(params: Option<&Value>, body: &str) -> Result<Option<AlertDraft>, String> {
+    let alert = optional_json_argument::<AlertDraft>(params, "alert")?;
+    if let Some(alert) = &alert {
+        alert.checked(body)?;
+    }
+    Ok(alert)
+}
+
+/// Refuses an argument the tool does not take. Dropping one that asks the user
+/// something would leave its agent waiting for an answer nobody was asked for.
+fn only_known_arguments(params: Option<&Value>, known: &[&str]) -> Result<(), String> {
+    let arguments = params
+        .and_then(|params| params.get("arguments"))
+        .and_then(Value::as_object);
+    let unknown = arguments
+        .into_iter()
+        .flat_map(|arguments| arguments.keys())
+        .find(|key| !known.contains(&key.as_str()));
+    match unknown {
+        Some(key) => Err(format!("{key} is not a caller field")),
+        None => Ok(()),
+    }
 }
 
 const SUMMARY_DESCRIPTION: &str = concat!("The full report of this turn, in markdown, written for a reviewer who will not open the activity log. Lead with the outcome in one sentence, then say what changed and where (the files that carry it and why), how you verified it and what you could not, the decisions a reviewer would otherwise have to reverse-engineer, and what you deliberately left out or that remains at risk. Leave a heading out rather than pad it. If blocked or failed, lead with what is needed instead. When the result is on a task the user is on, the Complete in your thread is one line that points to it.", reference_shapes_note!());
@@ -3797,24 +3743,28 @@ mod tests {
     }
 
     #[test]
-    fn post_thread_message_numbers_the_actions_it_suggests() {
+    fn post_thread_message_carries_the_choices_of_its_ask() {
         let post = server().handle_message(
-            r#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"post_thread_message","arguments":{"status":"Waiting","body":"Which way?","options":[{"label":"Revert it","message":"Revert the commit that turned the tests red."},{"label":"  Fix forward  "}]}}}"#,
+            r#"{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"post_thread_message","arguments":{"status":"Waiting","body":"Which way?","alert":{"kind":"ask","options":[{"label":"Revert it","message":"Revert the commit that turned the tests red."},{"label":"  Fix forward  "}]}}}}"#,
         );
 
-        let Some(BridgeAction::PostThreadMessage { options, .. }) = post.action else {
-            panic!("the suggestion rides the post");
+        let Some(BridgeAction::PostThreadMessage {
+            alert: Some(alert),
+            waiting: true,
+            ..
+        }) = post.action
+        else {
+            panic!("the ask rides the post");
         };
+        assert!(alert.is_ask());
         assert_eq!(
-            options,
+            alert.options,
             vec![
-                crate::thread::MessageOption {
-                    id: "option-1".to_string(),
+                crate::thread::MessageOptionDraft {
                     label: "Revert it".to_string(),
                     message: Some("Revert the commit that turned the tests red.".to_string()),
                 },
-                crate::thread::MessageOption {
-                    id: "option-2".to_string(),
+                crate::thread::MessageOptionDraft {
                     label: "Fix forward".to_string(),
                     message: None,
                 },
@@ -3826,9 +3776,11 @@ mod tests {
     #[test]
     fn an_unchoosable_suggestion_is_refused_rather_than_posted() {
         for arguments in [
-            r#"{"body":"Which way?","options":[{"label":"   "}]}"#,
-            r#"{"body":"Which way?","options":[{"label":"a"},{"label":"b"},{"label":"c"},{"label":"d"},{"label":"e"},{"label":"f"},{"label":"g"}]}"#,
-            r#"{"body":"Which way?","options":"revert it"}"#,
+            r#"{"body":"Which way?","alert":{"kind":"ask","options":[{"label":"   "}]}}"#,
+            r#"{"body":"Which way?","alert":{"kind":"ask","options":[{"label":"a"},{"label":"b"},{"label":"c"},{"label":"d"},{"label":"e"},{"label":"f"},{"label":"g"}]}}"#,
+            // An ask sent the old way is refused, not posted without its choices.
+            r#"{"body":"Which way?","options":[{"label":"a"}]}"#,
+            r#"{"body":"Which way?","alert":{"kind":"ask","options":"revert it"}}"#,
         ] {
             let post = server().handle_message(&format!(
                 r#"{{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{{"name":"post_thread_message","arguments":{arguments}}}}}"#,
@@ -4455,6 +4407,10 @@ mod tests {
                         ASKED_IN_THREAD,
                         RESULT_ON_TASK,
                         ALREADY_NOTIFIED,
+                        POST_ONLY,
+                        PLAIN_UPDATE_OR_ASK,
+                        ASK_STAYS_OPEN,
+                        WAITING_AND_BLOCKED,
                         "A Waiting message links to the task that carries the ask.",
                     ],
                 ),
@@ -4485,17 +4441,12 @@ mod tests {
                 (
                     "create_task",
                     text(&create["description"]),
-                    // Each flag says its own rule: FLAG_SPLIT is on the
-                    // templates, REPORTED on create_task.notify_user.
                     &[
-                        "post the ask in a comment with mention_user: true after filing",
+                        REPORTED,
+                        "post the ask in a comment with an ask alert after filing",
+                        "The task starts muted unless you pass level.",
                         "file a sub-task for that work",
                     ],
-                ),
-                (
-                    "create_task.notify_user",
-                    text(&create["inputSchema"]["properties"]["notify_user"]["description"]),
-                    &[WATCH_TASK, REPORTED],
                 ),
                 (
                     "comment_task",
@@ -4507,23 +4458,20 @@ mod tests {
                         ASKED_IN_THREAD,
                         "The task is also where you ANSWER",
                         BUILD_ON,
-                        COMMENT_NOTIFY,
-                        REQUEST_MENTION,
+                        POST_ONLY,
+                        PLAIN_UPDATE_OR_ASK,
+                        ASK_STAYS_OPEN,
+                        REQUEST_ASK,
                         "one self-contained ask per comment",
                         "the exact URL or screen",
                         "the exact command or action and what it touches",
                     ],
                 ),
                 (
-                    "comment_task.notify_user",
-                    text(&comment["inputSchema"]["properties"]["notify_user"]["description"]),
-                    &[COMMENT_NOTIFY, REQUEST_MENTION],
-                ),
-                (
                     "assign_task",
                     text(&assign["description"]),
                     &[
-                        "For hands-on work the user must do, post a comment with mention_user: true and assign the task to kind: user",
+                        "For hands-on work the user must do, post a comment with an ask alert and assign the task to kind: user",
                         "assign a sub-task if only part is theirs",
                     ],
                 ),
@@ -4531,27 +4479,9 @@ mod tests {
                     "move_task",
                     text(&tool("move_task")["description"]),
                     &[
-                        "post a comment with mention_user: true as soon as you start waiting",
+                        "post a comment with an ask alert as soon as you start waiting",
                         "Assign hands-on work to the user before you stop",
                     ],
-                ),
-                (
-                    "assign_task.notify_user",
-                    text(&assign["inputSchema"]["properties"]["notify_user"]["description"]),
-                    &[WATCH_TASK, REPORTED],
-                ),
-                (
-                    "assign_task.assignee.notify_user",
-                    text(
-                        &assign["inputSchema"]["properties"]["assignee"]["properties"]
-                            ["notify_user"]["description"],
-                    ),
-                    &[WATCH_AGENT],
-                ),
-                (
-                    "message_agent",
-                    text(&tool("message_agent")["description"]),
-                    &[],
                 ),
             ];
             for (name, description, rules) in &expectations {
@@ -4576,65 +4506,61 @@ mod tests {
             .iter()
             .find(|tool| tool["name"] == "add_workspace_agent")
             .unwrap();
-        let flag = add["inputSchema"]["properties"]["notify_user"]["description"]
-            .as_str()
-            .unwrap();
-        assert!(says(flag, WATCH_AGENT), "{flag}");
         let description = add["description"].as_str().unwrap();
-        assert!(
-            says(
-                description,
-                "The agent is unwatched unless you pass notify_user: true."
-            ),
-            "{description}"
-        );
+        assert!(says(description, AGENT_STARTS_MUTED), "{description}");
     }
 
+    /// The parameters `fixtures/api/alerts/agent-tools.json` adds and removes,
+    /// on every surface that offers the tool.
     #[test]
-    fn both_task_surfaces_explain_how_a_new_task_asks_the_user() {
-        for owner in ["agent-01H", "project-01H"] {
-            let tools = DoneServer::for_owner(owner).tools();
-            let tools = tools.as_array().unwrap();
-            let create = tools
-                .iter()
-                .find(|tool| tool["name"] == "create_task")
+    fn the_sending_and_creating_tools_take_the_contracts_parameters() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../fixtures/api/alerts/agent-tools.json"))
                 .unwrap();
-            let comment = tools
-                .iter()
-                .find(|tool| tool["name"] == "comment_task")
-                .unwrap();
-            let properties = &create["inputSchema"]["properties"];
-            assert_eq!(properties["mention_user"]["type"], "boolean");
-            assert!(properties["mention_user"]["description"]
-                .as_str()
+        let added = [
+            ("post_thread_message", "alert", alert_tools::alert_schema()),
+            ("comment_task", "alert", alert_tools::alert_schema()),
+            ("create_task", "level", alert_tools::task_level_schema()),
+            (
+                "add_workspace_agent",
+                "level",
+                alert_tools::agent_level_schema(),
+            ),
+            (
+                "add_project_agent",
+                "level",
+                alert_tools::agent_level_schema(),
+            ),
+        ];
+        let tools = DoneServer::for_owner("project-01H").tools();
+        let properties = |name: &str| {
+            tools
+                .as_array()
                 .unwrap()
-                .contains("Needs you"));
-            assert!(properties["notify_user"]["description"]
-                .as_str()
-                .unwrap()
-                .contains("Watching alone does not put it in Needs you"));
-            let assign = tools
                 .iter()
-                .find(|tool| tool["name"] == "assign_task")
-                .unwrap();
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("no {name}"))["inputSchema"]["properties"]
+                .clone()
+        };
+        for (tool, parameter, schema) in added {
             assert!(
-                assign["inputSchema"]["properties"]["notify_user"]["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("Watching alone does not put it in Needs you")
+                !fixture["added_params"][tool][parameter].is_null(),
+                "{tool}.{parameter} is not in the contract"
             );
-            assert!(
-                comment["inputSchema"]["properties"]["notify_user"]["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("unread comment puts it in Needs you")
-            );
-            assert!(
-                comment["inputSchema"]["properties"]["mention_user"]["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("until the user posts a later comment, dismisses the ask, or the task becomes Done or Closed")
-            );
+            assert_eq!(properties(tool)[parameter], schema, "{tool}.{parameter}");
+        }
+        for (tool, removed) in fixture["removed_params"].as_object().unwrap() {
+            for parameter in removed.as_array().unwrap() {
+                let parameter = parameter.as_str().unwrap();
+                assert!(
+                    properties(tool)[parameter].is_null(),
+                    "{tool} still takes {parameter}"
+                );
+            }
+        }
+        let every_tool = tools.to_string();
+        for gone in ["mention_user", "notify_user"] {
+            assert!(!every_tool.contains(gone), "a tool still names {gone}");
         }
     }
 
@@ -4816,8 +4742,7 @@ mod tests {
 
     /// Where a task goes (#1217 S4): an agent reading only the tool
     /// descriptions knows an ask from a sub-task from a later item, when to
-    /// file nothing, where `notify_user` lands on a sub-task, and who answers
-    /// a user comment.
+    /// file nothing, and who answers a user comment.
     #[test]
     fn task_descriptions_say_where_a_task_goes_and_who_answers() {
         use crate::test_support::user_involvement::says;
@@ -4845,7 +4770,6 @@ mod tests {
                         "pass later: true, with parent_task_id when it belongs to a task.",
                         "File nothing for a step you will finish in this turn",
                         "one filed by any other agent goes to Later unless you pass later: false; the answer says where it went.",
-                        "On a sub-task, notify_user watches the top-level task instead, unless that task is finished.",
                     ],
                 ),
                 (
@@ -4854,7 +4778,6 @@ mod tests {
                     &[
                         "When the user comments on a task an agent holds, that agent answers.",
                         "a short notice that the comment is not for you; leave the answer to the holder unless the user replied to your comment.",
-                        "On a sub-task, notify_user watches the top-level task instead",
                     ],
                 ),
                 (
@@ -4874,11 +4797,6 @@ mod tests {
                         "other agents' opinions are advisory",
                         "Use assign_task to become the deciding reviewer",
                     ],
-                ),
-                (
-                    "assign_task.notify_user",
-                    text(&tool("assign_task")["inputSchema"]["properties"]["notify_user"]["description"]),
-                    &["On a sub-task it watches the top-level task instead, unless that task is finished."],
                 ),
                 (
                     "track_task",
@@ -4927,11 +4845,6 @@ mod tests {
             assert!(
                 !comment.contains("Ask about a sub-task on that sub-task"),
                 "{owner}: {comment}"
-            );
-            let filing = text(&create["description"]);
-            assert!(
-                !says(&filing, "mention_user asks; notify_user is only for"),
-                "{owner}: {filing}"
             );
             for stale in ["Two things it is for", "Optionally link this review"] {
                 for name in ["create_task", "open_review"] {

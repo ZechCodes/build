@@ -95,6 +95,15 @@ struct Asks {
     notify: bool,
 }
 
+impl Asks {
+    fn alert(self) -> Option<crate::alert::AlertDraft> {
+        if self.mention {
+            return Some(crate::alert::AlertDraft::ask());
+        }
+        self.notify.then(crate::alert::AlertDraft::update)
+    }
+}
+
 fn agent_comment_asking(
     state: &mut AppState,
     agent: &(String, String),
@@ -111,8 +120,7 @@ fn agent_comment_asking(
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: asks.notify.then_some(true),
-                mention_user: asks.mention.then_some(true),
+                alert: asks.alert(),
             },
         )
         .expect("an agent comments");
@@ -547,10 +555,10 @@ fn who_was_notified_is_decided_when_the_comment_is_made() {
     }
 }
 
-/// `notify_user` alone starts nobody watching: on a muted sub-task the user is
+/// An update alone starts nobody watching: on a muted sub-task the user is
 /// not told, and neither it nor the task above it changes level.
 #[test]
-fn notify_user_on_a_muted_sub_task_tells_nobody_and_watches_nothing() {
+fn an_update_on_a_muted_sub_task_tells_nobody_and_watches_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let mut held = held(&state_root);
@@ -572,7 +580,7 @@ fn notify_user_on_a_muted_sub_task_tells_nobody_and_watches_nothing() {
         &mut held.state,
         &held.watcher,
         "comment_task",
-        json!({ "task_id": held.id, "body": "Ready to look at.", "notify_user": true }),
+        json!({ "task_id": held.id, "body": "Ready to look at.", "alert": { "kind": "update" } }),
     )
     .unwrap();
 

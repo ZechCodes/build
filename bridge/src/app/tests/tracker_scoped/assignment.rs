@@ -290,7 +290,7 @@ fn authenticated_assignment_to_a_new_worker_honors_tracking_and_leaves_the_level
     assert_eq!(unwatched["ok"], true, "{unwatched}");
     let fixture = fixture.finish();
     let reply = fixture.mcp(json!({
-        "action":"tracker_assign_task", "task_id":fixture.task, "track":true, "notify_user":true,
+        "action":"tracker_assign_task", "task_id":fixture.task, "track":true,
         "assignee":{"kind":"new_project_agent","agent_name":"Scoped assignment worker"},
     }));
     assert_eq!(reply["ok"], true, "{reply}");

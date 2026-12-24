@@ -5,6 +5,8 @@
 //! the user. The rules are in `planning/v2/Alerts and Levels Contract.md`; this
 //! module holds the records and the checks that need no other state.
 
+pub(crate) mod words;
+
 use serde::{Deserialize, Serialize};
 
 use crate::thread::{
@@ -490,6 +492,29 @@ pub struct CheckedAlertDraft {
 }
 
 impl AlertDraft {
+    /// Something important happened; the line is the message's own.
+    pub fn update() -> Self {
+        Self::plain(AlertKind::Update)
+    }
+
+    /// An answer is needed; the line is the message's own.
+    pub fn ask() -> Self {
+        Self::plain(AlertKind::Ask)
+    }
+
+    fn plain(kind: AlertKind) -> Self {
+        Self {
+            kind,
+            text: None,
+            options: Vec::new(),
+            multi_select: None,
+        }
+    }
+
+    pub fn is_ask(&self) -> bool {
+        self.kind == AlertKind::Ask
+    }
+
     /// Check the draft against `body`, the message or comment that carries it.
     pub fn checked(&self, body: &str) -> Result<CheckedAlertDraft, String> {
         if self.kind == AlertKind::Update && !self.options.is_empty() {

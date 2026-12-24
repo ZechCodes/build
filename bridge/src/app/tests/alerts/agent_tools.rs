@@ -123,3 +123,35 @@ fn naming_an_agent_shows_what_was_raised_there_only_to_its_owner() {
     }
     assert_eq!(texts(&scene.asks(above).unwrap()), [""; 0]);
 }
+
+fn post(body: &str, waiting: bool, alert: Option<AlertDraft>) -> BridgeAction {
+    BridgeAction::PostThreadMessage {
+        still_working: false,
+        waiting,
+        body: body.into(),
+        alert,
+        attachments: Vec::new(),
+    }
+}
+
+#[test]
+fn waiting_takes_an_ask_attached_or_still_open() {
+    let scene = Scene::new();
+    let waiting = |alert| scene.asks(post("Stopping here.", true, alert));
+    let refusal = crate::alert::words::WAITING_WITHOUT_ASK;
+    assert_eq!(waiting(None).unwrap_err(), refusal);
+    assert_eq!(waiting(Some(AlertDraft::update())).unwrap_err(), refusal);
+    scene
+        .asks(post("Done for now.", false, None))
+        .expect("Complete needs no ask");
+
+    waiting(Some(AlertDraft::ask())).expect("the ask it carries");
+    waiting(None).expect("the ask still open in its thread");
+    scene.answer(&scene.only(), "Go on.", "op-1");
+    let refused = waiting(None).unwrap_err();
+    assert_eq!(refused, refusal, "an answered ask waits for nobody");
+
+    let task = scene.file();
+    scene.comment(&task, "Which region?", true);
+    waiting(None).expect("an ask open on a task");
+}

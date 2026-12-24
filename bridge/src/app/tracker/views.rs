@@ -83,9 +83,8 @@ pub(super) fn put_ask_attention(task: &Task, timeline: &[TimelineEntry], row: &m
 fn transient_mention(entry: &TimelineEntry) -> bool {
     match entry {
         TimelineEntry::Comment(comment) => match &comment.author {
-            Actor::Agent { .. } => comment.notifies_user && !comment.mentions_user,
             Actor::Build => comment.mentions_user && comment.review_notice.is_some(),
-            Actor::User => false,
+            Actor::Agent { .. } | Actor::User => false,
         },
         TimelineEntry::Event(event) => {
             event.kind == TaskEventKind::Created

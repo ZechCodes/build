@@ -235,8 +235,7 @@ fn unassigned_custody_still_nudges_while_an_assigned_holder_can_wait() {
             refs: Vec::new(),
             track: None,
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: Some(true),
+            alert: Some(crate::alert::AlertDraft::ask()),
         },
     )
     .unwrap();
@@ -276,7 +275,6 @@ fn custody_uses_the_workspace_lead_on_an_approved_child_review() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -429,8 +427,7 @@ fn decide_custody_review(
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                alert: None,
                 anchor: None,
                 reply_to: None,
                 opinion: Some(crate::tracker::ReviewOpinion {
@@ -778,7 +775,7 @@ fn comment(
         opinion: None,
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: Vec::new(),
         attachments: Vec::new(),
         created_at: created_at.into(),
@@ -995,7 +992,6 @@ fn review1573_approved_linked_child() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();
@@ -1629,7 +1625,6 @@ fn review4_review_approval_gap() {
                 assignee: json!({"kind":"agent","agent_id":author}),
                 note: None,
                 track: None,
-                notify_user: None,
             },
         )
         .unwrap();

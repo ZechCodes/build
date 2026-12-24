@@ -298,15 +298,17 @@ pub(super) fn agent_comments(state: &mut AppState, who: &(String, String), task_
     act(state, who, agent_comment_action(task_id, None));
 }
 
-pub(super) fn agent_comment_action(task_id: &str, mention_user: Option<bool>) -> BridgeAction {
+pub(super) fn agent_comment_action(
+    task_id: &str,
+    alert: Option<crate::alert::AlertDraft>,
+) -> BridgeAction {
     BridgeAction::TrackerCommentTask {
         task_id: task_id.into(),
         body: "a question for you".into(),
         attachments: Vec::new(),
         refs: Vec::new(),
         track: Some(false),
-        notify_user: None,
-        mention_user,
+        alert,
     }
 }
 
@@ -389,7 +391,6 @@ fn a_move_on_a_watched_task_pushes_and_an_assignment_to_the_user_does_not() {
             task_id: id.clone(),
             note: None,
             track: Some(false),
-            notify_user: None,
         },
     );
     assert!(!sent(&mut state).contains(&(id, TASK)), "an assignment");
@@ -419,7 +420,11 @@ fn terminal_tasks_refuse_agent_comments_without_web_push() {
         let (_home, mut state, who, id) = watched_task(&root);
         agent_moves(&mut state, &who, &id, status);
         let error = state
-            .on_agent_mcp_action(&who.0, &who.1, agent_comment_action(&id, Some(true)))
+            .on_agent_mcp_action(
+                &who.0,
+                &who.1,
+                agent_comment_action(&id, Some(crate::alert::AlertDraft::ask())),
+            )
             .unwrap_err();
         assert!(
             error.contains(&format!(
@@ -455,46 +460,12 @@ fn the_users_own_change_and_a_filing_push_nothing() {
             priority: None,
             track: None,
             attachments: Vec::new(),
-            notify_user: Some(true),
-            mention_user: None,
+            level: Some(crate::alert::AttentionLevel::Messages),
             placement: Default::default(),
         },
     );
 
     assert!(!sent(&mut state).iter().any(|(_, kind)| *kind == TASK));
-}
-
-/// An agent filing a task that asks the user to read it is unread news
-/// (#189), so the new task pushes as a `task`, by its own id.
-#[test]
-fn an_agent_filing_a_task_that_asks_the_user_pushes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let (_home, mut state, who, _id) = watched_task(&root);
-
-    let filed = act(
-        &mut state,
-        &who,
-        BridgeAction::TrackerCreateTask {
-            title: "which route should we take?".into(),
-            body: None,
-            status: None,
-            labels: Vec::new(),
-            priority: None,
-            track: None,
-            attachments: Vec::new(),
-            notify_user: None,
-            mention_user: Some(true),
-            placement: Default::default(),
-        },
-    );
-    let asked = filed["task"]["id"].as_str().unwrap().to_string();
-
-    let pushed: Vec<_> = sent(&mut state)
-        .into_iter()
-        .filter(|(_, kind)| *kind == TASK)
-        .collect();
-    assert_eq!(pushed, vec![(asked, TASK)]);
 }
 
 /// Reading a task takes from the badge; it never adds to it. The read after
@@ -628,8 +599,7 @@ fn a_comment_pushes_the_task_title_and_the_first_line_said() {
             attachments: Vec::new(),
             refs: Vec::new(),
             track: Some(false),
-            notify_user: None,
-            mention_user: None,
+            alert: None,
         },
     );
 
@@ -672,7 +642,6 @@ fn a_move_pushes_a_phrase_and_an_assignment_to_the_user_nothing() {
             task_id: id,
             note: None,
             track: Some(false),
-            notify_user: None,
         },
     );
     // Build's ask about it is the one notification (`app::tests::alerts`).

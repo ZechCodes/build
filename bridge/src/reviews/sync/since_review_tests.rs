@@ -25,7 +25,7 @@ fn review_latest(fixture: &Fixture, author: Actor, at: &str) -> String {
         })),
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
         refs: vec![],
         attachments: vec![],
         created_at: at.into(),

@@ -379,7 +379,7 @@ fn mcp_review_comment_mention_asks_without_watching_and_uses_the_same_metadata_w
     let frame = json!({"jsonrpc":"2.0", "id": 1, "method":"tools/call",
     "params": {"name":"comment_task", "arguments": {
         "task_id": task["id"], "body": "Approved",
-        "mention_user": true, "notify_user": false,
+        "alert": {"kind": "ask"},
         "opinion": {"snapshot_id": snapshot["id"], "verdict":"approve"}
     }}});
     let action = crate::mcp::DoneServer::new(&agent)
@@ -389,10 +389,9 @@ fn mcp_review_comment_mention_asks_without_watching_and_uses_the_same_metadata_w
     assert!(matches!(
         action,
         crate::mcp::BridgeAction::TrackerReviewCommentTask {
-            mention_user: Some(true),
-            notify_user: Some(false),
+            alert: Some(ref alert),
             ..
-        }
+        } if alert.is_ask()
     ));
     let result = state.agent_action(&owner, &agent, action).unwrap();
     assert_eq!(result["comment"]["opinion"]["verdict"], "approve");

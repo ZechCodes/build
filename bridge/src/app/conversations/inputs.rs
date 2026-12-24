@@ -190,12 +190,20 @@ pub(in crate::app) fn apply_thread_action(
         BridgeAction::PostThreadMessage {
             body,
             still_working,
-            options,
+            alert,
             ..
         } => {
             let body = validate_agent_message_body(&body)?;
+            let checked = alert
+                .as_ref()
+                .map(|alert| alert.checked(body))
+                .transpose()?;
+            let options = checked.map(|alert| alert.options).unwrap_or_default();
             let message_id = thread.post_agent_offering(body, options, now, still_working);
             thread.wear_thread_post();
+            if let Some(alert) = alert {
+                thread.wear_alert(alert);
+            }
             thread.wear_attachments(attachments);
             Ok(json!({ "message_id": message_id }))
         }

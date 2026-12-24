@@ -911,7 +911,7 @@ impl AppState {
             }
             BridgeAction::AddWorkspaceAgent {
                 workspace_id,
-                notify_user,
+                level,
                 harness,
                 model,
                 effort,
@@ -932,7 +932,7 @@ impl AppState {
                     capability: capability.as_deref(),
                 },
                 name.as_deref(),
-                *notify_user,
+                *level,
             ),
             BridgeAction::RemoveWorkspaceAgent {
                 workspace_id,
@@ -945,7 +945,7 @@ impl AppState {
             ),
             BridgeAction::ListProjectAgents => self.project_agent_project_agents(entity_id),
             BridgeAction::AddProjectAgent {
-                notify_user,
+                level,
                 harness,
                 model,
                 effort,
@@ -965,7 +965,7 @@ impl AppState {
                     capability: capability.as_deref(),
                 },
                 name.as_deref(),
-                *notify_user,
+                *level,
             ),
             BridgeAction::MessageWorkspaceAgent {
                 workspace_id,
@@ -1208,10 +1208,17 @@ impl AgentWrite<'_> {
             return self.set_workspace_name(entity_id, name);
         }
         let attachments = if let BridgeAction::PostThreadMessage {
-            body, attachments, ..
+            body,
+            attachments,
+            waiting,
+            alert,
+            ..
         } = &action
         {
             crate::app::conversations::validate_agent_message_body(body)?;
+            if *waiting {
+                self.require_an_open_ask(agent_id, alert.as_ref())?;
+            }
             self.take_in_agent_message_files(entity_id, agent_id, attachments)?
         } else {
             Vec::new()

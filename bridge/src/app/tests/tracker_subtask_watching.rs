@@ -72,21 +72,17 @@ fn no_agent_write_on_a_sub_task_follows_it_or_the_ask() {
     for (tool, params) in [
         (
             "comment_task",
-            json!({ "task_id": piece, "body": "a finding", "notify_user": true }),
+            json!({ "task_id": piece, "body": "a finding", "alert": { "kind": "update" } }),
         ),
         (
             "comment_task",
-            json!({ "task_id": piece, "body": "which one?", "mention_user": true }),
+            json!({ "task_id": piece, "body": "which one?", "alert": { "kind": "ask" } }),
         ),
         (
             "assign_task",
-            json!({ "task_id": piece, "assignee": { "kind": "agent", "agent_id": worker },
-                "notify_user": true }),
+            json!({ "task_id": piece, "assignee": { "kind": "agent", "agent_id": worker } }),
         ),
-        (
-            "place_task",
-            json!({ "task_id": piece, "later": true, "notify_user": true }),
-        ),
+        ("place_task", json!({ "task_id": piece, "later": true })),
     ] {
         let said = mcp(&mut tree.state, &tree.worker, tool, params.clone())
             .unwrap_or_else(|error| panic!("{params}: {error}"));
@@ -109,7 +105,7 @@ fn a_question_on_a_sub_task_is_pending_on_that_task() {
         &mut tree.state,
         &tree.worker,
         "comment_task",
-        json!({ "task_id": tree.piece, "body": "which one?", "mention_user": true }),
+        json!({ "task_id": tree.piece, "body": "which one?", "alert": { "kind": "ask" } }),
     )
     .unwrap();
 
@@ -134,7 +130,7 @@ fn a_sub_task_filed_for_the_user_to_follow_leaves_the_ask_alone() {
         &mut tree.state,
         &tree.worker,
         "create_task",
-        json!({ "title": "follow this", "parent_task_id": tree.ask, "notify_user": true }),
+        json!({ "title": "follow this", "parent_task_id": tree.ask, "level": "messages" }),
     )
     .unwrap();
 

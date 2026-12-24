@@ -266,7 +266,7 @@ mod tests {
             "Prerequisites closed without Done:\n- #7 — Parser (task_id: task-7)\n- #8 — \
              Lexer (task_id: task-8)\n\nRead each listed task with get_task and assess \
              whether its closure clearly permits this task to proceed. When it does, \
-             proceed. If unclear, use comment_task with mention_user: true on dependent #13 \
+             proceed. If unclear, use comment_task with an ask alert on dependent #13 \
              (task_id: task-13), naming the uncertain prerequisites and the decision needed."
         );
     }

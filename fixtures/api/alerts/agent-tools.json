@@ -1,6 +1,6 @@
 {
   "since": "3.69.0",
-  "note": "The agent tool shapes for #426. These are MCP tools, not RPC verbs; nothing serves them yet. alert_examples run through crate::alert::AlertDraft.",
+  "note": "The agent tool shapes for #426. These are MCP tools, not RPC verbs; crate::mcp serves them. alert_examples run through crate::alert::AlertDraft.",
   "definitions": {
     "alert": {
       "type": "object",

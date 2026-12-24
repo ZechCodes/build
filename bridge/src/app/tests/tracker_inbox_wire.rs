@@ -94,6 +94,15 @@ fn task_status(step: &Value, task_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+fn latest_comment(step: &Value) -> &Value {
+    step["detail"]["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rfind(|entry| entry["type"] == "comment")
+        .expect("the agent's comment is on the timeline")
+}
+
 fn pushed_task_ids(step: &Value) -> Vec<String> {
     step["events"]
         .as_array()
@@ -211,30 +220,27 @@ fn watched_task_inbox_wire_probe() {
         &entity,
         &agent,
         "comment_task",
-        json!({ "task_id": asked, "body": "Which name should the row use?", "notify_user": true }),
+        json!({ "task_id": asked, "body": "Which name should the row use?", "alert": { "kind": "update" } }),
     );
     let commented = reader.step("commented", &asked);
-    let comment_id = commented["detail"]["timeline"]
-        .as_array()
+    let comment_id = latest_comment(&commented)["id"]
+        .as_str()
         .unwrap()
-        .iter()
-        .rev()
-        .find(|entry| entry["type"] == "comment")
-        .map(|entry| entry["id"].as_str().unwrap().to_string())
-        .expect("the agent's comment is on the timeline");
+        .to_string();
     reader.call(
         "tasks.read_through",
         json!({ "task_id": asked, "event_id": comment_id }),
     );
     let read = reader.step("read", &asked);
 
-    // A single MCP create with mention_user is already a watched question.
+    // A task an agent files at `messages` is watched, and its ask waits for
+    // the user however often the task is read.
     mcp_call(
         &state,
         &entity,
         &agent,
         "create_task",
-        json!({ "title": "Choose the route", "body": "Which route should we take?", "mention_user": true, "notify_user": false }),
+        json!({ "title": "Choose the route", "level": "messages" }),
     );
     let created_task = reader.call("tasks.list", json!({ "project_id": project }))["tasks"]
         .as_array()
@@ -245,15 +251,22 @@ fn watched_task_inbox_wire_probe() {
         .as_str()
         .unwrap()
         .to_string();
+    mcp_call(
+        &state,
+        &entity,
+        &agent,
+        "comment_task",
+        json!({ "task_id": created_task, "body": "Which route should we take?", "alert": { "kind": "ask" } }),
+    );
     let created_ask = reader.step("created_ask", &created_task);
-    let created_event = &created_ask["detail"]["timeline"][0];
     assert_eq!(created_ask["detail"]["task"]["watched"], true);
-    assert_eq!(created_event["kind"], "created");
-    assert_eq!(created_event["mentions_user"], true);
-    let created_event_id = created_event["id"].as_str().unwrap().to_string();
+    let ask_id = latest_comment(&created_ask)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     reader.call(
         "tasks.read_through",
-        json!({ "task_id": created_task, "event_id": created_event_id }),
+        json!({ "task_id": created_task, "event_id": ask_id }),
     );
     let created_read = reader.step("created_read", &created_task);
     for (step, expected) in [(&created_ask, 1), (&created_read, 0)] {
@@ -265,6 +278,7 @@ fn watched_task_inbox_wire_probe() {
             .find(|task| task["id"] == created_task)
             .unwrap();
         assert_eq!(listed["unread_count"], json!(expected));
+        assert_eq!(listed["has_pending_asks"], true, "reading answers nothing");
     }
 
     // What the replay depends on: each step's push names its task on the
@@ -286,16 +300,7 @@ fn watched_task_inbox_wire_probe() {
         );
     }
     assert_eq!(task_status(&in_review, &review), "in_review");
-    assert_eq!(
-        commented["detail"]["timeline"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|entry| entry["type"] == "comment")
-            .unwrap()["notifies_user"],
-        true
-    );
+    assert_eq!(latest_comment(&commented)["alert"]["kind"], "update");
     assert_eq!(task_status(&done, &review), "done");
     assert_eq!(read["detail"]["task"]["read_through"], json!(comment_id));
 

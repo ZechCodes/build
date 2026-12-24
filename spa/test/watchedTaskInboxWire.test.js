@@ -191,7 +191,7 @@ describe("a watched task in the inbox, over the real wire", () => {
     });
   });
 
-  it("counts ordinary unread comments, labels a user notification and clears both on read", async () => {
+  it("counts ordinary unread comments, counts an update and clears both on read", async () => {
     const { task_id: taskId, steps: [filed, chatter, commented, read] } = wire.comment;
     await expectTaskInBothGroupings(listedTask(filed, taskId), { group: "idle", unread: 0 });
 
@@ -200,18 +200,18 @@ describe("a watched task in the inbox, over the real wire", () => {
     expect(ordinary).toMatchObject({
       unread_count: 1, has_pending_asks: false, has_unread_transient_mentions: false,
     });
-    expect(latestComment(chatter).notifies_user).not.toBe(true);
+    expect(latestComment(chatter).alert).toBeUndefined();
     expect(latestComment(chatter).mentions_user).not.toBe(true);
     await expectTaskInBothGroupings(ordinary, { group: "unread", unread: 1 });
 
     await reach(commented);
     const notified = listedTask(commented, taskId);
     expect(notified).toMatchObject({
-      unread_count: 2, has_pending_asks: false, has_unread_transient_mentions: true,
+      unread_count: 2, has_pending_asks: false, has_unread_transient_mentions: false,
     });
-    expect(latestComment(commented).notifies_user).toBe(true);
+    expect(latestComment(commented).alert.kind).toBe("update");
     expect(latestComment(commented).mentions_user).not.toBe(true);
-    await expectTaskInBothGroupings(notified, { group: "unread", unread: 2, facts: ["Mentioned you"] });
+    await expectTaskInBothGroupings(notified, { group: "unread", unread: 2 });
 
     await reach(read);
     const readTask = listedTask(read, taskId);
@@ -219,17 +219,17 @@ describe("a watched task in the inbox, over the real wire", () => {
     await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
   });
 
-  it("shows an explicit mention on creation and clears its unread indicator on read", async () => {
+  it("keeps an open ask on an agent's new task under Needs you after it is read", async () => {
     const { task_id: taskId, steps: [created, read] } = wire.created_ask;
     expect(rowFor(taskId)).toBe(null);
     await reach(created);
-    const mentioned = listedTask(created, taskId);
-    expect(mentioned).toMatchObject({ unread_count: 1, has_unread_transient_mentions: true });
-    await expectTaskInBothGroupings(mentioned, { group: "unread", unread: 1, facts: ["Mentioned you"] });
+    const asking = listedTask(created, taskId);
+    expect(asking).toMatchObject({ unread_count: 1, has_pending_asks: true });
+    await expectTaskInBothGroupings(asking, { group: "needsYou", unread: 1, facts: ["Question"] });
 
     await reach(read);
     const readTask = listedTask(read, taskId);
-    expect(readTask).toMatchObject({ unread_count: 0, has_unread_transient_mentions: false });
-    await expectTaskInBothGroupings(readTask, { group: "idle", unread: 0 });
+    expect(readTask).toMatchObject({ unread_count: 0, has_pending_asks: true });
+    await expectTaskInBothGroupings(readTask, { group: "needsYou", unread: 0, facts: ["Question"] });
   });
 });

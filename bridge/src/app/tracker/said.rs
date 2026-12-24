@@ -283,7 +283,7 @@ mod tests {
                 opinion: None,
                 mentions_user: false,
                 ask_pending: false,
-                notifies_user: false,
+                raises: None,
             });
         }
         write

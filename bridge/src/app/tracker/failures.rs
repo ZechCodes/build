@@ -62,7 +62,7 @@ impl AppState {
             opinion: None,
             mentions_user: false,
             ask_pending: false,
-            notifies_user: true,
+            raises: Some(Box::new(crate::alert::AlertDraft::update())),
         });
         let (saved, _) = self
             .tracker_store()?

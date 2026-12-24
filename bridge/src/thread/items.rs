@@ -774,6 +774,10 @@ pub struct ThreadMessage {
     /// wire carries this.
     #[serde(skip)]
     pub settles_alert_notice: Option<i64>,
+    /// The alert storing this message raises. Like the notice above, neither
+    /// the record nor the wire carries it.
+    #[serde(skip)]
+    pub raises: Option<Box<crate::alert::AlertDraft>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1650,7 +1654,7 @@ impl ThreadItem {
     /// own.
     pub fn raises_an_alert(&self) -> bool {
         match self {
-            ThreadItem::Message(message) => message.offers_a_choice(),
+            ThreadItem::Message(message) => message.raises.is_some() || message.offers_a_choice(),
             ThreadItem::Event(event) => event.is_a_crash(),
         }
     }

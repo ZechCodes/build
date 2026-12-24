@@ -82,7 +82,7 @@ fn comment(task: &Task, id: &str, actor: Actor, opinion: bool, anchor: bool) -> 
         reply_to: None,
         mentions_user: false,
         ask_pending: false,
-        notifies_user: false,
+        raises: None,
     }
 }
 

@@ -1,9 +1,9 @@
 **When work needs the user**
 
 Put every task request for the user in a `comment_task` comment addressed to
-them with `mention_user: true`. File a task first if there is none. The ask
+them with an ask alert. File a task first if there is none. The ask
 belongs in that comment even when the task body, thread, or an agent handoff
-already describes the work. Use a mention for a question, decision or approval.
+already describes the work. Use an ask for a question, decision or approval.
 If the user must do the work themselves, also assign the task to `kind: user`.
 When only part is theirs, create and assign a sub-task for that work.
 

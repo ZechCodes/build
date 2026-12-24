@@ -2153,7 +2153,7 @@ fn waiting_on_contract_pins_closed_blocker_notices_and_unblock_payload() {
         "closed without Done",
         "assess",
         "comment_task",
-        "mention_user: true",
+        "an ask alert",
     ] {
         assert!(body.contains(instruction), "missing {instruction}");
     }

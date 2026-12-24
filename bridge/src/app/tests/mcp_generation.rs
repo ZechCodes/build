@@ -145,7 +145,6 @@ fn mcp_generation_rejects_deferred_task_dispatch_after_sender_clear() {
         assignee: json!({ "kind": "new_workspace", "isolation": "worktree" }),
         note: Some("old private assignment note".into()),
         track: None,
-        notify_user: None,
     };
     let (answer, deferred) = app.agent_action_deferring(&owner, &agent, action);
     answer.unwrap();
@@ -178,7 +177,8 @@ async fn mcp_generation_accepts_the_fresh_endpoint_after_clear() {
         attachments: Vec::new(),
         body: "fresh answer".into(),
         still_working: false,
-        options: Vec::new(),
+        waiting: false,
+        alert: None,
     };
     let (frame, endpoint) = admitted_frame(
         &mut app,

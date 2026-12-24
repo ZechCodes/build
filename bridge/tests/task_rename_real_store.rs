@@ -135,7 +135,6 @@ fn comment_facts_v9(record: &Value) -> Value {
         "refs": record["refs"].as_array().map(Vec::len),
         "attachments": record["attachments"].as_array().map_or(0, Vec::len),
         "mentions_user": record["mentions_user"].as_bool().unwrap_or(false),
-        "notifies_user": record["notifies_user"].as_bool().unwrap_or(false),
         "created_at": record["created_at"],
     })
 }
@@ -164,7 +163,6 @@ fn entry_facts(entry: &TimelineEntry) -> Value {
                 "refs": comment.refs.len(),
                 "attachments": comment.attachments.len(),
                 "mentions_user": comment.mentions_user,
-                "notifies_user": comment.notifies_user,
                 "created_at": comment.created_at,
             })
         }
@@ -343,7 +341,7 @@ fn a_real_store_renames_to_tasks_with_nothing_lost_and_renames_once() {
     let mentions = comments_before
         .iter()
         .chain(&events_before)
-        .filter(|facts| facts["mentions_user"] == true || facts["notifies_user"] == true)
+        .filter(|facts| facts["mentions_user"] == true)
         .count();
     println!(
         "renamed: {} tasks, {} comments, {} events, {links} links, {} labels, {} trackers; \

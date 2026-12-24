@@ -44,8 +44,7 @@ fn comment_as(app: &mut AppState, entity: &str, agent: &str, task: &str) {
             refs: Vec::new(),
             track: Some(false),
             attachments: Vec::new(),
-            notify_user: None,
-            mention_user: None,
+            alert: None,
         },
     )
     .unwrap();

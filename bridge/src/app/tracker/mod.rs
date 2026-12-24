@@ -316,7 +316,7 @@ impl AppState {
             opinion: metadata.opinion.map(Box::new),
             mentions_user: false,
             ask_pending: false,
-            notifies_user: false,
+            raises: None,
             refs,
             attachments: Vec::new(),
             created_at: now.clone(),

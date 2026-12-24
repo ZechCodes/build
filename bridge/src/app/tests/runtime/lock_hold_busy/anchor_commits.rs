@@ -201,7 +201,7 @@ async fn mcp_anchor_commit_validation_leaves_app_mutex_free() {
         .handle_message(
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"comment_task",
             "arguments":{"task_id":fixture.task,"body":"saved commit line","anchor":fixture.anchor,
-                "track":true,"mention_user":true}}})
+                "track":true,"alert":{"kind":"ask"}}}})
             .to_string(),
         )
         .action

@@ -12,6 +12,7 @@
 //! bound to. Adding and removing the project's own sources stays the project
 //! agent's, and the surface map in `mcp.rs` is what holds that line.
 
+use crate::alert::AttentionLevel;
 use crate::app::workspaces::path_within;
 use crate::app::{AppState, VerbReply};
 use crate::tracker::Actor;
@@ -65,11 +66,11 @@ impl AgentChoiceArgs<'_> {
 }
 
 /// One worker to put on a project's own conversation: what it runs on, what
-/// it is called, whether the user follows it, and the agent that asked.
+/// it is called, the level it starts at, and the agent that asked.
 pub(in crate::app) struct NewProjectWorker<'a> {
     pub(in crate::app) choice: AgentChoiceArgs<'a>,
     pub(in crate::app) name: Option<&'a str>,
-    pub(in crate::app) notify_user: bool,
+    pub(in crate::app) level: Option<AttentionLevel>,
     pub(in crate::app) created_by: Option<&'a str>,
 }
 
@@ -279,7 +280,7 @@ impl AppState {
         workspace_id: &str,
         choice: AgentChoiceArgs<'_>,
         name: Option<&str>,
-        notify_user: Option<bool>,
+        level: Option<AttentionLevel>,
     ) -> Result<Value, String> {
         self.project_agent_workspace(caller.entity_id, workspace_id)?;
         let mut params = choice.params();
@@ -295,12 +296,12 @@ impl AppState {
         if let Some(name) = name {
             params["name"] = json!(name);
         }
-        // An agent asked for this one, so the user only sees it if the agent
-        // said they should.
+        // An agent asked for this one, so it starts muted unless a level was
+        // named.
         params["made_by_agent"] = json!(true);
         params["created_by"] = json!(caller.agent_id);
-        if let Some(notify_user) = notify_user {
-            params["notify_user"] = json!(notify_user);
+        if let Some(level) = level {
+            params["level"] = json!(level);
         }
         let mut added = self.agent_add(&params)?;
         added["workspace_id"] = json!(workspace_id);
@@ -315,7 +316,7 @@ impl AppState {
         caller: crate::app::AgentSender<'_>,
         choice: AgentChoiceArgs<'_>,
         name: Option<&str>,
-        notify_user: Option<bool>,
+        level: Option<AttentionLevel>,
     ) -> Result<Value, String> {
         let project_id = self.project_agent_project(caller.entity_id)?;
         let (_, _, added) = self.add_project_worker(
@@ -323,7 +324,7 @@ impl AppState {
             NewProjectWorker {
                 choice,
                 name,
-                notify_user: notify_user.unwrap_or(false),
+                level,
                 created_by: Some(caller.agent_id),
             },
         )?;
@@ -351,10 +352,12 @@ impl AppState {
         if let Some(name) = worker.name {
             params["name"] = json!(name);
         }
-        // Made for a piece of work rather than by the user at the rail, so
-        // the user only follows it when asked to.
+        // Made for a piece of work rather than by the user at the rail, so it
+        // starts muted unless a level was named.
         params["made_by_agent"] = json!(true);
-        params["notify_user"] = json!(worker.notify_user);
+        if let Some(level) = worker.level {
+            params["level"] = json!(level);
+        }
         if let Some(created_by) = worker.created_by {
             params["created_by"] = json!(created_by);
         }

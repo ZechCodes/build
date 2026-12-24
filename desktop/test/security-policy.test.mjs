@@ -8,8 +8,8 @@ import {
   APP_URL,
   authorizeRequestHeaders,
   classifyNavigation,
-  createPermissionPolicy,
   createWindowOptions,
+  installPermissionPolicy,
 } from "../src/security-policy.mjs";
 
 test("the desktop app opens the production web client", () => {
@@ -140,42 +140,85 @@ test("macOS window chrome retains the same renderer security options", () => {
   assert.deepEqual(macOS.webPreferences, native.webPreferences);
 });
 
-test("only notifications from the application origin receive permission", () => {
-  const permissionAllowed = createPermissionPolicy();
+const mainContents = { id: 7 };
 
-  assert.equal(permissionAllowed("notifications", "https://getbuild.ing/app/"), true);
-  assert.equal(permissionAllowed("notifications", "https://example.com/"), false);
-  assert.equal(permissionAllowed("clipboard-read", "https://getbuild.ing/app/"), false);
-  assert.equal(permissionAllowed("notifications", "not a url"), false);
+/** Installs the policy on a fake session and asks it the way Chromium does. */
+function permissions(getMainContents = () => mainContents) {
+  const handlers = {};
+  installPermissionPolicy({
+    setPermissionCheckHandler: (handler) => { handlers.check = handler; },
+    setPermissionRequestHandler: (handler) => { handlers.request = handler; },
+  }, getMainContents);
+  return {
+    check: (permission, details = {}, contents = mainContents) =>
+      handlers.check(contents, permission, new URL(details.requestingUrl ?? APP_URL).origin, details),
+    request(permission, details, contents = mainContents) {
+      let granted;
+      handlers.request(contents, permission, (value) => { granted = value; }, details);
+      return granted;
+    },
+  };
+}
+
+const microphoneCheck = { isMainFrame: true, mediaType: "audio", requestingUrl: `${APP_URL}#/chat` };
+const microphoneRequest = { isMainFrame: true, mediaTypes: ["audio"], requestingUrl: `${APP_URL}#/chat` };
+
+test("only notifications from the application origin receive permission", () => {
+  const { check, request } = permissions();
+  const page = { requestingUrl: "https://getbuild.ing/app/" };
+
+  assert.equal(check("notifications", page), true);
+  assert.equal(request("notifications", page), true);
+  assert.equal(check("notifications", { requestingUrl: "https://example.com/" }), false);
+  assert.equal(request("clipboard-read", page), false);
+  assert.equal(request("notifications", { requestingUrl: "not a url" }), false);
 });
 
-test("the application's own page may use the microphone, and nothing else may", () => {
-  const permissionAllowed = createPermissionPolicy();
-  const app = "https://getbuild.ing/app/desktop";
-  const requested = { isMainFrame: true, mediaTypes: ["audio"] };
+test("the main window's own page may use the microphone", () => {
+  const { check, request } = permissions();
 
-  assert.equal(permissionAllowed("media", app, requested), true);
-  assert.equal(permissionAllowed("media", app, { isMainFrame: true, mediaType: "audio" }), true);
-  assert.equal(permissionAllowed("media", "https://example.com/", requested), false);
-  assert.equal(permissionAllowed("media", "https://getbuild.ing.example.com/", requested), false);
-  assert.equal(permissionAllowed("media", app, { ...requested, isMainFrame: false }), false);
+  assert.equal(check("media", microphoneCheck), true);
+  assert.equal(request("media", microphoneRequest), true);
+});
+
+for (const [name, change] of [
+  ["a subframe", { isMainFrame: false }],
+  ["another origin", { requestingUrl: "https://example.com/app/desktop" }],
+  ["a lookalike origin", { requestingUrl: "https://getbuild.ing.example.com/app/desktop" }],
+  ["another page of the site", { requestingUrl: "https://getbuild.ing/auth/login" }],
+  ["a page that is not named", { requestingUrl: undefined }],
+]) {
+  test(`${name} cannot use the microphone`, () => {
+    const { check, request } = permissions();
+
+    assert.equal(check("media", { ...microphoneCheck, ...change }), false);
+    assert.equal(request("media", { ...microphoneRequest, ...change }), false);
+  });
+}
+
+test("no other window can use the microphone, even with Build's own page in it", () => {
+  const { check, request } = permissions();
+
+  for (const contents of [{ id: 8 }, null]) {
+    assert.equal(check("media", microphoneCheck, contents), false);
+    assert.equal(request("media", microphoneRequest, contents), false);
+  }
+});
+
+test("nothing can use the microphone while the main window is closed", () => {
+  const { check, request } = permissions(() => null);
+
+  assert.equal(check("media", microphoneCheck, null), false);
+  assert.equal(request("media", microphoneRequest), false);
 });
 
 test("the camera and unnamed media are refused", () => {
-  const permissionAllowed = createPermissionPolicy();
-  const app = "https://getbuild.ing/app/desktop";
-  const refused = [
-    { mediaTypes: ["video"] },
-    { mediaTypes: ["audio", "video"] },
-    { mediaTypes: [] },
-    { mediaType: "video" },
-    { mediaType: "unknown" },
-    {},
-  ];
-  for (const media of refused) {
-    assert.equal(permissionAllowed("media", app, { isMainFrame: true, ...media }), false, JSON.stringify(media));
-  }
-  assert.equal(permissionAllowed("media", app), false);
+  const { check, request } = permissions();
+
+  for (const mediaTypes of [["video"], ["audio", "video"], [], undefined])
+    assert.equal(request("media", { ...microphoneRequest, mediaTypes }), false, JSON.stringify(mediaTypes));
+  for (const mediaType of ["video", "unknown", undefined])
+    assert.equal(check("media", { ...microphoneCheck, mediaType }), false, String(mediaType));
 });
 
 test("the OAuth token authenticates the desktop document and API fetches", () => {

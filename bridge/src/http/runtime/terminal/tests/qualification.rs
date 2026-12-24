@@ -13,6 +13,7 @@ use crate::{
         tls,
     },
     identity,
+    voice::VoiceService,
 };
 
 use super::*;
@@ -118,7 +119,10 @@ async fn serve_terminal_qualification_fixture() {
     };
     registrar.register(previous.as_deref(), true).await.unwrap();
     let verifier = HttpAuthVerifier::new(signer.clone()).unwrap();
-    let mut runtime = mount(fixture.execution(), verifier).with_discovery(signer.clone());
+    let voice = VoiceService::load(&fixture.run_dir.join("home")).map(Arc::new);
+    let mut runtime = mount(fixture.execution(), verifier)
+        .with_discovery(signer.clone())
+        .with_voice(voice);
     if std::env::var_os("BUILD_HTTP_QUALIFICATION_TERMINAL").as_deref()
         == Some(std::ffi::OsStr::new("off"))
     {

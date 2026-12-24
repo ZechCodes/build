@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
 import { exact, fail, object } from "./bridge-http-contract.mjs";
 import { MAX_JSON_BYTES, transportError } from "./bridge-http-network.mjs";
+import { dialBridge, ticketDeadline, ticketResponse, validUpgrade } from "./bridge-http-websocket.mjs";
 
 const PROTOCOL = "build.term.v1";
 const CAPABILITY = "term.websocket";
@@ -14,7 +15,6 @@ const MAX_DEPTH = 16;
 const MAX_CALLS = 8;
 const MAX_QUEUED_WRITES = 128;
 const STALL_MS = 10_000;
-const TICKET_MS = 15_000;
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const HTTP_TOKEN = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/u;
 const REFUSALS = new Map([[401, "unauthorized"], [403, "terminal_forbidden"], [429, "terminal_capacity"]]);
@@ -61,30 +61,6 @@ function wireId(value) {
   return typeof value === "string" && REQUEST_ID.test(value);
 }
 
-function ticketDeadline(value, generation) {
-  exact(value, ["ticket", "expires_at", "opening_generation"], "invalid_response");
-  if (value.opening_generation !== generation || !canonicalTicket(value.ticket))
-    fail("invalid_response");
-  if (typeof value.expires_at !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u.test(value.expires_at))
-    fail("invalid_response");
-  const deadline = Date.parse(value.expires_at);
-  if (!Number.isFinite(deadline) || deadline <= Date.now())
-    fail("invalid_response");
-  return Math.min(deadline, Date.now() + TICKET_MS);
-}
-
-function canonicalTicket(value) {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value) &&
-    Buffer.from(value, "base64url").toString("base64url") === value;
-}
-
-function ticketResponse(response) {
-  return response.status === 201 &&
-    response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json" &&
-    response.headers.get("cache-control")?.toLowerCase().split(",").some((directive) => directive.trim() === "no-store");
-}
-
 function refusal(status, fallback) {
   return Object.assign(transportError(REFUSALS.get(status) ?? fallback), { status });
 }
@@ -107,32 +83,6 @@ async function issueTicket(device, connection, origin, body) {
       throw refusal(error.status, "terminal_ticket_refused");
     throw error;
   }
-}
-
-function validUpgrade(response) {
-  const { headersDistinct: fields } = response;
-  return fields["sec-websocket-protocol"]?.length === 1 &&
-    fields["sec-websocket-protocol"][0] === PROTOCOL &&
-    fields.upgrade?.length === 1 &&
-    fields["sec-websocket-accept"]?.length === 1 &&
-    !fields["sec-websocket-extensions"] &&
-    response.headers.connection?.split(",").some((token) => token.trim().toLowerCase() === "upgrade");
-}
-
-function websocket(origin, trustedOrigin, ticket, deadline) {
-  const url = new URL("/v1/terminal", origin);
-  url.protocol = "wss:";
-  return new WebSocket(url, [PROTOCOL, "ticket." + ticket], {
-    origin: trustedOrigin,
-    followRedirects: false,
-    perMessageDeflate: false,
-    rejectUnauthorized: true,
-    agent: false,
-    handshakeTimeout: Math.max(1, deadline - Date.now()),
-    closeTimeout: 1000,
-    maxPayload: MAX_SNAPSHOT_BYTES,
-    maxPendingAutoPongs: 128,
-  });
 }
 
 function grid(cols, rows) {
@@ -424,7 +374,7 @@ export function createBridgeTerminals({ handleFor, check, device, hostedOrigin }
   function bindSocket(connection, socket, deadline) {
     socket.once("upgrade", (response) => {
       connection.upgradeSeen = true;
-      if (!validUpgrade(response)) end(connection, protocolError());
+      if (!validUpgrade(response, PROTOCOL)) end(connection, protocolError());
     });
     socket.once("unexpected-response", (_request, response) => {
       end(connection, refusal(response.statusCode, "terminal_upgrade_refused"));
@@ -442,7 +392,10 @@ export function createBridgeTerminals({ handleFor, check, device, hostedOrigin }
     const ticket = await issueTicket(device, connection, hostedOrigin, ticketBody);
     ensure(connection);
     const deadline = ticketDeadline(ticket, connection.generation);
-    connection.socket = websocket(connection.handle.mint.origin, hostedOrigin, ticket.ticket, deadline);
+    connection.socket = dialBridge({
+      origin: connection.handle.mint.origin, path: "/v1/terminal", protocol: PROTOCOL,
+      trustedOrigin: hostedOrigin, ticket: ticket.ticket, deadline, maxPayload: MAX_SNAPSHOT_BYTES,
+    });
     connection.connected = Promise.withResolvers();
     bindSocket(connection, connection.socket, deadline);
     connection.handshakeTimer = setTimeout(

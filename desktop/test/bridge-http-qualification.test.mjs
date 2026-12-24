@@ -1,37 +1,18 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 import { createBridgeHttp } from "../src/bridge-http.mjs";
 import { createDesktopHttpEndpoint } from "../../spa/src/core/httpDesktopEndpoint.js";
 import { openHttpSession } from "../../spa/src/core/httpSession.js";
 import { createHttpRoutes } from "../../spa/src/core/httpRoutes.js";
+import { eventually, loadFixture, runElectron } from "./helpers/qualification.mjs";
 
 const fixturePath = process.env.BUILD_HTTP_QUALIFICATION_FIXTURE;
 const qualification = { skip: !fixturePath, timeout: 75_000 };
 const terminalGate = process.env.BUILD_HTTP_QUALIFICATION_TERMINAL;
 
-async function loadFixture() {
-  const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
-  for (const origin of [fixture.hostedOrigin, fixture.bridgeOrigin]) {
-    const url = new URL(origin);
-    assert.equal(url.protocol, "https:");
-    assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "qualification only permits loopback");
-  }
-  assert.equal(typeof fixture.accessToken, "string");
-  fixture.manifest = JSON.parse(await readFile(new URL("../src/bridge-http-resources.json", import.meta.url), "utf8"));
-  return fixture;
-}
-async function eventually(predicate, description, timeout = 35_000) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    if (await predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail(`Timed out waiting for ${description}`);
-}
 function harness(t, fixture, { badProof = false, autoAck = true, observeBearer = () => {}, observeTicket } = {}) {
   const trace = [];
   const output = [];
@@ -729,39 +710,11 @@ test("terminal qualification fences delayed Electron WSS IPC during native sign-
 
 async function runElectronQualification(t, witness) {
   const fixture = await loadFixture();
-  // Electron's application profile and certificate database are disposable.
-  for (const dir of [".local/share/pki/nssdb", ".pki/nssdb"]) {
-    const path = resolve(fixture.runDir, "home", dir);
-    await mkdir(path, { recursive: true, mode: 0o700 });
-    execFileSync("certutil", ["-N", "--empty-password", "-d", "sql:" + path]);
-    execFileSync("certutil", ["-A", "-d", "sql:" + path, "-t", "C,,", "-n", "Build qualification CA", "-i", fixture.caFile]);
-  }
   const entry = resolve(fixture.runDir, "electron-qualification.mjs");
   const main = new URL("../src/main.mjs", import.meta.url).href;
-  await writeFile(entry, "(" + qualifyElectron.toString() + ")(..." + JSON.stringify([main, witness]) + ")\n", { mode: 0o600 });
-  const logPath = resolve(fixture.runDir, "electron.log");
-  const log = await open(logPath, "w", 0o600);
-  const child = spawn(electron, [entry], { detached: true, stdio: ["ignore", log.fd, log.fd] });
-  await log.close();
-  t.after(() => {
-    try { if (child.pid) process.kill(-child.pid, "SIGKILL"); }
-    catch (error) { if (error.code !== "ESRCH") throw error; }
-  });
-  let childError;
-  child.on("error", (error) => { childError = error; });
-  let outcome;
-  const resultPath = resolve(fixture.runDir, "electron-result.json");
-  await eventually(async () => {
-    if (childError) throw childError;
-    try {
-      outcome = JSON.parse(await readFile(resultPath, "utf8"));
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
-    return outcome || child.exitCode !== null || child.signalCode !== null;
-  }, "Electron navigation result", 50_000);
-  const output = await readFile(logPath, "utf8");
-  assert.equal(outcome?.ok, true, output);
+  const sources = new URL("./helpers/electron-sources.mjs", import.meta.url).href;
+  await writeFile(entry, "(" + qualifyElectron.toString() + ")(..." + JSON.stringify([main, sources, witness]) + ")\n", { mode: 0o600 });
+  const { child, output } = await runElectron(t, fixture, [entry]);
   if (witness === "sign-out") {
     await eventually(() => child.exitCode !== null || child.signalCode !== null, "Electron quit after sign-out", 10_000);
     assert.equal(child.exitCode, 0, output);
@@ -772,7 +725,7 @@ async function runElectronQualification(t, witness) {
   t.diagnostic(output.split("\n").filter((line) => line.startsWith("PASS") || line.startsWith("Electron navigation")).join("\n"));
 }
 
-async function qualifyElectron(main, witness) {
+async function qualifyElectron(main, sources, witness) {
   const { app, BrowserWindow, Menu, session, shell } = await import("electron");
   const assert = (await import("node:assert/strict")).default;
   const { once } = await import("node:events");
@@ -816,19 +769,13 @@ async function qualifyElectron(main, witness) {
   shell.openExternal = async (url) => { external.push(url); };
   // Use the real main, policies, renderer preload and IPC. The test injects
   // the disposable signer token at startup and redirects the hosted origin.
+  const { fixtureSource } = await import(sources);
   registerHooks({
     load(url, context, next) {
       const loaded = next(url, context);
-      let source = Buffer.from(loaded.source || "").toString();
-      if (url === new URL("./security-policy.mjs", main).href) {
-        source = source.replace('export const APP_URL = "https://getbuild.ing/app/desktop";',
-          "export const APP_URL = " + JSON.stringify(appUrl) + ";");
-        assert.ok(source.includes(appUrl));
-      } else if (url === new URL("./bridge-http-contract.mjs", main).href) {
-        source = source.replace('export const HOSTED_ORIGIN = "https://getbuild.ing";',
-          "export const HOSTED_ORIGIN = " + JSON.stringify(fixture.hostedOrigin) + ";");
-        assert.ok(source.includes(fixture.hostedOrigin));
-      } else if (witness === "sign-out" && url === new URL("./bridge-http-ipc.mjs", main).href) {
+      const original = Buffer.from(loaded.source || "").toString();
+      let source = fixtureSource(original, { url, main, hostedOrigin: fixture.hostedOrigin });
+      if (witness === "sign-out" && url === new URL("./bridge-http-ipc.mjs", main).href) {
         // Hold a real reply just before the IPC boundary. The delivery and
         // authorization functions still run when the test releases it.
         const deliver = "deliver(binding, event, delivery)";
@@ -837,28 +784,19 @@ async function qualifyElectron(main, witness) {
         source = source.replace(deliver + ", {",
           "globalThis.qualificationTerminalDelivery(event, () => " + deliver + "), {")
           .replace(send, "globalThis.qualificationTerminalSend(event);\n      " + send);
-      } else if (witness === "sign-out" && url === new URL("./bridge-http-terminal.mjs", main).href) {
+      } else if (witness === "sign-out" && url === new URL("./bridge-http-websocket.mjs", main).href) {
         const constructor = "return new WebSocket(url,";
         const endOptions = "maxPendingAutoPongs: 128,\n  });";
         assert.ok(source.includes(constructor) && source.includes(endOptions));
         source = source.replace(constructor,
           "return globalThis.qualificationTerminalSocket(url, () => new WebSocket(url,")
           .replace(endOptions, "maxPendingAutoPongs: 128,\n  }));");
-      } else if (url === main) {
-        source = source.replace('app.setAsDefaultProtocolClient("getbuilding");', "")
-          .replace("void startAuthentication().finally(() => { starting = false; });",
-            "accessToken = globalThis.qualificationAccessToken; delete globalThis.qualificationAccessToken;" +
-            "mainWindow = createWindow(); starting = false;");
-        assert.ok(source.includes("mainWindow = createWindow(); starting = false;"));
-        if (witness === "sign-out") {
-          const retire = "bridgeHttp.retire(contents);";
-          assert.ok(source.includes(retire));
-          source = source.replace(retire, retire + " globalThis.qualificationTerminalRetired(contents);");
-        }
-      } else {
-        return loaded;
+      } else if (witness === "sign-out" && url === main) {
+        const retire = "bridgeHttp.retire(contents);";
+        assert.ok(source.includes(retire));
+        source = source.replace(retire, retire + " globalThis.qualificationTerminalRetired(contents);");
       }
-      return { ...loaded, source };
+      return source === original ? loaded : { ...loaded, source };
     },
   });
   try {

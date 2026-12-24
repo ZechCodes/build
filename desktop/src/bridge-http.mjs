@@ -1,6 +1,7 @@
 import { createWireBudget } from "./bridge-http-budget.mjs";
 import { createBridgeEventStreams } from "./bridge-http-events.mjs";
 import { createBridgeTerminals, terminalMode } from "./bridge-http-terminal.mjs";
+import { createBridgeVoice } from "./bridge-http-voice.mjs";
 import { randomUUID } from "node:crypto";
 import {
   canonicalOrigin,
@@ -150,6 +151,7 @@ export function createBridgeHttp({
     device,
     hostedOrigin,
   });
+  const voices = createBridgeVoice({ handleFor, check, device, hostedOrigin });
   async function device(handle, path, options = {}) {
     const requestFetch = checkedFetch(fetch, options.validateResponse);
     try {
@@ -305,6 +307,7 @@ export function createBridgeHttp({
     handle.terminalRenewing = false;
     if (previous && handle.terminal && terminalBindingChanged(previous, opening))
       terminals.clear(handle, "terminal_binding_changed", true);
+    if (previous) voices.renewed(handle, previous, opening);
     handle.hard = setTimeout(() => retire(handle), deadline - Date.now());
     handle.hard.unref?.();
     handle.refresh = setTimeout(
@@ -357,6 +360,7 @@ export function createBridgeHttp({
       handle.mint = verifiedMint(updated, expected, hostedOrigin);
       if (handle.mint.access_token !== mint.access_token) {
         handle.terminalRenewing = true;
+        // Voice keeps the socket it opened; only the terminal starts over.
         terminals.clear(handle, "terminal_credentials_rotated", true);
       }
       handle.tokenDeadline =
@@ -415,6 +419,7 @@ export function createBridgeHttp({
     clearTimeout(handle.refresh);
     clearTimeout(handle.expiry);
     terminals.clear(handle);
+    voices.clear(handle);
     events.clear(handle, "credentials_closed");
     for (const operation of pending.values())
       if (operation.handle === handle) operation.controller.abort();
@@ -474,6 +479,10 @@ export function createBridgeHttp({
     terminalCall: terminals.call,
     terminalDetach: terminals.detach,
     terminalClose: terminals.close,
+    voiceOpen: voices.open,
+    voiceSend: voices.send,
+    voiceConsume: voices.consume,
+    voiceClose: voices.close,
     cancel,
     close,
     clear,

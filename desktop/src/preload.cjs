@@ -28,8 +28,13 @@ const facade = {
   terminalConsume: (terminal, sequence) => invoke("terminalConsume", [terminal, sequence]),
   terminalDetach: (terminal, attachId) => invoke("terminalDetach", [terminal, attachId]),
   terminalClose: (terminal) => invoke("terminalClose", [terminal]),
+  voiceOpen: (handle, requestId, body) => invoke("voiceOpen", [handle, requestId, body]),
+  voiceSend: (requestId, bytes) => invoke("voiceSend", [requestId, bytes]),
+  voiceConsume: (requestId, sequence) => invoke("voiceConsume", [requestId, sequence]),
+  voiceClose: (requestId) => invoke("voiceClose", [requestId]),
   onEvent: (listener) => on("build:bridge-http-event", listener),
   onTerminalEvent: (listener) => on("build:bridge-http-terminal-event", listener),
+  onVoiceEvent: (listener) => on("build:bridge-http-voice-event", listener),
 };
 contextBridge.exposeInMainWorld("buildBridgeHttp", Object.freeze(facade));
 

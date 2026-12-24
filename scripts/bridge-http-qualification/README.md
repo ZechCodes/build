@@ -170,6 +170,8 @@ qualify_terminal --gate on --client electron \
   --electron "$QUALIFICATION_SCRATCH/electron/electron"
 qualify_terminal --gate on --client electron-sign-out \
   --electron "$QUALIFICATION_SCRATCH/electron/electron"
+qualify_terminal --gate on --client electron-voice --speech "$QUALIFICATION_SCRATCH/speech.wav" \
+  --electron "$QUALIFICATION_SCRATCH/electron/electron"
 ```
 
 The browser group uses Chromium at `CHROMIUM_PATH` and WebKit from the SPA's
@@ -189,6 +191,20 @@ checks native window retirement, WSS closure, the IPC fence and a clean
 Electron exit. The test records the order of the window and WebContents
 callbacks. Main-process requests and Electron navigation stay on the exact
 fixture origins.
+The Electron voice group needs an SPA built with `VITE_BUILD_CHANNEL=dev`,
+because production builds have no voice controls. `--speech` is a WAV of
+generated speech, never a recording of a person. The runner enables voice on
+the fixture bridge and the test serves a synthetic provider on a free loopback
+port. Chromium plays the WAV as the microphone, and the app's own permission
+policy has to grant it. The group connects the device and turns on voice in the
+real pages, then checks the audio in both directions, a refused subframe,
+a session renewal during audio, a spoken update, Stop, and a killed page. After
+the update the provider tries to create a task, which the page must refuse until
+it hears speech again. Sound is muted.
+`received.pcm` in the run directory holds what the provider heard, as 24 kHz
+mono PCM16. This group opens a real window on the X display in `DISPLAY`, so
+run it under Xvfb to keep it off your desktop. Electron 44 crashes in its
+`headless` Ozone mode.
 The rebind group uses a live native WSS client while the fixture bridge
 drains, signs a disable, and starts on the same authority with a new epoch.
 

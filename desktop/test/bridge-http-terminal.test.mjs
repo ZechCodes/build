@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:https";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { getCACertificates, setDefaultCACertificates } from "node:tls";
-import test, { after, before } from "node:test";
-import { WebSocketServer } from "ws";
+import { readFileSync } from "node:fs";
+import test from "node:test";
 import { createBridgeHttp } from "../src/bridge-http.mjs";
 import { installBridgeHttpIpc } from "../src/bridge-http-ipc.mjs";
 import { APP_URL, installNavigationPolicy } from "../src/security-policy.mjs";
+import { answerUpgrade, controlRefreshTimer, useBridgePeers } from "./helpers/bridge-peer.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url)));
 const vectors = read("../../fixtures/api/http/terminal-websocket-v1.json");
@@ -22,27 +16,14 @@ const vectorBytes = (name) => Buffer.from(messages[name].utf8);
 const envelope = (name) => JSON.parse(messages[name].utf8);
 const bearer = "fixture-device-bearer";
 const owner = { id: 1 };
-let tls;
-let originalCAs;
+const { peer: bridgePeer, withoutTrust } = useBridgePeers();
 
-before(() => {
-  const directory = mkdtempSync(join(tmpdir(), "desktop-terminal-tls-"));
-  try {
-    const key = join(directory, "key.pem");
-    const cert = join(directory, "cert.pem");
-    execFileSync("openssl", [
-      "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key,
-      "-out", cert, "-days", "1", "-subj", "/CN=localhost",
-      "-addext", "subjectAltName=DNS:localhost",
-    ], { stdio: "ignore" });
-    tls = { key: readFileSync(key), cert: readFileSync(cert, "utf8") };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-  originalCAs = getCACertificates("default");
-  setDefaultCACertificates([...originalCAs, tls.cert]);
-});
-after(() => setDefaultCACertificates(originalCAs));
+const peer = (t, { respond = answerTicket, upgrade } = {}) => bridgePeer(t, { respond, upgrade });
+
+function answerTicket(response, request) {
+  if (request.url === ticket.path) issueTicket(response);
+  else response.writeHead(404).end();
+}
 
 function issueTicket(response, body = ticketBody(), status = ticket.response.status) {
   response.writeHead(status, ticket.response.headers);
@@ -51,44 +32,6 @@ function issueTicket(response, body = ticketBody(), status = ticket.response.sta
 
 function ticketBody() {
   return { ...ticket.response.body, expires_at: new Date(Date.now() + 10_000).toISOString() };
-}
-
-async function recordHttp(request, response, received, respond) {
-  const parts = [];
-  for await (const part of request) parts.push(part);
-  const recorded = {
-    method: request.method, url: request.url, headers: request.headers,
-    body: Buffer.concat(parts).toString("utf8"),
-  };
-  received.push(recorded);
-  if (respond) respond(response, recorded);
-  else if (request.url === ticket.path) issueTicket(response);
-  else response.writeHead(404).end();
-}
-
-async function peer(t, { respond, upgrade } = {}) {
-  const requests = [];
-  const upgrades = [];
-  const server = createServer(tls, (req, res) => void recordHttp(req, res, requests, respond));
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  const sockets = new Set();
-  server.on("connection", (socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-  });
-  server.on("upgrade", (request, socket, head) => {
-    upgrades.push({ url: request.url, headers: request.headers, rawHeaders: request.rawHeaders });
-    if (upgrade) upgrade(request, socket);
-    else wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws));
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => {
-    for (const socket of sockets) socket.destroy();
-    server.close();
-    wss.close();
-  });
-  return { origin: "https://localhost:" + server.address().port, requests, upgrades, wss };
 }
 
 function fakeOpening(vector) {
@@ -145,25 +88,6 @@ async function openConnection(local, remote, onEvent) {
   const opened = await local.adapter.terminalOpen(owner, local.handle, onEvent ?? ((value) => delivery.push(value)));
   const [socket] = await connected;
   return { ...local, ...opened, remote, socket, delivery };
-}
-
-function controlRefreshTimer(t) {
-  let scheduled = Promise.withResolvers();
-  const schedule = globalThis.setTimeout;
-  t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
-    const timer = schedule(callback, delay, ...args);
-    // The 30 s Opening renews about 20 s in, beyond the network timers.
-    if (delay > 10_000 && delay <= 20_000) scheduled.resolve(() => {
-      clearTimeout(timer);
-      callback(...args);
-    });
-    return timer;
-  });
-  return async () => {
-    const run = await scheduled.promise;
-    scheduled = Promise.withResolvers();
-    return run;
-  };
 }
 
 async function renewableConnection(t, renewedBearer = bearer) {
@@ -255,17 +179,8 @@ test("desktop mints in main and sends only the fixed WSS upgrade and binary enve
   assert.deepEqual(await detach, [vectorBytes("detach"), true]);
 });
 
-function answerUpgrade(request, socket, { protocols = [handshake.protocol], headers = {} } = {}) {
-  const accept = createHash("sha1")
-    .update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
-    .digest("base64");
-  const response = {
-    Upgrade: "websocket", Connection: "Upgrade", "Sec-WebSocket-Accept": accept, ...headers,
-  };
-  const fields = Object.entries(response).map(([name, value]) => name + ": " + value);
-  fields.push(...protocols.map((value) => "Sec-WebSocket-Protocol: " + value));
-  socket.write(["HTTP/1.1 101 Switching Protocols", ...fields, "", ""].join("\r\n"));
-}
+const selectProtocol = (request, socket, { protocols = [handshake.protocol], headers } = {}) =>
+  answerUpgrade(request, socket, { protocols, headers });
 
 function openTerminal(local) {
   return local.adapter.terminalOpen(owner, local.handle, () => {});
@@ -280,7 +195,7 @@ function bypassTicketFetch() {
 for (const selection of handshake.selections.filter(({ accepted }) => !accepted)) {
   test("native refuses selected protocol " + selection.name, async (t) => {
     const remote = await peer(t, {
-      upgrade: (request, socket) => answerUpgrade(request, socket, { protocols: selection.header_values }),
+      upgrade: (request, socket) => selectProtocol(request, socket, { protocols: selection.header_values }),
     });
     const local = await desktop(t, remote.origin);
     await assert.rejects(openTerminal(local), { code: "terminal_protocol_error" });
@@ -289,7 +204,7 @@ for (const selection of handshake.selections.filter(({ accepted }) => !accepted)
 
 for (const { name, headers } of handshake.invalid_responses.filter(({ status }) => status === 101)) {
   test("native refuses invalid HTTP 101 " + name, async (t) => {
-    const remote = await peer(t, { upgrade: (request, socket) => answerUpgrade(request, socket, { headers }) });
+    const remote = await peer(t, { upgrade: (request, socket) => selectProtocol(request, socket, { headers }) });
     await assert.rejects(openTerminal(await desktop(t, remote.origin)), { code: "terminal_protocol_error" });
   });
 }
@@ -306,13 +221,8 @@ test("native verifies the WSS certificate hostname", async (t) => {
 test("native refuses a WSS certificate from an untrusted issuer", async (t) => {
   const remote = await peer(t);
   const local = await desktop(t, remote.origin, { fetchTicket: bypassTicketFetch });
-  setDefaultCACertificates(originalCAs);
-  try {
-    await assert.rejects(openTerminal(local), { code: "terminal_network_error" });
-    assert.deepEqual(remote.upgrades, []);
-  } finally {
-    setDefaultCACertificates([...originalCAs, tls.cert]);
-  }
+  await withoutTrust(() => assert.rejects(openTerminal(local), { code: "terminal_network_error" }));
+  assert.deepEqual(remote.upgrades, []);
 });
 
 test("native refuses the WSS redirect without a second request", async (t) => {

@@ -43,18 +43,19 @@ sessions, preserve accepted actions and repeat failed tests after fixes.
 
 ## Results so far
 
-Recorded on 24 December 2026 for V6 (#1895), which holds the runs, commits and timings. **Still
-unscored, and not 100/100**, so voice stays in the dev channel. Browser runs used desktop Chromium.
+Recorded on 24 December 2026 for V6 (#1895), which holds the runs and timings. **Still unscored, and
+not 100/100**, so voice stays in the dev channel. Browser runs used desktop Chromium. Each commit is
+the one the result was seen on. "Carried over" means an earlier task's result that V6 did not rerun.
 
-| # | State | Still to show |
-| --- | --- | --- |
-| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Any program under the bridge's account can reach the model's port. Dev and production sharing one model. |
-| 2 | Shown over direct WebRTC in the app, and over TURN in bridge tests. Wrong, replayed and replaced sessions are refused. | The app itself through a real TURN server. |
-| 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | A real session through the hosted tunnel. |
-| 4 | Shown, including desktop token refresh, sign-out, device revocation and account suspension. | None known. |
-| 5 | Partly shown, in Chromium with test microphones. Nothing heard while the microphone is off is sent, then or after unmute, push to talk or a restart (#1937). Nothing leaves after Stop. Before #1937, up to 37 ms from the end of a mute was sent after it. The earlier result of no audio frames while muted covered only the mute itself. | A real microphone and a real phone. |
-| 6 | Shown for Hold, stale audio and interruption. | Echo in a room. |
-| 7 | Shown. The cycle test passes on HTTPS and WebRTC, within every proposed limit. | Terminal echo and sync timings beside live voice. |
-| 8 | Shown for Always, Ask and Never. | None known. |
-| 9 | Partly shown. A task asked for as voice drops is filed once, also after a reload. | Two tabs racing, and a crash either side of the write, through voice itself. |
-| 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. | The real model's logs, and hosted issuer, tunnel, relay, desktop and crash logs, are **unverified**. |
+| # | State | Still to show | Commit |
+| --- | --- | --- | --- |
+| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Any program under the bridge's account can reach the model's port. Dev and production sharing one model. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files. |
+| 2 | Partly shown. Works over direct WebRTC in the app, and over TURN in bridge tests only. Wrong, replayed and replaced sessions are refused. | The app itself through a real TURN server. | `00595a795`: direct, one run with the real model. `0bc81ecff`: TURN and refusals. |
+| 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | A real session through the hosted tunnel. | `0bc81ecff`: tickets, scopes and frames. `2ecf787b6`: certificates. |
+| 4 | Partly shown. Over HTTPS in the desktop app, voice survives token refresh and ends on sign-out, device revocation and account suspension. **Over WebRTC, disabling an account does not end voice,** and revoking a device ends it only through the page's own 15-second check. | Both endings over WebRTC, enforced by the bridge. #1929 closes this gap but has not landed yet. | `85bc57220` (#1916): the desktop runs, carried over. The WebRTC gap comes from reading the code (#1926). |
+| 5 | Partly shown, in Chromium with test microphones. Nothing heard while the microphone is off is sent, then or after unmute, push to talk or a restart (#1937). Nothing leaves after Stop. Before #1937, up to 37 ms from the end of a mute was sent after it. The earlier result of no audio frames while muted covered only the mute itself. | A real microphone and a real phone. | `9719c84e6` |
+| 6 | Partly shown, for Hold, stale audio and interruption. | Echo in a room. | `95650e4a7`: Hold and stale audio. `00595a795`: interruption. |
+| 7 | Partly shown. The cycle test passes on HTTPS and WebRTC, within every proposed limit. | Terminal echo and sync timings beside live voice. | `0bc81ecff`, not rerun since #1937 changed how the microphone reopens. |
+| 8 | Shown for Always, Ask and Never, in unit tests. | None known. | `9719c84e6` |
+| 9 | Partly shown. A task asked for as voice drops is filed once, also after a reload. | Two tabs racing, and a crash either side of the write, through voice itself. | `2ecf787b6`: the drop and reload. `9719c84e6`: the bridge's own race and restart tests. |
+| 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. | The real model's logs, and hosted issuer, tunnel, relay, desktop and crash logs, are **unverified**. | `2ecf787b6` |

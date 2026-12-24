@@ -75,29 +75,32 @@ starting.
 
 ## Use it
 
-Press **Start voice** in the toolbar and allow the microphone. Use headphones if you can, so the model
-does not hear itself.
+Press **Start voice** and allow the microphone. The voice controls are in the toolbar, or in a strip at
+the bottom of the screen on a phone. Use headphones if you can, so the model does not hear itself.
 
 - **Interrupt** by talking over the answer.
-- **Confirm** a preview by pressing **Continue**. Speaking or opening another page cancels it, and a
-  notice says so. Ask again if you still want it.
+- **Confirm** a preview by pressing **Continue**. Speaking cancels it. So does opening another
+  page or chat, or a change to the selected code or the file list in **Changes**. A notice says so.
+  Ask again if you still want it.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
 - **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.
 - **Stop** ends the session and releases the microphone. Agents and tasks it started carry on.
 
-The model handles one session at a time and forgets the conversation when it ends. Starting on a
-second device offers to end the first.
+The model handles one session at a time and forgets the conversation when it ends. If you start
+it on a second device or tab, Build offers to end the first, but only when both connect over HTTPS. If
+either uses WebRTC, the second one just says the voice model is already in use. Stop voice on the
+first, then start again.
 
 ## When something goes wrong
 
-Click the red alert button in the toolbar to see what happened and try again.
+Click the red alert button beside the voice controls to see what happened and try again.
 
 | Message | What to do |
 | --- | --- |
 | The voice model is still starting. | Wait until `readyz` prints `ok`, then press **Retry voice**. |
 | The voice model is unavailable on the selected device. | The model is not running or not answering. Start it again. |
-| The voice model is already in use. | Another program or account is using it, or you pressed Start many times in a row. Wait a few seconds and try again. |
+| The voice model is already in use. | It may be your own other device or tab, if either connects over WebRTC. Stop voice there, then try again. Otherwise another program or account is using it, or you pressed Start many times in a row. Wait a few seconds and try again. |
 | Your other device or tab is using this voice model. | Choose **End the other session and start here**, or stop it there. |
 | Voice ended because you started it on another device or tab. | Nothing is wrong. Start again to bring it back here. |
 | The voice connection dropped. | Press **Retry voice**. The new session does not remember the old conversation. |

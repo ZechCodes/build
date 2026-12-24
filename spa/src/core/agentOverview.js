@@ -5,7 +5,7 @@
 // workspace once, its agents nested under it, ordered so that what needs the
 // reader comes first, then what is working, then the quiet, then the empty.
 // Watching is a mark on the agent, not a section of its own.
-import { quietWord } from "./attentionLevel.js";
+import { quietIcon, quietWord } from "./attentionLevel.js";
 import { projectAgentsAddress, projectAgentsSupportAddress, readProjectAgents } from "./projectAgentsCache.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { threadCacheAddress } from "./conversationCache.js";
@@ -22,7 +22,7 @@ import { assignedTo, isFinished } from "./trackerAgentTasks.js";
 import { markdownHtml } from "./markdown.js";
 import { shortModelLabel } from "./agentChoice.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
-import { ICON_CHEVRON_RIGHT, ICON_EYE_OFF } from "./icons.js";
+import { ICON_CHEVRON_RIGHT } from "./icons.js";
 import { conversationUnreadCount } from "./conversationUnread.js";
 import { addAlertCounts, bubbleHtml, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
 
@@ -94,6 +94,7 @@ export function overviewRows(entries, threads) {
       stateWord: standing.word,
       stateDetail: standing.detail,
       watching: agent.watched,
+      level: agent.level,
     };
   });
 }
@@ -115,7 +116,7 @@ const byAttention = (one, other) => rowRank(other) - rowRank(one) || other.lastA
 const isUnwatched = (row) => row.watching === false;
 
 const watchHtml = (row) => (isUnwatched(row)
-  ? `<span class="rail-overview-watch" role="img" aria-label="${quietWord(row)}" title="${quietWord(row)}">${ICON_EYE_OFF}</span>`
+  ? `<span class="rail-overview-watch" role="img" aria-label="${quietWord(row)}" title="${quietWord(row)}">${quietIcon(row)}</span>`
   : "");
 
 const rowHtml = (row) => {

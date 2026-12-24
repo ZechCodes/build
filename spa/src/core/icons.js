@@ -40,6 +40,11 @@ export { default as ICON_SETTINGS } from "lucide-static/icons/settings.svg?raw";
 export { default as ICON_MANAGE_WORKSPACES } from "lucide-static/icons/monitor-cog.svg?raw";
 export { default as ICON_WIFI_OFF } from "lucide-static/icons/wifi-off.svg?raw";
 export { default as ICON_HOURGLASS } from "lucide-static/icons/hourglass.svg?raw";
+export { default as ICON_BELL } from "lucide-static/icons/bell.svg?raw";
+// Lucide has no bell with an exclamation mark, so this is its bell with one,
+// set just off centre to land on whole pixels at 16px.
+export { default as ICON_BELL_ALERT } from "../assets/bell-alert.svg?raw";
+export { default as ICON_BELL_OFF } from "lucide-static/icons/bell-off.svg?raw";
 export { default as ICON_EYE } from "lucide-static/icons/eye.svg?raw";
 export { default as ICON_EYE_OFF } from "lucide-static/icons/eye-off.svg?raw";
 export { default as ICON_USER } from "lucide-static/icons/user.svg?raw";

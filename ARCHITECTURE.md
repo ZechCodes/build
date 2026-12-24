@@ -10074,7 +10074,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
 | Answers | `alertActions.js`, `alertDrafts.js` |
-| Levels | `attentionLevel.js` (names and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
+| Levels | `attentionLevel.js` (names, bells and menu), `levelChanges.js` (sending), `taskLevelControl.js` (a task's menu on its page and in its chat), `levelField.js` (the choice on create forms) |
 
 - **Panel.** It stands above the composer in agent chats, task chats and task
   pages, finished tasks included. It shows one alert at a time with its place in
@@ -10106,7 +10106,10 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   stands on that alert. A `detached` alert is read and answered in its row, and
   one that ends while open there stays until Done.
 - **Levels.** The menu is in the task header (finished tasks too), the chat menu
-  and the Inbox row's menu. Every choice is sent, even the level already shown,
+  and the Inbox row's menu. Each level has its own bell wherever it is shown or
+  picked; the eye is for things that show or hide. On a task page, neither the
+  menu nor the older Watch button shows until the cache has said which one the
+  device needs. Every choice is sent, even the level already shown,
   because it makes that level the user's own. Create forms start on `messages`.
   The device setting for watching tasks agents file is replaced by a note.
 - **App icon.** The number is unread items plus open alerts. The app cannot see

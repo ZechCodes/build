@@ -2,7 +2,7 @@
 // it: on the full task page and in the chat's header (#506). A pick is one for
 // the whole app (core/levelChanges.js), so both faces show it at once, and
 // both let go of a refused one.
-import { keepsAlerts, onAlertsChanged } from "./alertStore.js";
+import { keepsAlerts, loadAlerts, onAlertsChanged } from "./alertStore.js";
 import { levelOfOptionId } from "./attentionLevel.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 
@@ -21,9 +21,21 @@ export function createTaskLevelControl(state, onChange) {
     // The stored record says whether this device keeps levels at all.
     onAlertsChanged((deviceId) => { if (!state.disposed && deviceId === state.deviceId) onChange(); }),
   ];
+  // A page opened by its link paints before that record is read. Until then the
+  // device's kind is unknown, and a guess would flash the other kind's control.
+  let read = false;
+  const settle = () => {
+    read = true;
+    if (!state.disposed) onChange();
+  };
+  void loadAlerts([state.deviceId]).then(settle, settle);
   return {
-    /** The level to show, or null on a device that keeps none. */
-    shown: () => (keepsAlerts(state.deviceId) ? shownLevel(place(), state.task) : null),
+    /** The level to show, null on a device that keeps none, or undefined until
+     *  the cache has been read. */
+    shown() {
+      if (keepsAlerts(state.deviceId)) return shownLevel(place(), state.task);
+      return read ? null : undefined;
+    },
     /** Take the menu row the reader chose. */
     pick: (optionId) => void pickLevel(place(), levelOfOptionId(optionId)),
     dispose: () => stops.forEach((stop) => stop()),

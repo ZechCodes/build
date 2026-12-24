@@ -1320,6 +1320,8 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu .mi[aria-disabled="true"] { opacity:.5; cursor:default; }
 .splitmenu .mi .mt { color:var(--ink); font-weight:550; }
 .splitmenu .mi .md { color:var(--dim); font-size:11px; }
+.splitmenu .mi .mt:has(> svg) { display:flex; align-items:center; gap:6px; }
+.splitmenu .mi .mt > svg { flex:none; width:14px; height:14px; }
 /* A destructive option (force push) is named in red where it is READ — in the
    list, next to the ones it is being chosen over — never on the button chrome. */
 .splitmenu .mi.danger .mt { color:var(--red); }

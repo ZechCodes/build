@@ -8,6 +8,13 @@
   color: var(--ink2);
 }
 
+.level-field-name { display: flex; align-items: center; gap: 6px; }
+.level-field [data-level-bell] { display: none; }
+.level-field [data-level-bell] svg { display: block; width: 14px; height: 14px; }
+.level-field:has(option[value="messages"]:checked) [data-level-bell="messages"],
+.level-field:has(option[value="alerts"]:checked) [data-level-bell="alerts"],
+.level-field:has(option[value="muted"]:checked) [data-level-bell="muted"] { display: block; }
+
 .level-field select {
   box-sizing: border-box;
   width: 100%;

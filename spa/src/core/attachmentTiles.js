@@ -2,13 +2,13 @@
 // chat message, on a task's body, and under a task's comments (#116).
 //
 // One markup for all of them, down to the classes and `data-attachment-path`,
-// so `wireThreadAttachments` (core/threadAttachments.js) fills and opens every one of them
-// the same way and the lightbox (core/threadAttachmentLightbox.js) is the only
-// one there is.
+// so core/threadAttachments.js fills and opens every one of them the same way
+// and the lightbox (core/threadAttachmentLightbox.js) is the only one there is.
 //
 // Three tiles. A picture is a thumbnail of itself. A video is a thumbnail too:
 // its first frame with a play mark over it. Until either has something to show
-// it is the placeholder card (core/mediaPlaceholder.js). And everything else is a chip that downloads, and wears the mark that says so.
+// it is the placeholder card (core/mediaPlaceholder.js). And everything else is
+// a chip that downloads, and wears the mark that says so.
 //
 // Pure: HTML in, no DOM.
 

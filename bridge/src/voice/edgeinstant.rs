@@ -459,6 +459,18 @@ impl ProviderOutput {
     }
 
     fn interrupt(&mut self, event: StopRequested<'_>) -> Result<ProviderEvent, ProviderError> {
+        // A reply that waits for a call has finished, but may still be playing.
+        if let Some(finished) = self
+            .last_finished
+            .as_ref()
+            .filter(|last| last.turn == event.turn)
+        {
+            require(
+                event.emitted_samples == finished.emitted_samples
+                    && event.played_samples <= finished.emitted_samples,
+            )?;
+            return Ok(ProviderEvent::Interrupt(finished.clone()));
+        }
         let turn = self.active_turn(event.turn, event.response_id)?;
         require(
             !turn.interrupted

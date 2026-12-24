@@ -12,6 +12,8 @@ pub(super) struct Controls {
     pub(super) held: bool,
     hold_generation: u64,
     pub(super) retired_turn: u64,
+    /// The last turn the app ended. The model may still have to confirm it.
+    pub(super) ended_turn: u64,
 }
 
 impl Controls {
@@ -24,6 +26,7 @@ impl Controls {
             held: false,
             hold_generation: 0,
             retired_turn: 0,
+            ended_turn: 0,
         }
     }
 

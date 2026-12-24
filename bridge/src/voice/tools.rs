@@ -223,6 +223,11 @@ impl PendingCalls {
         Ok(())
     }
 
+    /// The turn that is waiting for a call's result.
+    pub(super) fn turn_of(&self, call_id: &str) -> Option<u64> {
+        self.pending.get(call_id).map(|call| call.turn)
+    }
+
     pub(super) fn next_deadline(&self) -> Option<Instant> {
         self.pending.values().map(|call| call.deadline).min()
     }

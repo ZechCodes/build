@@ -12,6 +12,7 @@ import { everyAgentRow } from "../src/core/inboxConversations.js";
 import { DEVICES_ADDRESS, writeCached } from "../src/core/localCache.js";
 import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { readCachedDevices } from "../src/devices.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const PROJECTS = ["Harbor Site", "Lantern Notes", "Relay Tools"];
 const TRANSPORTS = ["https", "webrtc"];
@@ -67,7 +68,7 @@ async function voiceOn(transport) {
   } });
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
-  const call = (name, args) => world.handler({ name, arguments: args, spokenSince: performance.now() },
+  const call = (name, args) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now() },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
   return { call, posts };
 }

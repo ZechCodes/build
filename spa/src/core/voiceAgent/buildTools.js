@@ -1,5 +1,6 @@
 import { App } from "../../appState.js";
 import { isDotenvPath } from "../secrets.js";
+import { readAloud } from "./announcement.js";
 import { bindVoiceSelectionSharing } from "./selectionShare.js";
 import { readVoiceSettings } from "./settings.js";
 import { onBridgeGreeted } from "../changeEvents.js";
@@ -16,6 +17,7 @@ import { requestDirectory } from "./requestDirectory.js";
 import { createRequestMemory } from "./requestMemory.js";
 import { wholeRequest } from "./requestText.js";
 import { createVoicePolicy } from "./policy.js";
+import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
 import { startingMap } from "./startingMap.js";
@@ -138,6 +140,13 @@ function report(plan, result) {
   }
 }
 
+/** Shown because the words may not be spoken: the user can be talking by now. */
+function reportStopped(stopped) {
+  const { text, detail } = stopSummary(stopped);
+  notifyError(text, detail);
+  voiceController.announce(readAloud(`${text}.`));
+}
+
 const selectionItem = () => App.viewingContext.snapshot()?.items.find((item) =>
   item.kind === "selection" && !item.unsaved && !isDotenvPath(item.path));
 
@@ -206,7 +215,7 @@ export function mountBuildVoiceTools(account) {
     const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
     return value;
   };
-  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel });
+  voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped });
   return () => {
     session = null;
     voiceController.setToolCallHandler(null);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 
@@ -9,14 +9,15 @@ function fixture() {
   const close = vi.fn();
   const announce = vi.fn(() => true);
   const setTalking = vi.fn();
+  const endTurn = vi.fn();
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close, announce, setTalking };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking, endTurn };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
-  return { voice, connect, ready, capture, hold, close, announce, setTalking, attempt: () => attempt };
+  return { voice, connect, ready, capture, hold, close, announce, setTalking, endTurn, attempt: () => attempt };
 }
 
 describe("voice session controller", () => {
@@ -353,4 +354,132 @@ it("tells a call when the user began speaking, not when it arrived", async () =>
   expect(handler.mock.calls.map(([call]) => call.spokenSince)).toEqual([60_000, 60_000]);
   clock.mockRestore();
   voice.stop();
+});
+
+describe("a request that reaches a limit", () => {
+  const refused = { error: "invalid_arguments" };
+
+  async function live({ mode = "open", answer = refused } = {}) {
+    const clock = vi.spyOn(performance, "now");
+    onTestFinished(() => clock.mockRestore());
+    let time = 50_000;
+    clock.mockImplementation(() => time);
+    const f = fixture();
+    const handler = vi.fn(async () => answer);
+    const onStopped = vi.fn();
+    f.voice.setToolCallHandler(handler, { tools: [], onStopped });
+    f.voice.setMode(mode);
+    const start = f.voice.start();
+    f.ready.resolve();
+    await start;
+    onTestFinished(() => f.voice.stop());
+    let id = 0;
+    const call = (over) => f.attempt().onToolCall({ id: `call_${id += 1}`, name: "navigate", arguments: {}, ...over });
+    const calls = async (count, over) => {
+      const answers = [];
+      for (let at = 0; at < count; at += 1) answers.push(await call(over));
+      return answers;
+    };
+    const speak = (ms = 1_000) => {
+      time += 3_000;
+      for (let spent = 0; spent < ms; spent += 40) { time += 40; f.attempt().onHeard(); }
+      time += 700;
+    };
+    return { ...f, handler, onStopped, calls, speak };
+  }
+
+  it("ends the turn, and leaves the session, the microphone and Mute as they were", async () => {
+    const { voice, connect, close, capture, endTurn, onStopped, calls } = await live();
+    const before = voice.state();
+    capture.mockClear();
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(endTurn).toHaveBeenCalledExactlyOnceWith("call_3");
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith({ limit: "refusals", done: [] });
+    expect(voice.state()).toEqual(before);
+    expect(capture).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Mute on for a user who muted while it ran", async () => {
+    const { voice, calls } = await live();
+    voice.setMuted(true);
+    await calls(3);
+    expect(voice.state()).toMatchObject({ connection: "live", muted: true, mic: "muted" });
+  });
+
+  it("takes the next request the user speaks", async () => {
+    const { handler, calls, speak } = await live();
+    await calls(4);
+    expect(handler).toHaveBeenCalledTimes(3);
+    speak();
+    expect(await calls(2)).toEqual([refused, refused]);
+  });
+
+  it.each([300, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
+    const { handler, onStopped, calls, speak } = await live();
+    speak();
+    await calls(4);
+    const [first] = handler.mock.calls.at(-1);
+    speak(ms);
+    expect(await calls(3)).toEqual([refused, refused, undefined]);
+    expect(onStopped).toHaveBeenCalledTimes(3);
+    // The user may have opened another page since they last said what they want.
+    if (ms < 500) expect(handler.mock.calls.at(-1)[0].spokenSince).toBe(first.spokenSince);
+  });
+
+  it("takes the next request the user presses to make", async () => {
+    const { voice, calls } = await live({ mode: "ptt" });
+    voice.press("button");
+    voice.release("button");
+    expect(await calls(4)).toEqual([refused, refused, undefined, undefined]);
+    voice.press("button");
+    expect(await calls(1)).toEqual([refused]);
+  });
+
+  it("is still the same request after a spoken update, a noise, Mute or Hold", async () => {
+    const { voice, handler, calls, speak } = await live();
+    await calls(2);
+    expect(voice.announce("Task 7 is finished.")).toBe(true);
+    voice.setMuted(true);
+    voice.setMuted(false);
+    voice.setHold(true);
+    voice.setHold(false);
+    speak(120);
+    expect(await calls(2)).toEqual([undefined, undefined]);
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
+  it("ends a reply that speaks an update without telling the user of a request they didn't make", async () => {
+    const { endTurn, onStopped, calls } = await live();
+    expect(await calls(3, { unprompted: true })).toEqual([refused, refused, undefined]);
+    expect(endTurn).toHaveBeenCalledOnce();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing once voice was stopped", async () => {
+    const late = Promise.withResolvers();
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    await calls(2);
+    handler.mockReturnValueOnce(late.promise);
+    const last = calls(1);
+    voice.stop();
+    late.resolve(refused);
+    await last;
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
+
+  it("says nothing when voice is stopped while a stop waits for another call", async () => {
+    const { voice, endTurn, onStopped, handler, calls } = await live();
+    handler.mockReturnValueOnce(new Promise(() => {}));
+    const slow = calls(1);
+    const last = calls(3);
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(4));
+    voice.stop();
+    expect(await slow).toEqual([{ error: "cancelled" }]);
+    expect((await last).at(-1)).toBeUndefined();
+    expect(endTurn).not.toHaveBeenCalled();
+    expect(onStopped).not.toHaveBeenCalled();
+  });
 });

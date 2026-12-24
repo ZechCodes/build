@@ -162,6 +162,17 @@ pub(crate) async fn send_synthetic_call(
     name: &str,
     arguments: &Value,
 ) {
+    begin_synthetic_call(socket, turn, name, arguments).await;
+    finish_synthetic_reply(socket, turn).await;
+}
+
+/// A reply that made one tool call and is still open.
+pub(crate) async fn begin_synthetic_call(
+    socket: &mut WebSocketStream<TcpStream>,
+    turn: u64,
+    name: &str,
+    arguments: &Value,
+) {
     let (response, item, call) = (
         format!("resp_{turn}"),
         format!("call_item_{turn}"),
@@ -173,10 +184,17 @@ pub(crate) async fn send_synthetic_call(
             "item":{"type":"function_call","id":item,"name":name,"call_id":call}}),
         json!({"type":"response.function_call_arguments.done","turn":turn,"response_id":response,
             "output_index":1,"item_id":item,"name":name,"call_id":call,"arguments":arguments.to_string()}),
-        json!({"type":"response.done","turn":turn,"response":{"id":response,"status":"completed"}}),
     ] {
         send(socket, event).await;
     }
+}
+
+pub(crate) async fn finish_synthetic_reply(socket: &mut WebSocketStream<TcpStream>, turn: u64) {
+    send(
+        socket,
+        json!({"type":"response.done","turn":turn,"response":{"id":format!("resp_{turn}"),"status":"completed"}}),
+    )
+    .await;
 }
 
 /// A provider for one session after another, each offered `tools`.
@@ -524,6 +542,29 @@ async fn recognizes_cancellation_after_the_provider_finishes_a_tool_turn() {
             call_ids: vec!["call_1".into()]
         })
     );
+}
+
+#[tokio::test]
+async fn a_finished_reply_can_still_be_asked_to_stop_playing() {
+    let (_, mut output, mut socket) = open().await;
+    send_synthetic_response(&mut socket, 7).await;
+    finish_synthetic_reply(&mut socket, 1).await;
+    for _ in 0..2 {
+        output.recv().await.unwrap();
+    }
+    let stop = |turn: u64, emitted: u64, played: u64| {
+        json!({"type":"edgeinstant.playback.stop_requested", "turn":turn, "response_id":"resp_1",
+            "emitted_samples":emitted, "played_samples":played})
+        .to_string()
+    };
+    assert!(output.translate(&stop(2, 1920, 0)).is_err());
+    assert!(output.translate(&stop(1, 960, 0)).is_err());
+    assert!(output.translate(&stop(1, 1920, 1921)).is_err());
+    let Some(ProviderEvent::Interrupt(stopped)) = output.translate(&stop(1, 1920, 0)).unwrap()
+    else {
+        panic!("expected the finished reply to stop");
+    };
+    assert_eq!(Some(stopped), output.interruption_for(1));
 }
 
 #[tokio::test]

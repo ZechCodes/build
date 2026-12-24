@@ -38,6 +38,9 @@ enum ClientBody {
     Item { item: ClientItem },
     #[serde(rename = "build.context")]
     StartingMap(StartingMap),
+    // The app stops the turn a call belongs to, instead of answering the call.
+    #[serde(rename = "build.end_turn")]
+    EndTurn { call_id: String },
 }
 
 #[derive(Deserialize)]
@@ -82,6 +85,7 @@ pub(super) enum ClientFrame {
     ToolResult(ToolResult),
     Announcement(Announcement),
     StartingMap(StartingMap),
+    EndTurn(String),
 }
 
 #[derive(Serialize)]
@@ -174,6 +178,10 @@ impl Wire {
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
             ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
+            ClientBody::EndTurn { call_id } if super::tools::call_id(&call_id) => {
+                ClientFrame::EndTurn(call_id)
+            }
+            ClientBody::EndTurn { .. } => return Err(Protocol),
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

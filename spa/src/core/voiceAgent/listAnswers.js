@@ -30,7 +30,7 @@ export function packedList(rows, { at = 0, notes = [] } = {}) {
   return mostThatFit(rows.slice(at), (shown) => {
     const next = at + shown.length;
     const left = Math.max(0, total - next);
-    const pastEnd = at > 0 && at >= total;
+    const pastEnd = total > 0 && at >= total;
     const note = [left && moreAfter(left, next), pastEnd && `There are only ${total}.`, ...notes].filter(Boolean).join(" ");
     return { status: "looked_up", total, rows: shown, ...(left && { next_offset: next }), ...(note && { note }) };
   });

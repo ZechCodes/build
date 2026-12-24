@@ -1956,10 +1956,14 @@ in the map and in tool results, which are both JSON.
 A tool result is at most 4,096 bytes. The bridge asks the provider for 4,096
 result tokens in a turn (its default is 1,024) and checks that it agreed. A list
 holds as many rows as fit, always with `total`, and says when some are left out
-(`listAnswers.js`). `list_environments`, `list_projects`, `list_workspaces`,
-`list_agents`, `find_tasks` and `list_requests` can be narrowed by the device,
-environment or project they are in (`placeFilters.js`), and every row names the
-ones it lives in (`voiceRows.js`).
+(`listAnswers.js`). An empty list says what was searched, so that words looked for
+in titles are not taken for a status with nothing in it. `list_environments`,
+`list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `list_requests`
+and `navigate` can be narrowed by the device, environment or project they are in
+(`placeFilters.js`), and every row names the ones it lives in (`voiceRows.js`). A
+place that matches nothing is refused, never ignored. Arguments a tool cannot
+take are refused with the name of each one and what is wrong with it, without
+the value (`toolDefinitions.js`).
 
 Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
 target accepts it. `targetIds.js` draws them at random, never reuses one and
@@ -1980,7 +1984,8 @@ preview names the agent, project and device, and a sent message reports where it
 went. The open project follows the same rule: a call that names no project, or
 says `this project`, does nothing once the project on screen has changed since the
 user began speaking (`open_project_changed`). `create_task` reports the project
-and device a task was filed in as `filed_in`. A saved draft or an unknown result
+and device a task was filed in as `filed_in`, and says when a task was filed
+without a description. A saved draft or an unknown result
 names them as `project` and `device`, because nothing is known to be filed.
 
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
@@ -1990,6 +1995,38 @@ noise after a page change cannot make the new page look like the one that was
 meant. A push-to-talk press moves nothing by itself either: once real speech
 follows it, the start is the press. `openHistory.js` remembers which chat and
 project were open when.
+
+A model can repeat a call without end, so `requestLimits.js` bounds what one
+request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
+of new speech, as `speechClock.js` counts it) or pressing to talk until they next
+do. Once a request was stopped, 200 ms starts the next one (a reply of about 300 ms),
+because the user was just told to ask again and may only say "yes". A click is too short.
+A cough may start one, which then has the same limits. Such a short sound does
+not move the start of speech above, so a page opened since is still noticed. A
+spoken update, Mute, Hold or an approval on screen does not start a request. It
+allows:
+
+- Three refused tries in a row: the first and two corrections. Calls the model
+  makes together are one try, and one that works starts the count again.
+  Declining, Hold and an interruption don't count, nor does the first time the
+  user has to settle something, such as which of two names was meant.
+- Each change once. `create_task`, `send_instruction`, `answer_request` and
+  `submit_verdict` with the same target and content, ignoring case, blanks and
+  invisible characters, get `already_done` and the first result, or `unknown` if
+  the first outcome is unknown. A repeat counts as a refusal. A change that
+  failed can be tried again.
+- Ten changes, which leaves room to dictate a list of tasks.
+- Thirty calls, which is ten changes with two lookups each.
+
+A model carries on from any answer, so the call over a limit gets none. The
+request's other calls finish first, and the browser then sends
+`{"kind": "build.end_turn", "call_id": …}`. The bridge retires that turn's calls,
+drops what it still says and asks the provider to cut it short with
+`conversation.item.truncate`, which names the turn, so a newer one is never
+stopped. Speech the browser already has plays to its end. The session, the
+microphone and Mute stay as they were. A notice says that voice stopped and what
+it had done (`stopSummary.js`), and the model is asked to read that line aloud.
+Until the user speaks or presses, nothing more is run.
 
 `voice.announcements.v1` lets the browser send one line of typed text, at most
 512 bytes, for the model to say aloud. The bridge drops the line while Hold is
@@ -2157,7 +2194,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `3.70.0`. `fixtures/api/versions.json` (`"current"`) must match it.
   3.70.0 adds `voice.context.v1` to authorized Voice Openings and a verified
   peer's greeting, so voice can start with the names of the user's devices,
-  environments and projects (#1941).
+  environments and projects (#1941). It also adds the app's `build.end_turn`
+  frame, which ends a turn that has reached a request limit (#1968). That has no
+  capability of its own, because no release has had 3.70.0 without it.
   3.69.0 adds alerts and attention levels (#423, #424): `alerts.list`, `alerts.answer`, `alerts.clear`,
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of

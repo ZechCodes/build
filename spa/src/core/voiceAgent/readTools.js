@@ -17,6 +17,8 @@ import { taskTitle } from "./voiceRows.js";
 
 const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
   workspaces: "workspaces", agents: "agents", tasks: "tasks" });
+/** The kinds a list can filter by status. */
+const HAS_STATUS = new Set(["task", "agent"]);
 const FINISHED = Object.freeze({
   projects: (count) => `${count} archived projects are not listed.`,
   agents: (count) => `${count} ended agents are not listed. Ask with status ended to see them.`,
@@ -34,6 +36,27 @@ function gaps(directory, kind) {
   ];
 }
 
+/** The narrowest place a list was asked to keep to. */
+const placeAsked = (args) => ["project", "environment", "device"].find((place) => args[place]);
+
+/** What words were looked for in, when no row has them. */
+function unfoundWords(noun, among, query, filtered) {
+  const number = noun === "task" && exactNumber(query);
+  if (number) return `No task${among} has the number ${number}.`;
+  const found = `No ${noun} ${noun === "task" ? "title" : "name"}${among} contains "${displayText(query)}".`;
+  return HAS_STATUS.has(noun) && !filtered ? `${found} The query does not search statuses. To filter by status, use status.` : found;
+}
+
+/** What an empty list looked for, so that nothing found isn't taken for more
+ * than it is, such as words that name a status searched for in titles. */
+function emptyNote(noun, args, status) {
+  const place = placeAsked(args);
+  const where = place ? ` in that ${place}` : "";
+  if (args.query) return unfoundWords(noun, status ? `${where} with the status ${status}` : where, args.query, status);
+  if (status) return `No ${noun}${where} has the status ${status}.`;
+  return place && `Only that ${place} was searched.`;
+}
+
 /** One kind of thing, narrowed by place, status and words. */
 function listPlan(title, kind, args, directory) {
   const { within, refusal: noPlace } = namedPlaces(args, directory);
@@ -46,7 +69,7 @@ function listPlan(title, kind, args, directory) {
     const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
     const closest = rows.length || !args.query ? [] : nearNames(wanted, args.query);
     return withClosest(packedList(rows.map(directory.describe), { at: args.offset,
-      notes: [finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) }), closest.map(directory.describe));
+      notes: [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) }), closest.map(directory.describe));
   });
 }
 
@@ -75,7 +98,8 @@ async function pointTask(project, number, directory, lifetime, commit) {
   await reader.refresh(number);
   const result = await reader.read(number);
   if (result.status !== "found") {
-    return packedList([], { notes: result.status === "unknown" ? ["Build could not check that number just now."] : [] });
+    return packedList([], { notes: result.status === "unknown" ? ["Build could not check that number just now."]
+      : [`That project has no task with the number ${number}.`] });
   }
   const { task } = result;
   const listed = directory.sources.tasks.filter(inProject(project)).find(({ target }) => target.taskId === task.id);
@@ -144,7 +168,7 @@ function listRequests(args, directory) {
     const listing = await directory.requestListing(at, gaps(directory, "tasks"));
     const entries = listing.entries.filter(within);
     const described = entries.map(directory.describe);
-    const answer = packedList(described, { at, notes: [described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
+    const answer = packedList(described, { at, notes: [!described.length && emptyNote("request", args), described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
       !entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
     return { ...answer, onShared() {
       directory.keepRequestListing(listing);

@@ -1,31 +1,34 @@
 /* The shade over the side that does not match (#470, core/mismatchShade.js).
-   What it covers stays legible as a shape behind it; its own words stand on a
-   card of the panel's colour, so they read the same in light and dark. */
-.mismatch-shade { display:grid; place-items:safe center; padding:16px; overflow:auto;
-  background:color-mix(in srgb, var(--app) 74%, transparent); cursor:pointer; }
+   Its words and buttons stand straight on it. The tint alone keeps them
+   readable over anything; the blur is what stops the text beneath from running
+   into them, so without blur the tint is heavier. */
+.mismatch-shade { display:grid; place-items:safe center; padding:16px; overflow:auto; cursor:pointer;
+  background:color-mix(in srgb, var(--app) 78%, transparent);
+  -webkit-backdrop-filter:blur(5px); backdrop-filter:blur(5px); }
+@supports not ((-webkit-backdrop-filter:blur(5px)) or (backdrop-filter:blur(5px))) {
+  .mismatch-shade { background:color-mix(in srgb, var(--app) 93%, transparent); }
+}
 .mismatch-shade[hidden] { display:none; }
 /* Over the bar and the console, under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:0; z-index:40; }
-/* Beside a floating panel, the card stands in the strip the panel leaves. */
+/* Beside a floating panel, the buttons stand in the strip the panel leaves. */
 body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
 /* The conversation's parts share one cell of the host's grid. */
 #conversation-host > .mismatch-shade { position:relative; z-index:40; }
-.shade-card { box-sizing:border-box; width:min(340px, 100%); display:flex; flex-direction:column; gap:14px;
-  padding:18px; border:1px solid var(--line3); border-radius:14px; background:var(--panel); color:var(--ink);
-  box-shadow:0 12px 32px var(--shadow); }
-.shade-heading { margin:0; font-size:14px; font-weight:600; text-align:center; text-wrap:balance; }
+.shade-jump { box-sizing:border-box; width:min(280px, 100%); display:flex; flex-direction:column; gap:14px; color:var(--ink); }
+.shade-heading { margin:0; font-size:18px; font-weight:600; text-align:center; }
 .shade-choices { display:flex; flex-direction:column; gap:8px; }
-.shade-choice { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:6px 12px; text-align:left; }
+.shade-choice { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:6px 14px; text-align:left; font-size:14px; }
 .shade-icon, .shade-more { flex:none; display:inline-flex; color:var(--ink2); }
 .shade-icon svg { width:18px; height:18px; }
 .shade-more { margin-left:auto; }
 .shade-more svg { width:16px; height:16px; }
-.shade-words { min-width:0; display:flex; flex-direction:column; }
-.shade-kind { font-size:12px; font-weight:500; color:var(--ink2); }
-.shade-kind:only-child { font-size:13px; font-weight:600; color:var(--ink); }
-.shade-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
-.shade-note { min-height:44px; margin:-4px 0 -8px; padding:6px 8px; border:0; border-radius:8px; background:none;
-  color:var(--ink2); font:inherit; font-size:13px; text-align:center; overflow-wrap:anywhere;
+.shade-words { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.shade-note { min-height:44px; margin-top:-6px; padding:6px 8px; border:0; border-radius:8px; background:none;
+  color:var(--ink); font:inherit; font-size:14px; text-align:center; overflow-wrap:anywhere;
   text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
-.shade-note:hover { color:var(--ink); }
+.shade-note:hover { text-decoration-thickness:2px; }
 .shade-note:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+/* The task list hangs from its button, as wide, and scrolls past a few rows. */
+.splitmenu.shade-tasks { width:min(340px, calc(100vw - 16px)); max-height:min(330px, calc(100dvh - 16px)); }
+.shade-tasks .mt { overflow-wrap:anywhere; }

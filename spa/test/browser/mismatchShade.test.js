@@ -48,10 +48,14 @@ async function seed({ hash, layoutMode, theme }) {
   await write("projects", projects);
   await write("workspaces", workspaces);
   await write("feed", { items: rosters, runs: rosters, projects, workspaces });
-  const task = (id, number, title, over) => ({ id, number, title, status: "todo", state: "open", body: "", created_at: now, updated_at: now, ...over });
+  const task = (id, number, title, over) => ({ id, number, title, status: "ready", state: "open", body: "", created_at: now, updated_at: now, ...over });
   await write("tracker-tasks", { columns: [], tasks: [
     task("fix-login", 12, "Fix the login form", { status: "in_progress", assignee: { kind: "agent", agent_id: "builder" } }),
-    task("spare", 13, "Nobody has this one")] }, "build");
+    task("spare", 13, "Nobody has this one"),
+    ...Array.from({ length: 14 }, (_, at) => task(`next-${at}`, 20 + at, `${["Tidy the receipts", "Check the refund path when a card has expired and the bank says nothing"][at % 2]}`,
+      { updated_at: new Date(Date.now() - (at + 1) * 6e4).toISOString(), assignee: { kind: "agent", agent_id: "builder" }, ...(at === 0 ? { status: "in_review" } : {}) })),
+    task("shipped", 9, "Shipped already", { status: "done", assignee: { kind: "agent", agent_id: "builder" } }),
+    task("dropped", 8, "Dropped", { state: "closed", assignee: { kind: "agent", agent_id: "builder" } })] }, "build");
   await write("tracker-tasks", { columns: [], tasks: [] }, "site");
   await write("project-agents-support", { projectWorkers: true });
   for (const row of rosters) {
@@ -81,6 +85,10 @@ const pageShade = (page) => page.locator("#view > .mismatch-shade");
 const chatShade = (page) => page.locator("#conversation-host > .mismatch-shade");
 const choice = (shade, words) => shade.locator("[data-shade-choice]", { hasText: words });
 const note = (shade) => shade.locator("[data-shade-switch]");
+const taskSelect = (page) => pageShade(page).locator('[data-shade-choice][aria-haspopup="menu"]');
+const agentSelect = (page) => chatShade(page).locator('[data-shade-choice][aria-haspopup="dialog"]');
+const taskMenu = (page) => page.locator(".shade-tasks");
+const said = (kind, name) => expect.stringMatching(new RegExp(`^${kind}\\s+${name}$`));
 const focusIn = (page, selector) => page.evaluate((at) => Boolean(document.querySelector(at)?.contains(document.activeElement)), selector);
 
 async function onPage({ hash = LANDING, layoutMode, theme = "light", ...viewport }, check) {
@@ -118,6 +126,36 @@ async function expectGreyed(page, side) {
     .toEqual({ page: side === "page", chat: side === "chat" });
 }
 
+/** No card: the heading and buttons stand on the shade, each button on one line. */
+async function expectPlain(shade) {
+  expect(await shade.locator(".shade-heading").innerText()).toBe("Jump To");
+  const group = await shade.locator(".shade-jump").evaluate((node) => {
+    const { backgroundColor, borderTopWidth, boxShadow } = getComputedStyle(node);
+    return { backgroundColor, borderTopWidth, boxShadow };
+  });
+  expect(group).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", boxShadow: "none" });
+  expect(await shade.evaluate((node) => getComputedStyle(node).backdropFilter)).toMatch(/^blur\(/);
+  for (const button of await shade.locator("[data-shade-choice]").all()) expect((await button.boundingBox()).height).toBeLessThanOrEqual(46);
+}
+
+async function expectInWindow(page, locator) {
+  const box = await locator.boundingBox();
+  const { width, height } = page.viewportSize();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+}
+
+/** Dense text and a bright picture over what a side holds, the worst to read across. */
+const crowd = (page, selector) => page.evaluate((at) => {
+  const crowded = document.createElement("div");
+  crowded.style.cssText = "position:absolute;inset:0;overflow:hidden;padding:12px;font-size:14px;line-height:1.45;color:var(--ink);background:var(--panel)";
+  const words = "The bridge writes each review to the project’s own files, so a second window reads the same diff and the same comments. ";
+  crowded.innerHTML = `<div style="float:right;width:55%;height:46%;background:linear-gradient(120deg,#fff 20%,#ffe600 45%,#ff2d75 70%,#fff)"></div>${words.repeat(140)}`;
+  document.querySelector(`${at} > .mismatch-shade`).before(crowded);
+}, selector);
+
 const FORMS = [["laptop", LAPTOP], ["ipad", IPAD], ["ipad-upright", IPAD_UPRIGHT]];
 const SHOTS = FORMS.flatMap(([form, size]) => ["light", "dark"].map((theme) => ({ form, size, theme })));
 
@@ -126,10 +164,16 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
     await expectGreyed(page, null);
     await openChat(page, "Builder");
     await expectGreyed(page, "page");
+    await crowd(page, "#view");
     expect(await pageShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual([
-      expect.stringMatching(/^Task\s+#12 Fix the login form$/), expect.stringMatching(/^Project\s+Build$/), expect.stringMatching(/^Workspace\s+Payment work$/)]);
-    expect(await note(pageShade(page)).innerText()).toBe("Switch to Landing page");
+      said("Project", "Build"), said("Workspace", "Payment work"), "Task"]);
+    await expectPlain(pageShade(page));
+    expect(await note(pageShade(page)).innerText()).toBe("Move back to Landing page");
     await captureLayout(page, `mismatch-page-greyed-${form}-${theme}.png`);
+    await taskSelect(page).click();
+    await expectInWindow(page, taskMenu(page));
+    await captureLayout(page, `mismatch-page-tasks-${form}-${theme}.png`);
+    await page.keyboard.press("Escape");
 
     await note(pageShade(page)).click();
     await settled(page);
@@ -137,8 +181,10 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
     expect(await hashOf(page)).toBe(LANDING);
     expect(await focusIn(page, "#root")).toBe(true);
     expect(await chatShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual([
-      expect.stringMatching(/^Project agent\s+Coordinator$/), expect.stringMatching(/^Workspace agent\s+Writer$/), "Another agent"]);
-    expect(await note(chatShade(page)).innerText()).toBe("Switch to Builder");
+      said("Project agent", "Coordinator"), said("Workspace agent", "Writer"), "Agent"]);
+    await expectPlain(chatShade(page));
+    await crowd(page, "#conversation-host");
+    expect(await note(chatShade(page)).innerText()).toBe("Move back to Builder");
     for (const button of await chatShade(page).locator("button").all()) {
       expect(await button.evaluate((node) => { const box = node.getBoundingClientRect();
         return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)); })).toBe(true);
@@ -152,13 +198,13 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
   });
 }, 60_000);
 
-it.each([["Task", `${PROJECT}/tasks/fix-login`], ["Project", PROJECT], ["Workspace", `${PAYMENTS}?agent=builder`]])(
+it.each([["Project", PROJECT], ["Workspace", `${PAYMENTS}?agent=builder`]])(
   "opens the chat's %s and leaves the chat up", async (words, lands) => {
     for (const size of [LAPTOP, IPAD_UPRIGHT]) {
       await onPage(size, async (page) => {
         await openChat(page, "Builder");
         await page.locator("#railinput").fill("half a thought");
-        await choice(pageShade(page), words).first().click();
+        await choice(pageShade(page), words).click();
         await settled(page);
         expect(await hashOf(page)).toContain(lands);
         await expectGreyed(page, null);
@@ -168,6 +214,114 @@ it.each([["Task", `${PROJECT}/tasks/fix-login`], ["Project", PROJECT], ["Workspa
       });
     }
   }, 60_000);
+
+it("lists the agent's unfinished tasks and opens the one chosen, leaving the chat up", async () => {
+  for (const size of [LAPTOP, IPAD_UPRIGHT]) {
+    await onPage(size, async (page) => {
+      await openChat(page, "Builder");
+      await page.locator("#railinput").fill("half a thought");
+      await taskSelect(page).click();
+      await expectGreyed(page, "page");
+      expect(await taskSelect(page).getAttribute("aria-expanded")).toBe("true");
+      const rows = taskMenu(page).locator(".mi");
+      expect(await rows.count()).toBe(15);
+      expect((await rows.first().innerText()).split("\n")).toEqual(["#12 Fix the login form", "In progress"]);
+      expect((await rows.nth(1).innerText()).split("\n")).toEqual(["#20 Tidy the receipts", "In review"]);
+      expect(await taskMenu(page).innerText()).not.toMatch(/Shipped|Dropped|Nobody/);
+      expect(await taskMenu(page).evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
+      await rows.nth(1).click();
+      await settled(page);
+      expect(await hashOf(page)).toContain(`${PROJECT}/tasks/next-0`);
+      await expectGreyed(page, null);
+      expect(await page.locator("#conversation-host").isVisible()).toBe(true);
+      expect(await page.locator("#railinput").inputValue()).toBe("half a thought");
+      expect(await focusIn(page, "#view")).toBe(true);
+    });
+  }
+}, 60_000);
+
+it("walks the task list by keyboard", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    await taskSelect(page).focus();
+    await page.keyboard.press("ArrowDown");
+    const at = () => page.evaluate(() => document.activeElement.querySelector(".mt")?.textContent);
+    expect(await at()).toBe("#12 Fix the login form");
+    await page.keyboard.press("Escape");
+    await expectGreyed(page, "page");
+    expect(await taskMenu(page).count()).toBe(0);
+    expect(await taskSelect(page).evaluate((node) => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    expect(await at()).toBe("#20 Tidy the receipts");
+    await page.keyboard.press("Enter");
+    await settled(page);
+    expect(await hashOf(page)).toContain("tasks/next-0");
+    await expectGreyed(page, null);
+  });
+}, 60_000);
+
+it("takes a press outside an open list as closing the list, and only the next as the switch", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    const corner = async (selector) => {
+      const box = await page.locator(selector).boundingBox();
+      await page.mouse.click(box.x + 12, box.y + box.height - 12);
+      await settled(page);
+    };
+    await taskSelect(page).click();
+    await corner("#view");
+    expect(await taskMenu(page).count()).toBe(0);
+    await expectGreyed(page, "page");
+    // Its own button shuts it too.
+    await taskSelect(page).click();
+    await taskSelect(page).click();
+    expect(await taskMenu(page).count()).toBe(0);
+    await expectGreyed(page, "page");
+    await corner("#view");
+    await expectGreyed(page, "chat");
+    await agentSelect(page).click();
+    await page.keyboard.press("Escape");
+    await expectGreyed(page, "chat");
+    await agentSelect(page).click();
+    await corner("#conversation-host");
+    expect(await page.locator(".tb-picker").count()).toBe(0);
+    await expectGreyed(page, "chat");
+    await corner("#conversation-host");
+    await expectGreyed(page, "page");
+  });
+}, 60_000);
+
+it("puts the task list away when the sides fall back in line", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    await taskSelect(page).click();
+    await page.evaluate((to) => { location.hash = to; }, PAYMENTS);
+    await settled(page);
+    await expectGreyed(page, null);
+    expect(await taskMenu(page).count()).toBe(0);
+  });
+}, 60_000);
+
+it.each(["light", "dark"])("reads over anything in %s, with and without blur", async (theme) => {
+  await onPage({ ...LAPTOP, theme }, async (page) => {
+    await openChat(page, "Builder");
+    const ratios = await pageShade(page).evaluate((shade) => {
+      const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const paint = (...colours) => {
+        for (const colour of colours) { canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1); }
+        return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const light = (rgb) => rgb.map((part) => part / 255).map((part) => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, part, at) => sum + part * [0.2126, 0.7152, 0.0722][at], 0);
+      const contrast = (one, two) => { const [low, high] = [light(one), light(two)].sort((a, b) => a - b); return (high + 0.05) / (low + 0.05); };
+      const tint = getComputedStyle(shade).backgroundColor;
+      return [".shade-heading", "[data-shade-switch]"].flatMap((selector) => ["#fff", "#000"].map((under) =>
+        contrast(paint(getComputedStyle(shade.querySelector(selector)).color), paint(under, tint))));
+    });
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+}, 60_000);
 
 it.each([["Project agent", "Coordinator"], ["Workspace agent", "Writer"]])("opens the page's %s", async (words, name) => {
   await onPage(LAPTOP, async (page) => {
@@ -187,7 +341,7 @@ it.each([["Writer", LANDING], ["Checker", PAYMENTS]])("picks %s from the agent m
     await onPage(size, async (page) => {
       await openChat(page, "Builder");
       await note(pageShade(page)).click();
-      await choice(chatShade(page), "Another agent").click();
+      await agentSelect(page).click();
       const menu = page.locator(".tb-picker");
       expect(await menu.locator(".tb-filter").evaluate((node) => node === document.activeElement)).toBe(true);
       await captureLayout(page, `mismatch-menu-${size.width}.png`);
@@ -261,7 +415,7 @@ it("greys the chat after the page moves away from it, and never between matching
     expect(await page.evaluate(() => window.__shown)).toBe(0);
     await move(SITE);
     await expectGreyed(page, "chat");
-    expect(await chatShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual(["Another agent"]);
+    expect(await chatShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual(["Agent"]);
     await move("#/account");
     await expectGreyed(page, null);
   });
@@ -273,8 +427,9 @@ it("places an open task with its project and its agent's workspace", async () =>
     await expectGreyed(page, null);
     await openTask(page, "spare");
     await expectGreyed(page, "page");
-    expect(await choice(pageShade(page), "Task").first().innerText()).toMatch(/#13 Nobody has this one/);
-    await choice(pageShade(page), "Task").first().click();
+    expect(await choice(pageShade(page), "Task").innerText()).toMatch(/#13 Nobody has this one/);
+    expect(await taskSelect(page).count()).toBe(0);
+    await choice(pageShade(page), "Task").click();
     await settled(page);
     expect(await hashOf(page)).toContain("spare");
     await expectGreyed(page, null);
@@ -285,7 +440,7 @@ it("greys the page beside a floating panel only where both fit", async () => {
   await onPage({ ...IPAD_UPRIGHT, width: 740 }, async (page) => {
     await openChat(page, "Builder");
     await expectGreyed(page, "page");
-    const card = await pageShade(page).locator(".shade-card").boundingBox();
+    const card = await pageShade(page).locator(".shade-jump").boundingBox();
     const panel = await page.locator("#side-panel").boundingBox();
     expect(card.x).toBeGreaterThanOrEqual(panel.x + panel.width);
     expect(card.x + card.width).toBeLessThanOrEqual(740);

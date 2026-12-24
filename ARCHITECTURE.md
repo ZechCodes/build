@@ -9895,8 +9895,14 @@ which side the reader is on: the one last clicked, typed in or tabbed into, or
 the one they last asked for by opening a chat or moving the page. Hovering,
 scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
 lays a shade over the other side and makes everything under it inert without
-unmounting it. The shade's buttons bring the two sides back in line; its note,
-and a press anywhere else on it, turn to the greyed side as it is. A change of
+unmounting it. The shade blurs what it covers, and its tint alone keeps its words
+readable where blur is unsupported. Under "Jump To", its buttons bring the two
+sides back in line. Over the page they are the chat's project, its workspace and
+a list of its agent's unfinished tasks (`anchoredMenu.js`), or the task itself
+when the open chat is a task's discussion. Over the chat they are the page's
+project agent, its workspace's agent and the Agents menu. "Move back to …", and a
+press anywhere else on the shade, turn to the greyed side as it is; a press that
+shuts an open list does only that. A change of
 page, chat and side is answered once, after the turn that made it. A phone, and a
 floating panel under 740 px, show one side at a time and are never greyed.
 

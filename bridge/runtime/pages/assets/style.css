@@ -1,0 +1,43 @@
+header { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+header h1 { margin-right: auto; }
+#find { width: 220px; }
+#status { color: var(--build-muted); }
+#status:empty { display: none; }
+ul { margin: 0; padding: 0; list-style: none; }
+
+#grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.card { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0; overflow: hidden; border-radius: 12px; text-align: left; }
+.card:hover { border-color: var(--build-muted); }
+.card .thumb { height: 140px; border-bottom: 1px solid var(--build-border); }
+.card .words { display: grid; gap: 2px; padding: 10px 12px; min-width: 0; }
+.card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card small { color: var(--build-muted); }
+
+.thumb { display: grid; place-items: center; overflow: hidden; background: var(--build-bg); color: var(--build-muted); }
+.thumb img { width: 100%; height: 100%; object-fit: contain; }
+.thumb pre { align-self: start; width: 100%; margin: 0; padding: 10px; overflow: hidden; text-align: left; white-space: pre-wrap; }
+.thumb .kind { font: 600 13px var(--build-mono); }
+
+#detail header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#detail header h2:focus { outline: none; }
+#body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; align-items: start; }
+#stage { width: 100%; height: min(70vh, 640px); padding: 0; border-radius: 12px; }
+#facts { display: grid; gap: 10px; }
+#facts p:empty, #task:empty { display: none; }
+#meta, #said { color: var(--build-muted); }
+#actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.link { justify-self: start; min-height: 0; padding: 0; border: 0; background: none; color: var(--build-accent); text-align: left; }
+#versions { display: grid; gap: 6px; }
+#versions button { display: flex; justify-content: space-between; gap: 8px; width: 100%; }
+#versions button[aria-pressed="true"] { border-color: var(--build-accent); }
+#versions small { color: var(--build-muted); }
+
+@media (max-width: 640px) {
+  #browse header { flex-wrap: wrap; }
+  #find { order: 1; width: 100%; }
+  #grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .card .thumb { height: 110px; }
+  #body { grid-template-columns: minmax(0, 1fr); }
+  #stage { height: 44vh; }
+  #actions button { flex: 1 1 0; }
+}

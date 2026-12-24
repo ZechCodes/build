@@ -137,6 +137,18 @@ async fn dispatch(command: &str) {
         };
         std::process::exit(build_bridge::secret_cli::run(&args).await);
     }
+    // Page templates, previews and the skill: files only, no bridge state.
+    if command == "pages" {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        match build_bridge::page_kit::run(&args) {
+            Ok(said) => print!("{said}"),
+            Err(refused) => {
+                eprintln!("{refused}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     // Every dev command, including MCP, validates paths before accessing state.
     let dev_config = match config::Channel::resolve(std::env::var("BRIDGE_CHANNEL").ok().as_deref())
     {

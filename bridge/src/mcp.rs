@@ -45,6 +45,7 @@ const READABLE_BODIES: &[&str] = &[
 mod client;
 mod compaction;
 pub(crate) mod control_timing;
+mod library_tools;
 mod model_tools;
 mod reviews;
 pub(crate) mod task_secret;
@@ -220,6 +221,29 @@ pub enum BridgeAction {
     /// Delete one of the calling agent's own webhooks.
     DeleteWebhook {
         hook_id: String,
+    },
+    /// Keep a file as an asset of the calling agent's project, or as the next
+    /// version of one.
+    PublishAsset {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asset_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Publish the page in a folder to the calling agent's project.
+    PublishPage {
+        path: String,
+    },
+    /// The project's pages and assets.
+    ListProjectLibrary,
+    /// Take a page out of the project. Its assets stay.
+    RemovePage {
+        page_id: String,
     },
     /// Every harness this bridge can run, with its models and efforts, and
     /// which of them are installed here. The lookup an agent asked for a model
@@ -631,6 +655,10 @@ impl BridgeAction {
             BridgeAction::SetAgentModel { .. } => "set_agent_model",
             BridgeAction::CreateWebhook { .. } => webhook_tools::CREATE_TOOL,
             BridgeAction::DeleteWebhook { .. } => webhook_tools::DELETE_TOOL,
+            BridgeAction::PublishAsset { .. } => library_tools::PUBLISH_ASSET,
+            BridgeAction::PublishPage { .. } => library_tools::PUBLISH_PAGE,
+            BridgeAction::ListProjectLibrary => library_tools::LIST_LIBRARY,
+            BridgeAction::RemovePage { .. } => library_tools::REMOVE_PAGE,
             BridgeAction::ListHarnesses => "list_harnesses",
             BridgeAction::ListProjects => "list_projects",
             BridgeAction::ListWork => "list_work",
@@ -736,6 +764,11 @@ impl BridgeAction {
             BridgeAction::CreateWebhook { .. } | BridgeAction::DeleteWebhook { .. } => {
                 &[McpSurface::Coding, McpSurface::Project]
             }
+            // Whoever made the file or the page publishes it.
+            BridgeAction::PublishAsset { .. }
+            | BridgeAction::PublishPage { .. }
+            | BridgeAction::ListProjectLibrary
+            | BridgeAction::RemovePage { .. } => &[McpSurface::Coding, McpSurface::Project],
             // The folders a project is cut FROM stay with the project agent: an
             // agent in a checkout changes what its workspace holds, never what
             // the next workspace will be made of.
@@ -1674,6 +1707,12 @@ impl DoneServer {
                 .expect("tools are an array")
                 .push(task_secret::attach_tool());
         }
+        if self.surface != McpSurface::Router {
+            tools
+                .as_array_mut()
+                .expect("tools are an array")
+                .extend(library_tools::tools());
+        }
         if webhooks && self.surface != McpSurface::Router {
             tools
                 .as_array_mut()
@@ -2060,9 +2099,10 @@ impl DoneServer {
             return task_secret::handle_call(id, self.surface, name, params);
         }
         if self.surface != McpSurface::Router {
-            if let Some(handled) =
+            let handled = library_tools::call(id.clone(), name, params).or_else(|| {
                 webhook_tools::call(id.clone(), name, params, webhook_tools::offered())
-            {
+            });
+            if let Some(handled) = handled {
                 return handled;
             }
         }
@@ -3315,7 +3355,7 @@ mod tests {
         let tools = v["result"]["tools"].as_array().unwrap();
         assert_eq!(
             tools.len(),
-            7 + WORKSPACE_TOOLS.len() + TASK_TOOLS.len() + WEBHOOK_TOOLS.len()
+            7 + WORKSPACE_TOOLS.len() + TASK_TOOLS.len() + AFTER_THE_BOARD.len()
         );
         assert_eq!(tools[0]["name"], "post_thread_message");
         assert_eq!(tools[1]["name"], "message_agent");
@@ -3931,8 +3971,16 @@ mod tests {
         "update_review_base",
     ];
 
-    /// Offered after the board on both working surfaces since 3.55.0 (#1520).
-    const WEBHOOK_TOOLS: [&str; 2] = ["create_webhook", "delete_webhook"];
+    /// Offered after the board on both working surfaces: the project's library
+    /// (#410), then webhooks since 3.55.0 (#1520).
+    const AFTER_THE_BOARD: [&str; 6] = [
+        "publish_asset",
+        "publish_page",
+        "list_project_library",
+        "remove_page",
+        "create_webhook",
+        "delete_webhook",
+    ];
 
     #[test]
     fn task_secret_mcp_attach_contract() {
@@ -3943,8 +3991,8 @@ mod tests {
             let legacy = legacy.as_array().unwrap();
             let capable = capable.as_array().unwrap();
             assert_eq!(capable.len(), legacy.len() + 1);
-            let (capable, webhooks) = capable.split_at(capable.len() - WEBHOOK_TOOLS.len());
-            for (tool, expected) in webhooks.iter().zip(WEBHOOK_TOOLS) {
+            let (capable, after) = capable.split_at(capable.len() - AFTER_THE_BOARD.len());
+            for (tool, expected) in after.iter().zip(AFTER_THE_BOARD) {
                 assert_eq!(tool["name"], expected);
             }
             let task_tools = &capable[capable.len() - 27..];
@@ -4089,7 +4137,7 @@ mod tests {
             };
             let mut all_names = names(&legacy);
             all_names.insert(
-                all_names.len() - WEBHOOK_TOOLS.len(),
+                all_names.len() - AFTER_THE_BOARD.len(),
                 "attach_task_secrets".into(),
             );
             assert_eq!(names(&capable), all_names);
@@ -5022,7 +5070,7 @@ mod tests {
                 &["set_name", "set_workspace_name"][..],
                 &WORKSPACE_TOOLS[..],
                 &TASK_TOOLS[..],
-                &WEBHOOK_TOOLS[..],
+                &AFTER_THE_BOARD[..],
             ]
             .concat(),
             "a coding agent has its conversation, the workspaces of its project, and its board"
@@ -5043,7 +5091,7 @@ mod tests {
                 ][..],
                 &conversation[..],
                 &TASK_TOOLS[..],
-                &WEBHOOK_TOOLS[..],
+                &AFTER_THE_BOARD[..],
             ]
             .concat(),
             "and the project agent has the same three, plus the project's own sources"

@@ -38,7 +38,8 @@
 //! `agent.add/choose/remove`), [`changes`] (`changes.subscribe/unsubscribe`),
 //! [`device_metrics`] (`device.metrics`, `device.metrics_history`),
 //! [`project_details`] (`project.activity`,
-//! `project.activity_commits`, `project.disk`, `project.measure_disk`), [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
+//! `project.activity_commits`, `project.disk`, `project.measure_disk`),
+//! [`project_library`] (`project.library`, `project.page`, `project.asset_read`), [`git`] (`git.*`, `fs.*`, and the diff reads), [`github`]
 //! (`github.repos`), [`harnesses`] (`harnesses.list`, `harnesses.refresh`), [`lifecycle`] (the `task.*` reads, `run.*`,
 //! `branch.dispatch/finish`, `entity.*`),
 //! [`workspace`] (`workspace.*`), [`updates`] (`bridge.update_status`,
@@ -58,6 +59,7 @@ pub mod github;
 pub mod harnesses;
 pub mod lifecycle;
 pub mod project_details;
+pub mod project_library;
 pub mod push;
 pub mod reviews;
 pub mod rift_install;
@@ -478,7 +480,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 20] {
+fn families() -> [&'static [(&'static str, Handler)]; 21] {
     [
         board::methods(),
         environment::methods(),
@@ -496,6 +498,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 20] {
         lifecycle::methods(),
         push::methods(),
         project_details::methods(),
+        project_library::methods(),
         updates::methods(),
         webhooks::methods(),
         workspace::methods(),

@@ -1,4 +1,4 @@
-# Wire 3.67.0. 196 explicit operations, all advertised in the greeting.
+# Wire 3.68.0. 199 explicit operations, all advertised in the greeting.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -72,6 +72,7 @@ models.list	GET	/v1/models
 ping	GET	/v1/health
 project.activity	POST	/v1/projects/{project_id}/activity-queries
 project.activity_commits	POST	/v1/projects/{project_id}/activity-commit-queries
+project.asset_read	POST	/v1/projects/{project_id}/assets/{asset_id}/content-queries
 project.add_source	POST	/v1/projects/{project_id}/sources
 project.create	POST	/v1/projects
 project.delete	DELETE	/v1/projects/{project_id}
@@ -81,8 +82,10 @@ project.discard_unused	POST	/v1/projects/{project_id}/unused-discards
 project.disk	GET	/v1/projects/{project_id}/disk
 project.ensure_conversation	POST	/v1/projects/{project_id}/conversation
 project.init_git	POST	/v1/projects/{project_id}/git-initializations
+project.library	GET	/v1/projects/{project_id}/library
 project.list	GET	/v1/projects
 project.measure_disk	POST	/v1/projects/{project_id}/disk-measurements
+project.page	GET	/v1/projects/{project_id}/pages/{page_id}
 project.remove_source	DELETE	/v1/projects/{project_id}/sources/{source_id}
 project.set_compaction	PUT	/v1/projects/{project_id}/compaction-policy
 project.set_isolation	PUT	/v1/projects/{project_id}/isolation

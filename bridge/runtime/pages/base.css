@@ -1,0 +1,43 @@
+/* What every page starts from (#410). The host sets the --build-* values from
+   the app's theme; these stand in until it does. Selectors carry no weight, so
+   any rule a page writes wins. */
+:root {
+  --build-bg: #ffffff;
+  --build-surface: #f6f6f7;
+  --build-text: #1b1b1f;
+  --build-muted: #66666e;
+  --build-border: #dedee3;
+  --build-accent: #3355dd;
+  --build-on-accent: #ffffff;
+  --build-font: system-ui, sans-serif;
+  --build-mono: ui-monospace, monospace;
+}
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(html) { height: 100%; -webkit-text-size-adjust: 100%; }
+:where(body) {
+  margin: 0; min-height: 100%; padding: 16px;
+  background: var(--build-bg); color: var(--build-text);
+  font: 14px/1.5 var(--build-font); overflow-wrap: anywhere;
+}
+:where(h1, h2, h3, p) { margin: 0; }
+:where(h1) { font-size: 18px; } :where(h2) { font-size: 16px; } :where(h3) { font-size: 14px; }
+:where(img, svg, video) { max-width: 100%; }
+:where(code, pre) { font-family: var(--build-mono); font-size: 12.5px; }
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(button) {
+  min-height: 36px; padding: 6px 14px; border: 1px solid var(--build-border);
+  border-radius: 8px; background: var(--build-surface); cursor: pointer;
+}
+:where(button.primary) {
+  border-color: var(--build-accent); background: var(--build-accent); color: var(--build-on-accent);
+}
+:where(input, select, textarea) {
+  min-height: 36px; padding: 6px 10px; border: 1px solid var(--build-border);
+  border-radius: 8px; background: var(--build-bg);
+}
+:where(:focus-visible) { outline: 2px solid var(--build-accent); outline-offset: 2px; }
+:where([hidden]) { display: none !important; }
+@media (pointer: coarse) {
+  :where(button, input, select) { min-height: 44px; }
+  :where(input, select, textarea) { font-size: 16px; }
+}

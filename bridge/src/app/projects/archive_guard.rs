@@ -194,6 +194,7 @@ fn action_is_read(action: &BridgeAction) -> bool {
             | BridgeAction::ListProjectSources
             | BridgeAction::ListWorkspaceAgents { .. }
             | BridgeAction::ListProjectAgents
+            | BridgeAction::ListProjectLibrary
             | BridgeAction::ListProjects
             | BridgeAction::ListWork
             | BridgeAction::ReadConversation { .. }

@@ -19,7 +19,10 @@
     "conversation_snooze",
     "conversation_unsnooze",
     "tasks_snooze",
-    "tasks_unsnooze"
+    "tasks_unsnooze",
+    "project_asset_read",
+    "project_library",
+    "project_page"
   ],
   "bridge_withheld": [
     "webhooks_calls",

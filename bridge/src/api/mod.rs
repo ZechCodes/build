@@ -106,7 +106,8 @@ use std::collections::BTreeSet;
 /// 3.65.0 adds optional tool calls to the authorized Voice WSS Opening (#1890).
 /// 3.66.0 adds typed announcements to the authorized Voice WSS Opening (#1893).
 /// 3.67.0 adds Voice over WebRTC to a verified peer's greeting (#1909).
-pub const API_VERSION: &str = "3.67.0";
+/// 3.68.0 adds a project's published pages and versioned assets (#410).
+pub const API_VERSION: &str = "3.68.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.

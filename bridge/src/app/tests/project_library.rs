@@ -1,0 +1,285 @@
+//! An agent's assets and pages through the app (#410): whose project they go
+//! to, which task they may name, and what outlives what.
+
+use super::project_agent::added_project;
+use super::project_coordinator::{a_repo, a_state_root, add_worker, booted, ensure};
+use super::*;
+use crate::mcp::BridgeAction;
+use crate::project_library::wire::{AssetParams, Library};
+
+struct Fixture {
+    _home: tempfile::TempDir,
+    _state: tempfile::TempDir,
+    files: tempfile::TempDir,
+    state: AppState,
+    project_id: String,
+    owner: String,
+    worker: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (home, repo) = a_repo();
+        let (state_home, root) = a_state_root();
+        let mut state = booted(&root);
+        let project_id = added_project(&mut state, &repo);
+        let owner = ensure(&mut state, &project_id);
+        let worker = add_worker(&mut state, &owner, json!({}));
+        Self {
+            _home: home,
+            _state: state_home,
+            files: tempfile::tempdir().unwrap(),
+            state,
+            project_id,
+            owner,
+            worker,
+        }
+    }
+
+    fn act(&mut self, action: BridgeAction) -> Result<Value, String> {
+        self.state.agent_action(&self.owner, &self.worker, action)
+    }
+
+    fn file(&self, name: &str, content: &[u8]) -> String {
+        let path = self.files.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, content).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    fn publish(&mut self, content: &[u8], asset_id: Option<&str>) -> Value {
+        let path = self.file("brief.md", content);
+        self.act(asset(path, asset_id, None)).unwrap()
+    }
+
+    fn library(&self) -> Library {
+        self.state.project_library.read(&self.project_id).unwrap()
+    }
+
+    fn bytes(&self, asset_id: &str, version: u64) -> Vec<u8> {
+        let piece = self
+            .state
+            .project_library
+            .asset_piece(&AssetParams {
+                project_id: self.project_id.clone(),
+                asset_id: asset_id.into(),
+                version,
+                offset: 0,
+                length: None,
+            })
+            .unwrap();
+        crate::encoding::b64decode(&piece.content_b64).unwrap()
+    }
+}
+
+fn asset(path: String, asset_id: Option<&str>, task_id: Option<&str>) -> BridgeAction {
+    BridgeAction::PublishAsset {
+        path,
+        asset_id: asset_id.map(str::to_owned),
+        name: None,
+        task_id: task_id.map(str::to_owned),
+        note: None,
+    }
+}
+
+#[tokio::test]
+async fn every_version_outlives_the_file_it_came_from() {
+    let mut fx = Fixture::new();
+    let first = fx.publish(b"# One", None);
+    let id = first["asset_id"].as_str().unwrap().to_owned();
+    assert_eq!(first["version"]["version"], 1, "{first}");
+    assert_eq!(first["version"]["agent_id"], fx.worker);
+
+    let second = fx.publish(b"# Two", Some(&id));
+    assert_eq!(second["version"]["version"], 2, "{second}");
+    std::fs::remove_file(fx.files.path().join("brief.md")).unwrap();
+
+    assert_eq!(fx.bytes(&id, 1), b"# One");
+    assert_eq!(fx.bytes(&id, 2), b"# Two");
+}
+
+#[tokio::test]
+async fn the_first_asset_brings_the_assets_page_and_removing_it_keeps_the_versions() {
+    let mut fx = Fixture::new();
+    let id = fx.publish(b"one", None)["asset_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(fx.library().pages[0].id, "assets");
+
+    fx.act(BridgeAction::RemovePage {
+        page_id: "assets".into(),
+    })
+    .unwrap();
+    fx.publish(b"two", Some(&id));
+
+    let library = fx.library();
+    assert!(library.pages.is_empty(), "a removed page came back");
+    assert_eq!(library.assets[0].versions.len(), 2);
+    assert_eq!(fx.bytes(&id, 1), b"one");
+}
+
+#[tokio::test]
+async fn an_agent_adds_a_second_page_from_a_folder() {
+    let mut fx = Fixture::new();
+    fx.publish(b"one", None);
+    fx.file(
+        "plan/page.json",
+        br#"{"api":1,"id":"launch-plan","title":"Launch plan"}"#,
+    );
+    fx.file("plan/index.html", b"<h1>Launch</h1>");
+    let path = fx.files.path().join("plan").to_str().unwrap().to_owned();
+
+    let published = fx.act(BridgeAction::PublishPage { path }).unwrap();
+
+    let pages = fx.library().pages;
+    assert_eq!(
+        published["page"]["version"], pages[1].version,
+        "{published}"
+    );
+    let ids: Vec<_> = pages.into_iter().map(|it| it.id).collect();
+    assert_eq!(ids, ["assets", "launch-plan"]);
+}
+
+#[tokio::test]
+async fn an_asset_names_only_a_task_of_its_own_project() {
+    let mut fx = Fixture::new();
+    let (_other_home, other_repo) = a_repo();
+    let other = added_project(&mut fx.state, &other_repo);
+    let mut filed = |project: &str| {
+        let made = fx.state.handle(req(
+            "tasks.create",
+            json!({ "project_id": project, "title": "Draw it" }),
+        ));
+        made["result"]["task"]["id"].as_str().unwrap().to_owned()
+    };
+    let (own, foreign) = (filed(&fx.project_id.clone()), filed(&other));
+    let path = fx.file("a.txt", b"a");
+
+    let refused = fx
+        .act(asset(path.clone(), None, Some(&foreign)))
+        .unwrap_err();
+    assert!(refused.contains("unknown task_id"), "{refused}");
+    assert!(fx.library().assets.is_empty());
+
+    let made = fx.act(asset(path, None, Some(&own))).unwrap();
+    assert_eq!(made["version"]["task"]["title"], "Draw it", "{made}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_is_never_followed_into_the_library() {
+    let mut fx = Fixture::new();
+    let target = fx.file("secret.txt", b"not yours");
+    let link = fx.files.path().join("link.txt");
+    std::os::unix::fs::symlink(target, &link).unwrap();
+    let refused = fx.act(asset(link.to_str().unwrap().into(), None, None));
+    assert!(refused.is_err());
+    assert!(fx.library().assets.is_empty());
+}
+
+#[tokio::test]
+async fn deleting_the_project_removes_its_library_and_no_other() {
+    let mut fx = Fixture::new();
+    fx.publish(b"one", None);
+    let home = fx.state.project_library.project_home(&fx.project_id);
+    let (_other_home, other_repo) = a_repo();
+    let other = added_project(&mut fx.state, &other_repo);
+    let others = fx.state.project_library.project_home(&other);
+    std::fs::create_dir_all(&others).unwrap();
+    assert!(home.exists());
+
+    let deleted = fx.state.handle(req(
+        "project.delete",
+        json!({ "project_id": fx.project_id, "confirm": true }),
+    ));
+    assert_eq!(deleted["ok"], true, "{deleted}");
+    assert!(!home.exists());
+    assert!(others.exists());
+}
+
+/// Everything the wire answers of the library as it stands: what a browser
+/// showing the project could ask for.
+fn wire_answers(fx: &mut Fixture) -> Value {
+    let project_id = fx.project_id.clone();
+    let mut ask = |method: &str, mut params: Value| {
+        params["project_id"] = json!(project_id);
+        let reply = fx.state.handle(req(method, params));
+        assert_eq!(reply["ok"], true, "{method}: {reply}");
+        reply["result"].clone()
+    };
+    let library = ask("project.library", json!({}));
+    let ids = |list: &Value| list.as_array().unwrap().clone();
+    let pages: Vec<_> = ids(&library["pages"])
+        .iter()
+        .map(|page| ask("project.page", json!({ "page_id": page["id"] })))
+        .collect();
+    let mut files = vec![];
+    for asset in ids(&library["assets"]) {
+        for version in ids(&asset["versions"]) {
+            files.push(ask(
+                "project.asset_read",
+                json!({ "asset_id": asset["id"], "version": version["version"], "offset": 0 }),
+            ));
+        }
+    }
+    json!({ "library": library, "pages": pages, "files": files })
+}
+
+/// What `spa/test/browser/projectPages.test.js` shows in a browser: the
+/// library after a first version, after its next one and a second page, and
+/// after another page took the second one's id.
+#[tokio::test]
+async fn project_library_wire_probe() {
+    let mut fx = Fixture::new();
+    let filed = fx.state.handle(req(
+        "tasks.create",
+        json!({ "project_id": fx.project_id, "title": "Draw the launch hero" }),
+    ));
+    let task_id = filed["result"]["task"]["id"].as_str().unwrap().to_owned();
+    let designs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/landing-review");
+    let picture = |name: &str| std::fs::read(designs.join(name)).unwrap();
+    let hero = |path: String, asset_id: Option<String>, note: &str| BridgeAction::PublishAsset {
+        path,
+        asset_id,
+        name: Some("Launch hero".into()),
+        task_id: Some(task_id.clone()),
+        note: Some(note.into()),
+    };
+
+    fx.publish(b"# Launch brief\n\nOne page, two pictures.\n", None);
+    let archive = fx.file("sources.bin", &[0, 159, 146, 150]);
+    fx.act(asset(archive, None, None)).unwrap();
+    let first = fx.file("hero-first.png", &picture("phone-activity.png"));
+    let made = fx.act(hero(first, None, "First pass")).unwrap();
+    let before = wire_answers(&mut fx);
+
+    let next = fx.file("hero-second.png", &picture("phone-hero.png"));
+    let hero_id = made["asset_id"].as_str().map(str::to_owned);
+    fx.act(hero(next, hero_id, "Warmer")).unwrap();
+    // The starter as `buildctl pages init` writes it: no line of Build changes
+    // for a second page.
+    let plan = fx.files.path().join("plan").to_str().unwrap().to_owned();
+    crate::page_kit::run(&["init".into(), plan.clone()]).unwrap();
+    fx.act(BridgeAction::PublishPage { path: plan }).unwrap();
+    let after = wire_answers(&mut fx);
+
+    assert_eq!(after["pages"].as_array().unwrap().len(), 2, "{after}");
+    fx.act(BridgeAction::RemovePage {
+        page_id: "my-page".into(),
+    })
+    .unwrap();
+    fx.file(
+        "another/page.json",
+        br#"{"api":1,"id":"my-page","title":"Another page"}"#,
+    );
+    fx.file("another/index.html", b"<h1>Another page entirely</h1>");
+    let another = fx.files.path().join("another").to_str().unwrap().to_owned();
+    fx.act(BridgeAction::PublishPage { path: another }).unwrap();
+    let replaced = wire_answers(&mut fx);
+
+    println!(
+        "PROJECT_LIBRARY_WIRE={}",
+        json!({ "before": before, "after": after, "replaced": replaced })
+    );
+}

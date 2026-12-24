@@ -14,6 +14,10 @@ value bytes without an added newline. `secrets stage-task --stdin` and
 [the runtime contract](../../docs/device-secret-release.md#stage-a-task-secret)
 for their flags and replay outcomes. Plain user terminal tabs receive no secret
 capability. Production deployment restrictions still apply.
+Its `pages` commands (`skill`, `init <folder>`, `preview <folder>`) are the kit
+for writing a project page. They only touch the folder and preview file you name, need
+no agent authority, and publish nothing; publishing is the `publish_page` MCP
+tool. The management facade does not have them.
 Installers and updates leave global `buildctl` commands untouched. An unrelated
 file or symlink at the private runtime destination skips launcher installation
 with a warning; the bridge installation and update still succeed, and agents do

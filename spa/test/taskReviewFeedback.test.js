@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { mountTaskReviewFeedback, openTaskReviewer } from "../src/core/taskReviewFeedback.js";
 import { timelineRows } from "../src/core/trackerTimeline.js";
+import { lostReply, reviewBridge, reviewWrites } from "./taskReviewBridgeFixture.js";
 import { timelineHtml } from "../src/core/trackerTaskRender.js";
 
 
@@ -41,7 +42,7 @@ describe("task review feedback", () => {
 
   it("requires a reason in the Reject confirmation and tells the author to stop", async () => {
     const host = document.createElement("div"); document.body.append(host);
-    const callRpc = vi.fn(async () => ({}));
+    const bridge = reviewBridge(); const { callRpc } = bridge;
     const feedback = mount(host, callRpc, { taskId: "reject-reason", support: { reject: true, author: true }, authorLabel: "@Builder" });
     await feedback.ready;
     host.querySelector('[data-review-verdict="reject"]').click();
@@ -55,8 +56,8 @@ describe("task review feedback", () => {
     expect(modal.querySelector('[data-confirm-ok]').disabled).toBe(true);
     reason.value = 'This direction no longer fits the product.'; reason.dispatchEvent(new Event('input'));
     modal.querySelector('[data-confirm-ok]').click();
-    await until(() => callRpc.mock.calls.length === 1);
-    expect(callRpc.mock.calls[0][1]).toMatchObject({ body: 'This direction no longer fits the product.', opinion: { snapshot_id: 'snap-1', verdict: 'reject' } });
+    await until(() => bridge.sent().length === 1);
+    expect(bridge.sent()[0]).toMatchObject({ body: 'This direction no longer fits the product.', opinion: { snapshot_id: 'snap-1', verdict: 'reject' } });
     feedback.dispose();
   });
 
@@ -142,7 +143,7 @@ describe("task review feedback", () => {
     const host = document.createElement('div'); const bar = document.createElement('div'); const inline = document.createElement('div');
     document.body.append(host, bar, inline);
     const rows = new Map(); let change;
-    const service = { subscribe: (fn) => { change = fn; return () => {}; }, readOperations: () => [...rows.values()],
+    const service = { supports: () => true, canEnqueue: () => true, subscribe: (fn) => { change = fn; return () => {}; }, readOperations: () => [...rows.values()],
       enqueueBatch: vi.fn(async (inputs) => { inputs.forEach((row) => rows.set(row.operationId, { ...row, state: 'queued', acknowledged: false })); return inputs.map((row) => row.operationId); }),
       cancelUnsentBatch: vi.fn(async () => {}) };
     const feedback = mount(host, vi.fn(), { taskId: 'refused', writeOperations: service, verdictHost: bar, placeComposer: (form) => { inline.append(form); return true; } });
@@ -170,7 +171,7 @@ describe("task review feedback", () => {
     let publishOperations;
     let terminal = false;
     const service = {
-      subscribe: (fn) => { publishOperations = fn; return () => {}; },
+      supports: () => true, canEnqueue: () => true, subscribe: (fn) => { publishOperations = fn; return () => {}; },
       readOperations: () => rows,
       enqueueBatch: async (operations) => {
         rows = operations.map((row) => ({ ...row, state: "queued" }));
@@ -207,7 +208,7 @@ describe("task review feedback", () => {
     const host = document.createElement('div'); const bar = document.createElement('div'); const inline = document.createElement('div');
     document.body.append(host, bar, inline);
     const enqueueBatch = vi.fn().mockRejectedValueOnce(new Error('Local storage is full')).mockResolvedValue([]);
-    const service = { subscribe: () => () => {}, readOperations: () => [], enqueueBatch };
+    const service = { supports: () => true, canEnqueue: () => true, subscribe: () => () => {}, readOperations: () => [], enqueueBatch };
     const feedback = mount(host, vi.fn(), { taskId: 'enqueue-error', writeOperations: service, verdictHost: bar, placeComposer: (form) => { inline.append(form); return true; } });
     await feedback.ready; await feedback.comment(anchor);
     const field = inline.querySelector('textarea'); field.value = 'Keep this draft'; field.dispatchEvent(new Event('input'));
@@ -224,16 +225,70 @@ describe("task review feedback", () => {
     feedback.dispose();
   });
 
+  describe("with a bridge that does not list task comments", () => {
+    async function open(taskId, faults) {
+      const host = document.createElement("div"); document.body.append(host);
+      const bridge = reviewBridge({ faults }); const writes = reviewWrites();
+      const onSent = vi.fn();
+      const feedback = mount(host, bridge.callRpc, { taskId, writeOperations: writes.service, onSent });
+      await feedback.ready;
+      const press = async (verdict) => {
+        host.querySelector(`[data-review-verdict="${verdict}"]`).click();
+        await until(() => Boolean(document.querySelector("[data-confirm-ok]")));
+        document.querySelector("[data-confirm-ok]").click();
+      };
+      return { host, bridge, writes, onSent, feedback, press, status: () => host.querySelector("[data-review-submit-status]").textContent,
+        retry: host.querySelector("[data-review-retry]"), edit: host.querySelector("[data-review-recover]") };
+    }
+
+    it("submits the verdict and clears the status", async () => {
+      const { bridge, writes, onSent, feedback, press, status, retry } = await open("real-verdict");
+      await writes.connect();
+      await press("request_changes");
+      await until(() => onSent.mock.calls.length === 1);
+      expect(bridge.comments()).toEqual([expect.objectContaining({ body: "Changes requested.", opinion: { snapshot_id: "snap-1", verdict: "request_changes" } })]);
+      expect(status()).toBe("");
+      expect(retry.hidden).toBe(true);
+      feedback.dispose();
+    });
+
+    it("says a review saved while the device is away will send, then sends it", async () => {
+      const { bridge, writes, feedback, press, status, retry } = await open("real-offline");
+      await press("approve");
+      await until(() => status().includes("It will send when this device is available"));
+      expect(retry.hidden).toBe(true);
+      await writes.connect();
+      await until(() => status() === "");
+      expect(bridge.comments()).toHaveLength(1);
+      feedback.dispose();
+    });
+
+    it("says the result is unknown after a lost reply, and Retry checks first", async () => {
+      const { bridge, writes, onSent, feedback, press, status, retry, edit } = await open("real-lost", [{ error: lostReply() }]);
+      await writes.connect();
+      await press("approve");
+      await until(() => status().includes("it isn't known whether your review was sent"));
+      expect(status()).toContain("won't send it twice");
+      expect(edit.hidden).toBe(true);
+      await until(() => !retry.disabled);
+      bridge.store(bridge.sent()[0]);
+      retry.click();
+      await until(() => onSent.mock.calls.length === 1);
+      expect(bridge.sent()).toHaveLength(1);
+      feedback.dispose();
+    });
+  });
+
   it("posts a summary-only Comment without a verdict", async () => {
     const host = document.createElement('div'); document.body.append(host);
-    const callRpc = vi.fn(async () => ({})); const feedback = mount(host, callRpc, { taskId: 'summary-only' });
+    const bridge = reviewBridge(); const { callRpc } = bridge; const feedback = mount(host, callRpc, { taskId: 'summary-only' });
     await feedback.ready;
     const field = host.querySelector('[data-review-summary]');
     field.value = 'A general review note'; field.dispatchEvent(new Event('input'));
     await until(() => !host.querySelector('[data-review-comment-batch]').disabled);
     host.querySelector('[data-review-comment-batch]').click();
-    await until(() => callRpc.mock.calls.length === 1);
-    expect(callRpc.mock.calls[0][1]).toEqual({ task_id: 'summary-only', body: 'A general review note' });
+    await until(() => bridge.sent().length === 1);
+    expect(bridge.sent()[0]).toEqual({ task_id: 'summary-only', body: 'A general review note' });
     feedback.dispose();
   });
 
@@ -241,15 +296,15 @@ describe("task review feedback", () => {
     const host = document.createElement('div');
     const bar = document.createElement('div');
     document.body.append(host, bar);
-    const callRpc = vi.fn(async () => ({}));
+    const bridge = reviewBridge(); const { callRpc } = bridge;
     const feedback = mount(host, callRpc, { taskId: verdict, verdictHost: bar, support: { reject: true } });
     await feedback.ready;
     bar.querySelector(`[data-review-verdict="${verdict}"]`).click();
     await until(() => Boolean(document.querySelector('#confirm-scrim')));
     expect(document.querySelector('#confirm-scrim').textContent).toContain(verdict === 'approve' ? "The author is told it's approved and takes it forward (merge, deploy, …)" : 'The author is told and continues');
     document.querySelector('[data-confirm-ok]').click();
-    await until(() => callRpc.mock.calls.length === 1);
-    expect(callRpc.mock.calls[0][1]).toMatchObject({ opinion: { snapshot_id: 'snap-1', verdict } });
+    await until(() => bridge.sent().length === 1);
+    expect(bridge.sent()[0]).toMatchObject({ opinion: { snapshot_id: 'snap-1', verdict } });
     feedback.dispose();
   });
 });

@@ -98,14 +98,17 @@
       "project_activity_commits",
       "project_add_source",
       "project_archive",
+      "project_asset_read",
       "project_create",
       "project_delete",
       "project_discard_unused",
       "project_disk",
       "project_ensure_conversation",
       "project_init_git",
+      "project_library",
       "project_list",
       "project_measure_disk",
+      "project_page",
       "project_remove_source",
       "project_rename",
       "project_restore",
@@ -1792,6 +1795,27 @@
       }
     },
     {
+      "method": "project.asset_read",
+      "operationId": "project_asset_read",
+      "verb": "POST",
+      "path": "/v1/projects/{project_id}/assets/{asset_id}/content-queries",
+      "pathParams": [
+        "project_id",
+        "asset_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_library.rs",
+        "params": "AssetParams",
+        "result": "AssetPiece"
+      }
+    },
+    {
       "method": "project.create",
       "operationId": "project_create",
       "verb": "POST",
@@ -1910,6 +1934,26 @@
       }
     },
     {
+      "method": "project.library",
+      "operationId": "project_library",
+      "verb": "GET",
+      "path": "/v1/projects/{project_id}/library",
+      "pathParams": [
+        "project_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_library.rs",
+        "params": "LibraryParams",
+        "result": "Library"
+      }
+    },
+    {
       "method": "project.list",
       "operationId": "project_list",
       "verb": "GET",
@@ -1945,6 +1989,27 @@
         "source": "bridge/src/api/v1/project_details.rs",
         "params": "DiskParams",
         "result": "MeasureDisk"
+      }
+    },
+    {
+      "method": "project.page",
+      "operationId": "project_page",
+      "verb": "GET",
+      "path": "/v1/projects/{project_id}/pages/{page_id}",
+      "pathParams": [
+        "project_id",
+        "page_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/project_library.rs",
+        "params": "PageParams",
+        "result": "PageDocument"
       }
     },
     {

@@ -172,6 +172,11 @@ function keyboardCellIn(host) {
   return isRailMenuOpen(host) ? `[data-tab="${standing.dataset.tab}"]` : "[aria-selected='true']";
 }
 
+/** A tab can leave with the page it stood for; the first face is then next. */
+function returnKeyboard(host, cell) {
+  if (cell) (host.querySelector(cell) || host.querySelector("[role=tab]"))?.focus();
+}
+
 /**
  * paintDirectoryRail(host, { tabs, active, onSelect, settings, sidebar, storage })
  * — draw the navigation into the header and wire it. Idempotent: every paint
@@ -193,7 +198,8 @@ export function paintDirectoryRail(host, { tabs = DIRECTORY_TABS, active, onSele
   host.innerHTML = railMenuHtml({ ...standingFace(tabs, active, settings), items }) + (sidebar ? TOGGLE_HTML : "");
   wireRailMenu(host);
   if (sidebar) wireSidebarToggle(host, storage);
-  if (keyboardCell) host.querySelector(keyboardCell)?.focus();
+  returnKeyboard(host, keyboardCell);
+  host.querySelector(".dirtabs .active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   wireSettings(host, settings);
   wireFaces(host, onSelect);
 }

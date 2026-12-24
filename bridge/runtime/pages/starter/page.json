@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "my-page",
+  "title": "My page",
+  "icon": "page",
+  "html": "index.html",
+  "styles": ["style.css"],
+  "scripts": ["page.js"]
+}

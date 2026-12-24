@@ -17,6 +17,7 @@ use crate::app::AppMutex;
 use crate::device_metrics::DeviceMetricsService;
 use crate::execution::{AfterReply, FrameReply, PreparedObservation};
 use crate::project_details::ProjectDetails;
+use crate::project_library::ProjectLibrary;
 use crate::store::{ReadConnection, ReadTransaction};
 use crate::transport::Frame;
 use serde_json::{json, Value};
@@ -117,6 +118,7 @@ pub(in crate::app) struct ObservationService {
     github: crate::github::GithubCli,
     device_metrics: Arc<DeviceMetricsService>,
     project_details: Arc<ProjectDetails>,
+    project_library: Arc<ProjectLibrary>,
     #[cfg(test)]
     gate: Option<crate::test_support::off_lock::OffLockGate>,
     clock: Arc<crate::timing::FrameClock>,
@@ -144,6 +146,7 @@ impl AppState {
             github: self.github.clone(),
             device_metrics: self.device_metrics.clone(),
             project_details: self.project_details.clone(),
+            project_library: self.project_library.clone(),
             #[cfg(test)]
             gate: self.off_lock_gate.clone(),
             clock: self.frame_clock.clone(),
@@ -560,6 +563,9 @@ mod unfenced_tests {
             "project.activity",
             "project.activity_commits",
             "project.disk",
+            "project.library",
+            "project.page",
+            "project.asset_read",
         ] {
             let mut params = api::v1::testing::fixture(method)["params"].clone();
             params["project_id"] = json!("nope");

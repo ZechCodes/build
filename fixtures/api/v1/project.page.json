@@ -1,0 +1,19 @@
+{
+  "method": "project.page",
+  "since": "3.68.0",
+  "params": {
+    "project_id": "proj-1",
+    "page_id": "assets"
+  },
+  "result": {
+    "page_id": "assets",
+    "version": 1,
+    "html": "<!doctype html><title>Assets</title>"
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
+}

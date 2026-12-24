@@ -1,0 +1,4 @@
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+#summary { margin: 12px 0; color: var(--build-muted); }
+#assets { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#assets li { padding: 12px; border: 1px solid var(--build-border); border-radius: 10px; background: var(--build-surface); }

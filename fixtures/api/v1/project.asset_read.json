@@ -1,0 +1,25 @@
+{
+  "method": "project.asset_read",
+  "since": "3.68.0",
+  "params": {
+    "project_id": "proj-1",
+    "asset_id": "asset-1",
+    "version": 2,
+    "offset": 0,
+    "length": 1048576
+  },
+  "result": {
+    "asset_id": "asset-1",
+    "version": 2,
+    "size": 5,
+    "mime": "text/plain",
+    "offset": 0,
+    "content_b64": "aGVsbG8="
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal"
+  ]
+}

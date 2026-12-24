@@ -385,6 +385,32 @@ mod tests {
     }
 
     #[test]
+    fn page_commands_reach_the_bridge_without_a_channel() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("build-bridge");
+        fs::write(&binary, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        install_sibling(&binary).unwrap();
+        let run = |args: &[&str]| {
+            crate::core_dump::command(directory.path().join(".build-runtime/buildctl"))
+                .args(args)
+                .output()
+                .unwrap()
+        };
+
+        let init = run(&["--env", "dev", "pages", "init", "my page"]);
+        assert!(init.status.success());
+        assert_eq!(
+            String::from_utf8(init.stdout).unwrap(),
+            "pages\ninit\nmy page\n"
+        );
+        assert_eq!(
+            run(&["--env", "dev", "pages", "publish"]).status.code(),
+            Some(2)
+        );
+    }
+
+    #[test]
     fn foreign_global_buildctl_coexists_with_private_runtime() {
         let directory = tempfile::tempdir().unwrap();
         let global = directory.path().join("buildctl");

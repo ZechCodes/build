@@ -87,3 +87,8 @@ export { default as ICON_LIST_CHECKS } from "lucide-static/icons/list-checks.svg
 export { default as ICON_PAUSE } from "lucide-static/icons/pause.svg?raw";
 export { default as ICON_DOWNLOAD } from "lucide-static/icons/download.svg?raw";
 export { default as ICON_TRASH_2 } from "lucide-static/icons/trash-2.svg?raw";
+export { default as ICON_IMAGES } from "lucide-static/icons/images.svg?raw";
+export { default as ICON_CALENDAR } from "lucide-static/icons/calendar.svg?raw";
+export { default as ICON_CHART } from "lucide-static/icons/chart-column.svg?raw";
+export { default as ICON_LIST } from "lucide-static/icons/list.svg?raw";
+export { default as ICON_BOOK } from "lucide-static/icons/book-open.svg?raw";

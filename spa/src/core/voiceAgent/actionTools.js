@@ -164,7 +164,7 @@ async function queueVerdict(binding, draft, verdict, summary, lifetime, account)
   });
   try {
     return await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
-      isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
+      callRpc: context.rpc, isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
   } finally {
     stop();
   }

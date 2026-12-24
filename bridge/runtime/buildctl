@@ -3,16 +3,20 @@
 set -eu
 refuse() { printf '%s\n' 'invalid_arguments' >&2; exit 2; }
 [ "$#" -ge 4 ] || refuse
-[ "$1" = '--env' ] && [ "$3" = 'secrets' ] || refuse
+[ "$1" = '--env' ] || refuse
 channel=$2
+family=$3
 operation=$4
 case "$channel" in dev|prod) ;; *) refuse ;; esac
-case "$operation" in
-    get) [ "$#" -eq 6 ] && [ "$5" = '--id' ] || refuse ;;
-    stage-task|stage-status) ;;
+case "$family:$operation" in
+    secrets:get) [ "$#" -eq 6 ] && [ "$5" = '--id' ] || refuse ;;
+    secrets:stage-task|secrets:stage-status) ;;
+    pages:skill|pages:init|pages:preview) ;;
     *) refuse ;;
 esac
 case "$0" in /*/*) bridge="${0%/*}/../build-bridge" ;; *) printf '%s\n' 'unauthorized' >&2; exit 1 ;; esac
 [ -x "$bridge" ] || { printf '%s\n' 'secret_unavailable' >&2; exit 1; }
 shift 4
+# Page templates and previews: no channel state, so no channel to pass on.
+[ "$family" != 'pages' ] || exec "$bridge" pages "$operation" "$@"
 exec "$bridge" secrets "$operation" --env "$channel" "$@"

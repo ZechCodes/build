@@ -38,7 +38,7 @@ pub(in crate::app) fn disk_answer(
     to_value(details.disk.read(project_id))
 }
 
-fn to_value(answer: impl Serialize) -> Result<Value, ApiError> {
+pub(in crate::app) fn to_value(answer: impl Serialize) -> Result<Value, ApiError> {
     serde_json::to_value(answer).map_err(|error| ApiError::internal(error.to_string()))
 }
 
@@ -91,7 +91,7 @@ impl AppState {
         }
     }
 
-    fn require_project(&self, project_id: &str) -> Result<(), ApiError> {
+    pub(in crate::app) fn require_project(&self, project_id: &str) -> Result<(), ApiError> {
         self.projects
             .get(project_id)
             .map(|_| ())
@@ -151,7 +151,9 @@ pub(in crate::app) fn unknown_project(project_id: &str) -> ApiError {
     ApiError::not_found(format!("unknown project: {project_id}"))
 }
 
-fn off_lock(read: impl FnOnce() -> Result<Value, ApiError> + Send + 'static) -> VerbReply {
+pub(in crate::app) fn off_lock(
+    read: impl FnOnce() -> Result<Value, ApiError> + Send + 'static,
+) -> VerbReply {
     VerbReply::deferred(DeferredWork::External(Box::new(move || {
         read().map_err(|error| error.message().to_owned())
     })))

@@ -31,8 +31,9 @@ const feedOf = (options) => ({
   items: options.items || [],
 });
 
-/** Mount the composer for `project` into `host`. */
-export function mountTaskPanel(host, { project, options, finish }) {
+/** Mount the composer for `project` into `host`. `starting` and `secretForm`
+ *  are the composer's own (core/taskComposer.js). */
+export function mountTaskPanel(host, { project, options, finish, starting = null, secretForm = null }) {
   let composer = null;
   let disposed = false;
 
@@ -46,6 +47,8 @@ export function mountTaskPanel(host, { project, options, finish }) {
       labels,
       options: assigneeOptions(assignableAgents(feedOf(options), project.key)),
       callRpc: creationCall(project.deviceId),
+      starting,
+      secretForm,
       onFiled: (answer, outcome) => {
         const task = answer.task;
         finish(entryRoute({ ...task, kind: TRACKER_TASK, task_id: task?.id, project_id: project.projectId,

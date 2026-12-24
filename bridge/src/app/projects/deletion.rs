@@ -248,9 +248,9 @@ impl AppState {
     }
 
     /// Every directory deleting the project removes: its managed
-    /// workspaces, the run checkouts Build cut for it, and the scratch its
-    /// own conversation stood in. Never a source: what the project was made
-    /// from is the user's, and stays.
+    /// workspaces, the run checkouts Build cut for it, the scratch its own
+    /// conversation stood in, and what was published to it. Never a source:
+    /// what the project was made from is the user's, and stays.
     pub(super) fn owned_project_roots(
         &self,
         project_id: &str,
@@ -271,6 +271,8 @@ impl AppState {
                     .starts_with(self.project_worktrees_root(project_id));
             (cut_here || self.is_project_conversation_owner(id)).then(|| run.worktree.path.clone())
         }));
+        let library = self.project_library.project_home(project_id);
+        roots.extend(library.exists().then_some(library));
         roots.sort();
         roots.dedup();
         roots

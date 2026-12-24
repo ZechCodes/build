@@ -1,0 +1,30 @@
+<div id="browse">
+  <header>
+    <h1>Assets</h1>
+    <input id="find" type="search" placeholder="Find an asset" aria-label="Find an asset" hidden>
+    <button id="new" class="primary">New asset</button>
+  </header>
+  <p id="status" role="status">Loading…</p>
+  <ul id="grid"></ul>
+</div>
+<section id="detail" aria-labelledby="name" hidden>
+  <header>
+    <button id="back">Back</button>
+    <h2 id="name" tabindex="-1"></h2>
+  </header>
+  <div id="body">
+    <button id="stage" aria-label="Open full size"></button>
+    <div id="facts">
+      <p id="note"></p>
+      <p id="meta"></p>
+      <button id="task" class="link"></button>
+      <div id="actions">
+        <button id="request" class="primary">Request changes</button>
+        <button id="download">Download</button>
+      </div>
+      <p id="said" role="status"></p>
+      <h3>Versions</h3>
+      <ul id="versions"></ul>
+    </div>
+  </div>
+</section>

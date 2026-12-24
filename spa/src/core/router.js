@@ -4,6 +4,7 @@
 //   #/project/<projectId>[?view=list|board]     — the project: its task tracker
 //   #/project/<projectId>/changes[?source=<id>&commit=<sha>] — original-source Git
 //   #/project/<projectId>/files[?source=<id>&path=<path>&line=<n>] — original-source files
+//   #/project/<projectId>/page/<pageId>         — a page the project's agents made (#410)
 //   #/project/<projectId>/settings[/<section>] — project settings
 //   #/project/<projectId>/workspaces            — an old link to its Workspaces settings
 //   #/project/<projectId>/tasks[?view=board]    — an alias for the tracker
@@ -35,6 +36,7 @@
 
 import { appSettingsRoute, appSettingsSection } from "./appSettingsRoute.js";
 import { dashboardHash, dashboardPlace, devicePage } from "./deviceDashboardRoute.js";
+import { PAGE_TAB } from "./projectPages/route.js";
 import { PROJECT_SETTINGS, isProjectSettings, projectSettingsSection } from "./projectSettingsRoute.js";
 import { currentId } from "./renamedIds.js";
 import { parseReviewRoute, reviewRoutePath, reviewRouteQuery } from "./taskReviewSelection.js";
@@ -421,6 +423,7 @@ function insideProject(projectId, parts) {
 }
 
 function extraProjectFace(projectId, collection, section) {
+  if (collection === PAGE_TAB && section) return { ...projectPage(projectId, PAGE_TAB), pageId: section };
   if (collection === LEGACY_WORKSPACES_TAB) return extraProjectFace(projectId, PROJECT_SETTINGS, "workspaces");
   if (collection !== PROJECT_SETTINGS) return null;
   const route = projectPage(projectId, PROJECT_SETTINGS);
@@ -537,10 +540,11 @@ const tasksViewPairs = (route, standing = TASKS_TAB) => {
   return [["view", ""]];
 };
 
-/// Tasks is the project default and writes no path. The checkout faces and
-/// settings write their own names.
+/// Tasks is the project default and writes no path. The checkout faces,
+/// settings and pages write their own names.
 function projectTabPath(route) {
   if (isProjectSettings(route)) return route.section ? `/settings/${projectSettingsSection(route.section)}` : "/settings";
+  if (route.tab === PAGE_TAB && route.pageId) return `/${PAGE_TAB}/${encode(route.pageId)}`;
   return BRANCH_TABS.has(route.tab) ? `/${route.tab}` : "";
 }
 

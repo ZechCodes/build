@@ -41,6 +41,7 @@ it("keeps historical drafts and anchors and disables older verdicts when a new p
   const sent = deferred();
   const callRpc = vi.fn((method, params) => {
     if (method === 'tasks.comment') { sent.resolve(params); return new Promise(() => {}); }
+    if (method === 'tasks.get') return Promise.resolve({ task: { id: 'task-1' }, timeline: [] });
     return new Promise(() => {});
   });
   await mount(callRpc);

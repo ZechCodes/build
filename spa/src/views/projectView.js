@@ -6,7 +6,7 @@ import { projectIsArchived } from "../core/archivedProjectModel.js";
 // Tasks, Changes and Files share the project's rail. Files mounts the same
 // explorer as the workspace surface, over the source directories workspaces
 // are cut from. Each face rewrites its URL without remounting the agent rail.
-// Settings stands at the rail's foot and holds the project's workspaces
+// Settings stands last among them and holds the project's workspaces
 // (views/projectWorkspaces.js, #403).
 
 import { $ } from "../dom.js";

@@ -2,7 +2,7 @@ import { mountArchivedProjectView } from "../core/archivedProjectView.js";
 // A workspace is a durable root containing one or more registered source
 // directories. Directory selection scopes Files and Changes; the console stays
 // scoped to the workspace, so navigating between directories or refs never
-// replaces its server sessions. The rail down the left edge is the workspace's
+// replaces its server sessions. The header row is the workspace's
 // navigation — Changes, Files, Tasks, Settings (core/workspaceRail.js) — and
 // stands on the route alone.
 

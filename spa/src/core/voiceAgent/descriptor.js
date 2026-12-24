@@ -32,6 +32,16 @@ function matchedVoiceGreeting(opening, greeting) {
   return tools ? { ...accepted, tools } : accepted;
 }
 
+/** What a greeting offers over the peer connection that carried it. There is no
+ * Opening to compare with: the greeting is sealed to this session, and the
+ * voice channel belongs to the same peer. */
+export function voicePeerSupport(greeting) {
+  const descriptor = greeting?.voice_datachannel;
+  if (descriptor?.version !== 1 || descriptor.protocol !== VOICE_PROTOCOL) return null;
+  const offered = voiceGreetingSupport(greeting);
+  return offered && greeting.capabilities.includes(VOICE_TOOLS_CAPABILITY) ? { ...offered, tools: true } : offered;
+}
+
 export function voiceWebSocketUrl(origin, callerOrigin) {
   const bridge = canonicalBridgeOrigin(origin);
   const caller = new URL(canonicalBridgeOrigin(callerOrigin));

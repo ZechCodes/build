@@ -108,7 +108,7 @@ function followProvider(current, recheck, provider) {
   function remember() {
     const context = knownDeviceContext(device);
     const greeting = captureDeviceGreeting(context);
-    if (!greeting || context.session?.transport !== "http") return;
+    if (!greeting || !context.session) return;
     void rememberVoiceControls(device, context.session.voiceSupport?.(), () => current() && greeting.current());
   }
 
@@ -127,13 +127,18 @@ function followProvider(current, recheck, provider) {
   return () => { stopHttp(); stopDevices(); stopGreeting(); stopCache?.(); };
 }
 
+/** Who besides the device can read voice on each kind of connection. */
+const reachedOver = {
+  http: ({ origin, source }) => ({ hostname: new URL(origin).hostname, trust: source === "hosted" ? "hosted" : "personal" }),
+  webrtc: () => ({ trust: "device" }),
+};
+
 function destinationFor(deviceId, model) {
   if (!deviceId || !model) return null;
   const label = deviceNameOf(App.devices, deviceId);
   const selection = deviceTransportFor(deviceId);
-  if (!label || selection.kind !== "http") return null;
-  return Object.freeze({ deviceId, label, model, transportKey: selection.key,
-    hostname: new URL(selection.origin).hostname, trust: selection.source === "hosted" ? "hosted" : "personal" });
+  const reached = label && reachedOver[selection.kind]?.(selection);
+  return reached ? Object.freeze({ deviceId, label, model, transportKey: selection.key, ...reached }) : null;
 }
 
 const sameDestination = (first, second) => first && second

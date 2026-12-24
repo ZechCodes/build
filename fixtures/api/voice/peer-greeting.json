@@ -1,0 +1,5 @@
+{
+  "capabilities": ["voice.duplex.v1", "voice.tools.v1"],
+  "voice": { "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "controls": 2 },
+  "voice_datachannel": { "version": 1, "protocol": "build.voice.v1" }
+}

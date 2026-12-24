@@ -405,7 +405,8 @@ const sourceFingerprintParts = {
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
-  "connection.js": ["330c9711", "0dea7d7f", "9052d206", "5e1656b4", "654c193c", "7962340a", "9480ce21", "cbd19ff7"],
+  // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
+  "connection.js": ["19775e1b", "ec5bb2df", "8230a50d", "797a9dba", "a5b00b2b", "58e6ef4c", "967ca2bb", "0c93d276"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -525,7 +526,8 @@ const sourceFingerprintParts = {
   // #241: device_metrics joins the operations an older opening may omit; dispatch is unchanged.
   // #276: metrics history, project activity and disk use join the operations an older opening may omit; dispatch is unchanged.
   // #344 adds optional snooze operations. The Voice Opening gates tool definitions on support.
-  "core/httpSession.js": ["0cc6bf91", "8aca2cb2", "9e55d303", "b8c85b76", "98dcb31e", "52149d14", "645377dc", "df2d56c7"],
+  // #1909: one-voice-at-a-time moved to soleVoice.js; resources are unchanged.
+  "core/httpSession.js": ["86586c07", "e2d1d0b4", "b083be73", "1a0da1fe", "3741db3f", "4139449e", "a9ac85a1", "b91329f3"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -568,7 +570,8 @@ const sourceFingerprintParts = {
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],
   "core/pathProbe.js": ["1518fd69", "692eec10", "f8018014", "c81c6ee1", "4edda84e", "efee05d6", "472437de", "73c96fea"],
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],
-  "core/peerLink.js": ["07cce688", "624c9a99", "9dd6a3d4", "77c8ff8f", "5a325998", "0a67eee0", "a0793c5f", "d8d0e597"],
+  // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
+  "core/peerLink.js": ["5e5d7e8e", "f37c5c05", "b61c695e", "d2bf7059", "b5a26e01", "a44753aa", "10d98108", "0e6618a9"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
   "core/projectAgentSetting.js": ["cf7d410a", "f3bc1eb4", "1b4e7833", "9dc4cf50", "23b01280", "01636e27", "72e8edb1", "e4a7e379"],
@@ -620,7 +623,8 @@ const sourceFingerprintParts = {
   "core/taskSecretRevocation.js": ["86589835", "2a043f37", "e1800035", "f40e5bc5", "31ec25b3", "07a5d84c", "b65c9721", "82dc7c15"],
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
-  "core/session.js": ["99adaf5f", "1037837b", "6377470b", "a567ee9e", "5cc0a875", "997b78ac", "93eb90e3", "2704d6a7"],
+  // #1909: voice over the peer's own channel; no RPC method or push is involved.
+  "core/session.js": ["7b32e809", "38d46fae", "cb3e5f25", "fa3ff8b2", "15511be0", "0ebeb540", "7ff9484a", "aebdbeef"],
   "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
@@ -703,13 +707,15 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
-  "core/voiceAgent/descriptor.js": ["c57b0524", "d148696c", "50dd9237", "06408561", "43b2691d", "6af4595f", "670f6674", "9283f15f"],
+  // #1909: reads the WebRTC greeting's voice marker; no method.
+  "core/voiceAgent/descriptor.js": ["68b8b8a4", "265596ad", "12b55e6e", "891435c4", "1d556604", "395dbd91", "688eaa18", "79d56330"],
   "core/voiceAgent/actionTools.js": ["37553c00", "8de17c3f", "3a098b25", "6cc64329", "155a8bea", "dffc2c27", "fcc04e42", "bb745ad3"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
   "core/voiceAgent/readTools.js": ["ba016e0e", "2df354f7", "8cff9e85", "052f820b", "a503e0cf", "4ea618b3", "a8be9f11", "5c990977"],
   "core/voiceAgent/toolFrames.js": ["3d1d12dd", "593b6326", "18828d42", "b93f571f", "2343e37d", "d0ed29a9", "5ac41c4d", "f3026b9a"],
-  "core/voiceAgent/wss.js": ["39604463", "ab2803ab", "138a81b0", "7b4a5243", "244bf65c", "5091fc81", "60940cc2", "fc221e11"],
+  // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["2c7dacd8", "94ca4331", "d43eb1c5", "dbbb846f", "e896e8c5", "54b238ba", "0da8d5d8", "2f07301e"],
   "core/watchedTaskFollower.js": ["e5e2585d", "426d9de6", "7bdb15c1", "57617a7c", "d37cf8af", "890248df", "5a8d3034", "e6ab6c05"],
   "core/watchSetting.js": ["550f0da2", "883ae225", "24fd912e", "e669ffb0", "c1d76f0b", "3879059c", "c35a16c8", "8d6065c6"],
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],

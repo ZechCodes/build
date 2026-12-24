@@ -24,6 +24,7 @@ import { createPathProbe, PATH_PROBE_EVENT, PING_TIMEOUT_MS } from "./pathProbe.
 import { peerHeardAt } from "./pathLiveness.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { createBridgeEpoch, endedOpeningError } from "./bridgeEpoch.js";
+import { createSessionVoice } from "./voiceAgent/sessionVoice.js";
 
 export { DEFAULT_RPC_TIMEOUT_MS };
 
@@ -161,6 +162,8 @@ export async function openSession({
    *  because it names the session the rendezvous has not minted yet; declared
    *  here so the teardowns above can reach it. */
   let pathProbe = null;
+  /** Voice over this session's peer (voiceAgent/sessionVoice.js). */
+  let voice = null;
   /** Whether this session's peer is renegotiating (`watchRecovery`). Nothing
    *  says so until the caller has opened a peer link and handed it over, and a
    *  session with no link is a session nothing is putting right. */
@@ -171,6 +174,7 @@ export async function openSession({
     if (severed) return;
     severed = true;
     greetingGate.end();
+    voice?.end();
     pathProbe?.stop();
     const gone = new Error("your device went offline");
     rpc?.fail(gone);
@@ -207,6 +211,7 @@ export async function openSession({
   });
   rpc.onPush(onPush);
   takeSignalingWire(minted);
+  voice = createSessionVoice({ codec: createVoiceCodec({ minted, transport, deviceId }), bridgeEpoch, deviceId, sessionId: minted.sessionId });
 
   /**
    * Is the wire still there? Asked when a call burned its whole path deadline.
@@ -283,7 +288,15 @@ export async function openSession({
     sessionId: minted.sessionId,
     peerBinding: createSessionPeerBinding({ minted, transport, deviceId }),
     bridgeEpoch,
-    acceptGreeting: (greeting, options) => bridgeEpoch.acceptGreeting(greeting, options),
+    acceptGreeting: (greeting, options) => {
+      if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
+      voice.greeted(greeting);
+      return true;
+    },
+    voiceSupport: voice.voiceSupport,
+    openVoice: voice.openVoice,
+    /** Offer voice on the peer link this session rides. */
+    carryVoice: voice.carry,
     onWriteFrame: (fn) => rpc.onWriteFrame(fn),
     rawCall,
     /** The raw rpc through the installed adapter, when there is one: every
@@ -397,6 +410,7 @@ export async function openSession({
     fail: (error) => {
       severed = true;
       greetingGate.end();
+      voice.end();
       pathProbe?.stop();
       carrierSwitch.fail(error);
       rpc.fail(error);
@@ -412,6 +426,7 @@ export async function openSession({
       carrierSwitch.close();
       severed = true;
       greetingGate.end();
+      voice.end();
       pathProbe?.stop();
       rpc.close(new Error("session closed"));
       signaling?.close(); // the rendezvous is the caller's; this lease on it is ours
@@ -431,6 +446,23 @@ function createSessionPeerBinding({ minted, transport, deviceId }) {
       if (negotiation >= Number.MAX_SAFE_INTEGER) throw new Error("peer negotiation generation exhausted");
       negotiation += 1;
       return negotiation;
+    },
+  });
+}
+
+/** The same credentials for the voice channel, which carries no RPC. */
+function createVoiceCodec({ minted: { sessionId, sessionKeyB64 }, transport, deviceId }) {
+  return Object.freeze({
+    seal: (payload) => transport.encryptFrame({
+      sessionKeyB64,
+      outerFields: { session_id: sessionId, route_to: `device:${deviceId}` },
+      frameFields: { frame_type: "data", sender: "client", payload },
+    }),
+    async open(envelope) {
+      if (envelope?.session_id !== sessionId) throw new Error("a voice message for another session");
+      const { sender, frame_type, payload } = await transport.decryptEnvelope({ sessionKeyB64, envelope });
+      if (sender !== "device" || frame_type !== "data") throw new Error("a voice message from the wrong sender");
+      return payload;
     },
   });
 }

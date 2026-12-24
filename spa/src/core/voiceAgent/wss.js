@@ -156,18 +156,20 @@ function wireState({ onAudio, onCut, finish, controls, watchPlayback }) {
 }
 
 export async function openVoiceWebSocket({
-  url, issueTicket, createWebSocket, signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, tools, onToolCall, onToolRetired,
+  url, issueTicket, createWebSocket, signal, isCurrent, ...session
 }) {
   const ticket = await issueTicket(signal);
   if (signal?.aborted || !isCurrent()) throw new Error("scope_ended");
   if (typeof ticket !== "string" || !ticketShape.test(ticket)) badFrame();
   return attachVoiceSocket(
     createWebSocket(url, [VOICE_PROTOCOL, `ticket.${ticket}`]),
-    { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired },
+    { signal, isCurrent, ...session },
   );
 }
 
-function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut, onEnd, controls, tools, onToolCall, onToolRetired }) {
+/** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
+ * as one. Resolves once the bridge has created the session. */
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, tools, onToolCall, onToolRetired }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;

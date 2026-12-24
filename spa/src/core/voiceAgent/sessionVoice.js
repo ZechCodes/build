@@ -1,0 +1,54 @@
+import { httpFailure } from "../httpEndpoint.js";
+import { createPeerVoiceLine } from "../peerVoiceLine.js";
+import { voicePeerSupport } from "./descriptor.js";
+import { openPeerVoice } from "./peerVoice.js";
+import { createSoleVoice } from "./soleVoice.js";
+
+/**
+ * Voice for a session whose peer connection carries it: what `httpSession`
+ * offers for an HTTPS Opening, over the peer's own voice channel.
+ *
+ * It ends with anything that could put a different bridge process or peer
+ * behind the channel. The app and terminal channels never learn of it.
+ */
+export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) {
+  const sole = createSoleVoice();
+  let accepted = null;
+  let link = null;
+  let line = null;
+
+  const available = () => link && !link.recovery.snapshot().recovering && (line?.usable() ?? true);
+  const voiceSupport = () => (accepted && available() ? accepted : null);
+
+  return {
+    voiceSupport,
+    async openVoice(options) {
+      const support = voiceSupport();
+      if (!support) throw httpFailure("voice_unavailable");
+      return sole.open(options, (session) => {
+        line ??= createPeerVoiceLine({ channel: link.voiceChannel(), codec });
+        return openPeerVoice({
+          line, deviceId, sessionId, bridgeEpoch: bridgeEpoch.current()?.bridge_epoch,
+          signal: session.signal, isCurrent: session.isCurrent,
+          tools: support.tools ? session.tools : undefined, controls: support.controls === 2,
+          onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
+          onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,
+        });
+      });
+    },
+    /** Take the peer link this session rides. */
+    carry(carrying) {
+      link = carrying;
+      link.recovery.subscribe(({ recovering }) => { if (recovering) sole.retire(); });
+    },
+    greeted(greeting) {
+      sole.retire();
+      accepted = voicePeerSupport(greeting);
+    },
+    /** The session ended. */
+    end() {
+      sole.retire();
+      accepted = null;
+    },
+  };
+}

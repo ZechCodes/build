@@ -107,7 +107,8 @@ use std::collections::BTreeSet;
 /// 3.66.0 adds typed announcements to the authorized Voice WSS Opening (#1893).
 /// 3.67.0 adds Voice over WebRTC to a verified peer's greeting (#1909).
 /// 3.68.0 adds a project's published pages and versioned assets (#410).
-/// 3.69.0 lets Voice start with a map of what Build holds, `voice.context.v1` (#1941).
+/// 3.69.0 lets Voice start with a map of what Build holds, `voice.context.v1` (#1941),
+/// and answers speech the model ignored when the user asks for it (#1969).
 pub const API_VERSION: &str = "3.69.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the

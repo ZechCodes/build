@@ -38,6 +38,8 @@ enum ClientBody {
     Item { item: ClientItem },
     #[serde(rename = "build.context")]
     StartingMap(StartingMap),
+    #[serde(rename = "build.answer")]
+    Answer { id: u64 },
 }
 
 #[derive(Deserialize)]
@@ -82,6 +84,9 @@ pub(super) enum ClientFrame {
     ToolResult(ToolResult),
     Announcement(Announcement),
     StartingMap(StartingMap),
+    Answer {
+        id: u64,
+    },
 }
 
 #[derive(Serialize)]
@@ -115,6 +120,10 @@ pub(super) enum ServerFrame<'a> {
     },
     #[serde(rename = "build.resumed")]
     Resumed { generation: u64, turn: u64 },
+    #[serde(rename = "build.speech_ignored")]
+    SpeechIgnored { id: u64, spoken: bool },
+    #[serde(rename = "build.speech_resumed")]
+    SpeechResumed,
     #[serde(rename = "heartbeat")]
     Heartbeat,
     #[serde(rename = "error")]
@@ -174,6 +183,7 @@ impl Wire {
             ClientBody::Heartbeat {} => ClientFrame::Heartbeat,
             ClientBody::Item { item } => item.validate()?,
             ClientBody::StartingMap(map) => ClientFrame::StartingMap(map.validate()?),
+            ClientBody::Answer { id } => ClientFrame::Answer { id },
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

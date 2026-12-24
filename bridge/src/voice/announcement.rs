@@ -89,6 +89,11 @@ impl Prompting {
         self.source = Source::Requested;
     }
 
+    /// Asking for an answer counts as speaking.
+    pub(super) fn user_asked(&mut self) {
+        self.source = Source::User;
+    }
+
     pub(super) fn turn_began(&mut self, turn: u64) {
         self.unprompted_turn = match self.source {
             Source::User => None,

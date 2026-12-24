@@ -77,7 +77,7 @@ are still open. The account-scoped preference in
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map uses 3.69.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0, spoken updates use 3.66.0, Voice over WebRTC uses 3.67.0 and the starting map and answers to ignored speech use 3.69.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -305,7 +305,7 @@ the full interface after V1. The proof needs only setup, PCM, interruption, comp
 | --- | --- |
 | Session | `session.created` advertises the selected profile. Send `session.update` once with fixed rates, instructions and permitted schemas. `session.updated` confirms effective configuration before any input. `error` carries a bounded code, scope, retryability and terminal flag. `session.close` is idempotent. |
 | Flow and Hold | `build.hold` sets output generation and Hold even while idle. Suppress delivery until `build.resumed`. `build.reset` replaces the model socket under the live slot with a fresh stream ID and setup. |
-| Input | `input_audio_buffer.append`, `build.input_gate` (open, silent, generation), `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` on the input clock. Optional `conversation.item.input_audio_transcription.completed` only on verified support. |
+| Input | `input_audio_buffer.append`, `build.input_gate` (open, silent, generation), `input_audio_buffer.speech_started` and `input_audio_buffer.speech_stopped` on the input clock. `build.speech_ignored` reports speech the model ignored, `build.answer` asks for its answer and `build.speech_resumed` says the user speaks again. Optional `conversation.item.input_audio_transcription.completed` only on verified support. |
 | Context and announcements | `conversation.item.create` with a bounded typed user item, then `response.create` when idle. `build.context` identifies the requested revision, purpose, deduplication ID and accepted/deferred/unsupported status. Immutable providers can answer a context read via a function result. |
 | Output | `response.created`, `response.output_item.added` and `response.output_audio.delta` bind contiguous source spans to response, item, part and turn. `response.output_audio_transcript.delta` and `response.output_audio_transcript.done` are speculative until aligned. `response.output_audio.done` ends the sample range. `response.done` ends generation independently of playout. |
 | Interruption | `build.stop_requested` targets one turn. `build.played` reports cumulative position and confidence. `conversation.item.truncate` carries final item, part and floored milliseconds, with Build sample count and reason. Map `response.cancel` where supported. `build.settled` reports aligned, estimated or reset-required. |

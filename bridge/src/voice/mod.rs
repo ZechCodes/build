@@ -6,12 +6,15 @@ mod controls;
 mod edgeinstant;
 mod endpoint;
 mod output;
+mod passed_over;
 mod plain_json;
 mod slot;
 mod starting_map;
 mod tools;
 mod wire;
 
+#[cfg(test)]
+mod ignored_speech;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -37,6 +40,7 @@ use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
 use endpoint::Endpoint;
 use output::Output;
+use passed_over::Ignored;
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
 use starting_map::StartingMap;
@@ -376,6 +380,9 @@ impl Flow {
                 if self.controls.set_input_gate(open) {
                     self.heartbeat = Instant::now();
                 }
+                if open {
+                    provider.input_opened();
+                }
                 Ok(())
             }
             ClientFrame::Interrupt { turn, samples } => {
@@ -393,6 +400,10 @@ impl Flow {
             ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Announcement(line) => self.announce(peer, input, provider, &line).await,
             ClientFrame::StartingMap(map) => describe(peer, input, &map).await,
+            ClientFrame::Answer { id } => {
+                provider.ask_for_answer(id);
+                Ok(())
+            }
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -404,7 +415,7 @@ impl Flow {
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
-        provider: &ProviderOutput,
+        provider: &mut ProviderOutput,
         held: bool,
         (turn, samples): (u64, u64),
         generation: u64,
@@ -413,6 +424,8 @@ impl Flow {
         if held {
             self.local_cut(peer, input, provider, turn, samples).await?;
             self.retire_through(peer, u64::MAX).await?;
+            provider.withdraw_answer();
+            end_wait(input, provider).await?;
         } else if turn != 0 || samples != 0 {
             return Err(Failure::Protocol);
         }
@@ -456,7 +469,7 @@ impl Flow {
         provider: &mut ProviderOutput,
         line: &Announcement,
     ) -> Result<(), Failure> {
-        if self.controls.held || provider.user_is_speaking() || self.is_replying(provider) {
+        if provider.answer_is_asked() || !self.can_ask_for_reply(provider) {
             return Ok(());
         }
         peer.check()?;
@@ -465,8 +478,31 @@ impl Flow {
         Ok(())
     }
 
+    /// Have the model answer the speech it passed over, once it can take the
+    /// request: a request sent during a reply would be lost.
+    async fn answer<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &mut ProviderOutput,
+    ) -> Result<(), Failure> {
+        if !provider.answer_is_asked() || !self.can_ask_for_reply(provider) {
+            return Ok(());
+        }
+        peer.check()?;
+        for _ in 0..provider.answering() {
+            input.request_reply().await?;
+        }
+        Ok(())
+    }
+
+    fn can_ask_for_reply(&self, provider: &ProviderOutput) -> bool {
+        !self.controls.held && !provider.user_is_speaking() && !self.is_replying(provider)
+    }
+
     fn is_replying(&self, provider: &ProviderOutput) -> bool {
         provider.current_interruption().is_some()
+            || provider.awaits_results()
             || self.output.next_at().is_some()
             || self.cut.is_some()
             || self.calls.next_deadline().is_some()
@@ -606,6 +642,13 @@ impl Flow {
                 turn,
                 cancelled: true,
             } => self.retire_through(peer, turn).await,
+            ProviderEvent::Ignored(Ignored { id, spoken }) => {
+                peer.send(ServerFrame::SpeechIgnored { id, spoken }).await
+            }
+            ProviderEvent::SpeechResumed => peer.send(ServerFrame::SpeechResumed).await,
+            ProviderEvent::Finished {
+                cancelled: false, ..
+            } if self.controls.held => end_wait(input, provider).await,
             ProviderEvent::Finished {
                 cancelled: false, ..
             } => Ok(()),
@@ -660,6 +703,15 @@ impl Flow {
     }
 }
 
+/// Hold drops the calls in progress, so the results the model waits for will
+/// never come, and it can answer nothing else until it stops waiting.
+async fn end_wait(input: &mut ProviderInput, provider: &ProviderOutput) -> Result<(), Failure> {
+    if provider.waits_silently() {
+        input.cancel_reply().await?;
+    }
+    Ok(())
+}
+
 async fn truncate<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
@@ -681,6 +733,7 @@ async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     let mut flow = Flow::new();
     loop {
         peer.check()?;
+        flow.answer(peer, input, output).await?;
         tokio::select! {
             () = sleep_until(flow.heartbeat + LEASE) => return Err(Failure::Closed),
             () = at(flow.cut.as_ref().map(|cut| cut.deadline)) => return Err(Failure::SlowPeer),

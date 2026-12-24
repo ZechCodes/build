@@ -26,7 +26,7 @@ fn settings(rate: u64) -> Value {
     })
 }
 
-async fn send(socket: &mut WebSocketStream<TcpStream>, event: Value) {
+pub(crate) async fn send(socket: &mut WebSocketStream<TcpStream>, event: Value) {
     socket
         .send(tungstenite::Message::Text(event.to_string()))
         .await
@@ -238,7 +238,7 @@ async fn assistant(socket: &mut WebSocketStream<TcpStream>) {
     begin_assistant(socket, 1).await;
 }
 
-async fn begin_assistant(socket: &mut WebSocketStream<TcpStream>, turn: u64) {
+pub(crate) async fn begin_assistant(socket: &mut WebSocketStream<TcpStream>, turn: u64) {
     send(
         socket,
         json!({"type":"response.output_item.added","turn":turn,"response_id":format!("resp_{turn}"),"output_index":0,

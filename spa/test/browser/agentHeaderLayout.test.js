@@ -10,6 +10,20 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await session?.close(); });
 
+/** Give a page that already stands a left safe area. The override reaches the
+ *  page some frames after the command answers, so wait for the page to see it. */
+async function setLeftInset(page, cdp, inset) {
+  await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
+  await page.waitForFunction((expected) => {
+    const probe = document.createElement("div");
+    probe.style.paddingLeft = "env(safe-area-inset-left, 0px)";
+    document.body.append(probe);
+    const seen = getComputedStyle(probe).paddingLeft;
+    probe.remove();
+    return seen === `${expected}px`;
+  }, inset);
+}
+
 // The chat's head on a phone (#1661): the conversation is a face of the
 // floating panel, so its head starts with Back. Since #1720 the chat takes the
 // whole screen over the toolbar, and the head ends with an X that closes the
@@ -23,7 +37,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
       expect(await page.locator(".rail-head .pinbtn").count()).toBe(0);
       if (!directory) await page.locator("#dir-rail").evaluate((rail) => rail.replaceChildren());
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
+      await setLeftInset(page, cdp, inset);
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const facts = await page.evaluate(() => {
         const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
@@ -66,7 +80,7 @@ for (const kind of ["project", "workspace"]) for (const directory of [true, fals
       expect(facts).toMatchObject({ layout: "workspace", face: "detail", open: true });
       expect(facts.name).toBeGreaterThanOrEqual(40);
       expect(facts.controlsInHead).toBe(true);
-      expect(facts.inbox).toBe(21.5 + (directory ? 0 : inset));
+      expect(facts.inbox).toBe(21.5 + inset);
       expect(facts.panelLeft).toBe(0);
       expect(facts.panelRight).toBeLessThanOrEqual(390);
       expect(facts.panelTop).toBe(0);
@@ -106,7 +120,7 @@ for (const width of [320, 390, 1280]) for (const directory of [true, false]) for
       await mountAgentHeader(page, basePath);
       if (!directory) await page.locator("#dir-rail").evaluate((rail) => rail.replaceChildren());
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: inset } });
+      await setLeftInset(page, cdp, inset);
       // A phone's chat covers the page (#1720); its X gives the page back.
       if (width <= 520) await page.locator(".rail-head [data-panel-close]").click();
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));

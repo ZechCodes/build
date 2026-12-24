@@ -4,7 +4,7 @@
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
@@ -27,7 +27,20 @@ export function agentMenuShellHtml(group, query) {
     </div>`;
 }
 
-const PROJECT_HEADING = { key: "project-agents", html: '<div class="tb-group tb-agents-heading"><strong class="mt">Project agents</strong></div>' };
+/** What `data-new-agent` says for the project; a workspace's says its key. */
+export const PROJECT_OWNER = "project";
+
+function newAgentLink(owner, { name, newAgentRoute }) {
+  const label = esc(`Add an agent to ${name}`);
+  return `<a class="tb-row-icon" data-new-agent="${esc(owner)}" href="${esc(hashFromRoute(newAgentRoute))}"
+      aria-label="${label}" title="${label}">${ICON_PLUS}</a>`;
+}
+
+/** The project's heading, which stands without agents too: its + starts the first. */
+function projectHeading(project) {
+  const add = project ? newAgentLink(PROJECT_OWNER, project) : "";
+  return { key: "project-agents", html: `<div class="tb-group tb-agents-heading"><strong class="mt">Project agents</strong>${add}</div>` };
+}
 
 function agentState(agent) {
   if (agent.working) return "Working";
@@ -41,13 +54,20 @@ function agentEntry(agent) {
       <span class="md">${agentState(agent)}</span></a>` };
 }
 
+/** Ready is how a workspace is expected to be, so only another state is said. */
+const statusHtml = ({ status, statusText }) => (status === "ready" || !statusText ? ""
+  : `<span class="md" title="${esc(statusText)}">${esc(statusText)}</span>`);
+
+const currentMark = `<span class="tb-current">Current <span aria-hidden="true">${ICON_CHECK}</span></span>`;
+
 function workspaceEntry(group) {
-  const state = group.current ? `Current <span aria-hidden="true">${ICON_CHECK}</span>` : esc(group.statusText);
+  const open = esc(`Open workspace ${group.name}`);
   return { key: `workspace:${group.key}`, html: `<div class="tb-workspace-group${group.current ? " current" : ""}">
-      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span></span>
-      <span class="md">${state}</span>
-      <a class="tb-workspace-open" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
-        aria-label="${esc(`Open workspace ${group.name}`)}"${group.current ? ' aria-current="page"' : ""}>Open</a></div>` };
+      <span class="mi-line identity-line"><span class="tb-workspace-icon" aria-hidden="true">${workspaceIcon}</span><span class="tb-workspace-text"><span class="mt" title="${esc(group.name)}">${esc(group.name)}</span>${statusHtml(group)}</span></span>
+      ${group.current ? currentMark : ""}
+      <a class="tb-row-icon" data-workspace="${esc(group.key)}" href="${esc(group.hash)}"
+        aria-label="${open}" title="${open}"${group.current ? ' aria-current="page"' : ""}>${ICON_ARROW_RIGHT}</a>
+      ${group.newAgentRoute ? newAgentLink(group.key, group) : '<span class="tb-row-icon"></span>'}</div>` };
 }
 
 const groupEntries = (group) => [workspaceEntry(group), ...group.agents.map(agentEntry)];
@@ -77,14 +97,16 @@ function noteEntries({ hiddenMatches }, rows, context) {
 
 /**
  * `model` as list entries. `searching` opens the Finished fold, as
- * `finishedOpen` does; `listed` says the project's workspaces have been read.
+ * `finishedOpen` does; `listed` says the project's workspaces have been read,
+ * and `project` is the menu's own, as `{ name, newAgentRoute }`.
  */
-export function agentMenuEntries(model, { searching, finishedOpen, listed }) {
+export function agentMenuEntries(model, { searching, finishedOpen, listed, project }) {
   const { projectAgents, active, finished } = model;
   const rows = [
-    ...(projectAgents.length ? [PROJECT_HEADING, ...projectAgents.map(agentEntry)] : []),
+    ...projectAgents.map(agentEntry),
     ...active.flatMap(groupEntries),
     ...finishedEntries(finished, searching || finishedOpen),
   ];
-  return [...rows, ...noteEntries(model, rows, { searching, listed })];
+  const headed = projectAgents.length || (project && !searching);
+  return [...(headed ? [projectHeading(project)] : []), ...rows, ...noteEntries(model, rows, { searching, listed })];
 }

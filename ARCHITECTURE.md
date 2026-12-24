@@ -256,7 +256,7 @@ Modules are declared in `bridge/src/lib.rs`. The main groups (paths relative to 
 | --- | --- |
 | RPC and state | `app.rs` + `app/` (`AppState`, `app/rpc.rs` dispatch, one submodule per area: `board`, `captures`, `checkout_counts`, `config`, `conversations`, `git`, `tasks`, `projects`, `rtc`, `runs`, `runtime`, `tracker`, `updates`, `watchers`, `workspaces`, `worktrees`) |
 | Wire contract | `api/` (`API_VERSION`, capabilities, `ApiError`), `api/v1/` (typed verbs, one file per family) |
-| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs` |
+| Transport | `carrier.rs` + `carrier/` (relay socket or DataChannel adapters), `execution.rs` + `execution/` (shared admission, workers, caller authority and output bindings), `transport.rs` (E2EE), `relay.rs` (relay client), `rtc.rs` + `rtc/` (WebRTC peer, ICE policy, chunking), `liveness.rs`, `presence.rs`, `reachability.rs`, `device_authority.rs` |
 | Push | `changes.rs` (`ChangeBus`) |
 | Persistence | `store.rs` + `store/` (SQLite), `identity.rs`, `workspace.rs` (manifests) |
 | Checkouts | `worktree.rs` + `worktree/` (`WorktreeManager`), `isolation/` (git worktree, Rift, plain copy), `lifecycle/`, `watch.rs`, `diff.rs` + `diff/`, `gitgui/`, `git_process.rs` |
@@ -1646,10 +1646,24 @@ runtime that starts them.
 
 - **Presence** (`bridge/src/presence.rs`): a device-signed heartbeat to
   skriftapp's `/api/devices/heartbeat` every 30 s (`HEARTBEAT_INTERVAL`), sent
-  only while the relay socket is authenticated (`bridge/src/reachability.rs`).
+  while the relay socket is authenticated (`bridge/src/reachability.rs`) or a
+  WebRTC peer is held. Holding a peer never marks the device as reachable in
+  `Reachability`, but the api counts every accepted beat, so while only the
+  relay is down the account's device list still shows the device as Online.
   `Reachability` is a watch channel, and the beat also goes out the moment the
   socket becomes authenticated, so a just-started or reconnected bridge is
   online within a second rather than an interval (#321).
+- **Device authority** (`bridge/src/device_authority.rs`): one state shared by
+  the heartbeat, which reports each answer to it, and `SessionPeers`, which acts
+  on it (#1929). The api's exact refusal, a 401 whose detail is
+  `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
+  read by both test suites), ends every peer at once: the device was revoked, or
+  its account disabled or removed. Every other failure, another 401 included,
+  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
+  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
+  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
+  is final, whoever closes it: an offer still waiting on it is refused too, and
+  never rebuilds the connection.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.
@@ -1886,8 +1900,11 @@ Recovery after restart requires fresh verification and a new Opening.
 ### Experimental Voice WebSocket
 
 The dev bridge mounts voice only when its state root contains an enabled,
-owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
-the desktop header and in the phone tray. The account opts in and selects its
+owner-only `voice.json` for EdgeInstant. The file names either a loopback
+`port` or a `socket`. Before every connection to a socket the bridge checks that
+it and its folder belong to the bridge's account and are closed to all others.
+Programs under the same account can still open it. Dev Chromium has voice
+controls at the desktop header and in the phone tray. The account opts in and selects its
 inference device and model in App settings → Voice agent. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
 its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
@@ -3601,10 +3618,28 @@ until the M2.2 consumer.
 
 `retention` in the persisted device config defaults to
 `{"enabled":true,"min_messages":50,"max_messages":100,"window_days":7}`.
-For each conversation, keep the newest N messages, where N is the number
-from the last seven days clamped to 50–100. Fewer than 50 total messages all
-survive. Activity survives at and after the oldest kept message's creation
-sequence. Tasks, task comments and reviews are independent and never pruned.
+For each conversation, keep the newest N chat turns, where N is the number
+from the last seven days clamped to 50–100. Everything at and after the oldest
+kept turn's creation sequence survives with it: activity, notices and handoffs.
+A conversation holding fewer than N chat turns is not pruned at all, so one an
+agent rarely posts to can grow past any message count.
+Tasks, task comments and reviews are independent and never pruned.
+
+A chat turn is a message the user wrote, or one an agent posted to its thread
+with `post_thread_message`. Build's notices, task assignments and task notices,
+messages between agents, task-action lines, plan-stage announcements and failure
+reports Build writes on an agent's side count toward neither the window nor N.
+`post_thread_message` records `thread_post: true` on the message. Agent messages
+from before that marker count only when they carry no outcome, completion source,
+link, recipient or task action. An old Complete looks like a failure Build
+reported, so it is not counted; while N is below the maximum, one from the last
+seven days still holds the floor (`UNCLEAR_AGENT_POST_SQL`). Every other producer
+of an agent message leaves its own mark, which a test on the callers enforces.
+`CHAT_TURN_SQL` in `store/schema.rs` is the counting rule. Partial indexes repeat
+both predicates, so planning never reads the notices between turns, and startup
+rebuilds an index when its definition changes. Paging has its own message index
+and never uses these rules.
+
 Invalid explicit config refuses startup rather than enabling a guessed policy.
 Changes to this config take effect after restart.
 
@@ -4915,8 +4950,8 @@ aside, rechecks Git and the checkout identity, and then deletes immediately.
 A save at the original path is outside that tree. Reclaim cannot preserve
 writes made through files opened before reclaim.
 
-**Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces tab
-asks for the rest: opening it calls `workspace.measure_sizes`, which queues a
+**Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces
+section of Project settings asks for the rest: opening it calls `workspace.measure_sizes`, which queues a
 walk per workspace and answers at once (`bridge/src/reclaim/sizes.rs`). A
 workspace already queued or being walked is not queued again, and a size
 measured within five minutes (`SIZE_REUSE_WINDOW`) is reused. The walker is
@@ -4930,13 +4965,12 @@ out of budget writes nothing, and the last size stands. After an automatic
 size walk uses up its budget, the sweep waits an hour before trying it again.
 Each repeated exhaustion in the same quiet period doubles the wait up to a
 day. The sweep still checks Git, activity and holds, and keeps the workspace
-`unmeasured` while a needed size walk is deferred. The Workspaces tab can
+`unmeasured` while a needed size walk is deferred. The Workspaces section can
 request a size during that wait. The delay is kept in memory and a successful
 size walk clears it. A sweep keeps whichever size was measured later
 (`LifecycleRecord::keep_newer_size`).
-In the SPA the tab asks each time it opens, whether from a link to it or
-from the Workspaces cell on the project's rail (`openTab` in
-`spa/src/views/projectView.js`), through `spa/src/core/workspaceSizes.js` (at
+In the SPA the section asks each time it opens
+(`spa/src/views/projectWorkspaces.js`), through `spa/src/core/workspaceSizes.js` (at
 once on a greeted machine that names the verb, else at its next greeting), and
 paints from the cache: the greeting writes whether the machine measures
 (`spa/src/core/workspaceSizeSupport.js`), and a row with no size yet shows a
@@ -6821,7 +6855,14 @@ gets the full notice and every other tracker gets the not-for-you words
 naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
 a current tracker's comment makes it that tracker's instead; a reply to the
 user's own comment stays the holder's. With the task user-held or unassigned,
-every tracker gets the full notice. Each recipient still gets one notice per
+every tracker gets the full notice. An agent's comment also says who else was
+told of it (`app/tracker/comment_audience.rs`): "user notified" when it
+mentions the user or they watch the task (a `notify_user` that starts that
+watch counts), and "agents notified" with the other agents this write's notice
+goes to, each by the name conversations use, plus its id when two share one.
+The line asks the reader not to announce or forward the comment to anyone
+notified. It is worked out when the comment is written and adds no notices.
+Each recipient still gets one notice per
 write through `post_from_build_and_wake`, with its session-generation check.
 `create_task` tracks by default, assignment tracks the assignee, and every
 other write tracks with `track: true` (`also_track` in
@@ -7244,6 +7285,8 @@ relay contract.
 7. Relay→app calls to `/internal/*` carry `X-Internal-Secret:
    $INTERNAL_API_SECRET`.
 8. The bridge posts a device-signed `POST /api/devices/heartbeat` every 30 s.
+   Its refusal ends the bridge's WebRTC connections (Device authority, under
+   [Relay and direct connection](#relay-and-direct-connection)).
 
 ### Update and install
 
@@ -7477,13 +7520,45 @@ transport lock; Node resolves the binding's dependencies from `transport/js`.
 | `spa/src/styles.css`, `spa/src/styles/*.css` | tokens and styles |
 | `spa/public/` | `theme-boot.js`, service worker, manifest, icons |
 
+### Header navigation
+
+`#view-head` in `spa/index.html` holds the breadcrumb toolbar and
+`nav#dir-rail`, the faces of the project or workspace on screen with its
+Settings. `spa/src/core/directoryRail.js` paints the navigation once, as one set
+of buttons, and the sheets choose its shape by container queries on the head's
+own width, so a docked panel counts and no script measures anything:
+
+| head width | navigation | breadcrumbs |
+| --- | --- | --- |
+| 760px and up | icons with labels | project and workspace names |
+| 560 to 760px | icons, named by tooltip and accessible name | the same |
+| under 560px | one trigger (`[data-rail-menu]`) opening `.dirmenu`, icons with labels | the project's name, or its icon beside the workspace's name |
+
+At 420px and under with a workspace open, the Agents button is an icon and caret
+so the workspace's name keeps its room. The project crumb stays a link at every
+width, named "Open project {name} · {machine}"; under 560px an open workspace
+hides the machine's chip with the project's name, and that name and the tooltip
+still say it. A phone's branch row with a split button hides the chip the same
+way. The desktop voice controls (`voice-agent.css`) share the row too: beside
+them the navigation is icons up to 1000px, and under 760px the project is its
+icon, Agents is its icon and the chip hides. `directoryRailMenu.js` owns the menu:
+opening, closing on a choice, Escape, an outside press or a wider head, and
+where focus goes. The list column's toggle stands at the navigation's end and
+hides where that column is a drawer. The shapes and widths are held by
+`spa/test/browser/headerNavigationLayout.test.js`.
+
 ### Project workspace surfaces
 
-The project view (`spa/src/views/projectView.js`) has Tasks, Changes, Files and
-Workspaces faces on one kept shell. Tasks remains project-wide and is the
-canonical project URL's default. Workspaces lists named child workspaces only;
-its lifecycle, size, filtering and Reclaim controls do not describe the original
-sources. The project has no synthetic workspace record. `projectRailState.js`
+The project view (`spa/src/views/projectView.js`) has Tasks, Changes and Files
+faces on one kept shell. Tasks remains project-wide and is the canonical project
+URL's default. The project's workspaces are managed in Project settings →
+Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
+`projectSettingsPage.js`), which lists named child workspaces only; its
+lifecycle, size, filtering, Done and Reclaim controls do not describe the
+original sources. `projectWorkspacesRoute` in `projectSettingsRoute.js` names
+that section for every caller, including **Manage** in the Agents menu, and
+`router.js` reads an old `/project/<id>/workspaces` link as the same place.
+Moving between workspaces stays in the Agents menu. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
 commit. Explicit links take precedence. The toolbar shows the project and workspace,
 and the task heading supplies the Tasks parent from the URL. The project breadcrumb
@@ -7542,7 +7617,7 @@ conversation and console. The project-worker rail is described below.
 
 The project and its project-hosted task pages share `console: {kind: "project"}`
 in `shell.js`. The bottom Console tray opens the existing console and never
-creates a shell; the project rail has no separate Terminal entry.
+creates a shell; the header navigation has no separate Terminal entry.
 `projectConsole.js` paints source-labelled tabs from each
 source's `terminals` cache record at device/project/source/captured-path addresses.
 Every source in the routed project requests realtime terminal delivery at
@@ -8180,7 +8255,14 @@ Words written beside a staged secret are never sent without it.
   lists at once. A sub-task's header shows a breadcrumb to its parent from the
   detail's cached `parent` digest. The timeline names `placed`,
   `subtask_added` and `subtask_finished` (`trackerSubtaskWords.js`), linking
-  the child, or the parent when the detail knows it. The Tasks pane's Later
+  the child, or the parent when the detail knows it. An addition reads "#4
+  added as subtask" with no actor. On the task page and in the task chat,
+  additions within two minutes of the first draw as one line
+  (`subtaskAdditionGroups.js`, `subtaskAdditionRender.js`) under the last one's
+  time, each number a link. A comment, another event, a different `later`, a new
+  day, the Unread line or a revision divider ends the group. Only the drawing is
+  grouped: the timeline's rows stay one per event, and the drawn line names
+  every row it stands for so read marks cover them all. The Tasks pane's Later
   tab (`trackerLaterView.js`, `trackerLaterRender.js`) lists the project's
   later items (`later`, open, not Done) newest first, each with its parent and
   a Promote that uses the same actions. It reads the `later: true` scoped list
@@ -8254,9 +8336,11 @@ Words written beside a staged secret are never sent without it.
   (`inboxGroups.js` `projectInboxGroups`), the Inbox keeps agent rows and
   active task rows only: a Done or Closed task leaves its project group and
   its count, selected or not, and stays in the status grouping's Done and
-  Closed groups. No Inbox row shows a last-activity time. Rows keep their
-  recency order, and a row without a badge or working mark gives the title
-  that space.
+  Closed groups. A snoozed task or agent leaves its project group and count
+  the same way (#420): the status grouping's Snoozed group and the project's own
+  pages still list it, and it returns when the snooze ends or is lifted. No Inbox row
+  shows a last-activity time. Rows keep their recency order, and a row without
+  a badge or working mark gives the title that space.
 - **Drafts and UI state are not replicas** (#206). `spa/src/core/localUiState.js`
   keeps unsent drafts, folds, menus and the other `ui-*` records in their own
   database, `build-ui` (`spa/src/core/localUiStore.js`), versioned apart from
@@ -9111,11 +9195,13 @@ errors; late replies cannot release replacement credits. Cache rendering and
 read coordination remain independent of these admission waits.
 
 `bridgeEpoch.js` accepts epoch/incarnation authority only from a current
-greeting. Before the first greeting, authenticated `rtc.ice` pushes and
-correlated bootstrap replies can reach the peer negotiation: its channels must
-open before `session.hello` can run. Other pushes, including `rtc.diagnostics`,
-retain the epoch guard. Once a greeting establishes authority, signaling also
-uses that guard. Application calls await the greeting, and every later
+greeting. Before the first greeting, authenticated `rtc.ice` and
+`rtc.diagnostics` pushes and correlated bootstrap replies can reach the peer
+negotiation: its channels must open before `session.hello` can run, and the
+bridge reports resolving the browser's name only once per ICE generation,
+usually before that greeting. The later retry for a direct path depends on that
+report. Other pushes retain the epoch guard. Once a greeting establishes
+authority, signaling also uses that guard. Application calls await the greeting, and every later
 app/terminal frame is fenced before correlation or push delivery. An unexpected UUID asks
 for a fresh greeting; it does not establish a newer epoch. Replacing an epoch
 settles unsent calls as `scope_ended` and handed-off calls as
@@ -9450,8 +9536,9 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
-| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the rail down the left edge (Changes, Files, Tasks, Settings) in `spa/src/core/workspaceRail.js` over `directoryRail.js`, mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
-| Project navigation | the rail down the left edge (Tasks, Changes, Files, Workspaces, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js`, mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
+| Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents and + links go through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
+| Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
+| Project settings and workspace management | `spa/src/views/projectSettingsPage.js`, one module per section beside it; the workspace list with its sizes, Done and Reclaim in `spa/src/views/projectWorkspaces.js` over `spa/src/core/projectPageModel.js`; `projectSettingsRoute.js` and `projectSettingsHistory.js` in `spa/src/core/` |
 | Changes and git | `spa/src/core/gitPane.js`, `gitRender.js`, `changesReview.js`, `changesModel.js`, `changesRender.js`, mounted from `spa/src/views/projectChanges.js` (original configured sources), `spa/src/views/workspaceChanges.js` (named workspace directories) and `spa/src/views/branchView.js`; project and workspace directory panes are kept while another stands, and hide/show suspends owned editors, dialogs, listeners and layout work while preserving drafts, scroll and cache subscriptions |
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
@@ -9687,8 +9774,9 @@ A collapsed project with unread activity on a matching unfinished conversation
 shows a dot in the existing margin and includes unread activity in the
 heading's accessible name.
 
-Both groupings show the same watched agent conversations and tasks after
+Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
+Project groups then leave out snoozed rows and finished tasks.
 Project groups sort those conversations by descending message time, retaining
 input order on ties and placing undated rows last. An activity update can
 reorder rows without moving their project. A workspace with multiple watched

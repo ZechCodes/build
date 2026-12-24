@@ -40,17 +40,16 @@ const geometry = (page) => page.evaluate(() => {
     return { x, width, right, center: x + width / 2 };
   };
   return {
-    toggle: box("#inbox-open svg"), directory: box("#dir-rail .dirtab svg"),
+    toggle: box("#inbox-open svg"), slotCenter: box("#view-head").x + parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inbox-open-slot")) / 2,
     button: box("#inbox-open"), badge: box(".inbox-open-count"),
     toolbar: box(".toolbar"), project: box(".tb-project"),
     toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
   };
 });
 
-function expectAligned({ toggle, directory, button, toolbarPadding, project, toolbar }, clearance = 48) {
+function expectAligned({ toggle, slotCenter, button, toolbarPadding, project, toolbar }, clearance = 48, inset = 0) {
   expect(toggle.width).toBeGreaterThan(0);
-  expect(directory.width).toBeGreaterThan(0);
-  expect(Math.abs(toggle.center - directory.center)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggle.center - slotCenter - inset)).toBeLessThanOrEqual(1);
   expect(toolbarPadding).toBe(`${clearance}px`);
   expect(project.x - toolbar.x).toBe(clearance);
   expect(project.x).toBeGreaterThan(button.right);
@@ -58,7 +57,7 @@ function expectAligned({ toggle, directory, button, toolbarPadding, project, too
 
 // Both grid arrangements, and both sides of the docking breakpoint.
 for (const width of [1280, 901, 900, 761, 760, 390]) {
-  it(`aligns the Workspace layout's inbox toggle with the directory icons at ${width}px`, async () => {
+  it(`aligns the Workspace layout's inbox toggle with the header's first cell at ${width}px`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountCollapsedShell(page, basePath);
       const beforeBadge = await geometry(page);
@@ -79,11 +78,11 @@ for (const width of [1280, 901, 900, 761, 760, 390]) {
   });
 }
 
-it("keeps the toggle centered when the shared rail and toggle sizes change", async () => {
+it("keeps the toggle centered when the shared slot and toggle sizes change", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountCollapsedShell(page, basePath);
     await page.evaluate(() => {
-      document.documentElement.style.setProperty("--dir-rail", "48px");
+      document.documentElement.style.setProperty("--inbox-open-slot", "48px");
       document.documentElement.style.setProperty("--inbox-toggle", "32px");
     });
     await settleLayout(page);
@@ -91,11 +90,11 @@ it("keeps the toggle centered when the shared rail and toggle sizes change", asy
   });
 });
 
-it("aligns with the standing rail while preserving toolbar safe-area clearance", async () => {
+it("moves in with the safe area and keeps the toolbar clear of it", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     const session = await page.context().newCDPSession(page);
     await session.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: 20 } });
     await mountCollapsedShell(page, basePath);
-    expectAligned(await geometry(page), 68);
+    expectAligned(await geometry(page), 68, 20);
   }, { width: 390, height: 820 });
 });

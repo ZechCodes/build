@@ -5,6 +5,9 @@
 //! words saying the comment is not for it. A `reply_to` naming a tracker's own
 //! comment makes it that tracker's. With no agent holding the task, every
 //! tracker gets the full notice.
+//!
+//! Another agent's comment tells every recipient who else was told of it
+//! (#408): the user, the other agents, or both, so nobody passes it on again.
 
 use super::project_agent::project_agent;
 use super::tracker::{filed, tracked};
@@ -82,6 +85,22 @@ fn user_comment(state: &mut AppState, task_id: &str, reply_to: Option<&str>) -> 
 }
 
 fn agent_comment(state: &mut AppState, agent: &(String, String), task_id: &str) -> String {
+    agent_comment_asking(state, agent, task_id, Asks::default())
+}
+
+/// What an agent's comment asks of the user.
+#[derive(Debug, Clone, Copy, Default)]
+struct Asks {
+    mention: bool,
+    notify: bool,
+}
+
+fn agent_comment_asking(
+    state: &mut AppState,
+    agent: &(String, String),
+    task_id: &str,
+    asks: Asks,
+) -> String {
     let commented = state
         .on_agent_mcp_action(
             &agent.0,
@@ -92,8 +111,8 @@ fn agent_comment(state: &mut AppState, agent: &(String, String), task_id: &str) 
                 refs: Vec::new(),
                 track: None,
                 attachments: Vec::new(),
-                notify_user: None,
-                mention_user: None,
+                notify_user: asks.notify.then_some(true),
+                mention_user: asks.mention.then_some(true),
             },
         )
         .expect("an agent comments");
@@ -297,25 +316,6 @@ fn with_no_agent_holding_it_every_tracker_gets_the_full_notice() {
 }
 
 #[test]
-fn an_agents_comment_keeps_todays_words() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
-    let mut held = held(&state_root);
-
-    let comment = agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
-
-    let holder = last_notice(&mut held.state, &held.holder).unwrap();
-    assert!(
-        holder.starts_with(&format!("New comment {comment} on #1 from ")),
-        "{holder}"
-    );
-    assert!(holder.ends_with(FULL_TAIL), "{holder}");
-    let coordinator = last_notice(&mut held.state, &held.coordinator).unwrap();
-    assert!(coordinator.ends_with(WATCHER_TAIL), "{coordinator}");
-    assert!(!coordinator.contains("not you"), "{coordinator}");
-}
-
-#[test]
 fn a_holder_that_stopped_tracking_leaves_every_tracker_the_full_notice() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
@@ -332,5 +332,290 @@ fn a_holder_that_stopped_tracking_leaves_every_tracker_the_full_notice() {
             format!("New comment {comment} on #1 from the user — {WATCHER_TAIL}"),
             "nobody tracking holds it, so nobody is told it is someone else's"
         );
+    }
+}
+
+fn watch(state: &mut AppState, task_id: &str, watching: bool) {
+    let verb = if watching {
+        "tasks.watch"
+    } else {
+        "tasks.unwatch"
+    };
+    let answer = state.handle(req(verb, json!({ "task_id": task_id })));
+    assert_eq!(answer["ok"], true, "{answer:?}");
+}
+
+/// How notices name an agent.
+fn called(state: &AppState, agent: &(String, String)) -> String {
+    state
+        .actor_words(&crate::tracker::Actor::Agent {
+            agent_id: agent.1.clone(),
+        })
+        .to_agent
+}
+
+/// The end of a line about a comment others were told of too.
+fn notified(user: bool, agents: &[String]) -> String {
+    let mut told = Vec::new();
+    if user {
+        told.push("user notified".to_string());
+    }
+    if !agents.is_empty() {
+        told.push(format!("agents notified: {}", agents.join(", ")));
+    }
+    if told.is_empty() {
+        return String::new();
+    }
+    format!(
+        " ({}; do not announce or forward this comment to anyone notified)",
+        told.join("; ")
+    )
+}
+
+fn untrack(state: &mut AppState, task_id: &str, agent: &(String, String)) {
+    let untracked = set_task_tracking(state, task_id, &agent.1, false);
+    assert_eq!(untracked["ok"], true, "{untracked:?}");
+}
+
+const MENTION: Asks = Asks {
+    mention: true,
+    notify: false,
+};
+const NOTIFY: Asks = Asks {
+    mention: false,
+    notify: true,
+};
+
+/// Mentioned, watching, both or neither, to the holder and to a tracker. The
+/// user is named once or not at all, each reader sees the other agents, and
+/// the comment sends the notices it always sent: one each, none to its author.
+#[test]
+fn an_agents_comment_says_once_who_else_was_notified() {
+    for (watched, asks, user) in [
+        (false, Asks::default(), false),
+        (false, MENTION, true),
+        (true, Asks::default(), true),
+        (true, MENTION, true),
+        // The comment itself starts the user watching a top-level task.
+        (false, NOTIFY, true),
+        (true, NOTIFY, true),
+    ] {
+        let case = format!("watched {watched}, {asks:?}");
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut held = held(&state_root);
+        watch(&mut held.state, &held.id, watched);
+        let agents = [&held.holder, &held.coordinator, &held.watcher].map(Clone::clone);
+        let before = agents
+            .each_ref()
+            .map(|agent| notice_count(&mut held.state, agent));
+
+        let comment = agent_comment_asking(&mut held.state, &held.watcher, &held.id, asks);
+
+        let from = called(&held.state, &held.watcher);
+        for (agent, other, tail) in [
+            (&held.holder, &held.coordinator, FULL_TAIL),
+            (&held.coordinator, &held.holder, WATCHER_TAIL),
+        ] {
+            let told = notified(user, &[called(&held.state, other)]);
+            assert_eq!(
+                last_notice(&mut held.state, agent).unwrap(),
+                format!("New comment {comment} on #1 from {from} — {tail}{told}"),
+                "{case}"
+            );
+        }
+        let after = agents
+            .each_ref()
+            .map(|agent| notice_count(&mut held.state, agent));
+        assert_eq!(
+            after,
+            [before[0] + 1, before[1] + 1, before[2]],
+            "{case}: one notice each, none to the author"
+        );
+    }
+}
+
+/// With one agent told there is no list of others, and with the user not told
+/// either the line is the plain one.
+#[test]
+fn a_comment_only_one_agent_hears_lists_no_other_agents() {
+    for user in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut held = held(&state_root);
+        watch(&mut held.state, &held.id, user);
+        untrack(&mut held.state, &held.id, &held.coordinator);
+
+        agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
+
+        let body = last_notice(&mut held.state, &held.holder).unwrap();
+        let end = format!(" — {FULL_TAIL}{}", notified(user, &[]));
+        assert!(body.ends_with(&end), "{body}");
+    }
+}
+
+/// Two agents of one workspace go by the same words, so each is told apart by
+/// its id; an agent nobody shares words with keeps them.
+#[test]
+fn agents_that_go_by_the_same_name_are_told_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    watch(&mut held.state, &held.id, false);
+    let added = held
+        .state
+        .handle(req("agent.add", json!({ "entity_id": held.holder.0 })));
+    let twin = (
+        held.holder.0.clone(),
+        added["result"]["agent"]["id"].as_str().unwrap().to_string(),
+    );
+    track(&mut held.state, &held.id, &twin);
+    let shared = called(&held.state, &held.holder);
+    assert_eq!(shared, called(&held.state, &twin), "the names collide");
+
+    agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
+
+    let named = |agent: &(String, String)| format!("{shared} ({})", agent.1);
+    let coordinator = called(&held.state, &held.coordinator);
+    let to_coordinator = last_notice(&mut held.state, &held.coordinator).unwrap();
+    let both = [named(&held.holder), named(&twin)];
+    assert!(
+        both.iter()
+            .all(|name| to_coordinator.matches(name).count() == 1),
+        "{to_coordinator}"
+    );
+    // The reader's own namesake is told apart too.
+    let to_twin = last_notice(&mut held.state, &twin).unwrap();
+    assert!(to_twin.contains(&named(&held.holder)), "{to_twin}");
+    assert!(!to_twin.contains(&twin.1), "never the reader: {to_twin}");
+    assert!(to_twin.contains(&coordinator), "{to_twin}");
+    assert!(!to_twin.contains(&format!("{coordinator} (")), "{to_twin}");
+}
+
+/// A tracker that no longer exists is told nothing, so nobody is told it was.
+#[test]
+fn an_agent_the_notice_cannot_reach_is_not_listed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    watch(&mut held.state, &held.id, false);
+    untrack(&mut held.state, &held.id, &held.coordinator);
+    let store = held.state.tracker_store().unwrap().clone();
+    let mut task = store.load_tracker_task(&held.id).unwrap().unwrap();
+    task.trackers.push("agent-gone".into());
+    let event = crate::tracker::TaskEvent::new(
+        &held.id,
+        crate::tracker::Actor::User,
+        crate::tracker::TaskEventKind::Tracked,
+        json!({ "agent_id": "agent-gone" }),
+        &crate::store::now_rfc3339(),
+    );
+    store
+        .save_tracker_task_activity(&task, &[], &[event])
+        .unwrap();
+    let saved = store.load_tracker_task(&held.id).unwrap().unwrap();
+    assert!(saved.trackers.iter().any(|agent| agent == "agent-gone"));
+
+    agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
+
+    let body = last_notice(&mut held.state, &held.holder).unwrap();
+    assert!(body.ends_with(FULL_TAIL), "{body}");
+}
+
+/// Who was notified is decided when the comment is made: watching the task
+/// later does not rewrite a notice, and unwatching stops the next one.
+#[test]
+fn who_was_notified_is_decided_when_the_comment_is_made() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    watch(&mut held.state, &held.id, false);
+    for watching in [false, true, false] {
+        watch(&mut held.state, &held.id, watching);
+        agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
+        watch(&mut held.state, &held.id, !watching);
+        let body = last_notice(&mut held.state, &held.holder).unwrap();
+        assert_eq!(body.contains("user notified"), watching, "{body}");
+    }
+}
+
+/// `notify_user` alone on a sub-task watches the ask from after the comment,
+/// so the user is not told of the comment itself. Under a finished ask the
+/// piece is watched instead, and they are.
+#[test]
+fn notify_user_on_a_sub_task_counts_only_when_it_shows_the_user_the_comment() {
+    for (ask_finished, told) in [(false, false), (true, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut held = held(&state_root);
+        let project_id = held
+            .state
+            .projects
+            .project_id_of(&held.holder.0)
+            .unwrap()
+            .to_string();
+        let ask = task_id(&filed(&mut held.state, &project_id, "ask"));
+        held.state
+            .link_task_as_user(&json!({ "task_id": held.id, "parent_task_id": ask }))
+            .unwrap();
+        if ask_finished {
+            let done = held.state.handle(req(
+                "tasks.update",
+                json!({ "task_id": ask, "status": "done" }),
+            ));
+            assert_eq!(done["ok"], true, "{done:?}");
+        }
+        for task in [&ask, &held.id] {
+            watch(&mut held.state, task, false);
+        }
+
+        // Over the tool, which is what turns the flag into a watch.
+        super::tracker_placement::mcp(
+            &mut held.state,
+            &held.watcher,
+            "comment_task",
+            json!({ "task_id": held.id, "body": "Ready to look at.", "notify_user": true }),
+        )
+        .unwrap();
+
+        let got = held
+            .state
+            .handle(req("tasks.get", json!({ "task_id": held.id })));
+        assert_eq!(got["result"]["task"]["watched"] == true, told, "{got:?}");
+        let body = last_notice(&mut held.state, &held.holder).unwrap();
+        assert_eq!(body.contains("user notified"), told, "{body}");
+    }
+}
+
+/// The user's own comment, and a change that is not a comment, list nobody,
+/// watched or not.
+#[test]
+fn user_comments_and_other_changes_do_not_say_who_was_notified() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    watch(&mut held.state, &held.id, true);
+
+    user_comment(&mut held.state, &held.id, None);
+    for agent in [&held.holder, &held.coordinator] {
+        let body = last_notice(&mut held.state, agent).unwrap();
+        assert!(!body.contains("notified"), "{body}");
+    }
+
+    held.state
+        .on_agent_mcp_action(
+            &held.watcher.0,
+            &held.watcher.1,
+            BridgeAction::TrackerMoveTask {
+                task_id: held.id.clone(),
+                status: "in_review".into(),
+                track: None,
+            },
+        )
+        .unwrap();
+    for agent in [&held.holder, &held.coordinator] {
+        let body = last_notice(&mut held.state, agent).unwrap();
+        assert!(body.starts_with("#1 moved to In review"), "{body}");
+        assert!(!body.contains("notified"), "{body}");
     }
 }

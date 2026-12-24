@@ -38,9 +38,10 @@ details, which can include messages received between clicks. Keep collapsed
 group headings accessible at the bottom. Maintain Unread, Working, Idle,
 Done and Closed order independently in the scrolling list and in the bottom
 stack. Status and Project show the same watched agents and tasks, including
-the same expiry for finished and closed items. Project groups keep their
-registration order. Manage workspaces from the project’s Workspaces tab or
-the navbar.
+the same expiry for finished and closed items. Project groups leave out
+snoozed items and finished tasks, which Status still lists. They keep their
+registration order. Manage workspaces in Project settings → Workspaces,
+which the Agents menu’s Manage opens.
 
 Task replies are comments on that task. Keep questions and replies visible.
 Fold consecutive actions by the same agent only when they belong to the
@@ -142,6 +143,7 @@ settled decisions and child acceptance tests. It supersedes the early Informatio
 Architecture, Task view and Terminal descriptions below within this scope.
 #523 owns navigation and breadcrumbs. The navbar Agents menu opens at
 search for the current project, with its agents, workspaces, New workspace and Manage.
+The project and each workspace have a + that opens a new agent's composer there.
 The project breadcrumb opens the project. Search finds agents, tasks, projects
 and workspaces on every device. It opens over the Inbox from its icon, or
 centered with Ctrl+K or ⌘K (#234).

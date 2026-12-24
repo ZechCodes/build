@@ -20,6 +20,7 @@
 
 import { matchesTaskRecord, timelineRows } from "./trackerTimeline.js";
 import { taskUnreadKey } from "./trackerUnread.js";
+import { groupSubtaskAdditions, rowKeysOf } from "./subtaskAdditionGroups.js";
 import { CHAT_RUN_GAP_MS, chatDayKey, chatDateLabel } from "./chatPresentation.js";
 
 const agentIdOf = (actor) => (actor?.kind === "agent" ? String(actor.agent_id || "").trim() : "");
@@ -140,7 +141,9 @@ export function taskChatItems(rows, { boundary = null, now = new Date() } = {}) 
   const items = [];
   const reading = { day: "", boundary, now };
   let range = null;
-  for (const row of rows || []) {
+  // An agent's own events fold into its run of actions instead.
+  const drawn = groupSubtaskAdditions(rows || [], { boundary, divides: (_first, row) => isAction(row) });
+  for (const row of drawn) {
     const ms = stampMs(row);
     const dividers = dividersBefore(row, ms, reading);
     items.push(...dividers);
@@ -160,5 +163,5 @@ export function taskChatItems(rows, { boundary = null, now = new Date() } = {}) 
  *  the item is on screen, a collapsed run's actions included. */
 export const itemRowKeys = (item) => {
   if (item.type === "actions") return item.rows.map((row) => row.key);
-  return item.row ? [item.row.key] : [];
+  return item.row ? rowKeysOf(item.row) : [];
 };

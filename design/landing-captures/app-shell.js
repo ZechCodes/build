@@ -72,7 +72,7 @@ export function projectToolbar(tabs, current, verbs = "") {
 export const PROJECT_VERBS = `<button class="iconbtn" type="button">${ICON_SETTINGS}</button><button class="iconbtn" type="button">${ICON_PLUS}</button>`;
 
 export const directoryRail = (active, extraTabs = []) =>
-  `<nav id="dir-rail" aria-label="Directory views" role="tablist">${directoryRailHtml([...DIRECTORY_TABS, ...extraTabs], active)}</nav>`;
+  `<nav id="dir-rail" aria-label="Directory views"><div class="dirmenu"><div class="dirtabs" role="tablist">${directoryRailHtml([...DIRECTORY_TABS, ...extraTabs], active)}</div></div></nav>`;
 
 const consoleBar = () => `<div id="console-region" data-size="collapsed"><div class="console"><div class="console-head">
     <button type="button" class="console-bar" id="console-toggle" aria-expanded="false"><span class="console-label">Console</span></button>
@@ -177,9 +177,11 @@ export function appShell({ inbox, active, toolbar, dirRail = "", root, rail, con
       ${globalControls()}
       ${inboxRail(inboxRows(inbox, active))}
       <div id="view">
-        <div id="toolbar">${toolbar}</div>
-        <div id="view-body">
+        <div id="view-head">
+          <div id="toolbar">${toolbar}</div>
           ${dirRail}
+        </div>
+        <div id="view-body">
           <main id="root" class="surface"><div id="tabbody" class="flush">${root}</div></main>
           ${rail}
         </div>

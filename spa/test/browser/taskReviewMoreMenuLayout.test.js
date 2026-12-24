@@ -1,5 +1,5 @@
 // The More menu belongs to the review page, so it must fit the page's column
-// beside the directory rail rather than the whole viewport.
+// rather than the whole viewport.
 import { expect, it } from "vitest";
 import fixture from "../../../fixtures/api/v1/tasks.review.get.json";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";

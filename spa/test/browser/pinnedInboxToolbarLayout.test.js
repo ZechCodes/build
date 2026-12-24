@@ -101,7 +101,7 @@ async function sampleLayoutChange(page, mode, { reverse = false, holdForResize =
         hitNodes: hitNodes.map((node) => node?.id || node?.getAttribute("class") || node?.tagName),
         separate: target.left >= controls[1].getBoundingClientRect().right,
         contained: target.left >= bar.left && target.right <= bar.right,
-        content: document.querySelector("#dir-rail").getBoundingClientRect().left === bar.left,
+        content: document.querySelector("#view-body").getBoundingClientRect().left === bar.left,
         console: document.querySelector('#console-region[data-size="full"]')?.getBoundingClientRect().left ?? bar.left,
         barLeft: bar.left,
         scroll: !scroll || scroll.scrollTop === scrollTop,

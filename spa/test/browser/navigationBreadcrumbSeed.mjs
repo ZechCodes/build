@@ -69,7 +69,7 @@ export function navigationFixtureModules(inboxHeader = false) {
     app: "src/appState.js", cache: "src/core/localCache.js", feed: "src/core/taskFeed.js", toolbar: "src/core/toolbar.js",
     router: "src/core/router.js", projectState: "src/core/projectRailState.js", lock: "src/core/workspaceLockSupport.js",
     tracker: "src/core/trackerCache.js", directoryRail: "src/core/directoryRail.js",
-    layout: "src/core/layoutController.js", ui: "src/core/localUiStore.js",
+    layout: "src/core/layoutController.js", shell: "src/core/shell.js", ui: "src/core/localUiStore.js",
     taskRender: "src/core/trackerTaskRender.js", appearance: "src/core/theme.js", reviewSupport: "src/core/taskReviewSupport.js",
     ...(inboxHeader ? { inbox: "src/core/inboxShell.js" } : {}),
   };
@@ -93,7 +93,7 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
   });
   await loadBrowserModules(page, navigationFixtureModules(inboxHeader), basePath);
   await page.evaluate(async ({ theme, longNames, kind, duplicateNames, preferred, observeHash, inboxHeader }) => {
-    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail, taskRender, reviewSupport, appearance, layout, ui } = window.__layoutModules;
+    const { app, cache, feed, toolbar, router, projectState, lock, tracker, directoryRail, taskRender, reviewSupport, appearance, layout, shell, ui } = window.__layoutModules;
     const deviceId = "nav-device";
     appearance.applyTheme(theme);
     // The real controller on this body: a fixture mounted again on the same
@@ -125,10 +125,13 @@ export async function mountNavigationBreadcrumbs(page, basePath, { theme = "ligh
     await reviewSupport.rememberReviewSupport(deviceId, { reviews: { pullRequests: true, get: true, open: true } });
     await projectState.rememberProjectRailRoute(routes.project);
     await tracker.writeTaskRecord(deviceId, "build", "nav-task", { task: { id: "nav-task", number: 542, title: "Navigation: one-row breadcrumbs and focused sibling switcher", project_id: "build", assignee: { kind: "agent", workspace_id: "elsewhere" } }, timeline: [] });
-    window.__navigationHarness = { navigations: [], focusInGesture: null, navigate(next, { newEntry = true } = {}) {
+    window.__navigationHarness = { navigations: [], focusInGesture: null, navigate(next, { newEntry = true, beforeCommit } = {}) {
+      if (beforeCommit?.() === false) return false;
       this.navigations.push(next); app.App.route = next;
       const hash = router.hashFromRoute(next);
       if (newEntry) location.hash = hash; else history.replaceState(null, "", hash);
+      // The page stands the shell, which is what opens the chat a route names.
+      if (inboxHeader) shell.standShell(next);
       toolbar.toolbarRouteChanged(); return true;
     } };
     if (observeHash && !window.__navigationHashObserver) {

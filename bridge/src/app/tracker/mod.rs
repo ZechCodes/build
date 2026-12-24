@@ -25,6 +25,7 @@ mod sync_tests;
 pub(in crate::app) use attachments::read_task_attachment;
 mod closure_context;
 mod comment_addressee;
+mod comment_audience;
 mod comments;
 mod completion_authority;
 mod create;

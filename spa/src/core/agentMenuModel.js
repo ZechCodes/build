@@ -4,6 +4,8 @@
 import { navigationTime } from "./destinationRecency.js";
 import { workspaceKey } from "./deviceKey.js";
 import { fuzzyScore } from "./fuzzy.js";
+import { projectRoute, workspaceRoute } from "./projectModel.js";
+import { workspaceTakesAgents } from "./workspaceModel.js";
 
 /** A background agent is one the reader explicitly stopped watching. A roster
  *  that says nothing about watching keeps its agents in view. */
@@ -44,6 +46,13 @@ const byWorkspaceRecency = (left, right) => Number(right.current) - Number(left.
 
 const latest = (times) => times.reduce((last, time) => Math.max(last, navigationTime(time)), 0);
 
+const composerOn = (route) => ({ ...route, newAgent: true });
+
+/** Where an agent is started for a project, and for a workspace: null for a
+ *  workspace that takes none. */
+export const projectNewAgentRoute = (project) => composerOn(projectRoute(project));
+export const workspaceNewAgentRoute = (workspace) => (workspaceTakesAgents(workspace) ? composerOn(workspaceRoute(workspace)) : null);
+
 /** Every agent counts towards its workspace's activity, listed or not, so the
  *  background checkbox can never change the order. */
 function workspaceGroup(row, agents, { currentKey, visits }) {
@@ -51,6 +60,7 @@ function workspaceGroup(row, agents, { currentKey, visits }) {
     ...row,
     agents,
     current: row.key === currentKey,
+    newAgentRoute: workspaceNewAgentRoute(row.workspace),
     activeAt: latest([row.workspace.last_activity_ms, ...agents.map((agent) => agent.lastMessageMs)]),
     visitedAt: latest(visits.filter((visit) => visit.kind === "workspace" && visit.key === row.key).map((visit) => visit.at)),
     createdAt: navigationTime(row.workspace.created_at),

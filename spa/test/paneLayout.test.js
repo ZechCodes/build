@@ -534,14 +534,14 @@ describe("tab layout primitives", () => {
   });
 
   // The docked panel is sized so the page beside it still holds what a split
-  // was drawn for: the directory rail, the gutter, a rail at its full basis and
+  // was drawn for: the gutter, a rail at its full basis and
   // a preview no narrower than its floor. The tightest windows are the ones a
   // layout first docks in, and the one just short of the next.
   it.each([ONE_COLUMN_FROM, 1000, TWO_COLUMNS_FROM - 1, TWO_COLUMNS_FROM, 1400, 1920])(
     "leaves the page room for a full rail and a legible preview in a %ipx window",
     (viewport) => {
       const tokens = tokensAt(viewport);
-      const split = shellWidth(viewport) - pixels("var(--dir-rail)", tokens) - pixels("var(--pane-gutter)", tokens);
+      const split = shellWidth(viewport) - pixels("var(--pane-gutter)", tokens);
       const floor = Number(/min\((\d+)px/.exec(declaration(rulesFor(".fpreview")[0].body, "min-width"))[1]);
       expect(split - pixels("var(--pane-rail)", tokens)).toBeGreaterThanOrEqual(floor);
     },
@@ -1059,45 +1059,19 @@ describe("the surface's text column", () => {
 // The reviewer's screenshot: the work area's right edge and the conversation
 // panel were fenced apart — two hairlines with a strip of page between them.
 // They are two halves of one frame and have to touch across ONE border. The
-// ---- the directory rail ------------------------------------------------------
-// Changes and Files are a column of the shell now, not a row inside the list
-// column of the pane they switch. On the reviewer's phone that row sat at the
-// bottom of a drawer; a column of the shell is never inside what it switches,
-// and it is the same column at every width.
-describe("the directory rail", () => {
-  it("is one narrow column of the shell, stated once, at every width", () => {
+// ---- the navigation in the header ---------------------------------------------
+// Changes and Files are the shell's, not a row inside the list column of the
+// pane they switch, and they stand beside the breadcrumbs rather than in a
+// column of their own. headerNavigationLayout.test.js measures their shapes.
+describe("the header navigation", () => {
+  it("takes the toolbar's height and no column from the work", () => {
     const rail = baseRule("#dir-rail");
-    expect(rail).toBeTruthy();
-    expect(declaration(rail.body, "width")).toBe("var(--dir-rail)");
-    expect(pixels("var(--dir-rail)", tokensAt(390))).toBe(40);
-    // One number, and no media query narrows or hides the rail: the work's left
-    // edge is in the same place on a phone as on a desktop.
-    expect(stylesSource.match(/--dir-rail:/g) || []).toHaveLength(1);
-    for (const rule of rulesFor("#dir-rail")) {
-      expect(enclosingAtRule(rule.at)).toBeNull();
-    }
-    // A populated rail shares the page background with the toolbar and work area.
-    expect(declaration(rail.body, "border")).toBe("0");
-    expect(declaration(rail.body, "background")).toBeNull();
-    expect(declaration(rail.body, "background-color")).toBeNull();
-    const sharedBackground = baseRule("#view:has(#dir-rail:not(:empty)) :is(#toolbar, main#root)");
-    expect(sharedBackground).toBeTruthy();
-    expect(declaration(sharedBackground.body, "background")).toBe("transparent");
+    expect(declaration(rail.body, "height")).toBe("44px");
+    expect(declaration(rail.body, "width")).toBeNull();
+    expect(stylesSource).not.toContain("--dir-rail");
   });
 
-  it("keeps its cells at the head of the column, clear of the phone's bubble strip", () => {
-    // The strip is laid over the FOOT of this same column on a phone
-    // (shell.css, .rail-strip), so nothing tappable may be parked down there.
-    const rail = baseRule("#dir-rail");
-    expect(declaration(rail.body, "flex-direction")).toBe("column");
-    expect(declaration(rail.body, "justify-content")).toBe("flex-start");
-  });
-
-  it("draws an icon and nothing else, with the open face in the accent", () => {
-    const tab = baseRule(".dirtab");
-    expect(pixels(declaration(tab.body, "width"), tokensAt(390))).toBeLessThanOrEqual(
-      pixels("var(--dir-rail)", tokensAt(390)),
-    );
+  it("states its own icon size, accent and focus ring", () => {
     // The pack ships a 24x24 intrinsic size; every call site states its own.
     expect(declaration(baseRule(".dirtab svg").body, "width")).toBe("18px");
     expect(declaration(baseRule(".dirtab.active").body, "color")).toBe("var(--accent)");
@@ -1106,7 +1080,7 @@ describe("the directory rail", () => {
   });
 });
 
-// The view column is the directory rail and the work, and nothing else: the
+// The view column is the header and the work, and nothing else: the
 // conversation left for the side panel (styles/layout.css), so there is no
 // third track, no strip to stop at and no seam with one to keep.
 describe("the view column's edges", () => {
@@ -1118,10 +1092,10 @@ describe("the view column's edges", () => {
       .filter(([, value]) => value)
       .map(([property, value]) => `${property}:${value}`);
 
-  it("puts the directory rail and the view side by side with nothing between them", () => {
+  it("gives the work the whole width of the view", () => {
     const body = baseRule("#view-body");
     expect(body).toBeTruthy();
-    expect(declaration(body.body, "grid-template-columns")).toBe("auto minmax(0, 1fr)");
+    expect(declaration(body.body, "grid-template-columns")).toBe("minmax(0, 1fr)");
     // A gutter between the tracks would be a strip of page neither fills.
     for (const rule of rulesFor("#view-body")) {
       for (const spacing of ["gap", "column-gap", "grid-column-gap", "grid-gap"]) {

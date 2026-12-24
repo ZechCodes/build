@@ -125,9 +125,9 @@ const flush = async () => {
 
 /** Every route that is a place with a conversation, and what the reader calls it. */
 const PLACES = {
-  // #46: a bare project link opens the tracker, and Workspaces names itself.
+  // #46: a bare project link opens the tracker; its settings hold the workspaces.
   project: { name: "project", deviceId: "dev-1", projectId: "p-1" },
-  "project (workspaces tab)": { name: "project", deviceId: "dev-1", projectId: "p-1", tab: "workspaces" },
+  "project (workspaces settings)": { name: "project", deviceId: "dev-1", projectId: "p-1", tab: "settings", section: "workspaces" },
   "task (tracker)": { name: "trackerTask", deviceId: "dev-1", projectId: "p-1", taskId: "i-1" },
   workspace: { name: "workspace", deviceId: "dev-1", projectId: "p-1", workspaceId: "w-1" },
   // #29: the workspace's own tasks, and one of them open. Both are still
@@ -167,7 +167,7 @@ const visit = async (route) => {
  */
 const PAGE_CONTENT = {
   project: ".task-head",
-  "project (workspaces tab)": "[data-workspace]",
+  "project (workspaces settings)": "[data-workspace]",
   // The task surface itself is core/trackerTaskPage.js, mocked at the top of
   // this file because it has a suite of its own — so its host pane is what
   // there is to see, and seeing it is what says the route host ran.
@@ -185,7 +185,7 @@ const PAGE_CONTENT = {
 const pageContent = (place) => document.querySelector(`#root ${PAGE_CONTENT[place]}`);
 const strip = () => document.querySelector("#agent-rail .rail-strip");
 const separators = () => document.querySelectorAll("#agent-rail .rail-sep");
-const regions = () => ["shell", "toolbar", "view-body", "root", "agent-rail", "console-region"].map((id) => document.getElementById(id));
+const regions = () => ["shell", "view-head", "toolbar", "view-body", "root", "agent-rail", "console-region"].map((id) => document.getElementById(id));
 
 beforeEach(async () => {
   await wipeCache();
@@ -245,14 +245,14 @@ describe("every place stands in the same shell", () => {
 });
 
 describe("a page swapping inside the shell", () => {
-  it("keeps the strip standing across a project's Tasks and Workspaces tabs", async () => {
+  it("keeps the strip standing across a project's Tasks tab and its Workspaces settings", async () => {
     await visit(PLACES.project);
     const held = strip();
     expect(held).toBeTruthy();
     expect(pageContent("project")).toBeTruthy();
-    await visit(PLACES["project (workspaces tab)"]);
+    await visit(PLACES["project (workspaces settings)"]);
     // The page really swapped: the tasks went, the workspaces came.
-    expect(pageContent("project (workspaces tab)")).toBeTruthy();
+    expect(pageContent("project (workspaces settings)")).toBeTruthy();
     expect(pageContent("project")).toBeNull();
     // Same conversation, different page: the tabs are the shell's and the rail
     // is the shell's, so only #root changed.

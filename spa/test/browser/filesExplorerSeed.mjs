@@ -6,8 +6,8 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 export const SHELL_HTML = `<div id="shell"><div id="view">
-  <header id="toolbar">Build / ide-file-list</header>
-  <div id="view-body"><nav id="dir-rail"></nav><main id="root" class="surface"><div id="tabbody" class="flush"></div></main></div>
+  <div id="view-head"><header id="toolbar">Build / ide-file-list</header><nav id="dir-rail"></nav></div>
+  <div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"></div></main></div>
 </div></div>`;
 export const SHELL_STYLES = "#shell{--inbox-space:0px;height:100vh;box-sizing:border-box} #toolbar{padding:12px 20px}";
 

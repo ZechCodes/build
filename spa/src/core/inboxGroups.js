@@ -181,13 +181,14 @@ const includesEmptyProject = (project, filters) => !filters.kinds?.length && mat
  *  (#201): watched is what made it a row, and a Done or Closed task has left
  *  the project's work. Agent rows stay whatever their state. No hold keeps a
  *  finished task, even a selected one. A row nobody watches is listed only
- *  under Snoozed. */
+ *  under Snoozed, and whatever is snoozed is listed only there (#420). */
 const activeInProject = (row) => !unwatched(row) && (row.kind !== "task" || !finished(row));
 
 export function projectInboxGroups(status, catalog, filters) {
   const groups = new Map();
   const byProject = new Map();
-  const matchedRows = status.matchedRows.filter(activeInProject);
+  const snoozed = new Set(status.groups.snoozed);
+  const matchedRows = status.matchedRows.filter((row) => !snoozed.has(row) && activeInProject(row));
   for (const row of matchedRows) {
     const id = projectGroupOf(row);
     if (!byProject.has(id)) byProject.set(id, []);

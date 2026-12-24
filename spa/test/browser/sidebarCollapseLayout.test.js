@@ -3,7 +3,7 @@ import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
 
 // The checkout's list column (the file tree, the commit rail) folds away from
-// the toggle at the foot of the directory rail, in a real browser against the
+// the toggle at the end of the navigation, in a real browser against the
 // production sheets: the detail takes the whole width, nothing else moves, and
 // where the list column is a drawer the toggle is gone and the drawer works
 // whatever the stored choice says.
@@ -14,8 +14,8 @@ const rows = Array.from({ length: 14 }, (_, index) => `<div class="pick">file-${
 const markup = `<div id="shell"><div id="side-panel"><aside id="inbox-rail"></aside>
   <section id="conversation-host" data-conversation="agent"><aside id="agent-rail" aria-label="Agents"><div style="width:280px">Conversation</div></aside></section>
 </div><div id="view">
-  <header id="toolbar">Build / Workspace</header>
-  <div id="view-body"><nav id="dir-rail" aria-label="Directory views"></nav>
+  <div id="view-head"><header id="toolbar">Build / Workspace</header><nav id="dir-rail" aria-label="Directory views"></nav></div>
+  <div id="view-body">
     <main id="root" class="surface"><div id="tabbody" class="flush">
       <div class="files pane-split"><div class="ftree pane-list" id="ftree"><div class="ftree-list">${rows}</div></div>
       <div class="fpreview" id="fpreview"><h1 style="padding:0 16px">AGENTS.md</h1></div></div>
@@ -46,6 +46,15 @@ async function mountCheckout(page, basePath, { collapsed = false } = {}) {
   }, collapsed);
 }
 
+/** Where the list is a drawer the side panel floats over the page: put it away
+ *  first, as a reader reaching for the page does, then drop the drawer. */
+async function openDrawer(page) {
+  await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(false));
+  await settle(page, "#side-panel");
+  await page.click("[data-pane-handle]");
+  await settle(page);
+}
+
 const geometry = (page) => page.evaluate(() => {
   const box = (selector) => {
     const { x, y, width, height, right, bottom } = document.querySelector(selector).getBoundingClientRect();
@@ -65,15 +74,15 @@ const settle = (page, column = "#ftree") => page.evaluate((selector) => Promise.
   document.querySelector(selector).getAnimations().map((animation) => animation.finished.catch(() => {})),
 ), column);
 
-it("folds the list column away from the rail's foot and brings it back at its width", async () => {
+it("folds the list column away from the header and brings it back at its width", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountCheckout(page, basePath);
     const expanded = await geometry(page);
     expect(expanded.list.width).toBeGreaterThan(200);
-    // The toggle stands at the very bottom of the rail, in the tab cells' idiom.
-    expect(expanded.toggle.width).toBe(32);
+    // The toggle stands at the very end of the header, in the tab cells' idiom.
+    expect(expanded.toggle.width).toBe(36);
     expect(expanded.toggle.height).toBe(32);
-    expect(expanded.rail.bottom - expanded.toggle.bottom).toBeLessThanOrEqual(8);
+    expect(expanded.rail.right - expanded.toggle.right).toBeLessThanOrEqual(8);
     await captureLayout(page, "sidebar-expanded.png");
 
     await page.click("[data-sidebar-toggle]");
@@ -83,8 +92,8 @@ it("folds the list column away from the rail's foot and brings it back at its wi
     const collapsed = await geometry(page);
     expect(collapsed.list.width).toBe(0);
     expect(collapsed.listVisibility).toBe("hidden");
-    // The detail takes the whole width, from the rail's edge to the split's.
-    expect(collapsed.preview.x).toBeCloseTo(collapsed.rail.right, 0);
+    // The detail takes the whole width, from one edge of the split to the other.
+    expect(collapsed.preview.x).toBeCloseTo(collapsed.split.x, 0);
     expect(collapsed.preview.right).toBeCloseTo(expanded.preview.right, 0);
     // Nothing else on the surface moves.
     expect(collapsed.toolbar).toEqual(expanded.toolbar);
@@ -117,7 +126,7 @@ it("folds the list column of a folder with no git", async () => {
       const main = document.querySelector(".folder-git-empty").getBoundingClientRect();
       return { width: aside.getBoundingClientRect().width, visibility: getComputedStyle(aside).visibility,
         offerCentre: main.x + main.width / 2, splitRight: document.querySelector(".pane-split").getBoundingClientRect().right,
-        railRight: document.querySelector("#dir-rail").getBoundingClientRect().right };
+        splitLeft: document.querySelector(".pane-split").getBoundingClientRect().left };
     });
     const expanded = await column();
     expect(expanded.width).toBeGreaterThan(100);
@@ -127,7 +136,7 @@ it("folds the list column of a folder with no git", async () => {
     expect(collapsed.width).toBe(0);
     expect(collapsed.visibility).toBe("hidden");
     // The offer centres itself in what the column leaves: the whole width.
-    expect(collapsed.offerCentre).toBeCloseTo((collapsed.railRight + collapsed.splitRight) / 2, 0);
+    expect(collapsed.offerCentre).toBeCloseTo((collapsed.splitLeft + collapsed.splitRight) / 2, 0);
   }, { width: 1280, height: 820 });
 }, 30_000);
 
@@ -202,8 +211,7 @@ for (const width of [900, 800, 390]) {
       await mountCheckout(page, basePath, { collapsed: true });
       const shut = await geometry(page);
       expect(shut.toggle).toBeNull();
-      await page.click("[data-pane-handle]");
-      await settle(page);
+      await openDrawer(page);
       const open = await geometry(page);
       await captureLayout(page, `sidebar-drawer-${width}.png`);
       expect(open.listVisibility).toBe("visible");
@@ -211,5 +219,29 @@ for (const width of [900, 800, 390]) {
       expect(open.list.height).toBeGreaterThan(100);
       expect(open.list.y).toBeGreaterThanOrEqual(open.split.y);
     }, { width, height: 820 });
+  }, 30_000);
+}
+
+// The page's fill is shared by the header and the work, so the drawer that hangs
+// over the work brings its own.
+for (const theme of ["light", "dark"]) {
+  it(`stands the open drawer on its own solid fill, readable over the page (${theme})`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await mountCheckout(page, basePath);
+      await page.evaluate((next) => { document.documentElement.dataset.theme = next; }, theme);
+      await openDrawer(page);
+      const drawer = await page.evaluate(() => {
+        const luminance = (colour) => colour.match(/[\d.]+/g).slice(0, 3).map((part) => part / 255)
+          .map((part) => (part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+        const fill = getComputedStyle(document.querySelector("#ftree")).backgroundColor;
+        const [darker, lighter] = [luminance(fill), luminance(getComputedStyle(document.querySelector("#ftree .pick")).color)].sort((a, b) => a - b);
+        return { fill, contrast: (lighter + 0.05) / (darker + 0.05), work: getComputedStyle(document.querySelector("#root")).backgroundColor };
+      });
+      await captureLayout(page, `drawer-contrast-${theme}.png`);
+      expect(drawer.work).toBe("rgba(0, 0, 0, 0)");
+      expect(drawer.fill).toMatch(/^rgb\(/);
+      expect(drawer.contrast).toBeGreaterThanOrEqual(4.5);
+    }, { width: 390, height: 820 });
   }, 30_000);
 }

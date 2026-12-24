@@ -60,10 +60,53 @@ describe("the Snoozed group", () => {
     groups.project([row("a", { snooze: { until: null } })], inSnoozed);
     expect(groupOf(groups.project([row("a")], inSnoozed), "a")).toBe("idle");
   });
+});
 
-  it("keeps snoozed watched work in its project and leaves unwatched rows out", () => {
-    const snooze = { until: null };
-    const status = createInboxGroups().project([row("a", { snooze }), row("b", { snooze, watched: false })], opts());
-    expect(projectInboxGroups(status, [], opts()).groups["project:p1"].map((one) => one.key)).toEqual(["a"]);
+describe("Inbox grouped by project hides what is snoozed (#420)", () => {
+  const catalog = [{ projectKey: "p1", deviceId: "d1" }];
+  const byProject = (groups, rows, over = {}, listed = catalog) =>
+    projectInboxGroups(groups.project(rows, opts(over)), listed, opts(over));
+  const keysIn = (result) => result.groups["project:p1"]?.map((one) => one.key);
+  const ENDS = { timed: until(NOW + MINUTE), indefinite: { until: null } };
+
+  it.each(Object.entries(ENDS))("leaves out %s snoozes of tasks and chats, and every count of them", (_name, snooze) => {
+    const rows = [row("chat", { snooze }), row("task", { kind: "task", snooze }), row("unwatched", { watched: false, snooze }),
+      row("working", { working: true, snooze }), row("open", { unreadCount: 2 })];
+    const groups = createInboxGroups();
+    const result = byProject(groups, rows);
+    expect(keysIn(result)).toEqual(["open"]);
+    expect(result.matchedRows.map((one) => one.key)).toEqual(["open"]);
+    expect(result.matchCount).toBe(1);
+    expect(result.totalUnread).toBe(2);
+    expect(groups.project(rows, opts()).groups.snoozed.map((one) => one.key)).toEqual(["chat", "task", "unwatched", "working"]);
+  });
+
+  it("keeps a listed project whose rows are all snoozed, and drops it under a type filter or without a listing", () => {
+    const rows = [row("a", { snooze: { until: null } })];
+    expect(byProject(createInboxGroups(), rows).groups).toEqual({ "project:p1": [] });
+    expect(byProject(createInboxGroups(), rows, { kinds: ["chat"] }).groups).toEqual({});
+    expect(byProject(createInboxGroups(), rows, {}, []).groups).toEqual({});
+  });
+
+  it("names the next end while the row is hidden, and lists the row at that moment with nothing new arriving", () => {
+    const groups = createInboxGroups();
+    const rows = [row("chat", { snooze: until(NOW + MINUTE) }), row("task", { kind: "task", snooze: until(NOW + 5 * MINUTE) }),
+      row("held", { snooze: { until: null } }), row("unwatched", { watched: false, snooze: until(NOW + MINUTE) }),
+      row("finished", { kind: "task", done: true, doneAtMs: NOW, snooze: until(NOW + MINUTE) })];
+    const before = byProject(groups, rows);
+    expect(keysIn(before)).toEqual([]);
+    expect(before.nextAt).toBe(NOW + MINUTE);
+    const first = byProject(groups, rows, { now: before.nextAt });
+    expect(keysIn(first)).toEqual(["chat"]);
+    expect(first.nextAt).toBe(NOW + 5 * MINUTE);
+    expect(keysIn(byProject(groups, rows, { now: first.nextAt }))).toEqual(["chat", "task"]);
+  });
+
+  it("hides the open row at once when it is snoozed and returns it at once when it is unsnoozed", () => {
+    const groups = createInboxGroups();
+    const open = { activeKey: "a" };
+    expect(keysIn(byProject(groups, [row("a")], open))).toEqual(["a"]);
+    expect(keysIn(byProject(groups, [row("a", { snooze: { until: null } })], open))).toEqual([]);
+    expect(keysIn(byProject(groups, [row("a")], open))).toEqual(["a"]);
   });
 });

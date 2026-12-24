@@ -149,7 +149,7 @@ describe("activeConversationKey", () => {
 
   it("stands on the agent the route names, whatever tab is open", () => {
     expect(activeConversationKey(rows, { ...workspaceRoute, agent: "worker" })).toBe(chatKey("worker"));
-    expect(activeConversationKey(rows, { ...projectRoute, agent: "coordinator", tab: "workspaces" })).toBe(chatKey("coordinator"));
+    expect(activeConversationKey(rows, { ...projectRoute, agent: "coordinator", tab: "settings", section: "workspaces" })).toBe(chatKey("coordinator"));
   });
 
   it("does not match an agent on another page or device", () => {

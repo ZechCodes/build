@@ -129,7 +129,7 @@ also superseded only as #522's behavior ships.
 | --- | --- | --- |
 | Inbox / Projects rail | Account-wide activity, optionally device-filtered | Project heads and visible workspace rows open their destinations |
 | Device | Machine holding the sources; settings/filter context | Keep existing device picker/settings; not a required stop between projects |
-| Project workspace | The project's own workspace over its original sources; `project` route | Workspaces face manages named children; Switch reaches other projects |
+| Project workspace | The project's own workspace over its original sources; `project` route | The header navigation holds Tasks, Changes, Files and Settings; Project settings → Workspaces manages named children; Agents and Switch reach other places |
 | Named workspace | Existing `workspace_id`, under a project and device; `workspace` route | Project breadcrumb goes up; workspace selector lists siblings |
 | Branch checkout | `branch` route, Changes/Files; a checkout view, not a new workspace entity | Project link goes up; Switch reaches workspaces |
 | Task detail | `trackerTask`, or `workspace` with `tab: tasks, taskId` | Tasks crumb opens the host's Tasks list; host comes only from the URL |
@@ -190,7 +190,7 @@ leading control; none of its Switch entries imply a trailing label.
 | Inbox/account/device settings | Keep the surface's own title; no invented active project breadcrumb | Global `↑` remains available |
 
 The current workspace button announces “Switch workspace in Build; current:
-navigation-plan.” The project link announces “Open project workspace Build.”
+navigation-plan.” The project link announces “Open project Build.”
 The task leaf links to its current URL and uses its number; its heading carries
 the full title. Until task metadata arrives, use a task-ID fallback, not a made-up
 number. A branch leaf is a self-link to the current branch URL (slashes remain
@@ -255,7 +255,7 @@ so it does not acquire the dead horizontal space Zech rejected.
 project. It shows a **Project workspace** return row, the current named workspace
 marked **Current**, and every other live named workspace, including unwatched
 ones. It offers **All projects** to widen the scope in place and **Manage
-workspaces** to open #522's Workspaces face. The project return row is not a
+workspaces** to open Project settings → Workspaces (#403). The project return row is not a
 synthetic workspace entity and is not duplicated in the management list.
 
 **The leading up-arrow (Switch)** opens the project switcher directly at all projects, across devices,
@@ -380,7 +380,7 @@ picker = complete destination directory; rail = watched activity/triage with
 folds, counts and Recent. Share identity, human names, route factories and
 unread calculations, not a single pre-filtered row list or ordering policy.
 Quiet or unwatched workspaces must remain findable in Switch even when absent
-from the rail. #522's Workspaces face is the management inventory of named
+from the rail. Project settings → Workspaces is the management inventory of named
 children, with filters/status/size/reclaim; it has no Project workspace self row.
 It and the sibling list share the same cached roster and open-route factory.
 Their selected filters and management controls need not match the picker.
@@ -468,7 +468,7 @@ also run at **320 × 740** and desktop with both side rails open.
 | P3 `cache tick preserves query focus and destination` | While typing and selecting a row, push unread/name/status/new row updates; query/caret/scope/scroll/order stay stable; no extra list RPC; cached away-device destinations remain usable |
 | P4 `picker works by touch and keyboard` | Touch, mouse and keyboard opening focus search immediately in either switcher; touch keyboard opens within the gesture; search/Close/results stay visible in reduced visual viewport; Tab/arrows/Enter/Escape, modified click and focus return work; shortcut does not steal editor/terminal keys |
 | P5 `last visited differs from quiet Recent` | Real navigation updates five shortcuts, reload retains them, poll/face changes do not; account reset clears them; watched unread updates cannot reorder rows or mark content read |
-| I1 `all entry points share destinations` | Picker, Projects rail, Workspaces face open same named workspace route and labels; project destination uses project route with no fake workspace ID |
+| I1 `all entry points share destinations` | Picker, Projects rail, Workspaces settings open same named workspace route and labels; project destination uses project route with no fake workspace ID |
 | I2 `rail folds and overlays survive switching` | Desktop rail retains folds/scroll, phone overlay closes on choice, only top overlay consumes Escape; active project/workspace markers follow route |
 | I3 `project Changes returns after elevation` | After #522: visit project Changes, enter child, tap project crumb; correct project/source Changes returns, including non-Git source fallback |
 | H1 `back restores exact prior place and drafts` | A Files path/line/source/agent → B → Back restores A's URL and existing draft, then Forward returns B; task/comment/commit deep links remain valid |

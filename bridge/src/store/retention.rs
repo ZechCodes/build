@@ -1,8 +1,8 @@
 //! Bounded, restartable conversation pruning. Call outside application guards.
 use super::conversations::{newer_sent_message, pruned_sent_message_facts};
 use super::schema::{
-    RETENTION_BATCH_SENT_MESSAGE_SQL, RETENTION_MESSAGE_TIME_SQL, RETENTION_PENDING_ITEM_SQL,
-    THREAD_PRUNED_SENT_MESSAGE_SQL,
+    CHAT_TURN_SQL, RETENTION_BATCH_SENT_MESSAGE_SQL, RETENTION_MESSAGE_TIME_SQL,
+    RETENTION_PENDING_ITEM_SQL, THREAD_PRUNED_SENT_MESSAGE_SQL, UNCLEAR_AGENT_POST_SQL,
 };
 use super::{ReadTransaction, Store, StoreError};
 use crate::thread::SentMessageFacts;
@@ -47,32 +47,67 @@ pub(super) fn upgrade_agent_conversation_index(conn: &Connection) -> Result<(), 
     Ok(())
 }
 
-/// Guard pre-release thread indexes before schema creation and classification.
-/// Each old definition is replaced atomically; later opens leave it untouched.
+/// Guard the pre-release pending-delivery index before schema creation and
+/// classification, and drop the index of every message's time: retention now
+/// counts chat turns only, and an older bridge recreates its own index.
 pub(super) fn upgrade_thread_retention_indexes(conn: &Connection) -> Result<(), StoreError> {
-    let definitions = [
-        ("thread_items_message_time", "glob", format!("CREATE INDEX thread_items_message_time ON thread_items(agent_id, {RETENTION_MESSAGE_TIME_SQL}) WHERE message = 1")),
-        ("thread_items_pending_delivery", "json_valid(item)", format!("CREATE INDEX thread_items_pending_delivery ON thread_items(agent_id) WHERE message = 1 AND {RETENTION_PENDING_ITEM_SQL}")),
-    ];
-    for (name, marker, definition) in definitions {
-        let existing: Option<String> = conn
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
-                [name],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if existing.is_some_and(|sql| !sql.to_ascii_lowercase().contains(marker)) {
-            let transaction = conn.unchecked_transaction()?;
-            transaction.execute_batch(&format!("DROP INDEX {name}; {definition};"))?;
-            transaction.commit()?;
+    conn.execute_batch("DROP INDEX IF EXISTS thread_items_message_time")?;
+    let name = "thread_items_pending_delivery";
+    if index_definition(conn, name)?
+        .is_some_and(|sql| !sql.to_ascii_lowercase().contains("json_valid(item)"))
+    {
+        replace_index(conn, name, &format!("CREATE INDEX {name} ON thread_items(agent_id) WHERE message = 1 AND {RETENTION_PENDING_ITEM_SQL}"))?;
+    }
+    Ok(())
+}
+
+/// Index the chat turns by sequence and by time, and unclear agent posts by
+/// time, so planning never reads the notices between them. Rebuilt only when
+/// the stored definition differs from this bridge's.
+pub(super) fn ensure_chat_turn_indexes(conn: &Connection) -> Result<(), StoreError> {
+    let time = RETENTION_MESSAGE_TIME_SQL;
+    for (name, key, rows) in [
+        ("thread_items_chat_turns", "sequence", CHAT_TURN_SQL),
+        ("thread_items_chat_turn_time", time, CHAT_TURN_SQL),
+        (
+            "thread_items_unclear_post_time",
+            time,
+            UNCLEAR_AGENT_POST_SQL,
+        ),
+    ] {
+        let definition =
+            format!("CREATE INDEX {name} ON thread_items(agent_id, {key}) WHERE {rows}");
+        if index_definition(conn, name)?.as_deref() != Some(definition.as_str()) {
+            replace_index(conn, name, &definition)?;
         }
     }
     Ok(())
 }
 
-fn recent_message_count_sql() -> String {
-    format!("SELECT COUNT(*) FROM (SELECT 1 FROM thread_items INDEXED BY thread_items_message_time WHERE agent_id = ?1 AND message = 1 AND {RETENTION_MESSAGE_TIME_SQL} >= julianday(?3) LIMIT ?2)")
+fn index_definition(conn: &Connection, name: &str) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn replace_index(conn: &Connection, name: &str, definition: &str) -> Result<(), StoreError> {
+    let transaction = conn.unchecked_transaction()?;
+    transaction.execute_batch(&format!("DROP INDEX IF EXISTS {name}; {definition};"))?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn recent_chat_turn_count_sql() -> String {
+    format!("SELECT COUNT(*) FROM (SELECT 1 FROM thread_items INDEXED BY thread_items_chat_turn_time WHERE agent_id = ?1 AND {CHAT_TURN_SQL} AND {RETENTION_MESSAGE_TIME_SQL} >= julianday(?3) LIMIT ?2)")
+}
+
+/// How many of the newest `?2` chat turns are stored, and the oldest of them.
+fn newest_chat_turns_sql() -> String {
+    format!("SELECT COUNT(*), MIN(sequence) FROM (SELECT sequence FROM thread_items INDEXED BY thread_items_chat_turns WHERE agent_id = ?1 AND {CHAT_TURN_SQL} ORDER BY sequence DESC LIMIT ?2)")
 }
 
 /// Legacy reservations have no creation clock. Give them one migration-wide
@@ -217,6 +252,50 @@ struct RetentionPlan {
     protected: bool,
 }
 
+/// The oldest item to keep for `keep` chat turns. A conversation holding fewer
+/// has not reached the threshold, so all of it stays.
+fn chat_turn_floor(
+    conn: &Connection,
+    id: &str,
+    keep: usize,
+    high_watermark: u64,
+) -> Result<u64, StoreError> {
+    let after_everything = high_watermark.saturating_add(1);
+    if keep == 0 {
+        return Ok(after_everything);
+    }
+    let (found, oldest): (i64, Option<i64>) = conn.query_row(
+        &newest_chat_turns_sql(),
+        rusqlite::params![id, i64::try_from(keep).unwrap_or(i64::MAX)],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let floor = if found as usize == keep {
+        oldest
+    } else {
+        conn.query_row(
+            "SELECT MIN(sequence) FROM thread_items WHERE agent_id = ?1",
+            [id],
+            |row| row.get(0),
+        )?
+    };
+    Ok(floor.map_or(after_everything, |sequence| sequence as u64))
+}
+
+/// The oldest agent post of unclear origin inside the window. It may be the
+/// agent's own Complete, so the window keeps it without counting it.
+fn recent_unclear_post(
+    conn: &Connection,
+    id: &str,
+    cutoff: &str,
+) -> Result<Option<u64>, StoreError> {
+    let oldest: Option<i64> = conn.query_row(
+        &format!("SELECT MIN(sequence) FROM thread_items INDEXED BY thread_items_unclear_post_time WHERE agent_id = ?1 AND {UNCLEAR_AGENT_POST_SQL} AND {RETENTION_MESSAGE_TIME_SQL} >= julianday(?2)"),
+        [id, cutoff],
+        |row| row.get(0),
+    )?;
+    Ok(oldest.map(|sequence| sequence as u64))
+}
+
 fn plan(
     conn: &Connection,
     id: &str,
@@ -234,7 +313,7 @@ fn plan(
     // Count at most the cap through the timestamp index. Timestamps need not
     // follow sequence order (imports and delayed messages can arrive later).
     let recent: usize = conn.query_row(
-        &recent_message_count_sql(),
+        &recent_chat_turn_count_sql(),
         rusqlite::params![
             id,
             i64::try_from(policy.max_messages).unwrap_or(i64::MAX),
@@ -251,10 +330,11 @@ fn plan(
     let keep = recent
         .saturating_add(pruned_recent as usize)
         .clamp(policy.min_messages, policy.max_messages);
-    let floor: Option<u64> = conn.query_row(
-        "SELECT MIN(sequence) FROM (SELECT sequence FROM thread_items WHERE agent_id = ?1 AND message = 1 ORDER BY sequence DESC LIMIT ?2)",
-        rusqlite::params![id, i64::try_from(keep).unwrap_or(i64::MAX)], |row| row.get::<_, Option<i64>>(0))?.map(|value| value as u64);
-    let floor = floor.unwrap_or(high_watermark.saturating_add(1));
+    let mut floor = chat_turn_floor(conn, id, keep, high_watermark)?;
+    // At the cap the newest turns alone decide, however recent the rest are.
+    if keep < policy.max_messages {
+        floor = recent_unclear_post(conn, id, cutoff)?.map_or(floor, |post| floor.min(post));
+    }
     let pending_start = pending_start_sequence(conn, id)?;
     let floor = pending_start.map_or(floor, |pending| floor.min(pending));
     Ok(RetentionPlan {
@@ -312,7 +392,7 @@ fn batch_message_times(
         .collect::<Result<Vec<_>, _>>()?;
     let mut selected = conn.prepare(&format!("SELECT message_time FROM (SELECT {RETENTION_MESSAGE_TIME_SQL} AS message_time FROM
         (SELECT message, item FROM thread_items WHERE agent_id = ?1 AND sequence < ?2 ORDER BY sequence LIMIT ?3)
-        WHERE message = 1) WHERE message_time >= julianday(?4)"))?;
+        WHERE {CHAT_TURN_SQL}) WHERE message_time >= julianday(?4)"))?;
     for timestamp in selected.query_map(
         rusqlite::params![id, floor as i64, limit as i64, cutoff],
         |row| row.get::<_, f64>(0),

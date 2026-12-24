@@ -1,13 +1,15 @@
 """Who is in the alpha. One fact, one home.
 
-An account is a member iff one of ``MEMBERSHIP_RULES`` says so: it holds a redeemed
-invite that has not been revoked — the redeemed invite IS the marker, so there is no
+An account is a member iff it is active and one of ``MEMBERSHIP_RULES`` says so: it
+holds a redeemed invite that has not been revoked — the redeemed invite IS the marker, so there is no
 members table to keep in step and revoking a redeemed invite is the operator's "remove
 member" action — or it is an administrator, so the operator is never locked out of the
 app they administer. A new way in is a new rule in the table, not a new branch.
 
 Every gate reads this module: ``desktop_auth.build_auth_guard`` (and so every route
-carrying it, device approval included), ``BuildController.index``. Public downloads do not require membership.
+carrying it, device approval included), ``BuildController.index``, and for a device
+``is_a_members_device`` (its heartbeat, the relay's lookups, bridge HTTP). Disabling an
+account therefore closes them all. Public downloads do not require membership.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from skrift.db.models.user import User
 from sqlalchemy import Select, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp.models import Invite
+from buildapp.models import Device, Invite
 
 INVITE_ONLY_DETAIL = "invite only"
 ADMINISTRATOR_PERMISSION = "administrator"
@@ -56,7 +58,14 @@ MEMBERSHIP_RULES: tuple[MembershipRule, ...] = (
 )
 
 
+async def is_active_account(db_session: AsyncSession, user_id: UUID) -> bool:
+    active = await db_session.scalar(select(User.is_active).where(User.id == user_id))
+    return bool(active)
+
+
 async def is_alpha_member(db_session: AsyncSession, user_id: UUID) -> bool:
+    if not await is_active_account(db_session, user_id):
+        return False
     for rule in MEMBERSHIP_RULES:
         if await rule(db_session, user_id):
             return True
@@ -66,6 +75,14 @@ async def is_alpha_member(db_session: AsyncSession, user_id: UUID) -> bool:
 async def require_alpha_member(db_session: AsyncSession, user_id: UUID) -> None:
     if not await is_alpha_member(db_session, user_id):
         raise PermissionDeniedException(INVITE_ONLY_DETAIL)
+
+
+async def is_a_members_device(db_session: AsyncSession, device: Device | None) -> bool:
+    """A device speaks for the account that approved it, for as long as that account is
+    a member."""
+    if device is None or not device.approved or device.owner_user_id is None:
+        return False
+    return await is_alpha_member(db_session, device.owner_user_id)
 
 
 def current_alpha_membership(user_id: UUID):

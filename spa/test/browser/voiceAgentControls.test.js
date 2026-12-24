@@ -73,6 +73,24 @@ function swipe(page, selector, y) {
   }, y);
 }
 
+const workspaceHeaderControls = [
+  ".tb-project", ".tb-workspace-link", '[data-select="agents"]',
+  "[data-workspace-lock]", '[data-select="workspace-actions"]', '[data-voice-action="stop"]',
+];
+
+/** The selectors whose control is missing, or is covered at its middle or near its corners.
+ *  The machine chip is a pill, so its ends are tried at mid-height. */
+function coveredControls(bar, selectors) {
+  return selectors.filter((selector) => {
+    const control = bar.querySelector(selector);
+    const { left, top, width, height } = control?.getBoundingClientRect() ?? {};
+    if (!width || !height) return true;
+    const inset = control.matches(".chat-head-device") ? height / 2 : 3;
+    const points = [[left + width / 2, top + height / 2], [left + 2, top + inset], [left + width - 2, top + height - inset]];
+    return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
+  });
+}
+
 it("keeps desktop voice beside cache-backed navigation and keeps a held press through a toolbar redraw", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
@@ -128,22 +146,17 @@ it("keeps desktop voice beside cache-backed navigation and keeps a held press th
       window.__layoutModules.toolbar.toolbarRouteChanged();
     });
     await header.locator("[data-workspace-lock]").waitFor();
-    const actionSelectors = [
-      "[data-workspace-lock]", '[data-select="workspace-actions"]', '[data-voice-action="stop"]',
-    ];
-    expect(await header.evaluate((bar, actionSelectors) => [
-      ".chat-head-device", ".tb-workspace-link", '[data-select="agents"]', ...actionSelectors,
-    ].filter((selector) => {
-      const control = bar.querySelector(selector);
-      if (!control) return true;
-      const { left, top, width, height } = control.getBoundingClientRect();
-      if (!width || !height) return true;
-      const points = [[left + width / 2, top + height / 2]];
-      if (actionSelectors.includes(selector)) {
-        points.push([left + 2, top + 3], [left + width - 2, top + height - 3]);
-      }
-      return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
-    }), actionSelectors)).toEqual([]);
+    // The head shares its row with the navigation: 825px wide here, then 656px and 575px.
+    for (const width of [1024, 901, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const chip = width === 1280 ? [".chat-head-device"] : [];
+      await expect.poll(() => header.evaluate(coveredControls, [...chip, ...workspaceHeaderControls]), { message: `${width}px` })
+        .toEqual([]);
+      expect(await header.locator(".tb-workspace-link .tb-name").evaluate((name) => name.clientWidth), `${width}px`)
+        .toBeGreaterThanOrEqual(40);
+      expect(await header.locator(".tb-project").getAttribute("aria-label")).toContain("Fixture computer");
+      await captureLayout(page, `voice-desktop-workspace-${width}.png`);
+    }
     expect(await action(controls, "stop").isVisible()).toBe(true);
     await captureLayout(page, "voice-desktop-workspace-toolbar.png");
     await action(controls, "stop").click({ position: { x: 2, y: 3 } });

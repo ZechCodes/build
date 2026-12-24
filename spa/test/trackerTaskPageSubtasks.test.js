@@ -119,8 +119,23 @@ describe("a bridge with sub-tasks", () => {
     await mount();
     const texts = [...host.querySelectorAll(".task-event-text")].map((row) => row.textContent.replace(/\s+/g, " "));
     expect(texts.join(" | ")).toContain("made this a sub-task of #1");
-    expect(texts.join(" | ")).toContain("noted #14 was added as a sub-task for later");
+    expect(texts.join(" | ")).toContain("#14 added as subtask for later");
     expect([...host.querySelectorAll("a.task-event-task")].map((link) => link.textContent)).toEqual(["#1", "#14"]);
+  });
+
+  it("grows one additions row in place as the cache takes another", async () => {
+    const added = (number) => event({ id: `te-${number}`, kind: "subtask_added", at: `2026-11-30T10:01:0${number}Z`,
+      actor: { kind: "build" }, payload: { task_id: `c-${number}`, number, later: false } });
+    await seed({ support: true, timeline: [added(1), added(2)] });
+    await mount();
+    const row = host.querySelector(".task-event");
+    expect(row.textContent).toContain("#1 and #2 added as subtasks");
+    await cache.writeCached(trackerCache.taskAddress("dev-1", "proj-1", "task-1"), { task: detail, timeline: [added(1), added(2), added(3)] });
+    await flush();
+    expect(host.querySelectorAll(".task-event")).toHaveLength(1);
+    expect(host.querySelector(".task-event").dataset).toMatchObject({ key: "te-1", rowKeys: "te-1 te-2 te-3" });
+    expect([...host.querySelectorAll("a.task-event-task")].map((link) => link.getAttribute("href"))).toEqual(
+      ["c-1", "c-2", "c-3"].map((id) => `#/device/dev-1/project/proj-1/tasks/${id}`));
   });
 
   it("keeps the comment box and its draft through a placement", async () => {

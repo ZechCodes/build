@@ -22,6 +22,7 @@ import { conversationRoute } from "./router.js";
 import { mountInboxSearch } from "./toolbar.js";
 import { awayRefusal, creationCall, verbCall } from "./inboxDevices.js";
 import { projectRoute } from "./projectModel.js";
+import { projectWorkspacesRoute } from "./projectSettingsRoute.js";
 import { hideProject } from "./projectHide.js";
 import { PROJECT_ACTION_EVENT } from "./inboxProjectMenu.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
@@ -141,7 +142,9 @@ function onListClick(event) {
 
 function openProjectWorkspaces(projectKey) {
   const project = projectOf(projectKey);
-  if (project) goFromInbox({ ...projectRoute(project), tab: "workspaces" });
+  if (!project) return;
+  const { deviceId, projectId } = projectRoute(project);
+  goFromInbox(projectWorkspacesRoute(deviceId, projectId));
 }
 
 function chatInBlock(projectKey) {

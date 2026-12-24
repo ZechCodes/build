@@ -181,7 +181,7 @@ it.each([
     const workspaces = page.getByRole("menu", { name: "Project actions" }).getByRole("menuitem", { name: "Open Workspaces" });
     await workspaces.press("Enter");
     await expect.poll(() => page.evaluate(() => window.__layoutModules.app.App.route)).toMatchObject({
-      name: "project", deviceId: "beast", projectId: "build", tab: "workspaces",
+      name: "project", deviceId: "beast", projectId: "build", tab: "settings", section: "workspaces",
     });
   }, { width, height });
 }, 60_000);

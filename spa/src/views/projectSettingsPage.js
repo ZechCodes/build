@@ -24,6 +24,7 @@ import { mountProjectAgentDefaults, projectAgentDefaultsHtml } from "./projectAg
 import { mountProjectLifecycle } from "./projectLifecycle.js";
 import { mountProjectSettingsInventory } from "./projectSettingsInventory.js";
 import { mountProjectSettingsSources } from "./projectSettingsSources.js";
+import { mountProjectWorkspaces } from "./projectWorkspaces.js";
 import { mountWebhookSettings } from "../core/webhookPanel.js";
 import { webhookSupportAddress } from "../core/webhookCache.js";
 import "../styles/projectSettingsPage.css";
@@ -216,6 +217,7 @@ function sectionHtml(section, project, state, rename, lifecycle) {
   }
   if (section === "sources") return '<div class="project-settings-sources" data-settings-sources></div>';
   if (section === "webhooks") return '<div data-settings-webhooks></div>';
+  if (section === "workspaces") return '<div data-settings-workspaces></div>';
   if (!project) return missingProjectHtml(state);
   if (section === "general") return generalHtml(project, state, rename);
   if (section === "agent-defaults") return projectAgentDefaultsHtml();
@@ -242,7 +244,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
   const origin = projectSettingsOrigin();
   const state = { deviceId, projectId, devices: App.devices, returnHash: origin === null ? defaultReturn(route) : origin || "#/inbox" };
   let active = true;
-  let defaults, inventory, webhooks;
+  let defaults, inventory, webhooks, workspaces;
   const current = () => active && context.active();
   let sources;
   const projectRecord = () => records[0];
@@ -254,9 +256,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
     const supports = { webhooks: state.webhookSupport?.supported === true };
     retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content, supports }));
-    if (section === "agent-defaults") mountDefaults(project);
-    if (section === "secrets") mountInventory(project);
-    if (section === "webhooks") mountWebhooks();
+    sectionMounts[section]?.(project);
     sources?.paint(state.project, missingProjectHtml(state));
   };
   function mountDefaults(project) {
@@ -296,6 +296,13 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     });
     webhooks.repaint();
   }
+  function mountWorkspaces() {
+    workspaces ??= mountProjectWorkspaces(host.querySelector("[data-settings-workspaces]"), { route, context });
+  }
+  // The sections that keep their own nodes and state inside the frame.
+  const sectionMounts = {
+    "agent-defaults": mountDefaults, secrets: mountInventory, webhooks: mountWebhooks, workspaces: mountWorkspaces,
+  };
   const rename = manageName(host, context, state, paint, current);
   const lifecycle = section === "lifecycle" ? mountProjectLifecycle(host, overlay, {
     context, paint, current: () => current() && sameProjectSettings(App.route, route) && App.route.section === route.section,
@@ -337,6 +344,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     sources?.dispose();
     inventory?.dispose();
     webhooks?.dispose();
+    workspaces?.dispose();
     for (const record of records) record.dispose();
     rail.dispose();
     overlay.replaceChildren();

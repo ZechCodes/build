@@ -182,9 +182,9 @@ const SURFACES = {
     painted: () => document.querySelector("#task-pane")?.textContent.includes("The cached task title"),
   },
   project: {
-    route: { name: "project", deviceId: DEVICE, projectId: "p1", tab: "workspaces" },
+    route: { name: "project", deviceId: DEVICE, projectId: "p1", tab: "settings", section: "workspaces" },
     render: renderProject,
-    painted: () => document.querySelector(`#project-pane [data-workspace="${DEVICE}/ws-1"]`)?.textContent.includes("wire-facade"),
+    painted: () => document.querySelector(`[data-settings-workspaces] [data-workspace="${DEVICE}/ws-1"]`)?.textContent.includes("wire-facade"),
   },
   workspace: {
     route: { name: "workspace", deviceId: DEVICE, projectId: "p1", workspaceId: "ws-1", sourceId: "assets", tab: "files" },
@@ -238,7 +238,7 @@ describe.each(Object.entries(SURFACES))("the %s surface paints from the cache", 
     expect(surface.painted()).toBeTruthy();
     // A machine being dialled is painted as if it answered: nothing over the
     // surface says otherwise. Only one nothing is dialling is named.
-    expect(Boolean(document.querySelector("#root > .device-strip"))).toBe(state === "disconnected");
+    expect(Boolean(document.querySelector("#root > .device-strip, .project-workspaces > .device-strip"))).toBe(state === "disconnected");
     // The rail beside it pages its conversation out of the same records, so it
     // stands too, on the repository the machine's session will take over.
     expect(mountAgentRail).toHaveBeenCalledOnce();

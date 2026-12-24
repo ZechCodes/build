@@ -19,6 +19,7 @@ import { statusChipHtml } from "./trackerChips.js";
 import { taskStatus } from "./trackerModel.js";
 import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
+import { subtaskAddedHtml } from "./subtaskAdditionRender.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
 import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { taskCommentSecretsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
@@ -173,9 +174,13 @@ function actionsHtml(item, context) {
 </li>`;
 }
 
+/** Who did it, then what. An addition is only what happened (#385). */
+const eventTextHtml = ({ row, actor }, context) => (row.kind === "subtask_added" ? subtaskAddedHtml(row, context)
+  : `<strong>${esc(actorName(actor, context))}</strong> ${esc(eventSentence(row, context))}`);
+
 const eventHtml = (item, context) =>
   `<li class="task-chat-item task-chat-event"${rowsAttribute(item)}>
-  <div class="task-chat-column"><span class="task-chat-event-text"><strong>${esc(actorName(item.actor, context))}</strong> ${esc(eventSentence(item.row, context))}</span>${timeHtml(item.row.at)}</div>
+  <div class="task-chat-column"><span class="task-chat-event-text">${eventTextHtml(item, context)}</span>${timeHtml(item.row.at)}</div>
 </li>`;
 
 const dayHtml = (item) => `<li class="task-chat-day" role="separator" data-chat-day="${esc(item.key)}"><span>${esc(item.label)}</span></li>`;

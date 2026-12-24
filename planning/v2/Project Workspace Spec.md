@@ -52,20 +52,21 @@ These are settled implementation constraints alongside the five adopted rules.
 
 **Workspace** names the rail-based view with Tasks, Changes, Files, attached
 agents and a terminal. **Project workspace** stands on the original configured
-sources and adds the Workspaces face. **Isolated workspace** is a named checkout
+sources; its settings hold the Workspaces section (#403). **Isolated workspace** is a named checkout
 cut from those sources; its existing persisted `workspace_id` remains unchanged.
 **Project** remains the containing entity and settings boundary. A **branch
 page** remains a checkout view (Changes/Files); it does not acquire a workspace
 record, Tasks face or newly created agents through this terminology change.
 A **task** is a detail page within its host's Tasks face.
 
-- Project faces: Tasks (existing dashboard default), Changes, Files, Workspaces.
+- Project faces: Tasks (existing dashboard default), Changes, Files. Named
+  workspaces are managed in Project settings → Workspaces (#403).
   Keep project-wide tasks; do not narrow them to its new workers. Named workspace
   Tasks retains its existing agent-assignment filter and list default.
 - One source tab per configured source in Changes; use the shared Git pane.
   Files retains its shared multi-root explorer. Changing faces keeps the agent
   rail and console, plus per-source drafts, selected commit and scroll position.
-- The Workspaces face lists **named children only**, including lifecycle states,
+- The Workspaces section lists **named children only**, including lifecycle states,
   size, unread/activity, filters and existing management actions. Do not insert
   a self row, invent a workspace ID for the project or offer Reclaim on its base.
 - Extend `projectRailState.js` / `projectReturnRoute` to remember Changes and its
@@ -73,7 +74,7 @@ A **task** is a detail page within its host's Tasks face.
   #523 uses this return helper for Up without inferring context from assignment.
 - #523 owns the breadcrumb, sibling selector, global switcher and cross-project
   navigation. Both plans use the same cached roster, device/project/workspace
-  keys, display-name helper and open-target factory. The Workspaces face owns
+  keys, display-name helper and open-target factory. The Workspaces section owns
   management/size/reclaim controls; the sibling list is a navigation projection
   and does not duplicate them. Filter/order can differ for their purposes.
 - Keep #523's destinations valid before and after this change; its project
@@ -511,7 +512,7 @@ coordinate shared helpers and serialize merges touching router/toolbar/brief.
   or remounting chat; stale source mutation refuses. Adopt relevant #518 root
   reconciliation work rather than reimplement it. Older bridge paints cached
   supported content and never receives new params.
-- Workspaces face lists named children only and shares keys/open targets with
+- Workspaces settings list named children only and shares keys/open targets with
   #523; project Tasks stays project-wide. Fix router comments in this change.
 - Extend `projectViewDom`, `projectRailDom`, `projectRailState`, `router`,
   `projectFilesSupport`, `gitPane` suites. Add `projectChanges.test.js` and

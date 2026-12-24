@@ -251,6 +251,7 @@ it.each([
       // The task link explicitly selects the worker, so put its floating
       // panel away before tapping the project controls underneath it.
       await clearFlowPage(page);
+      await page.locator("[data-rail-menu]").tap();
       await cog.tap();
     } else {
       await cog.focus();
@@ -263,7 +264,7 @@ it.each([
 
     await page.goBack();
     await page.waitForFunction(hash => location.hash === hash, caller);
-    await expectFocusUncovered(page, '[data-rail-settings]');
+    await expectFocusUncovered(page, width < 760 ? "[data-rail-menu]" : "[data-rail-settings]");
     if (width === 1280) {
       expect(await composer.evaluate(node => node === window.__settingsComposer)).toBe(true);
       expect(await composer.inputValue()).toBe("A chat draft about Docs");

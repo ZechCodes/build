@@ -116,7 +116,7 @@ impl AppState {
     /// or of another project rather than following it there: the parent
     /// checks keep both out, and a walk that trusted them blindly would be
     /// the one place a stray record could lead.
-    pub(in crate::app) fn top_level_ancestor(&mut self, task: Task) -> Result<Task, String> {
+    pub(in crate::app) fn top_level_ancestor(&self, task: Task) -> Result<Task, String> {
         let mut at = task;
         for _ in 0..=MAX_LINKS_PER_KIND {
             let Some(parent_id) = at.links.parent_task_id.clone() else {

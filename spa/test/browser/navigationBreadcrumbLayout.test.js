@@ -77,9 +77,11 @@ for (const width of [1280, 390, 320]) for (const theme of ["light", "dark"]) {
         expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
         expect(dimensions.project.height).toBe(44);
         expect(dimensions.padding).toBe("0px");
-        if (!longNames) expect(dimensions.project.width - dimensions.textWidth).toBeLessThanOrEqual(14);
+        // Beside a workspace a phone shows the project as its icon alone.
+        if (width < 560) expect(dimensions.project.width).toBe(width === 320 ? 32 : 44);
+        else if (!longNames) expect(dimensions.project.width - dimensions.textWidth).toBeLessThanOrEqual(14);
         expect(dimensions.workspace.height).toBe(44); expect(dimensions.lock.height).toBe(44);
-        expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44); expect(dimensions.lock.width).toBe(44);
+        expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44); expect(dimensions.lock.width).toBe(width === 320 ? 36 : 44);
         expect(dimensions.caret.width).toBeGreaterThan(0);
         expect(dimensions.workspace.right).toBeLessThanOrEqual(dimensions.agents.x);
         expect(dimensions.agents.height).toBe(44);
@@ -225,17 +227,17 @@ it.each(["light", "dark"])("B4 docked_inbox_resize_keeps_ordinary_toolbar_one_ro
         const { x, y, width, height, right, bottom } = document.querySelector(selector).getBoundingClientRect();
         return { x, y, width, height, right, bottom };
       };
-      return { toolbar: rect("#toolbar"), workspace: rect(".tb-workspace-link"), agents: rect('[data-select="agents"]'), caret: rect(".tb-sel .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), layout: [document.body.dataset.layoutPref, document.body.dataset.layout], scrollWidth: document.documentElement.scrollWidth };
+      return { head: rect("#view-head"), toolbar: rect("#toolbar"), workspace: rect(".tb-workspace-link"), agents: rect('[data-select="agents"]'), caret: rect(".tb-sel .tb-caret"), lock: rect("[data-workspace-lock]"), toolbarHeight: getComputedStyle(document.querySelector("#view")).getPropertyValue("--toolbar-h").trim(), layout: [document.body.dataset.layoutPref, document.body.dataset.layout], scrollWidth: document.documentElement.scrollWidth };
     });
     // The preference is kept; the width alone puts the panel away.
     expect(dimensions.layout).toEqual(["one", "workspace"]);
     // The page has the whole width between the gaps: no rail strip stands beside it.
-    expect(dimensions.toolbar.width).toBe(300);
+    expect(dimensions.head.width).toBe(300);
     expect(dimensions.toolbar.height, JSON.stringify(dimensions)).toBe(44);
     expect(dimensions.toolbarHeight).toBe("44px");
     expect(dimensions.workspace.height).toBe(44);
     expect(dimensions.workspace.width).toBeGreaterThanOrEqual(44);
-    expect(dimensions.lock.width).toBe(44);
+    expect(dimensions.lock.width).toBe(36);
     expect(dimensions.lock.height).toBe(44);
     expect(dimensions.caret.width).toBeGreaterThan(0);
     for (const control of [dimensions.caret, dimensions.lock]) {

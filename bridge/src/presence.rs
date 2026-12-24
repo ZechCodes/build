@@ -10,13 +10,20 @@
 //! so a bridge that is killed, unplugged or partitioned needs no goodbye — it
 //! simply stops beating.
 //!
-//! WebRTC presence follows the authenticated relay socket. An acknowledged
-//! hosted endpoint can also make the bridge reachable. When the bridge stops
+//! On the WebRTC path the beat goes out while the relay socket is authenticated,
+//! and also while any peer is open (below), so a device whose relay alone is
+//! down stays online for as long as it holds one. An acknowledged hosted
+//! endpoint can also make the bridge reachable. When the bridge stops
 //! dialing the relay for hosted mode, the signed heartbeat continues through
 //! connector outages so a policy revision can trigger a fresh issuer claim.
 //!
 //! Best effort and unkillable, in that order: a refused, unreachable or hung
 //! api is logged and the loop beats on. Nothing above this waits on it.
+//!
+//! The beat is also how the bridge learns it has lost its authority (#1929):
+//! what each one hears is reported to [`DeviceAuthority`], which ends the
+//! WebRTC connections. So it goes on asking while any is open, whatever the
+//! relay socket is doing. That is not reachability, and is not recorded as it.
 //!
 //! And nothing above it notices if it stops, which is why the loop is
 //! supervised rather than merely spawned. On 2026-09-19 one of the maintainer's
@@ -34,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
+use crate::device_authority::DeviceAuthority;
 use crate::http::hosted::LocalTransport;
 use crate::reachability::Reachability;
 use crate::relay::DeviceIdentity;
@@ -53,6 +61,17 @@ const MISSED_BEATS_BEFORE_REPLACING: u32 = 3;
 
 /// The path the beat is posted to.
 const HEARTBEAT_PATH: &str = "/api/devices/heartbeat";
+
+/// The `detail` of the one 401 that says this device has no authority: it was
+/// revoked, or its account disabled or removed. Any other refusal, a skewed
+/// clock's among them, says nothing about that. Mirrors
+/// `buildapp.devices_controller.HEARTBEAT_REFUSAL`;
+/// `bridge/tests/fixtures/heartbeat_refusal.txt` is the fixture both test
+/// suites read.
+const NO_AUTHORITY: &str = "heartbeat not authorized";
+
+/// The longest reply body worth reading. Both are a line of JSON.
+const LONGEST_REPLY: usize = 1024;
 
 /// The payload POSTed to `/api/devices/heartbeat`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,7 +133,14 @@ impl PresenceReporter {
         reachable: &Reachability,
         interval: Duration,
     ) -> JoinHandle<()> {
-        Self::start_with_transport(api_url, identity, reachable, interval, None)
+        Self::start_with_transport(
+            api_url,
+            identity,
+            reachable,
+            interval,
+            None,
+            &DeviceAuthority::default(),
+        )
     }
 
     pub fn start_with_transport(
@@ -123,6 +149,7 @@ impl PresenceReporter {
         reachable: &Reachability,
         interval: Duration,
         transport: Option<LocalTransport>,
+        authority: &DeviceAuthority,
     ) -> JoinHandle<()> {
         let beat = Beat {
             identity: identity.clone(),
@@ -133,6 +160,7 @@ impl PresenceReporter {
             ),
             reachable: reachable.clone(),
             transport,
+            authority: authority.clone(),
             due: Arc::new(Mutex::new(Instant::now() + interval)),
         };
         tokio::spawn(supervise(beat, interval))
@@ -227,6 +255,9 @@ struct Beat {
     /// socket is authenticated rather than at its next tick.
     reachable: Reachability,
     transport: Option<LocalTransport>,
+    /// What the api's answers mean for the device's WebRTC connections. Shared
+    /// by every generation of the beat, so replacing one resets nothing.
+    authority: DeviceAuthority,
     /// When this beat said it would next come round, beaten or skipped: an
     /// interval after it last did, or the end of the wait it chose after a
     /// failure. The supervisor reads it: a loop that has stopped ticking is as
@@ -293,18 +324,24 @@ impl Beat {
                 }
             }
             self.came_round(interval);
-            // RTC bridges rely on relay-backed presence. HTTPS-only bridges
-            // keep receiving issuer revision hints during outages.
-            if !self.reachable.is_reachable() && !self.uses_https_heartbeat() {
+            // RTC bridges beat while the relay has them or a peer is open.
+            // HTTPS-only bridges keep receiving issuer revision hints during
+            // outages.
+            if !self.has_reason_to_beat() {
                 continue;
             }
             last_sent = Some(tokio::time::Instant::now());
+            self.authority.asked();
             match self.send().await {
                 Ok(()) => {
+                    self.authority.confirmed();
                     retries.landed();
                     retry_due = None;
                 }
                 Err(dropped) => {
+                    if dropped.no_authority {
+                        self.authority.refused();
+                    }
                     // A refusal that passes — the api between two pods, a
                     // busy one, none at all — is asked again soon rather than
                     // a whole interval later, and less soon each time it is
@@ -331,6 +368,14 @@ impl Beat {
                 }
             }
         }
+    }
+
+    /// A browser could reach this device, or one already has and holds a
+    /// connection only the api's refusal would end.
+    fn has_reason_to_beat(&self) -> bool {
+        self.reachable.is_reachable()
+            || self.uses_https_heartbeat()
+            || self.authority.holds_a_peer()
     }
 
     fn uses_https_heartbeat(&self) -> bool {
@@ -389,10 +434,13 @@ async fn post_beat_with_transport(
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| retry_after(value, SystemTime::now()));
+    let no_authority =
+        status == reqwest::StatusCode::UNAUTHORIZED && says_no_authority(response).await;
     Err(Dropped {
         reason,
         passes,
         retry_after,
+        no_authority,
     })
 }
 
@@ -407,21 +455,40 @@ pub(crate) async fn post_test_heartbeat(url: &str, transport: &LocalTransport) -
         .is_ok()
 }
 
-async fn read_revision(mut response: reqwest::Response, transport: &LocalTransport) {
+async fn read_revision(response: reqwest::Response, transport: &LocalTransport) {
     #[derive(Deserialize)]
     struct Revision {
         entitlement_revision: u64,
     }
+    if let Some(reply) = short_reply::<Revision>(response).await {
+        transport.entitlement_revision(reply.entitlement_revision);
+    }
+}
+
+/// Whether a 401 is the api's own word that this device has no authority. Only
+/// its exact text counts: a proxy's 401, or another refusal's, is not it.
+async fn says_no_authority(response: reqwest::Response) -> bool {
+    #[derive(Deserialize)]
+    struct Refusal {
+        detail: String,
+    }
+    short_reply::<Refusal>(response)
+        .await
+        .is_some_and(|refusal| refusal.detail == NO_AUTHORITY)
+}
+
+/// A reply's body, if it is a `Reply` within [`LONGEST_REPLY`].
+async fn short_reply<Reply: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+) -> Option<Reply> {
     let mut body = Vec::new();
     while let Ok(Some(chunk)) = response.chunk().await {
-        if body.len().saturating_add(chunk.len()) > 1024 {
-            return;
+        if body.len().saturating_add(chunk.len()) > LONGEST_REPLY {
+            return None;
         }
         body.extend_from_slice(&chunk);
     }
-    if let Ok(reply) = serde_json::from_slice::<Revision>(&body) {
-        transport.entitlement_revision(reply.entitlement_revision);
-    }
+    serde_json::from_slice(&body).ok()
 }
 
 /// The first retry of a beat that failed in passing comes a sixth of an
@@ -505,6 +572,8 @@ struct Dropped {
     passes: bool,
     /// How long the api asked to be left alone, when it said.
     retry_after: Option<Duration>,
+    /// The api said this device has no authority.
+    no_authority: bool,
 }
 
 impl Dropped {
@@ -513,6 +582,7 @@ impl Dropped {
             reason,
             passes: true,
             retry_after: None,
+            no_authority: false,
         }
     }
 
@@ -521,6 +591,7 @@ impl Dropped {
             reason,
             passes: false,
             retry_after: None,
+            no_authority: false,
         }
     }
 }
@@ -715,6 +786,7 @@ mod tests {
             }),
             reachable: reachable.clone(),
             transport: None,
+            authority: DeviceAuthority::default(),
             due: Arc::new(Mutex::new(Instant::now() + HEARTBEAT_INTERVAL)),
         };
         (beat, beats)
@@ -823,9 +895,8 @@ mod tests {
         reachable.reached();
         let (beat, mut beats) = recording(&reachable, |_| {
             Err(Dropped {
-                reason: "busy".to_string(),
-                passes: true,
                 retry_after: Some(Duration::from_secs(20)),
+                ..Dropped::in_passing("busy".to_string())
             })
         });
         let beating = tokio::spawn(beat.run(HEARTBEAT_INTERVAL));
@@ -867,6 +938,51 @@ mod tests {
         reachable.reached();
         assert_eq!(next_beat_after(&mut beats).await, Duration::ZERO);
         beating.abort();
+    }
+
+    /// With the relay gone, a bridge holding a peer goes on asking, and stops
+    /// once it holds none.
+    #[tokio::test(start_paused = true)]
+    async fn a_bridge_holding_a_peer_beats_without_the_relay() {
+        let reachable = Reachability::unreachable();
+        let (beat, mut beats) = recording(&reachable, |_| Ok(()));
+        let peer = beat.authority.holding_peer();
+        let beating = tokio::spawn(beat.run(HEARTBEAT_INTERVAL));
+
+        assert_eq!(next_beat_after(&mut beats).await, Duration::ZERO);
+        assert_eq!(next_beat_after(&mut beats).await, HEARTBEAT_INTERVAL);
+        assert!(!reachable.is_reachable(), "asking is not being reachable");
+        drop(peer);
+        tokio::time::sleep(HEARTBEAT_INTERVAL * 3).await;
+        assert!(beats.try_recv().is_err());
+        beating.abort();
+    }
+
+    /// An outage's clock is the device's, not the beat's: replacing the beat
+    /// starts nothing over, and the limit does not wait for the next beat,
+    /// which this api puts off by ten minutes.
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_is_timed_across_replaced_beats() {
+        use crate::device_authority::{Watching, LONGEST_UNCONFIRMED};
+
+        let reachable = Reachability::unreachable();
+        reachable.reached();
+        let (beat, _beats) = recording(&reachable, |_| {
+            Err(Dropped {
+                retry_after: Some(LONGEST_RETRY_AFTER),
+                ..Dropped::in_passing("down".to_string())
+            })
+        });
+        let authority = beat.authority.clone();
+        let began = tokio::time::Instant::now();
+        let first = tokio::spawn(beat.clone().run(HEARTBEAT_INTERVAL));
+        tokio::time::sleep(Duration::from_secs(25 * 60)).await;
+        first.abort();
+        let second = tokio::spawn(beat.run(HEARTBEAT_INTERVAL));
+
+        authority.on_withdrawal(|| Watching::Done).await;
+        assert_eq!(began.elapsed(), LONGEST_UNCONFIRMED);
+        second.abort();
     }
 
     #[test]

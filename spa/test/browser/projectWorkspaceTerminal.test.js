@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, openLayoutSession, pressFace } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { mountProjectTerminal, terminalShim } from "./projectWorkspaceTerminalFixture.mjs";
 
@@ -179,7 +179,7 @@ for (const width of [390, 1280]) {
         await page.getByRole("button", { name: "Code · Terminal 1", exact: true }).click();
         await page.locator(".project-terminal-screen").waitFor();
         await page.evaluate(() => { window.__keptTerminal = document.querySelector(".console-pane"); });
-        await page.locator('[data-tab="files"]').click();
+        await pressFace(page, "files");
         await page.waitForFunction(() => window.__layoutModules.app.App.route.tab === "files");
         expect(await page.locator("#console-region").getAttribute("data-size")).toBe("half");
         expect(await page.getByLabel("Terminal source", { exact: true }).inputValue()).toBe("notes");
@@ -209,7 +209,7 @@ it("toggles the Console tray by keyboard with an accessible state and keeps its 
     await page.keyboard.press("Space");
     await page.waitForFunction(() => document.querySelector('#console-toggle')?.getAttribute("aria-expanded") === "false");
     expect(await toggle.evaluate((button) => button === document.activeElement)).toBe(true);
-    expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("workspaces");
+    expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("changes");
     expect(await callsTo(page, "term.create")).toEqual([]);
   }, { width: 390, height: 840 });
 }, 60_000);

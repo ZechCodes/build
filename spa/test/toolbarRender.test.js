@@ -30,7 +30,7 @@ it("puts a stable actions button after the lock and keeps a direct device-qualif
   const scoped = host.querySelector('[data-select="agents"]');
   const actions = host.querySelector('[data-select="workspace-actions"]');
   expect(current.getAttribute("href")).toBe(hashFromRoute({ ...project, tab: undefined }));
-  expect(current.getAttribute("aria-label")).toBe("Open project workspace Build");
+  expect(current.getAttribute("aria-label")).toBe("Open project Build");
   const name = host.querySelector(".tb-workspace-link");
   expect(name.getAttribute("aria-current")).toBe("page");
   expect(name.textContent.trim()).toBe("navigation refresh");
@@ -76,7 +76,7 @@ it("patches environment identity in place while retaining full accessible names 
   switcher.focus();
   const environmentIdentity = { key: "device/env", environmentName: "Main environment", projectName: "Build", showEnvironment: true };
   renderer.patchToolbarProjectIdentity(host, { ...shown, environmentIdentity });
-  expect(link.getAttribute("aria-label")).toBe("Open project workspace Main environment › Build");
+  expect(link.getAttribute("aria-label")).toBe("Open project Main environment › Build");
   expect(link.querySelector(".identity-kind")).toBe(badge);
   expect(link.querySelector(".tb-environment").textContent).toBe("Main environment");
   expect(document.activeElement).toBe(switcher);

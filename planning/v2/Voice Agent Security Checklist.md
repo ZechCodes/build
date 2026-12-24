@@ -49,7 +49,7 @@ the one the result was seen on. "Carried over" means an earlier task's result th
 
 | # | State | Still to show | Commit |
 | --- | --- | --- | --- |
-| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Any program under the bridge's account can reach the model's port. Dev and production sharing one model. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files. |
+| 1 | **Open.** Both opt-ins, unsafe files and a model that is still starting are covered. | Runtime access closed to same-user agents. A [private socket](#private-socket-1935) keeps out other accounts only. Dev and production sharing one model. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files. `8bf987ed4`: private socket, with a stand-in server. |
 | 2 | Partly shown. Works over direct WebRTC in the app, and over TURN in bridge tests only. Wrong, replayed and replaced sessions are refused. | The app itself through a real TURN server. | `00595a795`: direct, one run with the real model. `0bc81ecff`: TURN and refusals. |
 | 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | A real session through the hosted tunnel. | `0bc81ecff`: tickets, scopes and frames. `2ecf787b6`: certificates. |
 | 4 | Partly shown. Over HTTPS in the desktop app, voice survives token refresh and ends on sign-out, device revocation and account suspension. **Over WebRTC, disabling an account does not end voice,** and revoking a device ends it only through the page's own 15-second check. | Both endings over WebRTC, enforced by the bridge. #1929 closes this gap but has not landed yet. | `85bc57220` (#1916): the desktop runs, carried over. The WebRTC gap comes from reading the code (#1926). |
@@ -59,3 +59,24 @@ the one the result was seen on. "Carried over" means an earlier task's result th
 | 8 | Shown for Always, Ask and Never, in unit tests. | None known. | `9719c84e6` |
 | 9 | Partly shown. A task asked for as voice drops is filed once, also after a reload. | Two tabs racing, and a crash either side of the write, through voice itself. | `2ecf787b6`: the drop and reload. `9719c84e6`: the bridge's own race and restart tests. |
 | 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. | The real model's logs, and hosted issuer, tunnel, relay, desktop and crash logs, are **unverified**. | `2ecf787b6` |
+
+### Private socket (#1935)
+
+Control 1 stays **open**. `voice.json` can name a Unix `socket` instead of a `port`. Before each
+readiness check and each session the bridge requires the socket and its folder to belong to its own
+account, be closed to every other and not be links, then checks which account is listening.
+
+| Who | With a port | With a private socket |
+| --- | --- | --- |
+| Another account on the machine | Can use, block or pose as the model. | Refused. |
+| A website open in a browser there | Blocked by the model's Origin check, but not after DNS rebinding. | Cannot reach it. |
+| A program under the bridge's account that has only network access | Can use, block or pose as the model. | Cannot reach it. |
+| Any other program under the bridge's account, including coding agents | Can use, block or pose as the model. | **Still can.** |
+| An administrator | Can. | **Still can.** |
+
+The control asks for a private socket that same-user agents cannot open, or authenticated access.
+This is neither. The first three rows also depend on the service's private network. systemd can skip
+that without failing, so the [guide's service](../../docs/voice-agent.md#keep-other-accounts-out)
+won't start the model without one. It was tried with a stand-in server, **not the real model**.
+Checking it with the real model must include a reboot, which is **untested**: the service can't set up
+the NVIDIA devices itself, so the model may not find the GPU.

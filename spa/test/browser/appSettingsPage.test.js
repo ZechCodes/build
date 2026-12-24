@@ -403,6 +403,9 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     const device = page.getByLabel("Inference device");
     const model = page.getByLabel("Model", { exact: true });
     expect(await voice.isChecked()).toBe(false);
+    const warning = await voice.evaluate((input) =>
+      document.getElementById(input.getAttribute("aria-describedby"))?.textContent);
+    expect(warning).toContain("could pose as it and hear you");
     expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");
     await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });

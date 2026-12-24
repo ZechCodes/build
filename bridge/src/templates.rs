@@ -172,6 +172,11 @@ pub(crate) const MESSAGE_SUBTASKS_REQUIRED_DONE: &str =
 pub(crate) const MESSAGE_TASK_COMMENT_NOT_FOR_YOU: &str =
     template!("messages/task_comment_not_for_you.md");
 
+/// Another agent's comment that others were told of as well: `{notice}` is the
+/// line the agent would otherwise get, and `{notified}` is who else was told.
+pub(crate) const MESSAGE_TASK_COMMENT_ALREADY_NOTIFIED: &str =
+    template!("messages/task_comment_already_notified.md");
+
 /// Any other change to a watched task: `{change}` is what happened.
 pub(crate) const MESSAGE_TASK_CHANGED: &str = template!("messages/task_changed.md");
 
@@ -1439,6 +1444,7 @@ mod tests {
                 REPLY_THERE,
                 ASKED_IN_THREAD,
                 RESULT_ON_TASK,
+                ALREADY_NOTIFIED,
                 BUILD_ON,
                 COMMENT_NOTIFY,
                 REQUEST_MENTION,

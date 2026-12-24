@@ -190,7 +190,8 @@ async fn a_close_before_any_offer_is_refused_and_the_session_can_still_offer() {
 /// A close that arrives while the offer is still being answered wins: the
 /// browser gave up on the upgrade, so the peer is closed and the session is
 /// left with none — a live peer nobody asked for would keep an ICE
-/// negotiation running for the life of the session.
+/// negotiation running for the life of the session. The offer is refused: its
+/// peer is gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_close_during_an_offer_leaves_no_peer_behind() {
     let (dir, repo) = init_repo();
@@ -210,7 +211,7 @@ async fn a_close_during_an_offer_leaves_no_peer_behind() {
     let answered = offering.await.expect("the offer was answered");
 
     assert_eq!(closed["ok"], true, "{closed:?}");
-    assert_eq!(answered["ok"], true, "{answered:?}");
+    assert_eq!(answered["ok"], false, "{answered:?}");
     let peer = factory
         .peer_of("s-abandoned")
         .expect("the offer opened a peer");

@@ -267,6 +267,8 @@ const metadataUses = {
     ["build.inbox.folded","const FOLDED_PROJECTS_KEY = [\"build.inbox.folded\"] ; export const","c1ab98d6500b1cd02b0622be2d3293ffb0daba16f73b43cf6e9d0ad6da47d86d"],
   ],
   "core/sessionRpc.js": [
+    // #1943: a push type let through before the greeting; no method.
+    ["rtc.diagnostics","[ \"rtc.ice\" , [\"rtc.diagnostics\"] ] ) ;","c60e0616156addcfd2fc341fbcc11947739252ed32114dbda69c77b3c6422f6f"],
     ["writes.confirmed","\"ack\" || [ [\"writes.confirmed\"] , \"writes.progress\" ]","80db7e5b7207daa0c7240a67f0e355ef95e66f90df7804a8cd292ee6dcc73163"],
     ["writes.progress","[ \"writes.confirmed\" , [\"writes.progress\"] ] . includes","80db7e5b7207daa0c7240a67f0e355ef95e66f90df7804a8cd292ee6dcc73163"],
   ],
@@ -505,7 +507,8 @@ const sourceFingerprintParts = {
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
   "core/deviceContexts.js": ["4bb9621e", "02c2486f", "11845c0d", "b232ee1b", "9f9b68b2", "bb315daa", "7919bd10", "5fc6006b"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
-  "core/directoryRail.js": ["e4d437e3", "b9f15cbb", "7ac0c019", "c8c4fba3", "5321b364", "fc75a30c", "08b9564b", "7a4ec145"],
+  // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
+  "core/directoryRail.js": ["89bcfa5f", "21b21919", "de41033b", "0fdd9f6b", "1dcca052", "d542b199", "c34c6464", "a1db708c"],
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
@@ -562,7 +565,8 @@ const sourceFingerprintParts = {
   // #234: the device filter is a list. creationDevice() names a creation target only when one device is chosen, as the same string or null the editors took before.
   // #234: mountInboxSearch replaces openJumpFrom. Search reads cached rows and opens results through openConversation or navigation; tasks.unwatch, entity.dismiss and branch.finish call sites are unchanged.
   // #345: task watch writes moved to inboxTaskWatch.js and the row menu to inboxRowActions.js; the remaining call sites are unchanged.
-  "core/inboxView.js": ["74dfdce9", "a9672e8b", "0fb625e1", "b3ef20b7", "bde0dec6", "60c3a415", "4f3e64ce", "11a7730a"],
+  // #403: openProjectWorkspaces opens the Workspaces settings section through projectWorkspacesRoute. Navigation only; RPC call sites and params are unchanged.
+  "core/inboxView.js": ["6d59267b", "63053a2a", "5f19cf55", "d1631b2f", "9777561d", "76131abd", "d4d8fff9", "76200067"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
@@ -629,10 +633,13 @@ const sourceFingerprintParts = {
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
   "core/session.js": ["f960f60e", "885eedda", "abd35cf3", "04c4bf09", "2a0cfb1c", "c7b4f674", "3b53f7bc", "2b5302ba"],
-  "core/sessionRpc.js": ["3e86e111", "4152dc84", "330ded5e", "60644005", "3dc3fad9", "10f83c23", "25f09fd3", "91ca7672"],
+  // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
+  "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
-  "core/shell.js": ["7c99ea7b", "2bb33126", "2e37ed74", "f2aa5ff7", "1628de7b", "797af77c", "4a9501bb", "a0d5395b"],
+  // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
+  // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
+  "core/shell.js": ["26d4f2b1", "d5fecdb3", "95aa376e", "f83b852f", "4f76d535", "97eb7549", "7d047789", "137e181c"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
@@ -648,7 +655,9 @@ const sourceFingerprintParts = {
   // #236: COVER_FOCUS picks focusList or focusDetail by panel face; it moves focus only, with no RPC or method producer.
   // #303: the unread Back badge follows a local count; no RPC or method producer.
   // #367: passes the archive lock's readOnly to the task chat; context.rpc is still its only caller.
-  "core/conversationHost.js": ["bd1dc813", "259cfbe2", "b9f79448", "58279340", "79cf34c7", "7d85025e", "9fa4ee58", "9a8385b7"],
+  // #405: openConversationPage passes the app's navigate a beforeCommit that arms showChatWhenStood. Its callback restores the
+  // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
+  "core/conversationHost.js": ["44a65167", "15858652", "08e4e245", "dc47878a", "5a8e6354", "d4c28b20", "d4a717c6", "fce71747"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
@@ -714,7 +723,8 @@ const sourceFingerprintParts = {
   // #1909: reads the WebRTC greeting's voice marker; no method.
   "core/voiceAgent/descriptor.js": ["ab7d778d", "1195708e", "484bf888", "e6857987", "bd1713e7", "67ae68aa", "31d9538f", "7899bf74"],
   // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["4de2cfe7", "ad4c92c4", "f29cf192", "059bcd3b", "d1e4dd41", "7fe24b3d", "7978bd1b", "09392d2f"],
+  // #1945: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["9d30a2ec", "55785c42", "5f36bfdf", "d344f864", "3fef958d", "fa78e419", "f0590e98", "030b271f"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],
   "core/voiceAgent/readTools.js": ["4f281e61", "63acb0da", "13eeb9a1", "8c89c5c4", "d1f7558d", "d35898a2", "7be998d1", "0c761b8e"],
@@ -737,7 +747,8 @@ const sourceFingerprintParts = {
   "core/workspaceReviewEntry.js": ["c696fe96", "dce3321f", "2857665c", "3b808137", "2c441173", "249da532", "f2fd51cf", "82653c54"],
   "core/workspaceReviewForm.js": ["c73939fb", "cb195111", "85819eed", "9716f89b", "6a8f72bb", "026af5b9", "6dc154e9", "e67e42b5"],
   "core/workspaceReviewTasks.js": ["0ce927c3", "057199b7", "8c84154f", "aee738c5", "02391da6", "be84ac08", "d1190908", "5073f226"],
-  "core/workspaceSizes.js": ["94720e8d", "24e9af5e", "abb5ab97", "7fb575ea", "0e18b325", "2093b57f", "1cf13db3", "d10cd749"],
+  // #403: only the header comment changed (Workspaces settings instead of the Workspaces tab); the workspace.measure_sizes ask is unchanged.
+  "core/workspaceSizes.js": ["f51f6966", "86bd6792", "e3ebc25c", "adec2802", "6ff8f993", "ea1252ea", "1a10fb2f", "f86e2d0b"],
   "core/writeOperationCache.js": ["69aff39c", "9652c392", "a5220ffa", "cac0d5ce", "e0f10d2a", "6783d214", "8be8336e", "9f996bdb"],
   // #1471: Thread delivery labels are local projections of intent and acknowledgment.
   "core/writeOperationEffects.js": ["094c4cb9", "5f23d1f3", "7dc8c777", "d5e4197c", "136c05de", "8b5586d9", "4a9df578", "be78db7a"],
@@ -772,7 +783,8 @@ const sourceFingerprintParts = {
   "terminal/webSocketBinding.js": ["9ea70ee5", "2a1734a9", "204d8419", "652c5d0b", "65e14904", "efd0c921", "81227336", "41f6f0c8"],
   "terminal/webSocketSession.js": ["2bb220c6", "ced6a010", "128fd83b", "98f9a6a4", "5aeb7a00", "454c5fdb", "33f217a0", "02068d44"],
   "views/archive.js": ["dfca334e", "38959aab", "8fd0e008", "5575e26c", "df3d0cfb", "022fcd16", "bc6588aa", "6ad63d6c"],
-  "views/branchView.js": ["93c19300", "e724df47", "71d23c6c", "3984fc61", "a22a8904", "510ebf1a", "599d218a", "d44b7b7d"],
+  // #402: leaving hands the navigation back through releaseDirectoryRail. RPC call sites and params are unchanged.
+  "views/branchView.js": ["73e47f00", "a2738d06", "bba40e1b", "bb49714c", "e25b8037", "c4c13f37", "a222d8d0", "749697f2"],
   // #277: names project.activity only to look up support; reads go through core/projectDetails/records.js.
   "views/deviceDashboard/activityCalendar.js": ["de414d16", "e7ba9074", "be2167bc", "d5c0c56b", "d3e2c43c", "504ebb89", "01a09024", "64d2bee7"],
   // #275: Mounts the shared project list with the device's existing RPC; it starts no method of its own but device.metrics through its refresher.
@@ -801,11 +813,17 @@ const sourceFingerprintParts = {
   "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
-  "views/projectView.js": ["fc922af6", "d7a46b56", "1bf67e93", "370db6e4", "1df8c833", "36e976de", "062884d3", "7d2e82d7"],
+  // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.
+  // #402: only the header comment changed.
+  "views/projectView.js": ["05d1f161", "9716b553", "cddcff16", "0689912d", "b09f10f9", "14b20c6c", "b23f4e27", "28248257"],
+  // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
+  // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
+  "views/projectWorkspaces.js": ["c1c4c6d7", "977c2c27", "8d3f0198", "b054143d", "c1ff808c", "8839acad", "501a05d3", "2fa4a69e"],
   "views/taskReview.js": ["7d540d05", "70beae35", "200434ea", "decae581", "f1b126d6", "9a38fe38", "642a621a", "2e34a257"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   "views/taskView.js": ["31c12780", "bacf4a02", "8adcfc78", "d95007fb", "b48ebede", "f1aa2e86", "746456f5", "7396a06d"],
-  "views/workspaceView.js": ["add7aed9", "21e1f967", "40a83522", "07f444de", "b47534ac", "8807dcc5", "3980f3ff", "bda93079"],
+  // #402: only the header comment changed.
+  "views/workspaceView.js": ["1f9336c2", "b8e3257a", "b9b29118", "4132136e", "bb9b3603", "b5d87186", "636ed9e2", "e9b936f8"],
   "views/worktreeReview.js": ["85ee8f63", "e33ae091", "1057ec2b", "8bd416bd", "d4b709ba", "71953ecd", "05807b6d", "ee80f4db"],
   "core/directoryPages.js": ["a87298bf", "b36f86bb", "b403663e", "60443133", "f44faa0c", "08785226", "0bf03555", "f97b82e2"],
   "core/directoryWatcher.js": ["a7edf505", "a760868d", "4ed84924", "fd592a3b", "08f1c35c", "12b3c9da", "621ffeb8", "d16a7185"],
@@ -1248,11 +1266,14 @@ const dynamicSites = {
   "views/projectChanges.js": [
     "projectChangesRpc ( context )"
   ],
-  // The two workspace actions dispatch workspace.finish and workspace.reclaim.
   "views/projectView.js": [
-    "archiveView . callRpc ( `workspace.${action}` )",
-    "producer `workspace.${action}`",
     "projectFilesRpc ( state . context )"
+  ],
+  // The two workspace actions dispatch workspace.finish and workspace.reclaim.
+  // #403: moved with the list from views/projectView.js; both sites are unchanged.
+  "views/projectWorkspaces.js": [
+    "archiveView . callRpc ( `workspace.${action}` )",
+    "producer `workspace.${action}`"
   ],
   // #1073: legacy plan calls transparently pass through the mounted archive
   // boundary once their cached project is known; argument lists are unchanged.

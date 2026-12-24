@@ -8,7 +8,7 @@
 
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { deviceTags } from "./inboxProjects.js";
-import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
+import { workspaceDisplayName, workspaceTakesAgents } from "./workspaceModel.js";
 
 /** Where a new agent stands: the project itself (a worker beside its
  *  coordinator), an existing workspace, or a workspace made for it. */
@@ -62,14 +62,11 @@ export function initialProjectKey(choices, projectKey) {
   return choices.length === 1 ? choices[0].key : "";
 }
 
-/** Whether an agent can be started in a workspace at all. */
-const takesAgents = (workspace) => workspace.status !== "finished" && !workspaceRecoveryBlocked(workspace);
-
 /** The chosen project's workspaces that take agents, in name order. */
 export function workspaceChoices(workspaces, projectKey) {
   if (!projectKey) return [];
   return (workspaces || [])
-    .filter((workspace) => workspace?.projectKey === projectKey && takesAgents(workspace))
+    .filter((workspace) => workspace?.projectKey === projectKey && workspaceTakesAgents(workspace))
     .map((workspace) => ({
       id: workspace.workspace_id || workspace.id,
       label: workspace.label || workspaceDisplayName(workspace),

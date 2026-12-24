@@ -473,12 +473,14 @@ it("reveals long task ancestry on a narrow touch screen and keeps the conversati
     await page.locator('[data-select="agents"]').tap();
     expect(await page.evaluate(() => document.body.classList.contains("panel-open"))).toBe(false);
     const names = await page.locator('.tb-workspace-group.current .mt').evaluateAll((nodes) =>
-      nodes.map((node) => ({ text: node.textContent, width: node.clientWidth, contentWidth: node.scrollWidth })));
+      nodes.map((node) => ({ text: node.textContent, title: node.title, height: node.clientHeight })));
     expect(names).toHaveLength(1);
     expect(names[0].text).toContain("stress the narrow toolbar row");
-    for (const name of names) expect(name.contentWidth).toBeLessThanOrEqual(name.width + 1);
+    // One line, cut short where it must be, and whole in its title.
+    expect(names[0].title).toBe(names[0].text);
+    expect(names[0].height).toBeLessThan(28);
     await captureLayout(page, "1621-phone-light-long-task.png");
-    expect(await page.locator('.tb-workspace-group.current .md').textContent()).toContain("Current");
+    expect(await page.locator('.tb-workspace-group.current .tb-current').textContent()).toContain("Current");
     await page.evaluate(() => {
       Object.defineProperty(visualViewport, "height", { configurable: true, value: 300 });
       Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 32 });

@@ -10,6 +10,8 @@ const opening = () => history.state?.projectSettings;
 const callerSteps = settings => settings?.callerSteps ?? (settings?.fromIndex ? 2 : 1);
 const indexSteps = settings => settings.indexSteps ?? 1;
 const RAIL_COG = "#dir-rail [data-rail-settings]";
+// The cog, or the menu trigger holding it where the header has folded it away.
+const RAIL_RETURN = [RAIL_COG, "#dir-rail [data-rail-menu]"];
 let returnRailChoice = null;
 
 // Advance from the index to one detail entry. Switching details replaces that
@@ -56,6 +58,11 @@ function pushOpening(hash, trigger) {
   const { settingsReturn: _earlier, ...state } = history.state || {};
   history.replaceState({ ...state, projectSettingsReturn }, "");
   history.pushState({ projectSettings: { origin, entryId } }, "", hash);
+}
+
+function railReturnTarget() {
+  const targets = RAIL_RETURN.map((selector) => document.querySelector(selector));
+  return targets.find((target) => target?.getClientRects().length) || targets[0];
 }
 
 const projectSettingsReturn = () => history.state?.projectSettingsReturn;
@@ -106,7 +113,7 @@ export function restoreProjectSettingsTrigger(surface) {
   const returned = projectSettingsReturn();
   if (!returned) return false;
   const { id, railCog } = returned;
-  returnFocus(() => elementById(id, surface) || (railCog ? document.querySelector(RAIL_COG) : null), surface);
+  returnFocus(() => elementById(id, surface) || (railCog ? railReturnTarget() : null), surface);
   return true;
 }
 

@@ -15,7 +15,7 @@ it("opens a project source through Files on the project rail", async () => {
       const { app, contexts, cache, feed, adapter, changes, project } = window.__layoutModules;
       const record = window.__projectRecord = { id: "p", project_id: "p", deviceId: "d", projectKey: "d/p", name: "Build", path: "/build", sources: [{ id: "code", name: "Code" }, { id: "docs", name: "Docs" }] };
       app.App.devices = [{ id: "d", name: "Local", status: "online" }];
-      app.App.route = { name: "project", deviceId: "d", projectId: "p", tab: "workspaces" };
+      app.App.route = { name: "project", deviceId: "d", projectId: "p", tab: "tasks" };
       window.__fsCalls = [];
       const call = async (method, params) => {
         window.__fsCalls.push({ method, params });
@@ -57,11 +57,11 @@ it("opens a project source through Files on the project rail", async () => {
     });
     expect(await page.evaluate(() => document.querySelector(".file-editor") === window.__editorBefore)).toBe(true);
     expect(await page.locator(".file-editor").inputValue()).toBe("# unsaved project edit");
-    await page.locator('[data-tab="workspaces"]').click();
+    await page.locator('[data-tab="tasks"]').click();
     await page.locator("[data-confirm-cancel]").click();
     expect(await page.evaluate(() => window.__layoutModules.app.App.route.tab)).toBe("files");
     expect(await page.locator(".file-editor").inputValue()).toBe("# unsaved project edit");
-    await page.locator('[data-tab="workspaces"]').click();
+    await page.locator('[data-tab="tasks"]').click();
     await page.locator("[data-confirm-ok]").click();
     await page.locator('[data-tab="files"]').click();
     await page.waitForFunction(() => document.querySelector(".fpdoc")?.textContent.includes("docs source"));

@@ -327,9 +327,13 @@ Run once with each invite kind; the check creates an account and spends the
 invite. Never point it at production. `SCREENSHOT_DIR` records the sign-in and
 signup states.
 
-Alpha membership has one definition, in `buildapp/alpha_membership.py`: a
-redeemed invite that has not been revoked. There is no members table — revoking
-someone's redeemed invite from /admin/invites is how they lose access.
+Alpha membership has one definition, in `buildapp/alpha_membership.py`: an
+active account with a redeemed invite that has not been revoked. There is no
+members table — revoking someone's redeemed invite from /admin/invites, or
+disabling their account, is how they lose access. Both also end their devices'
+access: the relay's lookups, bridge HTTP and the bridge heartbeat ask the same
+question. `buildapp/oauth_account_guard.py` refuses a disabled account's OAuth
+code and refresh-token exchanges, which Skrift's token endpoint does not.
 
 Two rules as built differ from the design contract the streams branched from,
 and this is the text to read instead:

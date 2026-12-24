@@ -187,15 +187,18 @@ export const filesTabLabel = "Files";
  *  the project's whole tracker — the word is the same because it is the same
  *  tracker, narrowed to the agents standing here. */
 export const tasksTabLabel = "Tasks";
-/** The cog at the foot of a workspace's rail: what the workspace is called,
+/** The cog in a workspace's navigation: what the workspace is called,
  *  what its agents start on, and the one way to delete it. */
 export const workspaceSettingsLabel = "Workspace settings";
-/** A project's rail (#274): the workspaces cut from it, and the same cog for
- *  the project's own settings. */
-export const workspacesTabLabel = "Workspaces";
+/** The same cog, for the project's own settings. */
 export const projectSettingsLabel = "Project settings";
+/** The word beside either cog, in a row that has already said whose it is. */
+export const settingsFaceLabel = "Settings";
+/** The one trigger a narrow header folds that navigation into, naming the page
+ *  it stands on where the navigation has one. */
+export const navigationMenuLabel = (current) => (current ? `Navigation menu, ${current}` : "Navigation menu");
 
-/** The control at the foot of the same rail, which folds the checkout's list
+/** The control that ends the same row, which folds the checkout's list
  *  column (the file tree, the commit rail) away and brings it back. Icon-only
  *  too, so these are its tooltip and its name, and they say what a press does. */
 export const sidebarToggleLabel = (collapsed) => (collapsed ? "Expand sidebar" : "Collapse sidebar");

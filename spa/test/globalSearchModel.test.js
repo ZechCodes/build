@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createInboxGroups, projectInboxGroups } from "../src/core/inboxGroups.js";
 import { navigationCatalog } from "../src/core/navigationModel.js";
 import { globalSearchSources } from "../src/core/globalSearchSources.js";
 import { searchResults, SEARCH_TABS, SECTION_ROWS, TAB_ROWS } from "../src/core/globalSearchModel.js";
@@ -45,6 +46,25 @@ describe("global search", () => {
     );
     const { rows } = search({ query: "worker", tab: "agents" }).sections[0];
     expect(rows.at(-1)).toMatchObject({ name: "Old worker", status: "Ended" });
+  });
+
+  it("finds snoozed work by its text and counts it, though project groups in the Inbox leave it out (#420)", () => {
+    const snooze = { until: null };
+    const owner = project("one", "p", "Build", roster(agent("a1", "Panel worker", { snooze }), agent("a2", "Panel helper")));
+    const held = sourcesOf({ projects: [owner, twin] }, [cachedList(owner, [
+      task("t1", 23, "Filter panel", { snooze }), task("t2", 24, "Search panel"), task("t3", 25, "Other work", { snooze }),
+    ])]);
+    const found = Object.fromEntries(search({ query: "panel" }, held).sections.map(({ id, rows, total }) => [id, { names: rows.map((row) => row.name).sort(), total }]));
+    expect(found.agents).toEqual({ names: ["Panel helper", "Panel worker"], total: 2 });
+    expect(found.tasks).toEqual({ names: ["Filter panel", "Search panel"], total: 2 });
+
+    const inboxRow = (key, more) => ({ key, kind: "task", projectKey: "one/p", unreadCount: 0, working: false, done: false,
+      doneAtMs: null, lastMessageMs: null, ...more });
+    const options = { deviceIds: [], projectKeys: [], kinds: [], expanded: new Set(), activeKey: null, now: 0 };
+    const status = createInboxGroups().project([inboxRow("t1", { snooze }), inboxRow("t2")], options);
+    const grouped = projectInboxGroups(status, [], options);
+    expect(grouped.groups["project:one/p"].map((row) => row.key)).toEqual(["t2"]);
+    expect(grouped.matchCount).toBe(1);
   });
 
   it("puts a task's exact number first, then numbers that start with it", () => {

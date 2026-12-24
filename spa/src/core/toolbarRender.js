@@ -2,7 +2,7 @@
 import { workspaceLockHtml } from "./workspaceLock.js";
 import { esc } from "./text.js";
 import { toolbarBreadcrumbs } from "./toolbarBreadcrumbs.js";
-import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS } from "./icons.js";
+import { ICON_CHEVRON_DOWN, ICON_ELLIPSIS, ICON_USERS } from "./icons.js";
 import { identityBadgeHtml, projectIdentityText } from "./environmentIdentity.js";
 import { deviceKey } from "./deviceKey.js";
 import { patchElement } from "./domPatch.js";
@@ -10,9 +10,9 @@ import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
 
 const agentsControlHtml = (project) => {
   const label = `Agents in ${project}`;
-  return `<button class="tb-sel" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
+  return `<button class="tb-sel" id="tb-agents" data-select="agents" type="button" aria-haspopup="dialog" aria-expanded="false"
      aria-label="${esc(label)}" title="${esc(label)}">
-     <span class="tb-name">Agents</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+     <span class="tb-control-icon" aria-hidden="true">${ICON_USERS}</span><span class="tb-name">Agents</span><span class="tb-caret" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
    </button>`;
 };
 
@@ -48,7 +48,7 @@ function projectCrumbHtml(project, { environmentIdentity, deviceName }) {
   const environment = identity.showEnvironment
     ? `<span class="tb-environment dim">${esc(identity.environmentName)}</span><span class="tb-environment-sep dim"> › </span>` : "";
   return `<a class="tb-project${environmentIdentity ? " tb-environment-project" : ""}" href="${esc(project.hash || "#/inbox")}" data-project-return
-    aria-label="${esc(`Open project workspace ${label}`)}" title="${esc(label)}"${project.current ? ' aria-current="page"' : ""}>
+    aria-label="${esc(`Open project ${label}`)}" title="${esc(label)}"${project.current ? ' aria-current="page"' : ""}>
     ${identityBadgeHtml({ key: identity.key, name: identity.projectName })}${environment}<span class="tb-name">${esc(project.label)}</span></a>`;
 }
 

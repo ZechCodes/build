@@ -1,7 +1,7 @@
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
-const SHELL = `<div id="shell"><div id="view"><div id="toolbar">Build</div>
-  <div id="view-body"><nav id="dir-rail" aria-label="Project views"></nav><main id="root"></main></div>
+const SHELL = `<div id="shell"><div id="view"><div id="view-head"><div id="toolbar">Build</div><nav id="dir-rail" aria-label="Project views"></nav></div>
+  <div id="view-body"><main id="root"></main></div>
   <div id="console-region"></div></div></div>`;
 
 // Production ownership/rendering with the terminal transport and WASM replaced.
@@ -83,7 +83,7 @@ export async function mountProjectTerminal(page, basePath, { theme = "dark", sup
     contexts.adoptBridgeSelection(context, { version: greeting.api_version }, adapter.create(call, greeting));
     await changes.greetBridge(call, { deviceId });
     app.App.devices = [{ id: deviceId, name: "Test device" }];
-    app.App.route = { name: "project", deviceId, projectId: "p", tab: "workspaces" };
+    app.App.route = { name: "project", deviceId, projectId: "p", tab: "changes" };
     await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
     await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [record]);
     for (const source of sources) await cache.writeCached({ deviceId, entityId: directory.directoryCacheId(scopeOf(source)), kind: "terminals" }, { tabs: [{ term_id: `term-${source.id}` }] });

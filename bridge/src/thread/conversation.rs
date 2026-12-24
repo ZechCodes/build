@@ -483,6 +483,14 @@ impl Thread {
         self.unclaim_own_message_line();
     }
 
+    /// Mark the message just posted as the agent's own `post_thread_message`.
+    pub fn wear_thread_post(&mut self) {
+        let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
+            return;
+        };
+        message.thread_post = true;
+    }
+
     pub fn wear_task(&mut self, from_task: super::TaskEnvelope) {
         let Some(ThreadItem::Message(message)) = self.items.last_mut() else {
             return;
@@ -917,6 +925,7 @@ impl Thread {
             from_build: false,
             from_task: None,
             from_webhook: None,
+            thread_post: false,
             task_action: None,
             task_notice: None,
             done: false,

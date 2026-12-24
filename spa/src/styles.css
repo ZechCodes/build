@@ -2732,6 +2732,9 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
    test/quietRows.test.js refuses a rule that sets a quiet row's box by kind. */
 .thread-quiet-row { min-height:0; margin:0; padding:1px 0; }
 .thread-quiet-row .thread-event-icon { position:static; flex:none; }
+/* A lifecycle line folded into a run is not a quiet row itself: its icon keeps
+   the gutter beside its words, where it stands outside a run. */
+.thread-quiet-row .thread-event:not(.thread-quiet-row) > .thread-event-icon { position:absolute; }
 /* Consecutive rows read as a list rather than as separate messages, so they
    pull back against the timeline's own gap — and only against each other, and
    only where that gap is: a real message either side keeps the full gap

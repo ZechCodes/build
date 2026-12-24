@@ -453,7 +453,9 @@ const sourceFingerprintParts = {
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
   // #418: a send notes where the composer stood and its painted row moves from there. The submission and thread.post keep
   // their arguments; no RPC, alias or producer edge changes.
-  "core/agentRail.js": ["00056b60", "f5af3c6b", "50746914", "ff788a90", "acb28d42", "c5a31b99", "d17dffcc", "42ddc983"],
+  // #463: a press gathers every digest its folded group covers, and hidden activity is not counted. Each read is the same
+  // thread.activity call with the same arguments; no RPC, alias or producer edge changes.
+  "core/agentRail.js": ["746cbbd6", "7a659521", "d72b93c2", "456cf3d5", "635fa249", "ecae6b43", "01607724", "0ebbe36d"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -521,7 +523,8 @@ const sourceFingerprintParts = {
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
-  "core/conversationDetail.js": ["ceab9d96", "a77711c7", "34d0b9a2", "d0d7cc61", "b605d732", "45aa2e29", "5160335f", "c15b03d1"],
+  // #463: adds a pure filter for activity digests by detail level; the settings call is unchanged.
+  "core/conversationDetail.js": ["36f12ee4", "f2196396", "a4a3795e", "3a91da0f", "d91199c5", "f379ea96", "a9a0a5f1", "a2a5630c"],
   "core/defaultHarness.js": ["b7ed5ad6", "9fdfdc35", "84dd803d", "3c0e95fd", "72904016", "4cb29938", "97723e94", "2ace812d"],
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.

@@ -198,7 +198,7 @@ describe("conversation thread rendering", () => {
     const messages = [...document.querySelectorAll(".thread-message")];
     expect(messages[0].classList.contains("user")).toBe(true);
     expect(messages[0].textContent).toContain("Make review conversations persistent");
-    expect(timeline.at(-2).classList.contains("thread-event")).toBe(true);
+    expect(timeline.at(-2).classList.contains("thread-activity-run")).toBe(true);
     expect(timeline.at(-2).textContent).toContain("Agent reported done");
     expect(timeline.at(-1).classList.contains("thread-message")).toBe(true);
     expect(timeline.at(-1).classList.contains("thread-completion")).toBe(false);
@@ -281,7 +281,6 @@ describe("conversation thread rendering", () => {
       items: [
         { type: "event", data: { event: "session_ended" } },
         { type: "event", data: { event: "done", summary: "Finished the task." } },
-        { type: "message", data: { role: "agent", done: true, body: "Finished the task." } },
       ],
     }, { initialMessage: "Do the task" });
     expect(document.querySelector(".thread-message-head")).toBeNull();
@@ -494,7 +493,7 @@ describe("the startup events the status line has taken over", () => {
     expect(shown).not.toContain("Run started");
     expect(shown).toContain("Agent session ended");
     expect(shown).toContain("on it");
-    expect(document.querySelectorAll(".thread-event")).toHaveLength(1);
+    expect(document.querySelector(".thread-activity-group-toggle").textContent).toBe("See 1 past action");
   });
 
   it("leaves a conversation of nothing but startup events empty", () => {

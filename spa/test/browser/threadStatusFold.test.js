@@ -79,13 +79,18 @@ async function seedStatusThread() {
   };
 }
 
-async function mountStatusThread(page, basePath, viewport) {
+async function mountStatusThread(page, basePath, viewport, { showActivity = true } = {}) {
   await mountLayout(page, shellHtml(viewport.width <= 760 ? "phone" : "desktop"), { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, modules, basePath);
   await page.evaluate(standHostedLayout);
   await page.evaluate(seedStatusThread);
   page.setDefaultTimeout(5000);
   await page.getByText("The review is ready, and both tasks are under way.").waitFor();
+  if (!showActivity) return;
+  // A project chat opens at "Agent only", which draws no activity.
+  await page.locator(".rail-surface-menu .caret").click();
+  await page.locator('.rail-surface-menu [data-action="detail:all"]').click();
+  await page.locator('.thread-items > [data-key="42"]').waitFor();
 }
 
 const sequencesOf = (rows) => rows.evaluateAll((nodes) => nodes.map((node) => Number(node.dataset.sequence)));
@@ -118,6 +123,27 @@ it.each(VIEWPORTS)("folds every status line between two messages into one line a
     }));
     expect(new Set(edges.map(({ left }) => Math.round(left))).size).toBe(1);
     expect(edges.some(({ wide }) => wide)).toBe(false);
+    const [icon, label] = await Promise.all([".thread-event-icon", "strong"]
+      .map((part) => run.locator(`[data-sequence="22"] ${part}`).boundingBox()));
+    expect(icon.x + icon.width).toBeLessThanOrEqual(label.x);
+    expect(icon.y).toBeLessThan(label.y + label.height);
+    expect(label.y).toBeLessThan(icon.y + icon.height);
+  }, viewport);
+}, 30_000);
+
+it.each(VIEWPORTS)("counts and opens only what an Agent only chat shows at $width pixels", async (viewport) => {
+  await withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountStatusThread(page, basePath, viewport, { showActivity: false });
+    await captureLayout(page, `status-fold-agent-${viewport.width}.png`);
+    const run = page.locator('.thread-items > [data-key="11"]');
+    const toggle = run.locator(".thread-activity-group-toggle");
+    expect(await toggle.textContent()).toBe("See 3 past actions");
+    await toggle.click();
+    await run.locator('.thread-activity-group-list > [data-sequence="31"]').waitFor();
+    expect(await sequencesOf(run.locator(".thread-activity-group-list > [data-sequence]"))).toEqual([11, 21, 31]);
+    expect(await page.evaluate(() => window.__reads)).toEqual([]);
+    await captureLayout(page, `status-fold-agent-open-${viewport.width}.png`);
   }, viewport);
 }, 30_000);
 

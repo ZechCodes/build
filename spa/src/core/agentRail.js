@@ -192,6 +192,7 @@ import { surfaceMenuGroup, surfacesAfterGrace } from "./agentSurfacesModel.js";
 import {
   detailLevelMenuGroup,
   detailLevelOfOptionId,
+  digestsAtDetailLevel,
   itemsAtDetailLevel,
   defaultDetailLevel,
   readThroughHiddenItems,
@@ -3624,7 +3625,7 @@ function mountRailOnContext(host, context, swap) {
       loadPaintedPreview(runs);
       return;
     }
-    const digests = digestsOf(thread);
+    const digests = digestsAtDetailLevel(digestsOf(thread), detailLevel());
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
     const controller = controllerInFocus();

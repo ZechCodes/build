@@ -7980,9 +7980,10 @@ notices, the agent's task actions, tool calls and lifecycle events. Only a
 message from the user, from this agent or from another agent ends a group. The
 bridge cuts a digest at every stored message and lifecycle event, so one group
 can span several digests, and opening it loads each one. The group's line names
-its newest status line or tool call. The conversation reads the trailing run
-from the thread and activity caches. It shows all actions through six. A longer run shows its
-newest five rows and a disclosure counting the hidden actions. A mixed run
+its newest status line or tool call. A detail level that hides activity also
+drops the digests, so a group counts and loads only what that level shows. The
+conversation reads the trailing run from the thread and activity caches. It
+shows all actions through six. A longer run shows its newest five rows and a disclosure counting the hidden actions. A mixed run
 holds the individual bridge digest spans for opening and for navigation into
 a span that lean paging omitted. Live changes to the preview ease its height
 and fade its rows while keeping the conversation at the reader's position.

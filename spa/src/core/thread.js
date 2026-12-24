@@ -1739,13 +1739,22 @@ const eventMetaOf = (event) =>
 const lifecycleLabel = (event, meta, agentLabel) =>
   event.event === "compaction" && event.summary ? event.summary : eventLabel(meta, agentLabel);
 
+/// The kinds whose name already says all their summary does here.
+const NAMED_WHOLE = new Set(["done", "compaction"]);
+
+function lifecycleDetailHtml(event, place) {
+  if (event.revision_id) {
+    return `<button class="thread-revision-link" data-revision="${esc(event.revision_id)}">${esc(event.revision_id)}</button>`;
+  }
+  if (NAMED_WHOLE.has(event.event) || !event.summary) return "";
+  return markdownHtml(event.summary, { place, taskLabelScope: `event:${messageKey(event)}` });
+}
+
 function eventHtml(event, agentLabel = "Agent", foldedChildrenHtml = "", place = null) {
   const meta = eventMetaOf(event);
   if (meta.activity) return activityHtml(event, meta, agentLabel, foldedChildrenHtml, place);
   const label = lifecycleLabel(event, meta, agentLabel);
-  const detail = event.revision_id
-    ? `<button class="thread-revision-link" data-revision="${esc(event.revision_id)}">${esc(event.revision_id)}</button>`
-    : event.event !== "done" && event.event !== "compaction" && event.summary ? markdownHtml(event.summary, { place, taskLabelScope: `event:${messageKey(event)}` }) : "";
+  const detail = lifecycleDetailHtml(event, place);
   return `<div class="thread-event ${meta.tone || ""}"${sequenceAttribute(event)}>
     <span class="thread-event-icon" aria-hidden="true">${esc(meta.icon)}</span>
     <div class="thread-event-content"><div><strong>${esc(label)}</strong> ${timeHtml(event.created_at)}</div>${detail ? `<div class="thread-event-detail">${detail}</div>` : ""}${linksHtml(event.links)}</div>

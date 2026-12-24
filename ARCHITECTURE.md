@@ -1954,10 +1954,14 @@ in the map and in tool results, which are both JSON.
 A tool result is at most 4,096 bytes. The bridge asks the provider for 4,096
 result tokens in a turn (its default is 1,024) and checks that it agreed. A list
 holds as many rows as fit, always with `total`, and says when some are left out
-(`listAnswers.js`). `list_environments`, `list_projects`, `list_workspaces`,
-`list_agents`, `find_tasks` and `list_requests` can be narrowed by the device,
-environment or project they are in (`placeFilters.js`), and every row names the
-ones it lives in (`voiceRows.js`).
+(`listAnswers.js`). An empty list says what was searched, so that words looked for
+in titles are not taken for a status with nothing in it. `list_environments`,
+`list_projects`, `list_workspaces`, `list_agents`, `find_tasks`, `list_requests`
+and `navigate` can be narrowed by the device, environment or project they are in
+(`placeFilters.js`), and every row names the ones it lives in (`voiceRows.js`). A
+place that matches nothing is refused, never ignored. Arguments a tool cannot
+take are refused with the name of each one and what is wrong with it, without
+the value (`toolDefinitions.js`).
 
 Rows and choices carry an `id` such as `agent-k7p2`, and every tool that takes a
 target accepts it. `targetIds.js` draws them at random, never reuses one and

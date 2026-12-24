@@ -354,6 +354,9 @@ it("finds tasks inside a project named aloud", async () => {
   expect(found.rows.map(({ name }) => name)).toEqual(["Fix layout"]);
   expect((await call("find_tasks", { project: "garden", query: "layout" })).rows).toEqual([]);
   expect((await call("find_tasks", { project: "orchard", query: "7" })).error).toBe("no_exact_match");
+  expect(await call("find_tasks", { project: "garden", query: "#7" }))
+    .toMatchObject({ total: 0, note: expect.stringMatching(/has no task with the number 7/iu) });
+  expect((await call("find_tasks", { query: "#99" })).note).toMatch(/no task has the number 99/iu);
 });
 
 const openAsk = (id) => ({ id, type: "comment", body: "Ship it?", author: { kind: "agent" }, ask: true, ask_pending: true });
@@ -409,6 +412,12 @@ it("finds a request by its task and asks when the task has several", async () =>
   expect(await call("answer_request", { request: "ship the site", text: "Yes" })).toMatchObject({ error: "ambiguous" });
   expect(await call("answer_request", { request: "fix layout", text: "Yes" })).toMatchObject({ error: "request_unavailable" });
   expect(world.answered).toHaveLength(2);
+});
+
+it("says which kinds of page there are when it is asked for another", async () => {
+  const call = await voice();
+  expect(await call("navigate", { kind: "settings", name: "Garden" }))
+    .toEqual({ error: "unknown_page_kind", hint: expect.stringMatching(/project, workspace, task, agent or review/u) });
 });
 
 it("asks for an ID wherever a tool takes a target, and always needs one to act on someone's work", () => {

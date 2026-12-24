@@ -1,6 +1,7 @@
 // Why voice could not do something. Voice says it aloud and Build shows it in
 // a notice, so each one states only what Build knows.
 const REASONS = Object.freeze({
+  unknown_page_kind: () => "Build has no page of that kind. It has to be project, workspace, task, agent or review.",
   task_not_read: () => "Build could not read that task just now.",
   request_not_read: () => "Build could not read what that task is asking just now, so no reply was sent.",
   request_changed: () => "That request changed before Build could reply, so no reply was sent. It has to be read again before it is answered.",

@@ -102,7 +102,7 @@ function navigationPlan(row, args, directory, lifetime) {
 
 export const NAVIGATION_TOOL_PLANS = {
   async navigate(args, directory, lifetime) {
-    if (args.kind && !Object.hasOwn(KINDS, args.kind)) return noTarget("unknown_page_kind");
+    if (args.kind && !Object.hasOwn(KINDS, args.kind)) return refused("unknown_page_kind");
     const kinds = args.kind ? [KINDS[args.kind]] : Object.values(KINDS);
     const { within, refusal } = namedPlaces(args, directory);
     if (refusal) return refusal;

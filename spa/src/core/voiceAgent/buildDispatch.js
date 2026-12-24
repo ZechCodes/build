@@ -51,7 +51,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rev
   return async (call, lifetime) => {
     if (nobodyAsked(call)) return refusal("user_must_ask");
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
-    if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, definitions) };
+    if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
     const owned = { ...lifetime, current, revision: held, spokenSince: call.spokenSince, heardAt: call.heardAt };

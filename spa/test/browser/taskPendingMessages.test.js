@@ -3,16 +3,11 @@
 // reply box is ready for the next one. Both task surfaces, on a phone and a desk.
 import { expect, it } from "vitest";
 import { captureLayout, withLayoutPage } from "./layoutHarness.mjs";
-import { mountPendingTask } from "./taskPendingFixture.mjs";
+import { mountPendingTask, settled } from "./taskPendingFixture.mjs";
 
 const FIELD = "[data-task-composer] textarea";
 const SIZES = [["phone", 390, 844], ["desktop", 1440, 900]];
 const views = ["chat", "page"].flatMap((name) => SIZES.map((size) => [name, ...size]));
-
-/** Every movement that ends has ended. */
-const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations()
-  .filter((motion) => Number.isFinite(motion.effect.getComputedTiming().endTime))
-  .map((motion) => motion.finished.catch(() => {}))));
 
 /** Whether the last row is wholly between the top of the view and the reply box. */
 const lastRowInReach = (page) => page.evaluate(() => {

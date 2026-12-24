@@ -76,6 +76,11 @@ function readToEnd() {
   for (let part = window.__pending.rows().at(-1); part; part = part.parentElement) part.scrollTop = part.scrollHeight;
 }
 
+/** Every movement that ends has ended. */
+export const settled = (page) => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter((motion) => Number.isFinite(motion.effect.getComputedTiming().endTime))
+  .map((motion) => motion.finished.catch(() => {}))));
+
 /** The task `name` ("chat" or "page") on `page`, its messages painted and the
  *  reader at the last one. */
 export async function mountPendingTask(page, basePath, name) {

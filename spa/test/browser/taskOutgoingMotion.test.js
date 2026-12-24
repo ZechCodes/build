@@ -2,7 +2,7 @@
 // reply box once, at the press, and nothing the device says later plays it again.
 import { expect, it } from "vitest";
 import { withLayoutPage } from "./layoutHarness.mjs";
-import { mountPendingTask } from "./taskPendingFixture.mjs";
+import { mountPendingTask, settled } from "./taskPendingFixture.mjs";
 
 const SIZES = [["phone", 390, 844], ["desktop", 1440, 900]];
 const views = ["chat", "page"].flatMap((name) => SIZES.map((size) => [name, ...size]));
@@ -31,6 +31,7 @@ it.each(views)("moves each message sent from the task %s once on a %s", async (n
   await withLayoutPage(async ({ page, basePath }) => {
     await mountPendingTask(page, basePath, name);
     await page.locator("[data-task-composer] textarea").click();
+    await settled(page); // the box grows as it takes focus
     await page.evaluate(watchRowMotion);
     await say(page, "First");
     await say(page, "Second");

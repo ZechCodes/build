@@ -147,6 +147,38 @@ describe("a device's settings page", () => {
     await vi.waitFor(() => expect(find('[data-settings-device="a"]').textContent).not.toContain("Update available"));
   });
 
+  it("says whose settings these are on a closed dropdown right above the search", async () => {
+    await open(device("a", "agents"));
+    const button = find("#device-settings-choice");
+    expect(button.textContent.replace(/\s+/g, " ").trim()).toBe("Settings for Laptop online");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(find("#device-settings-scopes").hidden).toBe(true);
+    expect(find("[data-settings-switch]").nextElementSibling).toBe(find("[role=search]"));
+    expect(find(".app-settings-index h2")).toBeNull();
+    await rememberBridgeUpdateStatus("a", RELEASE);
+    await vi.waitFor(() => expect(button.textContent).toContain("Update available"));
+    changeDevices([{ id: "a", name: "Renamed", status: "offline" }]);
+    expect(button.textContent.replace(/\s+/g, " ").trim()).toBe("Settings for Renamed offline");
+  });
+
+  it("asks to go to the device chosen, coming back to the dropdown, and stays put for the one it is on", async () => {
+    await open(device("a", "agents"));
+    const button = find("#device-settings-choice");
+    button.click();
+    find('[data-settings-device="a"]').click();
+    expect(find("#device-settings-scopes").hidden).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+    button.click();
+    find('[data-settings-device="b"]').click();
+    expect(go).toHaveBeenCalledWith(device("b", "agents"), { trigger: button });
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("names no device it does not know", async () => {
+    await open(device("new"));
+    expect(find("#device-settings-choice").textContent.trim()).toBe("Choose settings");
+  });
+
   it("lets go of everything it listened to", async () => {
     await open(device("a"));
     App.viewDispose();

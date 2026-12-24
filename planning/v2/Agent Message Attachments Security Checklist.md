@@ -15,9 +15,9 @@ their prior trust assumptions. This is not a new sandbox or content sanitizer.
 |---|---|---|
 | 1 | Both working surfaces expose optional path/name attachments, reject malformed arguments, and preserve old text-only actions. | `chat_attachment_schema_matches_task_files_on_both_working_surfaces`, `malformed_chat_file_arguments_never_reach_the_daemon_on_either_surface`, `chat_attachment_actions_still_decode_older_text_only_messages`. |
 | 2 | Current session, conversation and same-project target checks precede file intake; self and unknown recipients are refused. | Existing MCP generation and agent-message suites; `a_refused_agent_target_does_not_copy_its_files`. |
-| 3 | New source files retain the shared ten-file, 50 MiB, regular-file, no-follow and nonblocking checks. | `chat_attachment_intake_refuses_bad_paths_types_counts_and_large_files_without_a_message`, `chat_attachment_intake_refuses_links_and_does_not_copy_partial_batches`; existing `tracker_agent_files` FIFO and symlink tests. |
-| 4 | Media signatures and UTF-8 text rules apply to the bytes copied; a batch failing new-source validation copies none of its new sources. | New chat refusal tests and the existing `tracker_agent_files` byte-type, rewrite-during-intake and atomic-validation regressions. |
-| 5 | Names are sanitized and durable copies survive source deletion and a store reload. | `chat_files_are_copied_typed_persisted_and_read_after_source_deletion`, `project_agent_can_attach_files_in_its_own_chat`. |
+| 3 | New source files retain the shared ten-file, 50 MiB, regular-file, no-follow and nonblocking checks. | `chat_attachment_intake_refuses_bad_paths_empty_files_counts_and_large_files_without_a_message`, `chat_attachment_intake_refuses_links_and_does_not_copy_partial_batches`; existing `tracker_agent_files` FIFO and symlink tests. |
+| 4 | Any nonempty type is accepted, but only bytes with a matching signature are typed as media; HTML, SVG and misnamed files are typed as downloads on both sides of a send. A batch failing new-source validation copies none of its new sources. | `any_regular_files_are_posted_and_sent_with_their_names_and_bytes`, `media_is_typed_by_its_bytes_and_a_misleading_name_is_a_download`, the `attachment_types` unit tests, and the existing rewrite-during-intake and atomic-validation regressions. |
+| 5 | Stored names are sanitized, shown names are a single segment without control characters, and durable copies survive source deletion and a store reload. | `chat_files_are_copied_typed_persisted_and_read_after_source_deletion`, `an_agents_file_keeps_its_own_name`, `project_agent_can_attach_files_in_its_own_chat`. |
 | 6 | Both conversations and the frozen delivery payload retain attachments; receiver paths open from its checkout, and shared bytes survive source-worktree deletion. Reset retains surviving references. | `sending_files_records_both_sides_and_freezes_them_in_the_delivery_payload`, `forwarding_a_stored_chat_attachment_keeps_shared_bytes_when_sender_is_cleared` tests reset’s surviving-reference selection and source-worktree deletion; existing reset suites and real wire probe. |
 | 7 | A refused file cannot produce a successful Complete lifecycle report; browser read paths remain storage fenced. | `a_refused_chat_file_does_not_emit_a_complete_report`, existing conversation attachment and reset suites. |
 | 8 | Large files use bounded replies with total size and exact offsets; readers complete or refuse, never cache a partial body. | `a_large_agent_chat_recording_reads_in_transport_sized_pieces`, `agent_attachment_chat_wire_probe`, SPA paging and browser large-file regressions. |
@@ -102,3 +102,20 @@ The affected gates passed: 64 MCP tests, local and stable all-target Clippy and
 formatting, pinned SPA lint, both attachment browser tests and all three capture
 checks. The full bridge total above corrects the original log's counting basis;
 the full bridge and SPA suites were not rerun for this wording/capture follow-up.
+
+### Any regular file — #380, 2026-12-23
+
+Agent files are no longer limited to images, videos and text. Controls 3–5
+above describe the new rule. Checked on `2340153b9`, based on `641e758a0`:
+
+- Against the old bridge source, the chat tests for arbitrary files, paged reads
+  and the tool description failed as expected (exit 101). That run's filter did
+  not select the task comment tests, so they were only seen passing.
+- Focused bridge library tests: exit 0, 1,693 passed and 18 existing ignores.
+  They read names and bytes back on chat, agent messages, task creation and task
+  comments, with paged reads on chat and comments.
+- `cargo build`, all-target Clippy with `-D warnings`, formatting, diff-check and
+  Gitleaks over the branch: exit 0.
+
+The full bridge suite, the SPA suite and a live bridge were not run. No SPA file
+changed, so Semgrep was not run either.

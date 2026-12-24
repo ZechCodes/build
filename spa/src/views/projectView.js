@@ -36,6 +36,7 @@ import { askForWorkspaceSizes, projectNeedsWorkspaceSizes } from "../core/worksp
 import { readWorkspaceSizeSupport, WORKSPACE_SIZE_SUPPORT_KIND } from "../core/workspaceSizeSupport.js";
 import { routeProjectKey } from "../core/deviceKey.js";
 import { mountTasksPane } from "../core/trackerTasksPane.js";
+import { pageHash, replacePage } from "../core/deviceDialogHistory.js";
 import { carryChatPlace, hashFromRoute, routeHashAlreadyStands } from "../core/router.js";
 import { workspaceDoneHtml } from "../core/inbox.js";
 import { statusDotHtml } from "../core/inboxStatusDot.js";
@@ -237,7 +238,7 @@ function writeTabHash(state) {
   state.route = route;
   App.route = route;
   const hash = hashFromRoute(route);
-  if (!routeHashAlreadyStands(location.hash, hash)) history.replaceState(null, "", hash);
+  if (!routeHashAlreadyStands(pageHash(), hash)) replacePage(null, hash);
   void rememberProjectRailRoute(route);
 }
 

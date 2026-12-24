@@ -1941,19 +1941,28 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.63.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.63.0 advertises `tasks.file` and its optional HTTP resource for
+  `3.65.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.65.0 adds `voice.tools.v1` to authorized Voice WSS Openings for optional
+  tool calls (#1890).
+  3.64.0 advertises `tasks.file` and its optional HTTP resource for
   retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
-  3.62.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
+  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
+  3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
+  `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
+  on task records, task summaries, Inbox rows and agent digests. It also adds
+  `inbox.completeChat`: `conversation.complete` sets a chat's `ended_at` for
+  the user (#344), and `tasks.counts` gains `snoozed_unread`. Clients keep the five operations optional, because older
+  bridges have none; the opening lists all
+  195. See [Snoozes](#snoozes-344).
   3.61.0 adds `device.metrics_history` (#276), and `project.activity`,
   `project.activity_commits`, `project.disk` and `project.measure_disk`
   (#277). Each method name is its capability and each operation is optional,
-  because older bridges have none. The opening lists all 190 operations. See
+  because older bridges have none. The 3.61.0 opening listed 190 operations. See
   [Machine history](#machine-history) and
   [Project activity and disk usage](#project-activity-and-disk-usage).
   3.60.0 adds the `models.audioInput` capability: `models.list` puts
   `audio_input: true` on a model that a recording reaches as sound (#261). It is
-  the answer delivery itself uses, and is absent on every other model.
+  the rule delivery itself applies, and is absent on every other model.
   It also adds an optional `ambiguous: true` to a `git.diff` file, batch or
   paged, whose readable path more than one file displays as (#184). No
   capability announces it: see [Names that are not UTF-8](#names-that-are-not-utf-8).
@@ -2627,6 +2636,48 @@ and its controls are
   bridge connection. A TLS terminator can see the registered public key,
   including Cloudflare on hosted HTTPS. The non-extractable private
   key stays local. The seal alone does not authenticate the sender.
+
+### Snoozes (#344)
+
+A snooze stops one task or one agent from alerting the user. It changes nothing
+else: messages, unread records, read marks, Watch and the agent's work go on.
+
+- **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
+  or agent record, so it survives restarts and reaches every paired client
+  through the usual rows and pushes. `null` lasts until the user ends it.
+  Absent means not snoozed. It is present whether or not the item is watched,
+  so a client can list every snoozed item. An agent's snooze sits on the same
+  owner and agent record as its Watch. Done, Close, unwatching and a
+  conversation reset all keep it.
+- **The verbs.** `until` must be named: leaving it out is refused, so a client's
+  slip cannot silence an item for good. A malformed time, or one that isn't in
+  the future on the bridge's clock, is `invalid_params`. Snoozing again
+  replaces the end, and ending a snooze that isn't there succeeds.
+- **The end.** A snooze is over at `until` itself. No timer runs: the bridge
+  compares clocks when there is news, nothing is pushed at the deadline, and
+  the expired value can stay on the record. Clients compare `until` with their
+  own clock and refresh at the deadline and on resume.
+- **Suppression.** The bridge sends the web pushes, so it withholds them there
+  and a closed browser stays quiet too. `bridge/src/app/board/attention.rs`
+  (agents) and `bridge/src/app/tracker/push.rs` (tasks, mentions included) ask
+  before a push starts. `bridge/src/notify/delivery.rs` asks `SnoozeGate`
+  (`bridge/src/snooze.rs`) again just before the POST, so a push already being
+  prepared stops when the user snoozes its item. A withheld push is dropped and
+  never queued, so nothing is replayed when the snooze ends. Alerts a client
+  raises itself are the client's to withhold.
+- **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
+  `snoozed_unread` beside it (project level only, always present) says how much
+  of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
+  Clients subtract the entries still ahead on their own clock. Past 256 finite
+  ends, the latest share one entry under the earliest of them, so a badge can
+  show news early but never hide it too long. Snoozing advances the task query
+  basis like any task write.
+
+`conversation.complete` records the user's own ending of a chat beside the
+agent's Complete (`user_completion` in `bridge/src/thread/conversation.rs`). It
+returns the chat's `ended_at`, and an already ended chat keeps the one it has.
+It answers `conflict` while the agent is working. The next sent message or a
+reset clears it; Build's own notices do not.
 
 ### Task custody
 
@@ -3582,6 +3633,20 @@ partial when a workspace location is away, since that drive's workspaces are
 missing from the list. Results live in memory; after a restart the app keeps
 painting its cached, dated measurement until a new one replaces it. Build
 output outside the workspaces is not attributed to any project.
+
+In the app, `views/deviceDashboard/projectActivity.js` is the project page at
+`#/device/<id>/projects/<project>`, with an open day in `?day=`. It holds the
+work now (`projectWork.js`), the calendar (`activityCalendar.js` and
+`activityDay.js`) and disk usage (`projectDisk.js`). `core/projectDetails/`
+asks the bridge and writes every answer to the cache; the page paints only
+from there. `days.js` steps local days by the calendar, so days of 23 and 25
+hours count right. A day the reading does not cover is drawn and named as
+unread, never as zero commits. The history's revision names branch tips and
+not how much was read, so a refresh of a partial day at the same revision
+still replaces it when it has more commits or is whole. A refresh makes one
+read of at most 200 commits, so the end of a longer partial day offers "Check
+for more commits", which reads the day again from its start. `diskReading.js`
+keeps a place's last dated size when a new measurement has none for it.
 
 #### Compaction policy configuration
 
@@ -5959,14 +6024,33 @@ so the transport and the wire are untouched.
 **Recordings.** A voice message is an ordinary audio attachment, on a thread
 post or a task comment. `turn_attachments` also collects the audio files of the
 messages a turn delivers, and `deliver` puts them on `Turn::audio` when
-`installed::listens` answers true for the turn's model. That takes both a route
-in `VERIFIED_AUDIO_ROUTES` (`bridge/src/harness/installed/mod.rs`) and the
-installed CLI listing the model with audio input. A route is added only after a
-real recording was heard on it, and the list is empty today, so no agent is
-handed sound yet. Codex takes recordings as `localAudio` input beside the text
-on `turn/start` and `turn/steer`. The text is the first input and names every
-file either way, so a model that cannot listen still sees that a recording came
-and the echo receipts keep matching. A task comment's recordings go only with
+`installed::listens` answers true for the turn's model. That takes both a
+harness whose `delivers_recordings()` is true and the installed CLI listing the
+model with audio input. Only the Codex app server passes recordings on, as
+`localAudio` input beside the text on `turn/start` and `turn/steer`. Build's
+Claude, Codex terminal and Pi connections pass text only. That says nothing
+about what those models can do. The text is the first input and names every
+file, so the echo receipts keep matching.
+
+A **voice message** is a file the SPA's recorder made, in the user's own message
+or task comment. Both sides know one by the recorder's exact timestamped name
+and the ending that goes with its type (`bridge/src/voice_message.rs`,
+`isVoiceMessage` in `spa/src/core/voiceRecorder.js`), and share the cases in
+`fixtures/voice/recorder-files.json`. It is heard or not handed over
+at all; its name alone is never delivered in its place. Other audio, and files
+from agents, still go by name where they cannot be heard. The rule is applied
+when a post or comment arrives and again as a turn is handed over
+(`delivery/voice.rs`), because the model may have changed in between:
+
+- A chat post is refused with its reason and kept as a failed message with its
+  files. A running turn is not interrupted.
+- A task comment is refused before it is saved. If it was saved already, its
+  notice stays queued for the agent it was written to, Build says so once on the
+  task, and a change to that agent's model tries again
+  (`tracker/held_recordings.rs`). Reassigning the task never moves it. Other
+  messages go on without it.
+- A handoff that was started but never confirmed becomes `uncertain` and is
+  never repeated. For a task comment Build says so once on the task. A task comment's recordings go only with
 the notice of the agent the comment is for: its addressee, or the holder when it
 has none. Watchers get the line alone. A comment may consist of files with no
 words; one with neither words, files nor secrets is refused.
@@ -6295,9 +6379,16 @@ source-membership tools, even through a direct action frame.
 
 `post_thread_message` and `message_agent` accept optional `attachments` entries
 with `path` and optional `name` (#696). They share the task tools' file intake
-in `app/tracker/agent_files.rs`: up to ten files of 50 MiB each, supported image
-and video signatures or UTF-8 text, and regular-file reads without following
-the source leaf symlink. Absolute agent-created paths are allowed by that
+in `app/tracker/agent_files.rs`: up to ten files of 50 MiB each, of any type
+(#380), read as regular nonempty files without following the source leaf
+symlink. `app/conversations/attachment_types.rs` types them. An agent's file is
+`image/*`, `video/*` or `audio/*` only when its bytes carry that signature. PDF
+and UTF-8 text keep their types; HTML, SVG and everything unverified are
+`application/octet-stream`, which the SPA draws as a download. The descriptor
+keeps the file's own name, while the stored leaf stays sanitized. A user's
+upload is still typed by its extension. `thread.attachment` and
+`tasks.attachment` answer the verified type for every stored file, except that
+SVG keeps `image/svg+xml` so a user's SVG picture still draws. Absolute agent-created paths are allowed by that
 existing policy; relative paths must identify an existing stored attachment.
 The bridge validates every source before copying bytes into its durable store.
 Conversation records and delivery payloads retain the existing
@@ -7724,7 +7815,10 @@ draft alone. Some interrupted posts also resume on reconnect when their saved
 state allows it.
 An unacknowledged post is removed from the thread cache immediately. If the
 bridge had taken it after all, it arrives later as ordinary history. An
-uncertain post the bridge has already numbered is history and has no actions.
+uncertain post the bridge has already numbered is history and has no actions,
+except that one with a voice message offers Copy to draft. It warns that the
+agent may already have the recording, needs an empty draft, leaves the row in
+place and sends nothing.
 Accepted failures use the versioned bridge dismissal marker so other clients
 can remove cached copies. The timeline hides those markers. A forward read
 with a truncated dismissal delta discards the stale window and reloads
@@ -7765,6 +7859,13 @@ its captured original body hash and ordered secret IDs. After a timeout or
 reload the form replays its exact task receipt UUID and parameters under a
 capable greeting. An exact stage lookup on the original opening can recover
 metadata. Releasing an empty stage reservation waits for a later greeting.
+
+`taskCommentSecrets.js` joins that form to a comment box: the attach option, the
+chips, status and Discard, the pending row and the send. The task page and the
+task chat both mount it, so a secret staged in one is on the draft in the other,
+and each is addressed by its own task. The chat closes an open secret modal when
+it leaves the screen or its task changes, which wipes a value still being typed.
+Words written beside a staged secret are never sent without it.
 
 **How it is built:**
 
@@ -9173,7 +9274,8 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 `VIEWS` in `spa/src/app.js` maps a route kind to its renderer. App settings
 (`spa/src/views/appSettingsPage.js`) and a device's settings
 (`spa/src/views/deviceSettingsPage.js`) are pages in one frame,
-`spa/src/views/settingsPageFrame.js`.
+`spa/src/views/settingsPageFrame.js`. The dropdown above its search, App and
+every cached device with its status, is `settingsScopeMenu.js` beside it.
 
 | Surface | Files |
 | --- | --- |
@@ -9184,7 +9286,7 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
-| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft and the `tasks.comment` write operation. |
+| Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
 | Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
 | What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
@@ -9194,8 +9296,9 @@ Routing is hash-based: `spa/src/core/router.js` parses and builds routes, and
 | Files | `spa/src/views/files.js`, `spa/src/core/fileRoots.js` (a workspace's one root per directory), `spa/src/core/fileTree.js` (+ `fileTreeModel.js`), `spa/src/core/fileTabs.js` (+ `fileTabsModel.js`), `spa/src/core/fileViewer.js`, `spa/src/core/fileEditor.js` |
 | Terminal | `spa/src/core/console.js`, `spa/src/terminal/` |
 | App settings | `spa/src/views/appSettingsPage.js`; one module per category in `spa/src/views/appSettings/`; `appSettingsRoute.js`, `appSettingsSearch.js`, `settingsHistory.js` and `returnFocus.js` in `spa/src/core/` |
-| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
-| Device overview | `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Device settings | `deviceSettingsPage.js`, `settingsPageFrame.js`, `settingsScopeMenu.js`, `deviceSettings.js`, `deviceSettings/` and `devicePanels.js` in `spa/src/views/`; `deviceSettingsRoute.js` and `deviceSettingsSearch.js` in `spa/src/core/`; `spa/src/sheets/` |
+| Device overview, a dialog over the page the reader is on | `dialog.js`, `page.js`, `overview.js` and `sections.js` in `spa/src/views/deviceDashboard/`; `deviceDialogHistory.js` keeps the link of the page under the dialog while the address bar names the dialog, so a page that rewrites its own link does it there (`pageHash`, `replacePage`); `deviceDashboardRoute.js`, `deviceMetrics.js`, `deviceMetricsRefresh.js`, `deviceReadings.js`, `deviceMethodSupport.js` and `deviceWork.js` in `spa/src/core/`; `spa/src/views/deviceProjects.js` |
+| Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
 880px. Review pages use the same task header and retain the diff and commit
@@ -9551,8 +9654,8 @@ of the Build origin, and only when audio is all that is asked for. The packaged
 Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
-`voiceAvailability.js` is the one rule for a recipient that cannot listen: the
-microphone is off and says why, and a finished recording can be played or
+`voiceAvailability.js` is the one rule for a recipient a recording cannot reach:
+the microphone is off and names the model and the connection, and a finished recording can be played or
 discarded but not sent. It goes by `audio_input` on the running model, as the
 machine's cached catalog lists it; on a task, the recipient is the agent that
 holds it. `voiceMessage.js` holds what every composer shares: the microphone, the

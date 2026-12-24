@@ -131,7 +131,7 @@ describe("App settings with every device away", () => {
     find('[data-settings-scope="app"]').click();
     await vi.waitFor(() => expect(heading()).toBeTruthy());
     find("[data-settings-return]").click();
-    await vi.waitFor(() => expect(document.activeElement).toBe(find("#device-settings-app")));
+    await vi.waitFor(() => expect(document.activeElement).toBe(find("#device-settings-choice")));
     expect(heading()).toBeUndefined();
     expect(deviceHeading()).toBe("General");
     find("[data-settings-return]").click();

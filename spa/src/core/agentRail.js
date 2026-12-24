@@ -122,6 +122,7 @@ import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGra
 import { createAgentRailContext } from "./agentRailContext.js";
 import { standHostedHead } from "./hostedChatHead.js";
 import { contextShareOf } from "./contextShare.js";
+import { pageHash } from "./deviceDialogHistory.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
 import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
@@ -2639,7 +2640,7 @@ function mountRailOnContext(host, context, swap) {
   // its navigation guards. Keep the exact pin visible during that interval;
   // the shell will retarget it once the destination is accepted.
   const dismissOnNavigation = () => {
-    const route = routeFromHash(location.hash);
+    const route = routeFromHash(pageHash());
     const kind = route.name === "trackerTask" ? "project" : route.name;
     if (route.agent && route.agent === selectedId && sameChatHost(App.route, route)) return;
     if (!route.newAgent && canRetarget({ ...route, kind, openAgentId: route.agent, chatRepository })) return;

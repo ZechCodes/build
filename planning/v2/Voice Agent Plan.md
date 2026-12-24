@@ -73,7 +73,8 @@ enabled test build can exercise packaged desktop later. Production stays off pen
 means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
-**Wire.** Take the next additive API minor at integration (base 3.61.0), update `api/mod.rs`,
+**Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
+3.64.0 and Voice tools use 3.65.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including

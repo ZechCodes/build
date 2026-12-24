@@ -1,0 +1,116 @@
+/* One project's page on a device's dashboard: the commit calendar, a day's
+   commits, and disk usage. */
+
+.project-activity {
+  --pa-shade-0: color-mix(in srgb, var(--ink) 9%, var(--panel));
+  --pa-shade-1: color-mix(in srgb, var(--accent) 42%, var(--panel));
+  --pa-shade-2: color-mix(in srgb, var(--accent) 60%, var(--panel));
+  --pa-shade-3: color-mix(in srgb, var(--accent) 80%, var(--panel));
+  --pa-shade-4: var(--accent);
+  min-width: 0;
+  position: relative; /* holds the hidden text, or the shell scrolls with it */
+}
+
+.project-activity :is(p, ul, ol) { margin: .5rem 0; }
+.project-activity small { color: var(--ink2); font-size: .85rem; }
+.project-activity h3 { margin: 0; font-size: 1rem; }
+.project-activity details { margin-top: .75rem; }
+.project-activity summary { width: fit-content; color: var(--ink2); font-size: .85rem; cursor: pointer; }
+.project-activity details :is(ul, p) { max-width: 44rem; font-size: .85rem; }
+
+.pa-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pa-figures { display: flex; flex-wrap: wrap; gap: .5rem 2rem; padding: 0; list-style: none; }
+.pa-figures strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.pa-figures span { color: var(--ink2); }
+
+.pa-bar { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .5rem 1rem; }
+.pa-bar p { margin: 0; }
+.pa-pager { display: flex; gap: .5rem; }
+.pa-flag { padding: .1rem .4rem; border-radius: 4px; background: var(--amber-bg); color: var(--amber); font-size: .8rem; font-weight: 600; }
+
+.pa-grid { display: grid; gap: 2px; max-width: calc(2.4rem + var(--pa-weeks) * 28px); margin-top: .75rem; }
+.pa-grid > :is([role="row"], .pa-months) {
+  display: grid;
+  grid-template-columns: 2.4rem repeat(var(--pa-weeks), minmax(0, 1fr));
+  gap: 2px;
+}
+.pa-months { height: 1.1rem; color: var(--ink2); font-size: .75rem; }
+.pa-months span { grid-row: 1; width: 0; white-space: nowrap; }
+.pa-weekday { align-self: center; height: 1rem; overflow: visible; color: var(--ink2); font-size: .75rem; line-height: 1rem; }
+.pa-weekday[data-shown="false"] { visibility: hidden; }
+.pa-cell { display: block; aspect-ratio: 1; min-width: 0; }
+
+.pa-cell button {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.project-activity [data-shade="0"] { background: var(--pa-shade-0); }
+.project-activity [data-shade="1"] { background: var(--pa-shade-1); }
+.project-activity [data-shade="2"] { background: var(--pa-shade-2); }
+.project-activity [data-shade="3"] { background: var(--pa-shade-3); }
+.project-activity [data-shade="4"] { background: var(--pa-shade-4); }
+.project-activity [data-shade="incomplete"] {
+  background: repeating-linear-gradient(135deg, var(--pa-shade-0) 0 2px, color-mix(in srgb, var(--ink) 28%, var(--panel)) 2px 3px);
+}
+.project-activity [data-shade="none"] { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.pa-cell button:hover { outline: 1px solid var(--ink2); }
+.pa-cell[aria-selected="true"] button { outline: 2px solid var(--ink); outline-offset: 1px; }
+.project-activity .pa-cell button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.pa-under { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; min-height: 1.5rem; margin-top: .4rem; font-size: .85rem; }
+.pa-under p { margin: 0; }
+.pa-legend { display: flex; align-items: center; gap: 3px; margin-left: auto; color: var(--ink2); }
+.pa-legend i { width: 12px; height: 12px; border-radius: 3px; }
+.pa-legend span { margin: 0 .25rem; }
+
+.pa-table table { margin-top: .5rem; border-collapse: collapse; font-size: .85rem; }
+.pa-table :is(th, td) { padding: .3rem 1.5rem .3rem 0; border-bottom: 1px solid var(--line); text-align: start; font-weight: 400; }
+.pa-table td { font-variant-numeric: tabular-nums; }
+.pa-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: start; text-decoration: underline; cursor: pointer; }
+
+.pa-day:not(:empty) { margin-top: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: 6px; }
+.pa-day-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.pa-day-head button { flex: none; }
+.pa-commits { padding: 0; list-style: none; }
+.pa-commits > li + li { border-top: 1px solid var(--line); }
+.pa-commit { display: grid; gap: .15rem; width: 100%; padding: .55rem .4rem; border: 0; background: none; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.pa-commit:hover { background: var(--row-hover); }
+.pa-commit[aria-expanded="true"] > span { font-weight: 600; }
+.pa-patch { min-width: 0; padding: .25rem 0 .75rem; }
+
+.pa-total strong { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.pa-sizes { width: 100%; max-width: 44rem; margin: 1rem 0; border-collapse: collapse; table-layout: fixed; }
+.pa-size-column { width: 7.5rem; }
+.pa-sizes caption { padding-bottom: .25rem; color: var(--ink2); font-size: .85rem; text-align: start; }
+.pa-sizes tbody :is(th, td) { padding: .5rem 0; border-top: 1px solid var(--line); font-weight: 400; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.pa-sizes tbody td { padding-inline-start: 1rem; text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pa-sizes th :is(span, small) { display: block; }
+.pa-size-bar { block-size: 4px; margin-top: .35rem; }
+.pa-size-bar i { display: block; block-size: 100%; border-radius: 0 2px 2px 0; background: var(--accent); }
+.project-activity [data-measure][aria-disabled="true"] { opacity: .65; cursor: default; }
+
+@media (max-width: 760px) {
+  .project-activity :is(.btn, summary, .pa-link, .pa-commit) { min-height: 44px; }
+  .project-activity details { margin-top: 0; }
+  .project-activity summary { display: list-item; align-content: center; }
+}
+
+@media (forced-colors: active) {
+  .pa-cell button, .pa-legend i { border: 1px solid CanvasText; forced-color-adjust: none; }
+  .pa-size-bar i { background: CanvasText; }
+}

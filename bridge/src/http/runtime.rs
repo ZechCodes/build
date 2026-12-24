@@ -1337,6 +1337,7 @@ mod tests {
     pub(super) mod advertised;
     mod discovery;
     mod large_calls;
+    mod project_details;
     mod project_unread;
     mod secret_edit;
     pub(super) mod secret_qualification;

@@ -14,7 +14,12 @@
     "project_activity",
     "project_activity_commits",
     "project_disk",
-    "project_measure_disk"
+    "project_measure_disk",
+    "conversation_complete",
+    "conversation_snooze",
+    "conversation_unsnooze",
+    "tasks_snooze",
+    "tasks_unsnooze"
   ],
   "bridge_withheld": [
     "webhooks_calls",

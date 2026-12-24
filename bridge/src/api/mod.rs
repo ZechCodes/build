@@ -97,13 +97,14 @@ use std::collections::BTreeSet;
 /// 3.57.0 adds the confirmed Rift install for Work isolation.
 /// 3.58.0 adds the explicit `"harness_default"` compaction choice (#205).
 /// 3.59.0 adds `device.metrics`: CPU, memory and drive readings (#241).
-/// 3.60.0 marks the models that listen to recordings, `audio_input` (#261).
+/// 3.60.0 marks the models a recording reaches as sound, `audio_input` (#261).
 /// 3.61.0 adds `device.metrics_history` (#276) and a project's activity and
 /// disk use (#277).
-/// 3.62.0 adds experimental Voice WSS to authorized, opted-in HTTPS Openings.
-/// 3.63.0 adds durable voice filing through `tasks.file` (#1892).
-/// 3.64.0 adds optional tool calls to the authorized Voice WSS Opening (#1890).
-pub const API_VERSION: &str = "3.64.0";
+/// 3.62.0 adds snoozed tasks and agents, and ending a chat by hand (#344).
+/// 3.63.0 adds experimental Voice WSS to authorized, opted-in HTTPS Openings.
+/// 3.64.0 adds durable voice filing through `tasks.file` (#1892).
+/// 3.65.0 adds optional tool calls to the authorized Voice WSS Opening (#1890).
+pub const API_VERSION: &str = "3.65.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -132,6 +133,9 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.62.0: snooze verbs and row facts, and conversation.complete (#344).
+    INBOX_SNOOZE_CAPABILITY,
+    INBOX_COMPLETE_CHAT_CAPABILITY,
     // Since 3.57.0: install the pinned Rift CLI from device settings.
     v1::rift_install::RIFT_INSTALL_CAPABILITY,
     // Since 3.56.0: last_message_at/ended_at on agent digests and
@@ -262,6 +266,11 @@ pub const TASKS_SUBTASKS_CAPABILITY: &str = "tasks.subtasks";
 /// `last_message_at` and `ended_at` on agent digests and `last_comment_at`
 /// on task summaries (#1611). Absent fields mean unknown, never zero.
 pub const INBOX_MESSAGE_FACTS_CAPABILITY: &str = "inbox.messageFacts";
+/// Since 3.62.0: `tasks.snooze`, `conversation.snooze`, their `unsnooze`
+/// verbs, and `snooze` on task and agent rows (#344).
+pub const INBOX_SNOOZE_CAPABILITY: &str = "inbox.snooze";
+/// Since 3.62.0: `conversation.complete` ends a chat for the user (#344).
+pub const INBOX_COMPLETE_CHAT_CAPABILITY: &str = "inbox.completeChat";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";

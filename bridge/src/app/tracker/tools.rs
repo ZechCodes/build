@@ -18,6 +18,7 @@ use super::{
     secret_receipts::{claim_descriptors, task_secret_store_message},
     AssignTarget, StoredAnswer, TaskWrite,
 };
+use crate::app::conversations::AttachmentAuthor;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredWork};
@@ -695,7 +696,7 @@ impl AppState {
         // Taken in only once the rest of the filing has been read: a refused
         // title should not leave a copied recording behind it.
         params["attachments"] = json!(self.take_in_agent_files(attachments)?);
-        draft.attachments = self.parse_task_attachments(&params)?;
+        draft.attachments = self.parse_task_attachments(&params, AttachmentAuthor::Agent)?;
         // Whether the user hears about a task an AGENT filed. Two ways to
         // say yes: the agent asked for it with `notify_user`, because the user
         // asked for the task; or the device says every agent-filed task is

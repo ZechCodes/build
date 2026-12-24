@@ -8,6 +8,7 @@
 use super::{StoredAnswer, TaskWrite};
 use crate::api::ApiError;
 use crate::app::{require_str, AppState};
+use crate::snooze::Snooze;
 use crate::store::{StoreError, TrackerTaskPublication};
 use crate::tracker::{Actor, Task, TaskEventKind};
 use serde_json::{json, Value};
@@ -170,6 +171,27 @@ impl AppState {
                 .map_err(ApiError::classify)?,
         };
         Ok(json!({ "task": task, "comment_id": comment_id }))
+    }
+
+    /// `tasks.snooze` / `tasks.unsnooze`. No event: like reading, it is the
+    /// user's own arrangement and nothing that happened to the task.
+    pub(crate) fn set_task_snooze(
+        &mut self,
+        task_id: &str,
+        snooze: Option<Snooze>,
+    ) -> Result<Value, String> {
+        let (project_id, task) = self.tracker_task(task_id)?;
+        let now = crate::store::now_rfc3339();
+        let mut write = TaskWrite::by(Actor::User, task);
+        if write.task.snooze == snooze {
+            return Ok(json!({
+                "task": self.task_json_with_live_identities(&project_id, &write.task)?,
+            }));
+        }
+        write.task.snooze.clone_from(&snooze);
+        let answer = self.commit_task_write(&project_id, write, &now)?;
+        self.device_signals.snoozes().record(task_id, snooze);
+        Ok(answer)
     }
 
     /// `tasks.read_through` — the user has read this task as far as

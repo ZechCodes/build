@@ -13,7 +13,7 @@ import { renderTask } from "./views/taskView.js";
 import { renderTrackerTask } from "./views/trackerTaskView.js";
 import { renderAppSettings } from "./views/appSettingsPage.js";
 import { renderDeviceSettingsPage } from "./views/deviceSettingsPage.js";
-import { renderDeviceDashboard } from "./views/deviceDashboard/page.js";
+import { hideDeviceDialog, showDeviceDialog } from "./views/deviceDashboard/dialog.js";
 import { renderCaptureDecision } from "./views/captureDecision.js";
 import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
@@ -32,8 +32,11 @@ import { notifyNavigationCommitted } from "./core/navigationLifetime.js";
 import { appSettingsCategory, isAppSettings, isAppSettingsIndex } from "./core/appSettingsRoute.js";
 import { deviceSettingsCategory, isDeviceSettingsIndex, sameDeviceSettings } from "./core/deviceSettingsRoute.js";
 import { isDeviceDashboard } from "./core/deviceDashboardRoute.js";
+import {
+  arriveAtEntry, focusPageUnder, forgetDeviceDialog, isOnDeviceDialog, leaveDeviceDialog, pageHash, pushDeviceDialog, replacePage,
+} from "./core/deviceDialogHistory.js";
 import { isProjectSettings } from "./core/projectSettingsRoute.js";
-import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeDashboardHistory, writeSettingsHistory } from "./core/settingsHistory.js";
+import { isSettingsEntry, keptSettingsState, restoreSettingsTrigger, settingsReturn, writeSettingsHistory } from "./core/settingsHistory.js";
 import { routeProjectKey } from "./core/deviceKey.js";
 import {
   focusSettingsHeading, focusSettingsSection, restoreProjectSettingsTrigger,
@@ -91,6 +94,8 @@ export function resetApplication() {
   trackBridgeUpdateDevices([]);
   deletedProjects.clear();
   mountedRoute = null;
+  hideDeviceDialog();
+  forgetDeviceDialog();
   routeAttempt += 1;
   pendingLeaveDecision = null;
   App.routeLeaveGuard = null;
@@ -169,7 +174,9 @@ function applyRoute(route, { trigger, replaceEntry, ...entry } = {}) {
   route = survivingRoute(route);
   App.routeLeaveGuard = null;
   notifyNavigationCommitted();
-  const previous = App.route;
+  // Settings opened from the Device dialog are not a move within the page under it.
+  const previous = isOnDeviceDialog() ? routeFromHash(location.hash) : App.route;
+  if (!entry.automaticReviewOpening) forgetDeviceDialog();
   const hash = standOn(route);
   if (isProjectSettings(route)) {
     acceptProjectSettings(previous, route, hash, trigger);
@@ -181,11 +188,6 @@ function applyRoute(route, { trigger, replaceEntry, ...entry } = {}) {
     renderSettingsEntry();
     return;
   }
-  if (isDeviceDashboard(route)) {
-    writeDashboardHistory(hash, trigger);
-    renderSettingsEntry(focusDashboardTitle);
-    return;
-  }
   acceptWorkRoute(hash, entry);
 }
 
@@ -193,7 +195,7 @@ function acceptWorkRoute(hash, { newEntry = false, automaticReviewOpening = fals
   // Promotion from a workspace task to its default review keeps the current
   // entry a plain visit. A copied URL carries only the saved review target.
   if (automaticReviewOpening) {
-    history.replaceState({ taskReviewOpening: hash }, "", hash);
+    replacePage({ taskReviewOpening: hash }, hash);
     acceptedHash = null;
     render();
     return;
@@ -220,13 +222,13 @@ function acceptProjectSettings(previous, route, hash, trigger) {
 
 /** A pushed entry fires no hashchange, so the page it names is rendered here,
  *  once the view that navigated has settled. */
-function renderSettingsEntry(focusPage = focusSettingsHeading) {
+function renderSettingsEntry() {
   acceptedHash = null;
   const standing = App.route;
   queueMicrotask(() => {
     if (!mayRender() || App.route !== standing) return;
     render();
-    focusPage();
+    focusSettingsHeading();
   });
 }
 
@@ -238,8 +240,47 @@ function commitRoute(route, options) {
   return true;
 }
 
+/** Draw the Device dialog the address bar names, or put it away. It stands only
+ *  over a page: a gate screen that takes #root takes it down too. */
+function settleDeviceDialog() {
+  if (mountedRoute && isOnDeviceDialog()) showDeviceDialog(closeDeviceDialog);
+  else hideDeviceDialog();
+}
+
+function closeDeviceDialog() {
+  if (isOnDeviceDialog() && leaveDeviceDialog()) uncoverPage();
+}
+
+/** The page under the dialog was never left, so only focus goes back to it. */
+function uncoverPage(left) {
+  notifyNavigationCommitted(); // sheets opened from the dialog go with it
+  settleDeviceDialog();
+  rememberChatHistory(App.route);
+  focusPageUnder(left);
+}
+
+/** The moves that leave the page alone: opening the Device dialog over it, and
+ *  following a link in the dialog to that same page. Undefined for the rest. */
+function moveOverPage(route, { trigger, beforeCommit, automaticReviewOpening, authorize } = {}, attempt) {
+  const opens = isDeviceDashboard(route);
+  const returns = isOnDeviceDialog() && !automaticReviewOpening && hashFromRoute(route) === pageHash();
+  if (!opens && !returns) return undefined;
+  const commit = () => {
+    if (attempt !== routeAttempt || beforeCommit?.() === false) return false;
+    if (returns) closeDeviceDialog();
+    else {
+      pushDeviceDialog(hashFromRoute(route), trigger);
+      queueMicrotask(settleDeviceDialog); // once the view that navigated has settled
+    }
+    return true;
+  };
+  return authorize ? authorize(commit) : commit();
+}
+
 export function go(route, options) {
   const attempt = ++routeAttempt;
+  const moved = moveOverPage(route, options, attempt);
+  if (moved !== undefined) return moved;
   if (chatSubviewTransition(App.route, route)) {
     if (options?.beforeCommit?.() === false) return false;
     setChatAgentView(route.agent, route.agentView);
@@ -327,7 +368,7 @@ export function setChatAgentView(agent, agentView) {
 export function replaceChatSelection(place) {
   routeAttempt += 1;
   updateChatPlace(chatPlaceOf(place));
-  history.replaceState(history.state, "", hashFromRoute(App.route));
+  replacePage(history.state, hashFromRoute(App.route));
   rememberChatHistory(App.route);
   rememberProjectSettingsRail(App.route);
   recordChatRoute(App.route);
@@ -358,42 +399,33 @@ export function markRoute(route, { automaticReviewOpening = false, preserveHash 
   const hash = standOn(carryChatPlace(route, App.route));
   const taskReviewOpening = automaticReviewOpening ? hash : undefined;
   if (history.state?.taskReviewOpening === taskReviewOpening
-    && (preserveHash ? routeHashAlreadyStands(location.hash, hash) : location.hash === hash)) return;
-  history.replaceState(taskReviewOpening ? { taskReviewOpening } : keptSettingsState(route), "", hash);
+    && (preserveHash ? routeHashAlreadyStands(pageHash(), hash) : pageHash() === hash)) return;
+  replacePage(taskReviewOpening ? { taskReviewOpening } : keptSettingsState(route), hash);
   rememberChatHistory(App.route);
 }
 
-/** Record a place the standing page has moved to itself, as an entry of its own
- *  so Back returns to the place it left. Like `markRoute`, it draws nothing. */
-export function enterPlace(route) {
-  const hash = standOn(route);
-  if (location.hash === hash) return;
-  history.pushState(null, "", hash);
-  mountedRoute = { ...App.route };
-}
-
-/** The route the URL names.
+/** The route of the page the URL names, or of the one under the Device dialog.
  *
  *  A pre-redesign `term-<n>` URL also names a terminal, and the canonical URL
  *  it rewrites to has nowhere to keep it — the console is not a tab any more.
  *  So it is handed to the console here, at the one place every URL is read,
  *  and the next console to mount opens on it. */
 function readRoute() {
-  const { hash, fromPush } = takePushOpenMark(location.hash);
+  const { hash, fromPush } = takePushOpenMark(pageHash());
   if (fromPush) {
     // A notification opened this link: its first stand lands on the latest
     // message, and the URL keeps no trace of it (no new history entry).
     askToOpenLinkedAgent();
-    history.replaceState(null, "", hash);
+    replacePage(null, hash);
   }
   const requested = routeFromHash(hash);
   const surviving = survivingRoute(requested);
-  if (surviving !== requested) history.replaceState(null, "", hashFromRoute(surviving));
+  if (surviving !== requested) replacePage(null, hashFromRoute(surviving));
   const route = restoreProjectSettingsRail(App.route, surviving);
   const settings = route.name === "resolve" ? route.route : route;
   if (isProjectSettings(settings) && settings.section) {
     const canonical = hashFromRoute(settings);
-    if (canonical !== hash) history.replaceState(history.state, "", canonical);
+    if (canonical !== hash) replacePage(history.state, canonical);
   }
   if (route.term) markConsoleTerminal(route.term);
   rememberChatHistory(route);
@@ -412,14 +444,22 @@ function readRoute() {
 export function followNotificationLink(markedHash) {
   const { hash } = takePushOpenMark(markedHash);
   askToOpenLinkedAgent();
-  if (location.hash !== hash) {
+  if (isOnDeviceDialog() && pageHash() === hash) closeDeviceDialog();
+  else if (location.hash !== hash) {
     location.hash = hash;
     return;
   }
   if (!App.gated) standShell(App.route);
 }
 
+/** Take up the entry the browser has moved to, and answer with the Device
+ *  dialog that move opened, turned or left. */
+const arrive = (from) => arriveAtEntry(isDeviceDashboard(routeFromHash(location.hash)), from);
+
+const hashIn = (url) => (url?.includes("#") ? url.slice(url.indexOf("#")) : "");
+
 export function initRouter() {
+  arrive();
   App.route = readRoute();
   const stopDeviceWatch = onDeviceStateChanged(restandOverLandedMachine);
   document.addEventListener("click", followRouteLink);
@@ -432,24 +472,46 @@ export function initRouter() {
   };
 }
 
-async function acceptHashChange() {
-  const requestedHash = location.hash;
-  if (acceptedHash === requestedHash) {
-    acceptedHash = null;
-    App.route = readRoute();
-    if (mayRender()) render();
-    return;
+/** Whether the page this entry names is the one already drawn. */
+function pageStands(next) {
+  return Boolean(mountedRoute) && next.name === App.route.name && hashFromRoute(next) === hashFromRoute(App.route)
+    && !takePushOpenMark(location.hash).fromPush;
+}
+
+function drawAcceptedRoute() {
+  acceptedHash = null;
+  App.route = readRoute();
+  if (mayRender()) render();
+}
+
+/** Take up a move that leaves the drawn page standing: only the Device dialog
+ *  over it opened, turned or closed, or only its chat changed. */
+function arriveOverPage(from) {
+  const drawn = acceptedHash === null;
+  acceptedHash = null;
+  const dialog = arrive(from);
+  const next = survivingRoute(routeFromHash(pageHash()));
+  if (dialog && drawn && pageStands(next)) {
+    if (isOnDeviceDialog()) settleDeviceDialog();
+    else uncoverPage(dialog);
+    return true;
   }
+  if (!isChatHistoryChange(App.route, next)) return false;
+  acceptChatSubview(chatPlaceOf(readRoute()));
+  settleDeviceDialog();
+  return true;
+}
+
+async function acceptHashChange(event) {
+  if (acceptedHash === location.hash) return drawAcceptedRoute();
   const attempt = ++routeAttempt;
-  const next = survivingRoute(routeFromHash(requestedHash));
-  if (isChatHistoryChange(App.route, next)) {
-    acceptChatSubview(chatPlaceOf(readRoute()));
-    return;
-  }
+  if (arriveOverPage(hashIn(event.oldURL))) return;
+  const requestedHash = location.hash;
   const allowed = await mayLeaveRoute();
   if (attempt !== routeAttempt || location.hash !== requestedHash) return;
   if (!allowed) {
     history.replaceState(null, "", hashFromRoute(App.route));
+    settleDeviceDialog();
     return;
   }
   notifyNavigationCommitted();
@@ -465,7 +527,7 @@ async function renderHashChange(previous) {
   if (!returnTheFocus) return render();
   const hash = location.hash;
   await render();
-  if (location.hash === hash) returnTheFocus(previous, route);
+  if (location.hash === hash && !isOnDeviceDialog()) returnTheFocus(previous, route);
 }
 
 function returnFromProjectSettings(previous, route) {
@@ -482,9 +544,6 @@ const SETTINGS_SURFACES = [
   { stays: sameDeviceSettings, isIndex: isDeviceSettingsIndex, category: deviceSettingsCategory },
 ];
 
-const focusDashboardTitle = () =>
-  document.querySelector("[data-dashboard-title]")?.focus({ preventScroll: true });
-
 function returnFromSettings(previous, route) {
   const surface = SETTINGS_SURFACES.find(({ stays }) => stays(previous, route));
   if (surface?.isIndex(route)) focusSettingsSection(surface.category(previous));
@@ -495,7 +554,6 @@ function returnFromSettings(previous, route) {
 const FOCUS_RETURNS = [
   [isProjectSettings, returnFromProjectSettings],
   [isSettingsEntry, returnFromSettings],
-  [isDeviceDashboard, restoreSettingsTrigger],
 ];
 
 function followRouteLink(event) {
@@ -525,12 +583,11 @@ function routeLinkHash(link) {
 
 // Every route is one of these surfaces: the inbox (the landing route), a
 // project, a workspace, a branch, a task, a capture's decision page, a device's
-// dashboard or its settings, App settings, or the holding screen a pre-redesign
-// URL waits on.
+// settings, App settings, or the holding screen a pre-redesign URL waits on. A
+// device's dashboard is not one: it opens in a dialog over any of them.
 const VIEWS = {
   account: renderAppSettings,
   device: renderDeviceSettingsPage,
-  deviceDashboard: renderDeviceDashboard,
   inbox: renderInbox,
   project: renderProject,
   branch: renderBranch,
@@ -574,6 +631,11 @@ function followRouteDevice() {
  * holding screen with nowhere to go.
  */
 export function unmountView() {
+  dropPage();
+  hideDeviceDialog();
+}
+
+function dropPage() {
   disposeFocus?.();
   disposeFocus = null;
   App.routeLeaveGuard = null;
@@ -694,7 +756,7 @@ function renderOverGate() {
 }
 
 function mountOverGate() {
-  unmountView();
+  dropPage();
   const mounted = mountPage();
   mountedOverGate = true;
   return mounted;
@@ -709,13 +771,19 @@ function pageFollows() {
 }
 
 export function render() {
+  const drawn = drawPage();
+  settleDeviceDialog();
+  return drawn;
+}
+
+function drawPage() {
   if (pageFollows()) return;
   if (App.gated && App.gateScreen) return renderOverGate();
   return renderPage();
 }
 
 function renderPage() {
-  unmountView();
+  dropPage();
   standAroundPage();
   return mountPage();
 }

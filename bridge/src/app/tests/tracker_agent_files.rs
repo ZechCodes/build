@@ -77,6 +77,44 @@ impl Scene {
     }
 }
 
+/// A name, the bytes under it, and the type a reader is told.
+pub(super) const ANY_FILES: &[(&str, &[u8], &str)] = &[
+    ("report.pdf", b"%PDF-1.7\n\xe2\xe3\0", "application/pdf"),
+    ("site.zip", b"PK\x03\x04\x14\0\0\0", DOWNLOAD),
+    ("budget 2026.xlsx", b"PK\x03\x04\x14\0\x06\0xl/", DOWNLOAD),
+    ("notes.log", b"passed\n", "text/plain"),
+    ("core.bin", b"\x7fELF\0\x01", DOWNLOAD),
+    ("latin1.txt", b"caf\xe9\n", DOWNLOAD),
+    ("page.html", b"<script>alert(1)</script>", DOWNLOAD),
+    ("icon.svg", b"<svg onload=\"alert(1)\"/>", DOWNLOAD),
+    ("LICENSE", b"Permission is hereby granted\n", "text/plain"),
+    (".env.example", b"PORT=1\n", "text/plain"),
+    ("fake.png", b"not a picture", DOWNLOAD),
+    ("fake.mp4", b"\x7fELF\x02\x01\x01\0", DOWNLOAD),
+];
+
+const DOWNLOAD: &str = "application/octet-stream";
+
+fn file_task(scene: &mut Scene, attachments: Vec<Value>) -> Value {
+    call(
+        &mut scene.state,
+        &scene.who,
+        BridgeAction::TrackerCreateTask {
+            title: "The rail overlaps the composer".into(),
+            body: None,
+            status: None,
+            labels: Vec::new(),
+            priority: None,
+            attachments,
+            track: None,
+            notify_user: None,
+            mention_user: None,
+            placement: Default::default(),
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_task_finished_during_attachment_validation_refuses_the_comment_without_a_copy() {
     let mut scene = scene();
@@ -238,22 +276,68 @@ fn a_relative_path_is_refused_unless_it_names_an_attachment() {
     );
 }
 
-/// Images, videos, and plain text or logs. A binary that is none of them is
-/// refused, and a log comes through as text.
+/// Every kind of file an agent might make, whole and under its own name. Only
+/// what a reader can safely draw is typed as something to draw.
 #[test]
-fn only_media_and_plain_text_are_taken() {
+fn any_regular_file_is_filed_on_a_comment_and_read_back_exactly() {
     let mut scene = scene();
-    let binary = scene.made("core.bin", b"\x7fELF\x00\x01");
-    let refusal = scene.comment(vec![json!({ "path": binary })]).unwrap_err();
-    assert_eq!(
-        refusal,
-        format!("Build cannot attach {binary}: only images (png, jpg, webp, gif), videos (mp4, webm) and plain text or logs can be attached.")
-    );
+    for (name, bytes, mime) in ANY_FILES {
+        let path = scene.made(name, bytes);
+        let said = scene.comment(vec![json!({ "path": path })]).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let file = said["comment"]["attachments"][0].clone();
+        assert_eq!(file["name"], *name);
+        assert_eq!(file["mime"], *mime, "{name}");
+        assert_eq!(file["size"], bytes.len(), "{name}");
+        assert_eq!(scene.bytes_of(&file["path"]), bytes.to_vec(), "{name}");
+    }
+}
 
-    let log = scene.made("vitest.log", b"Test Files 1 failed\n");
-    let said = scene.comment(vec![json!({ "path": log })]).unwrap();
-    assert_eq!(said["comment"]["attachments"][0]["mime"], "text/plain");
-    assert_eq!(said["comment"]["attachments"][0]["name"], "vitest.log");
+#[test]
+fn a_task_is_filed_with_any_regular_files() {
+    let mut scene = scene();
+    let attachments = ANY_FILES
+        .iter()
+        .take(10)
+        .map(|(name, bytes, _)| json!({ "path": scene.made(name, bytes) }))
+        .collect();
+    let created = file_task(&mut scene, attachments);
+    let files = created["task"]["attachments"].as_array().unwrap();
+    assert_eq!(files.len(), 10);
+    scene.task_id = created["task"]["id"].as_str().unwrap().to_string();
+    for (file, (name, bytes, mime)) in files.iter().zip(ANY_FILES) {
+        assert_eq!(file["name"], *name);
+        assert_eq!(file["mime"], *mime, "{name}");
+        assert_eq!(scene.bytes_of(&file["path"]), bytes.to_vec(), "{name}");
+    }
+}
+
+/// A binary bigger than one reply comes back in pieces that agree on what the
+/// file is and join to exactly its bytes.
+#[test]
+fn a_large_archive_on_a_comment_reads_back_in_pages() {
+    let mut scene = scene();
+    let mut bytes = b"PK\x03\x04\x14\0\0\0".to_vec();
+    bytes.extend((0..crate::app::ATTACHMENT_READ_CHUNK_BYTES).map(|at| (at % 251) as u8));
+    let path = scene.made("build output.zip", &bytes);
+    let said = scene.comment(vec![json!({ "path": path })]).unwrap();
+    let file = said["comment"]["attachments"][0].clone();
+    assert_eq!(file["name"], "build output.zip");
+    let mut whole = Vec::new();
+    while whole.len() < bytes.len() {
+        let page = scene.state.handle(req(
+            "tasks.attachment",
+            json!({ "task_id": scene.task_id, "path": file["path"],
+                    "offset": whole.len(), "length": 1_048_576 }),
+        ));
+        assert_eq!(page["ok"], true, "{}", page["error"]);
+        assert_eq!(page["result"]["mime"], "application/octet-stream");
+        assert_eq!(page["result"]["size"], bytes.len());
+        whole.extend(
+            crate::encoding::b64decode(page["result"]["content_b64"].as_str().unwrap()).unwrap(),
+        );
+    }
+    assert!(whole == bytes, "the pages join to the archive");
 }
 
 /// What the user sent the agent is still handed on by its path, unchanged and
@@ -276,23 +360,7 @@ fn passing_through_a_users_attachment_still_works() {
 fn an_agent_files_a_task_with_a_file_it_made() {
     let mut scene = scene();
     let shot = scene.made("broken.png", PNG);
-    let created = call(
-        &mut scene.state,
-        &scene.who,
-        BridgeAction::TrackerCreateTask {
-            title: "The rail overlaps the composer".into(),
-            body: None,
-            status: None,
-            labels: Vec::new(),
-            priority: None,
-            attachments: vec![json!({ "path": shot })],
-            track: None,
-            notify_user: None,
-            mention_user: None,
-            placement: Default::default(),
-        },
-    )
-    .unwrap();
+    let created = file_task(&mut scene, vec![json!({ "path": shot })]);
     assert_eq!(created["task"]["attachments"][0]["name"], "broken.png");
     assert_eq!(created["task"]["attachments"][0]["mime"], "image/png");
 }
@@ -477,28 +545,34 @@ fn an_outside_file_named_like_a_stored_one_is_copied_not_substituted() {
     assert_eq!(scene.bytes_of(&filed), other.to_vec());
 }
 
-/// A file named as media has to BE that media: an executable called
-/// fake.png or fake.mp4 is refused, and each kind is sniffed by its bytes.
+/// A name does not make a file playable: an executable called fake.png or
+/// fake.mp4 is a download, and each kind of media is typed by its bytes.
 #[test]
-fn a_binary_named_as_media_is_refused_by_its_bytes() {
+fn media_is_typed_by_its_bytes_and_a_misleading_name_is_a_download() {
     let mut scene = scene();
-    for (name, label) in [
-        ("fake.png", "PNG image"),
-        ("fake.jpg", "JPEG image"),
-        ("fake.gif", "GIF image"),
-        ("fake.webp", "WebP image"),
-        ("fake.mp4", "MP4 video"),
-        ("fake.webm", "WebM video"),
+    for name in [
+        "fake.png",
+        "fake.jpg",
+        "fake.gif",
+        "fake.webp",
+        "fake.mp4",
+        "fake.webm",
+        "fake.mov",
+        "fake.mp3",
     ] {
         let path = scene.made(
             name,
             b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00",
         );
-        let refusal = scene.comment(vec![json!({ "path": path })]).unwrap_err();
-        assert_eq!(
-            refusal,
-            format!("Build cannot attach {path}: it is not a {label}.")
-        );
+        let said = scene.comment(vec![json!({ "path": path })]).unwrap();
+        let file = &said["comment"]["attachments"][0];
+        assert_eq!(file["mime"], DOWNLOAD, "{name}");
+        assert_eq!(file["name"], name);
+        let read = scene.state.handle(req(
+            "tasks.attachment",
+            json!({ "task_id": scene.task_id, "path": file["path"] }),
+        ));
+        assert_eq!(read["result"]["mime"], DOWNLOAD, "{name}");
     }
 
     let jpeg = scene.made("real.jpg", b"\xff\xd8\xff\xe0jfif");
@@ -530,16 +604,15 @@ fn a_binary_named_as_media_is_refused_by_its_bytes() {
     );
 }
 
-/// A log has to be text: bytes that are not UTF-8 are refused.
+/// An empty file says nothing, whatever it is called.
 #[test]
-fn a_log_that_is_not_utf8_is_refused() {
+fn an_empty_file_is_refused() {
     let mut scene = scene();
-    let path = scene.made("run.log", b"line one\n\xff\xfe not text\n");
-    let refusal = scene.comment(vec![json!({ "path": path })]).unwrap_err();
-    assert_eq!(
-        refusal,
-        format!("Build cannot attach {path}: only images (png, jpg, webp, gif), videos (mp4, webm) and plain text or logs can be attached.")
-    );
+    for name in ["empty.zip", "empty"] {
+        let path = scene.made(name, b"");
+        let refusal = scene.comment(vec![json!({ "path": path })]).unwrap_err();
+        assert_eq!(refusal, format!("Build cannot attach {path}: it is empty."));
+    }
 }
 
 /// Eleven files are refused before a byte of any of them is copied.
@@ -561,7 +634,7 @@ fn more_than_ten_files_are_refused_before_anything_is_copied() {
 fn one_bad_file_refuses_the_call_before_any_is_copied() {
     let mut scene = scene();
     let good = scene.made("good.png", PNG);
-    let bad = scene.made("bad.png", b"not a picture");
+    let bad = scene.made("bad.png", b"");
     let before = store_leaves(&scene.state);
 
     scene

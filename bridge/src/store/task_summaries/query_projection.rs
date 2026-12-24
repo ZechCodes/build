@@ -63,6 +63,12 @@ impl Store {
     ) -> Result<Vec<TaskCounts>, StoreError> {
         ReadTransaction::new(&self.connection()).task_counts(project, agents)
     }
+    pub fn task_snoozed_unread(
+        &self,
+        project: &str,
+    ) -> Result<Vec<(Option<String>, u64)>, StoreError> {
+        ReadTransaction::new(&self.connection()).task_snoozed_unread(project)
+    }
 }
 impl ReadTransaction<'_> {
     pub fn task_query_basis(&self) -> Result<String, StoreError> {
@@ -119,6 +125,24 @@ impl ReadTransaction<'_> {
                     }))
             })
             .collect()
+    }
+    /// The unread news `task_counts` totals that sits on snoozed tasks, summed
+    /// by the snooze's end. Ends already over are the caller's to drop.
+    pub fn task_snoozed_unread(
+        &self,
+        project: &str,
+    ) -> Result<Vec<(Option<String>, u64)>, StoreError> {
+        let mut statement = self.connection().prepare_cached(
+            "SELECT NULLIF(m.value,''),SUM(f.unread_total)
+             FROM tracker_task_query_memberships m
+             JOIN tracker_task_query_facts f ON f.task_id=m.task_id
+             WHERE m.project_key=?1 AND m.kind='snooze' AND f.unread_total>0
+             GROUP BY m.value",
+        )?;
+        let rows = statement.query_map([project], |row| {
+            Ok((row.get(0)?, row.get::<_, i64>(1)?.unsigned_abs()))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
@@ -284,10 +308,12 @@ pub(super) fn refresh_relations(
     )?;
     let mut statement=conn.prepare_cached("INSERT OR IGNORE INTO tracker_task_query_memberships(task_id,kind,value,project_key,number) VALUES(?1,?2,?3,?4,?5)")?;
     let placement = placement_memberships(task);
+    let snooze = snooze_membership(task);
     for (kind, values) in [
         ("workspace", &task.links.workspace_ids),
         ("tracker", &task.trackers),
         ("placement", &placement),
+        ("snooze", &snooze),
     ] {
         for value in values {
             statement.execute(params![
@@ -301,6 +327,16 @@ pub(super) fn refresh_relations(
     }
     Ok(())
 }
+
+/// The end of the task's snooze, or an empty value for one without an end.
+fn snooze_membership(task: &crate::tracker::Task) -> Vec<String> {
+    let snooze = task.snooze.as_ref();
+    snooze
+        .map(|snooze| snooze.until.clone().unwrap_or_default())
+        .into_iter()
+        .collect()
+}
+
 /// Sub-task selector facts, derived from the typed task on its own writes:
 /// `parent:<id>` for a direct child, `top_level` for a parentless task that is
 /// not later, `later` for a later item that is still open and not Done.

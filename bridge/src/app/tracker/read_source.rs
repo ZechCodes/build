@@ -57,6 +57,7 @@ task_queries! {
     task_summary_by_number(project: &str, number: u64) -> Option<TaskSummaryCandidate>;
     task_project_authority(id: &str) -> Option<(String, Option<String>)>;
     task_counts(project: &str, agents: &[String]) -> Vec<crate::store::TaskCounts>;
+    task_snoozed_unread(project: &str) -> Vec<(Option<String>, u64)>;
     tracker_list_key() -> String;
     task_query_basis() -> String;
     task_query_markers_unsupported(project: &str) -> bool;

@@ -33,7 +33,9 @@ import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
 import { watchArrivals } from "./chatArrival.js";
 import { ICON_CHECK } from "./icons.js";
-import { deliveryIssueHeadHtml, hasDeliveryIssue, undeliveredPostActionsHtml } from "./undeliveredPost.js";
+import {
+  deliveryIssueHeadHtml, hasDeliveryIssue, isUnconfirmedRecording, unconfirmedRecordingActionsHtml, undeliveredPostActionsHtml,
+} from "./undeliveredPost.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 import { wireDownloadChip } from "./attachmentDownload.js";
 import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
@@ -183,6 +185,11 @@ export const isProvisionalItem = (item) => item?.data?.provisional === true && !
 export const isUndeliveredPost = (message) => hasDeliveryIssue(message)
   && isReaderMessage(message) && !message.from_task
   && (message.sequence == null || message.delivery_status === "failed");
+
+/** A numbered post whose recording may never have been heard. It is history,
+ *  so it is only ever copied, never retried or dismissed (#295). */
+export const isRecoverableRecording = (message) => message?.sequence != null
+  && isUnconfirmedRecording(message) && isReaderMessage(message) && !message.from_task;
 
 export const isDismissedPost = (item) => item.type === "message" && item.data?.delivery_status === "dismissed";
 
@@ -819,6 +826,7 @@ function localPostActionsHtml(message, { threadState, canDismissFailed }) {
     const resolvable = message.sequence == null ? message.provisional && message.operation_id : canDismissFailed;
     return resolvable ? undeliveredPostActionsHtml(message, { canRetry: retryableLocalPost(message) }) : "";
   }
+  if (isRecoverableRecording(message)) return unconfirmedRecordingActionsHtml(message);
   if (!message.operation_id) return "";
   const lostEdit = threadState.lostPostEdit(message.operation_id);
   const actions = message.provisional ? postButtonsHtml(message) : "";

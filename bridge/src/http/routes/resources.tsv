@@ -1,4 +1,4 @@
-# Wire 3.63.0. 191 explicit operations, all advertised in the greeting.
+# Wire 3.65.0. 196 explicit operations, all advertised in the greeting.
 # Explicit HTTP resource catalogue. method<TAB>verb<TAB>path. No wildcard methods.
 agent.add	POST	/v1/entities/{entity_id}/agents
 agent.choose	PATCH	/v1/entities/{entity_id}/agents/{agent_id}/model
@@ -23,8 +23,11 @@ capture.get	GET	/v1/captures/{capture_id}
 capture.reroute	POST	/v1/captures/{capture_id}/reroutes
 changes.subscribe	POST	/v1/change-subscriptions
 changes.unsubscribe	DELETE	/v1/change-subscriptions/{subscription_id}
+conversation.complete	POST	/v1/entities/{entity_id}/conversation-completions
 conversation.reset	POST	/v1/entities/{entity_id}/conversation-resets
 conversation.settings	PATCH	/v1/entities/{entity_id}/conversation-settings
+conversation.snooze	PUT	/v1/entities/{entity_id}/conversation-snooze
+conversation.unsnooze	DELETE	/v1/entities/{entity_id}/conversation-snooze
 conversation.unwatch	DELETE	/v1/entities/{entity_id}/conversation-watch
 conversation.watch	PUT	/v1/entities/{entity_id}/conversation-watch
 device.metrics	GET	/v1/device/metrics
@@ -142,6 +145,8 @@ tasks.review.reopen	POST	/v1/tasks/{task_id}/review-reopenings
 tasks.review.retryDelivery	POST	/v1/tasks/{task_id}/review-delivery-retries
 tasks.review.snapshot	POST	/v1/tasks/{task_id}/review-snapshots
 tasks.review.update	PATCH	/v1/tasks/{task_id}/review
+tasks.snooze	PUT	/v1/tasks/{task_id}/snooze
+tasks.unsnooze	DELETE	/v1/tasks/{task_id}/snooze
 tasks.unwatch	DELETE	/v1/tasks/{task_id}/watch
 tasks.update	PATCH	/v1/tasks/{task_id}
 tasks.waiting_on.add	POST	/v1/tasks/{task_id}/dependencies

@@ -68,17 +68,23 @@ pub(in crate::app::tests) fn process_reaped(pid: u32) -> bool {
     })
 }
 
+const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Poll `settled` until it answers true, or give up after 10 s. For the
 /// facts a background thread makes true shortly after the frame answers.
 pub(in crate::app::tests) fn settles(settled: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    settle(|| settled().then_some(())).is_some()
+}
+
+fn settle<T>(mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = std::time::Instant::now() + SETTLE_TIMEOUT;
     while std::time::Instant::now() < deadline {
-        if settled() {
-            return true;
+        if let Some(value) = probe() {
+            return Some(value);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    false
+    None
 }
 
 #[tokio::test]
@@ -263,23 +269,27 @@ async fn keyed_terminal_snapshot_reflects_input_across_reattach() {
         req("term.create", json!({ "project_id": project_id })),
     );
     let term_id = created["result"]["term_id"].as_str().unwrap().to_string();
+    let (sender, mut pushes, key) = SessionSender::observable("s1");
     let a = handler.call(
-        SessionSender::detached("s1"),
+        sender,
         req(
             "term.attach",
             json!({ "term_id": term_id, "cols": 80, "rows": 24 }),
         ),
     );
     assert_eq!(a["ok"], true);
-    tokio::time::sleep(Duration::from_millis(500)).await;
 
-    // Send a command (the PTY echoes it and runs it).
-    let input = b64encode(b"echo build-terminal-ok\n");
-    handler.call(
+    // Keep the marker out of the echoed input so the push proves the command ran.
+    let input = b64encode(b"printf '%s-%s\\n' build-terminal ok\r");
+    let wrote = handler.call(
         SessionSender::detached("s1"),
         req("term.input", json!({ "term_id": term_id, "data": input })),
     );
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(wrote["ok"], true, "{wrote}");
+    wait_for_pushes(&mut pushes, &key, |seen| {
+        output_text(seen, &term_id).contains("build-terminal-ok")
+    })
+    .await;
 
     // Reconnect = a fresh attach. The screen snapshot (vt100 model) must reflect
     // the prior output — that's snapshot-based resync, not byte replay.
@@ -1071,12 +1081,13 @@ async fn pending_shell_spawn_releases_the_app_lock_and_holds_lifecycle_admission
         std::thread::spawn(move || call(&handler, "term.create", json!({"project_id": project})))
     };
     held.wait_for_arrival();
-    let held_facts = state.try_lock().ok().map(|app| {
-        (
+    let held_facts = settle(|| {
+        let app = state.try_lock().ok()?;
+        Some((
             app.filesystem_job_count(),
             app.session_registry.pending_shell_count(),
             app.refuse_source_shells_at(&repo).is_err(),
-        )
+        ))
     });
     let listed = held_facts
         .as_ref()
@@ -1088,7 +1099,7 @@ async fn pending_shell_spawn_releases_the_app_lock_and_holds_lifecycle_admission
             let _ = done.send(call(&handler, "session.hello", json!({})));
         })
     };
-    let reply = answered.recv_timeout(Duration::from_millis(100));
+    let reply = answered.recv_timeout(SETTLE_TIMEOUT);
     held.release();
     let created = create.join().unwrap();
     if created["ok"] == true {
@@ -1176,8 +1187,10 @@ async fn a_shell_rejected_at_commit_is_reaped_and_releases_its_hold() {
         .ok()
         .and_then(|pid| pid.trim().parse::<u32>().ok());
     // Force invalidation after opening, despite the ordinary deletion hold.
-    let invalidated = state.try_lock().ok().map(|mut app| {
+    let invalidated = settle(|| {
+        let mut app = state.try_lock().ok()?;
         app.project_deletion_in_progress = true;
+        Some(())
     });
     held.release();
     let rejected = create.join().unwrap();

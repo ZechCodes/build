@@ -3,10 +3,12 @@
 //! A task adds to the unread counter exactly as its row counts it
 //! ([`super::inbox::unread_since_mark`], #183): news that is not the user's own
 //! doing, on a task the user watches, while it is neither Done nor closed.
-//! A write that adds to it fires one notify. The api sees only the task's
-//! opaque id and the generic `task` kind; the words the browser shows — the
-//! task's number and title, and who said what — go only inside content sealed
-//! to each notification key (`notify::seal`), and never into a log.
+//! A write that adds to it fires one notify, unless the user has the task
+//! snoozed: then it still counts as unread and is never pushed. The api sees
+//! only the task's opaque id and the generic `task` kind; the words the browser
+//! shows — the task's number and title, and who said what — go only inside
+//! content sealed to each notification key (`notify::seal`), and never into a
+//! log.
 
 use super::inbox::event_counts_as_unread;
 use super::TaskWrite;
@@ -22,12 +24,22 @@ impl AppState {
         if !write.adds_to_the_unread_counter() {
             return;
         }
+        // Asked before the window is spent, as Mute is for an agent.
+        let snoozes = self.device_signals.snoozes().clone();
+        if snoozes.silences(write.task.snooze.as_ref()) {
+            return;
+        }
         if self
             .device_signals
             .should_notify(&write.task.id, crate::notify::unix_seconds())
         {
             let content = self.task_push_content(write).map(Into::into);
-            self.spawn_notify(write.task.id.clone(), crate::notify::TASK_KIND, content);
+            self.spawn_notify(
+                write.task.id.clone(),
+                crate::notify::TASK_KIND,
+                snoozes.departure(&write.task.id),
+                content,
+            );
         }
     }
 

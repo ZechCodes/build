@@ -5,7 +5,7 @@ const fields = `id project_id number title state status labels priority assignee
 created_at updated_at closed_at done_at watched trackers attachment_count summary_truncated
 read_through watch_started_after dismissed_through unread_count unread_agent_comments unread_mentions unread_service_mentions
 has_pending_asks has_unread_transient_mentions ask_resolution
-session_started_ms last_activity_ms review_summary legacy_review deferred_assignment last_reviewed_snapshot_id progress`.split(/\s+/);
+session_started_ms last_activity_ms review_summary legacy_review deferred_assignment last_reviewed_snapshot_id progress snooze`.split(/\s+/);
 const pick = (value, keys) => Object.fromEntries(keys.filter((key) => Object.hasOwn(value, key)).map((key) => [key, value[key]]));
 const askFields = ["has_pending_asks", "has_unread_transient_mentions", "ask_resolution"];
 
@@ -22,6 +22,7 @@ function clearOmittedAskFields(target, incoming) {
  * turn absent expanded dependency/link arrays into empty authoritative facts. */
 export function summaryPatch(held, incoming, fullTask = false) {
   const defaults = fullTask ? { watched: false, done_at: null, review_summary: null, deferred_assignment: null,
+    snooze: null,
     attachment_count: incoming.attachments?.length || 0 } : {};
   const next = { ...held, ...defaults, ...pick(incoming, fields) };
   if (fullTask) clearOmittedAskFields(next, incoming);

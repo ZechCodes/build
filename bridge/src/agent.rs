@@ -254,6 +254,10 @@ pub struct Agent {
     /// setting it false for an agent an agent made.
     #[serde(default = "watched_by_default")]
     pub watched: bool,
+    /// The user's request for no alerts from this conversation. The watch, the
+    /// unread records and the agent's work stand as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
     /// Creation-sequence floor of the current watch. Zero for conversations
     /// watched from creation and records saved before watch baselines existed.
     /// Kept separate from the user's read cursor so watching never marks read.
@@ -377,6 +381,7 @@ impl Agent {
             created_by,
             name_asked,
             watched,
+            snooze,
             watch_started_after,
             last_context_tokens,
             last_context_at,
@@ -409,6 +414,7 @@ impl Agent {
             created_by: created_by.clone(),
             name_asked: *name_asked,
             watched: *watched,
+            snooze: snooze.clone(),
             watch_started_after: *watch_started_after,
             last_context_tokens: *last_context_tokens,
             last_context_at: last_context_at.clone(),
@@ -452,6 +458,7 @@ impl Agent {
             name_asked: false,
             created_by: None,
             watched: true,
+            snooze: None,
             watch_started_after: 0,
             project_role: None,
             last_context_tokens: None,

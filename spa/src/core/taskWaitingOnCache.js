@@ -28,12 +28,16 @@ function actionTask(held, incoming, read, projection, options) {
   return { task: retireTaskWatchOwnerStamp(task, options.watchOwner), acceptedBody: selected.acceptedBody };
 }
 
+/** An answer that says nothing of a history never read leaves it unknown. The
+ *  record is stale, so unread keeps coming from the list until it is read. */
+const cachedHistory = (timeline) => (timeline ? { timeline } : { timeline: [], stale: true });
+
 function detailWithResponse(held, answer, read, projection, options) {
   const before = held?.task;
   const selected = actionTask(before, answer.task, read, projection, options);
   if (!selected.task?.id || !held && typeof selected.task.body !== "string") return null;
   const timeline = selected.acceptedBody && Object.hasOwn(answer, "timeline") ? answer.timeline : held?.timeline;
-  const detail = preserveTaskFloors(held, { ...held, task: selected.task, timeline: timeline || [] });
+  const detail = preserveTaskFloors(held, { ...held, task: selected.task, ...cachedHistory(timeline) });
   const marks = actionDetailMarks(before, detail.task, selected.task);
   const next = { ...detail, task: withTaskContentComponents(marks, selected.task) };
   return applyDismissal(held, next, answer.dismissedAsk);

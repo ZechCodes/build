@@ -317,7 +317,7 @@ async function mountRuntimeFixture() {
     },
   });
   const authority = contexts.greetingInFlight(context);
-  contexts.adoptBridgeSelection(context, { version: "3.62.0" }, { capabilities: {
+  contexts.adoptBridgeSelection(context, { version: "3.65.0" }, { capabilities: {
     writes: { epoch: true }, voice: { duplex: true },
   } }, authority);
   toolbar.initToolbar();

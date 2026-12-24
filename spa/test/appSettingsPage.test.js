@@ -103,6 +103,59 @@ describe("the App settings page", () => {
     expect(find('[data-settings-device="laptop"]').textContent).toContain("offline");
   });
 
+  it("opens the dropdown with the keyboard, walks it and shuts it on Escape", async () => {
+    await visit(settings());
+    const button = find("#app-settings-choice");
+    const press = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    button.focus();
+    press("ArrowDown");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(find('[data-settings-scope="app"]'));
+    press("ArrowDown");
+    expect(document.activeElement).toBe(find('[data-settings-device="laptop"]'));
+    press("Home");
+    expect(document.activeElement).toBe(find('[data-settings-scope="app"]'));
+    press("Escape");
+    expect(find("[data-settings-scopes]").hidden).toBe(true);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("shuts the dropdown on a press outside it", async () => {
+    await visit(settings());
+    find("#app-settings-choice").click();
+    find("[data-settings-scopes]").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(find("[data-settings-scopes]").hidden).toBe(false);
+    find("#app-settings-search").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(find("[data-settings-scopes]").hidden).toBe(true);
+  });
+
+  it("keeps the category when App is chosen again", async () => {
+    await visit(settings("appearance"));
+    find("#app-settings-choice").click();
+    find('[data-settings-scope="app"]').click();
+    await settled();
+    expect(heading()).toBe("Appearance");
+  });
+
+  it("stays, dropdown shut, when unsaved changes hold the page", async () => {
+    await visit(settings("appearance"));
+    App.routeLeaveGuard = async () => false;
+    find("#app-settings-choice").click();
+    find('[data-settings-device="laptop"]').click();
+    await settled();
+    expect(heading()).toBe("Appearance");
+    expect(find("[data-settings-scopes]").hidden).toBe(true);
+    App.routeLeaveGuard = null;
+  });
+
+  it("names the search by its placeholder, with no label drawn", async () => {
+    await visit(settings());
+    const field = find("#app-settings-search");
+    expect(field.placeholder).toBe("Search App settings");
+    expect(field.getAttribute("aria-label")).toBe("Search App settings");
+    expect(find("[role=search] label")).toBeNull();
+  });
+
   it("opens with no devices", async () => {
     App.devices = [];
     const { writeCached, DEVICES_ADDRESS } = await import("../src/core/localCache.js");

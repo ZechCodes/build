@@ -17,7 +17,7 @@ beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
 /** The app with no device answering: standing in the shell, or on the gate. */
-async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false, accountId } = {}) {
+async function openApp(page, basePath, { devices = DEVICES, theme = "light", hash = "#/inbox", gated = false, accountId, modules = {} } = {}) {
   page.setDefaultTimeout(15_000); // inside the test's own limit, so a failure names its step
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ json: downloadsPayload() }));
@@ -25,6 +25,7 @@ async function openApp(page, basePath, { devices = DEVICES, theme = "light", has
   await loadBrowserModules(page, {
     app: "src/app.js", gate: "src/views/gate.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
     rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
+    ...modules,
   }, basePath);
   await page.evaluate(async ({ devices, theme, hash, gated, accountId }) => {
     const { app, gate, cache, ring, rail, toolbar } = window.__layoutModules;
@@ -166,8 +167,15 @@ async function openDeviceFromMenu(page) {
   await deviceHeading(page, "Workstation").waitFor({ state: "attached" });
 }
 
+const choice = (page) => page.locator("[data-settings-switch] > button");
+
+async function choose(page, option) {
+  await choice(page).click();
+  await page.locator(`[data-settings-scopes] ${option}`).click();
+}
+
 async function followAppSettingsLink(page) {
-  await page.locator('[data-settings-scope="app"]').click();
+  await choose(page, '[data-settings-scope="app"]');
   await hashIs(page, "#/account/settings");
   await page.locator("#app-settings-title").waitFor({ state: "attached" });
 }
@@ -189,13 +197,13 @@ it.each([390, 1280].flatMap((width) => Object.keys(DEVICE_RETURNS).map((way) => 
       await openDeviceFromMenu(page);
       // One device's settings lead to another's on the same entry.
       const entries = await page.evaluate(() => history.length);
-      await page.locator('a[data-settings-device="laptop"]').click();
+      await choose(page, '[data-settings-device="laptop"]');
       await hashIs(page, "#/device/laptop/settings");
       expect(await page.evaluate(() => history.length)).toBe(entries);
       await followAppSettingsLink(page);
       await DEVICE_RETURNS[way](page);
       await hashIs(page, "#/device/laptop/settings");
-      await focused(page, "#device-settings-app");
+      await focused(page, "#device-settings-choice");
       await captureLayout(page, `device-settings-returned-${width}.png`);
       await page.locator("[data-settings-return]").click();
       await hashIs(page, "#/inbox");
@@ -211,7 +219,7 @@ it.each([390, 1280])("returns through a device opened from an App settings categ
     await hashIs(page, "#/device/workstation/settings");
     await followAppSettingsLink(page);
     await page.goBack();
-    await focused(page, "#device-settings-app");
+    await focused(page, "#device-settings-choice");
     await page.locator("[data-settings-return]").click();
     await heading(page, "Devices & keys").waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Settings for Workstation");
@@ -227,7 +235,7 @@ it("opens an offline device's settings from the menu", async () => {
     await page.locator('.connection-menu [data-device="workstation"]').getByRole("button").first().click();
     await deviceSettingsPage(page).waitFor();
     expect(await page.locator("#device-settings-status").textContent()).toContain("last saved settings");
-    await page.locator('[data-settings-scope="app"]').click();
+    await choose(page, '[data-settings-scope="app"]');
     await heading(page, "Account").waitFor();
   }, { width: 1280, height: 800 });
 }, 30_000);
@@ -291,10 +299,13 @@ it("gives every link and control on a phone a 44px target and a name", async () 
   await session.withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, { hash: "#/account/settings" });
     await heading(page, "App settings").waitFor();
-    const small = await page.locator(".app-settings-index :is(a, input), [data-settings-return]").evaluateAll((controls) => controls
+    await choice(page).tap();
+    await page.locator("[data-settings-scopes]").waitFor();
+    const small = await page.locator(".app-settings-index :is(a, input, button), [data-settings-return]").evaluateAll((controls) => controls
       .filter((control) => control.getClientRects().length && control.getBoundingClientRect().height < 43.5)
       .map((control) => `${control.textContent.trim() || control.id} ${control.getBoundingClientRect().height}`));
     expect(small).toEqual([]);
+    await choice(page).tap();
     await page.locator('[data-settings-section="new-work"]').click();
     await heading(page, "New work").waitFor();
     const fields = await page.locator(".app-settings-detail select:visible").evaluateAll((selects) => selects.map((select) => select.getBoundingClientRect().height));
@@ -306,23 +317,93 @@ it("gives every link and control on a phone a 44px target and a name", async () 
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
 
+const SWITCH_LOOKS = [[320, "dark"], [390, "dark"], [390, "light"], [761, "dark"], [1280, "dark"], [1280, "light"]];
+
+it.each(SWITCH_LOOKS)("switches from a dropdown above the search at %s px in %s", async (width, theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { theme, hash: "#/device/workstation/settings" });
+    const list = page.locator("[data-settings-scopes]");
+    const search = page.getByRole("searchbox", { name: "Search Workstation settings" });
+    await search.waitFor();
+    expect(await search.getAttribute("placeholder")).toBe("Search Workstation settings");
+    expect(await page.locator("[role=search] label").count()).toBe(0);
+    expect(await choice(page).innerText()).toMatch(/Workstation\s+offline/);
+    expect(await list.isVisible()).toBe(false);
+    const [button, field] = await Promise.all([choice(page).boundingBox(), search.boundingBox()]);
+    expect(field.y - button.y - button.height).toBeGreaterThanOrEqual(4);
+    expect(field.y - button.y - button.height).toBeLessThan(20);
+    expect([button.x, button.width, button.height]).toEqual([field.x, field.width, field.height]);
+    await captureLayout(page, `settings-switch-closed-${width}-${theme}.png`);
+
+    await choice(page).click();
+    await list.waitFor();
+    expect(await list.getByRole("link").count()).toBe(3);
+    await expectNoSidewaysScroll(page);
+    const covered = await list.getByRole("link").evaluateAll((links) => links.filter((link) => {
+      const { x, y, width: wide, height } = link.getBoundingClientRect();
+      return !link.contains(document.elementFromPoint(x + wide / 2, y + height / 2));
+    }).length);
+    expect(covered, "every option can be pressed").toBe(0);
+    await captureLayout(page, `settings-switch-open-${width}-${theme}.png`);
+
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    await page.keyboard.press("ArrowDown");
+    await focused(page, '[data-settings-device="workstation"]');
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await hashIs(page, "#/device/laptop/settings");
+    await deviceHeading(page, "Laptop with a rather long name").waitFor({ state: "attached" });
+    expect(await list.isVisible()).toBe(false);
+    await expectNoSidewaysScroll(page);
+  }, { width, height: 800, hasTouch: width < 760 });
+}, 30_000);
+
+it("offers App alone, and says so, when no device is paired", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { devices: [], hash: "#/account/settings" });
+    await choice(page).click();
+    await page.locator("[data-settings-scopes]").getByText("No paired devices").waitFor();
+    expect(await page.locator("[data-settings-scopes] a").count()).toBe(1);
+    await captureLayout(page, "settings-switch-no-devices-390.png");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.locator("[data-settings-scopes]").waitFor({ state: "hidden" });
+  }, { width: 390, height: 800, hasTouch: true });
+}, 30_000);
+
 it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     const accountId = "00000000-0000-4000-8000-000000000001";
-    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId });
+    const [workstation, laptop] = DEVICES;
+    const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings", accountId, devices: [{ ...workstation, transport }, laptop],
+      modules: {
+        controller: "src/core/voiceAgent/controller.js", runtime: "src/core/voiceAgent/runtime.js",
+        support: "src/core/voiceAgent/support.js",
+      },
+    });
+    await followAppSettingsLink(page);
+    await page.locator('[data-settings-section="voice-agent"]').click();
+    await hashIs(page, "#/account/settings/voice-agent");
     await heading(page, "Voice agent").waitFor();
     await page.evaluate(async () => {
-      await window.__layoutModules.cache.writeCached({ deviceId: "workstation", entityId: "", kind: "voice-provider" },
-        { adapter: "edgeinstant", model: "EdgeIn-Omni-2B-INT8" });
+      const { cache, runtime, support } = window.__layoutModules;
+      const model = "EdgeIn-Omni-2B-INT8";
+      await cache.writeCached({ deviceId: "workstation", entityId: "", kind: "voice-provider" }, { adapter: "edgeinstant", model });
+      await cache.writeCached(support.voiceControlsAddress("workstation"), { model });
       globalThis.requestedMicrophones = 0;
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         value: async () => { globalThis.requestedMicrophones++; },
       });
+      runtime.mountVoiceRuntime();
     });
     const voice = page.getByLabel("Enable experimental voice");
     const device = page.getByLabel("Inference device");
     const model = page.getByLabel("Model", { exact: true });
     expect(await voice.isChecked()).toBe(false);
+    expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");
     await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
     const rows = ["Look things up", "Open pages", "Create a task", "Message an agent",
@@ -350,6 +431,16 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     expect(await device.inputValue()).toBe("workstation");
     expect(await model.inputValue()).toBe("EdgeIn-Omni-2B-INT8");
     expect(await page.getByLabel("Message an agent", { exact: true }).inputValue()).toBe("never");
+    await page.waitForFunction(() => window.__layoutModules.controller.voiceController.state().canStart);
+    // The cache can offer the provider even when its authenticated Opening has ended.
+    const error = await page.evaluate(async () => {
+      const { voiceController } = window.__layoutModules.controller;
+      await voiceController.start({ destination: voiceController.state().destination });
+      return voiceController.state().error;
+    });
+    expect(error).toBe("voice_unavailable");
     expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
+    await voice.uncheck();
+    await page.waitForFunction(() => !window.__layoutModules.controller.voiceController.state().enabled);
   }, { width, height: width === 375 ? 1320 : 1080, hasTouch: width === 375 });
 }, 40_000);

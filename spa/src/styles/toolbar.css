@@ -62,13 +62,6 @@ body.inbox-collapsed .toolbar { padding-left:var(--inbox-open-clear); }
 .tb-control-icon { display:flex; flex:none; }
 .tb-control-icon svg { width:18px; height:18px; }
 
-.toolbar > .tb-sel { position:relative; isolation:isolate; }
-.toolbar > .tb-sel::before {
-  content:""; position:absolute; z-index:-1; inset:5px 0;
-  border:1px solid var(--line); border-radius:6px; background:var(--panel2); pointer-events:none;
-}
-/* The rounded paint leaves the whole button available to pointer input. */
-.toolbar > .tb-sel::after { content:""; position:absolute; inset:0; }
 .toolbar :is(button, a[href]):not(.splitmenu *):hover:not(:disabled, [aria-disabled="true"]) {
   color:var(--accent); background:transparent; box-shadow:none;
 }

@@ -83,6 +83,30 @@ it.each([false, true])("keeps the project and Agents control aligned on desktop 
   }, { width: 1280, height: 240 });
 }, 30_000);
 
+it.each(["light", "dark"])("draws the Agents control as its icon and chevron alone, %s", async (theme) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountToolbar(page, basePath, { theme, route: workspace, names: { project: "Build", workspace: "navigation" } });
+    const agents = page.locator(agentsSelector);
+    const drawn = () => agents.evaluate((button) => [null, "::before", "::after"].flatMap((pseudo) => {
+      const { content, backgroundColor, borderTopWidth, boxShadow } = getComputedStyle(button, pseudo);
+      return pseudo && content === "none" ? [] : [{ backgroundColor, borderTopWidth, boxShadow }];
+    }));
+    const bare = [{ backgroundColor: "rgba(0, 0, 0, 0)", borderTopWidth: "0px", boxShadow: "none" }];
+    expect(await drawn()).toEqual(bare);
+    await agents.hover();
+    expect(await drawn()).toEqual(bare);
+    // The hover reaches the styles a frame after the pointer does.
+    const accented = () => agents.evaluate((button) => {
+      const probe = button.appendChild(button.ownerDocument.createElement("i"));
+      probe.style.color = "var(--accent)";
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(button).color === accent;
+    });
+    await expect.poll(accented).toBe(true);
+  }, { width: 1280, height: 240 });
+}, 30_000);
+
 it("keeps the Agents icon and chevron whole in the mobile toolbar", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountToolbar(page, basePath, { theme: "light", route: project, names: { project: "Build" } });

@@ -60,6 +60,37 @@ describe("task review Files", () => {
     await vi.waitFor(async () => expect(await readCached(address(git, "unchanged.txt", "task-review-file"))).toMatchObject({ value: { file: { path: "unchanged.txt" } } }));
   });
 
+  describe("a picture (#461)", () => {
+    const image = { path: "a.png", mime: "image/png", size: 2048, content_b64: btoa("junk"), truncated: false };
+    const card = (host) => host.querySelector(".trf-preview .media-card");
+    const said = (host) => card(host)?.querySelector(".media-card-state").textContent;
+    const reading = (blob) => vi.fn(async (_method, params) => (
+      params.mode === "tree" ? { path: params.path, entries: [{ name: "a.png", kind: "file" }] } : blob()));
+
+    it("says it could not be read once, on its card, and reads it again from Retry", async () => {
+      let refuse = true;
+      const { host, view } = mount(git, reading(() => {
+        if (refuse) throw new Error("permission denied");
+        return image;
+      }));
+      await view.open("a.png");
+      await vi.waitFor(() => expect(said(host)).toBe("Could not be loaded"));
+      expect(host.querySelector(".trf-status").textContent).toBe("");
+      refuse = false;
+      card(host).querySelector("button").click();
+      await vi.waitFor(() => expect(host.querySelector("img.trf-media")?.getAttribute("src")).toMatch(/^blob:/));
+      expect(card(host)).toBeNull();
+      host.querySelector("img.trf-media").dispatchEvent(new Event("error"));
+      expect(said(host)).toBe("This picture can’t be opened");
+    });
+
+    it("waits for the computer when nothing carried the read", async () => {
+      const { host, view } = mount(git, reading(() => { throw new Error("your device went offline"); }));
+      await view.open("a.png");
+      await vi.waitFor(() => expect(said(host)).toBe("Waiting for your computer"));
+    });
+  });
+
   it("keeps equal paths in separate directories and makes live reads exact", async () => {
     const callRpc = vi.fn(async (method, params) => {
       if (method === "fs.tree") return { path: params.path, entries: [{ name: "same.txt", kind: "file" }] };

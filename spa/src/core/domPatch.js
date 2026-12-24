@@ -25,11 +25,13 @@ const interchangeable = (live, next) =>
   live.nodeType === next.nodeType &&
   (live.nodeType !== ELEMENT_NODE || live.tagName === next.tagName);
 
-/** Whether these two `<img>`s are the same picture — read BEFORE the
+const HOLDS_ITS_BYTES = ["IMG", "VIDEO"];
+
+/** Whether these two elements show the same attachment — read BEFORE the
  *  attributes are synced, since syncing is what would make any two of them
  *  look alike. */
 const sameAttachment = (live, next) =>
-  live.tagName === "IMG" &&
+  HOLDS_ITS_BYTES.includes(live.tagName) &&
   live.getAttribute("data-attachment-path") === next.getAttribute("data-attachment-path");
 
 /** Marks a `<details>` whose renderer owns the fold outright — see

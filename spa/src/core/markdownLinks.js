@@ -31,7 +31,7 @@
 // `&amp;` and the resolver must be asked about the real one: `unesc`.
 import { esc, unesc } from "./text.js";
 import { hashFromRoute } from "./router.js";
-import { referencesIn } from "./markdownRefs.js";
+import { referencesIn, wholeReference } from "./markdownRefs.js";
 
 /** Where a workspace's own page is: its Changes, which is what a workspace
  *  link means by the workspace. A reference naming one source directory of it
@@ -181,22 +181,41 @@ const KINDS = {
 
 /** A reference that was looked for and is not there: the words the agent
  *  typed, marked so the reader can tell it from prose, with why on the hover. */
-const missingHtml = (reference, why) =>
-  `<span class="md-ref-missing" title="${esc(why)}">${reference.raw}</span>`;
+const missingHtml = (words, why) =>
+  `<span class="md-ref-missing" title="${esc(why)}">${words}</span>`;
+
+/** A place as an anchor, or null when the router has nowhere to send it. The
+ *  words the agent typed stay on the hover (#229). */
+function anchorHtml(place, reference, words) {
+  const href = hashFromRoute(place.route);
+  if (!href || href === "#/inbox") return null;
+  const title = `${words.title || place.description} — ${unesc(reference.raw)}`;
+  return `<a class="md-ref" href="${esc(href)}" title="${esc(title)}">${words.label || place.label}</a>`;
+}
 
 /** One reference as markup, or null to leave the words exactly as typed. A
- *  resolved one is an anchor whose label says what it names — the words the
- *  agent typed stay on the hover (#229). */
-function markupFor(reference, links) {
+ *  resolved one is an anchor whose label says what it names, unless `words`
+ *  brings the author's own: a `label`, already markup, and a `title`. */
+function markupFor(reference, links, words = {}) {
   const kind = KINDS[reference.kind];
   const found = kind?.find(reference, links);
   if (found === undefined) return null;
-  if (!found) return missingHtml(reference, kind.missing(reference));
-  const place = kind.link(found, reference);
-  const href = hashFromRoute(place.route);
-  if (!href || href === "#/inbox") return null; // the router had nowhere to send it
-  const title = `${place.description} — ${unesc(reference.raw)}`;
-  return `<a class="md-ref" href="${esc(href)}" title="${esc(title)}">${place.label}</a>`;
+  if (!found) return missingHtml(words.label || reference.raw, kind.missing(reference));
+  return anchorHtml(kind.link(found, reference), reference, words);
+}
+
+/**
+ * `[label](address)` whose address is a reference (#483): the anchor or the
+ * missing mark the bare reference gets, around the author's words. `address`
+ * is escaped text and `label` finished markup. Null when the address is not
+ * exactly one reference. When nothing here can say where it goes, the words
+ * stand alone with the reference on the hover: a later answer repaints them.
+ */
+export function wordedReference(address, label, title, links) {
+  const reference = links && wholeReference(address);
+  if (!reference) return null;
+  return markupFor(reference, links, { label, title })
+    ?? `<span title="${address}">${label || address}</span>`;
 }
 
 /// Code and existing anchors are already complete HTML. URL text and Markdown
@@ -255,8 +274,15 @@ function wordsFor(reference, links) {
   return found ? unesc(kind.link(found, reference).label.replace(/<[^>]*>/g, "")) : null;
 }
 
-/// A code span in plain markdown, kept as written: its references are examples.
-const CODE_SPAN = /`[^`\n]*`/g;
+/// What plain markdown holds that is not prose to read references in: a code
+/// span, whose references are examples, or a link with words (its words, then
+/// its address when that is shaped like a reference). A label stops at the next
+/// bracket outside its code, and an address at the next space or bracket.
+const SET_APART = /`[^`\n]*`|(?<!!)\[((?:`[^`\n]*`|[^`[\]\n])+)\]\((\[\[[^[\]\n]+\]\]|[#@][^\s()[\]]+)(?: +(?:"[^"[\]\n]*"|'[^'[\]\n]*'))? *\)/g;
+
+/** A stretch SET_APART found, as a preview reads it: a link to a reference is
+ *  its words, and anything else is as written. */
+const apartText = ([raw, words, address]) => (address && wholeReference(address) ? words : raw);
 
 /** Every resolved reference in one stretch of plain text replaced by its words,
  *  right to left so the positions behind each splice still hold. */
@@ -272,16 +298,17 @@ function labelRun(text, links) {
 /**
  * Plain text with each reference that resolves read as the words its link
  * would carry (#229) — for a one-line preview, where there is no link to press
- * and `[[ws:commit:…]]` would be machinery. Code spans stay as written.
+ * and `[[ws:commit:…]]` would be machinery. Code spans stay as written, and a
+ * link with words to a reference is those words.
  */
 export function plainReferences(text, links = null) {
   const source = text || "";
   if (!links || !source) return source;
   let out = "";
   let at = 0;
-  CODE_SPAN.lastIndex = 0;
-  for (let match = CODE_SPAN.exec(source); match; match = CODE_SPAN.exec(source)) {
-    out += labelRun(source.slice(at, match.index), links) + match[0];
+  SET_APART.lastIndex = 0;
+  for (let match = SET_APART.exec(source); match; match = SET_APART.exec(source)) {
+    out += labelRun(source.slice(at, match.index), links) + apartText(match);
     at = match.index + match[0].length;
   }
   return out + labelRun(source.slice(at), links);

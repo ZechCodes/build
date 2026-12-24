@@ -36,6 +36,7 @@ export function openAttachmentPreview(tileOf, entry, { onRemove, onClose } = {})
     path: entry.descriptor?.path || entry.name,
     kind,
     name: entry.name,
+    size: entry.size,
     source: () => ({ body: mediaBodyOfBlob(blobOf(entry)), mime: entry.mime }),
   }], 0, { onClose, onRemove: kind === "image" ? onRemove : undefined });
 }

@@ -17,7 +17,8 @@ const styles = (basePath) => `@import url("${basePath}src/styles/tasks.css");
  * Post `files` as one chat message or one task comment, drawn and wired by the
  * production modules over a stand-in bridge that answers in byte ranges.
  * `window.__reads` lists every read. A path in `window.__held` is not answered
- * until `window.__release(path)`, and one in `window.__failing` is refused.
+ * until `window.__release(path)`, and one in `window.__failing` is refused, in
+ * the words `window.__refusals[path]` gives.
  */
 export async function mountPostedAttachments(page, basePath, surface, files) {
   await mountLayout(page, '<main class="task-surface" id="surface"></main>', { basePath, styles: styles(basePath) });
@@ -31,6 +32,7 @@ export async function mountPostedAttachments(page, basePath, surface, files) {
     window.__reads = [];
     window.__held = new Set();
     window.__failing = new Set();
+    window.__refusals = {};
     window.__release = (path) => {
       window.__held.delete(path);
       waiting.get(path)?.forEach((answer) => answer());
@@ -41,7 +43,7 @@ export async function mountPostedAttachments(page, basePath, surface, files) {
       if (window.__held.has(path)) {
         await new Promise((answer) => waiting.set(path, [...(waiting.get(path) || []), answer]));
       }
-      if (window.__failing.has(path)) throw new Error("The file could not be read");
+      if (window.__failing.has(path)) throw new Error(window.__refusals[path] || "The file could not be read");
       const file = files.find((one) => one.path === path);
       const bytes = Uint8Array.fromBase64
         ? Uint8Array.fromBase64(file.content)

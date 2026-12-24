@@ -8018,6 +8018,14 @@ all destinations. Unresolved references remain readable text. Existing task
 (`#42`, `#42/c/<id>`), file (`[[<workspace>:<path>#L10]]`) and whole-commit
 (`[[<workspace>:commit:<sha>]]`) forms retain their meaning.
 
+Every form is also an address for a link with words: `[words](#42/c/<id>)`,
+`[words](@agent:<id>)`, `[words]([[<workspace>:<path>]])`. `markdownWebLinks.js`
+reads the link and offers its address to `wordedReference` in
+`markdownLinks.js`, which resolves it like the bare form and keeps the author's
+words. A missing target marks the words as missing; while nothing can answer
+yet, the words stand alone. `[words](#42)` is the task unless the same document
+has a heading whose anchor is `42`. Plain previews show only the words.
+
 `[[<workspace>:commit:<sha>:<path>#L42]]` opens Changes with
 `?commit=<sha>&path=<path>&side=new&line=42`. `#old-L42` selects the old side;
 without an anchor it selects the file. SHA prefixes keep the existing 4–40 hex
@@ -8138,7 +8146,15 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display. `attachmentDownload.js` saves them: a chip in one
+gate attachment display. Until a picture or video is here, and whenever it will
+not be, one placeholder card stands for it (`mediaPlaceholder.js`): loading,
+waiting for the computer, or failed with a reason and a Retry, which a file that
+is gone leaves out. The phase comes from what the fetch answered, never from the
+connection, and each surface keeps it (`attachmentStates.js`) so a repaint draws
+the same card; held bytes show no card. `threadAttachments.js` wires the tiles,
+and `taskAttachmentTiles.js` owns a task's. The lightbox, Files, reviews and
+Markdown web images use the same card through `mediaCover.js`, which lays it
+over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip in one
 press, and a posted picture or video from the lightbox's Download, which always
 means the item showing and drops a press the reader has moved on from. The
 lightbox offers Download only where its opener passes `downloadable`; a

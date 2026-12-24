@@ -80,8 +80,7 @@ import { createTaskHeaderScroll } from "./taskHeaderScroll.js";
 import { compactTaskBreadcrumbContents, parentBreadcrumbHtml } from "./taskSubtaskSectionRender.js";
 import { enqueueTaskMetadataEdit, taskMetadataEditsAddress } from "./taskMetadataEdits.js";
 import { patchInnerHtml } from "./domPatch.js";
-import { createThreadState, wireThreadAttachments } from "./thread.js";
-import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
+import { createTaskAttachmentTiles } from "./taskAttachmentTiles.js";
 import { availableCommentDraft, commentRecoveryDraft, consumeTaskCommentDraft, postTaskRecording,
   sendTaskComment, taskCommentDraftValue, watchTaskCommentDraft, withCommentFiles } from "./taskCommentDraft.js";
 import { taskCommentOutbox, watchTaskCommentOutbox } from "./taskCommentOutbox.js";
@@ -469,6 +468,7 @@ export function mountTaskPage(host, options) {
     rows: [...state.rows, ...outgoing.read().rows, ...secretComment.pendingRows()],
     pendingBody: bodySecrets.pending(),
     taskSecrets: taskSecrets.model(),
+    stateOf: attachments.stateOf,
     anchorRows: state.anchorRows,
     timelineMore: Boolean(state.timelineCursor),
     partialTimeline: state.partialTimeline,
@@ -965,6 +965,7 @@ export function mountTaskPage(host, options) {
       reads.succeeded();
     }
     paint({ olderItemsPrepended: Boolean(previousFirst) && state.rows.findIndex((row) => row.key === previousFirst) > 0 });
+    if (detailChanged) attachments.reachable();
     if (selectedAnchor && previousAskResolution !== anchorAskResolution) {
       anchorReads.clear();
       void readCommentAnchor(selectedAnchor);
@@ -1506,30 +1507,26 @@ export function mountTaskPage(host, options) {
   /// refusal and the wire-went-away deferral are already answered for.
   ///
   /// `tasks.attachment` is the verb this asks for, and a bridge that does not
-  /// have it yet refuses — which `wireThreadAttachments` draws as unavailable
+  /// have it yet refuses — which `wireAttachmentTiles` draws as a failed card
   /// rather than as a picture that never arrives.
   ///
   /// The bytes are painted from the cache (core/taskAttachmentBodies.js), and
   /// every list on the page is wired — the body's and each comment's — so the
   /// lightbox steps through the one that was pressed.
-  const attachmentState = createThreadState({ ownerId: `task:${options.taskId}` });
-  const attachmentBodies = createTaskAttachmentBodies({
+  const attachments = createTaskAttachmentTiles({
     deviceId: state.deviceId,
     taskId: state.taskId,
     call: (...args) => state.callRpc(...args),
+    root: () => host.querySelector(".task-page-main"),
+    keepPlace: (_figure, paint) => keepReadingPlace(paint),
   });
-  const wireAttachments = () =>
-    wireThreadAttachments(host.querySelector(".task-page-main"), async (path) => ({
-      ...await attachmentBodies.load(path),
-      onBlob: () => void attachmentBodies.forget(path),
-    }), attachmentState);
 
   /** Wire what a paint stood up, and nothing it left alone. */
   function wire(painted) {
     if (painted.has("review")) wireReview();
     if (painted.has("timeline")) wireReviewComments();
     if (painted.has("body-preview")) wireChecklist();
-    if (["body-preview", "attachments", "timeline"].some((part) => painted.has(part))) wireAttachments();
+    if (["body-preview", "attachments", "timeline"].some((part) => painted.has(part))) attachments.wire();
   }
 
   function wireChecklist() {
@@ -1758,7 +1755,7 @@ export function mountTaskPage(host, options) {
       commentReviewActions?.dispose();
       leaveVoice();
       commentBar?.dispose();
-      attachmentBodies.dispose();
+      attachments.dispose();
     },
   };
 }

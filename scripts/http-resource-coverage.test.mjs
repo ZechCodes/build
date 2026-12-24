@@ -707,10 +707,12 @@ const sourceFingerprintParts = {
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
-  "core/taskChatTranscript.js": ["aceeef50", "b39dfb5e", "3ea1baa7", "e955ab47", "8d774f1a", "b97bfb3d", "e76bd7cd", "edef1d33"],
+  // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
+  "core/taskChatTranscript.js": ["05986c44", "cc331e36", "b228b4c7", "60a0a9fd", "e1170b82", "10695829", "80077216", "0e2e3879"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
-  "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
+  // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
+  "core/taskAttachmentBodies.js": ["0cf108d3", "0a9d471c", "872a7e82", "0e13dd51", "57b36a35", "05fc23a6", "05b75fc7", "10c6056a"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -729,7 +731,8 @@ const sourceFingerprintParts = {
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
   "core/taskReviewDelivery.js": ["09ee9aff", "b389e1c5", "78bc1b0b", "44cda5ed", "e7157cc0", "1a76d810", "7213dbc7", "6cff05b2"],
-  "core/taskReviewFiles.js": ["7884c9df", "8c767910", "6f8a37a7", "f0964c8d", "2f74fab7", "3d35ce90", "05351bba", "9ef38f26"],
+  // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
+  "core/taskReviewFiles.js": ["87d28ba2", "f7ef6886", "cc70fc93", "2d3c4056", "435516f0", "dabe162e", "27a344f5", "17902466"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["801567c3", "5e64964f", "a3f3db7d", "789a94a3", "054bc97a", "05e54aa7", "94d342d2", "703027e1"],
@@ -755,7 +758,8 @@ const sourceFingerprintParts = {
   // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/trackerTaskPage.js": ["d62d846c", "b12ac0de", "2933bfdb", "4d935019", "e9806db7", "60d8635b", "0e6d5022", "74023c92"],
+  // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same callRpc; methods and params are unchanged.
+  "core/trackerTaskPage.js": ["eb414d93", "90a68f0a", "e30a8e98", "a5f42161", "d633830f", "e043be81", "5fe27933", "8db54a61"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -860,7 +864,8 @@ const sourceFingerprintParts = {
   "views/deviceSettings/settingsConnection.js": ["bb2f5cdc", "9b3f6b8a", "c3509f69", "dcdaac7c", "04d8fcc7", "5591e4d9", "46ff4f3c", "532489a9"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["dba27f7e", "e8ec1d92", "5d897106", "e507a4e3", "0a9b0c01", "f5ac710b", "e65bf775", "79f6bbf9"],
-  "views/files.js": ["490ffe2e", "4468c713", "5b38811f", "cd7c619f", "2c482ae0", "c60c665f", "e53ebc95", "1a57bd9c"],
+  // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
+  "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],

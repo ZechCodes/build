@@ -16,6 +16,9 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2 } from "./icons.js";
 import { wirePreviewDownload } from "./attachmentDownload.js";
 import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { formatAttachmentSize } from "./composer.js";
+import { mediaCardElement } from "./mediaCover.js";
+import { LOADING, mediaFailure, NOT_LOADED, undecodableMedia, WAITING } from "./mediaPlaceholder.js";
 import { matchesConversationContent } from "./conversationContentScope.js";
 
 const conversationLightboxes = new Map();
@@ -55,7 +58,7 @@ const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
 `, { className: "thread-lightbox" });
 
 /** Attach cached bytes only after the complete body has arrived. */
-function mediaElement(doc, item, body) {
+function mediaElement(doc, item, body, onError) {
   const video = item.kind === "video";
   const element = doc.createElement(video ? "video" : "img");
   element.className = video ? "thread-lightbox-video" : "thread-lightbox-image";
@@ -67,8 +70,18 @@ function mediaElement(doc, item, body) {
   } else {
     element.setAttribute("alt", item.name || "");
   }
+  element.onerror = onError;
   attachMediaSource(element, body);
   return element;
+}
+
+/** What stands on the stage instead of the picture. A failure is announced. */
+function stageCard(doc, item, state, onRetry) {
+  const card = mediaCardElement(doc, state, {
+    name: item.name || "attachment", size: item.size ? formatAttachmentSize(item.size) : "", onRetry,
+  });
+  card.setAttribute("role", state.phase === "failed" ? "alert" : "status");
+  return card;
 }
 
 const dialogLabel = (item) => `${item.kind === "video" ? "Video" : "Image preview"}: ${item.name || "attachment"}`;
@@ -125,6 +138,9 @@ function wireSwipe(stage, step) {
  * Open `items[index]`. Each item is `{ trigger, path, kind, name, source }`:
  * `kind` is "image" or "video", and `source()` answers `{body, mime}` or
  * `{pages, mime}`. A shared body lets the tile and lightbox use one Blob.
+ * A posted file also brings its `size`, reads again past what is kept with
+ * `source({ fresh: true })`, and `released()` resolves when a file that was
+ * waiting for the computer is worth asking for again.
  * `onClose` runs once the focus is back on the thumbnail. `onRemove` puts a
  * Remove across from Close, which calls it and closes. Only a composer passes
  * it, for a file still in its draft: what was posted is never removed here.
@@ -171,17 +187,32 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     if (!awaited(turn)) return;
     // One body for the picture and its download: reading raw pages empties them.
     const body = src.body || createMediaBody(src.pages, src.mime);
+    const undecodable = () => {
+      if (awaited(turn)) put(item, undecodableMedia(item.kind));
+    };
     clearStage();
-    stage.replaceChildren(mediaElement(doc, item, body));
+    stage.replaceChildren(mediaElement(doc, item, body, undecodable));
     download.landed(body);
   };
-  const refuse = (turn) => {
+  const put = (item, state) => {
+    clearStage();
+    stage.replaceChildren(stageCard(doc, item, state, () => {
+      show(current, { fresh: true });
+      // The pressed button went with its card.
+      dialog.querySelector(".thread-lightbox-close").focus();
+    }));
+  };
+  const refuse = (item, turn, state) => {
     if (!awaited(turn)) return;
-    stage.innerHTML = '<p class="thread-lightbox-note" role="alert">This attachment could not be loaded.</p>';
+    put(item, state);
     download.refused();
+    if (state !== WAITING) return;
+    void item.released?.().then(() => {
+      if (awaited(turn)) show(current);
+    });
   };
 
-  function show(at) {
+  function show(at, how) {
     if (modal.isClosing()) return;
     current = (at + items.length) % items.length;
     const item = items[current];
@@ -190,12 +221,13 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
     if (count) count.textContent = `${current + 1} of ${items.length}`;
-    clearStage();
-    stage.innerHTML = '<p class="thread-lightbox-note">Loading…</p>';
+    put(item, LOADING);
     Promise.resolve()
-      .then(() => item.source())
-      .then((src) => (src ? land(item, turn, src) : refuse(turn)))
-      .catch(() => refuse(turn));
+      .then(() => item.source(how))
+      .then(
+        (src) => (src ? land(item, turn, src) : refuse(item, turn, NOT_LOADED)),
+        (error) => refuse(item, turn, mediaFailure(error)),
+      );
   }
   const step = (by) => {
     if (by && items.length > 1) show(current + by);

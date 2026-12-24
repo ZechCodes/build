@@ -20,11 +20,15 @@ const POSTED = {
   attachments: [{ path: "/store/posted.png", name: "posted.png", mime: "image/png", size: PNG.length }],
 };
 
-async function attach(page, press, files) {
+async function pick(page, press, files) {
   const picking = page.waitForEvent("filechooser");
   await press(page.locator(".composer-attach .caret"));
   await press(page.locator('.composer-attach [data-action="files"]'));
   await (await picking).setFiles(files);
+}
+
+async function attach(page, press, files) {
+  await pick(page, press, files);
   await page.locator(".composer-chip-thumb").nth(files.length - 1).waitFor();
 }
 
@@ -109,6 +113,24 @@ for (const { screen, press, ...view } of SCREENS) {
       await page.getByRole("dialog", { name: "Image preview: posted.png" }).waitFor();
       expect(await page.locator(".thread-lightbox-remove").count(), "a posted picture has no removal").toBe(0);
       expect(await page.locator(".composer-file-popover").count()).toBe(0);
+    }, { ...view, plugins: [deviceShim] });
+  }, 25_000);
+}
+
+for (const { screen, press, ...view } of SCREENS) {
+  it(`a staged picture that cannot be opened never looks broken on a ${screen}`, async () => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      await mountComposer(page, basePath, "agent thread");
+      await pick(page, press, [{ name: "torn.png", mimeType: "image/png", buffer: Buffer.from("not a picture") }]);
+      const tile = page.getByRole("button", { name: /torn\.png.*This picture can’t be opened/ });
+      await tile.waitFor();
+      expect(await tile.locator("img").count()).toBe(0);
+      expect(await tile.locator(".composer-chip-glyph").isVisible()).toBe(true);
+      await press(tile);
+      const preview = page.getByRole("dialog", { name: "Image preview: torn.png" });
+      await preview.getByText("This picture can’t be opened").waitFor();
+      expect(await preview.locator("img:visible").count()).toBe(0);
+      expect(await preview.getByRole("button", { name: "Remove torn.png" }).isVisible()).toBe(true);
     }, { ...view, plugins: [deviceShim] });
   }, 25_000);
 }

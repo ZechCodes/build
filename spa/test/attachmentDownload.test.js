@@ -200,11 +200,11 @@ describe("Download in a posted attachment's preview", () => {
       return { pages: [btoa("o"), btoa("ne")], mime: "image/png" };
     });
     openAttachmentLightbox([{ path: "/store/a.png", kind: "image", name: "a.png", source }], 0, { downloadable: true });
-    const note = () => lightbox().querySelector(".thread-lightbox-note")?.textContent;
-    await vi.waitFor(() => expect(note()).toBe("This attachment could not be loaded."));
+    const note = () => lightbox().querySelector(".media-card-state")?.textContent;
+    await vi.waitFor(() => expect(note()).toBe("Could not be loaded"));
     downloadButton().click();
     await vi.waitFor(() => expect(source).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(note()).toBe("This attachment could not be loaded."));
+    await vi.waitFor(() => expect(note()).toBe("Could not be loaded"));
     expect(saved).toHaveLength(0);
     expect(downloadButton().hasAttribute("aria-busy")).toBe(false);
 
@@ -213,6 +213,39 @@ describe("Download in a posted attachment's preview", () => {
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(await savedFiles()).toEqual([{ name: "a.png", type: "image/png", text: "one" }]);
     expect(media("img")).toBeTruthy();
+  });
+
+  it("shows the card for bytes it cannot show, and still saves them", async () => {
+    const source = vi.fn(async () => ({ pages: [btoa("one")], mime: "image/png" }));
+    openAttachmentLightbox([{ path: "/store/a.png", kind: "image", name: "a.png", size: 3, source }], 0, { downloadable: true });
+    const card = () => lightbox().querySelector(".media-card");
+    expect(card().dataset.mediaPhase).toBe("loading");
+    await vi.waitFor(() => expect(media("img")).toBeTruthy());
+    media("img").dispatchEvent(new Event("error"));
+    expect(card().textContent).toContain("This picture can’t be opened");
+    expect(card().getAttribute("role")).toBe("alert");
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+
+    card().querySelector(".media-card-retry").click();
+    expect(source).toHaveBeenLastCalledWith(undefined);
+    await vi.waitFor(() => expect(source).toHaveBeenLastCalledWith({ fresh: true }));
+    expect(document.activeElement).toBe(lightbox().querySelector(".thread-lightbox-close"));
+  });
+
+  it("asks again by itself when the computer is back", async () => {
+    let back;
+    let offline = true;
+    const source = async () => {
+      if (offline) throw new Error("your device went offline");
+      return { pages: [btoa("one")], mime: "image/png" };
+    };
+    const released = () => new Promise((resolve) => { back = resolve; });
+    openAttachmentLightbox([{ path: "/store/a.png", kind: "image", name: "a.png", source, released }], 0, {});
+    await vi.waitFor(() => expect(lightbox().querySelector(".media-card-state").textContent).toBe("Waiting for your computer"));
+    offline = false;
+    back();
+    await vi.waitFor(() => expect(media("img")).toBeTruthy());
   });
 
   it("is not offered for a file still in a draft", () => {

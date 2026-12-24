@@ -23,13 +23,35 @@ function anchorDocument(html, tag) {
   return `<${tag} class="md-document">${html}</${tag}>`;
 }
 
+/// A link's address that names a task and could name a heading too.
+const NUMBER_ADDRESS = /^#(\d+)$/;
+
+/**
+ * A document's blocks. `[words](#42)` is task 42 unless this text has a heading
+ * called "42" (#483), which may come after the link. So links are drawn as
+ * tasks, and a text that turns out to have such a heading is drawn once more
+ * knowing it. The second drawing collects no checklist markers: the first did.
+ */
+function documentHtml(text, links, options) {
+  const draw = (hasHeading, drawOptions) =>
+    blocksHtml(text, (line, inlineOptions) => inlineHtml(line, links, { ...inlineOptions, hasHeading }), drawOptions);
+  const numbers = new Set();
+  const html = draw((address) => {
+    const number = NUMBER_ADDRESS.exec(address)?.[1];
+    if (number) numbers.add(number);
+    return false;
+  }, options);
+  const headings = new Set([...numbers].filter((number) => html.includes(` data-md-heading="${number}"`)).map((number) => `#${number}`));
+  return headings.size ? draw((address) => headings.has(address), { ...options, taskMarkers: undefined }) : html;
+}
+
 /** The shapes a surface can ask for. `block` is a document: paragraphs,
  *  headings, lists, tables, fences. `inline` is one line of the inline
  *  vocabulary with its lines joined, for a row or a card that holds no blocks.
  *  `plain` is text, not HTML: one line with the marks taken off and each
  *  reference read as its words (core/previewText.js), cut at `limit`. */
 const MODES = {
-  block: (text, links, limit, options) => anchorDocument(blocksHtml(text, (line, inlineOptions) => inlineHtml(line, links, inlineOptions), options), "div"),
+  block: (text, links, limit, options) => anchorDocument(documentHtml(text, links, options), "div"),
   inline: (text, links, limit, options) => anchorDocument(inlineHtml(text.trim().replace(/\s*\n\s*/g, " "), links, options), "span"),
   plain: (text, links, limit) => plainPreview(plainReferences(text, links), limit),
 };

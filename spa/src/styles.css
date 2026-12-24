@@ -13,6 +13,7 @@
 @import "./styles/composer.css";
 @import "./styles/window-controls.css";
 @import "./styles/backBadge.css";
+@import "./styles/mediaPlaceholder.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
 
@@ -2467,12 +2468,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 .thread-attachment-image { display:block; max-width:100%; max-height:320px;
   border:1px solid var(--line); border-radius:8px; background:var(--bg); }
 .thread-attachment-preview:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:8px; }
-.thread-attachment-figure figcaption { padding-top:4px; color:var(--dim); font-size:11px;
+.thread-attachment-figure figcaption:not(.media-card) { padding-top:4px; color:var(--dim); font-size:11px;
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.thread-attachment-figure.unavailable figcaption::after { content:" · unavailable"; color:var(--red); }
-/* A picture whose fetch died on the wire is still coming: the caption says so
-   in the dim of every other waiting thing, not the red of a refusal. */
-.thread-attachment-figure.waiting figcaption::after { content:" · loading"; color:var(--dim); }
 /* A sent file is a card the reader can pick up: the kind's icon, the name,
    and what it weighs — the same tile it wore in the tray before the send. */
 .thread-attachment { display:flex; align-items:center; gap:9px; max-width:min(260px, 100%);
@@ -2492,8 +2489,8 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
 :is(.thread-attachment[aria-busy="true"] .thread-attachment-download, .thread-lightbox-action[aria-busy="true"]) svg { opacity:.4; }
 .thread-attachment-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); }
 .thread-attachment-size { flex:0 0 auto; color:var(--dim); font-size:11px; font-family:var(--mono); }
-.thread-attachment-figure figcaption { display:flex; align-items:baseline; gap:6px; min-width:0; }
-.thread-attachment-figure figcaption .thread-attachment-name { flex:0 1 auto; color:var(--dim); }
+.thread-attachment-figure figcaption:not(.media-card) { display:flex; align-items:baseline; gap:6px; min-width:0; }
+.thread-attachment-figure figcaption:not(.media-card) .thread-attachment-name { flex:0 1 auto; color:var(--dim); }
 /* A video's tile is its first frame with a play mark over it. Before the
    frame is here (or for a recording too long to fetch for a thumbnail) it is
    a dark 16:9 card the mark sits on, the same bounds a frame would take. */
@@ -2676,7 +2673,6 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   touch-action:pan-y; }
 .thread-lightbox-video { display:block; max-width:min(calc(94vw - 24px), 1174px); max-height:calc(92vh - 46px);
   background:#000; }
-.thread-lightbox-note { margin:0; padding:24px; color:var(--ink2); font-size:13px; }
 /* Previous and next ride the dialog's edges, over the picture, so they cost
    no width at mobile. */
 .thread-lightbox-step { position:absolute; top:50%; display:grid; place-items:center; width:36px; height:36px;

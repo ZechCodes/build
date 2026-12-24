@@ -131,7 +131,7 @@ describe("references beside web links", () => {
 
   it("renders a numeric heading fragment separately from Build task references", () => {
     holdOneTask();
-    const host = rendered("[section](#42) and #42", { place });
+    const host = rendered("[section](#42) and #42\n\n## 42", { place });
     expect(host.querySelector(".md-anchor")?.getAttribute("href")).toBe("#42");
     expect(host.querySelector(".md-ref")).not.toBeNull();
   });

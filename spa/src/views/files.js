@@ -60,9 +60,11 @@ import { mountMeasuredHeight } from "../core/measuredInset.js";
 import { mountFileTree } from "../core/fileTree.js";
 import { locateRooted, mountFileRoots, rootedKey } from "../core/fileRoots.js";
 import { mountFileTabs } from "../core/fileTabs.js";
-import { attachMediaSource, createMediaBody, releaseMediaSource } from "../core/mediaBlob.js";
+import { createMediaBody, releaseMediaSource } from "../core/mediaBlob.js";
+import { LOADING, mediaFailure, WAITING } from "../core/mediaPlaceholder.js";
+import { attachPreviewMedia, isPicturePath, showMediaCard } from "../core/previewMedia.js";
 import { requestPriorityFields } from "../core/readRequests.js";
-import { bridgeAdapter, bridgeCapabilities } from "../core/changeEvents.js";
+import { bridgeAdapter, bridgeCapabilities, onBridgeGreeted } from "../core/changeEvents.js";
 import { mountFilesUploads } from "../core/filesUploads.js";
 import { registerSyncRead, syncPaneShown } from "../core/syncVisibleScopes.js";
 import { trailingRead } from "../core/trailingRead.js";
@@ -71,19 +73,20 @@ const FS_READ_MAX_BYTES = 1_048_576;
 const filesDeviceId = (cacheScope) => cacheScope?.deviceId;
 const fileFromRecord = (record) => record?.value?.stale ? undefined : record?.value?.file;
 
-function bindPreviewMedia(host, file, pages) {
+function bindPreviewMedia(host, body, preview) {
   const element = host.querySelector(".fmedia, .fimg");
-  if (element) attachMediaSource(element, pages, file.mime);
+  if (element) attachPreviewMedia(element, body, preview);
 }
 
 function releasePreviewMedia(host) {
   host.querySelectorAll(".fmedia, .fimg").forEach(releaseMediaSource);
 }
 
-function bindWholeMedia(host, file, mode, sourceOverride, dotenv) {
+function bindWholeMedia(host, preview, mode, sourceOverride, dotenv) {
+  const { file } = preview;
   if (dotenv || sourceOverride || mode === "toolarge") return;
   if (fileBodyReading(file.mime) === "media" || mode === "svg") {
-    bindPreviewMedia(host, file, [file.content_b64 || ""]);
+    bindPreviewMedia(host, [file.content_b64 || ""], preview);
   }
 }
 
@@ -192,6 +195,11 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     previewEl.classList.add("idle");
     previewEl.innerHTML = previewPlaceholderHtml(kind, message, hint);
   };
+  /** The same place for a picture or a video, which says what became of it. */
+  const showPictureCard = (path, state) => {
+    showPlaceholder("idle");
+    showMediaCard(previewEl, pathOf(path), state, () => void retryPicture(path));
+  };
   // Below the stacking width the tree is behind the drawer's trigger row rather
   // than beside the preview, so the empty state names it instead of pointing at
   // it.
@@ -210,6 +218,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   let viewerState = null;
   let editor = null;
   let selectedPath = null;
+  let waitingPicture = null; // the path of a picture nothing could be asked for yet
   let fileRequest = 0;
   let reloadRequest = null;
   // A background tab's path → its viewer state, while it holds edits or a save
@@ -505,11 +514,20 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   const showFileResult = (path, request, result, errorPrefix = "cannot read") => {
     if (!stillSelected(request, path)) return;
     if (result.error) {
-      if (!viewerState) showPlaceholder("error", `${errorPrefix}: ${result.error.message || "error"}`);
+      if (!viewerState) showReadFailure(path, result.error, errorPrefix);
       return;
     }
     if (result.file) takeSelectedFile(path, request, result.file);
   };
+
+  const showReadFailure = (path, error, errorPrefix) => {
+    if (!isPicturePath(pathOf(path))) return showPlaceholder("error", `${errorPrefix}: ${error.message || "error"}`);
+    const state = mediaFailure(error);
+    waitingPicture = state === WAITING ? path : null;
+    showPictureCard(path, state);
+  };
+  const showFileLoading = (path) =>
+    isPicturePath(pathOf(path)) ? showPictureCard(path, LOADING) : showPlaceholder("loading");
 
   const takeHeldFile = (path, request, address, record) => {
     const held = record?.value?.file;
@@ -536,7 +554,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const address = fileAddress(path);
     const record = await heldRecord(address);
     if (!stillSelected(request, path)) return;
-    if (!record?.value?.file) showPlaceholder("loading");
+    if (!record?.value?.file) showFileLoading(path);
     if (takeHeldFile(path, request, address, record)) return;
     const result = await pullFile(path, request, recordWriteOf(record));
     showFileResult(path, request, result);
@@ -552,6 +570,22 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const result = await pullFile(path, request, recordWriteOf(record));
     showFileResult(path, request, result);
   };
+
+  /** Read a picture again from its card. A file that comes back as it was is
+   *  still painted again, so the card says what became of this attempt. */
+  const retryPicture = async (path) => {
+    if (disposed || selectedPath !== path) return;
+    const shown = viewerState;
+    if (!shown) showPictureCard(path, LOADING);
+    await rebindSelectedFile(path);
+    if (shown && editorIsCurrent(path, shown) && shown.snapshot().mode !== "edit") paintReadingMode(path, shown.snapshot());
+  };
+  const unwatchGreetings = onBridgeGreeted((deviceId) => {
+    if (deviceId !== filesDeviceId(cacheScope) || !waitingPicture || viewerState) return;
+    const path = waitingPicture;
+    waitingPicture = null;
+    void retryPicture(path);
+  });
 
   const selectedFileShown = () => !disposed && Boolean(selectedPath) && syncPaneShown(previewEl);
   const refreshSession = () => deviceSession(filesDeviceId(cacheScope));
@@ -718,10 +752,13 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     pagedView = null;
   };
 
+  const mediaPreview = (key, file) => ({ path: pathOf(key), file, onRetry: () => void retryPicture(key) });
+
   /** How a paged file is painted in `mode`: its source a page at a time, a
    *  dotenv file masked as a whole, or what the viewer shows whole once every
    *  byte is held. Null for what shows as its size alone. */
-  const pagedPainter = (path, file, mode) => {
+  const pagedPainter = (key, file, mode) => {
+    const path = pathOf(key);
     if (shouldMaskDotenv(path, mode, sourceOverride)) {
       return wholeTextPainter((content, text) => {
         const dotenv = renderDotenvSourceHtml(text);
@@ -735,14 +772,14 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return wholeBytesPainter((content, body) => {
       releasePreviewMedia(content);
       content.innerHTML = previewBodyHtml(path, { ...file, content_b64: media ? "" : body }, false);
-      if (media) bindPreviewMedia(content, file, createMediaBody(body, file.mime));
+      if (media) bindPreviewMedia(content, createMediaBody(body, file.mime), mediaPreview(key, file));
     }, { asPages: media });
   };
 
   /** A file kept as pages is painted from them, never from an answer. */
   const paintPagedFile = (host, path, file) => {
     const mode = previewModeFor(file.mime, file.truncated);
-    const painter = pagedPainter(pathOf(path), file, mode);
+    const painter = pagedPainter(path, file, mode);
     if (!painter) {
       host.innerHTML = sizePlaceholder(mode, file.size);
       return;
@@ -775,7 +812,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       : null;
     const truncNotice = dotenv && file.truncated ? `<div class="ftrunc">truncated at 1 MiB</div>` : "";
     host.innerHTML = dotenv ? dotenv.html + truncNotice : previewBodyHtml(pathOf(path), file, sourceOverride);
-    bindWholeMedia(host, file, mode, sourceOverride, dotenv);
+    bindWholeMedia(host, mediaPreview(path, file), mode, sourceOverride, dotenv);
     if (dotenv) wireDotenvSpoilers(dotenv.secrets);
     scrollRequestedLineIntoView(path);
   };
@@ -979,6 +1016,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       unbindHtmlPreviews();
       editor?.dispose();
       viewingContext?.clear?.();
+      unwatchGreetings();
       document.removeEventListener("visibilitychange", refreshOnVisible);
       document.removeEventListener("selectionchange", onDocumentSelectionChange);
       window.removeEventListener("beforeunload", onBeforeUnload);

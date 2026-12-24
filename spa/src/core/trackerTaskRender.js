@@ -111,8 +111,8 @@ export const taskBodyHtml = (task, context = {}) =>
  * `src` is left empty and filled by that wiring, because the page is a string
  * and the bytes are a round trip away.
  */
-export const taskAttachmentsHtml = (attachments) =>
-  attachmentListHtml(attachments, { className: "task-page-attachments" });
+export const taskAttachmentsHtml = (attachments, { stateOf } = {}) =>
+  attachmentListHtml(attachments, { stateOf, className: "task-page-attachments" });
 
 const whenHtml = (row) => (row.pending ? "<span class=\"task-when\">Sending…</span>" : row.at ? `<span class="task-when" title="${esc(row.at)}">${esc(ageText(row.at))}</span>` : "");
 
@@ -166,7 +166,7 @@ const commentHtml = (row, context) => `<li class="task-entry task-comment${row.r
       ${reviewNoticeText(row, context) ? `<p class="task-review-service-notice">${esc(reviewNoticeText(row, context))}</p>` : ""}
       ${commentReplyHtml(row, context)}
       <div class="task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(row.body, context, false, taskMarkdownScope(context, "comment", row.key))}</div>
-      ${attachmentListHtml(row.attachments, { className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
+      ${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-comment-attachments" }) || '<div class="thread-attachments task-comment-attachments" hidden></div>'}
       ${taskCommentSecretsHtml(row, context.taskSecrets)}
       ${commentRepliesHtml(row, context)}
     </div>
@@ -384,7 +384,7 @@ function reviewPageParts(task, context) {
     ],
     body: [
       ...taskBodyParts(task, context),
-      { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
+      { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
     ],
     timeline: timeline.rows,
   };
@@ -402,7 +402,7 @@ export function taskPageParts(task, context) {
     main: [
       headPart(task, context),
       bodyRegion(false),
-      { name: "attachments", html: taskAttachmentsHtml(task.attachments) },
+      { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
       ...subtaskParts(context),
       { name: "review", html: '<section data-task-review hidden></section>', key: "review" },
       { name: "timeline", html: timeline.frame },
@@ -429,7 +429,7 @@ export function taskPageHtml(task, context) {
     <div class="task-page-main">
       ${taskHeadHtml(task, context)}
       ${bodyRegion(false, taskBodyParts(task, context)).html}
-      ${taskAttachmentsHtml(task.attachments)}
+      ${taskAttachmentsHtml(task.attachments, context)}
       ${subtaskParts(context).map((part) => part.html).join("")}
       <section data-task-review hidden></section>
       ${timelineHtml(context.rows, { ...context, parent: task.parent, taskFinished: isFinished(task) })}

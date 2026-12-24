@@ -1,0 +1,199 @@
+// Filling and opening the attachment tiles core/attachmentTiles.js draws, for a
+// conversation and a task alike. The timeline is a string and the bytes are a
+// round trip away, so a tile's `src` is set here. What each fetch answered is
+// kept in the surface's states (core/attachmentStates.js), and the tile is
+// redrawn from there: the same markup the next repaint will ask for.
+
+import { wireDownloadChip } from "./attachmentDownload.js";
+import { attachmentOfTile, attachmentTileHtml } from "./attachmentTiles.js";
+import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
+import { patchElement } from "./domPatch.js";
+import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { mediaFailure, undecodableMedia, WAITING } from "./mediaPlaceholder.js";
+import { paintKeepingPlaceAround } from "./paintKeepingPlace.js";
+import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
+
+const FIGURE = ".thread-attachment-figure";
+const MEDIA = "img.thread-attachment-image, video.thread-attachment-video";
+const mediaIn = (figure) => figure.querySelector(MEDIA);
+
+const elementOf = (doc, html) => {
+  const template = doc.createElement("template");
+  template.innerHTML = html;
+  return template.content.firstElementChild;
+};
+
+/** Whether redrawing a tile would change it. Its bytes are not in the markup,
+ *  so the media element is compared by the place it takes. */
+const drawnAs = (figure, next) => figure.className === next.className
+  && figure.querySelector("figcaption").isEqualNode(next.querySelector("figcaption"))
+  && mediaIn(figure).getAttribute("style") === mediaIn(next).getAttribute("style");
+
+/** The row of tiles scrolls sideways, so the scroller to hold is above it. */
+const keepPlaceAroundRow = (figure, paint) => paintKeepingPlaceAround(figure.closest(".thread-attachments") || figure, paint);
+
+/** The attachment body for a path: held, on its way already, or asked for. */
+const reading = (states, load) => (path, how) => states.loadAttachment(path, async () => {
+  const answer = await load(path, how);
+  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
+  const value = { mime: answer.mime, size: answer.size, body };
+  states.rememberAttachment(path, value);
+  return value;
+});
+
+/**
+ * Fill every tile under `root`, and make each one open. `load(path, how)`
+ * answers the bytes; `how.fresh` asks for them past any copy already kept,
+ * for a Retry. `keepPlace(figure, paint)` runs a paint that changes a tile's
+ * height without moving the reader.
+ */
+export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow } = {}) {
+  if (!root) return;
+  const attachmentFor = reading(states, load);
+  const figuresOf = (path) => [...root.querySelectorAll(FIGURE)].filter((figure) => attachmentOfTile(figure).path === path);
+
+  const wireRetry = (figure) => {
+    const retry = figure.querySelector(".media-card-retry");
+    if (retry) retry.onclick = () => retryTile(figure);
+  };
+
+  /** Draw a path's tiles as what is now known about it. */
+  const redraw = (path) => figuresOf(path).forEach((figure) => {
+    const attachment = attachmentOfTile(figure);
+    const next = elementOf(figure.ownerDocument, attachmentTileHtml(attachment, states.tileState(attachment)));
+    if (!drawnAs(figure, next)) keepPlace(figure, () => patchElement(figure, next));
+    wireRetry(figure);
+  });
+
+  /// Which failure this was. A refusal is final and no repaint asks again. A
+  /// wire that was not there refused nothing, so the tile waits and the path
+  /// is asked for again once the computer is back (#30).
+  const failed = (path, error) => {
+    const failure = mediaFailure(error);
+    const waiting = failure === WAITING;
+    // Recorded, because "my attachments show unavailable" turns entirely on
+    // which of the two this was. A tile the reader says is wrong is then one
+    // line in Settings → Diagnostics.
+    recordConnectionDiagnostic(states.ownerId || "attachments", "attachment-failed", {
+      state: waiting ? "deferred" : "refused",
+      refusal: (error && error.message) || String(error || ""),
+    });
+    if (waiting) states.deferAttachment(path);
+    else states.failAttachment(path, failure);
+    redraw(path);
+  };
+
+  const showing = (element) => {
+    states.showAttachment(element.dataset.attachmentPath, { width: element.naturalWidth, height: element.naturalHeight });
+    redraw(element.dataset.attachmentPath);
+  };
+  const watch = (element) => {
+    // Properties, so wiring the same element again does not stack listeners.
+    element.onload = () => showing(element);
+    element.onerror = () => {
+      if (!element.isConnected || !element.hasAttribute("src")) return;
+      const { attachmentPath: path } = element.dataset;
+      states.failAttachment(path, undecodableMedia(element.tagName === "VIDEO" ? "video" : "image"));
+      redraw(path);
+    };
+  };
+
+  const attach = (element, { body, mime }) => {
+    if (!element?.isConnected) return;
+    watch(element);
+    attachMediaSource(element, body, mime);
+    // A video says nothing until it is asked to play on some phones, and its
+    // tile is a play mark on a dark card until its frame arrives.
+    if (element.tagName === "VIDEO") showing(element);
+  };
+
+  /// A repaint kept this element and its source. It is drawn as shown already,
+  /// unless these states are newer than the picture.
+  const alreadyFilled = (element) => {
+    const loaded = element.tagName === "VIDEO" || (element.complete && element.naturalWidth);
+    if (loaded && element.closest(FIGURE).querySelector(".media-card")) showing(element);
+  };
+
+  const fetchInto = (element, path, how) => attachmentFor(path, how).then(
+    (attachment) => attach(element, attachment),
+    (error) => failed(path, error),
+  );
+
+  const fill = (element) => {
+    const { attachmentPath: path } = element.dataset;
+    if (element.hasAttribute("src")) return alreadyFilled(element);
+    const held = states.attachment(path);
+    if (!held) states.hideAttachment(path);
+    redraw(path);
+    // Refused, or waiting on a wire that is not there: asking again on every
+    // repaint would be a request a second and a half for bytes that are not
+    // coming back on this one.
+    if (states.attachmentSettled(path)) return;
+    // Bytes already held are set now, not a promise later: a tile repainted
+    // with an empty source has no picture for a frame (#153).
+    if (held) attach(element, held);
+    else void fetchInto(element, path);
+  };
+
+  const retryTile = (figure) => {
+    const { path } = attachmentOfTile(figure);
+    states.retryAttachment(path);
+    const elements = figuresOf(path).map(mediaIn);
+    elements.forEach((element) => {
+      releaseMediaSource(element);
+      element.removeAttribute("src");
+    });
+    redraw(path);
+    // The pressed button is gone with the failed card.
+    figure.querySelector(".thread-attachment-preview").focus({ preventScroll: true });
+    elements.forEach((element) => void fetchInto(element, path, { fresh: true }));
+  };
+
+  root.querySelectorAll(FIGURE).forEach((figure) => {
+    wireRetry(figure);
+    if (states.wantsBytes(attachmentOfTile(figure))) fill(mediaIn(figure));
+  });
+
+  /// One tile as the lightbox shows it. The source is the bytes already held,
+  /// or a fetch, which also fills the thumbnail.
+  const lightboxItem = (preview) => {
+    const { attachmentPath: path, attachmentKind: kind } = preview.dataset;
+    const figure = preview.closest(FIGURE);
+    const { name, size } = attachmentOfTile(figure);
+    return {
+      trigger: preview, path, kind, name, size,
+      released: () => states.attachmentReleased(path),
+      source: async (how) => {
+        if (how?.fresh) states.retryAttachment(path);
+        const held = states.attachment(path);
+        if (held) return held;
+        try {
+          const attachment = await attachmentFor(path, how);
+          redraw(path);
+          attach(mediaIn(figure), attachment);
+          return attachment;
+        } catch (error) {
+          failed(path, error);
+          throw error;
+        }
+      },
+    };
+  };
+
+  /// The arrows move through the list the pressed tile is in — one message's
+  /// files, one comment's — and nothing past it.
+  const openFrom = (preview) => {
+    const list = preview.closest(".thread-attachments");
+    const previews = list ? [...list.querySelectorAll("button.thread-attachment-preview")] : [preview];
+    openAttachmentLightbox(previews.map(lightboxItem), Math.max(0, previews.indexOf(preview)), {
+      ...states.ownerId, downloadable: true,
+    });
+  };
+  root.querySelectorAll("button.thread-attachment-preview").forEach((preview) => {
+    preview.onclick = () => openFrom(preview);
+  });
+
+  root.querySelectorAll("button.thread-attachment").forEach((chip) => {
+    wireDownloadChip(chip, { read: attachmentFor, active: states.active });
+  });
+}

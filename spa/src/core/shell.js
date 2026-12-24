@@ -241,7 +241,7 @@ export function standShell(route) {
   if (opens) revealFace("detail", { still: arriving });
   else if (moved && !keepsPanel) collapseChatOverPage();
   chatChanged();
-  if (opens) awaited?.onShown();
+  if (opens) awaited?.onShown?.();
   return page.selection;
 }
 
@@ -269,7 +269,7 @@ function standPage(parts, standing) {
 }
 
 /** Whether the route itself asks for a conversation, rather than a page. */
-const asksForChat = (route, asked) => Boolean(asked.fromNotification || asked.secretIntent || hasChatPlace(route));
+const asksForChat = (route, asked) => Boolean(insistsOnChat(asked) || hasChatPlace(route));
 
 const samePlace = (left, right) => (left.agent || null) === (right.agent || null)
   && (left.agentView || null) === (right.agentView || null) && Boolean(left.newAgent) === Boolean(right.newAgent);
@@ -309,9 +309,8 @@ function standChat(route, parts, standing, asked) {
 function keepStandingChat(route, parts, context, asked) {
   const reopensAgent = reopenAgentOnStand(route, asked.fromNotification);
   const kept = !asked.secretIntent && !asked.fromNotification && keepChatSubview(route, parts.rail);
-  const reveal = !returningWithOverview(route);
   stoodAt = hashFromRoute(route);
-  if (!kept) reconcileStandingRail(parts, context, reopensAgent || asked.secretIntent, reveal);
+  if (!kept) reconcileStandingRail(parts, context, reopensAgent || asked.secretIntent);
 }
 
 function moveChat(route, parts, standing, asked) {
@@ -357,8 +356,8 @@ export function standChatSubview(route) {
 let awaitedChat = null; // { hash, onShown }
 
 /**
- * The next stand on `route` shows the conversation it names, then calls
- * `onShown()`, even where that conversation is already up and the panel was
+ * The next stand on `route` shows the conversation it names, or its page's
+ * usual one, then calls `onShown()` if there is one, even where that conversation is already up and the panel was
  * put away. Opening it before its page stands would not last: a page that
  * moves under a single panel puts the panel away. Ask only once the navigation
  * is committed. One-shot: a stand on any other route drops it.
@@ -395,7 +394,7 @@ function showAwaitedChat(route) {
   setFocusedSide(CHAT_SIDE);
   revealFace("detail");
   chatChanged();
-  awaited.onShown();
+  awaited.onShown?.();
 }
 
 export function recordChatRoute(route) {
@@ -403,17 +402,11 @@ export function recordChatRoute(route) {
   stoodAt = hashFromRoute(route);
 }
 
-function returningWithOverview(route) {
-  if (route.agentView !== "overview" || isProjectSettings(route) || !stoodAt) return false;
-  const previous = routeFromHash(stoodAt);
-  return isProjectSettings(previous) && previous.agentView === "overview";
-}
-
-function reconcileStandingRail(parts, context, reopen, reveal) {
+function reconcileStandingRail(parts, context, reopen) {
   // An explicit link can name another agent on the same host. Other
   // navigations dismiss a grant view with the rest of the chat panel.
   const linked = parts.rail.agentView || parts.rail.addingAgent;
-  if (reopen || (linked && !chat.rail?.setAgentView?.(parts.rail, { reveal }))) standRail(parts, context);
+  if (reopen || (linked && !chat.rail?.setAgentView?.(parts.rail))) standRail(parts, context);
   else if (!linked) chat.rail?.setAgentView?.();
 }
 
@@ -509,8 +502,9 @@ const namesOpenAgent = (route) => Boolean(route.agent) && !route.agentView && !r
   && route.agent === (chat.selection.get() || stoodAgent);
 
 function showStandingChat(route, parts, context) {
-  if (namesOpenAgent(route)) chat.rail?.setAgentView?.();
-  else reconcileStandingRail(parts, context, Boolean(route.agent), true);
+  // The new agent form keeps the last agent selected, so the rail has the say.
+  if (namesOpenAgent(route) && chat.rail?.setAgentView?.(parts.rail) !== false) return;
+  reconcileStandingRail(parts, context, Boolean(route.agent));
 }
 
 function writeChatPlace(route) {
@@ -727,8 +721,8 @@ function mountRail(descriptor, context) {
 
 const chatRoute = () => routeFromHash(stoodAt);
 
-/** The conversation stays where it is and names something else: another agent,
- *  the overview, a new agent. Only the page's own conversation is in the URL. */
+/** The conversation stays where it is and names something else: another agent
+ *  or a new one. Only the page's own conversation is in the URL. */
 function replaceChatPlace(place) {
   if (chatBindsRoute()) replaceChatSelection(place);
   else recordChatRoute({ ...chatRoute(), ...chatPlaceOf(place) });
@@ -751,7 +745,6 @@ const CHAT_PLACE = {
   place: () => (chatBindsRoute() ? App.route : chatRoute()),
   replacePlace: replaceChatPlace,
   setAgentView: setChatView,
-  projectHref: () => stoodAt,
 };
 
 /** Whether this mount is the one that was asked to open with the composer

@@ -4,7 +4,6 @@ import { agentModelBadge, agentModelBadgeHtml, agentModelsFromFeed } from "../sr
 import { actorIdentityHtml } from "../src/core/trackerIdentity.js";
 import { threadHtml } from "../src/core/thread.js";
 import { withCacheFreshness } from "../src/core/cacheFreshness.js";
-import { overviewHtml, overviewRows } from "../src/core/agentOverview.js";
 
 describe("current cached model badges", () => {
   it("prefers the running model over a pending choice and uses its short tooltip", () => {
@@ -43,10 +42,9 @@ describe("current cached model badges", () => {
     expect(models.a.model).toBe("gpt-6-astra");
     expect(models.removed).toBeUndefined();
   });
-  it("pairs the overview's running model with its active effort", () => {
-    const rows = overviewRows([{ agent: { id: "a", active_model: "gpt-6-astra", active_effort: "high", model: "gpt-6-sol", effort: "low" } }], [null]);
-    document.body.innerHTML = overviewHtml(rows);
-    expect(document.querySelector(".agent-model-badge").title).toBe("6 Astra · high");
+  it("pairs the running model with its active effort", () => {
+    expect(agentModelBadge({ active_model: "gpt-6-astra", active_effort: "high", model: "gpt-6-sol", effort: "low" }).title)
+      .toBe("6 Astra · high");
   });
   it("uses the cached roster for a durable task identity and updates with that roster", () => {
     const context = { identities: { a: { agent_id: "a", name: "Planner", provider: "codex" } },

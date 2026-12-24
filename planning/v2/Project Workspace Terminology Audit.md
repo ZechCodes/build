@@ -34,7 +34,7 @@ unnamed adopted checkouts may display their folder, and identity-only navigation
 fixtures may display the addressed workspace ID. The default fallback remains
 `Workspace`; this copy pass does not change naming or navigation behavior.
 The ordinary Git `Pull` action stays distinct from `Sync base`. `Project agents`
-remains a roster/overview collection label; `Project agent` names the pin.
+remains a roster collection label; `Project agent` names the pin.
 
 ## Environments M3 terminology amendment — #1080
 

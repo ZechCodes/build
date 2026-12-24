@@ -62,10 +62,11 @@ it.each(["inbox", "projects"])("opens assigned and unassigned cached %s tasks an
       // the task chat (another slice's module): what the host mounts, and where.
       contexts.adoptDeviceSession({ deviceId, call: async () => ({}), close() {}, peer() {}, onCarrier() {}, onPush() {} });
       window.__taskChats = [];
-      host.initConversationHost({ mountTaskChat(element, { taskId }) {
+      host.initConversationHost({ mountTaskChat(element, { taskId, onOpenInProject }) {
         window.__taskChats.push(taskId);
         element.innerHTML = `<p data-stub-task="${taskId}">Discussion</p>
-          <button type="button" data-chat-open-project>Open in project</button>`;
+          <button type="button" data-stub-open>Open in project</button>`;
+        element.querySelector("[data-stub-open]").onclick = () => onOpenInProject({ name: "trackerTask", deviceId, projectId, taskId });
         return { setHeader() {}, focusComposer() {}, feedMoved() {}, visibilityChanged() {}, dispose() { element.innerHTML = ""; } };
       } });
       app.initRouter();
@@ -86,7 +87,7 @@ it.each(["inbox", "projects"])("opens assigned and unassigned cached %s tasks an
     expect(await open(page, unassigned, "unassigned")).toEqual(opened("unassigned"));
     expect(await currentTask(page).getAttribute("data-conversation-key")).toBe(await unassigned.getAttribute("data-conversation-key"));
     // Open in project is what takes the page to the discussion's task.
-    await page.locator("#task-chat [data-chat-open-project]").click();
+    await page.locator("#task-chat [data-stub-open]").click();
     await page.waitForFunction((hash) => location.hash === hash, TASK_PAGE.unassigned);
     expect(await currentTask(page).getAttribute("data-conversation-key")).toBe(await unassigned.getAttribute("data-conversation-key"));
   }, { width: 1320, height: 840 });

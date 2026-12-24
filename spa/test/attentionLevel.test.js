@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LEVEL_ICONS, LEVELS, levelMenuGroup, levelOf, levelOfOptionId, quietIcon, quietWord, STARTING_LEVEL } from "../src/core/attentionLevel.js";
-import { ICON_BELL, ICON_BELL_ALERT, ICON_BELL_OFF, ICON_EYE_OFF } from "../src/core/icons.js";
+import { LEVEL_ICONS, LEVELS, levelMenuGroup, levelOf, levelOfOptionId, quietWord, STARTING_LEVEL } from "../src/core/attentionLevel.js";
+import { ICON_BELL, ICON_BELL_ALERT, ICON_BELL_OFF } from "../src/core/icons.js";
 
 describe("a level", () => {
   it("is read off the record, else off its watch", () => {
@@ -22,8 +22,6 @@ describe("a level", () => {
     const bells = [ICON_BELL, ICON_BELL_ALERT, ICON_BELL_OFF];
     expect(LEVELS.map((level) => LEVEL_ICONS[level])).toEqual(bells);
     expect(levelMenuGroup("messages").options.map(({ iconHtml }) => iconHtml)).toEqual(bells);
-    expect(quietIcon({ level: "muted" })).toBe(ICON_BELL_OFF);
-    expect(quietIcon({ watched: false })).toBe(ICON_EYE_OFF);
   });
 
   it("names a quiet agent by its level, or by its watch where there is none", () => {

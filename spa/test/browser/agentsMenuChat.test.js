@@ -102,10 +102,15 @@ const seenOnTop = (locator) => locator.evaluate((node) => {
   return Boolean(top && (node.contains(top) || top.contains(node)));
 });
 
-async function expectVisibleChat(page, name) {
+async function expectChatOnTop(page, name) {
   const words = page.locator("#agent-rail").getByText(`${name} reporting`);
   await words.waitFor({ state: "visible" });
   expect(await seenOnTop(words)).toBe(true);
+}
+
+/** A chat the reader opened from the page also takes the focus. */
+async function expectVisibleChat(page, name) {
+  await expectChatOnTop(page, name);
   expect(await page.locator("#conversation-host").evaluate((host) => host.contains(document.activeElement))).toBe(true);
 }
 
@@ -159,6 +164,31 @@ it.each(CHOICES)("shows the chat beside its page on a desktop after choosing $ch
     await expectVisibleChat(page, name);
   });
 }, 60_000);
+
+// The agents overview had an address of its own until the menu replaced it
+// (#448). A bookmark of it opens its page's usual chat, on the page's address.
+const OLD_OVERVIEWS = [
+  { page: "a project", hash: PROJECT, name: "Coordinator" },
+  { page: "a workspace", hash: PAYMENTS, name: "Builder" },
+].flatMap((old) => [{ ...old, screen: "desktop", viewport: DESKTOP }, { ...old, screen: "phone", viewport: PHONE }]);
+const oldOverview = (hash) => `${hash}?agentView=overview`;
+
+it.each(OLD_OVERVIEWS)("opens the usual chat of $page from an old overview link on a $screen", async ({ hash, name, viewport }) => {
+  await onPage({ ...viewport, hash: oldOverview(hash) }, async (page) => {
+    await expectChatOnTop(page, name);
+    expect(await hashOf(page)).toBe(hash);
+  });
+});
+
+it("opens the usual chat from an old overview link to the page on screen", async () => {
+  await onPage({ ...PHONE, hash: PAYMENTS }, async (page) => {
+    expect(await page.locator("#conversation-host").isVisible()).toBe(false);
+    await page.evaluate((hash) => { location.hash = hash; }, oldOverview(PAYMENTS));
+    await settled(page);
+    await expectVisibleChat(page, "Builder");
+    expect(await hashOf(page)).toBe(PAYMENTS);
+  });
+});
 
 it("stays put when the page refuses to be left, and shows the chat once it agrees", async () => {
   await onPage({ ...PHONE, hash: LANDING }, async (page) => {

@@ -2,7 +2,7 @@
 
 import { $ } from "./dom.js";
 import {
-  carryChatPlace, chatPlaceOf, hashFromRoute, routeFromHash, routeHashAlreadyStands, sameChatHost,
+  carryChatPlace, chatPlaceOf, hashFromRoute, namesRetiredOverview, routeFromHash, routeHashAlreadyStands, sameChatHost,
   takePushOpenMark, withDeviceOrResolve,
 } from "./core/router.js";
 import { renderInbox } from "./views/inbox.js";
@@ -19,7 +19,7 @@ import { renderResolving } from "./views/resolving.js";
 import { markConsoleTerminal } from "./core/consoleModel.js";
 import { inboxRouteChanged } from "./core/inboxShell.js";
 import { toolbarRouteChanged } from "./core/toolbar.js";
-import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, standChatSubview, standShell } from "./core/shell.js";
+import { askToOpenLinkedAgent, openChatRoute, recordChatRoute, showChatWhenStood, standChatSubview, standShell } from "./core/shell.js";
 import { clearCacheScope } from "./core/cacheScope.js";
 import { wipeCache } from "./core/localCache.js";
 import { resetTaskWaitingOnHistory } from "./core/taskWaitingOnSupport.js";
@@ -427,10 +427,18 @@ function readRoute() {
     const canonical = hashFromRoute(settings);
     if (canonical !== hash) replacePage(history.state, canonical);
   }
+  if (namesRetiredOverview(hash)) openUsualChat(route);
   if (route.term) markConsoleTerminal(route.term);
   rememberChatHistory(route);
   rememberProjectSettingsRail(route, { fromHistory: true });
   return route;
+}
+
+/** An old link to the Agents overview (#448) shows its page's usual chat, and
+ *  leaves the page's own address behind. */
+function openUsualChat(route) {
+  showChatWhenStood(route);
+  replacePage(history.state, hashFromRoute(route));
 }
 
 /**

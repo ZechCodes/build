@@ -359,13 +359,12 @@ const mountTerminalAgent = (context = {}) => {
   return mount(context);
 };
 
-const mountOverviewReady = async (context = {}) => {
+const mountReady = async (context = {}) => {
   await writeRailWorkItem(payload);
   rail = mountAgentRail(railHost(), railAddress(context));
   await vi.waitFor(() => {
     expect(railHost().querySelector('[data-bubble="agent"]')).toBeTruthy();
     expect(panel()?.querySelector(".rail-head")).toBeTruthy();
-    expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy();
   });
 };
 
@@ -572,7 +571,7 @@ describe("shared mounted chat reader (#704)", () => {
     }
   });
 
-  it("belongs only to the selected chat, leaving overview and the new-agent chooser unread", async () => {
+  it("belongs only to the selected chat, leaving the new-agent chooser unread", async () => {
     payload = branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2 })] });
     await mount({ openAgentId: "ag-1", panelOpen: true });
     const first = selectedIdentity();
@@ -588,12 +587,8 @@ describe("shared mounted chat reader (#704)", () => {
     expect(threadReaderIsHere(second)).toBe(true);
     const secondObserved = observeReader(second);
 
-    railHost().querySelector(".rail-overview-toggle").click();
-    expect(secondObserved.at(-1)).toBe(false);
-    await flush();
-    expect(panel().querySelector(".rail-overview-list")).toBeTruthy();
-    expect(threadReaderIsHere(second)).toBe(false);
     (await waitForAddBubble()).click();
+    expect(secondObserved.at(-1)).toBe(false);
     await painted((root) => root.querySelector(".rail-newagent"), railHost());
     expect(panel().querySelector(".rail-newagent")).toBeTruthy();
     expect(threadReaderIsHere(second)).toBe(false);
@@ -679,13 +674,10 @@ describe("selected session usage limits (#573)", () => {
     expect(banner()?.textContent).toContain("Claude");
   });
 
-  it("hides limits on the overview and provisional chooser even with a Claude bubble retained", async () => {
+  it("hides limits on the provisional chooser even with a Claude bubble retained", async () => {
     setUsageLimits("dev-1", [heldLimit]);
     await mount({ openAgentId: "ag-1", panelOpen: true });
     expect(banner()).not.toBeNull();
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
-    expect(banner()).toBeNull();
     (await waitForAddBubble()).click();
     await painted((root) => root.querySelector(".rail-newagent"), railHost());
     expect(banner()).toBeNull();
@@ -701,7 +693,7 @@ describe("selected session usage limits (#573)", () => {
       items: [payload, { kind: "project", project_id: "p1", entity_id: "run-project",
         agents: [agent({ id: "ag-project", provider: "claude", topic: "Project coordinator", pinned: true })] }],
     });
-    await mountOverviewReady({ kind: "workspace", workspaceId: "ws-one", openAgentId: "ag-one",
+    await mountReady({ kind: "workspace", workspaceId: "ws-one", openAgentId: "ag-one",
       projectAgent: { projectId: "p1", entityId: "run-project" } });
     expect(banner()).toBeNull();
     await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="project"]')).toBeTruthy());
@@ -1029,15 +1021,12 @@ describe("the unpinned panel's popover", () => {
   });
 });
 
-// #148: the chats, the new chat and the chat overview are one selection shown
-// in one panel, and every bubble on the strip toggles it the same way. The
-// maintainer's two reports are the cases this pins: pressing the open
-// overview's control showed the previous chat, and chat → overview → chat
-// closed both.
+// #148: the chats and the new chat are one selection shown in one panel, and
+// every bubble on the strip toggles it the same way.
 describe("one selection in one panel (#148)", () => {
   const atWidth = (width) => Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   const control = (which) => railHost().querySelector(
-    which === "overview" ? '[data-bubble="overview"]' : which === "add" ? '[data-bubble="add"]' : `[data-agent="${which}"]`);
+    which === "add" ? '[data-bubble="add"]' : `[data-agent="${which}"]`);
   // A bubble is painted off the row's cache record: wait for it, not a count
   // of turns after mount.
   const press = async (which) => {
@@ -1046,16 +1035,15 @@ describe("one selection in one panel (#148)", () => {
     await flush();
   };
   const panelOut = () => !!panel() && panel().getAttribute("aria-hidden") === "false";
-  /** What the one panel is showing: the overview's list, the new-agent
-   *  chooser, or whose conversation. */
+  /** What the one panel is showing: the new-agent chooser, or whose
+   *  conversation. */
   const shows = () => {
-    if (panel().querySelector(".rail-overview-list")) return "overview";
     if (panel().querySelector(".rail-newagent")) return "add";
     return headWho(panel());
   };
   const selected = () => [...railHost().querySelectorAll(".rail-strip > .active")]
     .map((one) => (one.dataset.bubble === "agent" ? one.dataset.agent : one.dataset.bubble));
-  const SHOWN = { "ag-1": "Fix login redirect", "ag-2": "Polish the rail", add: "add", overview: "overview" };
+  const SHOWN = { "ag-1": "Fix login redirect", "ag-2": "Polish the rail", add: "add" };
 
   beforeEach(() => {
     payload = branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2 })] });
@@ -1066,7 +1054,7 @@ describe("one selection in one panel (#148)", () => {
     describe(`${layout}`, () => {
       beforeEach(() => atWidth(layout === "docked" ? 1024 : 390));
 
-      for (const [which, other] of [["ag-2", "overview"], ["add", "ag-2"], ["overview", "ag-2"]]) {
+      for (const [which, other] of [["ag-2", "add"], ["add", "ag-2"]]) {
         it(`toggles the panel on ${which} and switches to ${other} without closing`, async () => {
           await mount();
           // Standing start: a closed panel, whatever the layout opens with.
@@ -1103,88 +1091,34 @@ describe("one selection in one panel (#148)", () => {
           expect(shows()).toBe(SHOWN[which]);
         });
       }
-
-      it("goes chat → overview → chat and ends with the chat open", async () => {
-        await mount();
-        await press("ag-1");
-        if (!panelOut()) await press("ag-1");
-        expect(shows()).toBe("Fix login redirect");
-        await press("overview");
-        expect(shows()).toBe("overview");
-        await press("ag-1");
-        expect(panelOut()).toBe(true);
-        expect(shows()).toBe("Fix login redirect");
-        expect(selected()).toEqual(["ag-1"]);
-      });
-
-      it("closes the open overview on its own control rather than showing the chat behind it", async () => {
-        await mount();
-        await press("overview");
-        expect(shows()).toBe("overview");
-        await press("overview");
-        expect(panelOut()).toBe(false);
-        expect(selected()).toEqual(["overview"]);
-        expect(railHost().querySelector("#rail-overview")).toBeNull();
-      });
     });
   }
 
-  it("is one panel: the overview is a body of #rail-panel, not a second element", async () => {
-    await mount();
-    await press("overview");
-    expect(railHost().querySelectorAll("#rail-panel")).toHaveLength(1);
-    expect(railHost().querySelector("#rail-overview")).toBeNull();
-    expect(panel().querySelector(".rail-head .rail-who").textContent).toContain("Agents");
-  });
-
-  it("says the overview's control is expanded and controls the panel, like every bubble", async () => {
-    await mount();
-    const toggle = control("overview");
-    expect(toggle.getAttribute("aria-controls")).toBe("rail-panel");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    await press("overview");
-    expect(control("overview").getAttribute("aria-expanded")).toBe("true");
-    expect(control("ag-1").getAttribute("aria-expanded")).toBe("false");
-    await press("overview");
-    expect(control("overview").getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("anchors the popover's notch on the overview's control", async () => {
+  it("anchors the popover's notch on the pressed bubble", async () => {
     atWidth(390);
     await mount();
-    await press("overview");
+    await press("add");
     expect(panelOut()).toBe(true);
     expect(railHost().classList.contains("rail-popover")).toBe(true);
-    expect(panel().dataset.anchor).toBe("overview");
-    expect(panel().style.getPropertyValue("--rail-anchor")).toBe("0px");
-    await press("add");
     expect(panel().dataset.anchor).toBe("add");
+    expect(panel().style.getPropertyValue("--rail-anchor")).toBe("0px");
     await press("ag-2");
     expect(panel().dataset.anchor).toBe("ag-2");
   });
 
-  it("puts the overview away on Escape and an outside press, as it does a chat", async () => {
+  it("puts the new chat away on Escape and an outside press, as it does a chat", async () => {
     atWidth(390);
     await mount();
-    await press("overview");
+    await press("add");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flush();
     expect(panelOut()).toBe(false);
-    await press("overview");
+    await press("add");
     document.body.append(document.createElement("button"));
     document.body.lastElementChild.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     await flush();
     expect(panelOut()).toBe(false);
-    expect(selected()).toEqual(["overview"]);
-  });
-
-  it("keeps an open overview through a push", async () => {
-    await mount();
-    await press("overview");
-    await pushRow(branchRow({ agents: [agent({ unread_count: 2 }), agent({ id: "ag-2", ordinal: 2 })] }));
-    expect(panelOut()).toBe(true);
-    expect(shows()).toBe("overview");
-    expect(selected()).toEqual(["overview"]);
+    expect(selected()).toEqual(["add"]);
   });
 
   it("prioritizes the visible remembered conversation without a route agent", async () => {
@@ -1196,7 +1130,7 @@ describe("one selection in one panel (#148)", () => {
     await waitForRailPaint(() => expect(panel() && shows()).toBe("Polish the rail"));
     expect(visibleSyncThread("dev-1")).toMatchObject({ entityId: "run-3", agentId: "ag-2" });
     expect(visibleSyncThread("dev-2")).toBeNull();
-    await press("overview");
+    await press("add");
     expect(visibleSyncThread("dev-1")).toBeNull();
     await press("ag-1");
     expect(visibleSyncThread("dev-1")).toMatchObject({ entityId: "run-3", agentId: "ag-1" });
@@ -1205,28 +1139,12 @@ describe("one selection in one panel (#148)", () => {
     expect(visibleSyncThread("dev-1")).toBeNull();
   });
 
-  it("keeps an open overview through a remount", async () => {
+  it("comes back on the chosen chat after a remount", async () => {
     await mount();
-    await press("overview");
-    rail.dispose();
-    rail = mountAgentRail(railHost(), railAddress());
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
-    expect(selected()).toEqual(["overview"]);
     await press("ag-2");
     rail.dispose();
     rail = mountAgentRail(railHost(), railAddress());
     await waitForRailPaint(() => expect(panel() && shows()).toBe("Polish the rail"));
-  });
-
-  it("opens a row's agent in the same panel, the move its bubble makes", async () => {
-    await mount();
-    await press("overview");
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-overview-agent="ag-2"]')).toBeTruthy());
-    railHost().querySelector('[data-overview-agent="ag-2"]').click();
-    await flush();
-    expect(panelOut()).toBe(true);
-    expect(shows()).toBe("Polish the rail");
-    expect(selected()).toEqual(["ag-2"]);
   });
 });
 
@@ -1273,11 +1191,6 @@ describe("the rail over a machine that is asked nothing", () => {
     }, expect.any(Object));
 
     expect(railHost().querySelector('[data-bubble="project"]')).toBeNull();
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
-    expect(panel().querySelector(".rail-overview-up")).toBeNull();
-    expect(panel().querySelector("[data-overview-scope]")).toBeNull();
-    expect(panel().querySelector('[aria-label="Project agents"]')).toBeNull();
     rail.dispose();
     rail = null;
     expect(stops).toHaveLength(2);
@@ -1316,7 +1229,7 @@ describe("the rail over a machine that is asked nothing", () => {
     stops.forEach((stop) => expect(stop).toHaveBeenCalledOnce());
   });
 
-  it("tracks a branch route's secret scopes without adding project overview UI", async () => {
+  it("tracks a branch route's secret scopes", async () => {
     payload = branchRow({
       agents: [agent({ conversation_id: "conversation-branch", thread_id: "thread-branch" })],
     });
@@ -1336,12 +1249,6 @@ describe("the rail over a machine that is asked nothing", () => {
       projectId: "p1", ownerId: "run-3", agentId: "ag-1",
       conversationId: "conversation-branch", generation: "thread-branch", draftId: null,
     }, expect.any(Object));
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).toBeTruthy());
-    await vi.waitFor(() => expect([...panel().querySelectorAll(".rail-overview-section")]
-      .map((section) => section.getAttribute("aria-label"))).toEqual(["Agents"]));
-    expect(panel().querySelector(".rail-overview-up")).toBeNull();
-    expect(panel().querySelector("[data-overview-scope]")).toBeNull();
     rail.dispose();
     rail = null;
     expect(stops).toHaveLength(2);
@@ -1661,8 +1568,8 @@ describe("the rail over a machine that is asked nothing", () => {
     await mount({ openAgentId: "ag-1", panelOpen: true });
     await waitForRailPaint(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("Unbroken warm cached paint"));
     await settleCapturedConversationReads();
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
+    railHost().querySelector('[data-bubble="add"]').click();
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-newagent")).not.toBeNull());
     await settleCapturedConversationReads();
     conversationReadReceipts.seeds = []; conversationReadReceipts.cacheReads = [];
     conversationReadReceipts.windows = []; conversationReadReceipts.windowRequests = [];
@@ -1686,7 +1593,7 @@ describe("the rail over a machine that is asked nothing", () => {
       return { thread_id: params.thread_id, items: [], has_more: false, thread_last_sequence: 1 };
     });
     try {
-      // A real return from overview resets the reader after the existing rail
+      // A real return from the new chat resets the reader after the existing rail
       // has settled its owner and already painted this canonical history.
       await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).not.toBeNull());
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
@@ -1743,8 +1650,6 @@ describe("the rail over a machine that is asked nothing", () => {
       expect(boundHistory.readWindow()).toBeNull();
       const seeded = Promise.allSettled(conversationReadReceipts.seeds.map(({ promise }) => promise));
       hidden.mockReturnValue(true);
-      railHost().querySelector(".rail-overview-toggle").click();
-      await waitForRailPaint(() => expect(panel()?.querySelector(".rail-overview-list")).not.toBeNull());
       // This is a real same-agent openConversation reset. Hidden chat painting
       // returns before binding a replacement, leaving the old read in flight.
       railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]').click();
@@ -2262,12 +2167,11 @@ describe("the rail over a machine that is asked nothing", () => {
       expect(watchItem().querySelector(".md").textContent).toBe("Watching");
       expect(watchItem().hasAttribute("aria-disabled")).toBe(false);
       expect(notifyError).not.toHaveBeenCalled();
-      // A was left unwatched, so its bubble went with it (#105); the overview
-      // is the way back to it.
+      // A was left unwatched, so its bubble went with it (#105); a link
+      // to it is the way back.
       expect(railHost().querySelector('[data-bubble="agent"][data-agent="ag-1"]')).toBeNull();
-      railHost().querySelector(".rail-overview-toggle").click();
-      await waitForRailPaint(() => expect(railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]')).toBeTruthy());
-      railHost().querySelector('.rail-overview-row[data-overview-agent="ag-1"]').click();
+      rail.dispose();
+      rail = mountAgentRail(railHost(), railAddress({ openAgentId: "ag-1", panelOpen: true }));
       await waitForRailPaint(() => expect(watchItem()?.querySelector(".md")?.textContent).toBe("Not watching"));
     } finally {
       resetChangeEvents();
@@ -2469,17 +2373,6 @@ describe("a workspace held for manual recovery", () => {
     expect(refusal()).not.toBeNull();
   });
 
-  it("offers no + in the overview until the cached status is ready", async () => {
-    await mountWorkspace("recovery_blocked", [agent()]);
-    railHost().querySelector(".rail-overview-toggle").click();
-    const section = () => railHost().querySelector('.rail-overview-section[aria-label="Held"]');
-    await waitForRailPaint(() => expect(section()).toBeTruthy());
-    expect(section().querySelector(".rail-overview-add")).toBeNull();
-
-    await pushFeed(listed("ready"));
-    expect(section().querySelector(".rail-overview-add")).not.toBeNull();
-  });
-
   it("withholds the + from the project agent's side of the workspace", async () => {
     payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [agent({ id: "ag-project" })] };
     await mountWorkspace("recovery_blocked", [agent()], { projectAgent: { projectId: "p1", entityId: "run-project", name: "build" } });
@@ -2548,391 +2441,6 @@ describe("the bubble strip", () => {
       expect(body()?.querySelector(".thread-user-tick.active")?.dataset.userTickIndex).toBe("13");
       expect(body()?.querySelector(".thread-items")?.textContent).toContain("Cached question 14");
     }, { timeout: 5000 });
-  });
-
-  it("opens a cache-backed agent overview and returns to the chosen chat", async () => {
-    payload = branchRow({ agents: [
-      agent({ id: "ag-1", name: "First agent", working: true }),
-      agent({ id: "ag-2", name: "Second agent", ordinal: 2, unread_count: 1, read_through_sequence: 0 }),
-    ] });
-    await writeRailThread("run-3", "ag-1", { items: [
-      { type: "event", data: { sequence: 1, event: "tool_use", summary: "Checking the build" } },
-    ] });
-    await writeRailThread("run-3", "ag-2", { items: [
-      { type: "message", data: { sequence: 2, role: "agent", body: "The diff is ready" } },
-    ] });
-    const originalCall = bridge.call;
-    bridge.call = (method, params) => method === "thread.page"
-      ? new Promise(() => {}) : originalCall(method, params);
-    await mountOverviewReady();
-
-    railHost().querySelector(".rail-overview-toggle").click();
-    const rows = () => [...railHost().querySelectorAll(".rail-overview-row")];
-    const rowFor = (agentId) => rows().find((row) => row.dataset.overviewAgent === agentId);
-    await vi.waitFor(() => {
-      expect(rowFor("ag-1")?.textContent).toContain("Checking the build");
-      expect(rowFor("ag-2")?.textContent).toContain("The diff is ready");
-    });
-    expect(rowFor("ag-1").textContent).toContain("Checking the build");
-    expect(rowFor("ag-2").textContent).toContain("The diff is ready");
-    expect(panel().contains(rowFor("ag-1"))).toBe(true);
-    expect(panel().getAttribute("aria-hidden")).toBe("false");
-
-    await writeRailThread("run-3", "ag-1", { items: [
-      { type: "event", data: { sequence: 3, event: "tool_use", summary: "Running tests" } },
-    ] });
-    await vi.waitFor(() => expect(rowFor("ag-1")?.textContent).toContain("Running tests"));
-
-    rowFor("ag-2").click();
-    await waitForRailPaint(() => expect(railHost().querySelector(".rail-overview-list")).toBeNull());
-    expect(panel().querySelector(".rail-who-name").textContent).toBe("Second agent");
-    expect(panel().getAttribute("aria-hidden")).toBe("false");
-  });
-
-  it("shows project and other workspace agents on a project page, with an add button in each workspace heading", async () => {
-    payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [
-      agent({ id: "ag-project", name: "Project agent" }),
-    ] };
-    await writeRailBoard({
-      projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
-      workspaces: [
-        { id: "ws-one", project_id: "p1", name: "First workspace", entity_id: "run-one" },
-        { id: "ws-two", project_id: "p1", name: "Second workspace", entity_id: "run-two" },
-        { id: "ws-other", project_id: "another-project", name: "Outside workspace", entity_id: "run-other" },
-      ],
-      items: [
-        { kind: "workspace", workspace_id: "ws-one", project_id: "p1", entity_id: "run-one",
-          agents: [agent({ id: "ag-one", name: "First workspace agent" })] },
-        { kind: "workspace", workspace_id: "ws-two", project_id: "p1", entity_id: "run-two",
-          agents: [agent({ id: "ag-two", name: "Second workspace agent" })] },
-        { kind: "workspace", workspace_id: "ws-other", project_id: "another-project", entity_id: "run-other",
-          agents: [agent({ id: "ag-outside", name: "Outside agent" })] },
-      ],
-    });
-    await mountOverviewReady({ kind: "project", projectId: "p1", entityId: "run-project" });
-
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(3));
-    const sections = [...railHost().querySelectorAll(".rail-overview-section")];
-    expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual([
-      "Project agents", "First workspace", "Second workspace",
-    ]);
-    expect(sections.map((section) => [...section.querySelectorAll(".rail-overview-name")]
-      .map((name) => name.textContent))).toEqual([
-      ["Project agent"], ["First workspace agent"], ["Second workspace agent"],
-    ]);
-    expect(railHost().textContent).not.toContain("Outside agent");
-    expect(sections[0].querySelector(".rail-overview-add")).toBeNull();
-    for (const section of sections.slice(1)) {
-      const add = section.querySelector(".rail-overview-section-head > .rail-overview-add");
-      expect(add).toBeTruthy();
-      expect(add.textContent).toBe("+");
-      expect(add.getAttribute("aria-label")).toBe(`Add an agent to ${section.getAttribute("aria-label")}`);
-    }
-
-    const beforeRoute = window.location.href;
-    const navigated = new Promise((resolve) => window.addEventListener("hashchange", resolve, { once: true }));
-    sections[2].querySelector(".rail-overview-add").click();
-    await navigated;
-    expect(window.location.hash).toContain("/workspace/ws-two/changes");
-    expect(window.location.hash).toContain("newAgent=1");
-    window.history.replaceState({}, "", beforeRoute);
-  });
-
-  it("keeps workspace-page scope after switching to the project agent", async () => {
-    payload = { kind: "workspace", workspace_id: "ws-one", entity_id: "run-one", project_id: "p1",
-      agents: [agent({ id: "ag-one", name: "First workspace agent" })] };
-    await writeRailBoard({
-      projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
-      workspaces: [
-        { id: "ws-one", project_id: "p1", name: "First workspace", entity_id: "run-one" },
-        { id: "ws-two", project_id: "p1", name: "Second workspace", entity_id: "run-two" },
-      ],
-      items: [
-        payload,
-        { kind: "project", project_id: "p1", entity_id: "run-project",
-          agents: [agent({ id: "ag-project", name: "Project agent" })] },
-        { kind: "workspace", workspace_id: "ws-two", project_id: "p1", entity_id: "run-two",
-          agents: [agent({ id: "ag-two", name: "Second workspace agent" })] },
-      ],
-    });
-    await mountOverviewReady({ kind: "workspace", workspaceId: "ws-one",
-      projectAgent: { projectId: "p1", entityId: "run-project" } });
-    await waitForRailPaint(() => expect(railHost().querySelector('[data-bubble="project"][data-agent="run-project"]')).toBeTruthy());
-
-    railHost().querySelector('[data-bubble="project"]').click();
-    await waitForRailPaint(() => expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent"));
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(railHost().querySelectorAll(".rail-overview-section")).toHaveLength(2));
-    const sections = [...railHost().querySelectorAll(".rail-overview-section")];
-    expect(sections[0].getAttribute("aria-label")).toBe("Project agents");
-    expect(sections[1].querySelector('[data-overview-workspace="ws-one"]')).toBeTruthy();
-    expect(railHost().textContent).not.toContain("Second workspace agent");
-  });
-
-  it("gives the overview a chat header with only a working pin", async () => {
-    await mountOverviewReady();
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(panel().querySelector(".rail-overview-list")).toBeTruthy());
-    const head = panel().querySelector(".rail-head");
-    expect(head.querySelector(".rail-who").textContent).toContain("Agents");
-    expect([...head.querySelectorAll("button")].map((button) => button.className)).toEqual([
-      expect.stringContaining("pinbtn"),
-    ]);
-    const pinButton = head.querySelector(".pinbtn");
-    expect(pinButton.getAttribute("aria-pressed")).toBe("true");
-    pinButton.click();
-    await vi.waitFor(() => expect(pinButton.getAttribute("aria-pressed")).toBe("false"));
-    expect(await pinnedValue()).toBe(false);
-    pinButton.click();
-    await vi.waitFor(() => expect(pinButton.getAttribute("aria-pressed")).toBe("true"));
-    expect(await pinnedValue()).toBe(true);
-  });
-
-  // #148: the overview opens and closes with the panel's own motion, and what
-  // leaves is the overview — never the conversation that was open before it.
-  it("closes and reopens the overview with the panel's own motion", async () => {
-    await mountOverviewReady();
-    const toggle = () => railHost().querySelector(".rail-overview-toggle");
-    const shown = panel();
-    const animations = recordAnimations();
-    try {
-      toggle().click();
-      await vi.waitFor(() => expect(shown.querySelector(".rail-overview-list")).toBeTruthy());
-      expect(animations).toHaveLength(0);
-
-      toggle().click();
-      expect(panel()).toBe(shown);
-      expect(shown.getAttribute("aria-hidden")).toBe("true");
-      expect(shown.hasAttribute("inert")).toBe(true);
-      expect(shown.querySelector(".rail-overview-list")).toBeTruthy();
-      await vi.waitFor(() => expect(shown.classList.contains("rail-panel-concealed")).toBe(true));
-
-      toggle().click();
-      expect(panel()).toBe(shown);
-      await vi.waitFor(() => expect(animations.some((run) => run.element === shown)).toBe(true));
-      const opening = animations.find((run) => run.element === shown);
-      expect(opening.options.duration).toBe(160);
-      expect(opening.keyframes[0]).toMatchObject({ opacity: "0" });
-      expect(opening.keyframes[1]).toMatchObject({ opacity: "1", transform: "none" });
-      expect(shown.getAttribute("aria-hidden")).toBe("false");
-      expect(shown.querySelector(".rail-overview-list")).toBeTruthy();
-      opening.onfinish();
-    } finally {
-      stopRecordingAnimations();
-    }
-  });
-
-  it("opens and closes the overview immediately when reduced motion is requested", async () => {
-    await mountOverviewReady();
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" });
-    const animations = recordAnimations();
-    try {
-      const toggle = () => railHost().querySelector(".rail-overview-toggle");
-      toggle().click();
-      toggle().click();
-      expect(panel().classList.contains("rail-panel-concealed")).toBe(true);
-      toggle().click();
-      expect(panel().getAttribute("aria-hidden")).toBe("false");
-      expect(panel().querySelector(".rail-overview-list")).toBeTruthy();
-      expect(animations).toHaveLength(0);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-      stopRecordingAnimations();
-    }
-  });
-
-  // #117: the overview's control is a bare icon right after the `+`, not a
-  // bubble at the strip's far end — and #148: it is selected as a bubble is.
-  it("puts the chat overview control right after the + as a bare, labelled icon", async () => {
-    payload = branchRow({ agents: [agent(), agent({ id: "ag-2", ordinal: 2 })] });
-    await mountOverviewReady();
-    const toggle = railHost().querySelector(".rail-overview-toggle");
-    expect(toggle.tagName).toBe("BUTTON");
-    expect(toggle.previousElementSibling.dataset.bubble).toBe("add");
-    expect(toggle.nextElementSibling).toBeNull();
-    expect(toggle.classList.contains("rail-bubble")).toBe(false);
-    expect(toggle.querySelector("svg.lucide-messages-square")).toBeTruthy();
-    expect(toggle.getAttribute("aria-label")).toBe("Chat overview");
-    expect(toggle.title).toBe("Chat overview");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.getAttribute("aria-controls")).toBe("rail-panel");
-
-    const rule = shellCss.match(/\.rail-overview-toggle \{([^}]*)\}/)[1];
-    expect(rule).toMatch(/border:0/);
-    expect(rule).toMatch(/background:none/);
-    expect(rule).not.toMatch(/margin-(top|left):auto/);
-    expect(shellCss).toMatch(/\.rail-overview-toggle:focus-visible \{ outline:2px solid var\(--accent\)/);
-    expect(shellCss).toMatch(/\.rail-overview-toggle\.active \{ color:var\(--accent\); \}/);
-
-    toggle.click();
-    await vi.waitFor(() => {
-      const open = railHost().querySelector(".rail-overview-toggle");
-      expect(open.classList.contains("active")).toBe(true);
-      expect(open.getAttribute("aria-label")).toBe("Chat overview");
-      expect(open.getAttribute("aria-expanded")).toBe("true");
-    });
-  });
-
-  describe("moving between a workspace's chat overview and the project's (#117)", () => {
-    const named = (id, name, over = {}) => agent({ id, name, ...over });
-    const sectionNames = () => [...railHost().querySelectorAll(".rail-overview-section")]
-      .map((section) => section.getAttribute("aria-label"));
-    const sectionNamed = (name) => [...railHost().querySelectorAll(".rail-overview-section")]
-      .find((section) => section.getAttribute("aria-label") === name);
-    const rowNames = (section) => [...section.querySelectorAll(".rail-overview-name")].map((one) => one.textContent);
-    const scopeOut = () => panel()?.querySelector(".rail-head .rail-overview-up");
-    const openOverview = () => railHost().querySelector(".rail-overview-toggle").click();
-
-    const writeProjectBoard = async (current) => {
-      const busy = Array.from({ length: 5 }, (_, index) => named(`ag-busy-${index + 1}`, `Busy agent ${index + 1}`,
-        { ordinal: index + 1 }));
-      await writeRailBoard({
-        projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
-        workspaces: [
-          { id: "ws-one", project_id: "p1", name: "First workspace", entity_id: "run-one" },
-          { id: "ws-two", project_id: "p1", name: "Second workspace", entity_id: "run-two" },
-          { id: "ws-busy", project_id: "p1", name: "Busy workspace", entity_id: "run-busy" },
-        ],
-        items: [
-          current,
-          { kind: "project", project_id: "p1", entity_id: "run-project", agents: [named("ag-project", "Project agent")] },
-          { kind: "workspace", workspace_id: "ws-two", project_id: "p1", entity_id: "run-two",
-            agents: [named("ag-two", "Second workspace agent")] },
-          { kind: "workspace", workspace_id: "ws-busy", project_id: "p1", entity_id: "run-busy", agents: busy },
-        ],
-      });
-      // The busy workspace's agents answered in order, so the overview's own
-      // order — newest agent message first — is 5, 4, 3, 2, 1.
-      for (let index = 1; index <= 5; index += 1) {
-        await writeRailThread("run-busy", `ag-busy-${index}`, { items: [{ type: "message", data: {
-          sequence: 1, role: "agent", body: `Reply ${index}`, created_at: `2026-09-2${index}T10:00:00Z` } }] });
-      }
-    };
-
-    const mountWorkspacePage = async () => {
-      payload = { kind: "workspace", workspace_id: "ws-one", entity_id: "run-one", project_id: "p1",
-        agents: [named("ag-one", "First workspace agent")] };
-      // The page's own workspace is named by the feed the rail subscribes to.
-      feedSnapshot = { items: [], projects: [], workspaces: [{ id: "ws-one", workspace_id: "ws-one", name: "First workspace" }] };
-      await writeProjectBoard(payload);
-      await mountOverviewReady({ kind: "workspace", workspaceId: "ws-one",
-        projectAgent: { projectId: "p1", entityId: "run-project" } });
-    };
-
-    const mountProjectPage = async () => {
-      payload = { kind: "project", entity_id: "run-project", project_id: "p1", agents: [named("ag-project", "Project agent")] };
-      await writeProjectBoard(payload);
-      await mountOverviewReady({ kind: "project", projectId: "p1", entityId: "run-project" });
-    };
-
-    it("gives a workspace's overview an arrow out to the project's, which lists every workspace", async () => {
-      await mountWorkspacePage();
-      openOverview();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(["Project agents", "First workspace"]));
-      const out = scopeOut();
-      expect(out.tagName).toBe("BUTTON");
-      expect(out.classList.contains("scope-link")).toBe(true);
-      expect(out.textContent.trim()).toBe("All workspaces");
-      expect(out.querySelector("svg.lucide-arrow-up-right")).toBeTruthy();
-      expect(out.previousElementSibling.classList.contains("rail-who")).toBe(true);
-
-      out.click();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(expect.arrayContaining([
-        "Project agents", "First workspace", "Second workspace", "Busy workspace",
-      ])));
-      expect(scopeOut()).toBeNull();
-      expect(document.activeElement).toBe(railHost().querySelector(".rail-overview-list"));
-    });
-
-    it("opens a workspace's own overview from its heading on the project's", async () => {
-      await mountProjectPage();
-      openOverview();
-      await vi.waitFor(() => expect(sectionNamed("Second workspace")).toBeTruthy());
-      expect(scopeOut()).toBeNull();
-      const heading = sectionNamed("Second workspace").querySelector(".rail-overview-section-head h2 > button.rail-overview-open");
-      expect(heading.textContent.trim()).toBe("Second workspace");
-      expect(heading.querySelector("svg.lucide-chevron-right")).toBeTruthy();
-      expect(sectionNamed("Project agents").querySelector(".rail-overview-open")).toBeNull();
-
-      heading.click();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(["Project agents", "Second workspace"]));
-      expect(rowNames(sectionNamed("Second workspace"))).toEqual(["Second workspace agent"]);
-      expect(sectionNamed("Second workspace").querySelector(".rail-overview-open")).toBeNull();
-      expect(scopeOut()).toBeTruthy();
-
-      scopeOut().click();
-      await vi.waitFor(() => expect(sectionNamed("Busy workspace")).toBeTruthy());
-    });
-
-    it("shows three agents a workspace on the project's overview, with See all only past three", async () => {
-      await mountProjectPage();
-      openOverview();
-      await vi.waitFor(() => expect(rowNames(sectionNamed("Busy workspace") || document.createElement("div")))
-        .toEqual(["Busy agent 5", "Busy agent 4", "Busy agent 3"]));
-      expect(sectionNamed("Project agents").querySelector(".rail-overview-see-all")).toBeNull();
-      expect(sectionNamed("Second workspace").querySelector(".rail-overview-see-all")).toBeNull();
-      const seeAll = sectionNamed("Busy workspace").querySelector(".rail-overview-see-all");
-      expect(seeAll.textContent).toBe("See all 5");
-      expect(seeAll.getAttribute("aria-label")).toBe("See all 5 agents in Busy workspace");
-
-      seeAll.click();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(["Project agents", "Busy workspace"]));
-      expect(rowNames(sectionNamed("Busy workspace"))).toEqual([
-        "Busy agent 5", "Busy agent 4", "Busy agent 3", "Busy agent 2", "Busy agent 1",
-      ]);
-      expect(railHost().querySelector(".rail-overview-see-all")).toBeNull();
-    });
-
-    it("lists a workspace with no agents on the project's overview, and keeps one whose last agent left", async () => {
-      await mountProjectPage();
-      await writeRailBoard({
-        projects: [{ project_id: "p1", name: "build", entity_id: "run-project" }],
-        workspaces: [
-          { id: "ws-one", project_id: "p1", name: "First workspace", entity_id: "run-one" },
-          { id: "ws-two", project_id: "p1", name: "Second workspace", entity_id: "run-two" },
-          { id: "ws-busy", project_id: "p1", name: "Busy workspace", entity_id: "run-busy" },
-          { id: "ws-idle", project_id: "p1", name: "Idle workspace", entity_id: "run-idle" },
-          { id: "ws-bare", project_id: "p1", name: "Bare workspace" },
-        ],
-        items: [{ kind: "workspace", workspace_id: "ws-idle", project_id: "p1", entity_id: "run-idle", agents: [] }],
-      });
-      openOverview();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(expect.arrayContaining(["Idle workspace", "Bare workspace"])));
-      for (const name of ["Idle workspace", "Bare workspace"]) {
-        const section = sectionNamed(name);
-        expect(rowNames(section)).toEqual([]);
-        expect(section.querySelector(".rail-overview-open").textContent.trim()).toBe(name);
-        expect(section.querySelector(".rail-overview-add").getAttribute("aria-label")).toBe(`Add an agent to ${name}`);
-      }
-
-      await writeRailRow({ kind: "workspace", workspace_id: "ws-two", project_id: "p1", entity_id: "run-two", agents: [] });
-      await vi.waitFor(() => expect(rowNames(sectionNamed("Second workspace"))).toEqual([]));
-      expect(sectionNamed("Second workspace").querySelector(".rail-overview-add")).toBeTruthy();
-
-      sectionNamed("Bare workspace").querySelector(".rail-overview-open").click();
-      await vi.waitFor(() => expect(sectionNames()).toEqual(["Project agents", "Bare workspace"]));
-      expect(sectionNamed("Bare workspace").querySelector(".rail-overview-add")).toBeTruthy();
-    });
-
-    it("keeps the scope the reader chose across a remount", async () => {
-      await mountWorkspacePage();
-      openOverview();
-      await vi.waitFor(() => expect(scopeOut()).toBeTruthy());
-      scopeOut().click();
-      await vi.waitFor(() => expect(sectionNamed("Busy workspace")).toBeTruthy());
-      await vi.waitFor(async () => expect((await readUiRecord(uiAddress({ deviceId: "dev-1", entityId: "p1",
-        view: "agent-rail", kind: "overview-scope", sub: "workspace:ws-one" })))?.value).toEqual({ kind: "project" }));
-
-      rail.dispose();
-      document.body.innerHTML = bodyHtml;
-      rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
-        projectAgent: { projectId: "p1", entityId: "run-project" } }));
-      // The overview was what this page was left on, so it is what comes back.
-      await vi.waitFor(() => expect(sectionNamed("Busy workspace")).toBeTruthy());
-      expect(scopeOut()).toBeNull();
-    });
   });
 
   it("is one bubble per agent plus the one that adds another", async () => {
@@ -3224,16 +2732,16 @@ describe("the bubble strip", () => {
 describe("the strip's watched agents (#105)", () => {
   const stripIds = () => bubbles().filter((node) => node.dataset.bubble === "agent").map((node) => node.dataset.agent);
   const bubbleOf = (agentId) => railHost().querySelector(`[data-bubble="agent"][data-agent="${agentId}"]`);
-  const overviewRow = (agentId) => railHost().querySelector(`.rail-overview-row[data-overview-agent="${agentId}"]`);
   const threeAgents = (over = {}) => branchRow({ agents: [
     agent({ id: "ag-1", watched: true, ...over["ag-1"] }),
     agent({ id: "ag-2", ordinal: 2, watched: false, ...over["ag-2"] }),
     agent({ id: "ag-3", ordinal: 3, watched: false, name: "Third agent", ...over["ag-3"] }),
   ] });
-  const openFromOverview = async (agentId) => {
-    railHost().querySelector(".rail-overview-toggle").click();
-    await vi.waitFor(() => expect(overviewRow(agentId)).toBeTruthy());
-    overviewRow(agentId).click();
+  /** An unwatched agent has no bubble to press: the Agents menu and links
+   *  open it by naming it to a new mount. */
+  const openNamed = async (agentId, address = {}) => {
+    rail.dispose();
+    rail = mountAgentRail(railHost(), railAddress({ ...address, openAgentId: agentId, panelOpen: true }));
     await vi.waitFor(() => expect(bubbleOf(agentId)?.classList.contains("active")).toBe(true));
   };
 
@@ -3244,15 +2752,15 @@ describe("the strip's watched agents (#105)", () => {
 
   it("carries only the watched agents", async () => {
     payload = threeAgents();
-    await mountOverviewReady();
+    await mountReady();
     await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
     expect(railHost().querySelector('[data-bubble="add"]')).toBeTruthy();
   });
 
-  it("adds a marked bubble for an unwatched agent opened from the overview, and takes it away on leaving", async () => {
+  it("adds a marked bubble for an unwatched agent opened by name, and takes it away on leaving", async () => {
     payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
+    await mountReady();
+    await openNamed("ag-2");
     expect(stripIds()).toEqual(["ag-1", "ag-2"]);
     expect(bubbleOf("ag-2").classList.contains("rail-bubble-unwatched")).toBe(true);
     expect(bubbleOf("ag-2").getAttribute("aria-label")).toMatch(/Not watching$/);
@@ -3262,18 +2770,10 @@ describe("the strip's watched agents (#105)", () => {
     await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
   });
 
-  it("takes the temporary bubble away when the overview is what the reader goes to", async () => {
-    payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
-    railHost().querySelector(".rail-overview-toggle").click();
-    await waitForRailPaint(() => expect(stripIds()).toEqual(["ag-1"]));
-  });
-
   it("keeps an agent watched from its header on the strip after the reader leaves it", async () => {
     payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
+    await mountReady();
+    await openNamed("ag-2");
     pressWatch();
     await vi.waitFor(() => {
       expect(callsTo("conversation.watch")[0]?.params).toEqual({ entity_id: "run-3", agent_id: "ag-2" });
@@ -3288,7 +2788,7 @@ describe("the strip's watched agents (#105)", () => {
 
   it("keeps an agent unwatched from its header until the reader leaves it", async () => {
     payload = threeAgents({ "ag-2": { watched: true } });
-    await mountOverviewReady();
+    await mountReady();
     bubbleOf("ag-2").click();
     await waitForRailPaint(() => expect(watchItem()?.getAttribute("aria-checked")).toBe("true"));
     pressWatch();
@@ -3323,8 +2823,8 @@ describe("the strip's watched agents (#105)", () => {
 
   it("keeps Watch in the cache when the rail closes in the same turn", async () => {
     payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
+    await mountReady();
+    await openNamed("ag-2");
     const address = { deviceId: "dev-1", entityId: "run-3", kind: "row" };
     const watched = announced((hear) => subscribeCache(address, hear), async () => {
       const row = await readCached(address);
@@ -3347,8 +2847,8 @@ describe("the strip's watched agents (#105)", () => {
       ? new Promise((answer) => { answerWatch = () => answer({ agent_id: params.agent_id, watched: true }); })
       : originalCall(method, params)));
     payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
+    await mountReady();
+    await openNamed("ag-2");
     pressWatch();
     await vi.waitFor(() => expect(answerWatch).toBeTypeOf("function"));
 
@@ -3374,8 +2874,8 @@ describe("the strip's watched agents (#105)", () => {
       ? new Promise((answer) => { answerWatch = () => answer({ agent_id: params.agent_id, watched: true }); })
       : originalCall(method, params)));
     payload = threeAgents();
-    await mountOverviewReady();
-    await openFromOverview("ag-2");
+    await mountReady();
+    await openNamed("ag-2");
     pressWatch();
     await vi.waitFor(() => expect(answerWatch).toBeTypeOf("function"));
     rail.dispose();
@@ -3406,6 +2906,13 @@ describe("the strip's watched agents (#105)", () => {
 
   describe("the project's agent above the line", () => {
     const projectBubble = () => railHost().querySelector('[data-bubble="project"]');
+    /** The project's agent as the workspace page is handed it, named to open:
+     *  the mount the host makes when the Agents menu picks one. */
+    const openProjectAgentNamed = (agentId) => {
+      rail.dispose();
+      rail = mountAgentRail(railHost(), railAddress({ kind: "workspace", workspaceId: "ws-one",
+        projectAgent: { projectId: "p1", entityId: "run-project" }, openAgentId: agentId, panelOpen: true }));
+    };
     const mountWorkspace = async (projectWatched, moreProjectAgents = [], ready = () =>
       vi.waitFor(() => expect(bubbleOf("ag-one")?.classList.contains("active")).toBe(true))) => {
       payload = { kind: "workspace", workspace_id: "ws-one", entity_id: "run-one", project_id: "p1",
@@ -3453,14 +2960,11 @@ describe("the strip's watched agents (#105)", () => {
     it("leaves an unwatched project agent off the strip until it is opened, and takes it away on leaving", async () => {
       await mountWorkspace(false);
       await waitForRailPaint(() => {
-        expect(railHost().querySelector(".rail-overview-toggle")).toBeTruthy();
         expect(projectBubble()).toBeNull();
         expect(railHost().querySelector('.rail-sep')).toBeNull();
       });
 
-      railHost().querySelector(".rail-overview-toggle").click();
-      await vi.waitFor(() => expect(overviewRow("ag-project")).toBeTruthy());
-      overviewRow("ag-project").click();
+      openProjectAgentNamed("ag-project");
       await vi.waitFor(() => {
         expect(panel().querySelector(".rail-who-name").textContent).toBe("Project agent");
         expect(projectBubble()?.classList.contains("active")).toBe(true);
@@ -3478,9 +2982,7 @@ describe("the strip's watched agents (#105)", () => {
       await vi.waitFor(() => expect(projectBubble()).toBeTruthy());
       expect(projectBubble().classList.contains("rail-bubble-unwatched")).toBe(false);
 
-      railHost().querySelector(".rail-overview-toggle").click();
-      await vi.waitFor(() => expect(overviewRow("ag-helper")).toBeTruthy());
-      overviewRow("ag-helper").click();
+      openProjectAgentNamed("ag-helper");
       await vi.waitFor(() => {
         expect(panel().querySelector(".rail-who-name").textContent).toBe("Project helper");
         expect(projectBubble()?.classList.contains("active")).toBe(true);
@@ -3500,13 +3002,13 @@ describe("the strip's watched agents (#105)", () => {
         ? new Promise((answer) => { answerWatch = () => answer({ agent_id: params.agent_id, watched: true }); })
         : originalCall(method, params)));
       await mountWorkspace(false);
-      railHost().querySelector(".rail-overview-toggle").click();
-      await vi.waitFor(() => expect(overviewRow("ag-project")).toBeTruthy());
-      overviewRow("ag-project").click();
+      openProjectAgentNamed("ag-project");
       await vi.waitFor(() => {
         expect(projectBubble()?.classList.contains("rail-bubble-unwatched")).toBe(true);
         expect(watchItem()?.getAttribute("aria-checked")).toBe("false");
       });
+      // A roster read still on its way would answer over the press.
+      await flush();
 
       // The press moves the mark before the bridge answers; the answer is what
       // keeps the bubble once the reader leaves.
@@ -6732,7 +6234,7 @@ describe("creating an agent, before the daemon has answered for it", () => {
     expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "no room");
   });
 
-  it("leaves the overview a reader opened while the agent was being made when making it fails (#148)", async () => {
+  it("leaves the chat a reader opened while the agent was being made when making it fails (#148)", async () => {
     payload = agentless();
     await mount();
     let refuse = null;
@@ -6744,29 +6246,27 @@ describe("creating an agent, before the daemon has answered for it", () => {
         refuse = reject;
       });
     });
-    const overviewControl = () => railHost().querySelector('[data-bubble="overview"]');
-    const active = () => [...railHost().querySelectorAll(".rail-strip > .active")].map((one) => one.dataset.bubble);
+    const active = () => [...railHost().querySelectorAll(".rail-strip > .active")]
+      .map((one) => one.dataset.agent || one.dataset.bubble);
 
     await press("start here");
-    overviewControl().click();
+    // Someone else starts an agent here meanwhile, and the reader opens it.
+    await pushRow(branchRow({ agents: [agent({ id: "ag-2", ordinal: 2, watched: true })] }));
+    railHost().querySelector('[data-bubble="agent"][data-agent="ag-2"]').click();
     await flush();
-    expect(active()).toEqual(["overview"]);
-    expect(panel().dataset.body).toBe("overview");
+    expect(active()).toEqual(["ag-2"]);
 
     refuse(new Error("no room"));
     await flush();
 
     // The failure reports itself, and takes nothing the reader chose since.
     expect(notifyError).toHaveBeenCalledWith("Could not start the agent", "no room");
-    expect(active()).toEqual(["overview"]);
-    expect(panel().dataset.body).toBe("overview");
+    expect(active()).toEqual(["ag-2"]);
     expect(panel().getAttribute("aria-hidden")).toBe("false");
-    expect(panel().querySelector(".rail-overview-list")).toBeTruthy();
     expect(railHost().querySelector(".rail-newagent")).toBeNull();
-    expect(bubbles().map((bubble) => bubble.dataset.bubble)).toEqual(["ghost"]);
 
     // The draft is where the send left it: back in the chooser's box.
-    railHost().querySelector('[data-bubble="ghost"]').click();
+    railHost().querySelector('[data-bubble="add"], [data-bubble="ghost"]').click();
     await flush();
     expect(railHost().querySelector(".rail-newagent")).toBeTruthy();
     expect(composer().value).toBe("start here");
@@ -8979,7 +8479,7 @@ describe("every chat opening lands before reporting read (#472)", () => {
   });
 });
 
-it("re-reports the now-safe tail after returning from overview to the same conversation", async () => {
+it("re-reports the now-safe tail after returning from the new chat to the same conversation", async () => {
   const attention = Array.from({ length: 120 }, (_, index) => index + 1);
   const items = attention.map((sequence) => ({ type: "message", data: {
     sequence, id: `hidden-probe-${sequence}`, role: "agent", body: `message ${sequence}`,
@@ -9016,7 +8516,7 @@ it("re-reports the now-safe tail after returning from overview to the same conve
     expect(cursor).toBe(60);
     expect(reports[1]).toEqual({ read: 60, floor: 1, hiddenBelow: false, cursor: 60 });
     await pushRow({ ...payload, agents: [agent({ unread_count: 60, unread_reason: "agent_message", read_through_sequence: 60 })] });
-    railHost().querySelector('[data-bubble="overview"]').click();
+    railHost().querySelector('[data-bubble="add"]').click();
     await flush();
     expect(railHost().querySelector(".thread-items")).toBeNull();
     viewportThrough = Infinity;

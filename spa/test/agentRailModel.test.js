@@ -286,14 +286,6 @@ describe("the bubble strip", () => {
     expect(types("task")).not.toContain("add");
   });
 
-  it("marks no bubble of its own while the chat overview is the selection", () => {
-    const bubbles = railBubbles({ agents: [agent()], selectedId: "ag-1", kind: "workspace", selectedKind: "overview" });
-    expect(bubbles.map((bubble) => [bubble.type, bubble.active])).toEqual([
-      ["agent", false],
-      ["add", false],
-    ]);
-  });
-
   it("marks the add bubble as the open conversation", () => {
     const bubbles = railBubbles({ agents: [agent()], selectedId: "ag-1", kind: "workspace", selectedKind: "add" });
     expect(bubbles.map((bubble) => [bubble.type, bubble.active])).toEqual([
@@ -342,13 +334,12 @@ describe("the strip's watched agents (#105)", () => {
     expect(bubbles[1].title).toMatch(/Not watching$/);
   });
 
-  it("drops the temporary bubble once the overview or the + is what is open", () => {
-    expect(strip({ selectedId: "ag-2", selectedKind: "overview" }).map(([, id]) => id)).not.toContain("ag-2");
+  it("drops the temporary bubble once the + is what is open", () => {
     expect(strip({ selectedId: "ag-2", selectedKind: "add" }).map(([, id]) => id)).not.toContain("ag-2");
   });
 
   it("keeps the + and no ghost on a work item whose agents are all unwatched", () => {
-    const quiet = railBubbles({ agents: [agent({ watched: false })], selectedId: null, selectedKind: "overview", kind: "workspace" });
+    const quiet = railBubbles({ agents: [agent({ watched: false })], selectedId: null, selectedKind: "add", kind: "workspace" });
     expect(quiet.map((bubble) => bubble.type)).toEqual(["add"]);
   });
 

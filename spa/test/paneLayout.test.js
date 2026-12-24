@@ -1182,17 +1182,6 @@ describe("the conversation panel in its host", () => {
   });
 });
 
-// #148: the overview is a body of the one conversation panel, so its bounds
-// are the panel's at every width and in both layouts — there is no rule of its
-// own left to drift from them.
-describe("the agent overview's bounds", () => {
-  it("has no box of its own: nothing lays the rail or a second panel out for it", () => {
-    const selectors = cssRules().map((rule) => rule.selector);
-    expect(selectors.filter((selector) => /rail-overview-content|#agent-rail\.rail-overview\b/.test(selector))).toEqual([]);
-    expect(declaration(baseRule(".rail-overview-list").body, "flex")).toBe("1 1 auto");
-  });
-});
-
 describe("the collapsed toolbar's clearance", () => {
   // The clearance accounts for the toggle's left offset, width, and the gap
   // before toolbar content without reserving room for removed branding.

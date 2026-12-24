@@ -26,9 +26,9 @@ it("lists every project and workspace on every device with its own route", () =>
 
 it("tells projects of one name apart by device, on their workspaces too", () => {
   const { projects, workspaces } = globalDestinations(catalog());
-  expect(keyed(projects).get("one/p").projectContext).toBe("Workshop");
-  expect(keyed(projects).get("two/p").projectContext).toBe("Laptop");
-  expect(keyed(workspaces).get("two/w")).toMatchObject({ projectName: "Build", projectContext: "Laptop" });
+  expect(keyed(projects).get("one/p")).toMatchObject({ shownDevice: "Workshop", projectContext: "" });
+  expect(keyed(projects).get("two/p")).toMatchObject({ shownDevice: "Laptop", projectContext: "" });
+  expect(keyed(workspaces).get("two/w")).toMatchObject({ projectName: "Build", shownDevice: "Laptop" });
 });
 
 it("tells projects of one name on one device apart by environment", () => {

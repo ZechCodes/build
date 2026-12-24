@@ -85,7 +85,7 @@ describe("global search", () => {
 
   it("tells apart projects and workspaces of the same name by device, and opens each on its own", () => {
     const { rows } = search({ query: "build", tab: "projects" }).sections[0];
-    expect(rows.map((row) => [row.context, row.target.deviceId]).sort()).toEqual([["Laptop", "two"], ["Workshop", "one"]]);
+    expect(rows.map((row) => [row.device, row.target.deviceId]).sort()).toEqual([["Laptop", "two"], ["Workshop", "one"]]);
     const laptop = search({ query: "inbox laptop", tab: "workspaces" }).sections[0].rows;
     expect(laptop.map((row) => row.target.key)).toEqual(["two/w2"]);
     expect(laptop[0].hash).toContain("two");

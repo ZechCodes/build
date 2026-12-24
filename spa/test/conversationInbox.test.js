@@ -48,7 +48,7 @@ it("lists every device's conversations under one header and opens the row that w
   update();
   expect(names("#group-unread").sort()).toEqual(["Rail fix", "Wave"]);
   expect(document.querySelector("#inbox-header .inbox-title").textContent.trim()).toBe("Inbox");
-  expect(document.querySelector("#group-unread .conversation-context").textContent).toMatch(/^(Build|Surf) · main$/);
+  expect(document.querySelector("#group-unread .conversation-context").textContent).toMatch(/^(Build Laptop|Surf Server) · main$/);
   document.querySelector("#group-unread .conversation-row button").click();
   expect(calls.open).toHaveBeenCalledWith(expect.objectContaining({ kind: "chat", route: expect.any(Object), deviceId: expect.any(String) }));
 });
@@ -86,7 +86,7 @@ it("shows the conversations of every chosen device and project, and counts each 
   toggleFilter("project", "server/project-1");
   toggleFilter("project", "laptop/project-1");
   expect(names("#group-unread").sort()).toEqual(["Rail fix", "Wave"]);
-  expect(chosenLabel("project")).toBe("Surf & 1 more");
+  expect(chosenLabel("project")).toBe("Surf · Server & 1 more");
   expect(badge.textContent).toBe("2");
   toggleFilter("project", "server/project-1");
   expect(names("#group-unread")).toEqual(["Rail fix"]);
@@ -98,8 +98,8 @@ it("drops only the project filters that the chosen devices do not offer", () => 
   toggleFilter("project", "laptop/project-1");
   toggleFilter("project", "server/project-1");
   toggleFilter("device", "server");
-  expect(chosenLabel("project")).toBe("Surf");
-  expect(offered("project")).toEqual(["Surf"]);
+  expect(chosenLabel("project")).toBe("Surf · Server");
+  expect(offered("project")).toEqual(["Surf Server"]);
   expect(names("#group-unread")).toEqual(["Wave"]);
 });
 

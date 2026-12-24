@@ -204,7 +204,7 @@ describe("the project selector's menu", () => {
     expect(projectMenuModel({ projects: [on("dev-1", { id: "p9" })], projectKey: "dev-1/p9" })).toEqual([
       // `offline: false` always: the toolbar lists projects to go to, not
       // machines to worry about, so it never asks which of them are away.
-      { key: "dev-1/p9", id: "p9", deviceId: "dev-1", name: "p9", deviceName: null, clash: false, offline: false, current: true, unreadCount: 0 },
+      { key: "dev-1/p9", id: "p9", deviceId: "dev-1", name: "p9", deviceName: null, shownDevice: "", offline: false, current: true, unreadCount: 0 },
     ]);
   });
 });

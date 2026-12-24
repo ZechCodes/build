@@ -427,6 +427,22 @@ describe("chat controller ownership", () => {
     expect(firstMount.writeAttachments([{ name: "old", status: "ready" }])).toBe(false);
     expect(controller.readAttachments()).toEqual([{ name: "new", status: "ready" }]);
   });
+
+  it("lets a composer change the files it has read, and refuses once newer ones arrive", () => {
+    const controller = createRepository().controller(address());
+    const composer = controller.bindDraft();
+    controller.writeAttachments([{ name: "carried", status: "failed" }]);
+    expect(composer.readAttachments()).toEqual([{ name: "carried", status: "failed" }]);
+    expect(composer.writeAttachments([{ name: "carried", status: "ready" }])).toBe(true);
+
+    controller.writeAttachments([{ name: "newer", status: "ready" }]);
+    expect(composer.writeAttachments([])).toBe(false);
+    expect(controller.readAttachments()).toEqual([{ name: "newer", status: "ready" }]);
+
+    expect(composer.readAttachments()).toEqual([{ name: "newer", status: "ready" }]);
+    expect(composer.writeAttachments([])).toBe(true);
+    expect(controller.readAttachments()).toEqual([]);
+  });
 });
 
 describe("per-agent model choices", () => {

@@ -480,7 +480,7 @@ const sourceFingerprintParts = {
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
-  "core/chatRepository.js": ["6190a2d5", "a5923e27", "a092d306", "8ccf8b0d", "3ad089e3", "c5b7e055", "accbf9bc", "1489feef"],
+  "core/chatRepository.js": ["93728542", "22987df8", "e9c4771a", "de40a261", "83c83287", "39c80227", "035531e4", "9deadc59"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.

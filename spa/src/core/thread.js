@@ -3200,9 +3200,15 @@ export function wireThreadComposer(root, {
   };
   const fitToText = autoGrow(input);
   const expansion = mountThreadExpansion(root, input, fitToText);
+  /** A send that owns the draft has already cleared it. Clearing it again would
+   *  count as a newer edit, and a refused message could not be put back. */
+  const clearTray = () => {
+    if (submissionOwnsDraft) tray?.replaceDraft(readAttachments?.() || []);
+    else tray?.clear();
+  };
   voice = voiceOptions && mountVoiceMessage(root, {
     ...voiceOptions, inputId: ids.input, noun: "message", upload,
-    tray: () => tray,
+    tray: () => tray && { ...tray, clear: clearTray },
     deliver: (files) => onSubmit("", files, { standalone: true }),
     onChange: () => paintAction(),
   });
@@ -3231,7 +3237,7 @@ export function wireThreadComposer(root, {
     if (!submissionOwnsDraft) writeDraft("");
     input.value = "";
     fitToText();
-    tray?.clear();
+    clearTray();
   };
 
   const sendDraft = () => {
@@ -3242,7 +3248,7 @@ export function wireThreadComposer(root, {
       if (submissionOwnsDraft) {
         input.value = readDraft();
         fitToText();
-        tray?.replaceDraft(readAttachments?.() || []);
+        clearTray();
       } else if (input.value === words) clearDraft();
     }) : clearDraft();
   };

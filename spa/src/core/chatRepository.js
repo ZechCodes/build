@@ -407,8 +407,6 @@ class ChatController {
   #joining = false;
   #joinListeners = new Set();
   #joinPaint = null;
-  /** The attachment revisions the join moved between. */
-  #joinedFiles = {};
   #draftOwner;
   #bodyParts = [];
   #bodyOffset = 0;
@@ -596,7 +594,6 @@ class ChatController {
     const pending = this.#joinPaint;
     if (!pending || (saved.appliedDraftEdits?.[this.#draftOwner] || 0) < pending.sequence) return;
     this.#joinPaint = null;
-    this.#joinedFiles = { from: before.attachmentRevision, to: this.#draft.attachmentRevision };
     const bothHeldFiles = Boolean(before.attachments.length && this.#draft.attachments.length > before.attachments.length);
     for (const listener of pending.listeners) listener({ before: before.body, body: this.#draft.body, bothHeldFiles });
   }
@@ -715,11 +712,9 @@ class ChatController {
 
   #updateMovedDraft(parts, attachments, viewing_context, secrets = this.#draft.secrets) {
     this.#bodyParts = parts;
-    const from = this.#draft.attachmentRevision;
-    const to = from + Number(JSON.stringify(storedAttachments(this.#draft.attachments)) !== JSON.stringify(storedAttachments(attachments)));
-    this.#joinedFiles = { from, to };
+    const attachmentRevision = this.#draft.attachmentRevision + Number(JSON.stringify(storedAttachments(this.#draft.attachments)) !== JSON.stringify(storedAttachments(attachments)));
     this.#draft = { ...this.#draft, body: parts.map(part => part.text).join(""), attachments, viewing_context, secrets,
-      revision: this.#draft.revision + 1, attachmentRevision: to };
+      revision: this.#draft.revision + 1, attachmentRevision };
     this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
   }
 
@@ -744,10 +739,10 @@ class ChatController {
       readDraft: () => this.readDraft().body,
       writeDraft: (body) => this.writeDraft({ body }),
       writeDraftInput: (body, selection) => this.writeDraft({ body }, selection),
-      // A tray that reads the joined files is the one to write them next.
+      // A tray shows what it reads, so it may write over that. Files that
+      // arrive after its last read, such as another tab's, are not its to replace.
       readAttachments: () => {
-        const { from, to } = this.#joinedFiles;
-        if (expectedAttachmentRevision === from) expectedAttachmentRevision = to;
+        expectedAttachmentRevision = this.#draft.attachmentRevision;
         return this.readAttachments();
       },
       writeAttachments: (attachments) => {

@@ -8,7 +8,7 @@ import { mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 const modules = {
   ...hostedLayoutModule,
   contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
-  recovery: "src/core/scopedSyncRuntime.js",
+  recovery: "src/core/scopedSyncRuntime.js", store: "src/core/localUiStore.js",
 };
 
 const message = (body, sequence = 1) => ({ type: "message", data: {
@@ -18,12 +18,14 @@ const message = (body, sequence = 1) => ({ type: "message", data: {
 const SECRET_CAPABILITIES = ["message_context", "secrets.attachments", "secrets.sealedUpload", "secrets.metadataEvents"];
 
 async function installFixture({ records, before, version, changed, reverse, ownsSync = true, secretDraft, secretCapabilities = [] }) {
-  const { app, cache, contexts, events, recovery, rail } = window.__layoutModules;
+  const { app, cache, contexts, events, recovery, rail, store } = window.__layoutModules;
   const deviceId = "fixture-device";
   const entityId = "owner-1", projectId = "proj-1", workspaceId = "workspace-1";
   const thread = { deviceId, entityId, kind: "thread", sub: "agent-1" };
   const row = { deviceId, entityId, kind: "row" };
-  const devices = [{ id: deviceId, name: "Fixture device", status: "online" }];
+  const devices = [{ id: deviceId, name: "Fixture device", status: "online",
+    // The synthetic X25519 base point: enough to seal a secret to.
+    transport_public_key_b64: "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }];
   Object.assign(app.App, { devices, selectedDeviceId: deviceId, gated: false });
   const calls = [];
   let server;
@@ -32,6 +34,8 @@ async function installFixture({ records, before, version, changed, reverse, owns
   let holdRoster = false;
   let postGate;
   let postError;
+  let secretsMade = 0;
+  const usesSecrets = secretCapabilities.length > 0;
   function bridgeFor(version, changed) {
     let current = changed ? "thread-2" : "thread-1";
     let revision = changed ? "2" : "1";
@@ -84,6 +88,13 @@ async function installFixture({ records, before, version, changed, reverse, owns
         if (postError) throw postError;
         return { posted_sequence: receivedAt };
       }
+      if (method === "secrets.create") {
+        if (params.scope.generation !== current) throw new Error("stale_generation");
+        secretsMade += 1;
+        return { secret_id: `sec_again_${secretsMade}`, request_id: params.request_id, name: params.name, ttl_seconds: params.ttl_seconds,
+          grant: params.grant, scope: params.scope, created_at: 2, attached_at: null, expires_at: null, revoked_at: null,
+          revision: 1, status: "staged" };
+      }
       if (method === "thread.attach") {
         return { path: `uploads/${params.thread_id}/${params.filename}`, name: params.filename, size: 3, mime: "text/plain" };
       }
@@ -99,7 +110,7 @@ async function installFixture({ records, before, version, changed, reverse, owns
       contexts.adoptBridgeSelection(context, selection, adapter);
       return adapter;
     } });
-    if (secretDraft) contexts.contextFor(deviceId).chatRepository.configureCapabilities({ api_version: version, capabilities: secretCapabilities });
+    if (usesSecrets) contexts.contextFor(deviceId).chatRepository.configureCapabilities({ api_version: version, capabilities: secretCapabilities });
     await recovery.captureScopedSync(deviceId);
   };
   if (!(await cache.readCached(thread))) {
@@ -124,8 +135,9 @@ async function installFixture({ records, before, version, changed, reverse, owns
   const mountedRail = rail.mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "workspace", deviceId, projectId, workspaceId, entityId, openAgentId: "agent-1",
     hosted: true, call: (method, params) => server.call(method, params),
-    ...(secretDraft ? { chatRepository, secretMetadataCache, cacheScope } : {}),
+    ...(usesSecrets ? { chatRepository, secretMetadataCache, cacheScope } : {}),
   });
+  const heldChat = () => chatRepository.controller({ entityId, agentId: "agent-1", conversationId: "agent-1" });
   window.chatFixture = { calls, connect, releasePage: () => pageGate.resolve(), releaseRoster: () => rosterGate.resolve(),
     blockPosts: () => { postGate = Promise.withResolvers(); },
     releasePosts: () => { postGate?.resolve(); postGate = null; },
@@ -146,6 +158,11 @@ async function installFixture({ records, before, version, changed, reverse, owns
     },
     pending: async () => ((await cache.readCanonicalCached(thread))?.value?.items || [])
       .filter(({ data }) => data.local_post).map(({ data }) => data.body),
+    async savedDraft() {
+      const saved = (await store.readUiRecord(chatRepository.draftAddress(heldChat().identity)))?.value;
+      return { body: saved?.body, attachments: saved?.attachments.map(({ name, status }) => `${name} ${status}`) };
+    },
+    heldAttachments: () => heldChat().readAttachments().map(({ name }) => name),
     read: async () => ({
     roster: (await cache.readCached(row))?.value?.agents[0]?.thread_id,
     window: (await cache.readCached(thread))?.value?.thread_id,
@@ -371,6 +388,11 @@ const removeSecret = async (page) => {
   await secretToAttachAgain(page).click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
 };
+/** The draft's own save clears the hint, so a press just before it is repeated. */
+const expectSecretRefusal = (page) => expect.poll(async () => {
+  await page.locator("#railsend").click();
+  return page.locator("#railhint").textContent();
+}).toBe("Attach API_KEY again or remove it.");
 const secretPosts = (page) => page.evaluate(() => window.chatFixture.calls.filter(({ method }) => method === "thread.post")
   .map(({ params }) => [params.body, params.thread_id, params.secret_ids || []]));
 
@@ -382,8 +404,7 @@ it.each(["Use the key I attached", ""])("asks for a drafted secret again before 
     expect(await draft(page).inputValue()).toBe(body);
     await draft(page).press("End");
     await page.keyboard.insertText("!");
-    await page.locator("#railsend").click();
-    await expect.poll(() => page.getByText("Attach API_KEY again or remove it.", { exact: true }).isVisible()).toBe(true);
+    await expectSecretRefusal(page);
     expect(await secretPosts(page)).toEqual([]);
     await removeSecret(page);
     await page.locator("#railsend").click();
@@ -404,9 +425,163 @@ it("asks for an old message's secret again when it is edited in the current thre
     await deliveryActions(page).getByRole("button", { name: "Edit" }).click();
     await expect.poll(() => draft(page).inputValue()).toBe("Use the key I attached");
     await secretToAttachAgain(page).waitFor({ timeout: 5000 });
-    await page.locator("#railsend").click();
-    await expect.poll(() => page.getByText("Attach API_KEY again or remove it.", { exact: true }).isVisible()).toBe(true);
+    await expectSecretRefusal(page);
     expect(await secretPosts(page)).toEqual(original);
+    await attachSecret(page);
+    await expect.poll(() => secretToAttachAgain(page).count()).toBe(0);
+    await page.locator("#railsend").click();
+    await expect.poll(() => secretPosts(page)).toEqual([...original, ["Use the key I attached", "thread-2", ["sec_again_1"]]]);
+  });
+}, 90_000);
+
+const NOTES = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("abc") };
+const NEWER = { ...NOTES, name: "newer.txt" };
+const fileChip = (page, name = "notes.txt") => page.locator(`#agent-rail .composer-chip[data-composer-tip="${name}"]`);
+const pressSend = (page) => page.locator("#railsend").click();
+const savedDraft = (page) => page.evaluate(() => window.chatFixture.savedDraft());
+const savedAttachments = async (page) => (await savedDraft(page)).attachments;
+const sent = (page) => page.evaluate(() => window.chatFixture.calls.filter(({ method }) => method === "thread.post")
+  .map(({ params }) => [params.body, params.thread_id, (params.attachments || []).map(({ path }) => path), params.secret_ids || []]));
+
+async function typeMore(page, words) {
+  await draft(page).press("End");
+  await page.keyboard.insertText(words);
+}
+
+async function attachSecret(page) {
+  await page.locator("#agent-rail .composer-attach .caret").click();
+  await page.locator('[data-action="secret"]').click();
+  await page.locator("#secret-key").fill("API_KEY");
+  await page.locator("#secret-value").fill("synthetic-browser-value");
+  await page.locator("[data-secret-submit]").click();
+  await page.locator(".modal-secret").waitFor({ state: "detached" });
+}
+
+async function attachFile(page, file = NOTES) {
+  await page.locator('#agent-rail .composer input[type="file"]').setInputFiles(file);
+  await fileChip(page, file.name).and(page.locator(".ready")).waitFor({ timeout: 5000 });
+}
+
+async function removeChip(page, chip) {
+  await chip.click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(() => chip.count()).toBe(0);
+}
+
+/** A draft with one attachment that a repair has carried to thread-2. */
+const REPAIRED = {
+  secret: { chip: secretToAttachAgain, mounted: { secretCapabilities: SECRET_CAPABILITIES },
+    begin: (page, basePath) => mountSecretDraft(page, basePath, "Use this") },
+  file: { chip: (page) => fileChip(page).and(page.locator(".failed")), mounted: {},
+    async begin(page, basePath) {
+      await mountChat(page, basePath, "3.61.0", false);
+      await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
+      await draft(page).fill("Use this");
+      await attachFile(page);
+    } },
+};
+
+async function beginRepaired(kind, page, basePath) {
+  await REPAIRED[kind].begin(page, basePath);
+  await advanceThread(page);
+  const chip = REPAIRED[kind].chip(page);
+  await chip.waitFor({ timeout: 5000 });
+  return chip;
+}
+
+async function reloadChat(page, basePath, version = "3.61.0", changed = true, options = {}) {
+  await page.reload();
+  await mountChat(page, basePath, version, changed, false, true, options);
+  await expect.poll(() => (changed ? currentHistory(page) : originalHistory(page)).isVisible()).toBe(true);
+}
+
+it("sends a secret attached again after a repair to the current thread", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const leftBehind = await beginRepaired("secret", page, basePath);
+    await attachSecret(page);
+    await expect.poll(() => leftBehind.count()).toBe(0);
+    await typeMore(page, " now");
+    expect(await leftBehind.count()).toBe(0);
+    await pressSend(page);
+    await expect.poll(() => sent(page)).toEqual([["Use this now", "thread-2", [], ["sec_again_1"]]]);
+  });
+}, 90_000);
+
+it.each(["secret", "file"])("keeps a %s removed after a repair out of the draft while typing", async (kind) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const chip = await beginRepaired(kind, page, basePath);
+    await removeChip(page, chip);
+    await typeMore(page, " now");
+    await expect.poll(() => savedAttachments(page)).toEqual([]);
+    expect(await chip.count()).toBe(0);
+    await pressSend(page);
+    await expect.poll(() => sent(page)).toEqual([["Use this now", "thread-2", [], []]]);
+  });
+}, 90_000);
+
+it.each(["secret", "file"])("keeps a %s removed after a repair out of the draft across a reload", async (kind) => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await removeChip(page, await beginRepaired(kind, page, basePath));
+    await expect.poll(() => savedAttachments(page)).toEqual([]);
+    await reloadChat(page, basePath, "3.61.0", true, REPAIRED[kind].mounted);
+    await expect.poll(() => draft(page).inputValue()).toBe("Use this");
+    expect(await REPAIRED[kind].chip(page).count()).toBe(0);
+    await pressSend(page);
+    await expect.poll(() => sent(page)).toEqual([["Use this", "thread-2", [], []]]);
+  });
+}, 90_000);
+
+it("keeps a file attached again after a repair across a reload", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await (await beginRepaired("file", page, basePath)).click();
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await fileChip(page).and(page.locator(".ready")).waitFor({ timeout: 5000 });
+    await expect.poll(() => savedAttachments(page)).toEqual(["notes.txt ready"]);
+    await reloadChat(page, basePath);
+    await fileChip(page).and(page.locator(".ready")).waitFor({ timeout: 5000 });
+    await pressSend(page);
+    await expect.poll(() => sent(page)).toEqual([["Use this", "thread-2", ["uploads/thread-2/notes.txt"], []]]);
+  });
+}, 90_000);
+
+async function reloadWithSavedFile(page, basePath) {
+  await REPAIRED.file.begin(page, basePath);
+  await expect.poll(() => savedAttachments(page)).toEqual(["notes.txt ready"]);
+  await reloadChat(page, basePath, "3.61.0", false);
+  await fileChip(page).waitFor({ timeout: 5000 });
+}
+
+it("does not send a saved file removed after a reload", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await reloadWithSavedFile(page, basePath);
+    await removeChip(page, fileChip(page));
+    await typeMore(page, " now");
+    await expect.poll(() => savedAttachments(page)).toEqual([]);
+    expect(await fileChip(page).count()).toBe(0);
+    await pressSend(page);
+    await expect.poll(() => sent(page)).toEqual([["Use this now", "thread-1", [], []]]);
+  });
+}, 90_000);
+
+it("keeps a file another tab attached when this tab removes the one it still shows", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    const url = page.url();
+    await reloadWithSavedFile(page, basePath);
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await mountChat(other, basePath, "3.61.0", false, false, false);
+    await fileChip(other).waitFor({ timeout: 5000 });
+    await removeChip(other, fileChip(other));
+    await attachFile(other, NEWER);
+    await expect.poll(() => savedAttachments(page)).toEqual(["newer.txt ready"]);
+    await expect.poll(() => page.evaluate(() => window.chatFixture.heldAttachments())).toEqual(["newer.txt"]);
+
+    await page.bringToFront();
+    await removeChip(page, fileChip(page));
+    await typeMore(page, " now");
+    await fileChip(page, "newer.txt").waitFor({ timeout: 5000 });
+    await expect.poll(() => savedDraft(page)).toEqual({ body: "Use this now", attachments: ["newer.txt ready"] });
+    expect(await fileChip(other, "newer.txt").count()).toBe(1);
   });
 }, 90_000);
 

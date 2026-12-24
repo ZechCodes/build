@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { columns, comment, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 
-const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js" };
+const modules = { chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", support: "src/core/taskChecklistSupport.js" };
 const DEVICE = "chat-device", PROJECT = "chat-project", TASK = "chat-task", PROJECT_KEY = `${DEVICE}|${PROJECT}`;
 const AGENT = { kind: "agent", agent_id: "chat-agent" };
 const STYLES = `html, body { height:100%; margin:0; } #frame { display:flex; height:100vh; }
@@ -45,13 +45,14 @@ async function openChat(page, basePath, { width = 0, record }) {
   await page.evaluate(async ({ ids, header, record, feed, columns }) => {
     document.body.dataset.layout = header === "compact" ? "two" : "workspace";
     document.body.dataset.panelFace = "detail";
-    const { chat, tracker } = window.__layoutModules;
+    const { chat, tracker, support } = window.__layoutModules;
     await tracker.writeTasksRecord(ids.DEVICE, ids.PROJECT, tracker.tasksRecord([record.task], columns));
     await tracker.writeTaskRecord(ids.DEVICE, ids.PROJECT, ids.TASK, record);
+    await support.rememberTaskChecklistSupport(ids.DEVICE, { tasks: { bodyPrecondition: true } });
     window.__chat = chat.mountTaskChat(document.querySelector("#task-chat"), {
       deviceId: ids.DEVICE, projectId: ids.PROJECT, projectKey: ids.PROJECT_KEY, taskId: ids.TASK,
       callRpc: (method) => (/^tasks\.(get|update)$/.test(method) ? new Promise(() => {}) : Promise.resolve({})),
-      feed: () => feed, header, backLabel: "Inbox",
+      feed: () => feed, header, hosted: true, backLabel: "Inbox",
     });
   }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: width ? "compact" : "single", record, feed, columns: columns() });
   await page.locator("[data-task-chat-message]:not([hidden]) .task-page-body").waitFor();
@@ -98,6 +99,7 @@ it.each([["390", PHONE, 0], ["1280", DESKTOP, 560]])("opens its menus over the c
     await expect.poll(() => page.locator("[data-task-status-chip]").getAttribute("aria-label")).toBe("Status: In review");
     await page.locator("[data-task-more]").click();
     await captureLayout(page, `task-chat-more-${name}.png`);
+    expect(await onTop(page, '[data-action="edit-body"]')).toBe(true);
     expect(await onTop(page, '[data-action="copy-link"]')).toBe(true);
     await page.locator('[data-action="info"]').click();
     await captureLayout(page, `task-chat-info-${name}.png`);

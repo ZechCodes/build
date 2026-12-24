@@ -105,7 +105,7 @@ it("loads no Mermaid runtime for ordinary markdown and rejects hostile transient
       await page.waitForSelector(".md-mermaid-error");
       expect(await page.locator("pre").isVisible()).toBe(true);
       expect(await page.locator("code").textContent()).toBe(`${source}\n`);
-      expect(await page.locator("main svg, main img, .md-mermaid-measure").count()).toBe(0);
+      expect(await page.locator("main svg:not(.copy-button > svg), main img, .md-mermaid-measure").count()).toBe(0);
     }
     // A valid render exercises the measurement path under the same observer.
     await page.evaluate(() => window.__setDiagram("flowchart LR\nA-->B"));

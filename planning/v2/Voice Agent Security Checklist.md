@@ -4,9 +4,10 @@ For #1886 and the [voice agent plan](<Voice Agent Plan.md>). Recorded attachment
 [own checklist](<Voice Messages Security Checklist.md>). Terminal admission is a
 [precedent](<Terminal WebSocket Security Checklist.md>), with separate evidence.
 
-**Unscored.** On 2026-12-24 Zech chose to ship voice in production as experimental and off by default,
-with the [gaps below](#still-to-show) open. The plan had been to require 100/100 before wider activation.
-Award ten points per demonstrated control on the release candidate. Record an unsupported path's
+**Unscored.** Award ten points per demonstrated control on the release candidate. The plan requires
+100/100 before wider activation. On 2026-12-24 Zech agreed to ship voice in the 2026-12-26 production
+release, as experimental and off by default, with the security checklist unfinished (#1960). The
+[gaps below](#still-to-show) are still open. Record an unsupported path's
 refusal only for that path.
 
 The inference operator can hear speech and read shared context. On hosted HTTPS, Cloudflare can read
@@ -46,8 +47,7 @@ sessions, preserve accepted actions and repeat failed tests after fixes.
 ## Results so far
 
 First recorded on 24 December 2026 for V6 (#1895), which holds the runs and timings, and brought up to
-date that evening for the release (#1961). **Still unscored, and not 100/100.** Zech chose that day to
-ship voice as experimental and off by default anyway. Browser runs used desktop Chromium.
+date that evening for the release (#1961). **Still unscored, and not 100/100.** Browser runs used desktop Chromium.
 
 "Seen on" is the commit a result was seen on. "Built since" lists later work, which has
 its own tests. The older results were **not repeated on it** unless the row says so. "Carried over"
@@ -55,7 +55,7 @@ means an earlier task's result that V6 did not rerun.
 
 | # | State | Seen on | Built since |
 | --- | --- | --- | --- |
-| 1 | **Isolation closed** by Zech's decision of 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS): programs under the bridge's own account are trusted. A [private socket](#private-socket-1935) keeps out other accounts. Both opt-ins, unsafe files and a model that is still starting are covered. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files, on dev. `8bf987ed4`: private socket, with a stand-in server. | `84cb94fbd`: the decision, in words only. `a01faf36b` (#1962): voice allowed in production builds, still behind both opt-ins. App tests show a production build with voice off opens nothing and asks for no microphone. The bridge's own tests for this were still waiting to run when this was written (#1962). |
+| 1 | **Isolation closed** by Zech's decision of 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS): programs under the bridge's own account are trusted. A [private socket](#private-socket-1935) keeps out other accounts. Both opt-ins, unsafe files and a model that is still starting are covered. | `2ecf787b6`: model starting. `0bc81ecff`: both opt-ins and unsafe files, on dev. `8bf987ed4`: private socket, with a stand-in server. | `84cb94fbd`: the decision, in words only. `a01faf36b` (#1962): voice allowed in production builds, still behind both opt-ins. App tests show a production build with voice off opens nothing and asks for no microphone. Bridge tests show a production bridge reads `voice.json` under the same checks as dev, and logs nothing when there isn't one. |
 | 2 | Partly shown. Works over direct WebRTC in the app, and over TURN in bridge tests only. Wrong, replayed and replaced sessions are refused. | `00595a795`: direct, one run with the real model. `0bc81ecff`: TURN and refusals. | `814a2df0c` (#1943): a failed first direct attempt gets its second try, which had been lost. Its browser check on a local network has not been run. |
 | 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | `0bc81ecff`: tickets, scopes and frames. `2ecf787b6`: certificates. | Nothing that adds evidence. |
 | 4 | Partly shown. Over HTTPS in the desktop app, voice survives token refresh and ends on sign-out, device revocation and account suspension. Over WebRTC, disabling the account, removing its membership or revoking the bridge's device now makes the bridge end the connection, and voice with it. This is shown in automated tests, not with live voice. | `85bc57220` (#1916): the desktop runs, carried over. | `64f461903` (#1929): the server refuses a disabled account. `c9cba6642` (#1929): the bridge ends its WebRTC connections on that refusal, or after an hour without an accepted heartbeat. |
@@ -64,7 +64,7 @@ means an earlier task's result that V6 did not rerun.
 | 7 | Partly shown. The cycle test passes on HTTPS and WebRTC, within every proposed limit. So do 250 mutes and unmutes in one session, on HTTPS. | `7febf0232`: HTTPS and the 250 mutes. `0bc81ecff`: WebRTC, before #1937 changed how the microphone reopens. | Nothing that adds evidence. |
 | 8 | Partly shown. Always, Ask and Never are covered in unit tests, and so are "this agent" and "this project" when the page changes mid-request. A name written like a command is passed to the model as data, but whether the real model ever obeys one has not been shown. | `9719c84e6`: Always, Ask and Never. | `fc8c250a2` (#1934): a notice when speaking cancels a confirmation. `a3b66bd58` and `a69225a4e` (#1941): "this agent" and "this project". `b2fae5832` and `165a83b75` (#1945): messages to agents work, and are reported as what happened. `4d64e08b0` and `2f5214d44` (#1950): only a request the user has heard can be answered. |
 | 9 | Partly shown. A task asked for as voice drops is filed once, also after a reload. | `2ecf787b6`: the drop and reload. `9719c84e6`: the bridge's own race and restart tests. | `165a83b75` (#1945): a refused message is reported as not sent. `88f4a457c` (#1950): reading and answering tasks works over HTTPS. `57818f693` and `677775978` (#1949): a review is sent without repeating a comment whose outcome is unknown. |
-| 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. | `2ecf787b6`, before the starting map. | `062c1d43e` and `e66238ff4` (#1941): device, environment and project names go to the model as a session starts, only while Look things up is Always. `a3b66bd58` (#1941): refusals stop listing device names on Ask or Never. Unit tests cover both. |
+| 10 | Partly shown. The sentinel search is clean in browser storage, console and network records and in the bridge's logs. One live EdgeIn service's log, about 16 hours old and covering Zech's own sessions, held no speech, transcripts, tool calls or names, and no sound or transcript files had been written in its folder. That was checked by reading, not with a planted marker. | `2ecf787b6`, before the starting map. The model's log on one machine was read on 2026-12-24 at 19:25 UTC (#1961/c/tc-01MAMR78MR9EKADY4RNJ0ABCYF). | `062c1d43e` and `e66238ff4` (#1941): device, environment and project names go to the model as a session starts, only while Look things up is Always. `a3b66bd58` (#1941): refusals stop listing device names on Ask or Never. Unit tests cover both. |
 
 ### Still to show
 
@@ -85,8 +85,8 @@ Nobody has shown any of these.
   can say no reply was sent when none was tried, and a sound as short as 80 ms counts as the user
   having answered. On Always, only the model then decides whether a reply is sent.
 - **9.** Two tabs racing, and a crash either side of the write, through voice itself.
-- **10.** The sentinel search since the starting map was added. The real model's logs, and hosted issuer,
-  tunnel, relay, desktop and crash logs, are **unverified**.
+- **10.** The sentinel search since the starting map was added, and a planted marker in the real model's
+  log. Hosted issuer, tunnel, relay, desktop and crash logs are **unverified**.
 - **Everywhere.** Safari, iPhone and every browser other than desktop Chromium. How often the real model
   does the right thing: the evaluation suite (#1944) hasn't scored this version yet.
 

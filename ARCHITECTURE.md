@@ -2163,7 +2163,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   tool calls (#1890).
   3.64.0 advertises `tasks.file` and its optional HTTP resource for
   retry-safe voice filing (#1892). See [Voice filing receipts](#voice-filing-receipts-1892).
-  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in dev HTTPS Openings.
+  3.63.0 adds [experimental Voice WSS](#experimental-voice-websocket) to opted-in HTTPS Openings. Until
+  #1962 voice was limited to the dev channel.
   3.62.0 adds `inbox.snooze`: `tasks.snooze`, `tasks.unsnooze`,
   `conversation.snooze` and `conversation.unsnooze`, and an optional `snooze`
   on task records, task summaries, Inbox rows and agent digests. It also adds

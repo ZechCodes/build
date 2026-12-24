@@ -69,8 +69,10 @@ client example uses 8080). [EdgeIn INT8 weights](https://huggingface.co/EdgeInst
 are CC BY-NC-SA 4.0. Eligible local experiment only. Ship neither weights nor vendor runtime.
 
 **Two opt-ins.** The user's setting and the bridge's `voice.json`, on every channel. The first builds
-showed the setting only on dev. On 2026-12-24 Zech chose to ship voice in production as experimental and
-off by default (#1962), before qualification was finished. The account-scoped preference in
+showed the setting only on dev, and #1962 removed that limit. On 2026-12-24 Zech agreed to
+ship voice in the 2026-12-26 production release, as experimental and off by default, with the security
+checklist unfinished (#1960). The [checklist's gaps](<Voice Agent Security Checklist.md#still-to-show>)
+are still open. The account-scoped preference in
 `localUiState.js` defaults false. Off means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 

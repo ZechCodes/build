@@ -673,9 +673,11 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
 }, 40_000);
 
 const WRITES = ["tasks.file", "thread.post"];
+/** What a bridge offers for these writes. Its two-step confirmation covers
+ * creation only, never `thread.post` (`ACK_CONFIRM_METHODS` in the bridge). */
 const writable = {
   capabilities: { tasks: { file: true }, threads: { postOperations: true } },
-  greeting: { ...epochGreeting.result, ack_confirm_methods: ["thread.post"],
+  greeting: { ...epochGreeting.result, ack_confirm_methods: ["environment.create", "environment.create_project", "workspace.create"],
     capabilities: [...epochGreeting.result.capabilities, "threads.postOperations"] },
 };
 const askedFor = {

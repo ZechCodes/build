@@ -111,6 +111,7 @@ const resultText = Object.freeze({
 });
 
 const failureText = Object.freeze({
+  message_not_sent: "The message was not sent. You can ask again.",
   request_changed: "The request changed before Build could reply.",
   review_changed_or_not_assigned_to_you: "Build could not verify the review revision or your permission to submit a verdict.",
   stale: "The target or voice settings changed before Build could complete the action.",

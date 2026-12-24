@@ -25,13 +25,30 @@ function chatTarget(row) {
   return { controller, greeting, choice: controller.choice() };
 }
 
+/** The bridge must keep each message by its operation, so a lost reply can be
+ * looked up instead of the message being sent again. */
 const canPostInstruction = (context, greeting) => context?.accountActive()
-  && greeting?.capabilities?.threads?.postOperations && context.chatRepository?.usesWriteOperations("thread.post");
+  && greeting?.capabilities?.threads?.postOperations && context.chatRepository;
+
+const OUTCOMES = Object.freeze({
+  failed: blocked("message_not_sent"), uncertain: { status: "unknown" }, unknown: { status: "unknown" }, delivered: { status: "delivered" },
+});
+
+/** Where a receipt says its message stands: in the app's own words
+ * (`localStatus`), the post's reply (`operation_status`) or a later lookup. */
+const standing = (receipt) => receipt.localStatus || receipt.operation_status || receipt.status;
 
 function postState(receipt) {
-  if (!receipt || receipt.operation_error || ["uncertain", "unknown"].includes(receipt.operation_status)) return { status: "unknown" };
-  const delivered = receipt.delivery_status === "sent" || receipt.operation_status === "delivered";
-  return { status: delivered ? "delivered" : "queued" };
+  if (!receipt || receipt.operation_error) return OUTCOMES.unknown;
+  const accepted = { status: receipt.delivery_status === "sent" ? "delivered" : "queued" };
+  return OUTCOMES[standing(receipt)] || accepted;
+}
+
+/** A send that threw was refused only if the chat recorded a refusal. Anything
+ * else, such as an error after the bridge replied, leaves the outcome open. */
+function thrownState(controller, { operationId }) {
+  const kept = controller.recoveries().find((recovery) => recovery.operationId === operationId);
+  return kept?.status === "rejected" ? OUTCOMES.failed : OUTCOMES.unknown;
 }
 
 function instructionPlan(row, args, directory) {
@@ -60,7 +77,7 @@ function instructionPlan(row, args, directory) {
         });
         return outcome;
       } catch {
-        return { status: "unknown" };
+        return thrownState(controller, submission);
       }
     },
   };

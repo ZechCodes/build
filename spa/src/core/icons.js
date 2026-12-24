@@ -103,8 +103,6 @@ export { default as ICON_LINK_OFF } from "lucide-static/icons/link-2-off.svg?raw
 export { default as ICON_SEND } from "lucide-static/icons/send.svg?raw";
 export { default as ICON_COLUMNS } from "lucide-static/icons/columns-2.svg?raw";
 export { default as ICON_MIC } from "lucide-static/icons/mic.svg?raw";
-export { default as ICON_USERS } from "lucide-static/icons/users.svg?raw";
-export { default as ICON_CLIPBOARD } from "lucide-static/icons/clipboard.svg?raw";
 export { default as ICON_WORKFLOW } from "lucide-static/icons/workflow.svg?raw";
 export { default as ICON_LIST_TREE } from "lucide-static/icons/list-tree.svg?raw";
 export { default as ICON_LIST_CHECKS } from "lucide-static/icons/list-checks.svg?raw";

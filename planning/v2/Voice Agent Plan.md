@@ -74,7 +74,7 @@ means no voice mounts, provider connection, subscriptions, worklet, ticket or mi
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0 and Voice tools use 3.65.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0 and Voice over WebRTC a minor of its own. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -188,7 +188,9 @@ and Opening. Bearer, ticket, TLS verification and pins stay in main. No renderer
 authorization/codec handle into the peer from its exact verified device Opening. Require
 `CallContext::is_verified_device`, current peer membership, greeted app channel and live Opening. Recheck
 the exact allocation (`execution/context.rs`, `execution/session.rs`). A session ID alone is insufficient. The SPA
-uses the matching `session.js` handle. Exchange an encrypted begin, fresh single-use bridge challenge and
+uses the matching `session.js` handle. The bridge advertises voice in the
+`session.hello` reply on that peer, with `voice_datachannel = {version:1, protocol:"build.voice.v1"}`,
+because WebRTC has no Opening to carry it. Exchange an encrypted begin, fresh single-use bridge challenge and
 matching response under the existing app session envelope on channel 2, bound inside to voice role,
 device, parent session, bridge epoch, attempt and peer generation. Expire in 5 seconds. Reject wrong
 channel, direction, replay and unknown fields before admission. A challenge is consumed atomically. The
@@ -212,7 +214,7 @@ that exact allocation and a fresh owner-authorized request. Require a deliberate
 and retire atomically, notify the old client to Stop, close its model connection, then open a fresh
 conversation. Never transfer history or mic state. Refuse stale choices or unknown ownership.
 For RTC use verified pairing-owner provenance, never a client-supplied account or hint. If equivalence
-cannot be proven across paths, show busy. An upstream busy alone never authorizes takeover.
+cannot be proven across paths, show busy. V5 offers no takeover over WebRTC. An upstream busy alone never authorizes takeover.
 
 ### Media, ordering and cost
 

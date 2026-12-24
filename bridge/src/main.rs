@@ -78,6 +78,7 @@ use build_bridge::service::ServiceManager;
 use build_bridge::transport_ledger::{FanOutLedger, StderrLedger, SummaryLedger};
 use build_bridge::transport_report::TransportReporter;
 use build_bridge::update::{UpdateConfig, UpdateService};
+use build_bridge::voice::VoiceService;
 use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
@@ -633,6 +634,14 @@ async fn observe_http_service(
     }
 }
 
+/// The one voice service, whose single slot HTTPS and peer connections share.
+fn voice_service(config: &BridgeConfig) -> Option<Arc<VoiceService>> {
+    (config.channel == config::Channel::Dev)
+        .then(|| VoiceService::load(&config.state_root))
+        .flatten()
+        .map(Arc::new)
+}
+
 fn start_http_service(
     runtime: &RuntimePaths,
     stored: Option<&identity::StoredIdentity>,
@@ -640,6 +649,7 @@ fn start_http_service(
     liveness: &DedicatedRuntime,
     transport: LocalTransport,
     reachable: Reachability,
+    voice: Option<Arc<VoiceService>>,
 ) -> Option<HttpService> {
     let mode = OriginMode::resolve(|name| std::env::var_os(name).is_some());
     let settings = personal_http_settings(mode);
@@ -656,10 +666,6 @@ fn start_http_service(
     transport.begin_rtc_policy_check();
     transport.restore_hosted_history(&state_path, mode, &stored, issuer);
     transport.log_initial_check();
-    let voice = (runtime.config.channel == config::Channel::Dev)
-        .then(|| build_bridge::voice::VoiceService::load(&runtime.config.state_root))
-        .flatten()
-        .map(Arc::new);
     let services = hosted::Services {
         voice,
         identity: stored,
@@ -872,6 +878,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // reached over either wire is the one session.
     let intake = FrameIntake::with_ledger(handler, transport_keypair, ledger);
     let execution = intake.execution();
+    let voice = voice_service(&runtime.config);
     let mut http_service = start_http_service(
         &runtime,
         stored.as_ref(),
@@ -879,6 +886,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         &liveness,
         local_transport.clone(),
         reachable.clone(),
+        voice.clone(),
     );
     let reaper_execution = execution.clone();
     let _execution_reaper = liveness.handle().spawn(async move {
@@ -891,7 +899,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // The peer transport a browser upgrades to. It is built last because it is
     // built from the intake, which runs the app's own handler.
     app.lock().unwrap().set_peer_factory_on(
-        WebrtcPeerFactory::new(intake.clone(), runtime.ice_policy.clone()),
+        WebrtcPeerFactory::with_voice(intake.clone(), runtime.ice_policy.clone(), voice),
         Some(liveness.handle()),
     );
 

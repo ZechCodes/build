@@ -18,12 +18,10 @@ pub(crate) use edgeinstant::tests::{
 use std::{path::Path, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use futures_util::{SinkExt, StreamExt};
-use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    time::{sleep_until, timeout, Instant},
-};
-use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use serde_json::{json, Value};
+use tokio::time::{sleep_until, timeout, Instant};
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use uuid::Uuid;
 
 use config::VoiceConfig;
@@ -37,8 +35,25 @@ pub(crate) use tools::TOOL_REQUEST_BYTES;
 use tools::{PendingCalls, ToolCall, ToolResult, TOOL_WORK_BUDGET_MS};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
 
+/// The messages both the voice WebSocket and a peer's voice channel carry.
+pub(crate) const PROTOCOL: &str = "build.voice.v1";
 const LEASE: Duration = Duration::from_secs(6);
 const IO_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The wire under one voice session: a WebSocket, or a peer's voice channel
+/// carrying the same messages.
+pub trait VoiceSocket:
+    Stream<Item = Result<Message, SocketError>> + Sink<Message, Error = SocketError> + Unpin + Send
+{
+}
+
+impl<S> VoiceSocket for S where
+    S: Stream<Item = Result<Message, SocketError>>
+        + Sink<Message, Error = SocketError>
+        + Unpin
+        + Send
+{
+}
 
 pub struct VoiceService {
     config: VoiceConfig,
@@ -68,6 +83,16 @@ impl VoiceService {
         &self.config.model
     }
 
+    /// Say in `greeting` that this bridge speaks. The connection the greeting
+    /// answers on adds how its own voice channel is reached.
+    pub(crate) fn advertise(&self, greeting: &mut Value) {
+        if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+            capabilities.push(json!("voice.duplex.v1"));
+            capabilities.push(json!("voice.tools.v1"));
+        }
+        greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
+    }
+
     pub fn reserve(&self) -> Option<VoicePermit> {
         self.slot.try_reserve()
     }
@@ -80,15 +105,13 @@ impl VoiceService {
         self.slot.is_busy()
     }
 
-    pub async fn run<S>(
+    pub async fn run(
         &self,
-        socket: &mut WebSocketStream<S>,
+        socket: &mut impl VoiceSocket,
         _permit: VoicePermit,
         tools: ToolDefinitions,
         is_live: impl Fn() -> bool + Send + Sync,
-    ) where
-        S: AsyncRead + AsyncWrite + Unpin + Send,
-    {
+    ) {
         let mut peer = Peer {
             socket,
             wire: Wire::new(Uuid::new_v4()),
@@ -143,12 +166,12 @@ impl From<ProviderError> for Failure {
 }
 
 struct Peer<'a, S, F> {
-    socket: &'a mut WebSocketStream<S>,
+    socket: &'a mut S,
     wire: Wire,
     is_live: F,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool> Peer<'_, S, F> {
+impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
     fn check(&self) -> Result<(), Failure> {
         (self.is_live)().then_some(()).ok_or(Failure::Closed)
     }
@@ -169,7 +192,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool> Peer<'_, S, F> {
     }
 }
 
-async fn connect_and_run<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     port: u16,
     tools: ToolDefinitions,
@@ -282,7 +305,7 @@ impl Flow {
         }
     }
 
-    async fn inbound<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn inbound<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -302,7 +325,7 @@ impl Flow {
         }
     }
 
-    async fn client<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn client<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -348,7 +371,7 @@ impl Flow {
         }
     }
 
-    async fn hold<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn hold<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -381,7 +404,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn tool_result<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn tool_result<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -395,7 +418,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn add_input<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn add_input<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -413,7 +436,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn silence<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn silence<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -424,7 +447,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn ping<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn ping<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
     ) -> Result<(), Failure> {
@@ -435,7 +458,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn local_cut<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn local_cut<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -456,7 +479,7 @@ impl Flow {
         Ok(())
     }
 
-    async fn retire<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn retire<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -472,7 +495,7 @@ impl Flow {
         truncate(peer, input, &active, samples).await
     }
 
-    async fn provider<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn provider<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         input: &mut ProviderInput,
@@ -535,7 +558,7 @@ impl Flow {
         }
     }
 
-    async fn tool<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn tool<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         call: ToolCall,
@@ -554,7 +577,7 @@ impl Flow {
         .await
     }
 
-    async fn retire_through<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn retire_through<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
         turn: u64,
@@ -562,7 +585,7 @@ impl Flow {
         send_retirements(peer, self.calls.retire_through(turn), "cancelled").await
     }
 
-    async fn play<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+    async fn play<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
         peer: &mut Peer<'_, S, F>,
     ) -> Result<(), Failure> {
@@ -582,7 +605,7 @@ impl Flow {
     }
 }
 
-async fn truncate<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+async fn truncate<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
     interruption: &Interruption,
@@ -595,7 +618,7 @@ async fn truncate<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
     Ok(())
 }
 
-async fn drive<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+async fn drive<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     input: &mut ProviderInput,
     output: &mut ProviderOutput,
@@ -628,7 +651,7 @@ async fn at(deadline: Option<Instant>) {
     }
 }
 
-async fn send_retirements<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+async fn send_retirements<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     ids: Vec<String>,
     reason: &'static str,

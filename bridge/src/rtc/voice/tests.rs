@@ -1,0 +1,558 @@
+//! Voice over a real peer connection: the bridge's end against the browser's,
+//! with a synthetic voice model behind it. Nothing leaves the machine.
+
+use std::sync::atomic::AtomicU64;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, Mutex};
+use tokio_tungstenite::WebSocketStream;
+
+use super::forwarding_turn::ForwardingTurn;
+use super::*;
+use crate::app::AppState;
+use crate::carrier::testing::{client_request, session_init, within_patience, DEVICE_ID, PATIENCE};
+use crate::carrier::{CarrierHandle, FrameIntake};
+use crate::harness::HarnessContext;
+use crate::rtc::binding::fresh_token;
+use crate::rtc::testing::{
+    browser_peer_with, BrowserChannel, BrowserIce, BrowserPeer, RelaySignaling,
+};
+use crate::rtc::{IcePolicy, WebrtcPeerFactory};
+use crate::transport;
+use crate::voice::synthetic_provider_sequence;
+
+type Provider = WebSocketStream<TcpStream>;
+
+/// Sooner than the 6 s lease that ends a session whose browser fell silent.
+const WELL_WITHIN_THE_LEASE: Duration = Duration::from_secs(2);
+
+struct Bridge {
+    intake: Arc<FrameIntake>,
+    voice: Arc<VoiceService>,
+    providers: mpsc::Receiver<Provider>,
+    _state: tempfile::TempDir,
+}
+
+impl Bridge {
+    async fn start() -> Self {
+        Self::with_voice(true).await
+    }
+
+    async fn with_voice(offered: bool) -> Self {
+        let state = tempfile::tempdir().unwrap();
+        let (port, providers) = synthetic_provider_sequence().await;
+        let voice = Arc::new(VoiceService::for_test(port));
+        let context =
+            HarnessContext::resolved(state.path().join("mcp.sock"), state.path().to_path_buf())
+                .unwrap();
+        let app = AppState::new_unrooted_configured(
+            state.path().join("worktrees"),
+            "main",
+            false,
+            context,
+        )
+        .shared();
+        let intake = FrameIntake::new(
+            AppState::handler(app.clone()),
+            transport::generate_transport_keypair(),
+        );
+        app.lock()
+            .unwrap()
+            .set_peer_factory(WebrtcPeerFactory::with_voice(
+                intake.clone(),
+                IcePolicy::default(),
+                offered.then(|| voice.clone()),
+            ));
+        Self {
+            intake,
+            voice,
+            providers,
+            _state: state,
+        }
+    }
+
+    async fn session(&self, session_id: &str) -> Relay {
+        let key = transport::generate_session_key();
+        let (carrier, mut outbound) = CarrierHandle::open();
+        let init = session_init(session_id, self.intake.transport_public_key(), &key);
+        self.intake
+            .open_verified_relay(session_id, &init, &carrier, DEVICE_ID)
+            .unwrap();
+        let accept = within_patience(outbound.recv()).await;
+        transport::verify_session_accept(&key, accept.envelope(), session_id).unwrap();
+        let (replied, replies) = mpsc::unbounded_channel();
+        let (pushed, candidates) = mpsc::unbounded_channel();
+        let opened_with = key.clone();
+        tokio::spawn(async move {
+            while let Some(message) = outbound.recv().await {
+                let frame = transport::decrypt_envelope(&opened_with, message.envelope()).unwrap();
+                if frame.payload.get("id").is_some() {
+                    let _ = replied.send(frame.payload);
+                } else if frame.payload["type"] == "rtc.ice" {
+                    let _ = pushed.send(frame.payload["candidate"].clone());
+                }
+            }
+        });
+        Relay {
+            session_id: session_id.to_owned(),
+            key,
+            intake: self.intake.clone(),
+            carrier,
+            replies: Mutex::new(replies),
+            candidates: Mutex::new(candidates),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    /// A greeted browser with its voice channel open.
+    async fn talker(&self, session_id: &str) -> Talker {
+        self.talker_over(session_id, BrowserIce::default()).await
+    }
+
+    async fn talker_over(&self, session_id: &str, ice: BrowserIce) -> Talker {
+        Talker::connected(self.session(session_id).await, ice).await
+    }
+
+    /// What a browser that connected over a peer is greeted with.
+    async fn greeting(&self) -> Value {
+        let relay = self.session("greeted").await;
+        let ice = BrowserIce::default();
+        let mut peer = browser_peer_with("greeted", &relay.key, &relay, ice).await;
+        let greeting = peer.app.call("session.hello", json!({})).await;
+        assert_eq!(greeting["ok"], true, "{greeting}");
+        greeting["result"].clone()
+    }
+
+    async fn idle(&self) {
+        timeout(Duration::from_secs(5), self.voice.when_idle())
+            .await
+            .expect("the voice slot is free again");
+    }
+}
+
+/// The relay session a browser signals over.
+struct Relay {
+    session_id: String,
+    key: String,
+    intake: Arc<FrameIntake>,
+    carrier: CarrierHandle,
+    replies: Mutex<mpsc::UnboundedReceiver<Value>>,
+    candidates: Mutex<mpsc::UnboundedReceiver<Value>>,
+    next_id: AtomicU64,
+}
+
+impl Relay {
+    async fn send(&self, payload: Value) {
+        let envelope = client_request(&self.key, &self.session_id, "data", payload);
+        self.intake.accept(envelope, &self.carrier).await.unwrap();
+    }
+
+    async fn ask(&self, method: &str, params: Value) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send(json!({"id": id, "method": method, "params": params}))
+            .await;
+        id
+    }
+
+    async fn call(&self, method: &str, params: Value) -> Value {
+        let id = self.ask(method, params).await;
+        let mut replies = self.replies.lock().await;
+        loop {
+            let reply = within_patience(replies.recv()).await;
+            if reply["id"] == json!(id) && reply.get("accepted").is_none() {
+                return reply;
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl RelaySignaling for Relay {
+    async fn offer(&self, sdp: String, ice_servers: &[Value]) -> String {
+        let answered = self
+            .call("rtc.offer", json!({"sdp": sdp, "ice_servers": ice_servers}))
+            .await;
+        answered["result"]["sdp"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{answered}"))
+            .to_owned()
+    }
+
+    async fn trickle(&self, candidate: Value) {
+        self.ask("rtc.ice", json!({"candidate": candidate})).await;
+    }
+
+    async fn device_candidate(&self) -> Value {
+        within_patience(self.candidates.lock().await.recv()).await
+    }
+}
+
+struct Talker {
+    session_id: String,
+    relay: Relay,
+    peer: BrowserPeer,
+    voice: BrowserChannel,
+}
+
+impl Talker {
+    async fn connected(relay: Relay, ice: BrowserIce) -> Self {
+        let mut peer = browser_peer_with(&relay.session_id, &relay.key, &relay, ice).await;
+        let greeting = peer.app.call("session.hello", json!({})).await;
+        assert_eq!(greeting["ok"], true, "{greeting}");
+        let voice = peer.open_voice().await;
+        Self {
+            session_id: relay.session_id.clone(),
+            relay,
+            peer,
+            voice,
+        }
+    }
+
+    /// Tell the bridge this peer is done with, over the relay.
+    async fn hang_up(&self) {
+        let closed = self.relay.call("rtc.close", json!({})).await;
+        assert_eq!(closed["ok"], true, "{closed}");
+    }
+
+    /// The same session over a new peer, as a browser whose path broke does it.
+    /// It closes its own end: the bridge closing the other says nothing here.
+    async fn replaced(self) -> Self {
+        self.peer.close().await;
+        Self::connected(self.relay, BrowserIce::default()).await
+    }
+
+    async fn heard(&mut self) -> Value {
+        within_patience(self.voice.next_payload()).await
+    }
+
+    async fn challenged(&mut self, attempt: &str) -> Value {
+        self.voice
+            .send_payload(json!({"domain": "voice_begin_v1", "attempt": attempt}))
+            .await;
+        let challenge = self.heard().await;
+        assert_eq!(challenge["domain"], "voice_challenge_v1", "{challenge}");
+        assert_eq!(challenge["attempt"], attempt);
+        challenge
+    }
+
+    fn proof(&self, challenge: &Value) -> Value {
+        json!({
+            "domain": "voice_proof_v1",
+            "role": "voice",
+            "device_id": DEVICE_ID,
+            "session_id": self.session_id,
+            "bridge_epoch": challenge["bridge_epoch"],
+            "attempt": challenge["attempt"],
+            "challenge": challenge["challenge"],
+            "peer": challenge["peer"],
+        })
+    }
+
+    /// Prove one attempt and read to the voice protocol's own opening frame.
+    async fn conversing(&mut self) -> Conversation {
+        let attempt = fresh_token();
+        let challenge = self.challenged(&attempt).await;
+        self.voice.send_payload(self.proof(&challenge)).await;
+        let created = self.frame(&attempt).await;
+        assert_eq!(created["kind"], "session.created", "{created}");
+        Conversation {
+            attempt,
+            stream: created["stream"].clone(),
+        }
+    }
+
+    /// The next `build.voice.v1` message, answering pings on the way.
+    async fn frame(&mut self, attempt: &str) -> Value {
+        loop {
+            let message = self.heard().await;
+            assert_eq!(message["attempt"], attempt, "{message}");
+            match message["domain"].as_str() {
+                Some("voice_ping_v1") => self.pong(attempt).await,
+                Some("voice_frame_v1") => {
+                    return serde_json::from_str(message["frame"].as_str().unwrap()).unwrap()
+                }
+                _ => panic!("{message}"),
+            }
+        }
+    }
+
+    async fn pong(&self, attempt: &str) {
+        self.voice
+            .send_payload(json!({"domain": "voice_pong_v1", "attempt": attempt}))
+            .await;
+    }
+
+    async fn say(&self, conversation: &Conversation, seq: u64, marker: u8) {
+        let frame = json!({
+            "v": 1, "stream": conversation.stream, "seq": seq,
+            "kind": "input_audio_buffer.append", "start": seq * 960,
+            "audio": STANDARD.encode([marker; 1920]),
+        });
+        self.voice
+            .send_payload(json!({
+                "domain": "voice_frame_v1",
+                "attempt": conversation.attempt,
+                "frame": frame.to_string(),
+            }))
+            .await;
+    }
+
+    async fn end(&mut self, attempt: &str) -> Value {
+        self.voice
+            .send_payload(json!({"domain": "voice_end_v1", "attempt": attempt}))
+            .await;
+        loop {
+            let message = self.heard().await;
+            if message["domain"] == "voice_end_v1" {
+                return message;
+            }
+        }
+    }
+
+    async fn app_and_terminal_still_answer(&mut self) {
+        for channel in [&mut self.peer.app, &mut self.peer.term] {
+            let answered = channel.call("session.hello", json!({})).await;
+            assert_eq!(answered["ok"], true, "{answered}");
+        }
+    }
+}
+
+struct Conversation {
+    attempt: String,
+    stream: Value,
+}
+
+async fn next_audio(provider: &mut Provider) -> Value {
+    let message = timeout(Duration::from_secs(5), provider.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()["audio"].clone()
+}
+
+/// What a greeting says about voice.
+fn voice_part(greeting: &Value) -> Value {
+    let capabilities: Vec<&Value> = greeting["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|capability| capability.as_str().unwrap().starts_with("voice."))
+        .collect();
+    json!({
+        "capabilities": capabilities,
+        "voice": greeting["voice"],
+        "voice_datachannel": greeting["voice_datachannel"],
+    })
+}
+
+/// The app's tests read the same file, so what they accept is what this
+/// bridge really answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_on_a_peer_is_offered_the_voice_channel() {
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/api/voice/peer-greeting.json"
+    ))
+    .unwrap();
+
+    let greeting = Bridge::start().await.greeting().await;
+
+    assert_eq!(voice_part(&greeting), expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_without_a_voice_model_offers_none() {
+    let greeting = Bridge::with_voice(false).await.greeting().await;
+
+    assert_eq!(
+        voice_part(&greeting),
+        json!({"capabilities": [], "voice": null, "voice_datachannel": null})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proven_session_carries_speech_both_ways_and_the_channel_serves_another() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-voice").await;
+    for marker in [21, 22] {
+        let conversation = talker.conversing().await;
+        let mut provider = within_patience(bridge.providers.recv()).await;
+        assert!(bridge.voice.is_busy());
+
+        talker.say(&conversation, 0, marker).await;
+        assert_eq!(
+            next_audio(&mut provider).await,
+            json!(STANDARD.encode([marker; 1920]))
+        );
+
+        crate::voice::send_synthetic_response(&mut provider, marker).await;
+        loop {
+            let frame = talker.frame(&conversation.attempt).await;
+            if let Some(delta) = frame["delta"].as_str() {
+                assert_eq!(delta, STANDARD.encode([marker; 1920]));
+                break;
+            }
+        }
+
+        let ended = talker.end(&conversation.attempt).await;
+        assert_eq!(ended["attempt"], json!(conversation.attempt));
+        bridge.idle().await;
+    }
+    talker.app_and_terminal_still_answer().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replayed_proof_is_refused_and_starts_nothing() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-replay").await;
+    let attempt = fresh_token();
+    let challenge = talker.challenged(&attempt).await;
+    let proof = talker.proof(&challenge);
+    talker.voice.send_payload(proof.clone()).await;
+    talker.frame(&attempt).await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+    talker.end(&attempt).await;
+    bridge.idle().await;
+
+    talker.voice.send_payload(proof).await;
+    let refused = talker.heard().await;
+    assert_eq!(
+        refused,
+        json!({"domain": "voice_end_v1", "attempt": attempt})
+    );
+    assert!(!bridge.voice.is_busy());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_from_another_peer_does_not_fit_this_one() {
+    let bridge = Bridge::start().await;
+    let mut first = bridge.talker("s-first").await;
+    let mut second = bridge.talker("s-second").await;
+    let attempt = fresh_token();
+    let elsewhere = first.challenged(&attempt).await;
+    second.challenged(&attempt).await;
+    let borrowed = second.proof(&elsewhere);
+    second.voice.send_payload(borrowed).await;
+    assert_eq!(second.heard().await["domain"], "voice_end_v1");
+    assert!(!bridge.voice.is_busy());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_one_voice_slot_is_shared_and_a_second_talker_hears_busy() {
+    let mut bridge = Bridge::start().await;
+    let mut first = bridge.talker("s-holder").await;
+    let mut second = bridge.talker("s-waiter").await;
+    let held = first.conversing().await;
+    let mut provider = within_patience(bridge.providers.recv()).await;
+
+    let attempt = fresh_token();
+    let challenge = second.challenged(&attempt).await;
+    second.voice.send_payload(second.proof(&challenge)).await;
+    assert_eq!(
+        second.heard().await,
+        json!({"domain": "voice_end_v1", "attempt": attempt, "code": "busy"})
+    );
+
+    first.say(&held, 0, 31).await;
+    assert_eq!(
+        next_audio(&mut provider).await,
+        json!(STANDARD.encode([31; 1920])),
+        "the talker who holds it is undisturbed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_voice_channel_stops_voice_alone() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-broken").await;
+    talker.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+
+    talker
+        .voice
+        .send_payload(json!({"id": 1, "method": "session.hello"}))
+        .await;
+    assert!(talker.voice.closed_after_draining().await);
+    bridge.idle().await;
+    talker.app_and_terminal_still_answer().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_peer_stops_talking_and_its_replacement_proves_itself_afresh() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-replaced").await;
+    talker.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+
+    talker.hang_up().await;
+    timeout(WELL_WITHIN_THE_LEASE, bridge.voice.when_idle())
+        .await
+        .expect("the closed peer took its voice session with it");
+    let mut talker = talker.replaced().await;
+    talker.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_challenge_from_the_replaced_peer_does_not_fit_its_replacement() {
+    let bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-stale").await;
+    let attempt = fresh_token();
+    let stale = talker.challenged(&attempt).await;
+
+    talker.hang_up().await;
+    let mut talker = talker.replaced().await;
+    talker.challenged(&attempt).await;
+    talker.voice.send_payload(talker.proof(&stale)).await;
+    assert_eq!(talker.heard().await["domain"], "voice_end_v1");
+    assert!(!bridge.voice.is_busy());
+}
+
+/// A browser that is simply gone says nothing, so the voice lease ends it, as
+/// it does over HTTPS.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_vanishes_frees_the_slot_within_its_lease() {
+    let mut bridge = Bridge::start().await;
+    let mut talker = bridge.talker("s-vanished").await;
+    talker.conversing().await;
+    let _provider = within_patience(bridge.providers.recv()).await;
+    talker.peer.close().await;
+    timeout(PATIENCE, bridge.voice.when_idle())
+        .await
+        .expect("the lease ended the session");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_relay_carries_no_voice() {
+    let bridge = Bridge::start().await;
+    let relay = bridge.session("s-relay").await;
+    relay
+        .send(json!({"id": 1, "domain": "voice_begin_v1", "attempt": fresh_token()}))
+        .await;
+    let refused = within_patience(relay.replies.lock().await.recv()).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(!bridge.voice.is_busy());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_works_when_every_byte_crosses_a_turn_server() {
+    let turn = ForwardingTurn::start().await;
+    let mut bridge = Bridge::start().await;
+    let ice = BrowserIce {
+        servers: vec![
+            json!({"urls": [turn.url], "username": "synthetic", "credential": "synthetic"}),
+        ],
+        relay_only: true,
+    };
+    let mut talker = bridge.talker_over("s-turn", ice).await;
+    assert_eq!(talker.peer.negotiated_local_candidate_type().await, "relay");
+    let conversation = talker.conversing().await;
+    let mut provider = within_patience(bridge.providers.recv()).await;
+    talker.say(&conversation, 0, 41).await;
+    assert_eq!(
+        next_audio(&mut provider).await,
+        json!(STANDARD.encode([41; 1920]))
+    );
+}

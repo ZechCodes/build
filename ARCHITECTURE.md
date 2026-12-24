@@ -1889,8 +1889,9 @@ The dev bridge mounts voice only when its state root contains an enabled,
 owner-only `voice.json` for EdgeInstant. Dev Chromium has voice controls at
 the desktop header and in the phone tray. The account opts in and selects its
 inference device and model in App settings → Voice agent. Start uses the
-current greeted HTTPS Opening for that saved device and model. The Opening advertises a separate Voice WSS descriptor
-only to an interactive owner with read and write scopes.
+current greeted connection to that saved device and model: its HTTPS Opening, or
+its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
+Voice WSS descriptor only to an interactive owner with read and write scopes.
 
 A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
@@ -1923,6 +1924,52 @@ playback blocks (440 ms) to play a delayed delivery burst in order. Excess
 output is dropped and interruption clears pending playback. The rendered prefix
 stops at the first gap. One second without fresh capture, playback progress
 while audio is queued, or progress on a blocked send ends voice.
+
+#### Voice over WebRTC (#1909)
+
+A WebRTC connection has no Opening, so the bridge
+advertises voice in its `session.hello` reply: `voice.duplex.v1`,
+`voice.tools.v1`, the `voice` description and
+`voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
+greeted over its own peer gets them, and only when this bridge has a voice model
+configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
+compares the real reply with it and the SPA tests greet with it. A client that
+predates the marker ignores it, and a bridge without it gets no controls.
+
+The channel is `voice`, id 2, negotiated beside `app` (0) and `term` (1). The
+bridge creates its end with the peer; the SPA creates its end when voice first
+starts. It is not a carrier: neither end waits for it to open, judges the
+connection by it, keeps a session alive with it or reports it in signaling
+diagnostics. If it fails, voice is unavailable until the next peer, and the app
+and terminal channels carry on.
+
+`bridge/src/rtc/voice.rs` serves it. Each message is one JSON object sealed
+under the app session's key (`carrier/voice_codec.rs`, which hands out no key),
+split by `rtc/chunk.rs` and limited to 64 KiB reassembled. Being on the peer
+grants nothing. Each voice session starts with a fresh exchange
+(`rtc/voice/admission.rs`): `voice_begin_v1`, a one-use `voice_challenge_v1`
+that expires after 5 seconds, then `voice_proof_v1`, which names the voice role,
+device, session, bridge epoch, attempt, challenge and peer. Any proof spends the
+challenge. The bridge then reserves the same single model slot HTTPS uses and
+runs the same voice service. `voice_frame_v1` carries each `build.voice.v1`
+message unchanged, so a message added to that protocol works on both paths.
+`voice_ping_v1` and `voice_pong_v1` replace the WebSocket ping, and
+`voice_end_v1` ends a session and leaves the channel ready for another. A taken
+slot answers `busy`; there is no takeover on this path, because the bridge
+cannot prove who owns the slot across paths.
+
+In the SPA, `core/voiceAgent/sessionVoice.js` gives a peer session the same
+`voiceSupport` and `openVoice` an HTTPS session has, over
+`core/peerVoiceLine.js` (order, sealing and bounds) and
+`core/voiceAgent/peerVoice.js` (the exchange above). A direct or TURN pair may
+change under a running session. An ICE restart after a failure, a new greeting,
+a replaced peer or the end of the session ends voice, and only a user gesture
+starts it again.
+
+The relay carries signaling only and never audio. With no direct or TURN
+connection there is no greeted session, so voice is unavailable and Start says
+what it needs. Audio on this path is encrypted between the browser and the
+bridge; a TURN server forwards it without being able to read it.
 
 ### Wire versioning and capabilities
 
@@ -6770,9 +6817,10 @@ not the protocol, sessions or network behavior.
   serve `/ws/device`, `/ws/client` and `/health`. They validate against skriftapp
   over `/internal/*` and forward opaque envelopes for WebRTC signaling.
 - **WebRTC path**: `bridge/src/rtc.rs` on the `webrtc` crate answers the
-  browser's offer and carries the `app` and `term` channels. `carrier.rs` puts
-  both carriers behind one `FrameIntake`/`SessionSender` boundary, so handlers
-  never know which one a frame came in on.
+  browser's offer and carries the `app` and `term` channels, plus a separate
+  [`voice` channel](#voice-over-webrtc-1909) when voice is configured.
+  `carrier.rs` puts both carriers behind one `FrameIntake`/`SessionSender`
+  boundary, so handlers never know which one a frame came in on.
 - **LAN discovery**: `bridge/src/rtc/mdns.rs` resolves browser UUID `.local`
   candidates on each addressed LAN interface, selecting multicast egress and
   membership explicitly and skipping container bridges, veth, loopback and

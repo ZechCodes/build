@@ -17,6 +17,7 @@
 
 import { agentDisplayName, agentName } from "./agentName.js";
 import { agentIsRunning } from "./agentRunning.js";
+import { overviewState } from "./agentStanding.js";
 import { conversationUnreadCount, conversationIsWatched } from "./conversationUnread.js";
 import { freshestRosters } from "./inboxRoster.js";
 import { projectPin } from "./projectPin.js";
@@ -99,6 +100,7 @@ function chatRow({ place, agent, isProjectAgent }, projectNames) {
     unreadCount: conversationUnreadCount(agent),
     watched: conversationIsWatched(agent),
     working: agentIsRunning(agent),
+    standing: overviewState(agent),
     watched: conversationIsWatched(agent),
     snooze: agent.snooze,
     ...doneFacts(agent),

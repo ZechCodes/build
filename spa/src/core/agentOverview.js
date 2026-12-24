@@ -8,12 +8,12 @@
 import { projectAgentsAddress, projectAgentsSupportAddress, readProjectAgents } from "./projectAgentsCache.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { threadCacheAddress } from "./conversationCache.js";
-import { AGENT_STARTING, agentIsRunning, isFailedReason, providerLabel, railEntity } from "./agentRailModel.js";
+import { agentIsRunning, providerLabel, railEntity } from "./agentRailModel.js";
+import { OVERVIEW_STATES, agentsRunningText, overviewState } from "./agentStanding.js";
 import { agentWorkLabel, agentWorkMode } from "./agentRunning.js";
 import { agentDisplayName } from "./agentName.js";
 import { firstLine } from "./activityDigest.js";
 import { EVENT_META } from "./threadEvents.js";
-import { unreadReasonText } from "./inbox.js";
 import { esc } from "./text.js";
 import { workspaceDisplayName } from "./workspaceModel.js";
 import { tasksAddress } from "./trackerCache.js";
@@ -23,6 +23,8 @@ import { shortModelLabel } from "./agentChoice.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { ICON_CHEVRON_RIGHT, ICON_EYE_OFF } from "./icons.js";
 import { conversationUnreadCount } from "./conversationUnread.js";
+
+export { overviewState };
 
 /** One line of what an agent said, through the one renderer (#229). */
 const plainPreview = (text) => markdownHtml(text, { mode: "plain" });
@@ -43,10 +45,6 @@ function workingSnippet(thread, items) {
   return digest ? plainPreview(firstLine(digest.last_tool_call.summary)) : "Working";
 }
 
-/** What an agent whose own loop waits is running through (#216): the agents
- *  in its activity panel. */
-const agentsRunningText = (agent) => `${agent.agents_running} agent${agent.agents_running === 1 ? "" : "s"} running`;
-
 export function overviewSnippet(agent, thread) {
   const items = thread?.items || [];
   if (agent.working) return workingSnippet(thread, items);
@@ -55,62 +53,6 @@ export function overviewSnippet(agent, thread) {
     && sequence(item) > (Number(agent.read_through_sequence) || 0));
   const latest = unread || newest(items, isMessage);
   return messageText(latest) || "No messages yet";
-}
-
-// ---- what a row says about its agent ---------------------------------------
-
-/** The one word a waiting row wears, by what made it unread; the full sentence
- *  (core/inbox.js) is its tooltip. */
-const WAITING_WORD = {
-  agent_message: "Unread",
-  done: "Finished",
-  blocked: "Blocked",
-  review_blocked: "Blocked",
-  idle_unreported: "Went idle",
-  interrupted: "Interrupted",
-  merged: "Merged",
-  abandoned: "Abandoned",
-};
-
-export const OVERVIEW_STATES = Object.freeze({
-  working: "working", waiting: "waiting", error: "error", starting: "starting", idle: "idle",
-});
-
-const failedStart = (agent) => (agent.start_error
-  ? { state: OVERVIEW_STATES.error, word: "Failed to start", detail: String(agent.start_error) } : null);
-const failedRun = (agent) => (conversationUnreadCount(agent) > 0 && isFailedReason(agent.unread_reason)
-  ? { state: OVERVIEW_STATES.error, word: "Failed", detail: unreadReasonText(agent.unread_reason, "agent") } : null);
-const waitingOnReader = (agent) => (conversationUnreadCount(agent) > 0
-  ? { state: OVERVIEW_STATES.waiting, word: WAITING_WORD[agent.unread_reason] || "Unread",
-    detail: unreadReasonText(agent.unread_reason, "agent") || `${agent.unread_count} unread` } : null);
-function workingNow(agent) {
-  const mode = agentWorkMode(agent);
-  if (!mode) return null;
-  if (mode === "background") return { state: OVERVIEW_STATES.working, word: "Background", detail: agentWorkLabel(mode) };
-  return { state: OVERVIEW_STATES.working, word: "Working", detail: agent.working ? "Working now" : agentsRunningText(agent) };
-}
-const startingUp = (agent) => (agent.state === AGENT_STARTING
-  ? { state: OVERVIEW_STATES.starting, word: "Starting", detail: "Starting a session" } : null);
-const IDLE = Object.freeze({ state: OVERVIEW_STATES.idle, word: "Idle", detail: "" });
-
-/** The readings in the order they win: a failed start is the thing to know
- *  whatever else the agent has said, then a failed run, then work in flight,
- *  then what is waiting for the reader, then a session on its way. Work in
- *  flight beats the waiting word because that word is from before this run: an
- *  agent that finished and was handed more is working, not "Finished" (#201).
- *  Its unread still counts on the row and the workspace heading. */
-const STATE_READINGS = [failedStart, failedRun, workingNow, waitingOnReader, startingUp];
-
-/** An agent's state as the overview says it: `state` is one of
- *  OVERVIEW_STATES, `word` the short label the row wears, `detail` the longer
- *  sentence behind it. */
-export function overviewState(agent) {
-  const standing = agent || {};
-  for (const read of STATE_READINGS) {
-    const reading = read(standing);
-    if (reading) return reading;
-  }
-  return IDLE;
 }
 
 const modelIdOf = (agent) => String(agent?.active_model || agent?.model || "").trim();

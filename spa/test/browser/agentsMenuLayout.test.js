@@ -75,11 +75,15 @@ function expectTree(groups, agentCounts) {
 /** How far the drawn colour of each match stands out from what is painted
  *  behind it, as WCAG's ratio. Canvas resolves any CSS colour, and layers the
  *  translucent ones. */
-const contrasts = (locator, property = "color") => locator.evaluateAll((nodes, property) => {
+const contrasts = (locator) => locator.evaluateAll((nodes) => {
   const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
-  const luminance = (colours) => {
+  const luminance = (colours, opacity = 1) => {
     context.clearRect(0, 0, 1, 1);
-    for (const colour of colours) { context.fillStyle = colour; context.fillRect(0, 0, 1, 1); }
+    colours.forEach((colour, index) => {
+      context.globalAlpha = index === colours.length - 1 ? opacity : 1;
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 1, 1);
+    });
     const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
       const part = value / 255;
       return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
@@ -89,10 +93,11 @@ const contrasts = (locator, property = "color") => locator.evaluateAll((nodes, p
   return nodes.map((node) => {
     const behind = [];
     for (let at = node; at; at = at.parentElement) behind.unshift(getComputedStyle(at).backgroundColor);
-    const [back, front] = [luminance(behind), luminance([...behind, getComputedStyle(node)[property]])];
+    const back = luminance(behind);
+    const front = luminance([...behind, getComputedStyle(node).color], Number(getComputedStyle(node).opacity));
     return (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05);
   });
-}, property);
+});
 const isFocused = (locator) => locator.evaluate((node) => node === document.activeElement);
 const navigations = (page) => page.evaluate(() => window.__navigationHarness.navigations);
 
@@ -177,6 +182,8 @@ for (const { name, ...viewport } of devices) {
       const row = menu.popup.locator(".tb-workspace-group.current");
       const boxes = await Promise.all([".mt", ".tb-current", "[data-new-agent]", "[data-workspace]"].map((selector) => row.locator(selector).boundingBox()));
       expect(boxes[0].width).toBeGreaterThan(80);
+      expect(await row.locator(".tb-current").textContent()).toContain("Current");
+      expect((await row.locator(".tb-current-word").boundingBox()).width > 1).toBe(viewport.width > 360);
       expect(boxes[0].x + boxes[0].width).toBeLessThanOrEqual(boxes[1].x);
       expect(boxes[1].x + boxes[1].width).toBeLessThanOrEqual(boxes[2].x);
       await heldIn([2, 1, 0], "long");
@@ -211,6 +218,61 @@ for (const { name, ...viewport } of devices) {
       expect(await counts.evaluateAll((nodes) => nodes.map((node) => node.scrollWidth <= node.clientWidth))).toEqual([true, true]);
       for (const ratio of await contrasts(counts.locator("span"))) expect(ratio).toBeGreaterThanOrEqual(4.5);
       await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-counts-${theme}.png`);
+    }, { theme });
+  }, 60_000);
+
+  it(`shows each agent's status by its robot, and unread in one column, on a ${name}`, async () => {
+    const long = "An agent whose name is far too long for any one row of this menu to hold";
+    let ageMinutes = 90; // one apart, so the menu's order by age is certain
+    const agent = (id, name, fields) => ({ id, name, ageMinutes: ageMinutes += 1, ...fields });
+    const rosters = {
+      project: [agent("lead", "Lead", { working: true, unread_count: 120 }), agent("quiet", "Idle one")],
+      current: [agent("busy-one", long, { working: true, unread_count: 2 }), agent("broken", "Broken", { start_error: "no binary", unread_count: 4 }),
+        agent("coming", "Coming", { state: "starting" }), agent("over", "Over", { state: "ended" })],
+      busy: [agent("tester", "Tester", { unread_count: 12 })], sibling: [],
+    };
+    for (const theme of ["dark", "light"]) await withMenu(async (page, menu) => {
+      await seedNavigationAgents(page, { rosters });
+      await menu.agent("Over").waitFor();
+      const token = (variable) => menu.popup.evaluate((node, variable) => {
+        const probe = node.appendChild(document.createElement("i"));
+        probe.style.color = `var(${variable})`;
+        const { color } = getComputedStyle(probe);
+        probe.remove();
+        return color;
+      }, variable);
+      const [green, grey, red] = await Promise.all(["--accent", "--dim", "--red"].map(token));
+      const robots = async () => Object.fromEntries(await menu.popup.locator(".tb-agent-row").evaluateAll((rows) => rows.map((row) => {
+        const icon = row.querySelector(".tb-agent-icon");
+        const { color, opacity, animationName } = getComputedStyle(icon);
+        return [row.querySelector(".mt").textContent, { color, faded: opacity !== "1", pulse: animationName !== "none", mark: getComputedStyle(icon, "::after").content }];
+      })));
+      const still = { pulse: false, faded: false, mark: "none" };
+      const expected = { Lead: { ...still, color: green }, "Idle one": { ...still, color: grey }, [long]: { ...still, color: green },
+        Broken: { ...still, color: red, mark: '"!"' }, Coming: { ...still, color: grey }, Over: { ...still, color: grey, faded: true }, Tester: { ...still, color: grey } };
+      await expect.poll(robots).toEqual(expected);
+      for (const button of [menu.trigger, menu.newAgent]) expect(await button.locator("[data-status], .tb-agent-icon").count()).toBe(0);
+
+      const boxesOf = (selector) => menu.popup.locator(selector).evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+      const centre = (box) => box.x + box.width / 2;
+      const badges = await boxesOf(".tb-agent-row .badge");
+      const [chevron] = await boxesOf("[data-workspace]");
+      expect(badges).toHaveLength(4);
+      for (const badge of badges) expect(Math.abs(centre(badge) - centre(chevron))).toBeLessThanOrEqual(1);
+      const longRow = menu.agent(long);
+      const [text, badge] = await Promise.all([".mt", ".badge"].map((part) => longRow.locator(part).boundingBox()));
+      expect(text.x + text.width).toBeLessThanOrEqual(badge.x);
+      expect(text.width).toBeGreaterThan(130);
+      expect(await longRow.locator(".mt").evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      for (const ratio of await contrasts(menu.popup.locator(".tb-agent-row > .mt, .tb-agent-row .badge"))) expect(ratio).toBeGreaterThanOrEqual(4.5);
+      const dim = menu.popup.locator('[data-status="ended"] > .tb-agent-icon');
+      for (const ratio of await contrasts(menu.popup.locator('.tb-agent-row:not([data-status="ended"]) > .tb-agent-icon'))) expect(ratio).toBeGreaterThanOrEqual(3);
+      expect((await contrasts(dim))[0]).toBeGreaterThan(1.5);
+      await captureLayout(page, `agents-menu-${name.replace(" ", "-")}-status-${theme}.png`);
+
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const pulsing = await robots();
+      expect(Object.keys(pulsing).filter((row) => pulsing[row].pulse)).toEqual(["Lead", long, "Coming"]);
     }, { theme });
   }, 60_000);
 
@@ -341,5 +403,24 @@ it("walks, searches and opens with the keyboard alone", async () => {
     await menu.popup.waitFor({ state: "detached" });
     await page.waitForFunction(() => window.__layoutModules.layout.layoutState().face === "detail");
     expect(await navigations(page)).toMatchObject([{ name: "workspace", workspaceId: "sibling", agent: "ghost" }]);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+it("keeps a working robot's pulse running through the menu's updates", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountNavigationPicker(page, basePath);
+    await seedNavigationAgents(page);
+    const menu = agentsMenu(page);
+    await menu.trigger.click();
+    const robot = menu.agent("Builder").locator(".tb-agent-icon");
+    const pulse = () => robot.evaluate((icon) => icon.getAnimations().map(({ playState, startTime }) => ({ playState, startTime })));
+    await expect.poll(async () => (await pulse())[0]?.startTime ?? null).not.toBeNull();
+    const before = await pulse();
+    expect(before).toMatchObject([{ playState: "running" }]);
+    for (const unread_count of [3, 0, 7]) {
+      await seedNavigationAgents(page, { rosters: { current: [{ id: "builder", name: "Builder", ageMinutes: 0, working: true, unread_count }] } });
+      await expect.poll(() => menu.agent("Builder").getAttribute("aria-label")).toBe(`Builder, working${unread_count ? `, ${unread_count} unread` : ""}`);
+      expect(await pulse()).toEqual(before);
+    }
   }, { width: 1280, height: 800 });
 }, 40_000);

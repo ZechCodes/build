@@ -1337,7 +1337,7 @@ describe("the agents in the menu", () => {
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
       .toEqual(["payment-work1 Current", "busy11", "hidden01"]);
-    expect(agentRow("Builder").textContent).toContain("Working");
+    expect(agentRow("Builder").textContent.replace(/\s+/g, " ").trim()).toBe("Builder 2");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
   });
 
@@ -1444,7 +1444,7 @@ describe("the agents in the menu", () => {
     await refreshFeed();
     expect(listed()).toEqual(["Coordinator", "Late arrival", "Workspaces", "payment-work", "Builder", "Newcomer", "busy", "Tester", "hidden", "Ghost"]);
     expect(agentRow("Builder")).toBe(row);
-    expect(row.textContent).toContain("Ended");
+    expect(row.dataset.status).toBe("ended");
     expect(document.activeElement).toBe(row);
   });
 
@@ -1460,6 +1460,26 @@ describe("the agents in the menu", () => {
     expect(menu()).toBeNull();
     await vi.waitFor(() => expect(App.route).toMatchObject(target));
     expect(App.route.agent).toBeFalsy();
+  });
+
+  it.each([
+    ["working", { working: true, unread_count: 2 }, "Builder, working, 2 unread"],
+    ["working", { turn_open: false, agents_running: 1 }, "Builder, working"],
+    ["failed", { start_error: "no binary", working: true }, "Builder, failed to start"],
+    ["failed", { unread_count: 1, unread_reason: "run_failed", working: true }, "Builder, failed, 1 unread"],
+    ["failed", { unread_count: 1, unread_reason: "run_failed", state: "ended" }, "Builder, failed, 1 unread"],
+    ["starting", { state: "starting" }, "Builder, starting"],
+    ["ended", { state: "ended", unread_count: 1 }, "Builder, ended, 1 unread"],
+    ["idle", { unread_count: 4 }, "Builder, idle, 4 unread"],
+    ["idle", {}, "Builder, idle"],
+  ])("says an agent is %s with its robot and in words only by name (%j)", (status, fields, label) => {
+    holds([], { "ws-1": [person("builder", "Builder", fields)] });
+    openPicker();
+    const row = agentRow("Builder");
+    expect(row.dataset.status).toBe(status);
+    expect([row.getAttribute("aria-label"), row.title]).toEqual([label, label]);
+    expect(row.textContent.replace(/\s+/g, " ").trim()).toBe(`Builder${fields.unread_count ? ` ${fields.unread_count}` : ""}`);
+    expect([...row.children].map((part) => part.className)).toEqual(["tb-agent-icon", "mt", "tb-agent-unread"]);
   });
 
   it("draws the agent icon on every agent, and with a + over it on every new-agent button", () => {
@@ -1609,7 +1629,7 @@ describe("the agents in the menu", () => {
     const walked = [];
     for (let step = 0; step < 4; step += 1) {
       press("ArrowDown");
-      walked.push(document.activeElement.getAttribute("aria-label") || document.activeElement.querySelector(".mt").textContent);
+      walked.push(document.activeElement.querySelector(".mt")?.textContent || document.activeElement.getAttribute("aria-label"));
     }
     expect(walked).toEqual(["Coordinator", "Late arrival", "Open workspace payment-work", "Builder"]);
   });

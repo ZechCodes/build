@@ -76,6 +76,7 @@ describe("inboxConversations chat rows", () => {
     ] })));
     expect(rows.get(chatKey("busy"))).toMatchObject({ unreadCount: 3, working: true, done: false });
     expect(rows.get(chatKey("background"))).toMatchObject({ working: true });
+    expect(["busy", "background", "finished"].map((id) => rows.get(chatKey(id)).standing.state)).toEqual(["working", "working", "waiting"]);
     expect(rows.get(chatKey("finished"))).toMatchObject({ unreadCount: 1, working: false, done: true, doneAtMs: ms(T3) });
   });
 

@@ -18,7 +18,6 @@
 .tbmenu .mi .md { flex:0 1 auto; color:var(--dim); font-size:11px; }
 .tbmenu .mi.current .mt { font-weight:650; }
 .tbmenu .mi-line { display:flex; align-items:center; gap:8px; min-width:0; }
-.tbmenu .mi-line .badge { flex:none; }
 .tbmenu :is(button, a):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 
 .tbmenu .mi[hidden] { display:none; }
@@ -70,6 +69,10 @@
 .tb-agent-counts > span + span { padding-left:5px; border-left:1px solid var(--line3); background:var(--hover); color:var(--dim); }
 .tb-workspace-icon { display:flex; flex:none; color:var(--dim); }
 .tb-current { display:flex; flex:none; align-items:center; gap:5px; color:var(--accent); font-size:11px; }
+/* The narrowest phones leave the word to screen readers and the room to the name. */
+@media (max-width:360px) {
+  .tb-current-word { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+}
 .tb-row-icon {
   display:flex; flex:none; align-items:center; justify-content:center; width:44px; height:44px;
   padding:0; border:0; border-radius:7px; background:none; color:var(--accent); text-decoration:none; cursor:pointer;
@@ -78,8 +81,11 @@
 .tb-row-icon + .tb-row-icon { margin-left:-8px; }
 .tb-row-icon:is(:hover, :focus-visible) { background:var(--accent-soft); }
 .tb-agent-line { position:relative; display:flex; align-items:center; min-width:0; }
-.tbmenu .tb-agent-row { flex:1 1 auto; width:auto; }
-.tbmenu .tb-agent-row .md { flex:none; }
+.tbmenu .tb-agent-row { flex:1 1 auto; width:auto; padding-right:0; }
+.tb-agent-row > .mt { flex:1 1 auto; }
+/* The unread badges stand in one column, under the workspaces' chevrons. */
+.tb-agent-unread { display:flex; flex:none; justify-content:center; min-width:44px; }
+.tb-agent-unread:empty { min-width:4px; }
 /* A line from under the workspace's icon down to its last agent, with a branch
    to each. It is drawn a row at a time, so it ends wherever the agents do. */
 .tb-branch { padding-left:34px; }
@@ -91,10 +97,22 @@
 .tb-branch::before { top:0; height:50%; border-left:1px solid var(--line3); }
 .tb-branch:has(+ .tb-branch)::before { height:100%; }
 .tb-branch::after { top:50%; width:14px; border-top:1px solid var(--line3); }
-.tb-agent-icon { display:flex; flex:none; color:var(--dim); }
-/* An agent with a small + over its corner, cut out so the two never touch. */
+/* A robot is its agent's status, so a row needs no word for it. */
+.tb-agent-icon { position:relative; display:flex; flex:none; color:var(--dim); }
+[data-status="working"] > .tb-agent-icon { color:var(--accent); }
+[data-status="failed"] > .tb-agent-icon { color:var(--red); }
+[data-status="failed"] > .tb-agent-icon::after {
+  content:"!"; position:absolute; right:-4px; bottom:-4px; width:8px; font:800 11px/10px var(--sans); text-align:center;
+}
+.tbmenu [data-status="ended"] > :is(.tb-agent-icon, .mt) { opacity:.7; }
+@media (prefers-reduced-motion:no-preference) {
+  :is([data-status="working"], [data-status="starting"]) > .tb-agent-icon { animation:tb-agent-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes tb-agent-pulse { 50% { opacity:.5; } }
+/* An agent with a small + over its corner. That and a failed agent's ! are cut
+   out of the robot so the two never touch. */
 .tb-new-agent-icon { position:relative; display:flex; flex:none; color:var(--accent); }
-.tb-new-agent-icon > svg { mask-image:radial-gradient(circle at 15px 14px, transparent 5px, var(--ink) 5.5px); }
+:is(.tb-new-agent-icon, [data-status="failed"] > .tb-agent-icon) > svg { mask-image:radial-gradient(circle at 15px 14px, transparent 5px, var(--ink) 5.5px); }
 .tb-new-agent-icon > span { position:absolute; right:-4px; bottom:-3px; }
 .tbmenu .tb-new-agent-icon > span > svg { width:10px; height:10px; stroke-width:4; }
 .tb-background {

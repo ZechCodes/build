@@ -12,7 +12,6 @@ import { unreadBadgeHtml } from "./toolbarRender.js";
 export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
 const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
 
-const agentIcon = `<span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span>`;
 const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
 
 /** What stays put while the rows change: search, New agent and the footer. */
@@ -42,17 +41,31 @@ function workspacesHeading(group) {
       <button class="tb-row-icon" data-create="workspace" type="button" aria-label="${label}" title="${label}">${ICON_PLUS}</button></div>` };
 }
 
-function agentState(agent) {
-  if (agent.working) return "Working";
-  return agent.done ? "Ended" : "";
+const IDLE = { status: "idle", word: "idle" };
+const ENDED = { status: "ended", word: "ended" };
+/** What the menu shows of `overviewState`. An agent waiting for the reader is
+ *  idle here: its unread badge is what says the rest. */
+const STATUSES = {
+  error: ({ word }) => ({ status: "failed", word: word.toLowerCase() }),
+  working: () => ({ status: "working", word: "working" }),
+  starting: () => ({ status: "starting", word: "starting" }),
+};
+
+/** An ended agent can still have failed, but it is not starting or waiting. */
+function agentStatus({ standing, done }) {
+  if (done && !["error", "working"].includes(standing.state)) return ENDED;
+  return STATUSES[standing.state]?.(standing) || IDLE;
 }
 
-/** An agent's row. `branch` hangs it on the line down from the workspace above it. */
+/** An agent's row: its robot is its status, said in words by the row's name
+ *  and tooltip. `branch` hangs it on the line down from the workspace above it. */
 function agentEntry(agent, { branch = false } = {}) {
+  const { status, word } = agentStatus(agent);
+  const label = esc([agent.name, word, ...(agent.unreadCount ? [`${agent.unreadCount} unread`] : [])].join(", "));
   return { key: `agent:${agent.key}`, html: `<div class="tb-agent-line${branch ? " tb-branch" : ""}"><a class="mi tb-agent-row" data-agent="${esc(agent.key)}"
-      href="${esc(hashFromRoute(agent.route))}" title="${esc(agent.name)}">
-      <span class="mi-line">${agentIcon}<span class="mt">${esc(agent.name)}</span>${unreadBadgeHtml(agent.unreadCount, agent.name)}</span>
-      <span class="md">${agentState(agent)}</span></a></div>` };
+      href="${esc(hashFromRoute(agent.route))}" data-status="${status}" aria-label="${label}" title="${label}">
+      <span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span><span class="mt">${esc(agent.name)}</span>
+      <span class="tb-agent-unread">${unreadBadgeHtml(agent.unreadCount, agent.name)}</span></a></div>` };
 }
 
 /** Ready is how a workspace is expected to be, so only another state is said. */
@@ -70,7 +83,7 @@ function agentCountsHtml({ foreground, background }) {
     background ? `<span>${background}</span>` : ""}</span>`;
 }
 
-const currentMark = `<span class="tb-current">Current <span aria-hidden="true">${ICON_CHECK}</span></span>`;
+const currentMark = `<span class="tb-current" title="Current workspace"><span class="tb-current-word">Current</span> <span aria-hidden="true">${ICON_CHECK}</span></span>`;
 
 function workspaceEntry(group) {
   const open = esc(`Open workspace ${group.name}`);

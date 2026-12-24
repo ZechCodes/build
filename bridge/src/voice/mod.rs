@@ -12,6 +12,8 @@ mod wire;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod voicechat_contract;
+#[cfg(test)]
 pub(crate) use edgeinstant::tests::{
     send_synthetic_call, send_synthetic_response, send_synthetic_speech, synthetic_provider,
     synthetic_provider_sequence,

@@ -11,6 +11,8 @@ const WORKLET_BLOCKS = 11;
 const MEDIA_STALL_MS = 1000;
 const DROPPED_MEDIA = Symbol("dropped voice input");
 const LEASE_MS = 6000;
+// The bridge's close code when another device takes the session over.
+const TAKEN_OVER_CLOSE = 4001;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
@@ -224,7 +226,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, live });
   const abort = () => finish("scope_ended");
-  const lost = () => finish("connection_lost");
+  const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : "connection_lost");
   const watch = () => {
     clearTimeout(watchdog);
     watchdog = setTimeout(lost, LEASE_MS);
@@ -237,7 +239,10 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     return DROPPED_MEDIA;
   };
   const send = (body, mediaCurrent) => {
-    if (!live() || socket.readyState !== 1) return abort();
+    if (!live()) return abort();
+    // A closing socket reports its reason next. The lease still bounds the wait.
+    if (socket.readyState === 2) return DROPPED_MEDIA;
+    if (socket.readyState !== 1) return abort();
     const bytes = encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
     const buffered = socket.bufferedAmount + bytes.byteLength;
     if (mediaCurrent) {

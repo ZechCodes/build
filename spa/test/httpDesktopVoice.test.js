@@ -162,7 +162,7 @@ describe("voice in the desktop app", () => {
     expect(f.endpoint.voiceCurrent(f.held)).toBe(false);
   });
 
-  it.each(["slow_peer", "scope_ended", "connection_lost"])("reports why the app ended voice: %s", async (code) => {
+  it.each(["slow_peer", "scope_ended", "connection_lost", "taken_over"])("reports why the app ended voice: %s", async (code) => {
     const f = await setup();
     await f.talk();
     f.emit({ type: "close", code });

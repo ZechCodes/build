@@ -68,6 +68,26 @@ describe("Voice WSS", () => {
     expect(f.socket.readyState).toBe(3);
   });
 
+  it.each([[4001, "taken_over"], [1000, "connection_lost"], [1006, "connection_lost"]])(
+    "reports a socket closed with %i as %s", async (code, reason) => {
+      const f = fixture();
+      await handshake(f);
+      f.socket.dispatchEvent(Object.assign(new Event("close"), { code }));
+      expect(f.onEnd).toHaveBeenCalledExactlyOnceWith(reason);
+    },
+  );
+
+  it("waits for the reason while the socket is closing", async () => {
+    const f = fixture();
+    const stream = await handshake(f);
+    f.socket.readyState = 2;
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    expect(f.socket.sent).toHaveLength(0);
+    f.socket.dispatchEvent(Object.assign(new Event("close"), { code: 4001 }));
+    expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("taken_over");
+  });
+
   it("fails when the bridge sends media before readiness", async () => {
     const f = fixture();
     await expect(handshake(f, frame(0, { kind: "response.output_audio.delta" }))).rejects.toThrow("protocol");

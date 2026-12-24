@@ -597,7 +597,10 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     let end = tokio::time::timeout(Duration::from_secs(5), socket.next())
         .await
         .unwrap();
-    assert!(!matches!(end, Some(Ok(Message::Binary(_)))));
+    assert!(!matches!(
+        end,
+        Some(Ok(Message::Binary(_) | Message::Close(_)))
+    ));
     assert!(!bridge.voice.is_busy());
     bridge.join().await;
 }
@@ -675,10 +678,11 @@ async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
     let end = tokio::time::timeout(Duration::from_secs(2), socket.next())
         .await
         .unwrap();
-    assert!(!matches!(
-        end,
-        Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(_)))
-    ));
+    let Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(reason)))) = end else {
+        panic!("the replaced socket was not told why: {end:?}");
+    };
+    assert_eq!(u16::from(reason.code), 4001);
+    assert_eq!(reason.reason, "taken_over");
     assert!(!bridge.voice.is_busy());
 
     let replay = bridge

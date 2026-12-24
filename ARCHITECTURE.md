@@ -1897,6 +1897,8 @@ A dedicated one-use ticket binds the credential, Opening, and initiating
 Origin. The bridge reserves the voice socket and model slot before spending
 the ticket. The stream follows a freshly verified rotation of the same identity
 with both scopes. Revocation, Stop, and Opening retirement end the stream.
+When the owner moves voice to another device, the bridge closes the old socket
+with code 4001, `taken_over`, so that device can say why voice ended.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
 schema before the bridge accepts audio. Tool calls carry complete arguments,

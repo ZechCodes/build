@@ -2768,7 +2768,7 @@ a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opac
   display:flex; flex-direction:column; gap:8px; max-width:380px; width:calc(100vw - 28px); }
 #notices:has(.notice-actions) { max-height:45dvh; overflow:auto; }
 @media (max-width:760px) {
-  body:has(#voice-mobile:not([hidden])) #notices:has(.notice-actions, .notice.update) {
+  body:has(#voice-mobile:not([hidden])) #notices {
     top:calc(64px + env(safe-area-inset-top, 0px)); bottom:auto;
   }
 }

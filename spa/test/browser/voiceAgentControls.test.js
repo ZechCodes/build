@@ -208,6 +208,26 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
+it("keeps every notice off the phone voice strip", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const strip = page.locator(".voice-strip");
+    await strip.waitFor();
+    for (const kind of ["success", "error"]) {
+      await page.evaluate((kind) => {
+        window.__layoutModules.notify[kind === "error" ? "notifyError" : "notifySuccess"]("Task 7 was filed");
+      }, kind);
+      const notice = page.locator(`#notices .notice.${kind}`);
+      await notice.waitFor();
+      const box = await notice.boundingBox();
+      expect(box.y + box.height, kind).toBeLessThan((await strip.boundingBox()).y);
+    }
+    await captureLayout(page, "voice-phone-notices.png");
+    await strip.tap();
+    expect(await page.getByRole("dialog", { name: "Voice controls" }).isVisible()).toBe(true);
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
 /** Redraw the toolbar, and prove everything but the voice controls is new. */
 const redrawToolbar = async (page) => {
   await page.evaluate(() => { document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])").dataset.drawnBefore = ""; });

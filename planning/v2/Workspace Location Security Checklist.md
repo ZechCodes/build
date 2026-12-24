@@ -9,6 +9,14 @@ Bridge tests are in `bridge/src/workspace/storage_tests.rs`,
 `bridge/src/reviews/maintenance/workflow_tests.rs`; command tests are in
 `tools/buildctl/tests/test_workspace_location.py`.
 
+**Score: 100/100 at `165c324ea`, 2026-12-24.** All 18 controls are shown. Every
+test named below passed on that commit in focused runs, except
+`partial_checkout_removal_keeps_turns_out_of_the_surviving_root`. That one passed
+in the full bridge suite on `1a1f1e6cf` (GitHub run `51647742851`), and the code
+it covers is the same in both commits. That `buildctl` is the setting's only
+writer was checked by reading the code. The full bridge suite was not run on
+`165c324ea`.
+
 | Control | Evidence |
 | --- | --- |
 | Only the local operator can set a location. No RPC, MCP tool or client value selects a path. | The setting has one writer, `buildctl`. `a_client_cannot_choose_where_a_workspace_goes`, `a_path_in_a_create_workspace_call_goes_no_further_than_the_parser`. |

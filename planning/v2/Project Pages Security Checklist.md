@@ -11,6 +11,11 @@ App tests are in `spa/test/projectPages/`,
 `spa/test/browser/projectPages.test.js` and
 `spa/test/browser/htmlPreviewCsp.test.js`.
 
+**Score: 100/100 at `165c324ea`, 2026-12-24.** All 19 controls are shown, and
+every test named below passed on that commit: the bridge tests in a focused run,
+and the app tests in Node and Chromium. The full bridge and app suites were not
+run on it.
+
 | Control | Evidence |
 | --- | --- |
 | A page has no network, storage, cookies, popups, navigation or access to the app's document. | Chromium: `gives a page no network, no storage and no way into the app`; `runs the page with scripts and nothing else allowed`; `blocks nested WebRTC packets and leaves the app page usable`. |

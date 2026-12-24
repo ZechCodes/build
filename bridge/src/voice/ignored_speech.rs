@@ -376,6 +376,19 @@ async fn only_the_latest_speech_can_be_answered_and_not_after_new_speech_or_a_re
 }
 
 #[tokio::test]
+async fn speech_from_before_the_microphone_was_muted_cannot_be_answered() {
+    within(async {
+        let mut session = Session::open().await;
+        let id = session.ignores(SPOKEN).await;
+        session.opens_microphone(false).await;
+        session.opens_microphone(true).await;
+        session.answer(id).await;
+        assert_eq!(session.answers().await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn speech_passed_over_during_a_function_or_a_reply_is_answered_afterwards() {
     within(async {
         let mut session = Session::open().await;

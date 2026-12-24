@@ -9,6 +9,7 @@ import { pendingTaskAsks, readTask, recentMessages, reviewChanges, reviewDirecto
 import { displayText } from "./displayText.js";
 import { packedList } from "./listAnswers.js";
 import { namedPlaces, namedStatus } from "./placeFilters.js";
+import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { taskTitle } from "./voiceRows.js";
 
@@ -46,10 +47,15 @@ function listPlan(title, kind, args, directory) {
   });
 }
 
+/** `onShared` in a result runs once voice is really given the rest of it. */
 const lookedUp = (title, target, load) => ({
   title, target, execute: async (commit) => {
-    const result = await load(commit);
-    return commit(() => result?.error ? result : { status: "looked_up", ...result });
+    const { onShared, ...result } = await load(commit) ?? {};
+    return commit(() => {
+      if (result.error) return result;
+      onShared?.();
+      return { status: "looked_up", ...result };
+    });
   },
 });
 
@@ -124,17 +130,21 @@ function findTasks(args, directory, lifetime) {
 
 const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
 
-/** Pending requests, then the tasks known to wait on the user whose request
+/** Pending requests, and the tasks known to wait on the user whose request
  * Build could not read. */
 function listRequests(args, directory) {
   const { within, refusal } = namedPlaces(args, directory);
   if (refusal) return refusal;
   return lookedUp("List pending requests", directory.scopeLabel, async () => {
-    const requests = await directory.requests();
-    const unread = (await directory.unreadRequests()).filter(within);
-    const rows = [...requests.filter(within), ...unread];
-    return packedList(rows.map(directory.describe), { at: args.offset,
-      notes: [unread.length && UNREAD_REQUESTS, ...gaps(directory, "tasks")].filter(Boolean) });
+    const at = args.offset ?? 0;
+    const listing = await directory.requestListing(at, gaps(directory, "tasks"));
+    const entries = listing.entries.filter(within);
+    const answer = packedList(entries.map(directory.describe), { at,
+      notes: [!entries.every(isRequest) && UNREAD_REQUESTS, ...listing.gaps].filter(Boolean) });
+    return { ...answer, onShared() {
+      directory.keepRequestListing(listing);
+      directory.giveRequests(entries.slice(at, at + answer.rows.length));
+    } };
   });
 }
 
@@ -151,7 +161,10 @@ export const READ_TOOL_PLANS = {
   status: (args, directory) => withTarget(args.name, directory, ["agents", "tasks", "workspaces", "projects"],
     (row) => lookedUp("Read status", row.qualified, () => packedList([directory.describe(row)]))),
   read_task: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],
-    (row) => lookedUp("Read task", row.qualified, (commit) => readTask(row.target, lifetime, commit))),
+    (row) => lookedUp("Read task", row.qualified, async (commit) => {
+      const { requests = [], ...result } = await readTask(row.target, lifetime, commit);
+      return { ...result, onShared: () => directory.giveRequests(requests) };
+    })),
   recent_messages: (args, directory, lifetime) => withTarget(args.agent, directory, ["agents"],
     (row) => lookedUp("Read recent messages", row.qualified, (commit) => recentMessages(row.target, lifetime, commit))),
   read_review: (args, directory, lifetime) => withTarget(args.task, directory, ["tasks"],

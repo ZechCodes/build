@@ -730,12 +730,15 @@ const sourceFingerprintParts = {
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
   // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["d57ce291", "8eb3659e", "79879fa4", "29463581", "4772efdb", "4bb3588b", "e51ec993", "f534a570"],
+  // #1950: answers only a request voice has been given; RPC call sites are unchanged.
+  "core/voiceAgent/actionTools.js": ["433a74b5", "4b938ea0", "315c72e1", "a0245414", "fc4c2b8c", "00719a14", "a77e0cc2", "b9d51ec8"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
-  "core/voiceAgent/dataReads.js": ["10e8ff73", "f746ec9d", "38ab3405", "3163a4a9", "29702f1d", "53c2a88d", "3071ab3c", "96dad489"],
+  // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["ed20c30a", "cbeca8a1", "21a9aca0", "4f170f85", "d081f714", "7525ee20", "6379e409", "fbf7b246"],
   "core/voiceAgent/filing.js": ["b3e444c6", "660c40cd", "9d0e968e", "f8661425", "6fce7454", "b3854437", "1755312e", "f4ecd7fa"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["711fb20c", "c6e2dace", "cdba965f", "a7caba48", "a4b2b851", "a8ead655", "6cb110cc", "6a027ed1"],
+  // #1950: request pages come from one held list; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["da37ada3", "dcb3c000", "9433bbac", "e8e77911", "b290888d", "d6135d47", "e00048a1", "5907a068"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   "core/voiceAgent/toolFrames.js": ["4bc3cd90", "3ed2b12a", "52217061", "6f4f8dc5", "9b19f023", "1a78a000", "92729bff", "9e1c3db3"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.

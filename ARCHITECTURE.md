@@ -1998,6 +1998,15 @@ such a question also clears the flag until the next line is sent; declining,
 dismissing or ignoring it does not. Calls marked `unprompted` are still
 refused. Loud speech in the background still counts as the user.
 
+Voice may answer a task's request only if the user can have heard it, on Always
+and Ask alike. `requestMemory.js` records each request a tool result gave the
+model in this session, and `controller.js` records when the user last spoke or
+pressed push to talk. If the request open now was not given before that moment,
+`requestDirectory.js` sends nothing and returns `request_changed` with the
+request itself. Opening a request on screen, a spoken update or approving a
+question does not count as hearing it. The model being given a request does not
+prove it was read aloud correctly.
+
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
 connected and reads the same cached tasks and agents as the Inbox
 (`updateSources.js`). `updateModel.js` holds what counts as an update. The first

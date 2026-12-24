@@ -12,6 +12,8 @@ import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { pendingRequests } from "./pendingRequests.js";
+import { requestDirectory } from "./requestDirectory.js";
+import { createRequestMemory } from "./requestMemory.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
@@ -40,8 +42,6 @@ const OPEN_CHANGED = Object.freeze({ agents: "open_chat_changed", projects: "ope
 
 const cover = (kind, info) => info.unloaded[kind].length === 0 && (kind !== "tasks" || info.projectsWithoutTasks === 0);
 
-const notRead = Object.freeze({ code: "request_not_read", kinds: ["requests"], choices: [] });
-
 const allowedDevice = (row, info) => info.devices.some(({ id }) => id === row.target.deviceId);
 
 function selectRows(info, kinds, remembered) {
@@ -52,12 +52,13 @@ function selectRows(info, kinds, remembered) {
   return [...rows, ...extra.filter((row) => !rows.some((listed) => sameVoiceTarget(listed, row)))];
 }
 
-async function directoryFor({ context, settings, ids, remembered, preview, confirm, lifetime, tasks }) {
+function rememberRow(remembered, row) {
+  if (remembered.size < 64) remembered.set(row.key, row);
+}
+
+async function directoryFor({ context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks }) {
   const info = await context.directory(settings, { tasks });
   const requestsIn = (found) => pendingRequests({ taskRows: selectRows(found, ["tasks"], remembered), taskLists: found.taskLists, lifetime });
-  const pending = requestsIn(info);
-  const requests = () => pending.all().then(({ rows }) => rows);
-  const unreadRequests = () => pending.all().then(({ unread }) => unread);
   const describe = (row) => publicRow(row, ids);
   const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
@@ -84,8 +85,13 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
 
   function refuse({ kinds, rows, ...found }) {
     const everyName = !found.choices.length && found.code !== "stale" && found.code !== "wrong_kind" && PLACE_KINDS.includes(kinds[0]);
-    return voiceTargetRefusal({ ...found, choices: (everyName ? rows : found.choices).map(describe) }, kinds);
+    const offered = everyName ? rows : found.choices;
+    const refusal = voiceTargetRefusal({ ...found, choices: offered.map(describe) }, kinds);
+    return { ...refusal, onShared: () => memory.give(offered.slice(0, refusal.choices.length)) };
   }
+
+  const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
+    scope: JSON.stringify([settings.revision, info.devices.map(({ id }) => id)]) });
 
   async function currentRow(expected) {
     const next = await context.directory(settings, { tasks: tasks || expected.kind === "task" });
@@ -98,23 +104,8 @@ async function directoryFor({ context, settings, ids, remembered, preview, confi
     return selectRows(next, TARGET_KINDS, remembered).find((row) => sameVoiceTarget(expected, row));
   }
 
-  /** A request is named by its ID or its task. A task with several pending
-   * requests never picks one. */
-  async function request(value, options) {
-    if (ids.issued(value) && ids.kindOf(value) === "request") {
-      const { rows, unread } = await pending.of(ids.rowOf(value));
-      return unread.length ? notRead : { ...resolveVoiceTarget(value, { rows, kinds: ["requests"], ids }), kinds: ["requests"] };
-    }
-    const task = resolve(value, ["tasks"], options);
-    if (!task.row) return task;
-    const { rows, unread } = await pending.of(task.row);
-    if (unread.length) return notRead;
-    if (rows.length === 1) return { row: rows[0] };
-    return { code: rows.length ? "ambiguous" : "request_unavailable", kinds: ["requests"], choices: rows };
-  }
-
-  return { ...info, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, requests, unreadRequests, request, confirm,
-    remember: (row) => remembered.set(row.key, row),
+  return { ...info, ...requests, onScreen, unsure, scopeLabel, describe, resolve, addressee, refuse, currentRow, confirm,
+    remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open", target: "Select the destination for this voice request.",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
   };
@@ -197,7 +188,7 @@ export function mountBuildVoiceTools(account) {
   const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent }),
     prepare, preview, report, revision: context.revision, definitions });
   const tools = async ({ signal }) => {
-    const held = { ids: voiceTargetIds(), remembered: new Map(), revision: context.revision() };
+    const held = { ids: voiceTargetIds(), remembered: new Map(), memory: createRequestMemory(), revision: context.revision() };
     session = held;
     signal.addEventListener("abort", () => { if (session === held) session = null; }, { once: true });
     const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted });

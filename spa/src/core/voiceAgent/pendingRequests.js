@@ -18,6 +18,8 @@ const requestRows = (row, asks) => asks.map((entry) => ({
   text: entry.body, author: entry.author?.kind, pendingSet: asks.map(({ id }) => id),
 }));
 
+export const isRequest = ({ kind }) => kind === "request";
+
 const wholeAndCurrent = (detail, listed) => listed && !detail?.stale && !detail?.has_more && !changedSince(listed, detail);
 
 async function savedAsks({ target }, listed) {
@@ -58,12 +60,12 @@ async function readRequests(waiting, listed, lifetime) {
     const asks = await bridgeAsks(row, bounded);
     if (asks) asked.set(row, asks);
   }));
-  return { rows: waiting.flatMap((row) => requestRows(row, asked.get(row) ?? [])), unread: waiting.filter((row) => !asked.has(row)) };
+  return waiting.flatMap((row) => asked.has(row) ? requestRows(row, asked.get(row)) : [row]);
 }
 
 /**
- * Both answers are `{ rows, unread }`: a row for each pending request, and the
- * waiting tasks Build could not read.
+ * A row for each pending request, in the order of the tasks. A waiting task Build
+ * could not read stands in its own place, as a row of kind `task`.
  */
 export function pendingRequests({ taskRows, taskLists, lifetime }) {
   const listed = new Map(taskLists.flatMap(({ project, tasks }) =>
@@ -71,10 +73,13 @@ export function pendingRequests({ taskRows, taskLists, lifetime }) {
   // A task looked up by number may not be on any saved list.
   const mayWait = (row) => listed.get(keyOf(row))?.has_pending_asks ?? !listed.has(keyOf(row));
   const read = (rows) => readRequests(rows.filter(mayWait), listed, lifetime);
-  let everything;
   return {
-    all: () => everything ??= read(taskRows),
-    /** Of the task that `row`, a task or one of its requests, is about. */
-    of: ({ target }) => read(taskRows.filter(({ key }) => key === target.key)),
+    all: () => read(taskRows),
+    /** Of the task that a row, a task or one of its requests, is about: the
+     * requests as `rows`, and the task as `unread` when it could not be read. */
+    async of({ target }) {
+      const entries = await read(taskRows.filter(({ key }) => key === target.key));
+      return { rows: entries.filter(isRequest), unread: entries.filter((entry) => !isRequest(entry)) };
+    },
   };
 }

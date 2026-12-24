@@ -85,6 +85,7 @@ const nextStep = Object.freeze({
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
   request_unavailable: () => "That task has no open request Build can use.",
   request_not_read: () => "Build could not read what that task is asking just now.",
+  request_changed: () => "Nothing was done, because the user has not heard what that task is asking now. Read the request to them, then wait for their answer.",
   stale: (noun) => `That ID's ${noun} is not available here any more. Look it up again to get a current ID.`,
   wrong_kind: (noun) => `That ID is for something else. Look up the ${noun} and use its ID.`,
   open_chat_changed: () => "The open chat changed after the user began speaking, so nothing was done. Ask which agent they mean, naming each choice, then use the ID of that choice.",

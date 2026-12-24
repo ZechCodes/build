@@ -83,6 +83,42 @@ it("resolves the open project when the call arrives, not when voice started", as
   expect(world.filed).toEqual([{ project: "shed", device: "goblin", title: "Sweep" }]);
 });
 
+// The real model sent {"project":"this project"} for "Make a new task in this project."
+it.each(["this project", "This Project", "the current project", "the open project", "this", "this one"])(
+  "takes %s to mean the open project", async (spoken) => {
+    const call = await voice();
+    expect(await call("create_task", { project: spoken, title: "Paint the fence" })).toEqual({ status: "filed", number: 1 });
+    expect(world.filed[0].project).toBe("garden");
+    App.route = { name: "inbox" };
+    expect((await call("create_task", { project: spoken, title: "Paint" })).error).toBe("missing_target");
+    expect(world.filed).toHaveLength(1);
+  });
+
+it("asks when a project is really called what sounds like the open one", async () => {
+  world.feed.projects.push(project("now", "Current"));
+  const call = await voice();
+  const answer = await call("create_task", { project: "the current project", title: "Paint" });
+  expect(answer.error).toBe("ambiguous");
+  expect(names(answer).sort()).toEqual(["Current", "Garden"]);
+  expect((await call("create_task", { project: "this task", title: "Paint" })).error).toBe("no_exact_match");
+  expect(world.filed).toEqual([]);
+  App.route = { name: "inbox" };
+  await call("create_task", { project: "Current", title: "Paint" });
+  expect(world.filed.map((entry) => entry.project)).toEqual(["now"]);
+});
+
+it("points at the kind of thing that was said, and never sends to an agent it was not told by name", async () => {
+  world.details = { t1: { task: task("t1", 1, "Water the plants"), timeline: [] } };
+  App.route = { name: "trackerTask", deviceId: "goblin", projectId: "garden", taskId: "t1" };
+  const call = await voice();
+  expect(await call("status", { name: "this project" })).toMatchObject({ name: "Garden" });
+  expect(await call("status", { name: "this task" })).toMatchObject({ name: "Water the plants" });
+  expect(await call("read_task", { task: "this task" })).toMatchObject({ number: 1 });
+  expect((await call("find_tasks", { project: "this project", query: "layout" })).rows).toEqual([]);
+  expect((await call("find_tasks", { project: "this project", query: "plants" })).rows).toHaveLength(1);
+  expect((await call("send_instruction", { agent: "this agent", text: "Stop" })).error).toBe("missing_target");
+});
+
 it.each(["garden", "Garden", "the garden project", "project Garden"])("takes a project the way a person says it: %s", async (spoken) => {
   App.route = { name: "inbox" };
   const call = await voice();

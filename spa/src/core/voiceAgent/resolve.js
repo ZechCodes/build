@@ -59,17 +59,40 @@ function sameName(row, value) {
   return [row.name, row.qualified, row.number].some((part) => part && spoken.has(joined(wordsOf(part), part)));
 }
 
+const NOUNS = Object.freeze({ projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
+const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
+
+/** The kinds that "this project" or "the current one" can mean, and none for a name. */
+export function pointedKinds(value, kinds) {
+  const pointing = POINTING.exec(wordsOf(value).join(" "));
+  if (!pointing) return [];
+  const [, noun] = pointing;
+  return !noun || noun === "one" ? kinds : kinds.filter((kind) => NOUNS[kind] === noun);
+}
+
 /** `value` is whatever the model called the target: a name, a #number, or a
- * handle from an earlier answer. Only a single certain match becomes a row. */
-export function resolveVoiceTarget(value, { rows, complete = true, handles, revision }) {
+ * handle from an earlier answer. Only a single certain match becomes a row.
+ * `open` is the row on screen, when the value may point at it. */
+export function resolveVoiceTarget(value, { rows, complete = true, handles, revision, open, pointing }) {
   const name = folded(value);
-  if (!name || name === "it") return { code: "missing_target", choices: [] };
-  const named = rows.filter((row) => sameName(row, name));
+  const named = name ? rows.filter((row) => sameName(row, name)) : [];
+  const pointed = pointing && (open || !named.length);
+  if (!name || name === "it" || pointed) return resolveOpen(open, named);
   if (handles.issued(name)) return resolveHeld(name, { rows, named, handles, revision });
+  return resolveNamed(name, { rows, named, complete });
+}
+
+function resolveNamed(name, { rows, named, complete }) {
   if (named.length === 1 && complete) return { row: named[0] };
   if (named.length) return { code: complete ? "ambiguous" : "incomplete", choices: named.slice(0, 5) };
   return { code: complete ? "no_exact_match" : "incomplete",
     choices: rows.filter((row) => fuzzyScore(row.name, name) !== null).slice(0, 5) };
+}
+
+function resolveOpen(open, named) {
+  const others = named.filter((row) => !open || !sameVoiceTarget(row, open));
+  if (others.length) return { code: "ambiguous", choices: [open, ...others].filter(Boolean).slice(0, 5) };
+  return open ? { row: open } : { code: "missing_target", choices: [] };
 }
 
 function resolveHeld(handle, { rows, named, handles, revision }) {
@@ -80,7 +103,6 @@ function resolveHeld(handle, { rows, named, handles, revision }) {
   return others.length ? { code: "ambiguous", choices: [row, ...others].slice(0, 5) } : { row };
 }
 
-const NOUNS = Object.freeze({ projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 const nextStep = Object.freeze({
   missing_target: (noun) => `Ask which ${noun} they mean, by name.`,
   no_exact_match: (noun) => `No ${noun} has that name. Ask which ${noun} they mean, by name.`,

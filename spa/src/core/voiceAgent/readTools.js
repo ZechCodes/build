@@ -90,7 +90,7 @@ async function reviewSummary(row, lifetime, commit) {
 }
 
 function findProjectTasks(args, directory, lifetime) {
-  const found = directory.resolve(args.project, ["projects"]);
+  const found = directory.resolve(args.project, ["projects"], { orOpen: true });
   if (!found.row) return directory.refuse(found);
   const project = found.row;
   const number = exactNumber(args.query);

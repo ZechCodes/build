@@ -13,7 +13,7 @@ import { cachedRequestRows } from "./dataReads.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
 import { createVoicePolicy } from "./policy.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
-import { resolveVoiceTarget, sameVoiceTarget, voiceHandles, voiceTargetRefusal } from "./resolve.js";
+import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceHandles, voiceTargetRefusal } from "./resolve.js";
 import { createVoiceConfirmations } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
 
@@ -56,15 +56,16 @@ async function directoryFor({ context, settings, handles, remembered, preview, c
   const describe = (row) => publicRow(row, handles, revision);
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
-  /** `orOpen` lets a request that names nothing mean what is open on screen. */
+  /** `orOpen` lets a request that names nothing, or says "this project", mean
+   * what is open on screen. */
   function resolve(value, kinds, { device, orOpen = false } = {}) {
-    const open = orOpen && !value && openVoiceRows(info.sources);
-    const shown = open && kinds.map((kind) => open[kind]).find(Boolean);
-    if (shown) return { row: shown };
+    const pointed = value ? pointedKinds(value, kinds) : kinds;
+    const shown = orOpen ? openVoiceRows(info.sources) : {};
+    const open = pointed.map((kind) => shown[kind]).find(Boolean);
     const all = selectRows(info, kinds, remembered);
     const rows = device ? all.filter((row) => row.device.toLowerCase() === device.toLowerCase()) : all;
     const complete = kinds.every((kind) => cover[kind](info));
-    return { ...resolveVoiceTarget(value, { rows, complete, handles, revision }), kinds };
+    return { ...resolveVoiceTarget(value, { rows, complete, handles, revision, open, pointing: pointed.length > 0 }), kinds };
   }
 
   function refuse({ kinds, ...found }) {

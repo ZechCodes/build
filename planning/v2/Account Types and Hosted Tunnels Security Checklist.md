@@ -220,3 +220,18 @@ starts the connector with 0/0 and filter zero. The marker test and capability
 refusal remain as described above. The constructor guard was observed failing
 on six bypasses before they were routed through the factory; its scanner also
 detects qualified and whitespace-split constructors.
+
+## Disabled accounts on the WebRTC path (#1929)
+
+Disabling an account, removing its membership and revoking a device all take the
+same authority away. The affected rows retain the **100/100** offline score.
+Server tests are in `skriftapp/buildapp/test_disabled_account_access.py` and
+`test_alpha_membership.py`.
+
+| Row | Offline | Targeted witness |
+| --- | ---: | --- |
+| 1 | 10/10 | Only an active account is a member, administrators included: `test_a_disabled_account_is_not_a_member_until_it_is_enabled`. Its browser and desktop sessions are refused the device list, ICE servers and gateway tokens (`test_a_disabled_account_is_refused_what_a_webrtc_connection_needs`). |
+| 6 | 10/10 | The relay is told the account's device is not approved, and a live gateway token no longer resolves, for a disabled account and a removed membership (`test_the_relay_is_told_the_accounts_device_is_not_authorized`, `test_the_relay_cannot_admit_the_accounts_live_gateway_token`). The token endpoint refuses both grants of a disabled account with `invalid_grant` before spending them; a failed account lookup is a server error, never a refused grant, so an outage signs nobody out. The guard matches the resolved handler, not the URL, and every shipped `app*.yaml` carries it (`test_every_deployment_guards_the_token_endpoint`). |
+| 6 | 10/10 | The device's heartbeat is refused with one pinned text, `bridge/tests/fixtures/heartbeat_refusal.txt`, for a disabled account, a removed membership and a revoked device. No other heartbeat 401 uses that text (`test_no_other_heartbeat_refusal_reads_as_lost_authority`). |
+
+Out of scope: a disabled administrator's access to `/admin`, tracked separately.

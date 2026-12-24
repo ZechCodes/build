@@ -74,7 +74,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
       if (method !== "thread.page") return {};
       const { before_sequence: before = Infinity, after_sequence: after = 0, limit = 20 } = params;
       if (before !== Infinity) {
-        window.__reads.push({ method, before, limit });
+        window.__reads.push({ method, before, limit, at: Date.now() });
         if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
         if (window.__failing-- > 0) throw new Error("fixture read failed");
       }
@@ -245,7 +245,9 @@ it.skipIf(!process.env.BUILD_MARK_TIMINGS)("times the markers of a 20,000-messag
     const from = Date.now();
     await pressMarker(page, "1");
     await page.waitForFunction(() => document.querySelector('#rail-body .thread-message.user[data-sequence="1"]'), null, { timeout: 120_000 });
-    await writeFile(process.env.BUILD_MARK_TIMINGS, JSON.stringify({ messages: 20_001, marks: 2001, marksAfterFirstPaintMs: listed, jumpToOldestMs: Date.now() - from,
-      pagesRead: (await reads(page, "thread.page")).length, listReads: (await reads(page, "thread.user_messages")).length }));
+    const jump = Date.now() - from;
+    const pages = await reads(page, "thread.page");
+    await writeFile(process.env.BUILD_MARK_TIMINGS, JSON.stringify({ messages: 20_001, marks: 2001, marksAfterFirstPaintMs: listed, jumpToOldestMs: jump,
+      lastPageAskedMs: pages.at(-1).at - from, pagesRead: pages.length, listReads: (await reads(page, "thread.user_messages")).length }));
   });
 }, 200_000);

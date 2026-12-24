@@ -4,15 +4,15 @@
 
 import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { fieldTraits } from "./fieldTraits.js";
-import { ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { ICON_ARROW_RIGHT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_PLUS, ICON_SEARCH, ICON_SETTINGS } from "./icons.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
 
 export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
-export const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
+const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
 
-/** What stays put while the rows change: search, the checkbox and the footer. */
+/** What stays put while the rows change: search, the overview and the footer. */
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
   return `<label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
@@ -20,10 +20,9 @@ export function agentMenuShellHtml(group, query) {
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
     <div class="tbmenu-list"></div>
     <button type="button" class="mi" data-agents-overview>Agents overview</button>
-    <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
     <div class="tbmenu-foot">
-      <button class="mi" data-create="workspace" type="button"><span aria-hidden="true">${ICON_PLUS}</span><span class="mt">${esc(createLabel(group))}</span></button>
-      <button class="mi" data-manage-workspaces type="button">Manage</button>
+      <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
+      <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_SETTINGS}</button>
     </div>`;
 }
 
@@ -40,6 +39,13 @@ function newAgentLink(owner, { name, newAgentRoute }) {
 function projectHeading(project) {
   const add = project ? newAgentLink(PROJECT_OWNER, project) : "";
   return { key: "project-agents", html: `<div class="tb-group tb-agents-heading"><strong class="mt">Project agents</strong>${add}</div>` };
+}
+
+/** The workspaces' heading, which stands without any: its + creates the first. */
+function workspacesHeading(group) {
+  const label = esc(createLabel(group));
+  return { key: "workspaces", html: `<div class="tb-group tb-workspaces-heading"><strong class="mt">Workspaces</strong>
+      <button class="tb-row-icon" data-create="workspace" type="button" aria-label="${label}" title="${label}">${ICON_PLUS}</button></div>` };
 }
 
 function agentState(agent) {
@@ -90,8 +96,8 @@ function emptyText({ searching, listed }) {
 }
 
 /** The line under the rows: matches that are hidden, or why there are none. */
-function noteEntries({ hiddenMatches }, rows, context) {
-  const text = hiddenMatches ? hiddenMatchesText(hiddenMatches) : !rows.length && emptyText(context);
+function noteEntries({ hiddenMatches }, empty, context) {
+  const text = hiddenMatches ? hiddenMatchesText(hiddenMatches) : empty && emptyText(context);
   return text ? [{ key: "none", html: `<div class="tb-none dim">${text}</div>` }] : [];
 }
 
@@ -102,11 +108,10 @@ function noteEntries({ hiddenMatches }, rows, context) {
  */
 export function agentMenuEntries(model, { searching, finishedOpen, listed, project }) {
   const { projectAgents, active, finished } = model;
-  const rows = [
-    ...projectAgents.map(agentEntry),
-    ...active.flatMap(groupEntries),
-    ...finishedEntries(finished, searching || finishedOpen),
-  ];
+  const agentRows = projectAgents.map(agentEntry);
+  const workspaceRows = [...active.flatMap(groupEntries), ...finishedEntries(finished, searching || finishedOpen)];
+  const empty = !workspaceRows.length && !(searching && agentRows.length);
   const headed = projectAgents.length || (project && !searching);
-  return [...(headed ? [projectHeading(project)] : []), ...rows, ...noteEntries(model, rows, { searching, listed })];
+  return [...(headed ? [projectHeading(project)] : []), ...agentRows,
+    workspacesHeading(project), ...workspaceRows, ...noteEntries(model, empty, { searching, listed })];
 }

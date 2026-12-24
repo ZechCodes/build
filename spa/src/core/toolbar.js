@@ -43,7 +43,7 @@ import { toolbarHtml, patchToolbarProjectIdentity } from "./toolbarRender.js";
 import { detachToolbarVoice, replaceToolbarHtml } from "./toolbarVoiceHost.js";
 import { navigationCatalog } from "./navigationModel.js";
 import { agentMenuModel, createHeldOrder, projectNewAgentRoute, workspaceNewAgentRoute } from "./agentMenuModel.js";
-import { PROJECT_OWNER, agentMenuEntries, agentMenuShellHtml, agentSearchLabel, createLabel } from "./agentMenuView.js";
+import { PROJECT_OWNER, agentMenuEntries, agentMenuShellHtml, agentSearchLabel } from "./agentMenuView.js";
 import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
@@ -604,9 +604,6 @@ function reconcileMenuRows(entries) {
 function updateMenuFrame(group) {
   open.element.querySelector("[data-manage-workspaces]").hidden = !group;
   updateScopedSearchLabel(group);
-  const label = open.element.querySelector('[data-create="workspace"] .mt');
-  const text = createLabel(group);
-  if (label.textContent !== text) label.textContent = text;
 }
 
 function mountMenuShell(group) {
@@ -761,7 +758,7 @@ function onMenuClick(event) {
   action?.[1](target.closest(action[0]));
 }
 
-/** The local footer presets its project. The global keyboard shortcut opens
+/** The menu's + presets its project. The global keyboard shortcut opens
  * target selection and retains that project for older-bridge fallback. */
 function openCreate({ fromShortcut = false } = {}) {
   const project = fromShortcut ? scopedProject() : localProject();

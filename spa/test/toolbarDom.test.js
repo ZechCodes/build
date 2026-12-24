@@ -125,6 +125,8 @@ const groupedRows = (selector) => [...menu().querySelectorAll(selector)];
 const labels = (selector) => groupedRows(selector).map((row) => row.querySelector(".mt").textContent);
 /** The workspaces listed, by the name in the header each Open button is in. */
 const listedWorkspaces = () => labels(".tb-workspace-group");
+const newWorkspace = () => menu().querySelector('.tb-workspaces-heading [data-create="workspace"]');
+const newWorkspaceLabel = () => newWorkspace().getAttribute("aria-label");
 function searchPicker(value) {
   const filter = menu().querySelector(".tb-filter");
   filter.value = value;
@@ -457,8 +459,31 @@ describe("the workspace toolbar", () => {
     expect(workspaces.firstElementChild).toBe(workspaces.querySelector(".tb-search"));
     expect(workspaces.querySelector("[data-projects], [data-menu-close], .tb-scope, [data-project-page]")).toBeNull();
     expect(listedWorkspaces()).toEqual(["payment-work"]);
-    expect(workspaces.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
-    expect(workspaces.querySelector("[data-manage-workspaces]").hidden).toBe(false);
+    const manage = workspaces.querySelector("[data-manage-workspaces]");
+    expect(manage.hidden).toBe(false);
+    expect([manage.getAttribute("aria-label"), manage.title, manage.textContent.trim()]).toEqual(["Manage workspaces", "Manage workspaces", ""]);
+    expect(manage.parentElement).toBe(workspaces.querySelector("[data-background-agents]").closest(".tbmenu-foot"));
+  });
+
+  it("creates a workspace from the + beside the Workspaces label, above the first one", async () => {
+    await standOnWorkspace();
+    openPicker();
+    const heading = menu().querySelector(".tb-workspaces-heading");
+    expect(heading.textContent.trim()).toBe("Workspaces");
+    expect(heading.nextElementSibling).toBe(menu().querySelector(".tb-workspace-group"));
+    expect([newWorkspaceLabel(), newWorkspace().title]).toEqual(["New workspace in relaydb", "New workspace in relaydb"]);
+    expect(menu().querySelectorAll("[data-create]")).toHaveLength(1);
+  });
+
+  it("keeps the Workspaces label and its + with no workspace to list, and through a search", async () => {
+    workshopHolds({ p1: [] });
+    await standOnWorkspace();
+    openPicker();
+    expect(newWorkspace()).not.toBeNull();
+    expect(menu().querySelector(".tb-none").textContent).toBe("No cached workspaces yet");
+    searchPicker("nothing like it");
+    expect(newWorkspace()).not.toBeNull();
+    expect(menu().querySelector(".tb-none").textContent).toBe("No agent or workspace by that name.");
   });
 
   it("manages the workspaces in the project's settings, on its machine", async () => {
@@ -493,14 +518,14 @@ describe("the workspace toolbar", () => {
     await refreshFeed();
     feed = { ...feed, projects };
     expect(bar().querySelector("[data-project-return]").textContent).toContain("Renamed relaydb");
-    expect(menu().querySelector('[data-create="workspace"]').textContent).toContain("New workspace in Renamed relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
     menu().querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       deviceId: "dev-1", projectId: "p1", projectName: "Renamed relaydb", fixedProject: true,
     }));
   });
 
-  it("updates the navbar search label and footer without replacing the search field", async () => {
+  it("updates the navbar search label and new workspace button without replacing the search field", async () => {
     await standOnWorkspace();
     const popup = openPicker();
     const filter = popup.querySelector(".tb-filter");
@@ -515,7 +540,7 @@ describe("the workspace toolbar", () => {
     expect(filter.value).toBe("payment");
     expect([filter.selectionStart, filter.selectionEnd]).toEqual([1, 4]);
     expect(filter.getAttribute("aria-label")).toBe("Search agents and workspaces in Renamed relaydb");
-    expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in Renamed relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in Renamed relaydb");
   });
 
   // The switcher and the rail row are two lists of the same workspaces, so a
@@ -838,7 +863,9 @@ describe("creating from the menu", () => {
     feed = { items: [], projects: [] };
     await refreshFeed();
     await standOnWorkspace();
-    openPicker().querySelector('[data-create="workspace"]').click();
+    openPicker();
+    expect(newWorkspaceLabel()).toBe("New workspace…");
+    newWorkspace().click();
     await vi.waitFor(()=>expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ fixedProject: false })));
     expect(notifyError).not.toHaveBeenCalled();
     feed = savedFeed;
@@ -1124,7 +1151,7 @@ describe("cached environment navigation", () => {
     popup.querySelector(".tb-filter").value = "Finished";
     popup.querySelector(".tb-filter").dispatchEvent(new Event("input"));
     expect(listedWorkspaces()).toEqual(["Finished work"]);
-    expect(popup.querySelector('[data-create="workspace"]').textContent).toContain("New workspace in relaydb");
+    expect(newWorkspaceLabel()).toBe("New workspace in relaydb");
     popup.querySelector('[data-create="workspace"]').click();
     expect(openCreateWorkspaceWizard).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", deviceId: "dev-1", fixedProject: true }));
   });

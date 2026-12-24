@@ -84,7 +84,7 @@ try {
         await page.locator('#toolbar [data-select="agents"], #toolbar .tb-select').first().click();
         const create = page.locator('[data-create="workspace"]');
         await create.waitFor();
-        assert.match(await create.textContent(), /New workspace in Build/);
+        assert.match(await create.getAttribute("aria-label"), /New workspace in Build/);
         await page.screenshot({ path: join(output, `${phase}-${width}-picker.png`) });
         await create.click();
         await page.getByRole("heading", { name: "New workspace in Build" }).waitFor();

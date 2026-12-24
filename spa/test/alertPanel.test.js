@@ -386,4 +386,25 @@ describe("which alerts belong here", () => {
     expect(slot.querySelector("img")).toBeNull();
     expect(text()).toBe("<img src=x onerror=alert(1)>");
   });
+
+  it("draws an alert's markdown", async () => {
+    await open([free({ text: "**Zech: a check.** See [the page](https://example.com/a) and `npm test`" })]);
+    expect(part("text").querySelector("strong").textContent).toBe("Zech: a check.");
+    expect(part("text").querySelector("a").getAttribute("href")).toBe("https://example.com/a");
+    expect(part("text").querySelector("code").textContent).toBe("npm test");
+    expect(text()).not.toContain("*");
+  });
+
+  it("ends words the bridge cut at a whole word, with its bold closed", async () => {
+    await open([free({ text: `**Zech:** ${"word ".repeat(40)}`.slice(0, 183) + " **so it is tes**".slice(0, 17) })]);
+    expect(text().endsWith("so it is…")).toBe(true);
+    expect(text()).not.toContain("*");
+  });
+
+  it("wears its alert's kind, so the card's edge can say it", async () => {
+    await open([free(), update()]);
+    expect([slot.classList.contains("is-ask"), slot.classList.contains("is-update")]).toEqual([true, false]);
+    next();
+    expect([slot.classList.contains("is-ask"), slot.classList.contains("is-update")]).toEqual([false, true]);
+  });
 });

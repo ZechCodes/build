@@ -10070,7 +10070,7 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
 
 | Part | Files in `spa/src/core/` |
 | --- | --- |
-| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertWanted.js`) |
+| Panel | `alertPanel.js` (+ `alertPanelModel.js`, `alertCard.js`, `alertText.js`, `alertWanted.js`) |
 | Bubbles | `attentionBubble.js`, painted by each row and roll-up; `appIconBadge.js` for the app icon's number |
 | Needs you | `needsYouAlerts.js`, `taskSubtaskAlerts.js` for a parent's sub-tasks |
 | Answers | `alertActions.js`, `alertDrafts.js` |
@@ -10080,7 +10080,12 @@ rows: their alerts leave the bubbles and Needs you, and stay in the panel.
   pages, finished tasks included. It shows one alert at a time with its place in
   the list, folds to one line and scrolls inside a height limit, so many or long
   alerts leave the conversation in view. A chat message with an alert shows no
-  options of its own.
+  options of its own. The card is raised and tinted, orange for an ask and green
+  for an update; one with its owner stays plain.
+- **Words.** An alert's line is markdown. `alertText.js` gives it to the card as
+  HTML and to a row as plain words. The bridge cuts a line it takes from the
+  message at 200 characters, so this file also ends a cut line at a whole word
+  with "…" and closes or drops the markdown left open.
 - **Answers.** The alert leaves every surface at once. A refusal brings it back
   with the draft and the reason, and a retry of the same answer reuses its
   operation id. If someone settled it first, the panel says how. Half-written

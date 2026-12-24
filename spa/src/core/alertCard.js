@@ -8,9 +8,9 @@
 import { answerAlert, clearAlert } from "./alertActions.js";
 import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
 import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
+import { alertWordsHtml } from "./alertText.js";
 import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { markdownHtml } from "./markdown.js";
 import { esc } from "./text.js";
 import { ICON_CHECK } from "./icons.js";
 import "../styles/alerts.css";
@@ -18,7 +18,7 @@ import "../styles/alerts.css";
 let cardsMounted = 0;
 
 const frameHtml = (id) => `<div class="alert-card-body" data-alert-body>
-    <div class="alert-card-text" id="${id}-text" data-alert-text></div>
+    <div class="alert-card-text markdown" id="${id}-text" data-alert-text></div>
     <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
     <textarea class="alert-card-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" hidden></textarea>
     <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
@@ -38,11 +38,6 @@ const optionHtml = (alert, name, chosen) => ({ id, label }) => `<label class="al
     <input type="${TYPES[alert.selection] || TYPES.single}" autocomplete="off" autocapitalize="off" name="${esc(name)}" value="${esc(id)}"${chosen.includes(id) ? " checked" : ""}>
     <span class="alert-option-mark" aria-hidden="true">${ICON_CHECK}</span><span>${esc(label)}</span>
   </label>`;
-
-// `markdownHtml` escapes everything before adding its own fixed tags.
-const wordsHtml = (alert, deviceId) => (alert.detached?.body
-  ? `<div class="markdown">${markdownHtml(alert.detached.body, { place: { deviceId, projectId: alert.place?.project_id } })}</div>`
-  : esc(alert.text));
 
 const saidHtml = (label, words) => (words ? `<p><span class="sub">${label}</span> ${esc(words)}</p>` : "");
 
@@ -112,7 +107,7 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
     const open = isOpen(alert);
     const written = draft();
     const { problem, answer } = answerOf(alert, written);
-    patchInnerHtml(parts.text, wordsHtml(alert, deviceId));
+    patchInnerHtml(parts.text, alertWordsHtml(deviceId, alert));
     paintOptions(open, written.optionIds || []);
     paintWords(open, written.text || "", Boolean(written.text?.trim() && answer && !answer.text));
     setProps(parts.ending, { hidden: open });

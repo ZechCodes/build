@@ -150,7 +150,7 @@ describe("tasks", () => {
   });
 
   it("lists each alert beneath a parent once, leading to its own comment", async () => {
-    await hold(taskAlert({ text: "Which one?" }), taskAlert({ kind: "update", text: "Done." }), taskAlert({
+    await hold(taskAlert({ text: "**Which** one?" }), taskAlert({ kind: "update", text: "Done." }), taskAlert({
       source: { kind: "task", task_id: "task-1", number: 1 }, place: { project_id: "project-1", task_ids: ["task-1"] },
     }));
     const rows = subtaskAlertRows(deviceId, alertsBeneath(deviceId, "task-1"));

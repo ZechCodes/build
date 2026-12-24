@@ -1,0 +1,107 @@
+// Answering a request by voice. On a device that keeps alerts, the answer ends
+// that one alert, as the alerts panel's own Send does. An older bridge takes a
+// comment on the task, which clears every earlier request there too.
+import { answerAlertFor } from "../alertActions.js";
+import { answerOf, resolutionWords } from "../alertModel.js";
+import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
+import { captureTaskAction, dispatchTaskAction } from "../taskActionDispatch.js";
+import { messageOf } from "../text.js";
+import { isFinished } from "../trackerModel.js";
+import { requestEnding } from "./alertRequests.js";
+import { taskDetail, voiceRpc } from "./dataReads.js";
+import { displayText } from "./displayText.js";
+import { sameOpenAsk } from "./readTools.js";
+import { refused } from "./refusals.js";
+import { sameWords } from "./resolve.js";
+
+const ANSWER_BYTES = 480;
+
+async function replyToRequest(row, args, lifetime, commit) {
+  const target = row.target;
+  const latest = await taskDetail(target, lifetime, commit, { live: true });
+  if (!latest) return refused("request_not_read");
+  if (isFinished(latest.value.task) || !sameOpenAsk(latest.value, row)) return refused("request_changed");
+  const callRpc = voiceRpc(target, lifetime, commit, (support) => support?.reviews?.comments);
+  const authority = captureTaskAction({ ...target, task: latest.value.task, callRpc });
+  try {
+    const answer = await dispatchTaskAction(authority, "tasks.comment", {
+      task_id: target.taskId, reply_to: row.requestId, body: args.text,
+    });
+    return answer?.comment_id || answer?.comment?.id ? { status: "answered" } : { status: "unknown" };
+  } catch {
+    // A comment's result can be lost after the bridge commits. Recheck the
+    // timeline once. Never replay a reply from the model.
+    return findAcceptedReply(row, args, lifetime, commit);
+  }
+}
+
+async function findAcceptedReply(row, args, lifetime, commit) {
+  const observed = await taskDetail(row.target, lifetime, commit, { live: true });
+  const matched = observed?.value.timeline.some((entry) => entry.author?.kind === "user"
+    && entry.reply_to === row.requestId && entry.body === args.text);
+  return { status: matched ? "answered" : "unknown" };
+}
+
+const commentPlan = (row, args, lifetime) => ({
+  title: "Answer an approval request", detail: `${row.text}\n\nReply\n${args.text}`,
+  change: [row.key, args.text],
+  warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
+  execute: (commit) => replyToRequest(row, args, lifetime, commit),
+});
+
+const pieces = (text, separator) => text.split(separator).map((piece) => piece.trim()).filter(Boolean);
+/** How the words may name options, the likeliest reading first. */
+const READINGS = Object.freeze({
+  single: [(text) => [text]],
+  multi: [(text) => [text], (text) => pieces(text, /[,;\n]/u), (text) => pieces(text, /[,;\n]|\band\b/iu)],
+});
+
+/** The options named, when every piece is exactly one of them. */
+function optionsNamed({ options = [] }, named) {
+  const chosen = named.map((piece) => options.filter(({ label }) => sameWords(label, piece)));
+  return chosen.length && chosen.every(({ length }) => length === 1) ? chosen.map(([{ id }]) => id) : null;
+}
+
+/** The user's words as an answer: the options they name, or else the words. */
+function spokenAnswer(alert, words) {
+  const readings = READINGS[alert.selection] ?? READINGS.single;
+  const optionIds = readings.map((read) => optionsNamed(alert, read(words))).find(Boolean);
+  return optionIds ? { optionIds, text: "" } : { optionIds: [], text: words };
+}
+
+const quoted = (alert) => ({ standing_answer: displayText(resolutionWords(alert), ANSWER_BYTES) });
+
+const OUTCOMES = Object.freeze({
+  applied: () => ({ status: "answered" }),
+  standing: (row, { alert }) => ({ ...refused("request_already_ended", requestEnding({ ...row, alert })), ...(resolutionWords(alert) && quoted(alert)) }),
+  not_open: (row) => refused("request_already_ended", requestEnding(row)),
+  refused: (_, { error }) => refused("answer_refused", displayText(messageOf(error), ANSWER_BYTES)),
+  unheard: () => ({ status: "unknown", hint: "Build could not tell whether the answer arrived. If the user asks again, sending the same answer is safe: it counts once." }),
+});
+
+async function answerAlertRequest(row, said, commit) {
+  if (!captureDeviceGreeting(knownDeviceContext(row.target.deviceId))) return refused("device_not_connected");
+  const outcome = await commit(() => answerAlertFor(row.target.deviceId, row.alert, said));
+  return OUTCOMES[outcome?.state]?.(row, outcome) ?? outcome;
+}
+
+function alertPlan(row, args) {
+  const said = spokenAnswer(row.alert, args.text);
+  const { answer, problem } = answerOf(row.alert, said);
+  if (problem) return refused("answer_not_usable");
+  const chosen = row.alert.options?.filter(({ id }) => said.optionIds.includes(id)).map(({ label }) => label) ?? [];
+  const words = chosen.length ? `Chosen\n${chosen.join("\n")}` : `Reply\n${args.text}`;
+  return {
+    title: "Answer a request", detail: `${row.text}\n\n${words}`, warning: "",
+    change: [row.key, JSON.stringify(answer)],
+    execute: (commit) => answerAlertRequest(row, said, commit),
+  };
+}
+
+const PLANS = Object.freeze({ alert: alertPlan, comment: commentPlan });
+
+export function requestPlan(row, args, lifetime, directory) {
+  if (row.author !== "agent") return { error: "open_request_in_build" };
+  const plan = PLANS[row.answeredBy](row, args, lifetime);
+  return plan.error ? plan : { ...plan, target: row.qualified, revalidate: () => directory.currentRow(row) };
+}

@@ -1,4 +1,5 @@
 import { App, go } from "../../app.js";
+import { wantAlert } from "../alertWanted.js";
 import { openConversation } from "../conversationHost.js";
 import { readCached } from "../localCache.js";
 import { navigationSelectionTarget } from "../navigationRoutes.js";
@@ -19,13 +20,20 @@ function routeAction(row, route, commit) {
     .then((result) => result === true ? { status: "opened" } : result || { error: "navigation_cancelled" });
 }
 
+/** The place a request was raised in. The alerts panel there opens on its alert. */
+async function openRequest(row, commit) {
+  const result = await routeAction(row, row.page, commit);
+  if (row.alert && result?.status === "opened") wantAlert(row.target.deviceId, row.alert.id);
+  return result;
+}
+
 async function openTarget(row, commit) {
   const { target } = row;
   if (row.kind === "agent") return commit(async () => {
     if (!voiceDeviceCurrent(target.deviceId)) return noTarget("stale");
     return await openConversation(target) ? { status: "opened" } : noTarget("navigation_cancelled");
   });
-  if (row.kind === "request") return routeAction(row, { ...target.route, commentId: row.requestId }, commit);
+  if (row.kind === "request") return openRequest(row, commit);
   if (row.kind === "task") return routeAction(row, target.route, commit);
   if (row.kind === "project") return routeAction(row, projectRoute({ id: target.projectId, deviceId: target.deviceId }), commit);
   const navigation = await navigationSelectionTarget(target, { route: App.route, currentHash: location.hash });

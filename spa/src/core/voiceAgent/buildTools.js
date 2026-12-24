@@ -61,7 +61,8 @@ function rememberRow(remembered, row) {
 
 async function directoryFor({ context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks }) {
   const info = await context.directory(settings, { tasks });
-  const requestsIn = (found) => pendingRequests({ taskRows: selectRows(found, ["tasks"], remembered), taskLists: found.taskLists, lifetime });
+  const requestsIn = (found) => pendingRequests({ sources: { ...found.sources, tasks: selectRows(found, ["tasks"], remembered) },
+    alerts: found.alerts, taskLists: found.taskLists, lifetime });
   const describe = (row) => publicRow(row, ids);
   const describeWhole = (row) => publicRow(row, ids, wholeRequest);
   const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
@@ -96,7 +97,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   }
 
   const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
-    scope: JSON.stringify([settings.revision, info.devices.map(({ id }) => id)]) });
+    isAsking: info.sources.agents.some(({ waiting }) => waiting), scope: JSON.stringify([settings.revision, info.devices.map(({ id }) => id)]) });
 
   async function currentRow(expected) {
     const next = await context.directory(settings, { tasks: tasks || expected.kind === "task" });

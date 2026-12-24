@@ -21,6 +21,9 @@
 //! - `{"op":"direct","id":7,"method":"thread.post","params":{}}` — the same
 //!   handler, called on a detached sender that belongs to no carrier session:
 //!   setup and mutations that must not come from a connected client.
+//! - `{"op":"tool","id":7,"entity_id":…,"agent_id":…,"tool":"comment_task",
+//!   "arguments":{}}` — one tool call by that agent, answered the way its
+//!   harness's is. The QA agent itself never says anything.
 //!
 //! **Out** (stdout, one object per line):
 //!
@@ -35,7 +38,8 @@
 //!   (`{"id":7,"ok":…}`), and every push (`frame.type == "changes"`).
 //! - `{"session":"s1","closed":true}` once the bridge has handled the session's
 //!   end — its subscriptions are gone by then.
-//! - `{"direct":true,"id":7,"reply":{…}}` for a direct call.
+//! - `{"direct":true,"id":7,"reply":{…}}` for a direct call, and for a tool
+//!   call, whose reply is `{"ok":…}` with the tool's `result`.
 //! - `{"error":"…"}` for a line the harness could not act on.
 //!
 //! **A loaded message that changes while nobody is connected.** Everything
@@ -59,7 +63,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use build_bridge::app::AppState;
+use build_bridge::app::{AppMutex, AppState};
 use build_bridge::carrier::testing::{self, ChannelWire};
 use build_bridge::carrier::{FrameHandler, FrameIntake, OutboundEnvelope, SessionSender};
 use build_bridge::timing::FrameClock;
@@ -71,9 +75,12 @@ use tokio::sync::mpsc;
 async fn main() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let mut bridge = Bridge::start(dir.path());
+    // Hands an agent the answer to its ask, as the daemon does.
+    let alerts = AppState::spawn_alert_service(Arc::clone(&bridge.state)).await;
     let ready = bridge.setup().await;
     emit(ready);
     bridge.serve(stdin_lines()).await;
+    drop(alerts);
     drop(bridge);
     drop(dir);
     std::process::exit(0);
@@ -90,6 +97,7 @@ fn emit(line: Value) {
 /// The bridge and the sessions the test has open on it.
 struct Bridge {
     dir: PathBuf,
+    state: Arc<AppMutex>,
     handler: FrameHandler,
     intake: Arc<FrameIntake>,
     sessions: HashMap<String, Session>,
@@ -117,6 +125,7 @@ impl Bridge {
         let intake = FrameIntake::new(handler.clone(), transport::generate_transport_keypair());
         Bridge {
             dir: dir.to_path_buf(),
+            state,
             handler,
             intake,
             sessions: HashMap::new(),
@@ -205,6 +214,22 @@ impl Bridge {
         answered["result"].clone()
     }
 
+    /// One tool call by an agent, off the runtime's workers like any handler.
+    async fn tool(&self, op: &Value) -> Value {
+        let state = Arc::clone(&self.state);
+        let named = |field: &str| op[field].as_str().unwrap_or_default().to_string();
+        let (entity, agent, tool) = (named("entity_id"), named("agent_id"), named("tool"));
+        let arguments = op["arguments"].clone();
+        tokio::task::spawn_blocking(move || {
+            match AppState::agent_tool_call(&state, &entity, &agent, &tool, arguments) {
+                Ok(result) => json!({ "ok": true, "result": result }),
+                Err(refused) => json!({ "ok": false, "error": refused.to_string() }),
+            }
+        })
+        .await
+        .expect("the tool call answered")
+    }
+
     /// Act on each line in turn until stdin closes.
     async fn serve(&mut self, mut lines: mpsc::UnboundedReceiver<String>) {
         while let Some(line) = lines.recv().await {
@@ -227,6 +252,11 @@ impl Bridge {
             "direct" => {
                 let method = op["method"].as_str().unwrap_or_default();
                 let reply = self.direct(method, op["params"].clone()).await;
+                emit(json!({ "direct": true, "id": op["id"], "reply": reply }));
+                Ok(())
+            }
+            "tool" => {
+                let reply = self.tool(&op).await;
                 emit(json!({ "direct": true, "id": op["id"], "reply": reply }));
                 Ok(())
             }

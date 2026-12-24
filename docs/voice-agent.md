@@ -171,8 +171,9 @@ the bottom of the screen on a phone. Use headphones if you can, so the model doe
 - **Confirm** a preview by pressing **Continue**. Speaking cancels it. So does opening another
   page or chat, or a change to the selected code or the file list in **Changes**. A notice says so.
   Ask again if you still want it.
-- **Answer a task's question** after voice has read it to you. If the question has changed since,
-  nothing is sent and voice reads you the new one.
+- **Answer a question** from a task or an agent after voice has read it to you. Your answer ends that
+  question and no other. If somebody answered it first, voice says so and doesn't send yours. On a
+  bridge without alerts, one answer ends every question waiting on the task, and voice warns you.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
 - **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.

@@ -12,7 +12,8 @@
 
 import { readAlertRecord, startResolving, stopResolving, writeAlerts } from "./alertCache.js";
 import { alertDraft, alertDrafts, dropAlertDraft, loadAlertDrafts, noteOnAlertDraft } from "./alertDrafts.js";
-import { isOpen } from "./alertModel.js";
+import { answerOf, draftHasAnswer, isOpen } from "./alertModel.js";
+import { refusedByBridge } from "./bridgeApi/index.js";
 import { deviceCall } from "./inboxDevices.js";
 import { messageOf } from "./text.js";
 
@@ -41,7 +42,7 @@ async function send(deviceId, alertId, { verb, answer, operationId }) {
 
 /** The bridge said no for good, so this write did not resolve the alert. Any
  *  other failure leaves that open: the write may have arrived. */
-const isRefused = (error) => error?.bridgeRefusal === true && error.retryable !== true;
+const isRefused = (error) => refusedByBridge(error) && error.retryable !== true;
 
 /** `edited`: the reader has written something else since this was sent. */
 async function settle(deviceId, alertId, { alert, applied }, edited) {
@@ -50,14 +51,17 @@ async function settle(deviceId, alertId, { alert, applied }, edited) {
   else await noteOnAlertDraft(deviceId, alertId, { settled: true, error: undefined, retry: undefined });
 }
 
+/** How one try went: `applied`, `standing` when someone else's resolution
+ *  stands, `refused`, or `unheard` when nothing says whether it arrived. */
 async function deliver(deviceId, alertId, resolve) {
   try {
-    await settle(deviceId, alertId, await send(deviceId, alertId, resolve), resolve.edited);
+    const reply = await send(deviceId, alertId, resolve);
+    await settle(deviceId, alertId, reply, resolve.edited);
     await stopResolving(deviceId, alertId, resolve.operationId);
-    return true;
+    return { state: reply.applied ? "applied" : "standing", alert: reply.alert };
   } catch (error) {
     await fail(deviceId, alertId, resolve, error);
-    return false;
+    return { state: isRefused(error) ? "refused" : "unheard", error };
   }
 }
 
@@ -68,17 +72,36 @@ async function fail(deviceId, alertId, { operationId, sent, edited }, error) {
   await stopResolving(deviceId, alertId, operationId, { onlyIfOpen: !refused });
 }
 
-async function resolve(deviceId, alertId, verb, answer) {
+async function resolve(deviceId, alertId, verb, answer, { edited } = {}) {
   const sent = JSON.stringify([verb, answer]);
   const operationId = operationFor(alertDraft(deviceId, alertId), sent);
-  const pending = { verb, answer, operationId, sent };
-  if (!await startResolving(deviceId, alertId, pending)) return false;
+  const pending = { verb, answer, operationId, sent, ...(edited ? { edited } : {}) };
+  if (!await startResolving(deviceId, alertId, pending)) return { state: "not_open" };
   return deliver(deviceId, alertId, pending);
 }
 
-/** `answer` is what `answerOf` allowed: `{ option_ids?, text? }`. */
-export const answerAlert = (deviceId, alertId, answer) => resolve(deviceId, alertId, "answer", answer);
-export const clearAlert = (deviceId, alertId) => resolve(deviceId, alertId, "clear", {});
+const wasHeard = ({ alert }) => Boolean(alert);
+
+/** `answer` is what `answerOf` allowed: `{ option_ids?, text? }`. True once the
+ *  bridge has said how the alert ended. */
+export const answerAlert = async (deviceId, alertId, answer) => wasHeard(await resolve(deviceId, alertId, "answer", answer));
+export const clearAlert = async (deviceId, alertId) => wasHeard(await resolve(deviceId, alertId, "clear", {}));
+
+/**
+ * Answer with words that were not written in the panel, such as spoken ones:
+ * `{ optionIds, text }`. Says how it went, as `{ state, alert?, error? }`. What
+ * the reader has half-written in the panel is kept. When there is nothing, the
+ * panel gets the words of a failed try, to send again as the same operation.
+ */
+export async function answerAlertFor(deviceId, alert, said) {
+  await loadAlertDrafts([deviceId]);
+  const { answer } = answerOf(alert, said);
+  const written = alertDraft(deviceId, alert.id);
+  const edited = draftHasAnswer(written) && JSON.stringify(answerOf(alert, written).answer) !== JSON.stringify(answer);
+  const outcome = await resolve(deviceId, alert.id, "answer", answer, { edited });
+  if (outcome.error && !edited) await noteOnAlertDraft(deviceId, alert.id, said);
+  return outcome;
+}
 
 /** Failed tries whose alert has ended since. While it is open, sending again
  *  is the reader's to choose. */

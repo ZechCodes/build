@@ -67,16 +67,30 @@ async function pullTask({ deviceId, projectId, taskId }, lifetime, commit) {
 
 const ownsTask = (answer, projectId, taskId) => answer?.task?.id === taskId && answer.task.project_id === projectId;
 
-export async function recentMessages(target, lifetime, commit) {
-  if (!target.conversationId || !target.threadId) return { error: "conversation_unavailable" };
+/** The saved end of a chat, read from its device when it lacks what is needed. */
+async function threadWindow(target, lifetime, commit, hasNeeded = () => true) {
+  if (!target.conversationId || !target.threadId) return null;
   const address = threadCacheAddress(target);
-  const cached = () => readCached(address).then((record) => record?.value);
+  const cached = async () => {
+    const window = (await readCached(address))?.value;
+    return window?.thread_id === target.threadId ? window : null;
+  };
   const previous = await cached();
-  if (!previous) {
-    await syncThreadWindow({ ...target, address, active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
-  }
-  const window = previous ?? await cached();
-  if (!window || window.thread_id !== target.threadId) return { error: "conversation_unavailable" };
+  if (previous && hasNeeded(previous)) return previous;
+  await syncThreadWindow({ ...target, address, active: lifetime.current, call: voiceRpc(target, lifetime, commit) });
+  return cached();
+}
+
+/** The whole text of one message in a chat, or nothing when it is not at hand. */
+export async function threadMessage(target, messageId, lifetime, commit) {
+  const find = (window) => window.items.find(({ type, data }) => type === "message" && data.id === messageId);
+  const window = await threadWindow(target, lifetime, commit, find).catch(() => null);
+  return window ? find(window)?.data.body : undefined;
+}
+
+export async function recentMessages(target, lifetime, commit) {
+  const window = await threadWindow(target, lifetime, commit);
+  if (!window) return { error: "conversation_unavailable" };
   const messages = window.items.filter((item) => item.type === "message" && !isDismissedPost(item) && !isProvisionalItem(item))
     .slice(-LATEST).map(({ data }) => ({ role: data.role === "user" ? "user" : "assistant", text: displayText(data.body, 255) }))
     .filter(({ text }) => text);

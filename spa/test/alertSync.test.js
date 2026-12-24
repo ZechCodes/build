@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import answerFixture from "../../fixtures/api/v1/alerts.answer.json";
+import { normalizeError } from "../src/core/bridgeApi/index.js";
 import { alertOf, alertsGreeting, bridgeAnswering, deferred, listed } from "./alertsFixture.js";
 import { sessionAnswering } from "./deviceSessionFixture.js";
 
@@ -125,6 +126,18 @@ describe("answering", () => {
     expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(true);
     const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);
     expect(sent[0]).toBe(sent[1]);
+  });
+
+  it("sends a new operation after the bridge refused one, and asks nothing about the refused one again", async () => {
+    // As a device's session throws it: the adapter wraps what the bridge said.
+    const refused = () => { throw normalizeError(Object.assign(new Error("No such option."), { bridgeRefusal: true, error_code: "invalid_params" })); };
+    const call = await connected(refused);
+    expect(await actions.answerAlert(deviceId, "al-41", chosen)).toBe(false);
+    expect(drafts.alertDraft(deviceId, "al-41").error).toBe("No such option.");
+    expect(drafts.alertDraft(deviceId, "al-41").retry).toBeUndefined();
+    await actions.answerAlert(deviceId, "al-41", chosen);
+    const sent = call.mock.calls.filter(([method]) => method === "alerts.answer").map(([, params]) => params.operation_id);
+    expect(new Set(sent).size).toBe(2);
   });
 
   it("uses a new operation for a changed answer", async () => {

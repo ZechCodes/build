@@ -3,7 +3,7 @@
 // An answer goes only to a request voice gave the user before they last spoke.
 // Otherwise "Three." could land on a question that replaced the one they heard,
 // or on one shown on screen that nobody read out (#1950).
-import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, taskBridge,
+import { ask, askedOf, dialog, everyTransport, openPage, PERMISSIONS, press, olderTaskBridge,
   voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
 import { expect, it } from "vitest";
 import { columns } from "./trackerWireFixture.js";
@@ -45,7 +45,7 @@ const cases = everyTransport(PERMISSIONS).flatMap((pair) => Object.keys(NAMED).m
 
 it.each(cases)("sends nothing to a request that replaced the one the user heard, over %s on %s, by %s", async (transport, permission, way) => {
   voiceSettings().permissions.answer = permission;
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server, { transport });
   const { rows: [heard] } = await call.thenUserSpeaks("list_requests");
   expect(heard.request).toBe(TRIES);
@@ -69,7 +69,7 @@ it.each(cases)("sends nothing to a request that replaced the one the user heard,
 it.each(everyTransport(PERMISSIONS))("sends nothing to a request that is only on screen, over %s on %s", async (transport, permission) => {
   voiceSettings().permissions.answer = permission;
   const asked = retry(ask("tc-1", TRIES));
-  const server = taskBridge(asked);
+  const server = olderTaskBridge(asked);
   const call = await voiceOn(server, { transport });
   await openPage(asked);
   await expect(call("open_request", { request: "#1" })).resolves.toEqual({ status: "opened" });
@@ -84,14 +84,14 @@ it.each(everyTransport(PERMISSIONS))("sends nothing to a request that is only on
 });
 
 it("counts a request read out with its task", async () => {
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   await call.thenUserSpeaks("read_task", { task: "#1" });
   await expect(call("answer_request", { request: "#1", text: "Three." })).resolves.toEqual({ status: "answered" });
 });
 
 it("doesn't count a request that was reworded after the user heard it", async () => {
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   await replaceRequest(server);
@@ -103,7 +103,7 @@ it("doesn't count a request that was reworded after the user heard it", async ()
 
 it("counts a request in a refusal only when voice was given it", async () => {
   voiceSettings().permissions.lookup = "ask";
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   for (let time = 0; time < 2; time += 1) {
     const answer = await call("answer_request", { request: "#1", text: "Three." });
@@ -115,7 +115,7 @@ it("counts a request in a refusal only when voice was given it", async () => {
 
 it("doesn't count a list the user declined to share", async () => {
   voiceSettings().permissions.lookup = "ask";
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   const listed = call("list_requests");
   await press("#voice-action-scrim [data-voice-cancel]");
@@ -125,7 +125,7 @@ it("doesn't count a list the user declined to share", async () => {
 });
 
 it("remembers what the user heard after they open another page", async () => {
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   await expect(call("navigate", { name: "Build Relay", kind: "project" })).resolves.toEqual({ status: "opened" });
@@ -134,7 +134,7 @@ it("remembers what the user heard after they open another page", async () => {
 });
 
 it("never suggests another name for a request that is gone", async () => {
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   server.tasks.get("task-1").timeline = [ask("tc-1", TRIES, { ask_pending: false })];
@@ -165,7 +165,7 @@ const numbersOn = (pages) => pages.flatMap(({ rows }) => rows.map(({ number }) =
 
 it.each(["always", "ask"])("names each waiting task once across pages when one can't be read at first, with lookups on %s", async (lookup) => {
   voiceSettings().permissions.lookup = lookup;
-  const server = taskBridge(...manyWaiting());
+  const server = olderTaskBridge(...manyWaiting());
   server.failing.add("task-3");
   const call = await voiceOn(server);
   const lookUp = async (...args) => {
@@ -183,7 +183,7 @@ it.each(["always", "ask"])("names each waiting task once across pages when one c
 });
 
 it("names each waiting task once when the task list changes between pages", async () => {
-  const server = taskBridge(...manyWaiting());
+  const server = olderTaskBridge(...manyWaiting());
   const call = await voiceOn(server);
   const pages = await everyPage(call, () => writeTasksRecord(deviceId, "relay",
     { tasks: [...server.tasks.values()].reverse().map(({ task }) => task).slice(0, WAITING - 1), columns: columns() }));
@@ -191,7 +191,7 @@ it("names each waiting task once when the task list changes between pages", asyn
 });
 
 it("reads the requests afresh when the list is asked for again", async () => {
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server);
   await call("list_requests");
   await replaceRequest(server);
@@ -199,7 +199,7 @@ it("reads the requests afresh when the list is asked for again", async () => {
 });
 
 it("reads the requests afresh once the settings change what voice may see", async () => {
-  const server = taskBridge(...manyWaiting());
+  const server = olderTaskBridge(...manyWaiting());
   server.failing.add("task-1");
   const call = await voiceOn(server);
   await call("list_requests");
@@ -211,7 +211,7 @@ it("reads the requests afresh once the settings change what voice may see", asyn
 
 it("reaches the end of a list of over 100 requests", async () => {
   const many = Array.from({ length: 108 }, (_, index) => ask(`tc-${index}`, `Question ${index}?`));
-  const call = await voiceOn(taskBridge(retry(...many)));
+  const call = await voiceOn(olderTaskBridge(retry(...many)));
   const pages = await everyPage(call);
   expect(new Set(pages.flatMap(askedOf).map(([, request]) => request)).size).toBe(108);
   expect(pages.length).toBeGreaterThan(1);
@@ -225,7 +225,7 @@ const TOO_LONG = longRequest(TRIES, 200);
 
 it.each(everyTransport(PERMISSIONS))("doesn't count a request a list cut short, over %s on %s", async (transport, permission) => {
   voiceSettings().permissions.answer = permission;
-  const server = taskBridge(retry(ask("tc-1", LONG)));
+  const server = olderTaskBridge(retry(ask("tc-1", LONG)));
   const call = await voiceOn(server, { transport });
   const listed = await call.thenUserSpeaks("list_requests");
   expect(listed.rows).toEqual([expect.objectContaining({ request_cut: true })]);
@@ -244,7 +244,7 @@ it.each(everyTransport(PERMISSIONS))("doesn't count a request a list cut short, 
 });
 
 it.each(["the task", "the request"])("reads a long request out whole when asked for %s", async (named) => {
-  const server = taskBridge(retry(ask("tc-1", LONG)));
+  const server = olderTaskBridge(retry(ask("tc-1", LONG)));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   const task = await call.thenUserSpeaks("read_task", { task: named === "the task" ? "#1" : id });
@@ -255,7 +255,7 @@ it.each(["the task", "the request"])("reads a long request out whole when asked 
 });
 
 it("doesn't mark a short request as cut", async () => {
-  const call = await voiceOn(taskBridge(retry(ask("tc-1", TRIES))));
+  const call = await voiceOn(olderTaskBridge(retry(ask("tc-1", TRIES))));
   const { rows: [row], note } = await call("list_requests");
   expect(row).not.toHaveProperty("request_cut");
   expect(note).toBeUndefined();
@@ -263,7 +263,7 @@ it("doesn't mark a short request as cut", async () => {
 
 it.each(everyTransport(PERMISSIONS))("never answers a request too long to read out, over %s on %s", async (transport, permission) => {
   voiceSettings().permissions.answer = permission;
-  const server = taskBridge(retry(ask("tc-1", TOO_LONG)));
+  const server = olderTaskBridge(retry(ask("tc-1", TOO_LONG)));
   const call = await voiceOn(server, { transport });
   const { requests: [shown], note } = await call.thenUserSpeaks("read_task", { task: "#1" });
   expect(shown.request_cut).toBe(true);
@@ -278,7 +278,7 @@ it.each(everyTransport(PERMISSIONS))("never answers a request too long to read o
 
 it.each(everyTransport(PERMISSIONS))("sends nothing while another request on the task is unheard, over %s on %s", async (transport, permission) => {
   voiceSettings().permissions.answer = permission;
-  const server = taskBridge(retry(ask("tc-1", TRIES)));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES)));
   const call = await voiceOn(server, { transport });
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   await nowAsks(server, ask("tc-1", TRIES), ask("tc-9", SERVERS));
@@ -296,7 +296,7 @@ it.each(everyTransport(PERMISSIONS))("sends nothing while another request on the
 
 it("sends nothing when another request on the task is reworded while the user is asked", async () => {
   voiceSettings().permissions.answer = "ask";
-  const server = taskBridge(retry(ask("tc-1", TRIES), ask("tc-9", "Which region?")));
+  const server = olderTaskBridge(retry(ask("tc-1", TRIES), ask("tc-9", "Which region?")));
   const call = await voiceOn(server);
   const { rows: [{ id }] } = await call.thenUserSpeaks("list_requests");
   const answered = call("answer_request", { request: id, text: "Three." });
@@ -309,7 +309,7 @@ it("sends nothing when another request on the task is reworded while the user is
 
 it("reads out several long requests one by one, and counts only those it gave whole", async () => {
   const questions = ["Which region?", "Which day?", "Who signs it off?"].map((question) => longRequest(question));
-  const server = taskBridge(retry(...questions.map((body, index) => ask(`tc-${index + 1}`, body))));
+  const server = olderTaskBridge(retry(...questions.map((body, index) => ask(`tc-${index + 1}`, body))));
   const call = await voiceOn(server);
   const { rows } = await call.thenUserSpeaks("list_requests");
   const task = await call.thenUserSpeaks("read_task", { task: "#1" });
@@ -326,7 +326,7 @@ it("reads out several long requests one by one, and counts only those it gave wh
 
 it("says when it could not read what the task is asking", async () => {
   const waiting = retry(ask("tc-1", TRIES));
-  const server = taskBridge(waiting);
+  const server = olderTaskBridge(waiting);
   const call = await voiceOn(server);
   await openPage(waiting, { has_more: true, next_cursor: "older" });
   server.failing.add("task-1");

@@ -403,7 +403,8 @@ const sourceFingerprintParts = {
   // #425: alerts.list, by its literal name.
   "core/alertSync.js": ["e81fea8a", "db8c9e97", "2659f7a5", "43f902b3", "489cca54", "b8d3b013", "16992df8", "ad3f94c4"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
-  "core/alertActions.js": ["5eeaa068", "89e3fe89", "d616a94d", "43333917", "516b1520", "c4f3c677", "e9bc682b", "18dec976"],
+  // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
+  "core/alertActions.js": ["387b3ae1", "4b727573", "85e8f3e1", "1df9de9f", "43ffd662", "521df2ce", "6a74165f", "457c906a"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
@@ -489,7 +490,8 @@ const sourceFingerprintParts = {
   // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
   // #410: project.library_changed is a push event; no request added.
   // #423: alerts.changed is a push event; no request added.
-  "core/bridgeApi/v1/index.js": ["9ee40664", "68ef8343", "016f3b0b", "d998a76c", "254b9c03", "7e005049", "42dfdba4", "5db3d5ac"],
+  // #1978: adds refusedByBridge, which reads a thrown error; no method.
+  "core/bridgeApi/v1/index.js": ["f58fa5cf", "ee28b9bf", "ec9580d1", "25bf6077", "17e02919", "5cf28cc5", "0edb17c1", "cc42f9b6"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -768,7 +770,8 @@ const sourceFingerprintParts = {
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["801567c3", "5e64964f", "a3f3db7d", "789a94a3", "054bc97a", "05e54aa7", "94d342d2", "703027e1"],
-  "core/taskReviewSend.js": ["abdaceb0", "55374890", "05e52406", "73e7d1fe", "2114f345", "d1fcccad", "a714097e", "59e251bd"],
+  // #1978: refusedByBridge moved to bridgeApi; RPC call sites are unchanged.
+  "core/taskReviewSend.js": ["9258d021", "a893ef6c", "2f7ac287", "2126d81b", "cd53f31e", "50ab70e9", "d3551301", "52fa6b81"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
@@ -808,17 +811,19 @@ const sourceFingerprintParts = {
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   "core/voiceAgent/descriptor.js": ["bb48960e", "61c92aee", "f7606c68", "6d4b3943", "9cce7b38", "1dcac9f1", "c629a70a", "1092154e"],
-  // #1920: actionTools and readTools take a spoken name for their target; RPC call sites are unchanged.
+  // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.
   // #1950: a failed request or review read gets its own reason, never "changed"; RPC call sites are unchanged.
   // #1950: answers only a request voice has been given; RPC call sites are unchanged.
   // #1968: says what makes two changes the same, so a request makes each once; RPC call sites are unchanged.
-  "core/voiceAgent/actionTools.js": ["bff4ec8f", "002fabaa", "7b82197f", "a3b06f25", "e9bb063f", "ea26786e", "261d60aa", "5b40fb9e"],
+  // #1978: answering moved here from actionTools. alerts.answer goes through core/alertActions.js; tasks.comment serves older bridges.
+  "core/voiceAgent/requestAnswers.js": ["66f27cff", "09f8bd25", "4b6c0b75", "3b6a9bd2", "046e2385", "8220a080", "174a5d0b", "301bf2d8"],
   // #1950: failed task and review reads are told apart from missing ones; RPC call sites are unchanged.
   // #1950: reading a task also returns the requests it showed; RPC call sites are unchanged.
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
-  "core/voiceAgent/dataReads.js": ["02986390", "56dc514d", "38b6bd8b", "608a1596", "3724c075", "6a3ceca9", "cc9cf229", "75edebe3"],
+  // #1978: a request in an agent's chat is read with the thread window it already had; no new method.
+  "core/voiceAgent/dataReads.js": ["210f3e40", "70da709a", "a7855f53", "3ce130e8", "efb7054d", "79ce93c0", "e3455825", "f8e69085"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   "core/voiceAgent/filing.js": ["26b2dc5f", "5d28df24", "e9163b75", "6db9db12", "b3f5c37f", "6367dc97", "48e9181d", "d3a881da"],
   // #1950: lists waiting tasks whose request could not be read; RPC call sites are unchanged.
@@ -826,7 +831,8 @@ const sourceFingerprintParts = {
   // #1950: gives a request whole when it is read; RPC call sites are unchanged.
   // #1970: a search that finds nothing gives the closest names; RPC call sites are unchanged.
   // #1968: an empty list says what was searched; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["2405e7eb", "38e9ecfd", "bdc84f17", "08e351cf", "25ffd431", "26ea91a2", "5b374856", "39424465"],
+  // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["773901cc", "834e4597", "18dd3441", "be00d8e7", "a0be5ac3", "66841256", "1766ad75", "83e5b059"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   "core/voiceAgent/toolFrames.js": ["a9efe79a", "0781643b", "f343dc7e", "69215cd7", "22d0fa91", "f2ec1f88", "3cbf847a", "a8198728"],
@@ -968,7 +974,7 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
-  "core/voiceAgent/actionTools.js": ["voiceRpc ( target )"],
+  "core/voiceAgent/requestAnswers.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
   "core/voiceAgent/filing.js": ["recoveryRpc ( account )", "recoveryRpc ( account )", "voiceRpc ( entry )", "voiceRpc ( target )"],
   "core/voiceAgent/readTools.js": ["voiceRpc ( scope )"],

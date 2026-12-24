@@ -12,7 +12,7 @@ import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { nearNames } from "./resolve.js";
-import { taskReading } from "./taskReading.js";
+import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
 
 const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
@@ -158,6 +158,12 @@ function findTasks(args, directory, lifetime) {
 const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";
 const CUT_REQUESTS = "A request marked request_cut is not all there. Before the user answers it, use read_task with its ID to read it whole.";
 
+const updatesNote = (count) => `There ${count === 1 ? "is also 1 update" : `are also ${count} updates`} in Alerts. Updates need no answer.`;
+
+/** What is known only of alerts, and what may be missing without them. */
+const listingNotes = ({ alerts, ...directory }, args) => [
+  !placeAsked(args) && alerts.updates && updatesNote(alerts.updates), ...(alerts.everywhere ? [] : gaps(directory, "tasks"))];
+
 /** Pending requests, and the tasks known to wait on the user whose request
  * Build could not read. */
 function listRequests(args, directory) {
@@ -165,7 +171,7 @@ function listRequests(args, directory) {
   if (refusal) return refusal;
   return lookedUp("List pending requests", directory.scopeLabel, async () => {
     const at = args.offset ?? 0;
-    const listing = await directory.requestListing(at, gaps(directory, "tasks"));
+    const listing = await directory.requestListing(at, listingNotes(directory, args));
     const entries = listing.entries.filter(within);
     const described = entries.map(directory.describe);
     const answer = packedList(described, { at, notes: [!described.length && emptyNote("request", args), described.some(({ request_cut }) => request_cut) && CUT_REQUESTS,
@@ -177,15 +183,24 @@ function listRequests(args, directory) {
   });
 }
 
+async function readTaskPage(row, directory, lifetime, commit) {
+  const read = await taskDetail(row.target, lifetime, commit);
+  if (!read) return refused("task_not_read");
+  const { detail, asked } = await withComments(read, await directory.requestsOf(row), row.target, lifetime, commit);
+  const answer = taskReading(detail, asked, directory.ids);
+  return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
+}
+
+async function readChatRequest(row, directory, lifetime, commit) {
+  const answer = await chatRequestReading(row, directory.ids, lifetime, commit);
+  return { ...answer, onShared: () => directory.giveRequests([row], answer.requests) };
+}
+
 async function readTask(args, directory, lifetime) {
   const found = await directory.taskOrRequest(args.task);
-  return planFor(found, directory, (row) => lookedUp("Read task", row.qualified, async (commit) => {
-    const read = await taskDetail(row.target, lifetime, commit);
-    if (!read) return refused("task_not_read");
-    const asked = await directory.requestsOf(row);
-    const answer = taskReading(read.value, asked, directory.ids);
-    return { ...answer, onShared: () => directory.giveRequests(asked.rows, answer.requests ?? []) };
-  }));
+  return planFor(found, directory, (row) => row.target.taskId
+    ? lookedUp("Read task", row.qualified, (commit) => readTaskPage(row, directory, lifetime, commit))
+    : lookedUp("Read request", row.qualified, (commit) => readChatRequest(row, directory, lifetime, commit)));
 }
 
 const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args, directory);

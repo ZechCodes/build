@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 let bridgeAdapter, bridgeCapabilities, changeEventsArmed, greetBridge, resetChangeEvents, subscriptionsActive, watchChanges;
 
 const NONE = {
+  voice: { duplex: false },
   writes: { epoch: false, ackConfirmMethods: [] },
   term: { projectSources: false },
   changes: { subscriptions: false, filesHints: false, kinds: [], projectSources: false },
@@ -80,6 +81,7 @@ describe("the adapter a greeting selects", () => {
     expect(install.mock.calls[0][0]).toMatchObject({ major: 3, version: "3.24.0" });
     expect(bridgeAdapter()).toBe(install.mock.results[0].value);
     expect(bridgeCapabilities()).toEqual({
+      voice: { duplex: false },
       writes: { epoch: false, ackConfirmMethods: [] },
       // The kinds ride through as the greeting states them, so a caller can ask
       // whether this bridge carries the one it is about to subscribe to.

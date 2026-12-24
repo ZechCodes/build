@@ -117,6 +117,7 @@ describe("adapter selection", () => {
     }));
     expect(selected.major).toBe(3);
     expect(selected.create(vi.fn()).capabilities).toEqual({
+      voice: { duplex: false },
       writes: { epoch: false, ackConfirmMethods: [] },
       // The kinds come through as the greeting states them: a caller asks
       // whether this bridge carries the one it is about to name, because every

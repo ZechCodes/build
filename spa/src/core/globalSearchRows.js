@@ -2,6 +2,7 @@
 // way to the rows held back, and the line for an empty list. Pure, no DOM.
 
 import { identityBadgeHtml } from "./environmentIdentity.js";
+import { deviceLineHtml, projectWithDeviceHtml } from "./deviceChip.js";
 import { ALL_TAB } from "./globalSearchModel.js";
 import { ICON_CIRCLE_DOT, ICON_MESSAGE_CIRCLE } from "./icons.js";
 import { esc } from "./text.js";
@@ -24,14 +25,22 @@ function headingHtml({ label }) {
 const PLACE_ID = { agent: "agentId", task: "taskId", project: "projectId", workspace: "workspaceId" };
 const placeOf = ({ kind, target }) => ({ deviceId: target?.deviceId, kind, id: target?.[PLACE_ID[kind]] });
 
+/** The device follows the project's name: on the first line of a project's own
+ *  row, and on the second line of a row that is in a project. */
+function rowTextHtml(row, kind) {
+  const number = row.number == null ? "" : `<span class="global-search-number">#${esc(row.number)}</span> `;
+  const name = row.project ? esc(row.name) : projectWithDeviceHtml(esc(row.name), row.device);
+  const place = row.project ? { lead: row.project, deviceName: row.device, rest: row.context } : { lead: row.context };
+  return `<span class="global-search-name"><span class="sr-only">${kind.label}: </span>${number}${name}</span>
+      <span class="global-search-context">${deviceLineHtml(place)}</span>`;
+}
+
 function rowHtml({ key, row }, active) {
   const kind = KINDS[row.kind];
-  const number = row.number == null ? "" : `<span class="global-search-number">#${esc(row.number)}</span> `;
   return `<a class="global-search-row${row.finished ? " is-finished" : ""}" role="option" tabindex="-1" id="${esc(optionId(key))}"
       data-search-row aria-selected="${active}" href="${esc(row.hash)}" title="${esc(row.name)}">
     <span class="global-search-icon" aria-hidden="true">${kind.icon || identityBadgeHtml(row.badge)}</span>
-    <span class="global-search-text"><span class="global-search-name"><span class="sr-only">${kind.label}: </span>${number}${esc(row.name)}</span>
-      <span class="global-search-context">${esc(row.context)}</span></span>
+    <span class="global-search-text">${rowTextHtml(row, kind)}</span>
     ${unreadBadgeHtml(row.unreadCount, row.name, placeOf(row))}<span class="global-search-status">${esc(row.status)}</span></a>`;
 }
 

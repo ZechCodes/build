@@ -13,6 +13,7 @@
 import { esc } from "./text.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { captureStatusText } from "./inbox.js";
+import { projectNameText } from "./projectDevice.js";
 import { fieldTraits } from "./fieldTraits.js";
 
 const trimmed = (value) => String(value ?? "").trim();
@@ -23,8 +24,9 @@ const projectNameOf = (projects, projectId) =>
 /** What an option stands for, in the terms the user picked it by: the project,
  *  and the thing it becomes there. An option that is only a label says nothing
  *  here rather than guessing a destination for it. */
-export function optionDestinationText(option, projects = []) {
-  const project = projectNameOf(projects, trimmed(option.project_id));
+export function optionDestinationText(option, projects = [], deviceName = "") {
+  const name = projectNameOf(projects, trimmed(option.project_id));
+  const project = name && projectNameText(name, deviceName);
   const branch = trimmed(option.branch);
   // A branch name says the option is a branch — the same rule the bridge
   // numbers options by.
@@ -42,7 +44,7 @@ export function optionDestinationText(option, projects = []) {
  * the router waiting on this page.
  */
 // eslint-disable-next-line complexity -- ratchet: captureDecisionModel is at 21, cap 10 — reduce it, then drop this line
-export function captureDecisionModel(capture, { projects = [] } = {}) {
+export function captureDecisionModel(capture, { projects = [], deviceName = "" } = {}) {
   const record = capture || {};
   const question = record.question || null;
   const routing = record.routing || null;
@@ -64,7 +66,7 @@ export function captureDecisionModel(capture, { projects = [] } = {}) {
     options: (question?.options || []).filter((option) => option.kind !== "task" || trimmed(option.branch)).map((option) => ({
       id: option.id,
       label: String(option.label ?? ""),
-      destination: optionDestinationText(option, projects),
+      destination: optionDestinationText(option, projects, deviceName),
     })),
   };
 }
@@ -157,7 +159,7 @@ function manualHtml(model, ui) {
     .map(
       (project) =>
         `<option value="${esc(project.id)}"${project.id === ui.projectId ? " selected" : ""}>${esc(
-          project.name || project.id,
+          projectNameText(project.name || project.id, ui.deviceName),
         )}</option>`,
     )
     .join("");

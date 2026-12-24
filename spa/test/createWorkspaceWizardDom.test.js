@@ -350,12 +350,11 @@ it.each(['project','environment','new-environment'])('keeps the badge in the wiz
  const host=document.createElement('div');
  host.innerHTML=createWorkspaceWizardHtml({page:3,target,sections:[{kind:'project',targets:[target]}]});
  const expected=identityBadgeHtml({key:'d1/env',name:'Target'},kind==='project'?'project':'environment');
- for(const selector of ['.create-summary-name','.create-summary-device-name']) {
-  const label=host.querySelector(selector);
-  expect(label.textContent.trim()).toBe(label.title);
- }
+ const label=host.querySelector('.create-summary-name');
+ expect(label.textContent.trim()).toBe(label.title);
+ for(const place of ['.create-target','.create-target-summary']) expect(host.querySelector(`${place} .chat-head-device`).textContent).toBe('Laptop');
  expect(host.querySelector('.create-target .create-kind').textContent).toBe('');
- for(const selector of ['.create-target > .create-kind','.create-summary-name > .create-kind']) {
+ for(const selector of ['.create-target > .create-kind','.create-summary-line > .create-kind']) {
   expect(host.querySelector(selector)?.innerHTML).toBe(expected);
   expect(host.querySelector(selector)?.childElementCount).toBe(1);
  }

@@ -177,15 +177,15 @@ describe("painting", () => {
     App.devices = [];
     await mounted({ feed: () => ({ ...feed, projects: [{ projectKey: PROJECT_KEY, name: "Build" }] }) });
     expect(chip()).toBeNull();
-    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip()?.textContent).toBe("Goblin"));
     await list({ id: "dev-1", name: "Workshop", status: "offline" }, { id: "dev-2", name: "Studio", status: "online" });
     await vi.waitFor(() => expect(chip().textContent).toBe("Workshop"));
-    await list({ id: "dev-2", name: "Studio", status: "online" });
+    await list({ id: "dev-1", name: "Workshop", status: "offline" });
     await vi.waitFor(() => expect(chip()).toBeNull());
 
     chat.dispose();
-    await list({ id: "dev-1", name: "Goblin", status: "online" });
+    await list({ id: "dev-1", name: "Goblin", status: "online" }, { id: "dev-2", name: "Studio", status: "online" });
     await devices.readCachedDevices();
     expect(chip()).toBeNull();
   });

@@ -15,8 +15,9 @@ export function onlineStickyDeviceId(devices, selectedDeviceId) {
 export const deviceNameOf = (devices, deviceId) =>
   (devices || []).find((device) => device.id === deviceId)?.name || null;
 
-/** The name a conversation's device chip shows: whatever the account calls the
- *  device, its only one included, and empty while that is not known. */
+/** The name voice says for a device: whatever the account calls it, its only
+ *  one included, and empty while that is not known. The chip after a project's
+ *  name has its own rule, `projectDeviceName` (projectDevice.js). */
 export const shownDeviceName = (devices, deviceId) => deviceNameOf(devices, deviceId)?.trim() || "";
 
 /** The pick, or the first of them, or nobody: how home is chosen out of any

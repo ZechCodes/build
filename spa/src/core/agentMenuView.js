@@ -6,12 +6,14 @@ import workspaceIcon from "lucide-static/icons/monitor.svg?raw";
 import { alertsAt, bubbleOf } from "./attentionBubble.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { ICON_AGENT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_MANAGE_WORKSPACES, ICON_PLUS, ICON_SEARCH } from "./icons.js";
+import { projectNameText } from "./projectDevice.js";
 import { hashFromRoute } from "./router.js";
 import { esc } from "./text.js";
 import { unreadBadgeHtml } from "./toolbarRender.js";
 
-export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name || "this project"}`;
-const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New workspace…");
+const projectLabel = (group) => projectNameText(group.name, group.shownDevice);
+export const agentSearchLabel = (group) => `Search agents and workspaces in ${group?.name ? projectLabel(group) : "this project"}`;
+const createLabel = (group) => (group ? `New workspace in ${projectLabel(group)}` : "New workspace…");
 
 const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
 
@@ -19,7 +21,7 @@ const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
   return `<div class="tb-menu-head"><label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
-      <input class="tb-filter mini" type="text" placeholder="${esc(label)}" value="${esc(query)}"
+      <input class="tb-filter mini" type="text" placeholder="Search agents and workspaces" value="${esc(query)}"
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
       <button class="tb-row-icon" data-start-agent type="button" aria-label="New agent" title="New agent">${newAgentIcon}</button></div>
     <div class="tbmenu-list"></div>

@@ -36,7 +36,7 @@ import { createOpeningPosition } from "./openingPosition.js";
 import { chatOverlaysPage, panelDocksByDefault } from "./railLayout.js";
 import { App, go, replaceChatSelection, setChatAgentView } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
-import { shownDeviceName } from "./devicePolicy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { createPatternRenderer } from "./agentCanvas.js";
 import { hashString } from "./patternMotion.js";
 import { createAdoptingCall } from "./adoption.js";
@@ -3054,7 +3054,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const syncDeviceLabel = () => {
-    syncDeviceChip(host.querySelector("#rail-panel"), shownDeviceName(App.devices, context.deviceId));
+    syncDeviceChip(host.querySelector("#rail-panel"), projectDeviceName(context, App.devices));
   };
 
   const wireHead = (panel) => {

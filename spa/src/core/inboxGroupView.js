@@ -11,6 +11,8 @@ import { ICON_CHECK_CHECK } from "./inboxIcons.js";
 import { createInboxProjectMenu } from "./inboxProjectMenu.js";
 import { createInboxRowMenu } from "./inboxRowMenu.js";
 import { GROUP_LABELS, inboxRowHtml, inboxRowPresentation } from "./inboxRowView.js";
+import { deviceChipHtml, syncDeviceChip } from "./deviceChip.js";
+import { projectNameText } from "./projectDevice.js";
 import { claimSurface, releaseSurface } from "./openSurface.js";
 import { patchList } from "./patchList.js";
 import { menuButtonMarkup, mountSplitMenu } from "./splitButton.js";
@@ -88,7 +90,7 @@ const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(i
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
     <span class="conversation-heading-label">
       ${project ? '<span class="conversation-project-unread inbox-status-dot inbox-status-unread" aria-hidden="true" hidden></span><span class="conversation-project-tile" aria-hidden="true"></span>' : ""}
-      <b></b>${ICON_CHEVRON_RIGHT}<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>
+      <b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}<span class="conversation-heading-bubble" aria-hidden="true" hidden></span>
     </span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectActions(project) : ""}
   <span class="conversation-group-count" aria-hidden="true"></span>
@@ -199,8 +201,10 @@ const headingNoun = (rows) => {
   return rows.length === 1 ? "conversation" : "conversations";
 };
 
-function paintGroupHeading(section, heading, label, rows, alerts) {
-  say(heading.querySelector("b"), label);
+function paintGroupHeading(section, heading, { name, device = "" }, rows, alerts) {
+  const label = projectNameText(name, device);
+  say(heading.querySelector("b"), name);
+  syncDeviceChip(heading, device);
   const dot = heading.querySelector(".conversation-project-unread");
   const unread = dot && heading.getAttribute("aria-expanded") === "false" && rows.some(countsAsUnread);
   if (dot) dot.hidden = !unread;
@@ -234,7 +238,7 @@ function paintSection(section, model) {
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
-  paintGroupHeading(section, heading, project?.label || GROUP_LABELS[id], rows, model.headingAlerts?.get(id));
+  paintGroupHeading(section, heading, project ? { name: project.label, device: project.device } : { name: GROUP_LABELS[id] }, rows, model.headingAlerts?.get(id));
   paintProjectTile(section, project?.tile);
   const fold = section.querySelector(".conversation-fold");
   fold.inert = !expanded;

@@ -7,6 +7,8 @@ import { environmentSupportAddress } from "../core/environmentSupport.js";
 import { projectIsArchived } from "../core/archivedProjectModel.js";
 import { placeOfTab } from "../core/projectPages/route.js";
 import { mountProjectRail } from "../core/projectRail.js";
+import { projectWithDeviceHtml } from "../core/deviceChip.js";
+import { projectDeviceName } from "../core/projectDevice.js";
 import { projectReturnRoute } from "../core/projectRailState.js";
 import { PROJECT_SETTINGS_SECTIONS, projectSettingsSection } from "../core/projectSettingsRoute.js";
 import {
@@ -44,10 +46,10 @@ function sectionLinks(route, selected, supports) {
     <a href="${esc(settingsLink(route, id))}" data-settings-section="${id}" data-patch-key="${id}"${selected === id ? ' aria-current="page"' : ""}>${label}</a>`).join("");
 }
 
-function frameHtml(route, selected, { projectName, returnHash, content, supports }) {
+function frameHtml(route, selected, { projectName, deviceName, returnHash, content, supports }) {
   const title = PROJECT_SETTINGS_SECTIONS.get(selected);
   return `<nav class="project-settings-breadcrumb" aria-label="Project breadcrumb">
-      <a href="${esc(returnHash)}" data-settings-return>${esc(projectName)}</a>
+      ${projectWithDeviceHtml(`<a href="${esc(returnHash)}" data-settings-return>${esc(projectName)}</a>`, deviceName)}
       <span aria-hidden="true">/</span><span aria-current="page">Settings</span>
     </nav>
     <div class="project-settings-layout" data-settings-mode="${route.section ? "detail" : "index"}">
@@ -256,7 +258,7 @@ export function renderProjectSettings(root, route, context, { onEdit } = {}) {
     const content = sectionHtml(section, project, state, rename, lifecycle);
     const projectName = project?.name || (state.projectRead ? projectId : "Project");
     const supports = { webhooks: state.webhookSupport?.supported === true };
-    retain(frameHtml(route, section, { projectName, returnHash: state.returnHash, content, supports }));
+    retain(frameHtml(route, section, { projectName, deviceName: projectDeviceName(state, state.devices ?? App.devices), returnHash: state.returnHash, content, supports }));
     sectionMounts[section]?.(project);
     sources?.paint(state.project, missingProjectHtml(state));
   };

@@ -25,6 +25,7 @@ import { bridgeCapabilities } from "./changeEvents.js";
 import { creationCall } from "./inboxDevices.js";
 import { goFromInbox } from "./inboxShell.js";
 import { deviceKey } from "./deviceKey.js";
+import { projectText } from "./projectDevice.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft, initialProjectKey, projectChoices } from "./inboxCreateModel.js";
 import { mountAgentForm } from "./inboxCreateAgentForm.js";
 import { newWorkspaceRequest } from "./inboxCreateWorkspace.js";
@@ -146,10 +147,10 @@ function mountAgentPanel(host, context) {
 }
 
 /** A project the modal has just heard was made, in the picker's shape. */
-function madeChoice(made, getProjects) {
+function madeChoice(made, getProjects, devices) {
   const key = deviceKey(made.deviceId, made.projectId);
-  const listed = projectChoices(getProjects?.() || []).find((choice) => choice.key === key);
-  return listed || { key, deviceId: made.deviceId, projectId: made.projectId, label: made.name || made.projectId };
+  const listed = projectChoices(getProjects?.() || [], devices).find((choice) => choice.key === key);
+  return listed || { key, deviceId: made.deviceId, projectId: made.projectId, label: projectText({ ...made, name: made.name || made.projectId }, devices) };
 }
 
 /**
@@ -280,7 +281,7 @@ export function openInboxCreate(kind, options = {}) {
   }
 
   function adoptMade(made) {
-    const choice = madeChoice(made, options.getProjects);
+    const choice = madeChoice(made, options.getProjects, options.devices);
     if (!state.choices.some((listed) => listed.key === choice.key)) state.choices = [...state.choices, choice];
     if (made.workspaceId) adoptMadeWorkspace(choice.key, made.workspaceId);
     state.projectKey = "";

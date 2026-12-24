@@ -28,6 +28,9 @@ import { projectIsArchived, visibleProjectRows } from "./archivedProjectModel.js
 //
 // No DOM, no app imports — the wiring (core/inboxView.js) renders these.
 
+import { deviceChipHtml } from "./deviceChip.js";
+import { deviceNameOf } from "./devicePolicy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { projectEnvironmentIdentity, projectIdentityHtml } from "./environmentIdentity.js";
 import { esc } from "./text.js";
 import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_EYE_OFF, ICON_PLUS, ICON_MESSAGE_CIRCLE } from "./icons.js";
@@ -35,8 +38,6 @@ import {
   PROJECT_AGENT,
   TRACKER_TASK,
   byAnchor,
-  clashingNames,
-  dimDeviceHtml,
   workspaceIsRecent,
 } from "./inbox.js";
 import { statusDotHtml } from "./inboxStatusDot.js";
@@ -192,48 +193,32 @@ function compareEnvironmentBlocks(left, right) {
     || byAnchor(left, right) || byProjectName(left, right);
 }
 
-/** The project names more than one device uses. A name that is the account's
- *  own says which project it is; one two machines both use does not, and its
- *  blocks say the device after it. */
-const clashingProjectNames = (projects) => clashingNames(projects, projectNameOf);
-
 /** What each project in a set wears to say which device it is on, by project
- *  key: the `{ clash, deviceName, offline }` deviceTagHtml reads. Whether a name
- *  needs its device said is a fact about the whole set, so the set is asked once
- *  and every project reads itself out of that one answer. The rail's blocks and
- *  the toolbar's menu rows are both minted here, so they wear the same tag.
+ *  key. `shownDevice` is the chip's name by the account-wide rule
+ *  (core/projectDevice.js), "" for none. `deviceName` is the device whatever
+ *  the rule says, for sorting and searching. The rail's blocks and the
+ *  toolbar's menu rows are both minted here, so they wear the same tag.
  *
  *  `offlineDeviceIds` is the set of devices listed offline in the cache. The
  *  toolbar omits it to show project identity alone. */
 export function deviceTags(projects, devices = [], offlineDeviceIds = null) {
-  const clashes = clashingProjectNames(projects);
-  const known = new Map(devices.map((device) => [device.id, device]));
   return new Map(
     projects.map((project) => [
       project.projectKey,
       {
-        clash: clashes.has(projectNameOf(project)),
-        deviceName: known.get(project.deviceId)?.name || null,
+        shownDevice: projectDeviceName(project, devices),
+        deviceName: deviceNameOf(devices, project.deviceId),
         offline: offlineDeviceIds?.has(project.deviceId) ?? false,
       },
     ]),
   );
 }
 
-/** The device a project is on, said after its name — only on a name two
- *  devices share, so an account with one device reads exactly as it always has.
- *  Takes anything carrying `{ clash, deviceName, offline }`: the rail's blocks
- *  and the toolbar's menu rows both wear it, and they wear the same tag.
- *
- *  Cached offline presence takes the device name's slot regardless of whether
- *  the project name is shared. */
-const deviceTagOf = (project) => {
-  if (project?.offline) return OFFLINE_TAG;
-  return project?.clash ? project.deviceName || "" : "";
-};
-
+/** The device's chip, and the word Offline beside it when the cache lists the
+ *  device so: being away never takes the device's name off the project. */
 export function deviceTagHtml(project) {
-  return dimDeviceHtml(deviceTagOf(project));
+  const chip = project?.shownDevice ? deviceChipHtml(project.shownDevice) : "";
+  return `${chip}${project?.offline ? ` <span class="dim inbox-away">${OFFLINE_TAG}</span>` : ""}`;
 }
 
 /** The toolbar's order and the rail's tie breaker: names and cached device
@@ -245,18 +230,11 @@ export function byProjectName(left, right) {
     || (left.projectKey || left.key).localeCompare(right.projectKey || right.key);
 }
 
-/**
- * Which machine each project's rows are to say they are on, by project key —
- * null where the name says which project it is on its own.
- *
- * Built from the same set of projects the blocks are, and by the same rule, so
- * a row and the block it sits in never disagree about whether a name needs its
- * machine said. Asked once for a whole list, so the row painters are handed the
- * answer rather than deciding it a row at a time.
- */
+/** The device each project's rows say after its name, by project key, by the
+ *  same rule as the blocks. Asked once for a whole list. */
 export function rowDeviceNames({ items = [], projects = [], devices = [] } = {}) {
   const tags = deviceTags([...projectsNamed(projects, items).values()], devices);
-  return new Map([...tags].map(([key, tag]) => [key, tag.clash ? tag.deviceName : null]));
+  return new Map([...tags].map(([key, tag]) => [key, tag.shownDevice]));
 }
 
 /** Whether a block stands folded: the user's saved choice (`folds`: project
@@ -307,13 +285,12 @@ export function projectHeadHtml(block, ui = {}) {
   const folded = !!(ui.folded && ui.folded.has(block.projectKey));
   const dot = folded ? statusDotHtml({ running: block.running, unread: block.unread }) : "";
   const create = `<button class="iconbtn inbox-project-create" type="button" data-project-create="${esc(block.projectKey)}" aria-label="New workspace in ${esc(block.name)}" title="New workspace in ${esc(block.name)}">${ICON_PLUS}</button>`;
-  const device = block.offline || !block.environmentIdentity
-    ? deviceTagHtml(block) : dimDeviceHtml(block.environmentIdentity.deviceLabel);
   const name = block.environmentIdentity ? projectIdentityHtml(block.environmentIdentity) : esc(block.name);
   return `<div class="inbox-project-head">
     ${foldButtonHtml(block, folded)}
     <button class="inbox-project-name" ${foldAttributes(block, folded)}>${name}</button>
-    <span class="inbox-project-tools">${blockChatHtml(block)}<span class="inbox-project-device">${device}</span><span class="inbox-project-actions">${blockHideHtml(block)}${create}</span></span>
+    ${deviceTagHtml(block)}
+    <span class="inbox-project-tools">${blockChatHtml(block)}<span class="inbox-project-actions">${blockHideHtml(block)}${create}</span></span>
     ${dot}
   </div>`;
 }

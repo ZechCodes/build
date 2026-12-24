@@ -4,7 +4,7 @@ import { createInboxHeader } from "../src/core/inboxHeader.js";
 import { chooseKind, chosenLabel, offered, toggleFilter } from "./fixtures/inboxFilterControls.js";
 
 const menu = { devices: [{ id: "d1", name: "Laptop" }, { id: "d2", name: "Server" }],
-  projects: [{ key: "d1/p", deviceId: "d1", name: "Build" }, { key: "d2/p", deviceId: "d2", name: "Build", clash: true, deviceName: "Server" }],
+  projects: [{ key: "d1/p", deviceId: "d1", name: "Build", shownDevice: "Laptop" }, { key: "d2/p", deviceId: "d2", name: "Build", shownDevice: "Server" }],
   filters: { deviceIds: [], projectKeys: [], kinds: [] }, matchCount: 12 };
 let calls;
 const options = (extra = {}) => ({ create: calls.create, mountSearch: calls.mountSearch,
@@ -114,7 +114,7 @@ it("says what a selector has chosen beside its name", () => {
 it("offers the projects of the chosen devices and reports each choice as a list", () => {
   const { header } = hosted();
   expect(offered("device")).toEqual(["Laptop", "Server"]);
-  expect(offered("project")).toEqual(["Build", "Build · Server"]);
+  expect(offered("project")).toEqual(["Build Laptop", "Build Server"]);
   chooseKind("task");
   expect(calls.filter).toHaveBeenLastCalledWith("kind", ["task"]);
   chooseKind("");
@@ -124,7 +124,7 @@ it("offers the projects of the chosen devices and reports each choice as a list"
   toggleFilter("project", "d2/p");
   expect(calls.filter).toHaveBeenLastCalledWith("project", ["d1/p", "d2/p"]);
   header.paint({ visible: true, activeCount: 2, menu: { ...menu, filters: { deviceIds: ["d2"], projectKeys: ["d2/p"], kinds: [] }, matchCount: 1 } });
-  expect(offered("project")).toEqual(["Build · Server"]);
+  expect(offered("project")).toEqual(["Build Server"]);
   expect([chosenLabel("project"), chosenLabel("device")]).toEqual(["Build · Server", "Server"]);
   expect(panel().querySelector("[data-inbox-filter-count]").textContent).toBe("1 conversation");
 });

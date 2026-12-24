@@ -70,6 +70,7 @@ export function menuRows(options, query, chosen, { multi = false, invent = null 
       key: `option:${option.value}`,
       value: option.value,
       label: option.label,
+      ...(option.deviceName ? { name: option.name, deviceName: option.deviceName } : {}),
       checked: picked.has(option.value),
     });
   });

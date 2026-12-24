@@ -242,7 +242,7 @@ describe("the capture decision page", () => {
     expect(host.textContent).toContain("fix the login redirect");
     expect(host.textContent).toContain("Which project is the login redirect in?");
     expect(choices().map((choice) => choice.dataset.captureOption)).toEqual(["option-1", "option-2"]);
-    expect(choices()[0].textContent).toContain("relaydb · branch build/login");
+    expect(choices()[0].textContent).toContain("relaydb · workshop · branch build/login");
     expect(host.textContent).toContain("Waiting for your answer");
   });
 
@@ -440,7 +440,7 @@ describe("a capture taken on a device that is not home", () => {
 
   it("offers that machine's projects as the destinations", () => {
     const options = [...host.querySelectorAll("#capture-project option")].map((option) => option.textContent);
-    expect(options).toEqual(["away notes"]);
+    expect(options).toEqual(["away notes · laptop"]);
   });
 });
 

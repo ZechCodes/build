@@ -12,6 +12,7 @@
 // phone, the keyboard with it.
 
 import { App, go } from "../app.js";
+import { onDevicesChanged } from "../devices.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { projectIsArchived } from "./archivedProjectModel.js";
 import { creationDevice, deviceFeedView } from "./deviceContexts.js";
@@ -20,6 +21,7 @@ import { notifyError } from "./notify.js";
 import { branchOptions } from "./compose.js";
 import { esc, messageOf } from "./text.js";
 import { deviceCall } from "./inboxDevices.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { entryKeyOf } from "./inbox.js";
 import { INBOX_SCOPE } from "./inboxView.js";
 import { forgetCaptureRecord } from "./composeView.js";
@@ -86,7 +88,8 @@ export function mountCaptureDecision(host, captureId) {
 
   // ---- what the page stands on ------------------------------------------------
 
-  const model = () => captureDecisionModel(record, { projects: feed.projects });
+  const deviceName = () => projectDeviceName({ deviceId: captureDeviceId }, App.devices);
+  const model = () => captureDecisionModel(record, { projects: feed.projects, deviceName: deviceName() });
 
   /** The project the manual panel opens on: the one the router's own offer
    *  named, else the one it was routed to, else the first this device has. A
@@ -138,6 +141,7 @@ export function mountCaptureDecision(host, captureId) {
     const page = model();
     const ui = {
       projects: feed.projects,
+      deviceName: deviceName(),
       branches: branchOptions(feed.items, draft.projectId, feed.runs),
       projectId: draft.projectId,
       kind: draft.kind,
@@ -149,7 +153,7 @@ export function mountCaptureDecision(host, captureId) {
     // What has been typed is deliberately not part of this: it is restored from
     // the draft whatever happens, and a keystroke is never a reason to rebuild
     // the page around it.
-    const key = JSON.stringify([page, ui.projects, ui.branches, ui.projectId, ui.kind, busy, error]);
+    const key = JSON.stringify([page, ui.projects, ui.deviceName, ui.branches, ui.projectId, ui.kind, busy, error]);
     if (key === paintedFrom) return;
     paintedFrom = key;
     const caret = focusedField();
@@ -394,6 +398,7 @@ export function mountCaptureDecision(host, captureId) {
     feed = deviceFeedView(next, captureDeviceId || creationDevice());
     if (record) drawFromPoll();
   });
+  const unwatchDevices = onDevicesChanged(() => record && drawFromPoll());
   const ready = resolveCaptureDevice();
 
   return {
@@ -401,6 +406,7 @@ export function mountCaptureDecision(host, captureId) {
     dispose() {
       disposed = true;
       unsubscribe();
+      unwatchDevices();
       unwatchCache();
     },
   };

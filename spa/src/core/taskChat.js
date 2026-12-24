@@ -40,7 +40,7 @@ import "../styles/tasks.css";
 import "../styles/taskChat.css";
 import { App } from "../app.js";
 import { onDevicesChanged } from "../devices.js";
-import { shownDeviceName } from "./devicePolicy.js";
+import { projectDeviceName } from "./projectDevice.js";
 import { messageOf } from "./text.js";
 import { notifyError } from "./notify.js";
 import { onBridgeGreeted } from "./changeEvents.js";
@@ -145,7 +145,7 @@ export function mountTaskChat(host, options) {
     return {
       deviceId: state.deviceId, projectId: state.projectId, domId,
       projectName: projectName(feed, state.projectKey),
-      deviceName: shownDeviceName(App.devices, state.deviceId),
+      deviceName: projectDeviceName(state, App.devices),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
       taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(), outgoing: outgoing.read(),

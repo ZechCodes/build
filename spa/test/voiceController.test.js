@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 
 function fixture() {
@@ -177,6 +178,82 @@ it("clears the previous account's voice intent and tool registration on reset", 
   await started;
   await expect(attempt().onToolCall({ id: "one", name: "read" })).resolves.toEqual({ error: "unavailable" });
   expect(run).not.toHaveBeenCalled();
+});
+
+async function changesAfterAnUpdate(plan = {}) {
+  const { voice, ready, attempt } = fixture();
+  const effect = vi.fn(() => ({ status: "filed" }));
+  const ask = vi.fn();
+  voice.setToolCallHandler(createBuildVoiceDispatch({ preview: ask, report: vi.fn(), revision: () => 1,
+    prepare: async () => ({ title: "Create a task", execute: (commit) => commit(effect), ...plan }),
+    policy: () => ({ check: async () => ({ choice: "always", revision: 1, settings: { enabled: true } }),
+      dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
+  }));
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  voice.announce("Task 7 is finished.");
+  let id = 0;
+  const change = (call) => attempt().onToolCall({ id: String(id += 1), name: "create_task",
+    arguments: { handle: "v1", title: "Fix the layout" }, ...call });
+  return { voice, attempt, effect, ask, change };
+}
+
+it("stops asking once a question is approved on screen, until the next update", async () => {
+  const { voice, effect, ask, change } = await changesAfterAnUpdate();
+  ask.mockResolvedValue(true);
+  expect(await change()).toEqual({ status: "filed" });
+  expect(await change()).toEqual({ status: "filed" });
+  expect(ask).toHaveBeenCalledOnce();
+
+  effect.mockClear();
+  expect(await change({ unprompted: true })).toEqual({ error: "user_must_ask" });
+  expect(effect).not.toHaveBeenCalled();
+
+  voice.announce("Task 8 is finished.");
+  await change();
+  expect(ask).toHaveBeenCalledTimes(2);
+  voice.stop();
+});
+
+it("keeps asking after a question is declined, dismissed or ignored", async () => {
+  const { voice, attempt, effect, ask, change } = await changesAfterAnUpdate();
+  ask.mockResolvedValueOnce(false);
+  expect(await change()).toEqual({ error: "declined" });
+  ask.mockResolvedValueOnce(null);
+  expect(await change()).toEqual({ error: "stale" });
+  const answer = Promise.withResolvers();
+  ask.mockReturnValueOnce(answer.promise);
+  const ignored = change({ id: "ignored" });
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(3));
+  attempt().onToolRetired("ignored", "expired");
+  answer.resolve(null);
+  expect(await ignored).toEqual({ error: "expired" });
+  expect(effect).not.toHaveBeenCalled();
+
+  ask.mockResolvedValueOnce(true);
+  await change();
+  expect(ask).toHaveBeenCalledTimes(4);
+  voice.stop();
+});
+
+it("counts a confirmed review verdict as an approval, and a declined one not", async () => {
+  const plan = {};
+  const { voice, ask, change } = await changesAfterAnUpdate(plan);
+  const verdict = { name: "submit_verdict", arguments: { handle: "v1", revision: 1, verdict: "approve" } };
+  ask.mockResolvedValue(false);
+  plan.confirm = async () => ({ error: "declined" });
+  expect(await change(verdict)).toEqual({ error: "declined" });
+  delete plan.confirm;
+  await change();
+  expect(ask).toHaveBeenCalledOnce();
+
+  plan.confirm = async () => async () => ({ status: "verdict_queued" });
+  expect(await change(verdict)).toEqual({ status: "verdict_queued" });
+  delete plan.confirm;
+  expect(await change()).toEqual({ status: "filed" });
+  expect(ask).toHaveBeenCalledOnce();
+  voice.stop();
 });
 
 it("marks calls that arrive after an update until this app hears the user or a press", async () => {

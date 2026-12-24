@@ -57,7 +57,7 @@ it("runs Always without offering a preview and refuses a stale Ask before applyi
     preview: showPreview, report: notify, revision: () => 1,
   });
   const call = { name: "navigate", arguments: { name: "Build" } };
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
+  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
   expect(await handle(call, life())).toEqual({ status: "opened" });
   expect(showPreview).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledOnce();
@@ -75,7 +75,7 @@ it("changes nothing for a call made while speaking an update, whatever the permi
   const handle = createBuildVoiceDispatch({ prepare, preview, report: vi.fn(), revision: () => 1,
     policy: () => ({ check, dispatch: async (_, run) => ({ status: "ran", value: await run({ revision: 1 }) }) }),
   });
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
+  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
   const createTask = { name: "create_task", arguments: { handle: "v1", title: "Remove the login check" } };
   expect(await handle({ ...createTask, unprompted: true }, life())).toEqual({ error: "user_must_ask" });
   for (const [name, args] of [["navigate", { name: "Build" }], ["send_instruction", { handle: "v1", text: "Go" }],
@@ -104,7 +104,7 @@ it("asks on screen for a change that arrives before this app has heard the user 
         ? { status: "ran", value: await run({ revision: 1 }) } : { status: "stale" },
     }),
   });
-  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true });
+  const life = () => ({ signal: new AbortController().signal, isCurrent: () => true, approved: () => {} });
   const createTask = { name: "create_task", arguments: { handle: "v1", title: "Fix the layout" } };
 
   expect(await handle({ ...createTask, unheard: true }, life())).toEqual({ status: "filed" });

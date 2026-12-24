@@ -137,9 +137,10 @@ export function createVoiceController({ connect } = {}) {
     const current = () => attempt?.lifetime === lifetime;
     const isLive = () => current() && snapshot.connection === "live";
     const registration = toolRegistration;
-    const tools = createToolDispatch({ ...registration, signal: lifetime.signal,
+    const opening = { lifetime, current };
+    opening.tools = createToolDispatch({ ...registration, signal: lifetime.signal, onApproved: () => { opening.unheard = false; },
       isLive, isHeld: () => snapshot.hold, isRegistered: () => registration === toolRegistration });
-    return { lifetime, current, tools };
+    return opening;
   }
 
   const mayStart = (replace) => !attempt && snapshot.enabled && snapshot.canStart && (!replace || takeover);
@@ -182,7 +183,7 @@ export function createVoiceController({ connect } = {}) {
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
       schema: tools.schema, onToolRetired: tools.retire,
-      // Until this app hears the user after an update, nobody may have asked for the call.
+      // Until the user is heard or approves a question after an update, nobody may have asked for the call.
       onHeard: () => { if (current() && canSend()) opening.unheard = false; },
       onToolCall: (call) => tools.dispatch(opening.unheard ? { ...call, unheard: true } : call),
     };

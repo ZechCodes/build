@@ -585,7 +585,8 @@ The turn that speaks an update must not change anything. The bridge marks its to
 `unprompted` until the user speaks, and Build's dispatcher refuses marked calls outside Look things up,
 whatever the saved permission. A noise can lift that mark, so the app also asks on screen for any change
 until its own echo-aware microphone check or a press has heard the user since the update, even under
-Always. Loud background speech is an accepted limit.
+Always. Approving one of those questions also ends the asking until the next update; declining,
+dismissing or ignoring it does not. Loud background speech is an accepted limit.
 
 ## Shared controls
 

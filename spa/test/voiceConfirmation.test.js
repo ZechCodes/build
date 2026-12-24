@@ -37,15 +37,16 @@ function askFixture(revalidate = () => true) {
       execute: (commit) => commit(() => write(args.handle)) }),
     preview, report: vi.fn(), revision: () => 1,
   });
-  const tool = createToolDispatch({ handler: run, signal: new AbortController().signal,
+  const onApproved = vi.fn();
+  const tool = createToolDispatch({ handler: run, signal: new AbortController().signal, onApproved,
     isLive: () => true, isHeld: () => false, isRegistered: () => true });
-  return { tool, write, send: (handle) => tool.dispatch({ id: handle, name: "send_instruction",
+  return { tool, write, onApproved, send: (handle) => tool.dispatch({ id: handle, name: "send_instruction",
     arguments: { handle, text: "Run the tests" }, remainingMs: 12_000 }) };
 }
 
 it("shows simultaneous Ask calls in order and returns each user's decision", async () => {
   vi.useFakeTimers();
-  const { send, write } = askFixture();
+  const { send, write, onApproved } = askFixture();
   const first = send("First agent");
   const second = send("Second agent");
   const answered = vi.fn();
@@ -54,6 +55,7 @@ it("shows simultaneous Ask calls in order and returns each user's decision", asy
   const preview = () => document.querySelector("#voice-action-scrim");
   expect(preview().textContent).toContain("First agent");
   expect(answered).not.toHaveBeenCalled();
+  expect(onApproved).not.toHaveBeenCalled();
   preview().querySelector("[data-voice-choice]").click();
   await vi.advanceTimersByTimeAsync(250);
   expect(preview().textContent).toContain("Second agent");
@@ -61,11 +63,12 @@ it("shows simultaneous Ask calls in order and returns each user's decision", asy
   await expect(first).resolves.toEqual({ status: "queued", handle: "First agent" });
   await expect(second).resolves.toEqual({ error: "declined" });
   expect(write).toHaveBeenCalledExactlyOnceWith("First agent");
+  expect(onApproved).toHaveBeenCalledOnce();
 });
 
 it.each(["cancelled", "held"])("closes the visible Ask and clears its waiting calls when %s", async (reason) => {
   vi.useFakeTimers();
-  const { tool, send, write } = askFixture();
+  const { tool, send, write, onApproved } = askFixture();
   const first = send("Visible agent");
   const second = send("Waiting agent");
   await vi.advanceTimersByTimeAsync(1);
@@ -74,6 +77,7 @@ it.each(["cancelled", "held"])("closes the visible Ask and clears its waiting ca
   await vi.advanceTimersByTimeAsync(250);
   expect(document.querySelector("#voice-action-scrim")).toBeNull();
   await expect(Promise.all([first, second])).resolves.toEqual([{ error: reason }, { error: reason }]);
+  expect(onApproved).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -196,7 +200,7 @@ it("uses the verdict dialog alone for Ask and still refuses Never", async () => 
   });
   const run = createBuildVoiceDispatch({ policy, prepare: async () => ({ confirm }), preview, report: vi.fn(), revision: () => 1 });
   const call = { name: "submit_verdict", arguments: { handle: "task", revision: 1, verdict: "approve" } };
-  const life = { signal: new AbortController().signal, isCurrent: () => true };
+  const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {} };
   await expect(run(call, life)).resolves.toEqual({ status: "verdict_queued" });
   expect(confirm).toHaveBeenCalledOnce();
   expect(effect).toHaveBeenCalledOnce();

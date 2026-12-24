@@ -173,13 +173,13 @@ function stoppedRequest() {
   return { ...made, start, began };
 }
 
-it.each([160, 200, 360, 520, 2_000])("takes %i ms of speech after a stop for one new request", (ms) => {
+it.each([240, 300, 360, 520, 2_000])("takes %i ms of speech after a stop for one new request", (ms) => {
   const { wait, began } = stoppedRequest();
   wait(3_000);
   expect(began(ms)).toBe(1);
 });
 
-it.each([40, 80, 120])("doesn't take a click of %i ms after a stop for a request, even right after the user spoke", (ms) => {
+it.each([40, 120, 200])("doesn't take a noise of %i ms after a stop for a request, even right after the user spoke", (ms) => {
   const { wait, began } = stoppedRequest();
   expect(began(ms)).toBe(0);
   wait(3_000);
@@ -189,7 +189,7 @@ it.each([40, 80, 120])("doesn't take a click of %i ms after a stop for a request
 it("needs real speech again once a short reply was taken", () => {
   const { speech, wait, began } = stoppedRequest();
   wait(3_000);
-  expect(began(200)).toBe(1);
+  expect(began(240)).toBe(1);
   wait(1_000);
   speech.replied();
   wait(3_000);

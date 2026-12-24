@@ -416,7 +416,7 @@ describe("a request that reaches a limit", () => {
     expect(await calls(2)).toEqual([refused, refused]);
   });
 
-  it.each([200, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
+  it.each([300, 360, 520])("takes a reply of %i ms after a stop, with limits of its own", async (ms) => {
     const { handler, onStopped, calls, speak } = await live();
     speak();
     await calls(4);

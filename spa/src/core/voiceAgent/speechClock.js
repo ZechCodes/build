@@ -1,7 +1,7 @@
 const REAL_SPEECH_MS = 500;
-/** A "yes" or "no" lasts 200 ms or more. The first 80 ms go unmeasured, so this
- * needs about 200 ms of sound, which a click never reaches. */
-const REPLY_AFTER_STOP_MS = 100;
+/** Long enough that a click never counts, short enough for a "yes". The first
+ * 80 ms of a sound go unmeasured, so a reply of about 300 ms does. */
+const REPLY_AFTER_STOP_MS = 200;
 const NOISE_GAP_MS = 1_500;
 const STILL_SPEAKING_MS = 500;
 const UNHEARD_LOOKBACK_MS = 15_000;

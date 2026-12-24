@@ -16,7 +16,7 @@
 import { watchTimeUpdates } from "./timeUpdates.js";
 import { refreshChatTimes } from "./chatPresentation.js";
 import { watchArrivals } from "./chatArrival.js";
-import { patchList } from "./patchList.js";
+import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, wireReaderMotion } from "./paintKeepingPlace.js";
 import { createOpeningPosition } from "./openingPosition.js";
 import { createThreadState, wireThreadAttachments } from "./thread.js";
@@ -41,6 +41,7 @@ function sameValues(left, right) {
 function sameDrawnContext(left, right) {
   return left.projectName === right.projectName
     && left.pendingRows === right.pendingRows
+    && left.outgoing.rows === right.outgoing.rows
     && left.taskSecrets === right.taskSecrets
     && sameValues(left.agentLabels, right.agentLabels)
     && sameValues(left.agentProviders, right.agentProviders);
@@ -121,12 +122,14 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     // form changes stay in the reply box. Cache, reference index and local
     // control changes have their own calls to paint.
     if (reusePaint(ifChanged, inputs)) return;
-    const items = taskChatItems([...rows, ...drawn.pendingRows], { boundary, now });
+    const items = taskChatItems([...rows, ...drawn.outgoing.rows, ...drawn.pendingRows], { boundary, now });
     const markupContext = { ...drawn, now };
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
     lastDrawn = inputs;
     const changed = tookChange(painted, entries);
     const repaint = () => {
+      // A reply that landed keeps the element it was sent as.
+      for (const [pendingKey, commentId] of drawn.outgoing.replaced) rekeyEntry(list, pendingKey, commentId);
       if (inPlace || olderItemsPrepended || !shown()) return patchList(list, entries, KEYED);
       const arrivals = watchArrivals(list, isReply);
       patchList(list, entries, { ...KEYED, onEnter: arrivals.onEnter });

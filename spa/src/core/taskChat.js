@@ -58,6 +58,7 @@ import { taskChatCrumbHtml, taskChatFrameHtml, taskChatIdentityHtml, taskChatMen
 import { mountTaskChatRelations } from "./taskChatRelations.js";
 import { createTaskChatReads } from "./taskChatReads.js";
 import { createTaskChatReadMarks } from "./taskChatReadMarks.js";
+import { watchTaskCommentOutbox } from "./taskCommentOutbox.js";
 import { createTaskChatTranscript } from "./taskChatTranscript.js";
 import { mountTaskChatComposer } from "./taskChatComposer.js";
 import { taskChatSession } from "./taskChatSession.js";
@@ -137,7 +138,7 @@ export function mountTaskChat(host, options) {
       deviceName: shownDeviceName(App.devices, state.deviceId),
       agentLabels: agentLabels(groups), agentProviders: agentProviders(groups),
       identities: state.identities, columns: state.columns, openRuns, dismissingAsks,
-      taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(),
+      taskSecrets: taskSecrets.model(), pendingRows: composer.pendingRows(), outgoing: outgoing.read(),
     };
   };
   const timeline = (rows) => (state.task
@@ -170,6 +171,9 @@ export function mountTaskChat(host, options) {
     inputId, session, refresh: () => reads.refresh(), mentions: () => taskChatMentionOptions(state.task, context()),
     readOnly: options.readOnly || (() => false), onSecrets: () => paint({ ifChanged: true }),
   });
+  // Replies on their way. It listens after the composer, so a box has let go
+  // of its words when their row is drawn.
+  const outgoing = watchTaskCommentOutbox(state, () => paint());
   // A sent comment's secrets: what each may still do, and the ones a page of
   // comments arrived without.
   const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => paint({ ifChanged: true }) });
@@ -293,6 +297,7 @@ export function mountTaskChat(host, options) {
     paint(task) { preview = task; paintIdentity(context()); },
     listChanged: () => void paintColumnsFromCache(),
   });
+  outgoing.observe();
   paint();
   void paintColumnsFromCache();
   void paintFromCache();
@@ -323,6 +328,7 @@ export function mountTaskChat(host, options) {
       relations.dispose();
       openingHistory.dispose();
       composer.dispose();
+      outgoing.dispose();
       taskSecrets.dispose();
       readMarks.dispose();
       reads.dispose();

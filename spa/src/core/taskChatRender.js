@@ -118,7 +118,7 @@ function commentHeadHtml(item, context) {
     : taskAvatarHtml(item.actor, context);
   return `<div class="task-entry-head">
     <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
-    ${chatTimeHtml(item.row.at, context.now)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}
   </div>`;
 }
 

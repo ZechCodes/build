@@ -115,6 +115,14 @@ function trimGaps(parts) {
   return parts;
 }
 
+/** What a draft shows once the parts a send took are set aside. */
+export const withoutDraftParts = (parts, taken) => (taken.length ? compact(trimGaps(without(parts, taken))) : parts);
+
+/** A draft given back what a send took, ahead of what was typed since. The gap
+ *  is the one the saved draft has between them. */
+export const withDraftParts = (parts, taken) => (parts.length
+  ? appendDraftBody(taken, parts, `${parts[0].id}:${parts[0].start}`) : taken);
+
 export function appendDraftBody(held, incoming, gapId) {
   const added = without(incoming, held);
   if (!held.length || !added.length) return [...held, ...added];

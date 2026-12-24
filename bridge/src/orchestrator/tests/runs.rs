@@ -558,6 +558,22 @@ fn conversation_prompt_says_where_the_user_is_talked_to() {
     );
 }
 
+/// A comment notice alone is no outcome (#414), so the protocol's final-report
+/// rule must not make a tracker announce it.
+#[test]
+fn conversation_prompt_exempts_a_notice_only_turn_from_the_final_report() {
+    use crate::test_support::user_involvement::*;
+    let prompt = conversation_prompt("do the work");
+    for rule in [ALREADY_NOTIFIED, FINAL_REPORT] {
+        assert!(says(&prompt, rule), "{rule:?} missing: {prompt}");
+    }
+    assert_eq!(
+        prompt.matches("with `Complete` or `Blocked`").count(),
+        1,
+        "no second, unconditional report rule: {prompt}"
+    );
+}
+
 #[test]
 fn conversation_prompt_carries_one_user_ask_note_for_a_rendered_phase() {
     let phase = crate::templates::Templates::default().build;

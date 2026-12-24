@@ -405,7 +405,7 @@ const sourceFingerprintParts = {
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
-  "connection.js": ["330c9711", "0dea7d7f", "9052d206", "5e1656b4", "654c193c", "7962340a", "9480ce21", "cbd19ff7"],
+  "connection.js": ["80202269", "a51c75d7", "0668b82d", "69fe7898", "b94a83f7", "88fd3fb1", "5eb0cd5f", "d936b9a6"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -703,7 +703,7 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
-  "core/voiceAgent/descriptor.js": ["c57b0524", "d148696c", "50dd9237", "06408561", "43b2691d", "6af4595f", "670f6674", "9283f15f"],
+  "core/voiceAgent/descriptor.js": ["ae0c08c5", "e11e98de", "a9ab254f", "20a5b247", "eff18749", "307bb18e", "b57fe2b5", "f2f644a6"],
   "core/voiceAgent/actionTools.js": ["37553c00", "8de17c3f", "3a098b25", "6cc64329", "155a8bea", "dffc2c27", "fcc04e42", "bb745ad3"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],

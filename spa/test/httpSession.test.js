@@ -440,7 +440,7 @@ describe("dedicated HTTPS voice access", () => {
   it.each([
     ["legacy Opening", opening, enabledGreeting],
     ["voice over another protocol", { ...enabledOpening, transport: { ...opening.transport, voice_websocket: { version: 2, protocol: "build.voice.v2" } } }, enabledGreeting],
-    ["later greeting lost support", enabledOpening, greeting],
+    ["a greeting from another bridge process", enabledOpening, { ...enabledGreeting, bridge_epoch: "restarted" }],
   ])("does not dial or fall back for %s", async (_name, held, hello) => {
     const { endpoint } = make({ open: vi.fn().mockResolvedValue(held), voiceCurrent: () => true,
       openVoice: vi.fn(), openTerminal: vi.fn() });
@@ -453,20 +453,22 @@ describe("dedicated HTTPS voice access", () => {
     session.close();
   });
 
-  it("keeps the exact Opening and retires its voice signal on a later downgrade", async () => {
-    const { endpoint } = make({ open: vi.fn().mockResolvedValue(enabledOpening), voiceCurrent: () => true,
+  it("takes voice from the Opening alone and stops offering it once a renewal drops it", async () => {
+    let held = true;
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue(enabledOpening), voiceCurrent: () => held,
       openVoice: vi.fn().mockResolvedValue({ close: vi.fn() }) });
     const session = await open(endpoint);
     expect(session.voiceSupport()).toBeNull();
-    session.acceptGreeting(enabledGreeting);
+    session.acceptGreeting(greeting);
     expect(session.voiceSupport()).toEqual(voice);
     await session.openVoice({ deviceId: "device", isCurrent: () => true });
-    const [held, options] = endpoint.openVoice.mock.calls[0];
-    expect(held).toBe(enabledOpening);
+    const [opened, options] = endpoint.openVoice.mock.calls[0];
+    expect(opened).toBe(enabledOpening);
     expect(options.signal.aborted).toBe(false);
     session.acceptGreeting(greeting);
-    expect(session.voiceSupport()).toBeNull();
     expect(options.signal.aborted).toBe(true);
+    held = false;
+    expect(session.voiceSupport()).toBeNull();
     session.close();
   });
 });

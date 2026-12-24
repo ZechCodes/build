@@ -26,6 +26,7 @@ import { taskChatItemHtml } from "./taskChatRender.js";
 import { createTaskChatPlace } from "./taskChatPlace.js";
 
 const isReply = (row) => row.matches(".task-chat-message");
+const AT_TASK_MESSAGE = Object.freeze({ unreadSelector: null, fallbackToStart: true });
 const AT_UNREAD_LINE = Object.freeze({ unreadSelector: "[data-task-chat-unread]" });
 const KEYED = Object.freeze({ keyOf: (entry) => entry.key, render: (entry) => entry.html, signatureOf: (entry) => entry.html });
 const READING = followConversation();
@@ -61,24 +62,32 @@ function tookChange(painted, entries) {
  * read boundary for this visit. `context()` answers the render context.
  * `onSettled()` is told when the transcript has landed and reading can be
  * reported again. `session` is what the task remembers between mounts.
+ * `message` is the task's own (core/taskChatMessage.js), painted with the rest.
  */
-export function createTaskChatTranscript(host, state, { visit, context, shown, onSettled, session }) {
+export function createTaskChatTranscript(host, state, { visit, context, shown, onSettled, session, message }) {
   const scroller = host.querySelector("[data-task-chat-scroll]");
+  const content = host.querySelector("[data-task-chat-content]");
   const list = host.querySelector("[data-task-chat-transcript]");
   const empty = host.querySelector("[data-task-chat-empty]");
   const earlier = host.querySelector("[data-task-chat-earlier]");
   const painted = new Map();
   let lastDrawn = null;
   const files = createTaskAttachmentTiles({
-    deviceId: state.deviceId, taskId: state.taskId, call: (...args) => state.callRpc(...args), root: () => list,
+    deviceId: state.deviceId, taskId: state.taskId, call: (...args) => state.callRpc(...args), root: () => content,
   });
-  const clocks = watchTimeUpdates(() => refreshChatTimes(list));
+  const clocks = watchTimeUpdates(() => refreshChatTimes(content));
   const visibilityChanged = () => clocks.setVisible(shown());
   visibilityChanged();
   wireReaderMotion(scroller);
   const opening = createOpeningPosition(() => onSettled(), () => paint());
   const reading = createTaskChatPlace(scroller, { session, state, visit, landed: () => !opening.waiting() });
-  const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting());
+  // An opening keeps its own landing as the pane settles. Everything fitting for
+  // a moment, before the header has its controls, is not a reader at the end.
+  const stopKeepingEnd = keepEndInView(scroller, () => !opening.waiting() && !opening.holding());
+
+  /** A reader's first visit, or a task nobody has answered, opens on what the
+   *  task says; any other at the Unread line, or at the end. */
+  const opensAt = () => (message.shown() && (visit.first() || !painted.size) ? AT_TASK_MESSAGE : AT_UNREAD_LINE);
 
   function place(repaint, olderItemsPrepended, hasItems) {
     const landing = opening.prepare(scroller, {
@@ -86,20 +95,22 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     });
     if (landing.opening) {
       paintKeepingPlace(scroller, repaint, {
-        opening: () => true, policy: followConversation({ ...landing, ...reading.opensAt(AT_UNREAD_LINE) }),
+        opening: () => true, policy: followConversation({ ...landing, ...reading.opensAt(opensAt()) }),
       });
     } else {
       paintKeepingPlace(scroller, repaint, {
         opening: () => false, policy: olderItemsPrepended ? READING_WITH_EARLIER : READING,
       });
     }
-    opening.painted(list);
+    opening.painted(content);
   }
+
+  const hasContent = () => painted.size > 0 || message.shown();
 
   function reusePaint(ifChanged, { rows, boundary, clock, drawn }) {
     if (!ifChanged || lastDrawn?.rows !== rows || lastDrawn.boundary !== boundary || lastDrawn.clock !== clock) return false;
     if (!sameDrawnContext(lastDrawn.drawn, drawn)) return false;
-    if (opening.active()) place(() => {}, false, painted.size > 0);
+    if (opening.active()) place(() => {}, false, hasContent());
     return true;
   }
 
@@ -119,19 +130,21 @@ export function createTaskChatTranscript(host, state, { visit, context, shown, o
     const entries = items.map((item) => ({ key: item.key, html: taskChatItemHtml(item, markupContext) }));
     lastDrawn = inputs;
     const changed = tookChange(painted, entries);
+    let filesChanged = changed;
     const repaint = () => {
       // A reply that landed keeps the element it was sent as.
       for (const [pendingKey, commentId] of drawn.outgoing.replaced) rekeyEntry(list, pendingKey, commentId);
+      filesChanged = message.paint(markupContext) || filesChanged;
       if (inPlace || olderItemsPrepended || !shown()) return patchList(list, entries, KEYED);
       const arrivals = watchArrivals(list, isReply);
       patchList(list, entries, { ...KEYED, onEnter: arrivals.onEnter });
       arrivals.settle();
     };
     if (inPlace) repaint();
-    else place(repaint, olderItemsPrepended, items.length > 0);
-    empty.hidden = !state.task || items.length > 0;
+    else place(repaint, olderItemsPrepended, hasContent());
+    empty.hidden = !state.task || hasContent();
     earlier.hidden = !state.cursor;
-    if (changed) files.wire();
+    if (filesChanged) files.wire();
   }
 
   return {

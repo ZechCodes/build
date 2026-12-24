@@ -15,7 +15,7 @@ import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { keepsAlerts } from "./alertStore.js";
 import { esc } from "./text.js";
-import { chatAvatarHtml, chatTimeHtml } from "./chatPresentation.js";
+import { chatAvatarHtml, chatDateLabel, chatDayKey, chatTimeHtml } from "./chatPresentation.js";
 import { markdownHtml } from "./markdown.js";
 import { taskAvatarHtml } from "./taskAvatar.js";
 import { statusChipHtml } from "./trackerChips.js";
@@ -24,6 +24,7 @@ import { actorName } from "./trackerLineWords.js";
 import { eventSentence } from "./trackerTimeline.js";
 import { subtaskAddedHtml } from "./subtaskAdditionRender.js";
 import { attachmentListHtml } from "./attachmentTiles.js";
+import { taskBodyEditorHtml } from "./taskBodyEditor.js";
 import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
 import { taskCommentSecretsHtml, taskSecretFormStatusHtml } from "./taskSecretRender.js";
 import { actionRunLabel, itemRowKeys } from "./taskChatModel.js";
@@ -39,7 +40,13 @@ const taskCrumbs = (hosted) => `<span class="task-chat-rule" data-task-chat-sing
   <nav class="task-chat-crumb" data-task-chat-crumb${hosted ? "" : " data-task-chat-single"} aria-label="Task"></nav>`;
 const taskHeading = `<div class="task-chat-heading">
   <h2 class="task-chat-title" data-task-chat-title></h2>
-  <p class="task-chat-identity" data-task-chat-identity hidden></p>
+  <div class="task-chat-details" data-task-chat-details>
+    <div class="task-chat-facts">
+      <div data-task-chat-meta></div>
+      <p class="task-chat-identity" data-task-chat-identity hidden></p>
+    </div>
+    <div data-task-chat-actions></div>
+  </div>
 </div>`;
 const projectsBack = projectsBackHtml("task-chat-back");
 const headerSlot = '<span class="task-chat-header-slot" data-task-chat-header-slot></span>';
@@ -65,6 +72,16 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
   })}
 </form>`;
 
+/** Where the task's own message stands (core/taskChatMessage.js), above
+ *  everything said about it. */
+const taskMessageHtml = `<article class="task-chat-brief" data-task-chat-message aria-label="Task message" hidden>
+      <div class="task-comment-card">
+        <div data-task-chat-message-head></div>
+        ${taskBodyEditorHtml}
+        <div data-task-chat-message-content></div>
+      </div>
+    </article>`;
+
 /** The frame, mounted once: the header, the related tasks that float under it
  *  (core/taskChatRelations.js), the scrolling transcript, and the reply box as
  *  the last child so the host's own column anchors it. */
@@ -72,9 +89,12 @@ export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div data-task-chat-panels hidden></div>
 <div class="task-chat-scroll" data-task-chat-scroll>
   <p class="task-chat-empty" data-task-chat-loading role="status" hidden>Loading task discussion…</p>
-  <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
-  <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
-  <ol class="task-chat-transcript" data-task-chat-transcript></ol>
+  <div data-task-chat-content>
+    ${taskMessageHtml}
+    <p class="task-chat-empty" data-task-chat-empty hidden>Nothing has been said on this task yet.</p>
+    <button type="button" class="btn mini ghost task-chat-earlier" data-task-chat-earlier hidden>Show earlier messages</button>
+    <ol class="task-chat-transcript" data-task-chat-transcript></ol>
+  </div>
 </div>
 <div data-alert-panel hidden></div>
 ${composerHtml(inputId)}`;
@@ -99,12 +119,15 @@ const assigneeHtml = (assignee, context) => (assignee
 const branchHtml = (branch) => (branch
   ? `<span class="task-chat-identity-branch"><span class="task-chat-identity-dot" aria-hidden="true">·</span>${ICON_GIT_BRANCH}<span>${esc(branch)}</span></span>` : "");
 
-/** Where the task stands, who it is with and the branch its work is on. The
- *  preview a chat can open on does not say who holds it, which is not the
- *  same as nobody. */
+/** The branch the task's work is on, beside the controls that say the rest. */
+export const taskChatBranchHtml = (task) => branchHtml(task.links?.branches?.[0]);
+
+/** Where the task stands, who it is with and its branch, while there is only a
+ *  preview to open on. A preview does not say who holds the task, which is not
+ *  the same as nobody. */
 export const taskChatIdentityHtml = (task, context) => statusHtml(task, context)
   + (task.assignee === undefined ? "" : assigneeHtml(task.assignee, context))
-  + branchHtml(task.links?.branches?.[0]);
+  + taskChatBranchHtml(task);
 
 const clock = (at) => {
   const date = new Date(at || "");
@@ -115,16 +138,30 @@ const timeHtml = (at) => {
   return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
 };
 
-function commentHeadHtml(item, context) {
-  const name = actorName(item.actor, context);
-  const avatar = item.actor?.kind === "user"
+function speakerHeadHtml(actor, context, saidHtml) {
+  const name = actorName(actor, context);
+  const avatar = actor?.kind === "user"
     ? chatAvatarHtml({ kind: "user", title: name })
-    : taskAvatarHtml(item.actor, context);
+    : taskAvatarHtml(actor, context);
   return `<div class="task-entry-head">
     <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
-    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}
+    ${saidHtml}
   </div>`;
 }
+const commentHeadHtml = (item, context) => speakerHeadHtml(item.actor, context,
+  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}`);
+
+/** The day as well as the time once it was filed before today: no day line
+ *  stands above the task's message to say it. */
+function filedTimeHtml(at, now) {
+  const day = chatDayKey(at);
+  if (!day || day === chatDayKey(now)) return chatTimeHtml(at, now);
+  return `<time class="chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(`${chatDateLabel(day, now)}, ${clock(at)}`)}</time>`;
+}
+
+/** Who filed the task, and when. */
+export const taskChatMessageHeadHtml = (task, context) =>
+  speakerHeadHtml(task.created_by, context, filedTimeHtml(task.created_at, context.now));
 
 function actionHeadHtml(item, context) {
   if (!item.head) return "";

@@ -90,6 +90,9 @@ const taskMarkdownHtml = (text, context, taskItems = false, taskLabelScope) =>
     taskLabelScope,
   });
 
+/** The chat can be open beside the page on one task. What it names is its own:
+ *  `domId` is the chat's, and the page has none. */
+const bodyIn = ({ domId }, name) => (domId ? `${domId}-${name}` : name);
 const taskMarkdownScope = (context, kind, id) => JSON.stringify([context.deviceId, context.projectId, kind, id]);
 
 /** The body, as markdown. A task with an empty body says so rather than
@@ -97,7 +100,7 @@ const taskMarkdownScope = (context, kind, id) => JSON.stringify([context.deviceI
 export const taskBodyHtml = (task, context = {}) =>
   task.body
     // markdownHtml escapes all input before adding its fixed safe tag set.
-    ? `<div class="task-page-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(task.body, context, true, taskMarkdownScope(context, "body", task.id))}</div>`
+    ? `<div class="task-page-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ taskMarkdownHtml(task.body, context, true, taskMarkdownScope(context, bodyIn(context, "body"), task.id))}</div>`
     : `<p class="task-page-body empty">No description.</p>`;
 
 /**
@@ -366,7 +369,7 @@ const bodySecrets = (task, context) => ({
 function bodyDescription(task, context) {
   const html = taskBodyHtml(task, context);
   if (!task.body) return html;
-  const id = `task-body-content-${esc(task.id)}`;
+  const id = esc(bodyIn(context, `task-body-content-${task.id}`));
   return `<div class="task-body-disclosure" data-task-body-disclosure>
     <div id="${id}" data-task-body-clip>${html}</div>
     <button class="btn mini" type="button" data-task-body-toggle aria-expanded="true" aria-controls="${id}" hidden>Show less</button>
@@ -374,6 +377,12 @@ function bodyDescription(task, context) {
 }
 
 const taskBodyParts = (task, context) => [{ name: "description", html: bodyDescription(task, context) }, bodySecrets(task, context)];
+/** The task's own message in the chat (core/taskChatMessage.js): what was
+ *  written and what was attached, and nothing in place of either. */
+export const taskMessageParts = (task, context) => [
+  ...taskBodyParts(task, context).slice(task.body ? 0 : 1),
+  { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
+];
 const bodyRegion = (review, parts = []) => ({
   name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW.replace("</div>",
     parts.map(({ html }) => html).join("") + "</div>")),

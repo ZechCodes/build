@@ -20,8 +20,9 @@
 .task-chat [hidden] { display: none !important; }
 
 /* ── Header ───────────────────────────────────────────────────────────── */
+/* Its menus open over the relations pill below it. */
 .task-chat-header {
-  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  position: relative; z-index: 5; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
   padding: 10px var(--task-chat-side) 12px; border-bottom: 1px solid var(--line);
 }
 .task-chat-back, .task-chat-open {
@@ -55,12 +56,21 @@
   margin: 0; font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em;
   overflow-wrap: anywhere;
 }
+/* The page's own controls (core/taskChatControls.js) and the branch, wrapping
+   together; the More menu keeps the right edge. */
+.task-chat-details {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; margin-top: 6px;
+}
+.task-chat-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.task-chat-facts > * { min-width: 0; }
+.task-chat-facts > :empty { display: none; }
 .task-chat-identity {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0;
   color: var(--secondary, var(--dim)); font-size: 13px;
 }
 .task-chat-identity > .task-status { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .task-chat-identity-agent, .task-chat-identity-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.task-chat-identity-branch:first-child > .task-chat-identity-dot { display: none; }
 .task-chat-identity-branch > span:last-child { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .task-chat-identity-branch svg { width: 14px; height: 14px; flex: none; }
 .task-chat-identity .task-avatar { flex: 0 0 16px; width: 16px; height: 16px; font-size: 9px; }
@@ -101,6 +111,15 @@
   .task-relation-link { padding-block: 11px; }
 }
 
+/* ── The task's own message (core/taskChatMessage.js) ────────────────────
+   A comment's card, first in the conversation. The body stands on the card
+   rather than in the page's box, and scrolls with everything else. */
+.task-chat-brief { padding: 10px 0 8px; }
+.task-chat-brief .task-page-body { padding: 0; background: none; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.task-chat-brief .task-page-body > :first-child { margin-top: 0; }
+.task-chat-brief .task-page-body > :last-child { margin-bottom: 0; }
+.task-chat-brief .task-body-disclosure { margin-block-end: 0; }
+
 /* ── Transcript ────────────────────────────────────────────────────────── */
 .task-chat-scroll {
   --task-chat-scroll-top: 12px;
@@ -116,7 +135,7 @@
 .task-chat-item.has-head { padding-top: 14px; }
 .task-chat-column { min-width: 0; }
 .task-chat-message { padding-top: 10px; }
-.task-chat-message > .task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
+:is(.task-chat-message, .task-chat-brief) > .task-chat-user-body { --task-comment-background: color-mix(in srgb, var(--mint) 12%, var(--chat)); }
 /* A pinned author row stands at the transcript's top edge: sticky offsets
    start inside the scroller's top padding, so `top:0` left a strip of moving
    text above it (#1723). The row's glass reaches up through the card's 9px top
@@ -134,8 +153,8 @@
 }
 .task-chat-message .task-entry-head + .task-chat-body { margin-top: 0; }
 .task-chat-message .task-entry-head + .task-chat-question { margin-top: 2px; }
-.task-chat-message .task-entry-head .chat-time { font-size: 11px; }
-.task-chat-message .task-comment-author > .chat-avatar { flex: 0 0 18px; width: 18px; height: 18px; }
+.task-chat-scroll .task-entry-head .chat-time { font-size: 11px; }
+.task-chat-scroll .task-comment-author > .chat-avatar { flex: 0 0 18px; width: 18px; height: 18px; }
 .task-chat-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
 .task-chat-head > .task-avatar {
   flex: none; width: var(--task-chat-avatar); height: var(--task-chat-avatar); font-size: 9px;

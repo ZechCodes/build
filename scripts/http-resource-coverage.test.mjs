@@ -416,7 +416,8 @@ const sourceFingerprintParts = {
   // cached archive transitions retire Files menus without changing RPC edges. Source cards translate only the three SOURCE_METHODS keys.
   // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
   // #367: the lock that holds nothing also answers readOnly; the archive-fenced caller is unchanged.
-  "core/archivedProjectView.js": ["90b61374", "fdce1b80", "6125ba53", "ecb83a45", "35025254", "512593bc", "2b17414e", "b9f168aa"],
+  // #467: the lock forwards onArchiveChanged, a repaint; it still passes no callRpc, and the archive-fenced caller is unchanged.
+  "core/archivedProjectView.js": ["923b44b4", "66784620", "5a604be7", "0bf34105", "2ff6321e", "5c68c61e", "969035c2", "21a28515"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -707,7 +708,8 @@ const sourceFingerprintParts = {
   // #405: openConversationPage passes the app's navigate a beforeCommit that arms showChatWhenStood. Its callback restores the
   // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
   // #425: focus skips an alert's answer field; no RPC edge changed.
-  "core/conversationHost.js": ["c30cf5ea", "44cf3880", "f948e158", "254a34d2", "7b1c9acc", "b07748ca", "6ebd23dd", "be3afcce"],
+  // #467: passes the task chat navigate and the device's model catalog reads, as workspaceTasksTab.js does; context.rpc still reaches only the task chat.
+  "core/conversationHost.js": ["b33b9c01", "646ce0b8", "d67d3da2", "2e7dc33a", "7e9c11ad", "d137d4e1", "453ba745", "825bdb50"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
@@ -716,12 +718,15 @@ const sourceFingerprintParts = {
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   "core/taskChatComposer.js": ["087d1b18", "661ab819", "e83e63a9", "dd990ca9", "392769b3", "73e2b951", "1ed5fa21", "5b48a6ca"],
+  // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
+  "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
-  "core/taskChatTranscript.js": ["05986c44", "cc331e36", "b228b4c7", "60a0a9fd", "e1170b82", "10695829", "80077216", "0e2e3879"],
+  // #467: wires the files of the task's own message as well as its comments'; the forwarded read is still only tasks.attachment.
+  "core/taskChatTranscript.js": ["0cc50bb6", "22feed30", "864493b1", "d9c625a6", "8e0cd5ce", "86c1aa6c", "1896c5e6", "204d4e40"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
@@ -772,7 +777,9 @@ const sourceFingerprintParts = {
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same callRpc; methods and params are unchanged.
   // #425: mounts the alert panel; level picks go through levelChanges.js.
-  "core/trackerTaskPage.js": ["3ccc1a8a", "93c0b8c4", "4922eacc", "89fbae99", "84ac478f", "4a222c82", "29663804", "b90f2f46"],
+  // #467: status, priority and label writes moved to taskMetadataActions.js, shared with the task chat. They still go through dispatchMetadata
+  // and taskActionDispatch.js as tasks.update, tasks.close or tasks.reopen.
+  "core/trackerTaskPage.js": ["ebb1a6d5", "ea5da2b6", "71856aa4", "49457830", "4cc6600f", "a7691ce8", "b07057c2", "6474439c"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -1171,6 +1178,8 @@ const dynamicSites = {
   // Shared by the full task page and Inbox chat. Calls are tasks.read_through,
   // tasks.dismiss_ask or the task metadata writer's update, close and reopen.
   "core/taskActionDispatch.js": ["authority . callRpc ( method )"],
+  // The task's own message saves its body and checklist through taskBodyWrites.js: tasks.update only.
+  "core/taskChatMessage.js": ["state . callRpc ( ... args )"],
   // Task body editor dispatches tasks.update. The transcript reader only
   // dispatches tasks.attachment, scoped to the current task.
   "core/taskChatReads.js": ["state . callRpc ( ... args )"],

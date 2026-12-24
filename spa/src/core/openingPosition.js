@@ -134,6 +134,9 @@ export function createOpeningPosition(resumeReporting, repaint = () => {}) {
     reset,
     waiting,
     active: () => !abandoned && !resolved && !disposed,
+    /** Whether a layout change still puts the opening back where it landed:
+     *  until the reader moves, or uses anything in the scroller. */
+    holding: () => place !== null && !abandoned && !disposed,
     painted(timeline = null) {
       if (!body || abandoned) return;
       if (timeline !== content && resizeObserver) {

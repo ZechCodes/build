@@ -56,7 +56,7 @@ async function drawSurfaces() {
 
 /** One surface failing leaves the others to be drawn; the run still fails. */
 async function attempt(name, draw) {
-  try { await draw(); } catch (error) { process.exitCode = 1; console.error(`${name}:`, error); }
+  try { await draw(); } catch (error) { process.exitCode = 1; console.error("%s failed:", name, error); }
 }
 
 const session = await openLayoutSession({ moduleGroups: [...chatOverviewModuleGroups(), MODULES].map(Object.values) });

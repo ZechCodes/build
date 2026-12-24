@@ -22,14 +22,16 @@ const MODULES = {
   search: "src/core/globalSearchRows.js",
   inbox: "src/core/inboxGroupView.js",
   review: "src/core/taskReviewSummaryRender.js",
+  activity: "src/core/agentActivity.js",
+  shade: "src/core/mismatchShadeRender.js",
 };
 // The app first: its module graph has a cycle that only resolves from there.
 const APP = { app: "src/app.js" };
 const VIEWPORTS = [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844, hasTouch: true }]];
 
 /** Runs in the page. */
-function drawSurfaces() {
-  const { agentModes, roles, fallback, projectAgent, defaults, lifecycle, isolation, watching, console: strip, search, inbox, review } = window.__layoutModules;
+async function drawSurfaces() {
+  const { agentModes, roles, fallback, projectAgent, defaults, lifecycle, isolation, watching, console: strip, search, inbox, review, activity, shade } = window.__layoutModules;
   const headings = [agentModes.agentModesPanelHtml(), roles.agentRolesPanelHtml(), fallback.defaultHarnessPanelHtml(),
     projectAgent.projectAgentPanelHtml(), defaults.harnessDefaultsPanelHtml(), lifecycle.workspaceLifecyclePanelHtml(),
     isolation.isolationPanelHtml(), watching.watchSettingPanelHtml()]
@@ -40,9 +42,16 @@ function drawSurfaces() {
     <div class="global-search">${rows}</div>
     <div class="console-tabs">${strip.consoleTabHtml({ id: "t", label: "Shell 1" }, "t")}${strip.consoleNewTerminalHtml()}</div>
     <p>${review.taskReviewSummaryHtml({ status: "open" })}</p>
-    <div id="inbox-rail" style="position:static;width:280px;height:200px"><div id="inbox-add"></div></div>`;
+    <div id="inbox-rail" style="position:static;width:280px;height:200px"><div id="inbox-add"></div></div>
+    <div class="rail-chat"><header></header><div id="activity"></div></div>
+    <div>${shade.shadeHtml({ heading: "This chat is about something else", note: "Stay here",
+    choices: ["task", "project", "workspace", "agent", "pick"].map((act) => ({ act, kind: act, name: act === "pick" ? "" : `A ${act}` })) })}</div>`;
   inbox.mountInboxAdd(document.querySelector("#inbox-add"), () => {});
   document.querySelector("#inbox-add .caret").click();
+  const pill = activity.mountAgentActivity(document.querySelector("#activity"), { key: "run:agent", onOpenThreadItem: () => {} });
+  await pill.ready;
+  pill.set({ subagents: [{ id: "s", label: "Sub-agent", state: "running" }], shells: [{ id: "sh", description: "cargo test", state: "running" }],
+    tasks: [{ id: "t", number: 7, title: "Held task", state: "in_progress" }] });
 }
 
 /** One surface failing leaves the others to be drawn; the run still fails. */

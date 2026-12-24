@@ -40,7 +40,7 @@ describe("the activity pill", () => {
       "Agents, 1", "Shells, 1", "Tasks, 1", "Workflows, 1", "Todos, 0/1",
     ]);
     expect(pills().every((each) => each.querySelector("svg"))).toBe(true);
-    expect(pill("agents").querySelector(".lucide-bot")).not.toBeNull();
+    expect(pill("subagents").querySelector(".lucide-bot")).not.toBeNull();
     expect(pill("tasks").querySelector(".lucide-square-check")).not.toBeNull();
   });
 

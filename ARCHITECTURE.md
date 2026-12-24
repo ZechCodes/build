@@ -1647,7 +1647,9 @@ runtime that starts them.
 - **Presence** (`bridge/src/presence.rs`): a device-signed heartbeat to
   skriftapp's `/api/devices/heartbeat` every 30 s (`HEARTBEAT_INTERVAL`), sent
   while the relay socket is authenticated (`bridge/src/reachability.rs`) or a
-  WebRTC peer is held. Holding a peer never marks the device as reachable.
+  WebRTC peer is held. Holding a peer never marks the device as reachable in
+  `Reachability`, but the api counts every accepted beat, so while only the
+  relay is down the account's device list still shows the device as Online.
   `Reachability` is a watch channel, and the beat also goes out the moment the
   socket becomes authenticated, so a just-started or reconnected bridge is
   online within a second rather than an interval (#321).

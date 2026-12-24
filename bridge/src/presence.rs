@@ -10,8 +10,10 @@
 //! so a bridge that is killed, unplugged or partitioned needs no goodbye — it
 //! simply stops beating.
 //!
-//! WebRTC presence follows the authenticated relay socket. An acknowledged
-//! hosted endpoint can also make the bridge reachable. When the bridge stops
+//! On the WebRTC path the beat goes out while the relay socket is authenticated,
+//! and also while any peer is open (below), so a device whose relay alone is
+//! down stays online for as long as it holds one. An acknowledged hosted
+//! endpoint can also make the bridge reachable. When the bridge stops
 //! dialing the relay for hosted mode, the signed heartbeat continues through
 //! connector outages so a policy revision can trigger a fresh issuer claim.
 //!
@@ -322,8 +324,9 @@ impl Beat {
                 }
             }
             self.came_round(interval);
-            // RTC bridges rely on relay-backed presence. HTTPS-only bridges
-            // keep receiving issuer revision hints during outages.
+            // RTC bridges beat while the relay has them or a peer is open.
+            // HTTPS-only bridges keep receiving issuer revision hints during
+            // outages.
             if !self.has_reason_to_beat() {
                 continue;
             }

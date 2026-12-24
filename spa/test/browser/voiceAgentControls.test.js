@@ -72,7 +72,7 @@ function swipe(page, selector, y) {
   }, y);
 }
 
-it("keeps desktop voice beside cache-backed navigation and fences a press on toolbar replacement", async () => {
+it("keeps desktop voice beside cache-backed navigation and keeps a held press through a toolbar redraw", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     const header = page.locator("#toolbar .toolbar");
@@ -108,10 +108,11 @@ it("keeps desktop voice beside cache-backed navigation and fences a press on too
     await page.mouse.down();
     expect(await events(page)).toEqual(["start", "press"]);
     await captureLayout(page, "voice-desktop-push-to-talk-pressed.png");
-    await page.evaluate(() => window.__layoutModules.toolbar.toolbarRouteChanged());
-    expect(await events(page)).toEqual(["start", "press", "release"]);
+    await redrawToolbar(page);
+    expect(await events(page)).toEqual(["start", "press"]);
     expect(await press.evaluate(el => el === document.activeElement)).toBe(true);
     await page.mouse.up();
+    expect(await events(page)).toEqual(["start", "press", "release"]);
     await page.mouse.down();
     await page.mouse.move(box.x - 30, box.y + box.height / 2);
     await page.mouse.up();
@@ -206,6 +207,13 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
+/** Redraw the toolbar, and prove everything but the voice controls is new. */
+const redrawToolbar = async (page) => {
+  await page.evaluate(() => { document.querySelector("#toolbar .toolbar > :not([data-voice-toolbar])").dataset.drawnBefore = ""; });
+  await page.evaluate(() => window.__layoutModules.toolbar.toolbarRouteChanged());
+  expect(await page.locator("#toolbar [data-drawn-before]").count()).toBe(0);
+};
+
 const destination = { label: "Fixture computer", model: "Fixture voice", trust: "hosted", hostname: "voice.example.test" };
 
 it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i px", async (width) => {
@@ -240,6 +248,46 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
     const calls = await page.evaluate(() => window.__voiceFixture.events);
     expect(calls).toEqual([["start", { takeover: true, destination }]]);
   }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+it("keeps an open voice dialog and its focus while the toolbar redraws", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const controls = page.locator("[data-voice-toolbar]");
+    const focused = (locator) => locator.evaluate(element => element === document.activeElement);
+    await update(page, { destination });
+    await action(controls, "start").click();
+    const dialog = page.getByRole("dialog", { name: "Start voice" });
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await cancel.focus();
+    const opened = await dialog.elementHandle();
+    await redrawToolbar(page);
+    expect(await dialog.count()).toBe(1);
+    expect(await dialog.evaluate((element, opened) => element === opened, opened)).toBe(true);
+    expect(await focused(cancel)).toBe(true);
+    await cancel.click();
+    expect(await dialog.count()).toBe(0);
+    expect(await focused(action(controls, "start"))).toBe(true);
+
+    await action(controls, "start").click();
+    await redrawToolbar(page);
+    await dialog.getByRole("button", { name: "Start voice" }).click();
+    expect(await page.evaluate(() => window.__voiceFixture.events)).toEqual([["start", { takeover: false, destination }]]);
+
+    const settings = page.getByRole("dialog", { name: "Voice input settings" });
+    await action(controls, "settings").click();
+    const shortcut = settings.getByRole("button", { name: "Set shortcut" });
+    await shortcut.click();
+    await redrawToolbar(page);
+    expect(await action(controls, "settings").getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Alt+V");
+    expect(await settings.getByRole("button", { name: "Alt+V" }).isVisible()).toBe(true);
+    await update(page, { connection: "off", mic: "released" });
+    expect(await settings.count()).toBe(0);
+    await action(controls, "start").click();
+    await page.evaluate(() => window.__layoutModules.toolbar.stopToolbar());
+    expect(await dialog.count()).toBe(0);
+  }, { width: 1280, height: 800 });
 }, 40_000);
 
 it("lifts the phone footer above an overlay keyboard and makes it inert behind sheets", async () => {

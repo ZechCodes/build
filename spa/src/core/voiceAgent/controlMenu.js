@@ -154,6 +154,11 @@ export function createVoiceMenu(controller, allowed) {
     panel = anchor = null;
   }
 
+  /** Voice ending hides the button a dialog came from, and the dialog goes too. */
+  function closeWithTrigger() {
+    if (anchor?.closest("[hidden]")) close();
+  }
+
   function outside(event) {
     if (!panel?.contains(event.target) && !anchor?.contains(event.target)) close();
   }
@@ -200,5 +205,5 @@ export function createVoiceMenu(controller, allowed) {
     window.visualViewport?.addEventListener("scroll", position, options);
   }
 
-  return { open, close, isOpen: () => Boolean(panel), contains: (target) => Boolean(panel?.contains(target)) };
+  return { open, close, closeWithTrigger, isOpen: () => Boolean(panel), contains: (target) => Boolean(panel?.contains(target)) };
 }

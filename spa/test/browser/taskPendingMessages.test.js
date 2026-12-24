@@ -37,8 +37,8 @@ it.each(views)("shows a message sent from the task %s at once on a %s", async (n
     await page.keyboard.type("Typed while it is on its way");
     expect(await field.inputValue()).toBe("Typed while it is on its way");
     await expect.poll(() => page.evaluate(() => window.__pending.sent.length)).toBe(1);
-    await expect.poll(() => lastRowInReach(page)).toBe(true);
-    await captureLayout(page, `task-pending-${name}-${label}-sending`);
+    expect(await lastRowInReach(page)).toBe(true);
+    await captureLayout(page, `task-pending-${name}-${label}-sending.png`);
 
     await page.evaluate(() => Promise.all(document.getAnimations().map((motion) => motion.finished.catch(() => {}))));
     await page.evaluate(() => { window.__stopFilm = window.__pending.film(); });
@@ -54,7 +54,7 @@ it.each(views)("shows a message sent from the task %s at once on a %s", async (n
     expect(await page.evaluate(() => window.__pending.rows().at(-1) === window.__sentRow)).toBe(true);
     expect(await field.inputValue()).toBe("Typed while it is on its way");
     expect(await field.evaluate((box) => box === document.activeElement)).toBe(true);
-    await captureLayout(page, `task-pending-${name}-${label}-confirmed`);
+    await captureLayout(page, `task-pending-${name}-${label}-confirmed.png`);
   }, { width, height });
 }, 60_000);
 
@@ -72,6 +72,6 @@ it.each(views)("returns a message the device refused to the task %s box on a %s"
     expect(await page.locator("[data-pending-task-comment]").count()).toBe(0);
     await page.keyboard.type("!");
     expect(await field.inputValue()).toBe("Not accepted\n\nNext thought!");
-    await captureLayout(page, `task-pending-${name}-${label}-refused`);
+    await captureLayout(page, `task-pending-${name}-${label}-refused.png`);
   }, { width, height });
 }, 60_000);

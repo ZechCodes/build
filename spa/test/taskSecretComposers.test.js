@@ -230,7 +230,7 @@ it("keeps the words and a saved secret that the composer has not drawn when it c
   result.resolve({});
 
   const ui = await import("../src/core/localUiState.js");
-  const drafts = await import("../src/core/taskCommentDraft.js");
+  const sends = await import("../src/core/taskCommentSend.js");
   const secretSupport = await import("../src/core/secretSupport.js");
   const readSupport = vi.spyOn(secretSupport, "readSecretSupport").mockImplementation(hold);
   const flush = Promise.withResolvers();
@@ -246,7 +246,7 @@ it("keeps the words and a saved secret that the composer has not drawn when it c
       await saving;
     } };
   });
-  const dispatch = vi.spyOn(drafts, "sendTaskComment");
+  const dispatch = vi.spyOn(sends, "sendTaskWords");
   try {
     mount("comment");
     type(await shown("#task-comment"), "Send only with the staged secret");

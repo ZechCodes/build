@@ -71,7 +71,13 @@ async function stand({ record, name, host, row }) {
   };
 }
 
-/** The task `name` ("chat" or "page") on `page`, its messages painted. */
+/** Runs in the page: read down to the end, as a reader about to reply has. */
+function readToEnd() {
+  for (let part = window.__pending.rows().at(-1); part; part = part.parentElement) part.scrollTop = part.scrollHeight;
+}
+
+/** The task `name` ("chat" or "page") on `page`, its messages painted and the
+ *  reader at the last one. */
 export async function mountPendingTask(page, basePath, name) {
   const { html, host, row, styles } = SURFACES[name];
   page.setDefaultTimeout(5000);
@@ -80,4 +86,6 @@ export async function mountPendingTask(page, basePath, name) {
   await page.evaluate(stand, { record, name, host, row });
   await page.locator(row).nth(13).waitFor();
   await page.evaluate(() => document.fonts.ready);
+  await page.evaluate(readToEnd);
+  await page.waitForTimeout(100);
 }

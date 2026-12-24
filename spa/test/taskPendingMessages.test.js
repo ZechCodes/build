@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { tileNames } from "./composerTiles.js";
 import { columns, comment as wireComment, task as wireTask } from "./trackerWireFixture.js";
 
 vi.mock("../src/core/scopedSyncRuntime.js", () => ({
@@ -249,9 +250,9 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
   });
 
   it("leaves newer words alone when an earlier message is refused, and draws its retry", async () => {
-    const view = await open(name);
     call.mockImplementation((method, params, options) => (method === "tasks.comment" ? queue.submit(params, options)
       : Promise.resolve(method === "tasks.get" ? { task: task(), timeline: [{ type: "comment", ...EARLIER }] } : {})));
+    const view = await open(name);
     say(view, "Refused");
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     type(view, "Newer words");
@@ -323,11 +324,12 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
 
   it("takes its files along, and leaves one attached since", async () => {
     const view = await open(name);
+    const tray = () => tileNames(view.host.querySelector("[data-task-composer]"));
     const attach = async (file) => {
       const drop = new Event("drop", { bubbles: true, cancelable: true });
       Object.defineProperty(drop, "dataTransfer", { value: { files: [new File([file], file)] } });
       view.host.querySelector("[data-task-composer]").dispatchEvent(drop);
-      await vi.waitFor(() => expect(view.host.querySelector("[data-task-composer] .composer-tray").textContent).toContain(file));
+      await vi.waitFor(() => expect(tray()).toContain(file));
       await vi.waitFor(() => expect(view.host.querySelector("[data-task-composer] .composer-chip.ready")).not.toBeNull());
     };
     call.mockImplementation((method, params, options) => {
@@ -338,12 +340,12 @@ describe.each(["chat", "page"])("a message sent from the task %s", (name) => {
     await attach("first.txt");
     say(view, "With a file");
     expect(view.rows().at(-1).textContent).toContain("first.txt");
-    expect(view.host.querySelector("[data-task-composer] .composer-tray").textContent).not.toContain("first.txt");
+    expect(tray()).toEqual([]);
     await attach("second.txt");
     await vi.waitFor(() => expect(listed("tasks.comment")).toHaveLength(1));
     expect(listed("tasks.comment")[0][1].attachments.map((file) => file.name)).toEqual(["first.txt"]);
     await vi.waitFor(async () => expect((await savedDraft()).files.map((file) => file.descriptor.name)).toEqual(["second.txt"]));
-    expect(view.host.querySelector("[data-task-composer] .composer-tray").textContent).toContain("second.txt");
+    expect(tray()).toEqual(["second.txt"]);
   });
 });
 

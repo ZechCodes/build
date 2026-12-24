@@ -8081,7 +8081,10 @@ notices, the agent's task actions, tool calls and lifecycle events. Only a
 message from the user, from this agent or from another agent ends a group. The
 bridge cuts a digest at every stored message and lifecycle event, so one group
 can span several digests, and opening it loads each one. The group's line names
-its newest status line or tool call. A detail level that hides activity also
+its newest status line or tool call, after a red count of the blockers and
+failures inside ("1 blocked, 2 failed"): `trouble` in `EVENT_META`, and notices
+of a failed delivery or agent. A failed tool call is not counted. On a narrow
+line the preview text goes first, then the date. A detail level that hides activity also
 drops the digests, so a group counts and loads only what that level shows. The
 conversation reads the trailing run from the thread and activity caches. It
 shows all actions through six. A longer run shows its newest five rows and a disclosure counting the hidden actions. A mixed run

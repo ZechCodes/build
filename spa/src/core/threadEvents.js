@@ -1,11 +1,14 @@
+/// `trouble` is what a folded group's line counts the kind as: work that stopped
+/// and may need somebody. A red `tone` alone is not that; a deleted worktree is
+/// drawn red and asks for nothing.
 export const EVENT_META = {
   session_started: { label: "Agent session started", icon: "▶" },
   session_ended: { label: "Agent session ended", icon: "■" },
   run_started: { label: "Run started", icon: "▶" },
-  run_failed: { label: "Agent reported failure", icon: "×", tone: "blocked" },
-  blocked: { label: "Agent reported a blocker", icon: "!", tone: "blocked" },
-  review_blocked: { label: "Review blocked", icon: "!", tone: "blocked" },
-  idle_unreported: { label: "Agent went idle without reporting", icon: "…", tone: "blocked" },
+  run_failed: { label: "Agent reported failure", icon: "×", tone: "blocked", trouble: "failed" },
+  blocked: { label: "Agent reported a blocker", icon: "!", tone: "blocked", trouble: "blocked" },
+  review_blocked: { label: "Review blocked", icon: "!", tone: "blocked", trouble: "blocked" },
+  idle_unreported: { label: "Agent went idle without reporting", icon: "…", tone: "blocked", trouble: "blocked" },
   done: { label: "Agent reported done", icon: "✓", tone: "success" },
   revision_created: { label: "Revision created", icon: "↻" },
   approved: { label: "Task ready", icon: "✓", tone: "success" },
@@ -15,7 +18,7 @@ export const EVENT_META = {
   worktree_reused: { label: "Implementation worktree reused", icon: "↻", tone: "success" },
   worktree_recreated: { label: "Implementation worktree recreated", icon: "↻", tone: "success" },
   worktree_deleted: { label: "Implementation worktree deleted", icon: "×", tone: "blocked" },
-  recovery_failed: { label: "Verified recovery failed", icon: "×", tone: "blocked" },
+  recovery_failed: { label: "Verified recovery failed", icon: "×", tone: "blocked", trouble: "failed" },
   stage_completed: { label: "Stage completed", icon: "✓", tone: "success" },
   stage_invalidated: { label: "Stage marked incomplete", icon: "!", tone: "blocked" },
   implementation_archived: { label: "Implementation archived", icon: "■" },

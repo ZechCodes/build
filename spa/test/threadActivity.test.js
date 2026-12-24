@@ -359,7 +359,9 @@ describe("a run of activity between messages", () => {
     const group = groups()[0];
     expect(group.querySelector(".thread-activity-group-head, .thread-activity-group-toggle")).toBeNull();
     expect(group.querySelectorAll(".thread-activity-run-preview > .thread-activity")).toHaveLength(5);
-    expect(group.querySelector("time").dateTime).toBe(ACTIVITY_ITEMS[1].data.created_at);
+    // Every row says its own time, so the group says none beside them.
+    expect([...group.querySelectorAll("time")].map((time) => time.dateTime))
+      .toEqual(ACTIVITY_ITEMS.map((item) => item.data.created_at));
   });
 
   it.each([

@@ -116,6 +116,61 @@ describe("the timeline's keyed rows", () => {
     expect(timeline.querySelector(".thread-activity-group-head .thread-activity-preview").textContent).toBe("some new kind: Something");
   });
 
+  const undelivered = (sequence) => said(sequence, {
+    role: "user", from_task: { task_id: "task-9", number: 448, title: "Fold" },
+    operation_id: `task-dependency-notice-${sequence}`, body: "Task #448 — Fold (task-9) could not be delivered: agent missing.",
+  });
+  const agentFailed = (sequence) => said(sequence, {
+    role: "user", from_build: true, from_task: { task_id: "task-9", number: 448, title: "Fold" },
+    body: "Agent @agent:agent-2 failed while handling #448: out of memory",
+  });
+  const event = (kind, extra) => (sequence) => toolCall(sequence, "Why it happened", { event: kind, ...extra });
+  const troubleOf = (timeline) => timeline.querySelector(".thread-activity-group-head > .thread-activity-trouble")?.textContent;
+
+  it.each([
+    ["a blocker", [event("blocked")], "!1 blocked"],
+    ["a blocked review", [event("review_blocked")], "!1 blocked"],
+    ["an agent idle without reporting", [event("idle_unreported")], "!1 blocked"],
+    ["a failed run", [event("run_failed")], "!1 failed"],
+    ["a failed recovery", [event("recovery_failed")], "!1 failed"],
+    ["an agent that failed on a task", [agentFailed], "!1 failed"],
+    ["a notice that was not delivered", [undelivered], "!1 failed"],
+    ["several of both", [event("run_failed"), event("blocked"), undelivered, event("review_blocked"), event("blocked")], "!3 blocked, 2 failed"],
+    ["a blocker folded under a call", [event("blocked", { parent_sequence: 2 })], "!1 blocked"],
+  ])("marks %s on the group's line, open or shut", (_name, lines, mark) => {
+    const items = [message(1, "start"), toolCall(2, "Task(review)"), ...lines.map((line, index) => line(index + 3)), toolCall(20, "Read b.js"), message(21, "Done")];
+    expect(troubleOf(drawn(build(items)))).toBe(mark);
+    expect(troubleOf(drawn(build(items, { openRuns: new Set(["2"]) })))).toBe(mark);
+  });
+
+  it("marks nothing for a failed tool call or an ordinary status line", () => {
+    const lines = STATUS_LINES.map(([, line], index) => line(index + 3));
+    const items = [message(1, "start"), toolCall(2, "Bash npm test", { outcome: "error" }), ...lines, event("worktree_deleted")(19), message(21, "Done")];
+    const timeline = drawn(build(items));
+    expect(timeline.querySelector(".thread-activity-group-head")).not.toBe(null);
+    expect(timeline.querySelector(".thread-activity-trouble")).toBe(null);
+  });
+
+  it("marks trouble the newest group keeps behind its preview, and adds no mark when every row shows", () => {
+    const calls = (from, count) => Array.from({ length: count }, (_, index) => toolCall(from + index, "Read a.js"));
+    expect(troubleOf(drawn(build([event("blocked")(1), ...calls(2, 8)])))).toBe("!1 blocked");
+    expect(drawn(build([event("blocked")(1), ...calls(2, 3)])).querySelector(".thread-activity-trouble")).toBe(null);
+  });
+
+  it("says a short group's time once", () => {
+    const at = "2026-09-06T18:05:00.000Z";
+    const timesOf = (items) => [...drawn(build(items)).querySelectorAll(".thread-activity-run time")].map((time) => time.dateTime);
+    const marksOf = (items) => drawn(build(items)).querySelectorAll(".thread-activity-run .thread-activity-outcome").length;
+    const call = toolCall(2, "Read a.js", { created_at: at, outcome: "ok" });
+    const timed = (sequence) => { const line = taskNotice(sequence); line.data.created_at = at; return line; };
+    expect(timesOf([call, timed(3)])).toEqual([at]);
+    expect(timesOf([timed(1), call])).toEqual([at]);
+    expect(marksOf([timed(1), call])).toBe(1);
+    expect(timesOf([lifecycle(2), timed(3)])).toEqual([lifecycle(2).data.created_at]);
+    // A task line prints no time of its own, so the group says it for them.
+    expect(timesOf([timed(1), timed(2)])).toEqual([at]);
+  });
+
   it.each([
     ["the user", { role: "user" }],
     ["this agent", {}],

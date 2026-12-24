@@ -4297,7 +4297,7 @@ describe("reading back past the top of a paged conversation", () => {
 
 // #462: a marker for every message the reader sent, loaded or not.
 describe("markers for the reader's messages above the window", () => {
-  const LISTS_USER_MESSAGES = Object.freeze({ api_version: "3.69.0", capabilities: ["thread.user_messages"] });
+  const LISTS_USER_MESSAGES = Object.freeze({ api_version: "3.70.0", capabilities: ["thread.user_messages"] });
   const written = (sequence, role = "agent") => ({ type: "message", data: { sequence, role, body: `message ${sequence}` } });
   const railBody = () => railHost().querySelector("#rail-body");
   const markers = () => [...railBody().querySelectorAll(".thread-user-tick")].map(({ dataset }) => dataset.key);

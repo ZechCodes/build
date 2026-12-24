@@ -32,7 +32,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
   let threadId = null, history = spoken(total);
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
-  await greetBridge(async () => ({ api_version: capable ? "3.69.0" : "3.68.0",
+  await greetBridge(async () => ({ api_version: capable ? "3.70.0" : "3.69.0",
     capabilities: ["threads.leanActivity", ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
   const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
     kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,

@@ -79,6 +79,8 @@ Press **Start voice** in the toolbar and allow the microphone. Use headphones if
 does not hear itself.
 
 - **Interrupt** by talking over the answer.
+- **Confirm** a preview by pressing **Continue**. Speaking or opening another page cancels it, and a
+  notice says so. Ask again if you still want it.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
 - **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.

@@ -371,19 +371,30 @@ describe("Voice tool frames", () => {
     stream.close();
   });
 
-  it("invalidates a pending call before its result returns", async () => {
+  it.each([
+    ["cancelled", "interrupted"], ["expired", "expired"],
+  ])("invalidates a pending call the bridge reports as %s before its result returns", async (reason, told) => {
     const answer = Promise.withResolvers();
     const onToolRetired = vi.fn();
     const f = fixture({ tools: tools.definitions, onToolCall: () => answer.promise, onToolRetired });
     const stream = await handshake(f);
     f.socket.receive(frame(1, tools.call));
-    f.socket.receive(frame(2, tools.retired));
+    f.socket.receive(frame(2, { ...tools.retired, reason }));
     answer.resolve({ tasks: [] });
     await Promise.resolve();
     await Promise.resolve();
-    expect(onToolRetired).toHaveBeenCalledWith("call_1", "cancelled");
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", told);
     expect(f.socket.sent).toEqual([]);
     stream.close();
+  });
+
+  it("never reports the end of the session as an interruption", async () => {
+    const onToolRetired = vi.fn();
+    const f = fixture({ tools: tools.definitions, onToolCall: () => new Promise(() => {}), onToolRetired });
+    const stream = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    stream.close();
+    expect(onToolRetired).toHaveBeenCalledExactlyOnceWith("call_1", "cancelled");
   });
 
   it.each(["approve", "decline", "stop"])("preserves the final provider result when the user chooses %s after 30 seconds", async (answer) => {

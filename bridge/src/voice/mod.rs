@@ -34,7 +34,7 @@ pub use slot::VoicePermit;
 use slot::VoiceSlot;
 pub use tools::ToolDefinitions;
 pub(crate) use tools::TOOL_REQUEST_BYTES;
-use tools::{PendingCalls, ToolCall, TOOL_WORK_BUDGET_MS};
+use tools::{PendingCalls, ToolCall, ToolResult, TOOL_WORK_BUDGET_MS};
 use wire::{ClientFrame, Protocol, ServerFrame, Wire, BLOCK_BYTES, BLOCK_SAMPLES};
 
 const LEASE: Duration = Duration::from_secs(6);
@@ -337,43 +337,62 @@ impl Flow {
                 samples,
                 generation,
             } => {
-                self.controls.next_hold(generation)?;
-                if held {
-                    self.local_cut(peer, input, provider, turn, samples).await?;
-                    self.retire_through(peer, u64::MAX).await?;
-                } else if turn != 0 || samples != 0 {
-                    return Err(Failure::Protocol);
-                }
-                self.controls.held = held;
-                let active = provider
-                    .current_interruption()
-                    .or_else(|| provider.interruption_for(self.output.latest_turn()));
-                if let Some(active) = active {
-                    self.retire(peer, input, active, 0).await?;
-                }
-                if !held {
-                    peer.send(ServerFrame::Resumed {
-                        generation,
-                        turn: self.controls.retired_turn,
-                    })
-                    .await?;
-                }
-                Ok(())
+                self.hold(peer, input, provider, held, (turn, samples), generation)
+                    .await
             }
-            ClientFrame::ToolResult(result) => {
-                if self.controls.held || self.calls.accept_result(&result, Instant::now()).is_err()
-                {
-                    return Ok(());
-                }
-                peer.check()?;
-                input.tool_result(result).await?;
-                Ok(())
-            }
+            ClientFrame::ToolResult(result) => self.tool_result(peer, input, result).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
         }
+    }
+
+    async fn hold<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        provider: &ProviderOutput,
+        held: bool,
+        (turn, samples): (u64, u64),
+        generation: u64,
+    ) -> Result<(), Failure> {
+        self.controls.next_hold(generation)?;
+        if held {
+            self.local_cut(peer, input, provider, turn, samples).await?;
+            self.retire_through(peer, u64::MAX).await?;
+        } else if turn != 0 || samples != 0 {
+            return Err(Failure::Protocol);
+        }
+        self.controls.held = held;
+        let active = provider
+            .current_interruption()
+            .or_else(|| provider.interruption_for(self.output.latest_turn()));
+        if let Some(active) = active {
+            self.retire(peer, input, active, 0).await?;
+        }
+        if !held {
+            peer.send(ServerFrame::Resumed {
+                generation,
+                turn: self.controls.retired_turn,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn tool_result<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        result: ToolResult,
+    ) -> Result<(), Failure> {
+        if self.controls.held || self.calls.accept_result(&result, Instant::now()).is_err() {
+            return Ok(());
+        }
+        peer.check()?;
+        input.tool_result(result).await?;
+        Ok(())
     }
 
     async fn add_input<S: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool>(

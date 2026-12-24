@@ -627,8 +627,7 @@ async fn issue_response<F: Future<Output = ()>>(
         &opening,
         authority,
         initiating_origin,
-        body.tools,
-        body.takeover.as_deref(),
+        body,
         model_busy,
     )?;
     if matches!(issued.kind, TicketKind::Handoff { .. }) {
@@ -686,8 +685,7 @@ fn mint(
     opening: &ResourceOpening,
     authority: VerifiedAuthority,
     origin: String,
-    tools: ToolDefinitions,
-    choice: Option<&str>,
+    request: IssueRequest,
     model_busy: impl FnOnce() -> bool,
 ) -> HttpResult<IssuedTicket> {
     let mut registry = tickets.registry.lock().unwrap();
@@ -720,7 +718,7 @@ fn mint(
                 predecessor: None,
                 mint_live: live,
                 kind: TicketKind::Start,
-                tools,
+                tools: request.tools,
             };
             if !state.accepting.load(Ordering::SeqCst) || !ticket.is_live(now) {
                 return Err(invalid());
@@ -728,7 +726,12 @@ fn mint(
             if !opening.voice_scope.load(Ordering::Acquire) {
                 return Err(auth_refusal(super::AuthError::ForbiddenScope).into());
             }
-            ticket.kind = registry.choose(&ticket, choice, active.as_ref(), model_busy())?;
+            ticket.kind = registry.choose(
+                &ticket,
+                request.takeover.as_deref(),
+                active.as_ref(),
+                model_busy(),
+            )?;
             let issued = registry.issue(ticket, now)?;
             if let TicketKind::Handoff { retire_previous } = issued.kind {
                 // The challenger and target have distinct Openings. The voice

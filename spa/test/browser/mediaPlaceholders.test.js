@@ -54,6 +54,22 @@ async function expectInsideCard(card) {
   }), "everything on the card fits it").toEqual([]);
 }
 
+/** A tile waiting for its picture is its card and nothing else. */
+const tilesTallerThanTheirCard = (page) => page.evaluate(() => [...document.querySelectorAll(".thread-attachment-figure:has(.media-card)")]
+  .filter((figure) => figure.offsetHeight !== figure.querySelector(".media-card").offsetHeight)
+  .map((figure) => `${figure.className}: ${figure.offsetHeight}px`));
+
+/** The viewer's own buttons that lie over what its card says. */
+const buttonsOverCard = (stage) => stage.evaluate((node) => {
+  const parts = [...node.querySelectorAll(".media-card-icon, .media-card-name, .media-card-note, .media-card-retry")];
+  const over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  return [...document.querySelectorAll(".thread-lightbox button:not(.media-card-retry)")]
+    .filter((button) => button.checkVisibility() && parts.some((part) => over(button.getBoundingClientRect(), part.getBoundingClientRect())))
+    .map((button) => button.className);
+});
+const roomUnderCard = (dialog) => dialog.evaluate((node) =>
+  node.getBoundingClientRect().bottom - node.querySelector(".media-card").getBoundingClientRect().bottom);
+
 for (const surface of ["chat", "task comment"]) {
   for (const { screen, ...view } of SCREENS) {
     it(`${surface} on a ${screen} shows a card for every picture it does not have`, async () => {
@@ -80,6 +96,7 @@ for (const surface of ["chat", "task comment"]) {
           await expectInsideCard(cardNamed(page, name));
         }
         expect(await brokenPictures(page)).toEqual([]);
+        expect(await tilesTallerThanTheirCard(page)).toEqual([]);
         expect(await page.locator(".media-card-retry").count()).toBe(3);
         expect(await page.evaluate(() => document.querySelector("#surface").scrollWidth <= innerWidth), "nothing widens the page").toBe(true);
         await captureBothThemes(page, `${surface.replace(" ", "-")}-${screen}-start`);
@@ -134,6 +151,9 @@ for (const { screen, ...view } of SCREENS) {
         await expectInsideCard(stage.locator(".media-card"));
         expect(await brokenPictures(page)).toEqual([]);
         await captureBothThemes(page, `viewer-${screen}-${name}`);
+        // Measured now that the dialog has finished opening.
+        expect(await buttonsOverCard(stage), "nothing covers the words").toEqual([]);
+        expect(await roomUnderCard(dialog)).toBeGreaterThanOrEqual(8);
         if (name !== "undecodable") await page.keyboard.press("ArrowRight");
       }
       await page.keyboard.press("ArrowLeft");

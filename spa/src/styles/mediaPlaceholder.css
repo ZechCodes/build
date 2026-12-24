@@ -11,7 +11,7 @@
   color:var(--ink); font-size:13px; }
 .media-card-note { display:flex; flex-wrap:wrap; justify-content:center; gap:0 6px; max-width:100%; }
 .media-card .media-card-size { color:inherit; font:inherit; }
-.media-card-size::after { content:" ·"; }
+.media-card-size::after { content:"·"; margin-left:6px; }
 .media-card[data-media-phase="failed"] :is(.media-card-icon, .media-card-state) { color:var(--red); }
 /* Over the tile's own button, which covers the rest of the card. */
 .media-card-retry { position:relative; z-index:2; min-height:32px; margin-top:6px; padding:4px 14px;
@@ -44,7 +44,7 @@ span.media-card { display:inline-flex; vertical-align:bottom; }
 /* In a tile (core/attachmentTiles.js) the caption is the card, and the button
    that opens the picture lies over it. */
 .thread-attachment-figure:is(.loading, .waiting, .unavailable) { position:relative; width:min(280px, 82vw); }
-:is(.loading, .waiting, .unavailable) > .thread-attachment-preview { position:absolute; inset:0; z-index:1; }
+.thread-attachment-figure:is(.loading, .waiting, .unavailable) > .thread-attachment-preview { position:absolute; inset:0; z-index:1; }
 :is(.loading, .waiting, .unavailable) > .thread-attachment-preview > * { visibility:hidden; }
 /* The place a picture of a known size takes, before it is decoded again. */
 .thread-attachment-image[style] { box-sizing:content-box; max-width:calc(min(360px, 82vw) - 2px); height:auto; }

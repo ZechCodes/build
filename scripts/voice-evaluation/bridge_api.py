@@ -1,0 +1,100 @@
+"""A signed-in client for one bridge's HTTP API, as the app would use it."""
+
+import json
+from pathlib import Path
+import re
+import ssl
+import time
+from urllib.parse import quote
+from uuid import uuid4
+
+import httpx
+
+REPO = Path(__file__).resolve().parents[2]
+RESOURCES = REPO / "desktop/src/bridge-http-resources.json"
+REQUEST_SECONDS = 30
+WRITE_SECONDS = 30
+
+
+class BridgeRefused(RuntimeError):
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
+class BridgeApi:
+    """Calls the bridge's operations by name, such as `tasks.create`."""
+
+    def __init__(self, issuer, origin, access_token, ca_file):
+        resources = json.loads(RESOURCES.read_text())
+        self.routes = {route["method"]: route for route in resources["operations"]}
+        context = ssl.create_default_context(cafile=str(ca_file))
+        self.client = httpx.Client(verify=context, timeout=REQUEST_SECONDS, trust_env=False)
+        self.origin = origin
+        self.headers = {"Origin": issuer, "Authorization": "Bearer " + self.bridge_token(issuer, access_token)}
+        self.session = self.send("POST", "/v1/sessions", {"api_range": "^3.0.0"})["session_id"]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.send("DELETE", f"/v1/sessions/{self.session}")
+        self.client.close()
+
+    def bridge_token(self, issuer, access_token):
+        """What the app does when someone adds a device by its address."""
+        account = {"Authorization": "Bearer " + access_token}
+        challenge = checked(self.client.post(issuer + "/api/bridge-discovery/challenges",
+                                             headers=account, json={"origin": self.origin}))
+        proof = checked(self.client.post(self.origin + "/.well-known/build-bridge", headers={"Origin": issuer}, json={
+            "challenge_id": challenge["challenge_id"], "nonce": challenge["nonce"]}))
+        return checked(self.client.post(issuer + "/api/bridge-discovery/complete", headers=account, json={
+            "challenge_id": challenge["challenge_id"], "proof": proof["proof"]}))["access_token"]
+
+    def send(self, verb, path, body=None, **headers):
+        response = self.client.request(verb, self.origin + path, json=body, headers={**self.headers, **headers})
+        return checked(response) if response.content else None
+
+    def call(self, method, operation=None, **params):
+        """The result. A write that names an `operation` is only accepted; see `finish`."""
+        route = self.routes[method]
+        path = re.sub(r"\{(\w+)\}", lambda name: quote(str(params.pop(name[1])), safe=""), route["path"])
+        headers = {"X-Build-Session": self.session, "X-Build-Request-Id": str(uuid4()), "X-Build-Priority": "user"}
+        if operation:
+            headers["Idempotency-Key"] = operation
+        self.renew()
+        answer = self.send(route["verb"], path, None if route["verb"] == "GET" else params, **headers)
+        return answer.get("result", answer)
+
+    def finish(self, method, **params):
+        """For the writes that a bridge only carries out in the background."""
+        operation = str(uuid4())
+        self.call(method, operation=operation, **params)
+        deadline = time.monotonic() + WRITE_SECONDS
+        while time.monotonic() < deadline:
+            row = self.write_status(operation)
+            if row["state"] == "succeeded":
+                return row["result"]
+            if row["state"] == "failed":
+                raise BridgeRefused(f"{method}: {json.dumps(row)[:400]}")
+            time.sleep(0.05)
+        raise TimeoutError(f"{method} did not finish")
+
+    def write_status(self, operation):
+        try:
+            return self.call("writes.status", operation_ids=[operation])["operations"][0]
+        except BridgeRefused as refusal:
+            if refusal.code == "unavailable":  # The write itself was changing what may be read.
+                return {"state": "executing"}
+            raise
+
+    def renew(self):
+        self.send("PATCH", f"/v1/sessions/{self.session}")
+
+
+def checked(response):
+    body = response.json() if response.content else {}
+    if response.is_error or (isinstance(body, dict) and body.get("error")):
+        raise BridgeRefused(f"{response.request.method} {response.request.url.path}: {response.status_code} {response.text[:400]}",
+                            body.get("error_code"))
+    return body

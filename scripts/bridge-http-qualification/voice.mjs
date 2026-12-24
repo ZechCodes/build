@@ -1,12 +1,14 @@
-// Drives the built app's voice agent in real Chromium against a real bridge.
+// Drives the built app's voice agent in real Chromium, or in the real desktop
+// app, against a real bridge.
 // voice.py runs the issuer, the bridge and the scripted provider around it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const { chromium } = createRequire(resolve(process.cwd(), "spa/package.json"))("playwright-core");
+const { chromium, _electron: electron } = createRequire(resolve(process.cwd(), "spa/package.json"))("playwright-core");
 const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_FIXTURE, "utf8"));
 const { hostedOrigin, bridgeOrigin, deviceId, email, runDir, caFile } = fixture;
 const model = process.env.VOICE_MODEL;
@@ -17,9 +19,9 @@ const transport = {
   webrtc: { connect: connectsPeerToPeer, staysLive: staysLivePastTheLease, carriedVoice: onlyTheVoiceChannelCarriedAudio },
 }[process.env.VOICE_TRANSPORT];
 
-const browser = await launchChromium();
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["microphone"], serviceWorkers: "block" });
-const page = await context.newPage();
+const microphone = ["--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${process.env.VOICE_RECORDING}`];
+const openClient = process.env.VOICE_ELECTRON ? openDesktopApp : openBrowserTab;
+const { client, context, page, appUrl, signIn } = await openClient();
 const pageErrors = [];
 const requests = [];
 const sockets = [];
@@ -59,10 +61,29 @@ try {
   const peers = await peerConnections().catch(() => []);
   await writeFile(resolve(runDir, "voice-evidence.json"),
     JSON.stringify({ requests, sockets, peers, speakers, pageErrors, provider: await providerEvents() }, null, 2));
-  await browser.close();
+  await client.close();
 }
 
-async function launchChromium() {
+async function openBrowserTab() {
+  const client = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true,
+    env: await trustingEnvironment(), args: ["--use-fake-ui-for-media-stream", ...microphone],
+  });
+  const context = await client.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["microphone"], serviceWorkers: "block" });
+  return { client, context, page: await context.newPage(), appUrl: `${hostedOrigin}/app/`, signIn: signInOnThePage };
+}
+
+// Nothing here grants the microphone: the app's own permission policy has to.
+async function openDesktopApp() {
+  const client = await electron.launch({
+    executablePath: process.env.VOICE_ELECTRON, env: await trustingEnvironment(),
+    args: ["--ozone-platform=x11", ...microphone, fileURLToPath(new URL("electron-app.mjs", import.meta.url))],
+  });
+  return { client, context: client.context(), page: await client.firstWindow(), appUrl: `${hostedOrigin}/app/desktop`,
+    signIn: loadSignedIn };
+}
+
+async function trustingEnvironment() {
   const home = resolve(runDir, "chromium-trust");
   // Chromium reads its trust store from one of these, depending on version.
   for (const directory of [".local/share/pki/nssdb", ".pki/nssdb"]) {
@@ -71,12 +92,7 @@ async function launchChromium() {
     execFileSync("certutil", ["-N", "--empty-password", "-d", `sql:${path}`]);
     execFileSync("certutil", ["-A", "-d", `sql:${path}`, "-t", "C,,", "-n", "Build qualification CA", "-i", caFile]);
   }
-  return chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true,
-    env: { ...process.env, HOME: home, XDG_DATA_HOME: resolve(home, ".local/share") },
-    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
-      `--use-file-for-fake-audio-capture=${process.env.VOICE_RECORDING}`],
-  });
+  return { ...process.env, HOME: home, XDG_DATA_HOME: resolve(home, ".local/share") };
 }
 
 // Runs in the page: records when the sound reaching the speakers starts and stops.
@@ -132,19 +148,23 @@ function measureChannels() {
   };
 }
 
-async function signIn() {
+async function signInOnThePage() {
   await page.goto(`${hostedOrigin}/auth/dummy/login`);
   await page.fill("#email", email);
   await page.fill("#name", "Voice qualification");
   await page.click("button[type=submit]");
+  await loadSignedIn();
+}
+
+async function loadSignedIn() {
   const devices = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/devices" && response.ok());
-  await page.goto(`${hostedOrigin}/app/`);
+  await page.goto(appUrl);
   await devices;
 }
 
 async function addDeviceByUrl() {
   // The second document renders the device list the first one cached.
-  await page.goto(`${hostedOrigin}/app/#/device/${deviceId}/settings/connection`);
+  await page.goto(`${appUrl}#/device/${deviceId}/settings/connection`);
   await page.reload();
   await page.fill("#device-bridge-url", bridgeOrigin, { timeout: 20_000 });
   const greeting = page.waitForResponse(`${bridgeOrigin}/v1/session-greetings`, { timeout: 20_000 });
@@ -160,7 +180,7 @@ async function connectsPeerToPeer() {
 }
 
 async function offerAppearsByItself() {
-  await page.goto(`${hostedOrigin}/app/#/account/settings/voice-agent`);
+  await page.goto(`${appUrl}#/account/settings/voice-agent`);
   await waitForDeviceOption({ offered: false });
   console.log("PASS a bridge without voice is saved and shown as having none");
   await writeFile(process.env.VOICE_ENABLE_MARKER, "");

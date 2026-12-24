@@ -1,7 +1,8 @@
 """Run the built app's voice agent in Chromium against a real cargo-built bridge.
 
 `--transport webrtc` puts a real relay between them instead of the bridge's
-HTTPS listener, which is then off.
+HTTPS listener, which is then off. `--electron` drives the desktop app instead of
+Chromium; it opens a window on `DISPLAY`.
 """
 
 import argparse
@@ -31,7 +32,10 @@ def parse_arguments():
     parser.add_argument("--bridge-port", type=int, default=19486)
     parser.add_argument("--provider-port", type=int, default=18686)
     parser.add_argument("--transport", choices=sorted(TRANSPORTS), default="https")
+    parser.add_argument("--electron", type=Path, help="the desktop lock's Electron executable")
     args = parser.parse_args()
+    if args.electron and args.transport != "webrtc":
+        parser.error("the desktop app's HTTPS voice has its own check: fixture.py --client electron-voice")
     args.transport = TRANSPORTS[args.transport]
     args.scratch_root = args.scratch_root.resolve()
     args.ports = [args.issuer_port, args.bridge_port, args.provider_port, *args.transport.ports]
@@ -41,10 +45,17 @@ def parse_arguments():
     try:
         args.binary = run.qualification_binary(os.environ.get("BUILD_HTTP_QUALIFICATION_BINARY"))
         args.transport.check(args.binary)
+        args.client = desktop_client(args.electron) if args.electron else {}
         run.ensure_free_ports(args.ports)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     return args
+
+
+def desktop_client(electron):
+    """What the driver needs to open the desktop app on this display."""
+    display = {name: os.environ[name] for name in ("DISPLAY", "XAUTHORITY") if name in os.environ}
+    return {"VOICE_ELECTRON": str(electron.resolve(strict=True)), **display}
 
 
 def write_voice_config(home, port):
@@ -139,7 +150,7 @@ def drive_browser(stack, args, fixture_path, fixture, env, bridge):
     enable = run_dir / "enable-voice"
     deadline = time.monotonic() + DRIVER_SECONDS
     driver = run.launch(stack, ["node", Path(__file__).with_name("voice.mjs")], cwd=args.repo, log=log, env={
-        **env, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
+        **env, **args.client, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
         "VOICE_EVIDENCE": str(run_dir / "provider.jsonl"), "VOICE_RECORDING": str(run_dir / "microphone.wav"),
         "VOICE_MODEL": MODEL, "VOICE_TRANSPORT": args.transport.name})
     wait_for(driver, enable.exists, deadline, log)
@@ -183,7 +194,8 @@ def main():
         bridge = QualifiedBridge(stack, args, fixture, env)
         bridge.start("bridge-without-voice")
         drive_browser(stack, args, fixture_path, fixture, env, bridge)
-    print(f"Voice qualification passed over {args.transport.name}; evidence: {run_dir}", flush=True)
+    app = "the desktop app" if args.client else "Chromium"
+    print(f"Voice qualification passed over {args.transport.name} in {app}; evidence: {run_dir}", flush=True)
 
 
 if __name__ == "__main__":

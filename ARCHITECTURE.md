@@ -2023,6 +2023,11 @@ change under a running session. An ICE restart after a failure, a new greeting,
 a replaced peer or the end of the session ends voice, and only a user gesture
 starts it again.
 
+The desktop app's page owns its peer connection, so voice there is this same
+channel and main has no part in it beyond the microphone permission. The page
+still offers it only when the preload has the voice methods, so an older desktop
+app shows no controls on either path.
+
 The relay carries signaling only and never audio. With no direct or TURN
 connection there is no greeted session, so voice is unavailable and Start says
 what it needs. Audio on this path is encrypted between the browser and the

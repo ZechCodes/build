@@ -142,6 +142,15 @@ BUILD_HTTP_QUALIFICATION_BINARY="$VOICE_SCRATCH/target/debug/build-bridge" \
   scripts/bridge-http-qualification/voice.py --transport webrtc --scratch-root "$VOICE_SCRATCH"
 ```
 
+Add `--electron <path>` to hold that WebRTC conversation in the desktop app
+instead of Chromium. It is the desktop lock's Electron executable, running the
+shipped main, policies and preload, and nothing in the run grants it the
+microphone. It opens a real window on the X display in `DISPLAY`, so run it
+under Xvfb. Give Xvfb a display number of its own, such as `Xvfb :97`: with
+`-displayfd` it takes no lock and can pick the number your desktop is using. The
+desktop app's HTTPS voice is a different path, checked by the `electron-voice`
+group below.
+
 ## Terminal WSS qualification
 
 Terminal qualification uses `fixture.py qualify` with a library test

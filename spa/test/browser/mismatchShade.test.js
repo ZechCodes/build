@@ -88,7 +88,8 @@ const note = (shade) => shade.locator("[data-shade-switch]");
 const taskSelect = (page) => pageShade(page).locator('[data-shade-choice][aria-haspopup="menu"]');
 const agentSelect = (page) => chatShade(page).locator('[data-shade-choice][aria-haspopup="dialog"]');
 const taskMenu = (page) => page.locator(".shade-tasks");
-const said = (kind, name) => expect.stringMatching(new RegExp(`^${kind}\\s+${name}$`));
+/** What each button says, the kind only a screen reader hears included. */
+const choicesSaid = async (shade) => (await shade.locator("[data-shade-choice]").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
 const focusIn = (page, selector) => page.evaluate((at) => Boolean(document.querySelector(at)?.contains(document.activeElement)), selector);
 
 async function onPage({ hash = LANDING, layoutMode, theme = "light", ...viewport }, check) {
@@ -165,8 +166,7 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
     await openChat(page, "Builder");
     await expectGreyed(page, "page");
     await crowd(page, "#view");
-    expect(await pageShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual([
-      said("Project", "Build"), said("Workspace", "Payment work"), "Task"]);
+    expect(await choicesSaid(pageShade(page))).toEqual(["Project Build", "Workspace Payment work", "Task"]);
     await expectPlain(pageShade(page));
     expect(await note(pageShade(page)).innerText()).toBe("Move back to Landing page");
     await captureLayout(page, `mismatch-page-greyed-${form}-${theme}.png`);
@@ -180,8 +180,7 @@ it.each(SHOTS)("greys the page, then the chat, at $form in $theme", async ({ for
     await expectGreyed(page, "chat");
     expect(await hashOf(page)).toBe(LANDING);
     expect(await focusIn(page, "#root")).toBe(true);
-    expect(await chatShade(page).locator("[data-shade-choice]").allInnerTexts()).toEqual([
-      said("Project agent", "Coordinator"), said("Workspace agent", "Writer"), "Agent"]);
+    expect(await choicesSaid(chatShade(page))).toEqual(["Project agent Coordinator", "Workspace agent Writer", "Agent"]);
     await expectPlain(chatShade(page));
     await crowd(page, "#conversation-host");
     expect(await note(chatShade(page)).innerText()).toBe("Move back to Builder");

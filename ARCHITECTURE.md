@@ -1924,6 +1924,22 @@ output is dropped and interruption clears pending playback. The rendered prefix
 stops at the first gap. One second without fresh capture, playback progress
 while audio is queued, or progress on a blocked send ends voice.
 
+In the desktop app, main owns the voice connection. `bridge-http-voice.mjs`
+requests the ticket and dials the WSS with the same Origin, certificate and
+redirect checks as terminals (`bridge-http-websocket.mjs`). The page picks a
+random request ID and `spa/src/core/httpDesktopVoice.js` presents it to
+`wss.js` as a socket. The page receives audio and control frames, an opaque
+takeover ID and one public error code, never the ticket, the token or an
+address. Main holds at most 64 unread frames or 256 KiB for the page and 16 KiB
+unsent to the bridge, and one second without progress in either direction ends
+voice. A frame is at most 16 KiB. Page navigation, exit or loss, a changed
+voice offer and Opening retirement end voice. A device token rotation keeps
+it, and ending voice leaves the Opening, events and terminals alone. An
+account token rotation retires every native handle, so it ends voice too. The
+page offers voice only when the preload has the voice methods, so an older app
+shows no controls. The controls are in the dev channel only, while the packaged
+app loads production.
+
 ### Wire versioning and capabilities
 
 Secret attachment wire 3.36.0 (#1003) registers sealed uploads, metadata
@@ -9650,7 +9666,8 @@ under it stays. What a recording is to the bridge is under Recordings in
 Who may use the microphone is decided outside the SPA. The app server's
 `permissions-policy` header allows it to Build's own origin only.
 `desktop/src/security-policy.mjs` grants `media` only to the main frame
-of the Build origin, and only when audio is all that is asked for. The packaged
+of the Build origin in Build's main window, and only when audio is all that is
+asked for. The packaged
 Mac app also needs `desktop/assets/entitlements.mac.plist` and the usage text in
 `desktop/package.json`.
 
@@ -9767,4 +9784,5 @@ whose ratchet count is pinned by `spa/test/complexityRatchet.test.js`.
 | Change transport or ICE | `bridge/src/rtc.rs`, `bridge/src/rtc/policy.rs`, `spa/src/core/peerLink.js`, `spa/src/connection.js` |
 | Trace an upload refused with `overloaded` | the bridge log line `http_admission_refused` from `bridge/src/http/runtime/admission.rs`; the limits and the large-call wait in `bridge/src/http/limits.rs`; the disconnect watch in `bridge/src/http/listener/peer_close.rs`; the SPA order and resend in `spa/src/core/httpLargeCalls.js` |
 | Trace terminal WSS admission or output | `bridge/src/http/runtime/terminal_tickets.rs`, `bridge/src/http/runtime/terminal.rs` and `terminal/`, `bridge/src/http/terminal_upgrade.rs`, `bridge/src/http/listener/write_progress.rs`, `bridge/src/execution/session/snapshots.rs` and the [v1 fixture](fixtures/api/http/terminal-websocket-v1.json) |
+| Trace voice in the desktop app | `spa/src/core/httpDesktopVoice.js`, `spa/src/core/voiceAgent/wss.js`, `desktop/src/preload.cjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/bridge-http-voice.mjs`; the real-app run is under Terminal WSS qualification in `scripts/bridge-http-qualification/README.md` |
 | Trace terminal selection, pane recovery or native retirement | `spa/src/core/httpSession.js`, `spa/src/core/terminalPeerLinks.js`, `spa/src/terminal/webSocketSession.js`, `spa/src/terminal/webSocketBinding.js`, `spa/src/core/terminalWebSocket.js`, `desktop/src/bridge-http-terminal.mjs`, `desktop/src/bridge-http-ipc.mjs` and `desktop/src/main.mjs` |

@@ -1,24 +1,33 @@
 //! Alerts through the app: the verbs a client calls, and what the alert
 //! service then tells agents and phones.
 
-use super::tracker::{filed, tracked};
+use super::project_agent::added_project;
+use super::project_coordinator::{a_repo, booted};
+use super::protocol::status::insert_agent_tab;
+use super::support::sessions::{DictatedSession, SessionLog};
+use super::tracker::filed;
 use super::web_push::{act, agent_on, agent_says, forget_debounce, listening, sent};
 use super::*;
 use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
 use crate::app::alerts::AlertSender;
 use crate::app::AppMutex;
+use crate::harness::AgentStatus;
 use crate::mcp::BridgeAction;
 use crate::thread::{MessageOption, MessageRole, SessionLoss, ThreadItem, ThreadMessage};
 use crate::tracker::Actor;
 
 #[path = "alerts/agent_tools.rs"]
 mod agent_tools;
+#[path = "alerts/answered.rs"]
+mod answered;
 #[path = "alerts/failing.rs"]
 mod failing;
 #[path = "alerts/interrupted.rs"]
 mod interrupted;
 #[path = "alerts/rerouting.rs"]
 mod rerouting;
+#[path = "alerts/restarted.rs"]
+mod restarted;
 
 /// A project whose store is on disk, with one agent the user follows.
 struct Scene {
@@ -28,6 +37,8 @@ struct Scene {
     sender: AlertSender,
     project: String,
     who: (String, String),
+    /// Every turn handed to the agent's idle session.
+    log: SessionLog,
 }
 
 impl Scene {
@@ -51,20 +62,36 @@ impl Scene {
 
     fn asked_by(pick: impl FnOnce(&mut AppState, &str) -> (String, String)) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let (repo, state, project) = tracked(&std::fs::canonicalize(root.path()).unwrap());
-        let mut state = listening(state);
+        let (repo, path) = a_repo();
+        let mut state = listening(booted(&std::fs::canonicalize(root.path()).unwrap()));
+        let project = added_project(&mut state, &path);
         let who = pick(&mut state, &project);
         sent(&mut state);
         let state = state.shared();
         let sender = AlertSender::new(&state).unwrap();
-        Self {
+        let mut scene = Self {
             root,
             _repo: repo,
             state,
             sender,
             project,
             who,
-        }
+            log: SessionLog::default(),
+        };
+        scene.log = scene.listens(&scene.who, AgentStatus::Waiting);
+        scene
+    }
+
+    /// Give `who` a session that reports `status` and keeps what it is sent,
+    /// so a turn that is due starts no harness.
+    fn listens(&self, who: &(String, String), status: AgentStatus) -> SessionLog {
+        let log = SessionLog::default();
+        let session = DictatedSession::reporting(status).recording_into(&log);
+        self.with(|app| {
+            let root = app.entity_agent_root(&who.0).unwrap();
+            insert_agent_tab(app, &root, &who.0, &who.1, session);
+        });
+        log
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut AppState) -> T) -> T {
@@ -92,6 +119,27 @@ impl Scene {
         let store = crate::store::Store::new(self.root.path().join("store")).unwrap();
         self.with(|app| app.store = Some(store));
         self.sender = AlertSender::new(&self.state).unwrap();
+    }
+
+    /// The process is gone, writing nothing more, and a new one starts on what
+    /// it stored.
+    fn crash(&mut self) {
+        self.boot_after(|_| {});
+    }
+
+    /// The process wrote who was up before it went.
+    fn stop(&mut self) {
+        let roster = self.with(|app| app.resume_roster("previous"));
+        self.boot_after(|root| roster.save(root).unwrap());
+    }
+
+    fn boot_after(&mut self, leaves: impl FnOnce(&std::path::Path)) {
+        let root = std::fs::canonicalize(self.root.path()).unwrap();
+        self.state = listening(booted(&root)).shared();
+        self.sender = AlertSender::new(&self.state).unwrap();
+        self.log = self.listens(&self.who, AgentStatus::Waiting);
+        leaves(&root);
+        AppState::resume_after_restart(&self.state, &root, "current");
     }
 
     /// The adopted main checkout would hold the project open.

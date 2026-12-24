@@ -16,7 +16,9 @@ impl Scene {
     }
 
     pub(super) fn another_agent(&self) -> (String, String) {
-        self.with(|app| super::super::project_agent::project_agent(app, &self.project))
+        let who = self.with(|app| super::super::project_agent::project_agent(app, &self.project));
+        self.listens(&who, AgentStatus::Waiting);
+        who
     }
 }
 

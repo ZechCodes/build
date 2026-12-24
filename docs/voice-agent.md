@@ -4,7 +4,9 @@ Talk to Build instead of typing. The voice agent can look up tasks and agents, o
 tasks and message agents, and it can tell you when work finishes. The model runs on one of your own
 machines, next to the bridge.
 
-Voice is an experiment. It is available only in the dev channel of the app.
+Voice is an experiment, and it is **off by default**. To use it, someone sets up a model on one of your
+machines, and you turn voice on in **App settings**. Until you do, Build never asks for your microphone
+and shows no voice controls outside App settings.
 
 ## Before you start
 
@@ -19,8 +21,10 @@ Voice is an experiment. It is available only in the dev channel of the app.
   keeps out other accounts and websites, but not your own programs.
 - **Hardware.** An NVIDIA GPU with about 9 GB of free memory. The model took 5 to 6 GB in most of
   our tests and 8.6 GB at its highest.
-- **Browser.** A current Chromium browser. Other browsers, including Safari on iPhone, have not been
-  tested yet.
+- **Browser or desktop app.** A current Chromium browser, or a Build desktop app newer than 0.1.4.
+  Older desktop apps show "Voice requires a supported Chromium browser and HTTPS connection." Other
+  browsers, including Safari on iPhone, have not been tested yet.
+- **Bridge.** The machine with the model needs a bridge newer than 0.2.15.
 
 ## Set up the model
 
@@ -111,11 +115,10 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 
 ## Connect it to Build
 
-1. On the same machine, create `voice.json` in the bridge's state folder. For the dev bridge that is
-   `~/.local/state/build-dev`.
+1. On the same machine, as the user the bridge runs as, create `~/.build/voice.json`:
 
    ```sh
-   (umask 077 && cat > ~/.local/state/build-dev/voice.json) <<'JSON'
+   (umask 077 && cat > ~/.build/voice.json) <<'JSON'
    {"enabled": true, "adapter": "edgeinstant", "model": "EdgeIn-Omni-2B-INT8", "port": 18611}
    JSON
    ```
@@ -123,7 +126,7 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
    If you set up the private socket, give `socket` instead of `port`:
 
    ```sh
-   (umask 077 && cat > ~/.local/state/build-dev/voice.json) <<JSON
+   (umask 077 && cat > ~/.build/voice.json) <<JSON
    {"enabled": true, "adapter": "edgeinstant", "model": "EdgeIn-Omni-2B-INT8", "socket": "$XDG_RUNTIME_DIR/build-voice/m.sock"}
    JSON
    ```
@@ -132,15 +135,20 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
    it is in must belong to the user the bridge runs as and be closed to everyone else (modes `600`
    and `700`). Build checks this on every connection, and refuses to connect if it isn't so.
 
-   `model` is the name Build shows. The file must belong to the user the bridge runs as and be
-   private to them (mode `600`). If the file has a mistake in it, voice stays off and the bridge's
-   log says the file was refused.
+   `model` is the name Build shows: up to 64 letters, digits, spaces, dots, dashes and underscores.
+   The file must belong to the user the bridge runs as, be private to them (mode `600`) and not be a
+   link. It can't hold any other settings. If something is wrong with it, voice stays off, the rest of
+   the bridge works as usual, and `~/.build/log/bridge.err.log` says "Voice is off:
+   voice.json was refused."
 2. Restart the bridge, which reads the file only when it starts. **A restart ends every agent session
    and terminal on that machine**, so pick a quiet moment, and run this outside Build:
 
    ```sh
-   systemctl --user restart build-bridge-dev.service
+   systemctl --user restart build-bridge.service
    ```
+
+   If you work on Build itself and run the dev bridge, its file is
+   `~/.local/state/build-dev/voice.json` and its service is `build-bridge-dev.service`.
 3. In Build, open **App settings → Voice agent**. Turn on **Enable experimental voice**, then choose
    the **Inference device** and its model.
 4. Check **Permissions** on the same page. **Always** acts without asking, **Ask** shows you a preview
@@ -193,7 +201,15 @@ Click the red alert button beside the voice controls to see what happened and tr
 If a session drops just as it creates a task, check your tasks before asking again. The task may
 already be there, and Build shows a notice when it is.
 
-If the settings page says the device has no voice model, check `voice.json`, then restart the bridge.
+### No voice model
+
+A machine without a working `voice.json` runs as normal and logs nothing about voice if there is no
+file. In **App settings → Voice agent**, it is listed as "(voice unavailable)" and can't be chosen. If
+none of your machines has a model, the page says "Choose a device that has a voice model set up." If
+you chose the machine earlier, it says "This device has no voice model that Build can use.", and
+**Start voice** can't be pressed.
+
+If you did set up a model there, check `voice.json` and the log, then restart the bridge.
 
 ## Turn it off
 

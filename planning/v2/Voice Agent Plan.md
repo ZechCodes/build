@@ -68,10 +68,12 @@ Keep Build credentials out of the runtime. For NVIDIA use `voicechat` and its co
 client example uses 8080). [EdgeIn INT8 weights](https://huggingface.co/EdgeInstant/EdgeIn-Omni-2B-INT8)
 are CC BY-NC-SA 4.0. Eligible local experiment only. Ship neither weights nor vendor runtime.
 
-**Two opt-ins.** Initially expose the setting only in local Vite development or `BUILD_CHANNEL === "dev"`
-(`spa/src/config.js`). The account-scoped preference in `localUiState.js` defaults false. An explicitly
-enabled test build can exercise packaged desktop later. Production stays off pending qualification. Off
-means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
+**Two opt-ins.** The user's setting and the bridge's `voice.json`, on every channel. The first builds
+showed the setting only on dev, and #1962 removed that limit. On 2026-12-24 Zech agreed to
+ship voice in the 2026-12-26 production release, as experimental and off by default, with the security
+checklist unfinished (#1960). The [checklist's gaps](<Voice Agent Security Checklist.md#still-to-show>)
+are still open. The account-scoped preference in
+`localUiState.js` defaults false. Off means no voice mounts, provider connection, subscriptions, worklet, ticket or mic prompt. Turning it off
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
@@ -96,16 +98,15 @@ fields. An old target may still serve supported reads independently of the provi
 
 ### Local runtime trust
 
-V1 accepts a known development risk. An agent running as the same OS user can reach the unauthenticated
+Programs under the bridge's own account are trusted. An agent running as the same OS user can reach the unauthenticated
 loopback service without Build, occupy its only slot, or impersonate a stopped model by binding its port
 and receiving microphone audio. Loopback and a successful readiness response prove no identity.
 For the controlled proof, verify the reviewed process, launch directory and listening endpoint together,
 then check `GET /readyz` for HTTP 200 immediately before Start. Stop if the process changes. Use only
 non-sensitive test speech. This check cannot eliminate a substitution race.
 
-Before wider use require an authenticated local service with credentials isolated from agents, or a
-private socket in a separate security boundary that agents cannot open. File mode alone cannot isolate
-same-user processes. Restrict provider access, browser origins and service egress. Dev and production
+Zech accepted this limit on 2026-12-24 (#1935/c/tc-01MAMQ2R29854V5X4YYSAQAYAS). A private socket
+(#1935) keeps out other accounts, but file mode alone cannot isolate same-user processes. Restrict provider access, browser origins and service egress. Dev and production
 bridges can have separate permits while sharing one runtime. Treat upstream HTTP 503 as anonymous
 `busy`, release only the requesting bridge's reservation and never evict an unknown runtime client.
 
@@ -748,7 +749,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Tests** — TURN, relay refusal, challenge replay, peer replacement, terminal isolation, main-frame
   permission, TLS pin, IPC bounds, renderer exit, rotation during audio and old clients.
 - **Built** — The desktop half (#1908). [ARCHITECTURE.md](../../ARCHITECTURE.md#experimental-voice-websocket)
-  records its limits. The packaged app loads the production channel, where voice is still off.
+  records its limits. The packaged app loads the production channel, which has voice since #1962.
 - **Parallel** — Both paths can run independently alongside V3 and V4.
 
 ### V6 · Qualification and setup

@@ -195,7 +195,7 @@ describe("painting", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(at.getTime());
     await writeRecord({}, [comment(2, { created_at: at.toISOString(), body: "Late note." })]);
     await mounted();
-    const clock = host.querySelector("time[data-chat-clock]");
+    const clock = host.querySelector(".task-chat-transcript time[data-chat-clock]");
     const day = host.querySelector("[data-chat-day]");
     expect(clock.textContent).toBe("Now");
     expect(day.textContent).toBe("Today");
@@ -296,8 +296,8 @@ describe("painting", () => {
     expect(listed("tasks.get")).toHaveLength(2);
   });
 
-  it("says so when the task has no conversation yet", async () => {
-    await writeRecord({}, []);
+  it("says so when the task has neither a message nor a conversation yet", async () => {
+    await writeRecord({ body: "" }, []);
     mount();
     await vi.waitFor(() => expect(host.querySelector("[data-task-chat-empty]").hidden).toBe(false));
     expect(host.querySelectorAll(".task-chat-item")).toHaveLength(0);

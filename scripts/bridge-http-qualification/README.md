@@ -172,6 +172,11 @@ qualify_terminal --gate on --client electron-sign-out \
   --electron "$QUALIFICATION_SCRATCH/electron/electron"
 qualify_terminal --gate on --client electron-voice --speech "$QUALIFICATION_SCRATCH/speech.wav" \
   --electron "$QUALIFICATION_SCRATCH/electron/electron"
+for ending in sign-out device account; do
+  qualify_terminal --gate on --client electron-renewal --ending "$ending" \
+    --speech "$QUALIFICATION_SCRATCH/speech.wav" \
+    --electron "$QUALIFICATION_SCRATCH/electron/electron"
+done
 ```
 
 The browser group uses Chromium at `CHROMIUM_PATH` and WebKit from the SPA's
@@ -186,7 +191,7 @@ verification enabled. The Electron executable is the desktop lock's version
 and needs a display. Its test loads the desktop main and preload with the
 local issuer destination, isolated profile and seeded fixture credential.
 The opt-in Electron sign-out group holds a real WSS reply until Account >
-Sign Out destroys the window and the hosted issuer answers DELETE. It
+Sign Out destroys the window and the hosted issuer answers the logout. It
 checks native window retirement, WSS closure, the IPC fence and a clean
 Electron exit. The test records the order of the window and WebContents
 callbacks. Main-process requests and Electron navigation stay on the exact
@@ -204,7 +209,17 @@ it hears speech again. Sound is muted.
 `received.pcm` in the run directory holds what the provider heard, as 24 kHz
 mono PCM16. This group opens a real window on the X display in `DISPLAY`, so
 run it under Xvfb to keep it off your desktop. Electron 44 crashes in its
-`headless` Ozone mode.
+`headless` Ozone mode. Give Xvfb a fixed display number of its own (`Xvfb :97`),
+never `-displayfd`, which can take over the desktop's display. Groups that run at
+the same time each need their own display, or clicks can go missing.
+The Electron renewal group has the same needs and takes about three minutes per
+ending. The issuer hands out 120-second access tokens, and the app refreshes
+them on its own timer. The group keeps voice playing through two refreshes, past
+the first token's expiry, and checks that the bridge sign-in, the page and the
+provider session stay the same.
+Then it signs out, revokes the device or disables the account (`--ending`), and
+checks that voice ends, the bridge refuses the last credential and hosted refuses
+another. Read the audio gap and the time to end from `electron.log`.
 The rebind group uses a live native WSS client while the fixture bridge
 drains, signs a disable, and starts on the same authority with a new epoch.
 

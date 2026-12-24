@@ -39,7 +39,7 @@ export async function runElectron(t, fixture, args, timeout = 50_000) {
   await trustFixtureCa(fixture);
   const logPath = resolve(fixture.runDir, "electron.log");
   const log = await open(logPath, "w", 0o600);
-  const child = spawn(process.env.BUILD_HTTP_QUALIFICATION_ELECTRON, args,
+  const child = spawn(process.env.BUILD_HTTP_QUALIFICATION_ELECTRON, ["--password-store=basic", ...args],
     { detached: true, stdio: ["ignore", log.fd, log.fd] });
   await log.close();
   t.after(() => {

@@ -762,7 +762,7 @@ async function qualifyElectron(main, sources, witness) {
     terminalSockets.push({ socket, closed });
     return socket;
   };
-  globalThis.qualificationAccessToken = fixture.accessToken;
+  globalThis.qualificationTokens = fixture.tokens;
   const appUrl = fixture.hostedOrigin + "/app/desktop";
   app.setPath("userData", fixture.runDir + "/electron-profile");
   const external = [];

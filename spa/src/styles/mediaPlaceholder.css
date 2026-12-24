@@ -48,3 +48,11 @@ span.media-card { display:inline-flex; vertical-align:bottom; }
 :is(.loading, .waiting, .unavailable) > .thread-attachment-preview > * { visibility:hidden; }
 /* The place a picture of a known size takes, before it is decoded again. */
 .thread-attachment-image[style] { box-sizing:content-box; max-width:calc(min(360px, 82vw) - 2px); height:auto; }
+
+/* In the full-screen viewer the steps ride the dialog's edges, so the words
+   keep clear of them. At phone width they are above the picture instead, and
+   the dialog has no padding of its own to keep the card off its edge. */
+.thread-lightbox-stage .media-card { width:min(360px, 80vw); padding-inline:56px; }
+@media (max-width: 720px) {
+  .thread-lightbox-stage .media-card { width:min(280px, 80vw); margin-bottom:12px; padding-inline:16px; }
+}

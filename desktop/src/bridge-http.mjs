@@ -166,7 +166,6 @@ export function createBridgeHttp({
     hostedAs,
     getAuth,
     isActive: (handle) => handles.has(handle.id),
-    retire,
     hostedOrigin,
   });
   async function device(handle, path, options = {}) {

@@ -14,7 +14,7 @@ const unanswered = (error) => !error.status || error.status >= 500;
 /** Gets a handle its next bridge credential. After a routine refresh the
  * request also carries the replaced access token, which lets the server move
  * this one bridge sign-in to the new token. */
-export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, retire, hostedOrigin }) {
+export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, hostedOrigin }) {
   function request(handle, { accessToken, previousToken }, timeoutMs) {
     const { mint } = handle;
     return hosted(
@@ -64,9 +64,8 @@ export function createCredentialRenewal({ hosted, hostedAs, getAuth, isActive, r
       const expected = Object.fromEntries(SAME_SIGN_IN.map((key) => [key, mint[key]]));
       return verifiedMint(await requestTwice(handle, moves), expected, hostedOrigin);
     } catch (error) {
-      const active = isActive(handle);
-      retire(handle);
-      if (active && moves.length) void endSignIn(mint, moves.at(-1));
+      // The caller closes the connection on any failure; it never waits for this.
+      if (isActive(handle) && moves.length) void endSignIn(mint, moves.at(-1));
       throw error;
     }
   };

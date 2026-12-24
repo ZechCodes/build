@@ -8,7 +8,7 @@ import {
   flush,
 } from "./helpers/main-auth-harness.mjs";
 import manifest from "../src/bridge-http-resources.json" with { type: "json" };
-import { BRIDGE, hostedSignIns, LOGOUT } from "./helpers/hosted-sign-ins.mjs";
+import { BRIDGE, CREDENTIALS, hostedSignIns, LOGOUT } from "./helpers/hosted-sign-ins.mjs";
 
 function bridgeFetch(requests, offline = false) {
   return async (url, options) => {
@@ -96,6 +96,20 @@ test("a routine refresh keeps the bridge connections", async (t) => {
   assert.equal(h.header(), "Bearer fixture-access-replacement");
   assert.equal(await h.connection.open(), true);
   assert.deepEqual(h.server.sent(LOGOUT), []);
+});
+
+test("a connection renewed after a routine refresh moves to the new token", async (t) => {
+  const h = await connected(t);
+  assert.equal(await h.connection.open(), true);
+  await h.refreshTokens();
+  // The 30 s Opening renews ten seconds before it ends.
+  t.mock.timers.tick(20_000);
+  await flush();
+  assert.equal(h.connection.family.token, "fixture-access-replacement");
+  assert.equal(h.connection.family.revoked, false);
+  assert.deepEqual(h.server.sent(CREDENTIALS), [
+    "POST fixture-access-replacement fixture-access-initial",
+  ]);
 });
 
 test("signing out after a refresh logs out both tokens", async (t) => {

@@ -26,17 +26,19 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
     if (sequence % 11 === 0) return { role: "user", from_build: true, body: `Notice ${sequence}` };
     return { role: "agent", body: `Reply ${sequence}. ${"Some detail about the work. ".repeat(4)}` };
   };
-  const history = Array.from({ length: total - start + 1 }, (_, index) => start + index)
+  const spoken = (last) => Array.from({ length: last - start + 1 }, (_, index) => start + index)
     .map((sequence) => ({ type: "message", data: { id: `m-${sequence}`, sequence, created_at: at(sequence), ...words(sequence) } }));
+  let threadId = null, history = spoken(total);
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
   await greetBridge(async () => ({ api_version: capable ? "3.69.0" : "3.68.0",
     capabilities: ["threads.leanActivity", ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
-  await writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
+  const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
     kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,
     agents: [{ id: agentId, ordinal: 1, topic: "Long history", provider: "claude_adk", state: "idle", working: false,
-      unread_count: 0, read_through_sequence: total }],
+      unread_count: 0, read_through_sequence: total, ...(threadId && { thread_id: threadId }) }],
   });
+  await writeRow();
   await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: "Build fixture" }]);
   await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
     items: history.slice(-20), deliveredSequence: total, olderItemsRemain: total - start >= 20, knownTotalItems: null, activityDigests: [],
@@ -47,6 +49,16 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
   window.__failing = failing;
   window.__append = (item) => mergeCachedAtomically({ deviceId, entityId, kind: "thread", sub: agentId },
     (held) => ({ ...held, items: [...held.items, item], deliveredSequence: item.data.sequence }));
+  // A reset: the same chat, now another conversation of `last` messages.
+  window.__reset = async (last) => {
+    threadId = "thread-after-reset";
+    total = last;
+    history = spoken(last);
+    await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
+      items: history.slice(-20), thread_id: threadId, deliveredSequence: last, olderItemsRemain: last > 20, knownTotalItems: null, activityDigests: [],
+    });
+    await writeRow();
+  };
   mountAgentRail(document.querySelector("#agent-rail"), {
     kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
     call: async (method, params) => {
@@ -55,7 +67,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
         window.__reads.push({ method, after: params.after_sequence });
         const all = history.filter(({ data }) => data.sequence % every === 1 && data.sequence > params.after_sequence);
         const page = all.slice(0, params.limit), more = all.length > page.length;
-        return { thread_id: null, messages: page.map(({ data: { id, sequence, created_at } }) => ({ id, sequence, created_at })),
+        return { thread_id: threadId, messages: page.map(({ data: { id, sequence, created_at } }) => ({ id, sequence, created_at })),
           through_sequence: more ? page.at(-1).data.sequence : total, has_more: more, history_start_sequence: start > 1 ? start : 0 };
       }
       if (method !== "thread.page") return {};
@@ -67,7 +79,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
       }
       const eligible = history.filter(({ data }) => data.sequence < before && data.sequence > after);
       const items = eligible.slice(-limit);
-      return { items, thread_last_sequence: total, thread_total: history.length, oldest_sequence: items[0]?.data.sequence,
+      return { ...(threadId && { thread_id: threadId }), items, thread_last_sequence: total, thread_total: history.length, oldest_sequence: items[0]?.data.sequence,
         has_more: eligible.length > items.length, activity_digests: [], ...(start > 1 && { history_start_sequence: start }) };
     },
   });
@@ -209,3 +221,29 @@ it("draws the loaded messages' markers alone on a bridge that cannot list them",
     expect(await counts(page)).toEqual([1]);
   });
 }, 60_000);
+
+it("starts the markers over when the conversation is reset", async () => {
+  await inLongChat(LAYOUTS[1], { total: 401, every: 20 }, async (page) => {
+    await waitForTicks(page, 21);
+    await page.evaluate(() => window.__reset(61));
+    await waitForTicks(page, 4);
+    const keys = await page.evaluate(() => [...document.querySelector("#rail-body .thread-user-nav-source").content.children].map(({ dataset }) => dataset.key));
+    expect(keys).toEqual(["1", "21", "41", "61"]);
+    await pressMarker(page, "1");
+    await landedOn(page, 1);
+  });
+}, 60_000);
+
+// BUILD_MARK_TIMINGS=1 prints how long a very long conversation takes.
+it.skipIf(!process.env.BUILD_MARK_TIMINGS)("times the markers of a 20,000-message conversation", async () => {
+  await inLongChat(LAYOUTS[1], { total: 20_001, every: 10 }, async (page) => {
+    const started = Date.now();
+    await waitForTicks(page, 2001);
+    const listed = Date.now() - started;
+    const from = Date.now();
+    await pressMarker(page, "1");
+    await page.waitForFunction(() => document.querySelector('#rail-body .thread-message.user[data-sequence="1"]'), null, { timeout: 120_000 });
+    console.log(JSON.stringify({ messages: 20_001, marks: 2001, marksAfterFirstPaintMs: listed, jumpToOldestMs: Date.now() - from,
+      pagesRead: (await reads(page, "thread.page")).length, listReads: (await reads(page, "thread.user_messages")).length }));
+  });
+}, 200_000);

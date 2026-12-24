@@ -179,8 +179,8 @@ fn creating_without_the_drive_is_refused_with_no_fallback() {
     fixture.placed();
 }
 
-/// A location is the operator's to set, with `buildctl`. A client that names
-/// one gets the workspace where the setting puts it.
+/// A location is the operator's to set, with `buildctl`. A call that names one
+/// is refused, and no workspace or setting changes.
 #[test]
 fn a_client_cannot_choose_where_a_workspace_goes() {
     let (mut fixture, _old) = Fixture::new();

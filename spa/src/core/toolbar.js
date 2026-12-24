@@ -370,7 +370,7 @@ function wireToolbar(host) {
 }
 
 function wireAgentsControl(control) {
-  if (open) {
+  if (open && !open.pick) {
     open.trigger = control;
     control.setAttribute("aria-expanded", "true");
   }
@@ -390,7 +390,14 @@ function visibleElement(element) {
 const panelOpener = () => visibleElement($("#inbox-open"));
 const pickerAnchor = () => visibleElement(open?.trigger) || $("#toolbar");
 
-function togglePicker(trigger) {
+/**
+ * The Agents menu of the standing project, opened from another control. `pick(row)`
+ * takes the agent chosen in it. It belongs to that control while it is open, so
+ * it is never saved to be restored under the bar.
+ */
+export const openAgentsMenu = (trigger, { pick }) => togglePicker(trigger, { pick });
+
+function togglePicker(trigger, { pick = null } = {}) {
   closeWorkspaceActions();
   if (trigger && open?.trigger === trigger) {
     closeMenu({ restoreFocus: true });
@@ -398,7 +405,7 @@ function togglePicker(trigger) {
   }
   removeMenu(false);
   // Focus precedes IndexedDB and animation to summon the touch keyboard.
-  openPicker(trigger, { focus: true });
+  openPicker(trigger, { focus: true, pick });
   saveOpenMenu();
 }
 
@@ -520,9 +527,9 @@ function restorePickerFocus(trigger, previousFocus) {
 
 const localScopeKey = () => routeProjectKey(App.route) || scopedProject()?.projectKey || null;
 
-function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus = false }) {
+function openPicker(trigger, { query = "", projectKey = localScopeKey(), focus = false, pick = null }) {
   const element = menuShell();
-  open = { element, trigger, query, projectKey, previousFocus: document.activeElement,
+  open = { element, trigger, query, projectKey, pick, previousFocus: document.activeElement,
     order: createHeldOrder(), showBackground: false };
   open.dismiss = watchToolbarPopup(element, pickerAnchor,
     (restoreFocus) => closeMenu({ restoreFocus }), { trigger: () => open?.trigger });
@@ -553,6 +560,7 @@ function applyMenuRecord(saved) {
 }
 
 function saveOpenMenu() {
+  if (open.pick) return;
   const { query, projectKey } = open;
   persistMenu({ open: true, select: "agents", query, projectKey });
 }
@@ -635,15 +643,17 @@ async function navigateToSelection(selected) {
   if (App.route === route && !target.current) await navigateDestination(target.route, selected);
 }
 
-/** Show the agent's chat over its owner's page. */
+/** Show the agent's chat over its owner's page, or hand it to the control
+ *  that opened the menu. */
 function pickAgent(element) {
   const row = menuAgents().find((agent) => agent.key === element.dataset.agent);
+  const pick = open.pick || ((agent) => void openConversationPage(agent.route, go));
   closeMenu({ restoreFocus: true });
   if (!row) {
     notifyError("Agent is no longer available.", "Open Agents again to see who is working.");
     return;
   }
-  void openConversationPage(row.route, go);
+  pick(row);
 }
 
 /** Open a new agent's composer on its workspace's page, wherever the reader is. */

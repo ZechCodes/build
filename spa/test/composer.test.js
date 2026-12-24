@@ -252,6 +252,19 @@ describe("attaching", () => {
       expect(controller.attachments()).toHaveLength(1);
     });
 
+    it("falls back to the picture icon when its bytes cannot be opened", async () => {
+      const { host, controller } = mount();
+      host.dispatchEvent(dropOf([png()]));
+      await settle();
+      host.querySelector("img.composer-chip-thumb").dispatchEvent(new Event("error"));
+
+      const tile = host.querySelector(".composer-chip");
+      expect(tile.querySelector("img")).toBeNull();
+      expect(tile.querySelector(".composer-chip-glyph")).not.toBeNull();
+      expect(tile.getAttribute("aria-label")).toContain("This picture can’t be opened");
+      expect(controller.attachments()).toHaveLength(1);
+    });
+
     const closed = () => vi.waitFor(() => expect(lightbox()).toBeNull());
     const names = (controller) => controller.attachments().map((a) => a.name);
     const field = (host) => host.querySelector("#ti");

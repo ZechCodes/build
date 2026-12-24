@@ -59,6 +59,58 @@ describe("the Files browser on its own", () => {
     files.dispose();
   });
 
+  describe("a picture (#461)", () => {
+    const image = { mime: "image/png", size: 2048, truncated: false, revision: "p-1", content_b64: btoa("junk") };
+    const card = (host) => host.querySelector(".fpdoc .media-card");
+    const said = (host) => card(host)?.querySelector(".media-card-state").textContent;
+    const open = (read) => mountFiles({ openAt: { path: "shots/a.png" }, read });
+
+    it("shows the card while it is read, then the picture without one", async () => {
+      let answer;
+      const { host, files } = open(() => new Promise((resolve) => { answer = resolve; }));
+      await vi.waitFor(() => expect(said(host)).toBe("Loading…"));
+      await vi.waitFor(() => expect(answer).toBeTruthy());
+      answer(image);
+      await vi.waitFor(() => expect(host.querySelector("img.fimg")?.getAttribute("src")).toMatch(/^blob:/));
+      expect(card(host)).toBeNull();
+      files.dispose();
+    });
+
+    it("reads it again from Retry", async () => {
+      let refuse = true;
+      const { host, files } = open(async () => {
+        if (refuse) throw new Error("permission denied");
+        return image;
+      });
+      await vi.waitFor(() => expect(said(host)).toBe("Could not be loaded"));
+      refuse = false;
+      card(host).querySelector("button").click();
+      await vi.waitFor(() => expect(host.querySelector("img.fimg")).toBeTruthy());
+      files.dispose();
+    });
+
+    it("says a deleted file is gone, and offers nothing to press", async () => {
+      const { host, files } = open(async () => { throw new Error("no such file"); });
+      await vi.waitFor(() => expect(said(host)).toBe("This file no longer exists"));
+      expect(card(host).querySelector("button")).toBeNull();
+      files.dispose();
+    });
+
+    it("covers bytes that are not a picture, and again when Retry brings the same ones", async () => {
+      const { host, files } = open(async () => image);
+      await vi.waitFor(() => expect(host.querySelector("img.fimg")).toBeTruthy());
+      const first = host.querySelector("img.fimg");
+      first.dispatchEvent(new Event("error"));
+      expect(said(host)).toBe("This picture can’t be opened");
+      card(host).querySelector("button").click();
+      expect(said(host)).toBe("Loading…");
+      await vi.waitFor(() => expect(host.querySelector("img.fimg")).not.toBe(first));
+      host.querySelector("img.fimg").dispatchEvent(new Event("error"));
+      expect(said(host)).toBe("This picture can’t be opened");
+      files.dispose();
+    });
+  });
+
   it("expands a directory in place and collapses it again", async () => {
     const { host, files } = mountFiles();
     await vi.waitFor(() => expect(host.querySelector(".fdir")).toBeTruthy());

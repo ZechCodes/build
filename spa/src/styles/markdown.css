@@ -53,8 +53,12 @@ a.md-anchor:focus-visible, [data-md-heading]:focus-visible {
 .md-alert .md-alert-title { color:var(--md-alert-color); font-weight:650; margin:0 0 .4em; }
 .md-alert > :last-child { margin-bottom:0; }
 .md-code-block { margin:1em 0; max-width:100%; min-width:0; border:1px solid var(--line2); border-radius:8px; overflow:hidden; background:var(--code-bg); }
-.md-code-label { padding:6px 12px; background:var(--panel2); border-bottom:1px solid var(--line2); color:var(--dim); font:500 11px/1.5 var(--mono); }
+.md-code-bar { display:flex; align-items:center; gap:2px; padding-inline:12px 4px; background:var(--panel2); border-bottom:1px solid var(--line2); }
+.md-code-label { flex:1; min-width:0; padding:6px 0; overflow-wrap:anywhere; color:var(--dim); font:500 11px/1.5 var(--mono); }
 .md-code-block .md-code { margin:0; border-radius:0; }
+/* With no language to name, the bar is only the space above the code. */
+.md-code-bar:has(> .md-code-label:empty) { background:none; border-bottom:0; }
+.md-code-bar:has(> .md-code-label:empty) + .md-code { padding-top:0; }
 .md-code :is(.token.comment, .token.prolog, .token.doctype, .token.cdata) { color:var(--dim); font-style:italic; }
 .md-code :is(.token.keyword, .token.atrule, .token.selector, .token.tag) { color:var(--accent); }
 .md-code :is(.token.string, .token.char, .token.attr-value, .token.regex) { color:var(--green); }
@@ -88,6 +92,7 @@ a.md-anchor:focus-visible, [data-md-heading]:focus-visible {
 /* Mermaid contributes geometry/text only; its CSS and authored styles never
    enter the page. These rules follow the same light/dark tokens as markdown. */
 .md-mermaid { padding:12px; overflow:auto; background:var(--panel); }
+.md-mermaid > .md-code-bar { margin:-12px -12px 12px; }
 .md-mermaid > svg { display:block; width:100%; height:auto; color:var(--ink); font-family:var(--sans); }
 .md-mermaid svg :is(rect, circle, ellipse, polygon) { fill:var(--panel2); stroke:var(--ink2); }
 .md-mermaid svg :is(path, line, polyline) { fill:none; stroke:var(--ink2); }

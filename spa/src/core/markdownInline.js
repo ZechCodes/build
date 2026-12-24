@@ -3,7 +3,7 @@
 // Nothing here interprets arbitrary HTML. Complete generated elements are
 // protected before any subsequent reader sees their text or attributes.
 import { esc } from "./text.js";
-import { expandReferences } from "./markdownLinks.js";
+import { expandReferences, wordedReference } from "./markdownLinks.js";
 import { webLinks } from "./markdownWebLinks.js";
 
 // Both readers share the same protected-element grammar. Generated missing
@@ -147,8 +147,11 @@ function outsideComplete(html, transform) {
   return out + transform(html.slice(at));
 }
 
-export function inlineHtml(text, links, { footnote } = {}) {
-  const web = webLinks(literalsHtml(text), emphasisHtml);
+/** `hasHeading(address)` says whether the same text has the heading an address
+ *  like `#42` names; that heading is then what the link means, not the task. */
+export function inlineHtml(text, links, { footnote, hasHeading = () => false } = {}) {
+  const reference = (address, label, title) => (hasHeading(address) ? null : wordedReference(address, label, title, links));
+  const web = webLinks(literalsHtml(text), { formatLabel: emphasisHtml, reference });
   const notes = footnote ? outsideComplete(web, (run) => run.replace(/\[\^([A-Za-z0-9_-]+)\]/g, (raw, id) => footnote(id) || raw)) : web;
   const references = outsideComplete(notes, (prose) => expandReferences(prose, links));
   return emphasisHtml(references);

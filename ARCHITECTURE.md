@@ -7586,7 +7586,7 @@ Workspaces (`spa/src/views/projectWorkspaces.js`, mounted by
 `projectSettingsPage.js`), which lists named child workspaces only; its
 lifecycle, size, filtering, Done and Reclaim controls do not describe the
 original sources. `projectWorkspacesRoute` in `projectSettingsRoute.js` names
-that section for every caller, including the settings cog in the Agents menu, and
+that section for every caller, including Manage workspaces in the Agents menu, and
 `router.js` reads an old `/project/<id>/workspaces` link as the same place.
 Moving between workspaces stays in the Agents menu. The project has no synthetic workspace record. `projectRailState.js`
 remembers local returns by device/project, including the Changes source and
@@ -7607,11 +7607,11 @@ and the workspace or project that owns it. Finished workspaces stay folded, and 
 management stay with that project. A new agent starts from the agent icon with a
 +: beside the search it opens the Inbox's new-agent form (`inboxCreate.js`) on
 the project, which also offers a workspace, and on a workspace's row it opens a
-new chat there. Beside each workspace's name are its agent counts, foreground
-then background, which neither a search nor the checkbox changes. An agent's
-robot icon is its status: `agentStanding.js` reads it from the roster record, for
-this menu and the Agents overview, and the row says it in words only in its
-accessible name and tooltip.
+new chat there. At the end of each workspace's row, before its buttons, are its
+agent counts, foreground then background, which neither a search nor the
+checkbox changes. An agent's robot icon is its status: `agentStanding.js` reads
+it from the roster record, for this menu and the Agents overview, and the row
+says it in words only in its accessible name and tooltip.
 `agentMenuView.js` draws the rows, read from the cached rosters through
 `everyAgentRow`. The workspace actions menu
 targets the actual workspace in the route using its cached review capabilities.
@@ -7896,6 +7896,14 @@ all destinations. Unresolved references remain readable text. Existing task
 (`#42`, `#42/c/<id>`), file (`[[<workspace>:<path>#L10]]`) and whole-commit
 (`[[<workspace>:commit:<sha>]]`) forms retain their meaning.
 
+Every form is also an address for a link with words: `[words](#42/c/<id>)`,
+`[words](@agent:<id>)`, `[words]([[<workspace>:<path>]])`. `markdownWebLinks.js`
+reads the link and offers its address to `wordedReference` in
+`markdownLinks.js`, which resolves it like the bare form and keeps the author's
+words. A missing target marks the words as missing; while nothing can answer
+yet, the words stand alone. `[words](#42)` is the task unless the same document
+has a heading whose anchor is `42`. Plain previews show only the words.
+
 `[[<workspace>:commit:<sha>:<path>#L42]]` opens Changes with
 `?commit=<sha>&path=<path>&side=new&line=42`. `#old-L42` selects the old side;
 without an anchor it selects the file. SHA prefixes keep the existing 4–40 hex
@@ -8016,7 +8024,15 @@ Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
 download controls serve all three. Message role and connection status do not
-gate attachment display. `attachmentDownload.js` saves them: a chip in one
+gate attachment display. Until a picture or video is here, and whenever it will
+not be, one placeholder card stands for it (`mediaPlaceholder.js`): loading,
+waiting for the computer, or failed with a reason and a Retry, which a file that
+is gone leaves out. The phase comes from what the fetch answered, never from the
+connection, and each surface keeps it (`attachmentStates.js`) so a repaint draws
+the same card; held bytes show no card. `threadAttachments.js` wires the tiles,
+and `taskAttachmentTiles.js` owns a task's. The lightbox, Files, reviews and
+Markdown web images use the same card through `mediaCover.js`, which lays it
+over an `<img>` or `<video>` as its next sibling. `attachmentDownload.js` saves attachments: a chip in one
 press, and a posted picture or video from the lightbox's Download, which always
 means the item showing and drops a press the reader has moved on from. The
 lightbox offers Download only where its opener passes `downloadable`; a
@@ -9577,7 +9593,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
-| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css` |
+| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
@@ -9751,6 +9767,24 @@ settles both faces immediately.
 Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`
 limits page context to the conversation's own project and device.
+
+When the open chat is not of the open project or workspace, the side the reader
+is not on is greyed (#470). `mismatchShadeModel.js` says what belongs with what,
+from the cached feed and task lists:
+
+- a project agent, with its project's pages and every workspace in it;
+- a workspace agent, with its own workspace and its own project's pages;
+- a task, with its project's pages and the workspace of the agent assigned to it.
+
+Anything the records do not say yet counts as belonging. `focusedSide.js` holds
+which side the reader is on: the one last clicked, typed in or tabbed into, or
+the one they last asked for by opening a chat or moving the page. Hovering,
+scrolling, the Inbox list, menus and dialogs leave it alone. `mismatchShade.js`
+lays a shade over the other side and makes everything under it inert without
+unmounting it. The shade's buttons bring the two sides back in line; its note,
+and a press anywhere else on it, turn to the greyed side as it is. A change of
+page, chat and side is answered once, after the turn that made it. A phone, and a
+floating panel under 740 px, show one side at a time and are never greyed.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
@@ -9969,6 +10003,17 @@ A conversation sends a recording the same way, through `wireThreadComposer` and
 a `standalone` submission in `chatRepository.js`. That takes the files and the
 viewing context, and leaves the words and their secrets as the draft. Refused,
 it is kept as a failed message beside the draft, never put over it.
+
+### Copy buttons and code wrapping (#481)
+
+`copyButton.js` draws the copy buttons on code blocks, quotes and agents'
+messages and comments, and the wrap toggle on code. They are part of the render,
+so a repaint finds the same button and keeps its focus. A quote's or message's
+button carries the source it copies in one escaped attribute; code is read from
+its block at the press. `copyControls.js`, installed once at boot, answers every
+press from one document listener. `codeWrap.js` holds the wrap choice: one per
+device, in `localStorage`, mirrored on the root element for the stylesheet. A
+drawn Mermaid diagram hides its source and the source's buttons with it.
 
 ### Mermaid fences (#889)
 

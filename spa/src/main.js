@@ -27,6 +27,7 @@ import { installWindowControlsOverlay } from "./core/windowControlsOverlay.js";
 import { installMarkdownNavigation } from "./core/markdownNavigation.js";
 import { installMarkdownTableFocus } from "./core/markdownTableFocus.js";
 import { installMarkdownMermaid } from "./core/markdownMermaid.js";
+import { installCopyControls } from "./core/copyControls.js";
 import { installMarkdownImages } from "./core/markdownImages.js";
 import { configureHttpManifest, restoreHttpConnections } from "./core/httpConnections.js";
 import { mountHostedTransportNotice } from "./core/hostedTransportNotice.js";
@@ -43,6 +44,7 @@ installWindowControlsOverlay();
 installMarkdownNavigation();
 installMarkdownTableFocus();
 installMarkdownImages();
+installCopyControls();
 installMarkdownMermaid();
 
 // Before anything renders: index.html's inline stamp beat the first paint, this

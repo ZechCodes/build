@@ -304,7 +304,7 @@ for (const surface of SURFACES) {
       await chip.click();
       await page.getByRole("alert").getByText("Could not download voice note.m4a").waitFor();
       await tile(0).click();
-      await dialog.getByRole("alert").getByText("This attachment could not be loaded.").waitFor();
+      await dialog.getByRole("alert").getByText("Could not be loaded").waitFor();
       await download.click();
       await dialog.getByRole("alert").waitFor();
       await page.keyboard.press("Escape");

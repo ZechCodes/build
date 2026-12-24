@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import { markdownHtml } from "../src/core/markdown.js";
+import { codeBlockHtml, markdownWithoutButtons } from "./markdownWithoutButtons.js";
 
 const RULE = '<hr class="md-rule">';
 
@@ -59,8 +60,8 @@ describe("a thematic break", () => {
   });
 
   it("is drawn inside a quote", () => {
-    expect(markdownHtml("> one\n>\n> ---\n> two")).toBe(`<blockquote class="md-quote"><p>one</p>${RULE}<p>two</p></blockquote>`);
-    expect(markdownHtml("> one\n> ***\n> two")).toBe(`<blockquote class="md-quote"><p>one</p>${RULE}<p>two</p></blockquote>`);
+    expect(markdownWithoutButtons("> one\n>\n> ---\n> two")).toBe(`<blockquote class="md-quote"><p>one</p>${RULE}<p>two</p></blockquote>`);
+    expect(markdownWithoutButtons("> one\n> ***\n> two")).toBe(`<blockquote class="md-quote"><p>one</p>${RULE}<p>two</p></blockquote>`);
   });
 
   it("is drawn inside a list item, on the item's line or under it", () => {
@@ -69,7 +70,7 @@ describe("a thematic break", () => {
   });
 
   it("is left alone inside a fence and a code span", () => {
-    expect(markdownHtml("```\n---\n```")).toBe('<pre class="md-code"><code>---\n</code></pre>');
+    expect(markdownWithoutButtons("```\n---\n```")).toBe(codeBlockHtml("---\n"));
     expect(markdownHtml("`---`")).toBe("<p><code>---</code></p>");
   });
 
@@ -106,7 +107,7 @@ describe("a setext heading", () => {
   });
 
   it("is read inside a quote and a list item", () => {
-    expect(markdownHtml("> Title\n> ===")).toBe('<div class="md-document"><blockquote class="md-quote"><h1 data-md-heading="title">Title</h1></blockquote></div>');
+    expect(markdownWithoutButtons("> Title\n> ===")).toBe('<div class="md-document"><blockquote class="md-quote"><h1 data-md-heading="title">Title</h1></blockquote></div>');
     expect(markdownHtml("- Title\n  ---")).toBe('<div class="md-document"><ul><li><h2 data-md-heading="title">Title</h2></li></ul></div>');
   });
 

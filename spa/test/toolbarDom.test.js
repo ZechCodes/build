@@ -463,6 +463,7 @@ describe("the workspace toolbar", () => {
     const manage = workspaces.querySelector("[data-manage-workspaces]");
     expect(manage.hidden).toBe(false);
     expect([manage.getAttribute("aria-label"), manage.title, manage.textContent.trim()]).toEqual(["Manage workspaces", "Manage workspaces", ""]);
+    expect(manage.querySelector("svg").classList).toContain("lucide-monitor-cog");
     expect(manage.parentElement).toBe(workspaces.querySelector("[data-background-agents]").closest(".tbmenu-foot"));
   });
 
@@ -1336,7 +1337,7 @@ describe("the agents in the menu", () => {
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))
       .toEqual([["", "Open workspace payment-work"], ["", "Open workspace busy"], ["", "Open workspace hidden"]]);
     expect(groupedRows(".tb-workspace-group").map((row) => row.textContent.replace(/\s+/g, " ").trim()))
-      .toEqual(["payment-work1 Current", "busy11", "hidden01"]);
+      .toEqual(["payment-work Current 1", "busy 11", "hidden 01"]);
     expect(agentRow("Builder").textContent.replace(/\s+/g, " ").trim()).toBe("Builder 2");
     expect(agentRow("Builder").querySelector(".badge").textContent).toBe("2");
   });

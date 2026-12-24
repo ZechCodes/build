@@ -136,10 +136,8 @@ describe("a repaint that resolves the same conversation", () => {
     const { element } = scroller();
     paintThreadKeepingPlace(element, paintInto(element, thread));
     wireThreadAttachments(element, async () => ({ mime: "image/png", content_b64: "AAAA" }));
-    await Promise.resolve();
-    await Promise.resolve();
     const picture = element.querySelector("img.thread-attachment-image");
-    expect(picture.getAttribute("src")).toMatch(/^blob:/);
+    await vi.waitFor(() => expect(picture.getAttribute("src")).toMatch(/^blob:/));
 
     const records = mutationsDuring(element, () => {
       paintThreadKeepingPlace(element, paintInto(element, thread));
@@ -177,10 +175,8 @@ describe("a repaint that resolves the same conversation", () => {
     };
     paintThreadKeepingPlace(element, paint);
     wireThreadAttachments(element, refuse, threadState);
-    await Promise.resolve();
-    await Promise.resolve();
     const figure = element.querySelector(".thread-attachment-figure");
-    expect(figure.classList.contains("unavailable")).toBe(true);
+    await vi.waitFor(() => expect(figure.classList.contains("unavailable")).toBe(true));
 
     const records = mutationsDuring(element, () => {
       paintThreadKeepingPlace(element, paint);
@@ -206,12 +202,11 @@ describe("a repaint that resolves the same conversation", () => {
     document.body.append(first, second);
     first.innerHTML = threadHtml(thread, { threadState: firstScope });
     wireThreadAttachments(first, async () => { throw new Error("missing on a"); }, firstScope);
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() =>
+      expect(first.querySelector(".thread-attachment-figure").classList.contains("unavailable")).toBe(true));
 
     second.innerHTML = threadHtml(thread, { threadState: secondScope });
 
-    expect(first.querySelector(".thread-attachment-figure").classList.contains("unavailable")).toBe(true);
     expect(second.querySelector(".thread-attachment-figure").classList.contains("unavailable")).toBe(false);
   });
 });
@@ -442,7 +437,7 @@ describe("the rail's ticks on an unchanged conversation", () => {
     observer.disconnect();
 
     expect(trial.map(describeRecord)).toEqual([]);
-    expect(records.map(describeRecord)).toEqual(["characterData on #text."]);
+    expect(records.map(describeRecord)).toEqual(["attributes data-copy-text on BUTTON.copy-button message-copy", "characterData on #text."]);
     expect(writes).toEqual([]);
     expect(top).toBe(180);
   });

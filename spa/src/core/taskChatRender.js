@@ -9,6 +9,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { esc } from "./text.js";
@@ -118,7 +119,7 @@ function commentHeadHtml(item, context) {
     : taskAvatarHtml(item.actor, context);
   return `<div class="task-entry-head">
     <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
-    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : chatTimeHtml(item.row.at, context.now)}${commentCopyButtonHtml(item.row)}
   </div>`;
 }
 
@@ -134,7 +135,7 @@ const bodyHtml = (row, context) =>
   `<div class="task-chat-body task-comment-body markdown">${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(row.body, {
     place: { deviceId: context.deviceId, projectId: context.projectId }, identities: context.identities,
     taskLabelScope: JSON.stringify([context.deviceId, context.projectId, "chat", row.key]),
-  })}</div>${attachmentListHtml(row.attachments, { className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
+  })}</div>${attachmentListHtml(row.attachments, { stateOf: context.stateOf, className: "task-chat-attachments" })}${taskCommentSecretsHtml(row, context.taskSecrets)}`;
 
 const questionHtml = (row, context) => `<div class="task-chat-question">
     <p class="task-chat-question-label">Question for you</p>

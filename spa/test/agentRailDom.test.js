@@ -793,7 +793,7 @@ describe("the conversation panel's pin", () => {
     expect(sharedCss).toMatch(/\.composer-glass > \.composer-dropmask \{ position:absolute; inset:0; z-index:2; \}/);
   });
 
-  it("shares the clearer glass values across the header, composer, and activity pill", () => {
+  it("shares the clearer glass values across the header and composer, and keeps the activity pill solid", () => {
     expect(shellCss).toMatch(/--chat-glass-opacity:72%;/);
     expect(shellCss).toMatch(/--chat-glass-blur:6px;/);
     const glassTint = /color-mix\(in srgb, var\(--panel\) var\(--chat-glass-opacity\), transparent\)/g;
@@ -801,8 +801,8 @@ describe("the conversation panel's pin", () => {
     expect(shellCss.match(glassTint)).toHaveLength(1);
     expect(shellCss.match(glassBlur)).toHaveLength(2);
     const pill = panelsCss.match(/\.floating-panels-bar \{[^}]*\}/)?.[0];
-    expect(pill).toMatch(/var\(--chat-glass-opacity, 72%\), transparent\)/);
-    expect(pill?.match(/backdrop-filter:blur\(var\(--chat-glass-blur, 6px\)\)/g)).toHaveLength(2);
+    expect(pill).toMatch(/background:var\(--raised, var\(--panel2\)\);/);
+    expect(pill).not.toMatch(/backdrop-filter|transparent/);
     const composerSurface = sharedCss.match(/\.composer-glass::before \{[^}]*\}/)?.[0];
     expect(composerSurface?.match(glassTint)).toHaveLength(1);
     expect(composerSurface?.match(glassBlur)).toHaveLength(2);

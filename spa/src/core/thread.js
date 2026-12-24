@@ -1,4 +1,5 @@
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
+import { messageCopyButtonHtml } from "./copyButton.js";
 import { agentName } from "./agentName.js";
 import { isAgentMessage } from "./unreadAnchor.js";
 import { esc } from "./text.js";
@@ -36,20 +37,17 @@ import { ICON_CHECK } from "./icons.js";
 import {
   deliveryIssueHeadHtml, hasDeliveryIssue, isUnconfirmedRecording, unconfirmedRecordingActionsHtml, undeliveredPostActionsHtml,
 } from "./undeliveredPost.js";
-import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
-import { wireDownloadChip } from "./attachmentDownload.js";
-import { attachmentListHtml, isMediaAttachment } from "./attachmentTiles.js";
+import { createAttachmentStates } from "./attachmentStates.js";
+import { attachmentListHtml } from "./attachmentTiles.js";
+import { wireAttachmentTiles } from "./threadAttachments.js";
 import { setMotionRowHtml } from "./motion.js";
 import { setAttr } from "../dom.js";
 import { taskCardHtml } from "./trackerMessageCard.js";
 import { taskActionLineHtml, taskActionLineText } from "./trackerActionLine.js";
 import { chatTaskNoticeOf, noticeLineText, taskNoticeLineHtml } from "./trackerNotice.js";
 import { threadTaskEvents } from "./threadTaskEvents.js";
-import { isTransientTransportError } from "./transientRead.js";
-import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeSummary, noticeHasMore } from "./buildNoticeLine.js";
-import { attachMediaSource, createMediaBody } from "./mediaBlob.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatTimeHtml, chatUnreadDividerHtml,
@@ -511,41 +509,11 @@ function linksHtml(links) {
   return `<div class="thread-references">${shown.map(linkChipHtml).join("")}</div>`;
 }
 
-/// Attachment bytes already fetched, keyed by path — and `null` for a path the
-/// bridge would not give up.
-///
-/// Safe to hold forever within a session: an attachment is content-addressed
-/// and immutable, so a path always means the same bytes. Worth holding, because
-/// the surfaces re-render the whole timeline on every poll and a conversation
-/// full of screenshots would otherwise re-fetch all of them every second and a
-/// half. Bounded so a long session cannot grow without limit.
-///
-/// The renderer reads the failures, so a picture that will not come says the
-/// same thing on every render. The bytes stay out of the markup — a screenshot
-/// is megabytes, and re-serialising it into the timeline string 37 times a
-/// minute would cost more than it saves. The picture on the page keeps them:
-/// `patchElement` leaves a loaded `<img>` its `src`.
-const ATTACHMENT_CACHE_MAX = 40;
-
 /** UI state owned by one canonical conversation inside one application/device
  * repository. Keeping these maps behind an instance prevents equal attachment
  * paths and offer ids in unrelated scopes from becoming the same browser state. */
 export function createThreadState({ ownerId = "" } = {}) {
-  const attachmentBodies = new Map();
-  const pendingAttachmentLoads = new Map();
-  /// Paths whose fetch died on the wire rather than being refused (#30).
-  ///
-  /// Three states, not two: held bytes, a refusal that is final, and this — a
-  /// request that was never answered because nothing carried it. Remembering
-  /// this one as a refusal is how a user's 789 KB screenshot read "unavailable"
-  /// for the rest of the tab's life over a path that came back twenty seconds
-  /// later, with a hard refresh as the only cure. Remembering nothing at all is
-  /// not the answer either: the timeline repaints every second and a half, and a
-  /// dead window is a minute of re-asking a wire that is not there.
-  ///
-  /// So it is held, the figure keeps saying "loading", and the set is emptied
-  /// when the device reconnects.
-  const deferredAttachments = new Set();
+  const attachments = createAttachmentStates();
   const pendingChoices = new Map();
   const sendingChoices = new Set();
   const openSentMessages = new Set();
@@ -556,52 +524,7 @@ export function createThreadState({ ownerId = "" } = {}) {
   return Object.freeze({
     ownerId,
     active: () => live,
-    attachment: (path) => attachmentBodies.get(path),
-    rememberAttachment(path, body) {
-      if (!live) return;
-      deferredAttachments.delete(path);
-      if (attachmentBodies.size >= ATTACHMENT_CACHE_MAX) {
-        attachmentBodies.delete(attachmentBodies.keys().next().value);
-      }
-      attachmentBodies.set(path, body);
-    },
-
-    /// This fetch was never answered because nothing was carrying it. Held
-    /// rather than remembered as a refusal, and asked again after the reconnect.
-    deferAttachment(path) {
-      if (live) deferredAttachments.add(path);
-    },
-
-    /// Whether this path is waiting on a wire rather than settled either way.
-    /// The renderer reads it to keep drawing "loading", and the wiring reads it
-    /// to leave the path alone until there is a session worth asking.
-    attachmentDeferred: (path) => deferredAttachments.has(path),
-
-    /// The device is back: everything a dead path cost is worth asking for
-    /// again. Only the deferrals go — held bytes are content-addressed and
-    /// immutable, and a real refusal is still a refusal.
-    retryDeferredAttachments() {
-      const waiting = [...deferredAttachments];
-      deferredAttachments.clear();
-      return waiting;
-    },
-    loadAttachment(path, load) {
-      if (attachmentBodies.has(path)) return Promise.resolve(attachmentBodies.get(path));
-      const held = pendingAttachmentLoads.get(path);
-      if (held) return held;
-      let pending;
-      try {
-        pending = Promise.resolve(load());
-      } catch (error) {
-        pending = Promise.reject(error);
-      }
-      pendingAttachmentLoads.set(path, pending);
-      const settled = () => {
-        if (pendingAttachmentLoads.get(path) === pending) pendingAttachmentLoads.delete(path);
-      };
-      pending.then(settled, settled);
-      return pending;
-    },
+    ...attachments,
     sentIsOpen: (key) => openSentMessages.has(key),
     openSentMessage(key, open) {
       if (!live) return;
@@ -638,9 +561,7 @@ export function createThreadState({ ownerId = "" } = {}) {
     },
     dispose() {
       live = false;
-      attachmentBodies.clear();
-      pendingAttachmentLoads.clear();
-      deferredAttachments.clear();
+      attachments.disposeAttachments();
       pendingChoices.clear();
       sendingChoices.clear();
       openSentMessages.clear();
@@ -658,20 +579,10 @@ export function createThreadState({ ownerId = "" } = {}) {
 /// downloads, since the browser has nothing useful to do with a tarball.
 ///
 /// `src` is left empty here and filled by [`wireThreadAttachments`] — the
-/// timeline is a string, and the bytes are a round trip away. A picture already
-/// asked for and refused is drawn as refused, so that a repaint of the same
-/// conversation is the same markup down to the class.
-function attachmentsHtml(attachments, threadState) {
-  // Three states, and the caption says which: nothing (it is coming or it is
-  // here), refused (it is not coming), and waiting on a wire that is not there
-  // — which is a picture still loading, not a picture gone.
-  const stateOf = (attachment) => {
-    if (!isMediaAttachment(attachment.mime)) return "";
-    if (threadState.attachment(attachment.path) === null) return " unavailable";
-    return threadState.attachmentDeferred?.(attachment.path) ? " waiting" : "";
-  };
-  return attachmentListHtml(attachments, { stateOf });
-}
+/// timeline is a string, and the bytes are a round trip away. What each fetch
+/// answered is in the thread state, so a repaint of the same conversation is
+/// the same markup down to the placeholder a picture stands behind.
+const attachmentsHtml = (attachments, threadState) => attachmentListHtml(attachments, { stateOf: threadState.tileState });
 
 function messageAttachmentsHtml(message, threadState) {
   if (!message.retired_post_thread_id) return attachmentsHtml(message.attachments, threadState);
@@ -1000,9 +911,7 @@ function handedTaskHtml(message, context) {
 /// task, so drawing the body whole would say the task twice; only the part
 /// after the prose is the sender's own words. A body that does not start
 /// with the prose (an older bridge, a different shape) is drawn whole.
-function bodyBeyondTask(message) {
-  const envelope = message.from_task;
-  const body = String(message.body || "");
+function bodyBeyondTask(body, envelope) {
   if (!envelope) return body;
   const taskBody = String(envelope.body || "").trim();
   const prose = `#${envelope.number ?? ""} ${envelope.title || ""}${taskBody ? `\n\n${taskBody}` : ""}`;
@@ -1011,7 +920,8 @@ function bodyBeyondTask(message) {
 
 function messageCardHtml(message, agentLabel, context) {
   const { live, offer, threadState } = context;
-  const body = bodyBeyondTask(message);
+  const written = String(message.body || "");
+  const body = bodyBeyondTask(written, message.from_task);
   // `done` is message metadata, not a presentation type: on a thread written
   // before outcomes were message statuses it flags the send that followed the
   // timeline's done event, and such a message renders like every other one.
@@ -1019,7 +929,7 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `
+  return `${isReaderMessage(message) ? "" : messageCopyButtonHtml(written)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
       ${anchorLabel(message.anchor)}
@@ -1125,7 +1035,7 @@ function sentMessageHtml(message, { place, threadState, agentModels }) {
       ${timeHtml(message.created_at)}
     </div>
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
-    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
+    <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${messageCopyButtonHtml(body)}${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
     </div>
   </article>`;
@@ -2932,127 +2842,9 @@ export function wireThreadArrivals(root, threadState = createThreadState()) {
   });
 }
 
-/// How big a video may be and still be fetched only to draw its first frame
-/// on the tile: one read's worth, which is every file a user can upload.
-const VIDEO_THUMBNAIL_MAX_BYTES = 5 * 1_048_576;
-
-export function wireThreadAttachments(root, load, threadState = createThreadState()) {
-  if (!root) return;
-  const attachmentFor = (path) => {
-    const held = threadState.attachment(path);
-    if (held) return Promise.resolve(held);
-    return threadState.loadAttachment(path, async () => {
-      const attachment = await load(path);
-      const body = createMediaBody(attachment.pages || [attachment.content_b64 || ""], attachment.mime, attachment.onBlob);
-      const value = { mime: attachment.mime, size: attachment.size, body };
-      threadState.rememberAttachment(path, value);
-      return value;
-    });
-  };
-
-  /// Which of the two failures this was, and what the reader is shown for it.
-  ///
-  /// A bridge that refused the path is final: the figure says so, the refusal is
-  /// remembered, and no repaint asks again — the bytes are not coming. A wire
-  /// that was not there refused nothing; the request never arrived anywhere, so
-  /// the figure keeps saying "loading" and the path is asked for again once the
-  /// device is back (#30). Telling them apart is the one rule
-  /// core/transientRead.js owns, because a second reading of it would be a
-  /// second answer about the same failure.
-  const failedToLoad = (path, element, error) => {
-    const figure = element?.closest(".thread-attachment-figure");
-    const transient = isTransientTransportError(error);
-    // Recorded, because "my attachments show unavailable" was half of the report
-    // this came from and the answer turns entirely on which of the two this was.
-    // A figure the reader says is wrong is then one line in Settings →
-    // Diagnostics: what the fetch was refused with, and what that was read as.
-    recordConnectionDiagnostic(threadState.ownerId || "attachments", "attachment-failed", {
-      state: transient ? "deferred" : "refused",
-      refusal: (error && error.message) || String(error || ""),
-    });
-    if (transient) {
-      threadState.deferAttachment(path);
-      figure?.classList.add("waiting");
-      return;
-    }
-    threadState.rememberAttachment(path, null);
-    figure?.classList.add("unavailable");
-  };
-
-  const fill = (element) => {
-    const path = element.dataset.attachmentPath;
-    // A picture already showing, one already asked for and refused, and one
-    // waiting on a wire that is not there are all settled for now: asking again
-    // on every poll would be a request a second and a half for bytes that are
-    // not coming back on this render.
-    if (!path || element.getAttribute("src") || threadState.attachment(path) === null) return;
-    if (threadState.attachmentDeferred(path)) return;
-    // Bytes already held are set now, not a promise later: a tile repainted
-    // with an empty source has no height for a frame, and the scroller it sits
-    // in clamps and jumps (#153).
-    const held = threadState.attachment(path);
-    if (held) {
-      attachMediaSource(element, held.body, held.mime);
-      return;
-    }
-    attachmentFor(path).then(
-      (attachment) => {
-        if (element.isConnected) attachMediaSource(element, attachment.body, attachment.mime);
-      },
-      (error) => failedToLoad(path, element, error),
-    );
-  };
-  root.querySelectorAll("img.thread-attachment-image").forEach(fill);
-  // A video's tile is its first frame, but a thumbnail is not worth a
-  // recording's worth of pieces: one past the cap keeps its play mark until it
-  // is opened, and wears the frame from then on because the bytes are held.
-  root.querySelectorAll("video.thread-attachment-video").forEach((video) => {
-    const small = Number(video.dataset.attachmentSize) <= VIDEO_THUMBNAIL_MAX_BYTES;
-    if (small || threadState.attachment(video.dataset.attachmentPath)) fill(video);
-  });
-
-  /// One tile as the lightbox shows it. The source is the thumbnail's own
-  /// address when it has one, and a fetch — which also fills the thumbnail —
-  /// when it does not.
-  const lightboxItem = (preview) => {
-    const path = preview.dataset.attachmentPath;
-    const thumbnail = preview.querySelector("[data-attachment-path]");
-    return {
-      trigger: preview,
-      path,
-      kind: preview.dataset.attachmentKind === "video" ? "video" : "image",
-      name: preview.closest("figure")?.querySelector(".thread-attachment-name")?.textContent || "",
-      source: async () => {
-        const held = threadState.attachment(path);
-        if (held) return held;
-        try {
-          const attachment = await attachmentFor(path);
-          if (attachment && thumbnail?.isConnected) attachMediaSource(thumbnail, attachment.body, attachment.mime);
-          return attachment;
-        } catch (error) {
-          failedToLoad(path, thumbnail, error);
-          throw error;
-        }
-      },
-    };
-  };
-
-  /// The arrows move through the list the pressed tile is in — one message's
-  /// files, one comment's — and nothing past it.
-  const openFrom = (preview) => {
-    const list = preview.closest(".thread-attachments");
-    const previews = list ? [...list.querySelectorAll("button.thread-attachment-preview")] : [preview];
-    openAttachmentLightbox(previews.map(lightboxItem), Math.max(0, previews.indexOf(preview)), {
-      ...threadState.ownerId, downloadable: true,
-    });
-  };
-  root.querySelectorAll("button.thread-attachment-preview").forEach((preview) => {
-    preview.onclick = () => openFrom(preview);
-  });
-
-  root.querySelectorAll("button.thread-attachment").forEach((chip) => {
-    wireDownloadChip(chip, { read: attachmentFor, active: threadState.active });
-  });
+/// Fill and open the attachment tiles under `root` (core/threadAttachments.js).
+export function wireThreadAttachments(root, load, threadState = createThreadState(), options = {}) {
+  wireAttachmentTiles(root, load, threadState, options);
 }
 
 /// Whether a press is the browser's rather than the app's. A middle click, or

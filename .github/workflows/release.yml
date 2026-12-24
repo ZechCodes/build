@@ -38,6 +38,9 @@ permissions:
   id-token: write
 
 env:
+  # An exact release, so a new Rust can't fail a run nothing of ours changed.
+  # Every workflow names the same one; raise them together.
+  RUST_VERSION: "1.101.0"
   # macOS tar writes an `._name` AppleDouble entry beside any file carrying
   # extended attributes. A release tarball holds exactly one entry, so turn
   # that off everywhere rather than on the two runners where it bites.
@@ -186,6 +189,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: ${{ matrix.target }}
 
       - name: Cache cargo

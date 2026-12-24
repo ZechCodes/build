@@ -30,6 +30,7 @@ import {
 } from "./icons.js";
 import { menuButtonMarkup, mountMenuIfChanged } from "./splitButton.js";
 import { setMotionRowHtml } from "./motion.js";
+import { undecodableMedia } from "./mediaPlaceholder.js";
 import { openAttachmentPopover, openAttachmentPreview, opensPreview } from "./composerAttachmentPopover.js";
 import { composerExpansionOf } from "./composerExpansion.js";
 import { mountComposerSettings } from "./composerSettings.js";
@@ -127,18 +128,26 @@ const CHIP_NOTES = {
 /// upload stands.
 export const attachmentNote = (entry) => (CHIP_NOTES[entry.status] || CHIP_NOTES.ready)(entry);
 
+/// Drafted pictures whose bytes the browser could not read. Their tiles wear a
+/// picture's glyph, and the preview they open is the placeholder card.
+const undecodable = new WeakSet();
+
+const thumbnailHtml = (entry) => (isImageAttachment(entry.mime) && entry.dataUrl && !undecodable.has(entry)
+  ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
+  : attachmentGlyphHtml(entry.name, entry.mime, "composer-chip-glyph"));
+
+const tileNote = (entry) => (undecodable.has(entry)
+  ? `${attachmentNote(entry)}, ${undecodableMedia("image").reason}` : attachmentNote(entry));
+
 /// A file as one small tile, so ten still fit in one row. A press previews a
 /// picture, and its Remove is in the preview. Any other file keeps its name and
 /// actions in the popover it opens (core/composerAttachmentPopover.js).
 const chipHtml = (entry, index) => {
   if (isSecretPlaceholder(entry)) return secretPlaceholderHtml(entry, index);
   const direct = opensPreview(entry);
-  const picture = isImageAttachment(entry.mime) && entry.dataUrl
-    ? `<img class="composer-chip-thumb" src="${esc(entry.dataUrl)}" alt="">`
-    : attachmentGlyphHtml(entry.name, entry.mime, "composer-chip-glyph");
-  const label = `${direct ? "Preview " : ""}${entry.name}, ${attachmentNote(entry)}`;
+  const label = `${direct ? "Preview " : ""}${entry.name}, ${tileNote(entry)}`;
   return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
-    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${picture}</button>`;
+    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${thumbnailHtml(entry)}</button>`;
 };
 
 const secretPlaceholderHtml = (entry, index) => {
@@ -457,6 +466,8 @@ export function mountComposerAttachments(root, {
     tray.querySelectorAll(":scope > .composer-chip[data-index]").forEach((tile) => {
       const entry = entries[Number(tile.dataset.index)];
       tile.onclick = () => (popover ? popover.close(true) : showEntry(tile, entry));
+      const thumbnail = tile.querySelector(".composer-chip-thumb");
+      if (thumbnail) thumbnail.onerror = () => { undecodable.add(entry); render(); };
     });
     wireExtraChips(tray);
     onChange();

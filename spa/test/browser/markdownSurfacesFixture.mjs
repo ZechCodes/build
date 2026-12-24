@@ -37,7 +37,7 @@ export async function mountAgentMarkdown(page, basePath, theme) {
   await configure(page, basePath, theme);
 }
 
-export async function mountTaskMarkdown(page, basePath, theme) {
+export async function mountTaskMarkdown(page, basePath, theme, body = REPORT) {
   await mountLayout(page, '<div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div>', {
     basePath, styles: `@import url("${basePath}src/styles/tasks.css"); @import url("${basePath}src/styles/surfaces.css");
       html,body{height:100%;margin:0}body{display:block}#tabbody{height:100%}`,
@@ -60,8 +60,8 @@ export async function mountTaskMarkdown(page, basePath, theme) {
       feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: () => new Promise(() => {}),
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
-  }, { task, body: REPORT });
-  await page.locator(".task-comment-body .mdtable").waitFor();
+  }, { task, body });
+  await page.locator(".task-comment-body > *").first().waitFor();
   await configure(page, basePath, theme);
 }
 

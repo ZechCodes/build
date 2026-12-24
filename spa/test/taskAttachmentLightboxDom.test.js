@@ -234,8 +234,8 @@ describe("the lightbox on a task", () => {
     const clip = bodyList().querySelectorAll("button.thread-attachment-preview")[1];
     await vi.waitFor(() => expect(clip.closest("figure").classList.contains("unavailable")).toBe(true));
     clip.click();
-    await vi.waitFor(() => expect(lightbox()?.querySelector(".thread-lightbox-note")?.textContent)
-      .toBe("This attachment could not be loaded."));
+    await vi.waitFor(() => expect(lightbox()?.querySelector(".media-card-state")?.textContent)
+      .toBe("This file no longer exists"));
   });
 });
 

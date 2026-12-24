@@ -10,6 +10,8 @@
 //     http(s) address must say `//` and a host; `//host` and relative
 //     paths are refused. Explicit local heading fragments have their own
 //     narrow grammar in markdownAnchors.js.
+//   - An address that is a Build reference (#483) is offered to the caller's
+//     `reference` reader first: core/markdownLinks.js decides where it goes.
 //   - A refused link is the words the agent typed, escaped, not a link.
 //   - The href and title are unescaped from the line and escaped again for
 //     their attribute; the label is the line's own escaped markup.
@@ -76,7 +78,13 @@ function anchor(href, label, title) {
   return `<a class="${WEB_LINK_CLASS}" href="${esc(href)}" target="_blank" rel="noopener noreferrer nofollow"${titleAttr}>${label || esc(href)}</a>`;
 }
 
-function explicitAnchor(href, label, title, formatLabel) {
+/** One explicit link, or null when its address is refused. `destination` is
+ *  as written, escaped; `readers` are what `webLinks` was given. */
+function explicitAnchor(destination, label, { formatLabel, reference }) {
+  const href = unesc(destination.url);
+  const title = unesc(destination.title);
+  const referred = reference?.(destination.url, formatLabel(label), title);
+  if (referred) return referred;
   if (localFragment(href)) {
     const titleAttr = title ? ` title="${esc(title)}"` : "";
     return `<a class="md-anchor" href="${esc(href)}"${titleAttr}>${formatLabel(label) || esc(href)}</a>`;
@@ -98,9 +106,17 @@ const TITLE_QUOTES = ["&quot;", "&#39;"];
 /// and `<` is the renderer's own tag.
 const STOPS = new Set(["[", "]", "<"]);
 
-/** An address starting at `at`: characters up to whitespace or the `)` that
- *  balances, parentheses inside kept when they pair. */
+/// A `[[…]]` reference as an address, whole: the one address that may hold
+/// brackets, spaces and unpaired parentheses.
+const BRACKETED_ADDRESS = /\[\[[^[\]<]+\]\]/y;
+
+/** An address starting at `at`: a bracketed reference, or characters up to
+ *  whitespace or the `)` that balances, parentheses inside kept when they
+ *  pair. */
 function readAddress(html, at) {
+  BRACKETED_ADDRESS.lastIndex = at;
+  const bracketed = BRACKETED_ADDRESS.exec(html);
+  if (bracketed) return { url: bracketed[0], end: at + bracketed[0].length };
   let depth = 0;
   let index = at;
   for (; index < html.length; index += 1) {
@@ -150,19 +166,19 @@ function pastCode(html, at) {
 /** The explicit `[![alt](image)](link)` production reuses both destination
  * readers. Consuming its outer end prevents already copied text or targets
  * from being scanned again. Other nested bracket syntax stays unchanged. */
-function enclosingImageLink(html, span, copied) {
+function enclosingImageLink(html, span, { copied, readers }) {
   const start = span.start - 1;
   if (start < copied || html[start] !== "[" || !html.startsWith("](", span.end)) return span;
   const destination = readDestination(html, span.end + 2);
   if (!destination) return span;
-  const markup = explicitAnchor(unesc(destination.url), span.markup, unesc(destination.title), (label) => label);
+  const markup = explicitAnchor(destination, span.markup, { ...readers, formatLabel: (label) => label });
   return markup ? { start, end: destination.end, markup } : span;
 }
 
-function linkMarkup(url, label, title, isImage, formatLabel) {
-  if (!isImage) return explicitAnchor(url, label, title, formatLabel);
-  const source = safeImageSrc(url);
-  return source ? image(source, label, title).markup : null;
+function linkMarkup(destination, label, isImage, readers) {
+  if (!isImage) return explicitAnchor(destination, label, readers);
+  const source = safeImageSrc(unesc(destination.url));
+  return source ? image(source, label, unesc(destination.title)).markup : null;
 }
 
 /** The link whose label closes at `close`, written to `state` — or nothing,
@@ -171,9 +187,9 @@ function writeLink(html, close, destination, state) {
   const isImage = html[state.opener - 1] === "!";
   const start = state.opener - Number(isImage);
   const label = html.slice(state.opener + 1, close);
-  const markup = linkMarkup(unesc(destination.url), label, unesc(destination.title), isImage, state.formatLabel);
+  const markup = linkMarkup(destination, label, isImage, state.readers);
   const imageSpan = { start, end: destination.end, markup: markup ?? html.slice(start, destination.end) };
-  const span = isImage ? enclosingImageLink(html, imageSpan, state.copied) : imageSpan;
+  const span = isImage ? enclosingImageLink(html, imageSpan, state) : imageSpan;
   state.out += html.slice(state.copied, span.start) + span.markup;
   state.copied = span.end;
   return span.end;
@@ -203,8 +219,8 @@ function readAt(html, index, state) {
 
 /** Every `[label](address)` in one line of escaped HTML made a link, and
  *  every refused one left as written. */
-function inlineLinks(html, formatLabel) {
-  const state = { out: "", copied: 0, opener: -1, formatLabel };
+function inlineLinks(html, readers) {
+  const state = { out: "", copied: 0, opener: -1, readers };
   for (let index = 0; index < html.length; ) index = readAt(html, index, state);
   return state.out + html.slice(state.copied);
 }
@@ -231,8 +247,9 @@ function withoutTrailing(url) {
   return url.slice(0, end);
 }
 
-/// Stretches a bare address is never read in: a code span, and a link.
-const LITERAL = /<code>[\s\S]*?<\/code>|<kbd>[^<]*<\/kbd>|<a\b[^>]*>[\s\S]*?<\/a>|<img\b[^>]*>|<button\b[^>]*>[\s\S]*?<\/button>|!?\[[^[\]]*\]\([^()[\]]*(?:\([^()[\]]*\)[^()[\]]*)*\)/g;
+/// Stretches a bare address is never read in: a code span, a link, and the
+/// words of a reference that goes nowhere.
+const LITERAL = /<code>[\s\S]*?<\/code>|<kbd>[^<]*<\/kbd>|<a\b[^>]*>[\s\S]*?<\/a>|<span\b[^>]*>[\s\S]*?<\/span>|<img\b[^>]*>|<button\b[^>]*>[\s\S]*?<\/button>|!?\[[^[\]]*\]\([^()[\]]*(?:\([^()[\]]*\)[^()[\]]*)*\)/g;
 
 /** Every bare address in one stretch of prose made a link. */
 const bareLinksIn = (text) =>
@@ -268,7 +285,11 @@ function angleLinks(html) {
 /**
  * Web links in one line of escaped HTML: inline links first, so a bare address
  * that is an inline link's label or address is not linked again.
+ *
+ * `formatLabel` finishes a label's own markup. `reference(address, label,
+ * title)` answers the markup for an address that means something in Build, or
+ * null to have it read as a web address or a heading.
  */
-export function webLinks(html, formatLabel = (label) => label) {
-  return html ? bareLinks(outsideLiterals(inlineLinks(html, formatLabel), angleLinks)) : html;
+export function webLinks(html, { formatLabel = (label) => label, reference = null } = {}) {
+  return html ? bareLinks(outsideLiterals(inlineLinks(html, { formatLabel, reference }), angleLinks)) : html;
 }

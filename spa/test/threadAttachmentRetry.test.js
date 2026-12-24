@@ -130,6 +130,77 @@ describe("an attachment fetch that failed while the path was dead", () => {
     expect(figure().classList.contains("unavailable")).toBe(true);
   });
 
+  const image = () => document.querySelector("img.thread-attachment-image");
+  const card = () => document.querySelector(".media-card");
+  const picture = { mime: "image/png", content_b64: "AAAA" };
+  /** What a browser reports once it has decoded the picture. */
+  const decode = (width, height) => {
+    Object.defineProperties(image(), {
+      naturalWidth: { configurable: true, value: width }, naturalHeight: { configurable: true, value: height },
+    });
+    image().dispatchEvent(new Event("load"));
+  };
+
+  it("draws the waiting card, and draws it again on a repaint", async () => {
+    const threadState = createThreadState({ ownerId: "conversation-1" });
+    wireThreadAttachments(paint(threadState), async () => { throw wireWent(); }, threadState);
+    expect(card().dataset.mediaPhase).toBe("loading");
+    await settle();
+    expect(card().dataset.mediaPhase).toBe("waiting");
+    paint(threadState);
+    expect(card().dataset.mediaPhase).toBe("waiting");
+  });
+
+  it("says a file that is gone is gone, with nothing to retry", async () => {
+    const threadState = createThreadState({ ownerId: "conversation-1" });
+    wireThreadAttachments(paint(threadState), async () => { throw new Error("not an attachment on this conversation"); }, threadState);
+    await settle();
+    expect(card().textContent).toContain("This file no longer exists");
+    expect(card().querySelector("button")).toBeNull();
+  });
+
+  it("reads past what is kept on Retry, and fills the picture", async () => {
+    const threadState = createThreadState({ ownerId: "conversation-1" });
+    const asked = [];
+    const load = async (path, how) => {
+      asked.push(how);
+      if (asked.length === 1) throw bridgeRefused();
+      return picture;
+    };
+    wireThreadAttachments(paint(threadState), load, threadState);
+    await settle();
+    card().querySelector(".media-card-retry").click();
+    expect(card().dataset.mediaPhase).toBe("loading");
+    expect(document.activeElement).toBe(document.querySelector(".thread-attachment-preview"));
+    await settle();
+    decode(640, 480);
+    expect(card()).toBeNull();
+    expect(asked).toEqual([undefined, { fresh: true }]);
+  });
+
+  it("covers bytes the browser cannot decode, on this paint and the next", async () => {
+    const threadState = createThreadState({ ownerId: "conversation-1" });
+    wireThreadAttachments(paint(threadState), async () => picture, threadState);
+    await settle();
+    image().dispatchEvent(new Event("error"));
+    expect(card().textContent).toContain("This picture can’t be opened");
+    wireThreadAttachments(paint(threadState), async () => picture, threadState);
+    expect(card().dataset.mediaPhase).toBe("failed");
+  });
+
+  it("draws a held picture at once, in the place it took", async () => {
+    const threadState = createThreadState({ ownerId: "conversation-1" });
+    wireThreadAttachments(paint(threadState), async () => picture, threadState);
+    await settle();
+    decode(640, 320);
+    const host = paint(threadState);
+    expect(card()).toBeNull();
+    expect(image().getAttribute("style")).toBe("width:640px;aspect-ratio:640 / 320");
+    wireThreadAttachments(host, async () => { throw new Error("not asked"); }, threadState);
+    expect(image().getAttribute("src")).toMatch(/^blob:/);
+    expect(card()).toBeNull();
+  });
+
   it("keeps a picture it already has through a reconnect", async () => {
     const threadState = createThreadState({ ownerId: "conversation-1" });
     let asked = 0;

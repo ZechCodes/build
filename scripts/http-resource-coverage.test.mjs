@@ -238,6 +238,10 @@ const metadataUses = {
     ["mix.lock",", \"composer.lock\" , [\"mix.lock\"] , \"go.sum\" ,","6d88265fa6eda2c147b159e4420d1912f13390d93023dcd04b99eb8d2efc71b8"],
     ["go.sum",", \"mix.lock\" , [\"go.sum\"] , ] )","6d88265fa6eda2c147b159e4420d1912f13390d93023dcd04b99eb8d2efc71b8"],
   ],
+  // #481: the storage key of the code wrap choice.
+  "core/codeWrap.js": [
+    ["build.codeWrap","const WRAP_KEY = [\"build.codeWrap\"] ; const WRAP_ATTRIBUTE","5ffa7944a3487b719f230b5f4321082c9e018b64d88537a06dcbc41478fd47be"],
+  ],
   "core/compose.js": [
     ["build.captureQueue","const CAPTURE_QUEUE_KEY = [\"build.captureQueue\"] ; export const","82480bc47e97b2ae413437020b4a75718be0efc9b10f85941277fe27d0026b37"],
   ],
@@ -449,7 +453,7 @@ const sourceFingerprintParts = {
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
   // #418: a send notes where the composer stood and its painted row moves from there. The submission and thread.post keep
   // their arguments; no RPC, alias or producer edge changes.
-  "core/agentRail.js": ["ac6eb97a", "f28605a8", "b0620ac9", "8f6f7d79", "ca7d0af3", "ad09c308", "1260a0d9", "beffba4a"],
+  "core/agentRail.js": ["00056b60", "f5af3c6b", "50746914", "ff788a90", "acb28d42", "c5a31b99", "d17dffcc", "42ddc983"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -503,6 +507,8 @@ const sourceFingerprintParts = {
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
   "core/chatRepository.js": ["93728542", "22987df8", "e9c4771a", "de40a261", "83c83287", "39c80227", "035531e4", "9deadc59"],
+  // #481: the remembered code wrap choice; no bridge call.
+  "core/codeWrap.js": ["c7c45d5f", "f5fd772f", "34b3c27d", "fa2a96e5", "c5a85bad", "af2321d9", "61a85b48", "371cbf21"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -588,7 +594,7 @@ const sourceFingerprintParts = {
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
-  "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
+  "core/markdownFences.js": ["c4fb8548", "aa8a4d7c", "aa46c9a5", "0635ead8", "1e305deb", "9f9fdb70", "f463dcc2", "09793655"],
   // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
   "core/modelCatalog.js": ["ef24c12f", "563b87e7", "23849f76", "c0ddad57", "ada34afd", "5e68f35d", "7f620ad2", "7407c0fd"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
@@ -663,7 +669,7 @@ const sourceFingerprintParts = {
   // #1099: Cache-only settings intent opens the coordinator composer; no new RPC or method producer.
   // #405: showChatWhenStood holds a route hash and a local callback until that page stands, then reveals its chat.
   // The rail mount, its context.rpc callers and project.ensure_conversation keep their arguments; no RPC, alias or producer edge changes.
-  "core/shell.js": ["26d4f2b1", "d5fecdb3", "95aa376e", "f83b852f", "4f76d535", "97eb7549", "7d047789", "137e181c"],
+  "core/shell.js": ["642ae58d", "e3cf23de", "556e4b8d", "e7d14df0", "5e94be8b", "52573b59", "fcc187b4", "b61e046b"],
   // #1003: bounded secret metadata reads use the shared SQL admission lane.
   // #1286: The new detail read uses the existing SQL credit pool.
   "core/sqlReadCredits.js": ["e2185cea", "a531a52e", "0140e3b3", "fcf15a0b", "7c897386", "86296341", "06211bfa", "22396627"],
@@ -681,7 +687,7 @@ const sourceFingerprintParts = {
   // #367: passes the archive lock's readOnly to the task chat; context.rpc is still its only caller.
   // #405: openConversationPage passes the app's navigate a beforeCommit that arms showChatWhenStood. Its callback restores the
   // list return, syncs the host and moves focus; context.rpc still reaches only the task chat, and the ask sites are focus retries.
-  "core/conversationHost.js": ["44a65167", "15858652", "08e4e245", "dc47878a", "5a8e6354", "d4c28b20", "d4a717c6", "fce71747"],
+  "core/conversationHost.js": ["b75aadc1", "29862590", "dc3e434c", "9af460cc", "935cd584", "822bb0cc", "b6a3838e", "3f372ca1"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   "core/taskActionDispatch.js": ["ac1db071", "a1f124cd", "d9c98646", "53414dfd", "897f28ea", "4b70b1f1", "a3ee9a62", "35edb33d"],
@@ -694,10 +700,12 @@ const sourceFingerprintParts = {
   "core/taskChatReads.js": ["6ba258d8", "8e2904ba", "dabe2ce5", "52e567a2", "dd2d02ea", "e82b1233", "f00f3845", "325a62d4"],
   // #367: draws the reply on its way from pendingRows; the forwarded read is unchanged.
   // #417: also draws the outbox rows for comments on their way; the forwarded read is unchanged.
-  "core/taskChatTranscript.js": ["aceeef50", "b39dfb5e", "3ea1baa7", "e955ab47", "8d774f1a", "b97bfb3d", "e76bd7cd", "edef1d33"],
+  // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same forwarded callRpc for the same tasks.attachment read.
+  "core/taskChatTranscript.js": ["05986c44", "cc331e36", "b228b4c7", "60a0a9fd", "e1170b82", "10695829", "80077216", "0e2e3879"],
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
-  "core/taskAttachmentBodies.js": ["7acfa90a", "4413c7df", "89207db8", "07fa4c16", "b21cc95f", "dc3bf412", "eb0c14de", "671d3006"],
+  // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
+  "core/taskAttachmentBodies.js": ["0cf108d3", "0a9d471c", "872a7e82", "0e13dd51", "57b36a35", "05fc23a6", "05b75fc7", "10c6056a"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -714,7 +722,8 @@ const sourceFingerprintParts = {
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["b0e3e23b", "b0716f2d", "b4bd806c", "8ee1fb29", "04199fbe", "3f8f19dd", "56f4b1df", "946865bc"],
   "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
-  "core/taskReviewFiles.js": ["7884c9df", "8c767910", "6f8a37a7", "f0964c8d", "2f74fab7", "3d35ce90", "05351bba", "9ef38f26"],
+  // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
+  "core/taskReviewFiles.js": ["87d28ba2", "f7ef6886", "cc70fc93", "2d3c4056", "435516f0", "dabe162e", "27a344f5", "17902466"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
   "core/taskReviewPage.js": ["801567c3", "5e64964f", "a3f3db7d", "789a94a3", "054bc97a", "05e54aa7", "94d342d2", "703027e1"],
@@ -739,7 +748,8 @@ const sourceFingerprintParts = {
   // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
-  "core/trackerTaskPage.js": ["d62d846c", "b12ac0de", "2933bfdb", "4d935019", "e9806db7", "60d8635b", "0e6d5022", "74023c92"],
+  // #461: the attachment wiring moved to taskAttachmentTiles.js, which gets the same callRpc; methods and params are unchanged.
+  "core/trackerTaskPage.js": ["eb414d93", "90a68f0a", "e30a8e98", "a5f42161", "d633830f", "e043be81", "5fe27933", "8db54a61"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
@@ -829,7 +839,8 @@ const sourceFingerprintParts = {
   "views/deviceSettings/settingsConnection.js": ["bb2f5cdc", "9b3f6b8a", "c3509f69", "dcdaac7c", "04d8fcc7", "5591e4d9", "46ff4f3c", "532489a9"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["dba27f7e", "e8ec1d92", "5d897106", "e507a4e3", "0a9b0c01", "f5ac710b", "e65bf775", "79f6bbf9"],
-  "views/files.js": ["490ffe2e", "4468c713", "5b38811f", "cd7c619f", "2c482ae0", "c60c665f", "e53ebc95", "1a57bd9c"],
+  // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
+  "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1317: routed deletion calls the existing settings intent service with the canonical project ID and confirmed mode.
   "views/projectLifecycle.js": ["44458d80", "2decfca4", "95792030", "1f9d2d19", "fc7fef11", "25412889", "13d5f61a", "8c63c949"],

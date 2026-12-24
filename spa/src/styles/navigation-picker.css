@@ -55,8 +55,6 @@
 .tb-workspace-group .mi-line { flex:1 1 auto; }
 .tb-workspace-text { display:flex; flex-direction:column; min-width:0; }
 .tb-workspace-text > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tb-workspace-text > .tb-workspace-name { display:flex; align-items:center; gap:8px; }
-.tb-workspace-name > .mt { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .tb-workspace-text .mt { font-size:14px; font-weight:650; }
 .tb-workspace-text .md { color:var(--dim); font-size:11px; }
 /* How many agents, then how many in the background: a quiet outline, unlike the
@@ -78,7 +76,16 @@
   padding:0; border:0; border-radius:7px; background:none; color:var(--accent); text-decoration:none; cursor:pointer;
 }
 .tb-row-icon[hidden] { display:none; }
-.tb-row-icon + .tb-row-icon { margin-left:-8px; }
+/* A workspace's counts, New agent and chevron stand together at the row's end.
+   The margin keeps the chevron over the unread badges, 22px from the edge. */
+.tb-workspace-tools { display:flex; flex:none; align-items:center; }
+.tb-workspace-tools > .tb-agent-counts { margin-right:4px; }
+.tb-workspace-tools > .tb-row-icon { width:24px; height:32px; }
+.tb-workspace-tools > [data-workspace] { margin-right:10px; }
+@media (any-pointer:coarse) {
+  .tb-workspace-tools > .tb-row-icon { width:36px; height:44px; }
+  .tb-workspace-tools > [data-workspace] { margin-right:4px; }
+}
 .tb-row-icon:is(:hover, :focus-visible) { background:var(--accent-soft); }
 .tb-agent-line { position:relative; display:flex; align-items:center; min-width:0; }
 .tbmenu .tb-agent-row { flex:1 1 auto; width:auto; padding-right:0; }
@@ -129,7 +136,9 @@
   flex:none; display:flex; align-items:center; gap:4px;
   padding:4px 8px; border-top:1px solid var(--line);
 }
-.tbmenu-foot > .tb-row-icon { color:var(--ink2); }
+.tbmenu-foot > .tb-row-icon { color:var(--ink); }
+/* A size up from the rows' icons, so the cog on the monitor can be made out. */
+.tbmenu-foot > .tb-row-icon > svg { width:22px; height:22px; }
 @media (max-width:760px) {
   .tb-picker { left:8px !important; }
 }

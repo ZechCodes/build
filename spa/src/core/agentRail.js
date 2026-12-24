@@ -121,6 +121,7 @@ import { createSecretMetadataBinding } from "./secretMetadataBinding.js";
 import { createChatSecretGrants, effectiveGrantRecipient } from "./chatSecretGrants.js";
 import { createAgentRailContext } from "./agentRailContext.js";
 import { standHostedHead } from "./hostedChatHead.js";
+import { replaceAround } from "./replaceAround.js";
 import { contextShareOf } from "./contextShare.js";
 import { pageHash } from "./deviceDialogHistory.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
@@ -2880,9 +2881,7 @@ function mountRailOnContext(host, context, swap) {
       // The agent's provider arrived after the fact, or the last agent beside
       // this one went away. Rewriting on every poll would eat a press that
       // landed mid-repaint.
-      closeSurfaceMenu?.();
-      disposeTitleMotion();
-      panel.querySelector(".rail-head").outerHTML = panelHeadHtml(who, shownMode, {
+      rebuildHead(panel, agent, panelHeadHtml(who, shownMode, {
         provider,
         removable,
         hasTerminal,
@@ -2892,7 +2891,7 @@ function mountRailOnContext(host, context, swap) {
         removalWho,
         projectChip: chip,
         place: headerPlace,
-      });
+      }));
       panel.dataset.head = wantedHead;
       panel.dataset.title = wantedTitle;
       mountTitleMotion(panel);
@@ -2928,6 +2927,21 @@ function mountRailOnContext(host, context, swap) {
       paintRailStatus();
     }
     usageLimitBanner.sync();
+  };
+
+  /** The ⋮ stays put through a rebuild for the same agent: whoever has it open,
+   *  or is pressing one of its rows, goes on doing so (#442). `paintSurfaceMenu`
+   *  brings its rows up to date after. Another agent's head shuts it. */
+  const rebuildHead = (panel, agent, markup) => {
+    disposeTitleMotion();
+    const head = panel.querySelector(".rail-head");
+    const [shownAgentId] = JSON.parse(panel.dataset.head);
+    if (shownAgentId === (agent?.id || "")) {
+      replaceAround(head, markup, SURFACE_MENU_SELECTOR);
+      return;
+    }
+    closeSurfaceMenu?.();
+    head.outerHTML = markup;
   };
 
   const syncProjectAgentsUpdateNotice = () => {

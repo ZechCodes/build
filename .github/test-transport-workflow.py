@@ -121,6 +121,22 @@ class TransportWorkflow(unittest.TestCase):
         self.assertRegex(block, r'version: [\'"]0\.13\.4[\'"]')
         self.assertLess(block.index("Install uv"), block.index("run: cargo test --all"))
 
+    def test_every_workflow_installs_the_same_exact_rust(self):
+        pins = {}
+        for path in sorted(WORKFLOW.parent.glob("*.yml")):
+            source = path.read_text()
+            steps = re.findall(r"^( +)uses: dtolnay/rust-toolchain@.*\n((?:\1.*\n)*)", source, re.M)
+            if not steps:
+                continue
+            pin = re.search(r'^  RUST_VERSION: "(\d+\.\d+\.\d+)"$', source, re.M)
+            self.assertIsNotNone(pin, f"{path.name} must pin an exact Rust release")
+            pins[path.name] = pin[1]
+            self.assertEqual(len(steps), source.count("dtolnay/rust-toolchain@"), path.name)
+            for _, inputs in steps:
+                self.assertIn("toolchain: ${{ env.RUST_VERSION }}", inputs, path.name)
+        self.assertLessEqual({"ci.yml", "release.yml", "timing.yml"}, pins.keys())
+        self.assertEqual(len(set(pins.values())), 1, pins)
+
     def test_transport_job_is_gated_and_runs_every_binding(self):
         block = self.job("transport")
         self.assertEqual(needs(block), ["changes"])

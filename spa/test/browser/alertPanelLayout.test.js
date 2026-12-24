@@ -167,14 +167,14 @@ const lose = (page, alert, optionId) => page.evaluate(({ alert, optionId }) => w
   applied: false, alert: { ...alert, revision: alert.revision + 1000, state: "answered", resolution: { by: { kind: "user" }, option_ids: [optionId] } },
 }), { alert, optionId });
 
-const words = (page, alert) => page.locator("[data-alert-text]").filter({ hasText: alert.text }).waitFor();
+const showing = (page, alert) => page.locator("[data-alert-text]").filter({ hasText: alert.text }).waitFor();
 const unsent = (page) => page.locator("[data-alert-unsent]");
 const notice = (page) => page.locator("[data-alert-back]");
 
 async function answerFirst(page) {
   await page.getByRole("radio", { name: "An empty one" }).click();
   await page.getByRole("button", { name: "Send answer" }).click();
-  await words(page, several);
+  await showing(page, several);
 }
 
 async function fitsWith(page, part) {
@@ -196,7 +196,7 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
   it("comes back with the choice kept when it fails", () => opened(async (page) => {
     await answerFirst(page);
     await fail(page, choice.id);
-    await words(page, choice);
+    await showing(page, choice);
     expect(await unsent(page).innerText()).toBe("Your answer wasn't sent. Try again.");
     expect(await page.getByRole("radio", { name: "An empty one" }).isChecked()).toBe(true);
     expect(await page.locator(".alert-panel").innerText()).not.toContain("alerts.answer");
@@ -207,7 +207,7 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
   it("comes back with the standing answer when it lost", () => opened(async (page) => {
     await answerFirst(page);
     await lose(page, choice, "o1");
-    await words(page, choice);
+    await showing(page, choice);
     expect(await unsent(page).innerText()).toBe("This was already answered, so yours wasn't sent.");
     await fitsWith(page, unsent(page));
     await captureLayout(page, `alert-unsent-lost-${name}.png`);
@@ -224,7 +224,7 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
     await fitsWith(page, notice(page));
     await captureLayout(page, `alert-unsent-busy-${name}.png`);
     await notice(page).click();
-    await words(page, choice);
+    await showing(page, choice);
     expect(await unsent(page).isVisible()).toBe(true);
     expect(await notice(page).isVisible()).toBe(false);
     await page.getByRole("button", { name: "Next alert" }).click();
@@ -235,7 +235,7 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
     await answerFirst(page);
     await page.getByRole("checkbox", { name: "Archive" }).click();
     await page.getByRole("button", { name: "Send answer" }).click();
-    await words(page, owned);
+    await showing(page, owned);
     await fail(page, choice.id, several.id);
     await notice(page).waitFor();
     expect(await unsent(page).isVisible()).toBe(true);

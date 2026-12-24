@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { SHELL_HTML, SHELL_STYLES, openFile } from "./filesExplorerSeed.mjs";
 import { serveHtmlPreviewShell } from "./htmlPreviewShellFixture.mjs";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
@@ -85,7 +86,7 @@ const fallbackHeading = (page) => page.frameLocator("iframe.fhtml-static").frame
 const cacheEntityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
 const cacheAddress = (kind, sub) => ({ deviceId, entityId: cacheEntityId, kind, sub });
 const readRecord = (page, address) => page.evaluate((key) => window.__layoutModules.cache.readCached(key), address);
-const waitForInvalidation = (page, path, previous = null) => page.waitForFunction(async ({ address, previous }) => {
+const waitForInvalidation = (page, path, previous = null) => waitForAsync(page, async ({ address, previous }) => {
   const { readCached, recordWriteOf } = window.__layoutModules.cache;
   const record = await readCached(address);
   return record?.value.stale && recordWriteOf(record) !== previous;

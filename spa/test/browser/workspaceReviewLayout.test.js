@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import opening from "../../../fixtures/api/v1/tasks.review.open.json";
 import pushing from "../../../fixtures/api/v1/tasks.review.push.json";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 
 const sizes = [{ label: "desktop", width: 1280, hasTouch: false }, { label: "mobile", width: 390, hasTouch: true }];
@@ -169,7 +170,7 @@ for (const { label, width, hasTouch } of sizes) {
       await page.locator("[data-review-description]").fill("Use the revised publication description.");
       await page.locator("#review-create-assignee").selectOption("user");
       await page.locator('[data-review-base="dir-api"]').fill("release");
-      await page.waitForFunction(async () => {
+      await waitForAsync(page, async () => {
         const { drafts, ui } = window.__layoutModules;
         const held = (await ui.readUiRecord(drafts.reviewCreateDraftAddress(window.__reviewScope)))?.value;
         return held?.title === "Review revised API and UI changes" && held.bases.find((base) => base.directory_id === "dir-api")?.branch === "release";

@@ -14,7 +14,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "eslint src",
+    "lint": "eslint src test",
     "test": "vitest run",
     "test:browser": "vitest run test/browser",
     "test:captures": "node test/browser/checkInboxCaptures.mjs",

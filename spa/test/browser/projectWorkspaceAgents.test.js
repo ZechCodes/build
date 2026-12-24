@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import { captureLayout, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { SHELL_STYLES, settled } from "./chatMenuSeed.mjs";
@@ -385,7 +386,7 @@ it("updates visible parent and child clocks while both child conversations stay 
       return events.dispatchChangeEvent({ type: "changes", subscription_id: "s-inbox",
         items: [{ entity_id: "board", state: { revision: 4 } }] }, "workers-device");
     });
-    await page.waitForFunction(async () => {
+    await waitForAsync(page, async () => {
       const record = await window.__layoutModules.cache.readCached({ deviceId: "workers-device",
         entityId: "workspace-owner", kind: "row" });
       return document.hidden && record?.value.agents[0]?.working === false;
@@ -577,7 +578,7 @@ async function createHeadlessWorker(page, basePath, { leaveTuiOpen = true } = {}
     method === "agent.start" && params.agent_id === "created-worker"));
   // Wait specifically for the device journal's projection, so the test
   // covers the handoff from the full creation reply to cached membership.
-  await page.waitForFunction(async () => {
+  await waitForAsync(page, async () => {
     const { cache } = window.__layoutModules;
     const record = await cache.readCached({ deviceId: "workers-device", entityId: "project-owner", kind: "project-agents" });
     return record?.value.agents.some(({ id }) => id === "created-worker");

@@ -10075,8 +10075,10 @@ projects:
   `CHROMIUM_PATH`).
 
 `npm test` runs both; `npm run test:browser` runs only `layout`. Setup files are
-in `spa/test/setup/`. `spa/eslint.config.js` has one rule, `complexity` max 10,
-whose ratchet count is pinned by `spa/test/complexityRatchet.test.js`.
+in `spa/test/setup/`. `spa/eslint.config.js` has one rule for `src/`,
+`complexity` max 10, whose ratchet count is pinned by
+`spa/test/complexityRatchet.test.js`, and one for `test/`: no async predicate in
+`page.waitForFunction`, which never waits for it (`waitForAsync` does).
 
 ---
 

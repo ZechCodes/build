@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { waitForAsync } from "./asyncPageWait.mjs";
 import {
   activeResult, isFocused, openCenteredSearch, searchDialog, searchInput, searchInputSelector, searchListSelector, searchPanel, searchRowSelector, searchTab,
 } from "./globalSearchPage.mjs";
@@ -96,7 +97,7 @@ for (const scope of ["global", "local"]) for (const outcome of ["removed", "fini
           name: "workspace", deviceId: key.split("/")[0], workspaceId: key.split("/")[1],
         });
         const previousAt = before.visits.find((row) => row.kind === "workspace" && row.key === key)?.at || 0;
-        await page.waitForFunction(async ({ key, previousAt }) => {
+        await waitForAsync(page, async ({ key, previousAt }) => {
           const { ui, visits } = window.__layoutModules;
           const rows = (await ui.readUiRecord(visits.navigationVisitAddress))?.value || [];
           return rows.find((row) => row.kind === "workspace" && row.key === key)?.at > previousAt;

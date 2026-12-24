@@ -106,11 +106,17 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     await shot("agents-menu");
     const hint = page.locator(".tb-picker .tb-filter");
     expect(await hint.getAttribute("aria-label")).toBe("Search agents and workspaces in Build · Workshop");
-    expect(await hint.evaluate((field) => {
-      const words = document.createElement("canvas").getContext("2d");
-      words.font = getComputedStyle(field).font;
-      const { paddingLeft, paddingRight } = getComputedStyle(field);
-      return words.measureText(field.placeholder).width <= field.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
-    })).toBe(true);
+    const { words, room } = await hint.evaluate((field) => {
+      const { font, ...style } = Object.fromEntries(["font", "paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"]
+        .map((name) => [name, getComputedStyle(field)[name]]));
+      const ruler = document.createElement("span");
+      Object.assign(ruler.style, { position: "absolute", whiteSpace: "nowrap", font });
+      ruler.textContent = field.placeholder;
+      document.body.append(ruler);
+      const words = ruler.getBoundingClientRect().width;
+      ruler.remove();
+      return { words, room: Object.values(style).reduce((left, edge) => left - parseFloat(edge), field.getBoundingClientRect().width) };
+    });
+    expect(words).toBeLessThanOrEqual(room);
   }, size);
 }, 60_000);

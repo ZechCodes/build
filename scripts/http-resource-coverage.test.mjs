@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["e32dd3bf", "63b903c9", "5b764381", "2fc6c57a", "08b704c4", "6d687941", "e893c23c", "3caa9b8b"].join("");
+const baseCapabilitiesFingerprint = ["510bafc6", "daa01ce9", "74a67edf", "bc5d6dbc", "74e852de", "57feb2e7", "7a0b6e20", "1e62f68a"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -443,7 +443,8 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
   // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
-  "core/bridgeApi/v1/index.js": ["2eccf988", "a2d21b95", "093c3c77", "638c4344", "2640a24f", "b9357e1c", "3099e64a", "77b30b7a"],
+  // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["7edd73a5", "c49c0b84", "fc9f773b", "c5f311ba", "78dec832", "837f8d2d", "c929ba10", "b4e01e89"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -470,7 +471,8 @@ const sourceFingerprintParts = {
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
   // #205: The harness-default capability starts false; event dispatch is unchanged.
   // #275: Keeps the methods a greeting names for cached device reads; event dispatch is unchanged.
-  "core/changeEvents.js": ["7edfbbe4", "79ee8df9", "0e1b10ee", "bd738067", "1f244520", "d8744c7f", "deb5b009", "3a95721c"],
+  // #1911: The unread voice default is gone; event dispatch is unchanged.
+  "core/changeEvents.js": ["ff49e397", "60efab9b", "6d76531d", "d58a2233", "2fa2bf69", "021f8509", "159c58a5", "6aab3b24"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],

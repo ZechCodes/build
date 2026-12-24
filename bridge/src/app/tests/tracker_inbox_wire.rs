@@ -3,13 +3,17 @@
 //! An agent's real MCP `tools/call` changes a watched task; the SPA's inbox
 //! subscription (`s-inbox`: every entity, `state`/`thread`/`tasks`) is
 //! flushed; and the encrypted pushes it was sent are decrypted, beside what
-//! `tasks.list` and `tasks.secretDetail` answer after each step. The SPA wiring test
+//! `tasks.list`, `tasks.secretDetail` and `alerts.list` answer after each step.
+//! The alert service runs before each step, and what it publishes to sessions
+//! is recorded with the pushes. The SPA wiring test
 //! (spa/test/watchedTaskInboxWire.test.js) runs this and replays exactly that
 //! through its real subscriptions, cache and rail.
 
 use super::*;
+use crate::app::alerts::{AlertPushes, AlertSender};
 use crate::app::AppMutex;
 use crate::mcp::DoneServer;
+use futures_util::FutureExt;
 
 const INBOX_SUBSCRIPTION: &str = "s-inbox";
 
@@ -45,6 +49,9 @@ struct Reader {
     key: String,
     changes: Arc<crate::changes::ChangeBus>,
     project: String,
+    state: Arc<AppMutex>,
+    alerts: AlertSender,
+    alert_pushes: AlertPushes,
 }
 
 impl Reader {
@@ -56,10 +63,14 @@ impl Reader {
 
     /// Flush the real change window and take every push it sent this session.
     fn pushes(&mut self) -> Vec<Value> {
+        self.alerts.step(&self.state);
         self.changes.flush();
         let mut events = Vec::new();
         while let Ok(envelope) = self.rx.try_recv() {
             events.push(SessionSender::decrypt_push(&self.key, &envelope));
+        }
+        while let Some(Some(push)) = self.alert_pushes.next().now_or_never() {
+            events.push(push);
         }
         events
     }
@@ -80,6 +91,7 @@ impl Reader {
             "events": events,
             "list": self.call("tasks.list", json!({ "project_id": self.project })),
             "detail": self.detail(task_id),
+            "alerts": self.call("alerts.list", json!({})),
         })
     }
 }
@@ -112,6 +124,17 @@ fn pushed_task_ids(step: &Value) -> Vec<String> {
         .flat_map(|event| event["items"].as_array().unwrap())
         .flat_map(|item| item["tasks"]["task_ids"].as_array().into_iter().flatten())
         .map(|id| id.as_str().unwrap().to_string())
+        .collect()
+}
+
+fn pushed_alert_kinds(step: &Value) -> Vec<&str> {
+    step["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["type"] == "alerts.changed")
+        .flat_map(|event| event["alerts"].as_array().unwrap())
+        .map(|alert| alert["kind"].as_str().unwrap())
         .collect()
 }
 
@@ -149,6 +172,7 @@ fn watched_task_inbox_wire_probe() {
 
     let state = app.shared();
     let changes = state.lock().unwrap().changes();
+    let alert_pushes = state.lock().unwrap().alert_feed.subscribe();
     let handler = AppState::handler(Arc::clone(&state));
     let (session, rx, key) = SessionSender::observable("inbox-reader");
     let mut reader = Reader {
@@ -158,6 +182,9 @@ fn watched_task_inbox_wire_probe() {
         key,
         changes,
         project: project.clone(),
+        state: Arc::clone(&state),
+        alerts: AlertSender::new(&state).unwrap(),
+        alert_pushes,
     };
     let greeting = reader.call("session.hello", json!({ "changes": "subscriptions" }));
     reader.call(
@@ -171,7 +198,7 @@ fn watched_task_inbox_wire_probe() {
     // The comment case starts from the same filed state, with its own task.
     let asked_start = json!({
         "label": "filed", "events": [], "list": start["list"],
-        "detail": reader.detail(&asked),
+        "detail": reader.detail(&asked), "alerts": start["alerts"],
     });
     for id in [&review, &asked] {
         let listed = start["list"]["tasks"].as_array().unwrap();
@@ -302,6 +329,17 @@ fn watched_task_inbox_wire_probe() {
     assert_eq!(task_status(&in_review, &review), "in_review");
     assert_eq!(latest_comment(&commented)["alert"]["kind"], "update");
     assert_eq!(task_status(&done, &review), "done");
+    // Each alert is pushed as it is raised, and reading its task ends neither.
+    for (step, raised, open) in [
+        (&chatter, vec![], 0),
+        (&commented, vec!["update"], 1),
+        (&read, vec![], 1),
+        (&created_ask, vec!["ask"], 2),
+        (&created_read, vec![], 2),
+    ] {
+        assert_eq!(pushed_alert_kinds(step), raised, "{}", step["label"]);
+        assert_eq!(step["alerts"]["alerts"].as_array().unwrap().len(), open);
+    }
     assert_eq!(read["detail"]["task"]["read_through"], json!(comment_id));
 
     println!(

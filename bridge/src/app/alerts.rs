@@ -12,6 +12,8 @@ mod service;
 
 pub(in crate::app) use feed::AlertFeed;
 #[cfg(test)]
+pub(in crate::app) use feed::AlertPushes;
+#[cfg(test)]
 pub(in crate::app) use service::AlertSender;
 
 use super::tracker::TaskReadContext;

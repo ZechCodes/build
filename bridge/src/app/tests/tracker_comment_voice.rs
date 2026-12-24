@@ -13,6 +13,7 @@ use super::project_agent::project_agent;
 use super::tracker::{filed, tracked};
 use super::tracker_tools::coding_agent;
 use super::*;
+use crate::app::alerts::AlertSender;
 use crate::mcp::BridgeAction;
 
 const NOT_FOR_YOU_TAIL: &str = "Read it only if you need it; do not answer it.";
@@ -353,6 +354,14 @@ fn watch(state: &mut AppState, task_id: &str, watching: bool) {
     assert_eq!(answer["ok"], true, "{answer:?}");
 }
 
+fn set_level(state: &mut AppState, task_id: &str, level: &str) {
+    let set = state.handle(req(
+        "tasks.set_level",
+        json!({ "task_id": task_id, "level": level }),
+    ));
+    assert_eq!(set["ok"], true, "{set:?}");
+}
+
 /// How notices name an agent.
 fn called(state: &AppState, agent: &(String, String)) -> String {
     state
@@ -396,8 +405,9 @@ const NOTIFY: Asks = Asks {
 
 /// Asked, following, both or neither, to the holder and to a tracker. A muted
 /// task's comment does not reach the user, asked or not. The user is named
-/// once or not at all, each reader sees the other agents, and
-/// the comment sends the notices it always sent: one each, none to its author.
+/// once or not at all, each reader sees the other agents, and everyone gets
+/// one notice, none to its author. On a muted task the alert goes to the
+/// coordinator as its owner, whose one notice is then the alert's own.
 #[test]
 fn an_agents_comment_says_once_who_else_was_notified() {
     for (level, asks, user) in [
@@ -415,11 +425,7 @@ fn an_agents_comment_says_once_who_else_was_notified() {
         let tmp = tempfile::tempdir().unwrap();
         let state_root = std::fs::canonicalize(tmp.path()).unwrap();
         let mut held = held(&state_root);
-        let set = held.state.handle(req(
-            "tasks.set_level",
-            json!({ "task_id": held.id, "level": level }),
-        ));
-        assert_eq!(set["ok"], true, "{set:?}");
+        set_level(&mut held.state, &held.id, level);
         let agents = [&held.holder, &held.coordinator, &held.watcher].map(Clone::clone);
         let before = agents
             .each_ref()
@@ -428,10 +434,12 @@ fn an_agents_comment_says_once_who_else_was_notified() {
         let comment = agent_comment_asking(&mut held.state, &held.watcher, &held.id, asks);
 
         let from = called(&held.state, &held.watcher);
-        for (agent, other, tail) in [
-            (&held.holder, &held.coordinator, FULL_TAIL),
-            (&held.coordinator, &held.holder, WATCHER_TAIL),
-        ] {
+        let rerouted = level == "muted" && asks.alert().is_some();
+        let mut told = vec![(&held.holder, &held.coordinator, FULL_TAIL)];
+        if !rerouted {
+            told.push((&held.coordinator, &held.holder, WATCHER_TAIL));
+        }
+        for (agent, other, tail) in told {
             let told = notified(user, &[called(&held.state, other)]);
             assert_eq!(
                 last_notice(&mut held.state, agent).unwrap(),
@@ -439,33 +447,45 @@ fn an_agents_comment_says_once_who_else_was_notified() {
                 "{case}"
             );
         }
+        let state = held.state.shared();
+        AlertSender::new(&state).unwrap().step(&state);
+        let mut state = state.lock().unwrap();
         let after = agents
             .each_ref()
-            .map(|agent| notice_count(&mut held.state, agent));
+            .map(|agent| notice_count(&mut state, agent));
         assert_eq!(
             after,
             [before[0] + 1, before[1] + 1, before[2]],
             "{case}: one notice each, none to the author"
         );
+        let owner_told = last_notice(&mut state, &held.coordinator).unwrap();
+        assert_eq!(owner_told.contains("You hold this"), rerouted, "{case}");
     }
 }
 
 /// With one agent told there is no list of others, and with the user not told
-/// either the line is the plain one.
+/// either the line is the plain one. A muted task's owner hears the comment
+/// though it does not track the task, so it is listed.
 #[test]
 fn a_comment_only_one_agent_hears_lists_no_other_agents() {
-    for user in [false, true] {
+    for (level, user, owner) in [
+        ("muted", false, true),
+        ("alerts", false, false),
+        ("messages", true, false),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         let state_root = std::fs::canonicalize(tmp.path()).unwrap();
         let mut held = held(&state_root);
-        watch(&mut held.state, &held.id, user);
+        set_level(&mut held.state, &held.id, level);
         untrack(&mut held.state, &held.id, &held.coordinator);
 
         agent_comment(&mut held.state, &held.watcher.clone(), &held.id.clone());
 
         let body = last_notice(&mut held.state, &held.holder).unwrap();
-        let end = format!(" — {FULL_TAIL}{}", notified(user, &[]));
-        assert!(body.ends_with(&end), "{body}");
+        let others = owner.then(|| called(&held.state, &held.coordinator));
+        let others: Vec<_> = others.into_iter().collect();
+        let end = format!(" — {FULL_TAIL}{}", notified(user, &others));
+        assert!(body.ends_with(&end), "{level}: {body}");
     }
 }
 
@@ -513,7 +533,7 @@ fn an_agent_the_notice_cannot_reach_is_not_listed() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let mut held = held(&state_root);
-    watch(&mut held.state, &held.id, false);
+    set_level(&mut held.state, &held.id, "alerts");
     untrack(&mut held.state, &held.id, &held.coordinator);
     let store = held.state.tracker_store().unwrap().clone();
     let mut task = store.load_tracker_task(&held.id).unwrap().unwrap();

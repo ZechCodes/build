@@ -1739,8 +1739,11 @@ fn custody_waits_for_a_status_save_while_an_unrelated_task_commits() {
     let (_repo, mut app, project) = tracked(temp.path());
     let (owner, coordinator) = project_agent(&mut app, &project);
     let work = task(&app, &project, "Task without a holder");
-    let other = task(&app, &project, "Independent question");
+    let mut other = task(&app, &project, "Independent question");
     let store = app.tracker_store().unwrap().clone();
+    // Followed, so its ask waits for the user and not for the project agent.
+    other.set_watched(true);
+    store.save_tracker_task_activity(&other, &[], &[]).unwrap();
     let ask = add_pending_ask(&store, &other);
     app.note_tasks_changed(&project, &work.id);
     app.note_tasks_changed(&project, &other.id);

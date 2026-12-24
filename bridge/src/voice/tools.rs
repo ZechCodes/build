@@ -134,6 +134,8 @@ pub(super) struct ToolCall {
     pub(super) call_id: String,
     pub(super) name: String,
     pub(super) arguments: Map<String, Value>,
+    /// The model made this call while speaking an announcement.
+    pub(super) unprompted: bool,
 }
 
 #[derive(Deserialize)]

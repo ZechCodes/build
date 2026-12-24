@@ -43,6 +43,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function clearPress() {
+    if (press) attempt?.session?.setTalking(false);
     press = null;
     clearTimeout(pressTimer);
   }
@@ -97,6 +98,8 @@ export function createVoiceController({ connect } = {}) {
     if (!owner || press || snapshot.connection !== "live" || snapshot.mode !== "ptt" || snapshot.muted) return false;
     press = owner;
     pressTimer = setTimeout(() => release(owner), PRESS_TIMEOUT);
+    attempt.unheard = false;
+    attempt.session.setTalking(true);
     updateInput();
     return press === owner;
   }
@@ -108,6 +111,15 @@ export function createVoiceController({ connect } = {}) {
       if (hold) active.tools.cancelAll("held");
       active.session.hold(hold);
     });
+  }
+
+  const canAnnounce = () => snapshot.connection === "live" && !snapshot.hold && !press && !attempt.tools.busy();
+
+  /** Ask the model to say one line. False means nothing was sent. */
+  function announce(text) {
+    if (!canAnnounce() || attempt.session.announce(text) !== true) return false;
+    attempt.unheard = true;
+    return true;
   }
 
   function configure({ enabled = snapshot.enabled, providerDeviceId: device = providerDeviceId,
@@ -157,7 +169,8 @@ export function createVoiceController({ connect } = {}) {
     }
   }
 
-  function callbacks({ current, tools }) {
+  function callbacks(opening) {
+    const { current, tools } = opening;
     return {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
@@ -168,7 +181,10 @@ export function createVoiceController({ connect } = {}) {
         publish({ outputLevel, playback: outputLevel ? "playing" : "idle" });
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
-      schema: tools.schema, onToolCall: tools.dispatch, onToolRetired: tools.retire,
+      schema: tools.schema, onToolRetired: tools.retire,
+      // Until this app hears the user after an update, nobody may have asked for the call.
+      onHeard: () => { if (current() && canSend()) opening.unheard = false; },
+      onToolCall: (call) => tools.dispatch(opening.unheard ? { ...call, unheard: true } : call),
     };
   }
 
@@ -191,7 +207,7 @@ export function createVoiceController({ connect } = {}) {
   return {
     configure, start, reset, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
     state: () => snapshot, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    setMuted, setMode, setHold, setShortcut, press: beginPress, release, setToolCallHandler,
+    setMuted, setMode, setHold, setShortcut, press: beginPress, release, canAnnounce, announce, setToolCallHandler,
   };
 }
 

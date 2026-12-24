@@ -15,11 +15,15 @@ const isId = (value) => typeof value === "string" && id.test(value);
 const validArgs = (args) => args && typeof args === "object" && !Array.isArray(args)
   && bytes(JSON.stringify(args)) <= MAX_PAYLOAD;
 
+const validBudget = (ms) => Number.isInteger(ms) && ms >= 1 && ms <= MAX_WORK_MS;
+const validUnprompted = (value) => value === undefined || value === true;
+
 function callOf(frame, offered) {
   if (!isId(frame.response_id) || !isId(frame.call_id) || !offered.has(frame.name)) invalid();
-  if (!validArgs(frame.arguments)) invalid();
-  if (!Number.isInteger(frame.remaining_ms) || frame.remaining_ms < 1 || frame.remaining_ms > MAX_WORK_MS) invalid();
-  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms };
+  if (!validArgs(frame.arguments) || !validBudget(frame.remaining_ms)) invalid();
+  if (!validUnprompted(frame.unprompted)) invalid();
+  return { id: frame.call_id, name: frame.name, arguments: frame.arguments, remainingMs: frame.remaining_ms,
+    ...(frame.unprompted ? { unprompted: true } : {}) };
 }
 
 function outputOf(value) {
@@ -56,7 +60,8 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, live }) {
       if (!seen.has(frame.call_id) || !reasons.has(frame.reason)) invalid();
       return retire(frame.call_id, frame.reason);
     }
-    only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms"]);
+    only(frame, ["response_id", "call_id", "name", "arguments", "remaining_ms",
+      ...(Object.hasOwn(frame, "unprompted") ? ["unprompted"] : [])]);
     const call = callOf(frame, offered);
     if (seen.has(call.id) || seen.size >= MAX_SEEN || pending.size >= MAX_CALLS) invalid();
     seen.add(call.id);

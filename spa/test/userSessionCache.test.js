@@ -6,6 +6,7 @@ globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 
 const { readUserSession, userSessionOf, writeUserSession, writeListedUserSession } = await import("../src/core/userSessionCache.js");
+const { bridgeTime, resetBridgeClocks } = await import("../src/core/bridgeClock.js");
 
 const answer = (last, over = {}) => ({
   project_id: "proj-1",
@@ -76,4 +77,20 @@ it("still deletes a listed session absent from an old bridge's task reply", asyn
   await writeUserSession("old-bridge-removal", answer(20));
   expect(await writeListedUserSession("old-bridge-removal", { tasks: [] })).toBe(true);
   expect(await readUserSession("old-bridge-removal")).toBeNull();
+});
+
+it("learns each bridge's clock from every answer, even one that rewrites nothing", async () => {
+  resetBridgeClocks();
+  expect(bridgeTime("clock-1", 500)).toBe(500);
+  const ahead = (ms) => answer(20, { now_ms: Date.now() + ms });
+  const offset = () => Math.round(bridgeTime("clock-1", 0) / 1000);
+  await writeUserSession("clock-1", ahead(2 * HOUR));
+  expect(offset()).toBe(7200);
+  expect(await writeUserSession("clock-1", ahead(HOUR))).toBe(false);
+  expect(offset()).toBe(3600);
+  await writeListedUserSession("clock-1", ahead(-HOUR));
+  expect(offset()).toBe(-3600);
+  await writeListedUserSession("clock-1", { tasks: [] });
+  expect(offset()).toBe(-3600);
+  expect(bridgeTime("clock-2", 500)).toBe(500);
 });

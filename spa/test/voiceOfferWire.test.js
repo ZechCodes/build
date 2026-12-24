@@ -88,7 +88,7 @@ it("offers the voice the bridge's Opening names, and lets Start voice use it", a
   const { context, selection } = await connect(replies);
 
   await vi.waitFor(async () => expect(await readVoiceProvider(deviceId)).toEqual(offered()));
-  expect(context.session.voiceSupport()).toEqual({ ...offered(), controls: 2, tools: true });
+  expect(context.session.voiceSupport()).toEqual({ ...offered(), controls: 2, tools: true, announcements: true });
   const destination = { transportKey: selection.key, hostname: new URL(origin).hostname, model: offered().model };
   expect(captureVoiceAuthority(deviceId, destination)?.current()).toBe(true);
 });

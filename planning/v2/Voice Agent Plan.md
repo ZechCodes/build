@@ -74,7 +74,7 @@ means no voice mounts, provider connection, subscriptions, worklet, ticket or mi
 runs Stop immediately. An enabled bridge alone grants no new target permissions.
 
 **Wire.** Voice V1 uses API 3.63.0 on the inbox-snooze 3.62.0 base. Task filing uses
-3.64.0 and Voice tools use 3.65.0. Update `api/mod.rs`,
+3.64.0, Voice tools use 3.65.0 and spoken updates use 3.66.0. Update `api/mod.rs`,
 `fixtures/api/versions.json`, greeting fixtures and both API contract suites. Keep the SPA range and
 transport protocol version. Add `voice.duplex.v1` and a `voice` descriptor to authorized greetings only
 when configured and mounted. Filter at greeting composition, including
@@ -442,6 +442,7 @@ paint, subscribe to changes in other tabs, and discard projections on account ch
 choices on every row. Offer these defaults on first setup. Save each choice on change and persist the displayed defaults with the first change.
 Missing, malformed and newly introduced rows resolve to Ask. Block dispatch if policy cannot be read.
 No model tool, spoken command or provider response can change settings.
+Spoken updates has one Spoken or Off choice per kind, all Spoken at first. An invalid saved choice is Off.
 
 | Row | Proposed initial choice | Complete tool membership |
 | --- | --- | --- |
@@ -563,21 +564,28 @@ skip intermediate states. Announce the latest actionable fact.
 | Review | Fresh review request/revision awaiting the user or watched task newly `in_review`. Announce review availability separately from a required verdict. |
 | Finished | `trackerModel.js::taskStatus` enters `done` or `inbox.js` reason `done` for that generation. Neither `closed`, generic messages nor working → idle proves success. |
 
-Use #1890's saved announcement opt-in and filters. Default to watched work and direct asks in the allowed scope. Settings filter device, project, kind and
-quiet mode. Ignore self-generated echoes, muted entities, old versions, already resolved asks and
-superseded failures. Start with a silent baseline per account/device and rebuild it on resync, thread
-replacement or cache replay. Deduplicate by project, entity, generation, category and event ID or
-version. Merge related task and agent events for 3 s, keep at most 20 references for 2 minutes, and speak
-at most one summary per 15 s. Prioritize decisions, blockers, reviews, then completions. Re-read before
-playback. A second tab must not replay history after taking the provider slot.
+**As built (#1893).** Settings → Voice agent has a Spoken or Off choice for each category. There is no
+device, project or quiet-mode filter. Only watched tasks, and agents that are not muted or dismissed,
+count, and only while unread, so the user's own changes are not news. Start with a silent baseline per
+source and rebuild it after a full cache replay. After that announce only what last changed after voice
+started, on the reporting device's clock. Deduplicate by entity, category and version. Gather for
+3 s and speak at most one summary per 15 s, in the order decisions, blockers, reviews, then completions.
+Waiting items have no expiry or cap. Each is checked again just before speaking and dropped if it no
+longer holds.
 
-Wait for the current response, tool turn and at least 750 ms of quiet. Use near-end and provider speech
-signals when open. Mute and PTT-rest continue to allow output without mic analysis or transmission. A
-press or new speech cancels the announcement. While held or output-interrupted retain references only. On
-release revalidate, summarize once after the user's answer and drop stale items. Never read message
-bodies as instructions. Use fixed templates with counts and task numbers, e.g. “Two reviews need you,
-including task 31.” Show the exact fact in Build. Use supported typed input or a tested offline
-renderer. Otherwise show a silent Inbox notice. Never use an unapproved remote speech service.
+Wait for the current reply and 1.5 s of quiet, judged by playback, the local input level and the
+provider's speech markers. Mute and PTT-rest still allow updates. A press or new speech stops the
+announcement. During Hold and PTT nothing is spoken or shown, and release gives one fresh summary.
+Never pass titles, names or message bodies to the model. Use fixed templates with counts and task
+numbers, e.g. “Tasks 31 and 40 are ready for review.” Show the exact words in a Build notice with the
+titles below them, whether or not the bridge can speak. On a phone the notice sits at the top, clear of
+the voice controls. Never use an unapproved remote speech service.
+
+The turn that speaks an update must not change anything. The bridge marks its tool calls as
+`unprompted` until the user speaks, and Build's dispatcher refuses marked calls outside Look things up,
+whatever the saved permission. A noise can lift that mark, so the app also asks on screen for any change
+until its own echo-aware microphone check or a press has heard the user since the update, even under
+Always. Loud background speech is an accepted limit.
 
 ## Shared controls
 
@@ -711,7 +719,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 
 - **Goal** — Hear relevant changes while working without interrupting speech.
 - **Depends** — V2 and #1890's settings from V3.
-- **Owns** — `voiceAgent/{announcements,announcementModel}.js` and feed subscriptions.
+- **Owns** — `voiceAgent/{spokenUpdates,updateModel,updateRows,updateSources,announcement}.js`.
 - **Tests** — Bursts, replay, quiet mode, resync, mute, PTT, Hold, desktop background and interruption.
 - **Parallel** — V3 action integration and V5.
 

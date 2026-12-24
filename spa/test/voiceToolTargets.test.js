@@ -21,19 +21,22 @@ vi.mock("../src/core/conversationHost.js", async (original) => ({
   ...await original(), selectedConversationKey: () => world.selected, subscribeConversation: () => () => {},
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({
-  ...await original(), readVoiceSettings: async () => world.settings,
+  ...await original(), readVoiceSettings: async () => world.settings, watchVoiceSettings: () => () => {},
 }));
 vi.mock("../src/core/voiceAgent/controller.js", () => ({ voiceController: {
   state: () => ({ connection: "live" }),
   setToolCallHandler: (handler, options) => { world.handler = handler; world.tools = options?.tools; },
 } }));
-vi.mock("../src/core/voiceAgent/filing.js", () => ({
+vi.mock("../src/core/voiceAgent/filing.js", async (original) => {
+  const { taskFilingPlan } = await original();
+  return {
   createVoiceFilingRecovery: () => ({ reconcile: async () => {}, dispose() {} }),
-  taskFilingPlan: (args, row) => ({ title: "Create a task", target: row.qualified, async execute() {
+  taskFilingPlan: (args, row, ...rest) => ({ ...taskFilingPlan(args, row, ...rest), async execute() {
     world.filed.push({ project: row.target.projectId, device: row.target.deviceId, title: args.title });
     return { status: "filed", number: world.filed.length };
   } }),
-}));
+  };
+});
 vi.mock("../src/core/voiceAgent/actionTools.js", async (original) => {
   const record = (list, args, found, directory) => found.row
     ? { title: "Send", target: found.row.qualified, execute: async () => { list.push({ ...args, to: found.row.key }); return { status: "looked_up" }; } }
@@ -60,12 +63,15 @@ beforeEach(() => {
       permissions: { lookup: "always", create: "always", navigate: "always", answer: "always", message: "always" } },
   });
 });
-afterEach(() => unmount?.());
+afterEach(() => {
+  unmount?.();
+  document.body.replaceChildren();
+});
 
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
-  return (name, args = {}) => world.handler({ name, arguments: args },
+  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, waitForUser: (show) => show() });
 }
 const names = (answer) => answer.choices.map(({ name }) => name);
@@ -75,6 +81,45 @@ it("files a task in the open project when the request names no project", async (
   expect(await call("create_task", { title: "Water the plants" })).toEqual({ status: "filed", number: 1 });
   expect(await call("create_task", { title: "Rake the leaves", project: "", body: " " })).toEqual({ status: "filed", number: 2 });
   expect(world.filed.map((entry) => entry.project)).toEqual(["garden", "garden"]);
+});
+
+const onScreen = () => document.querySelector("#voice-action-scrim");
+const shown = () => vi.waitFor(() => { if (!onScreen()) throw new Error("nothing is asked on screen"); return onScreen(); });
+
+it.each([[{}], [{ project: "this project" }], [{ project: "Shed" }]])(
+  "files nothing for a call made while speaking an update, wherever it would go: %j", async (place) => {
+    const call = await voice();
+    expect(await call("create_task", { ...place, title: "Paint" }, { unprompted: true })).toEqual({ error: "user_must_ask" });
+    expect(await call("create_task", { ...place, title: "Paint" }, { unprompted: true, unheard: true })).toEqual({ error: "user_must_ask" });
+    expect(onScreen()).toBeNull();
+    expect(world.filed).toEqual([]);
+  });
+
+it.each([[{}, "Garden", "garden"], [{ project: "this project" }, "Garden", "garden"], [{ project: "the shed" }, "Shed", "shed"]])(
+  "asks on screen, naming the project, until the user is heard after an update: %j", async (place, name, id) => {
+    const call = await voice();
+    const refused = call("create_task", { ...place, title: "Paint the fence" }, { unheard: true });
+    expect((await shown()).textContent).toContain(name);
+    expect(onScreen().textContent).toContain("Paint the fence");
+    expect(world.filed).toEqual([]);
+    onScreen().querySelector("[data-voice-cancel]").click();
+    expect(await refused).toEqual({ error: "declined" });
+    expect(world.filed).toEqual([]);
+
+    const accepted = call("create_task", { ...place, title: "Paint the fence" }, { unheard: true });
+    (await shown()).querySelector("[data-voice-choice]").click();
+    expect(await accepted).toEqual({ status: "filed", number: 1 });
+    expect(await call("create_task", { ...place, title: "Sweep" })).toEqual({ status: "filed", number: 2 });
+    expect(world.filed.map((entry) => entry.project)).toEqual([id, id]);
+  });
+
+it("drops the question when another project is opened before it is answered", async () => {
+  const call = await voice();
+  const asked = call("create_task", { title: "Paint the fence" }, { unheard: true });
+  await shown();
+  App.route = { name: "project", deviceId: "goblin", projectId: "shed" };
+  expect(await asked).toEqual({ error: "stale" });
+  expect(world.filed).toEqual([]);
 });
 
 it("resolves the open project when the call arrives, not when voice started", async () => {

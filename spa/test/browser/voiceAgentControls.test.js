@@ -9,7 +9,8 @@ const modules = {
   ...projectFlowModules, toolbar: "src/core/toolbar.js", layout: "src/core/layoutController.js",
   voice: "src/core/voiceAgent/controls.js", runtime: "src/core/voiceAgent/runtime.js",
   controller: "src/core/voiceAgent/controller.js", preference: "src/core/voiceAgent/settings.js",
-  http: "src/core/httpConnections.js",
+  http: "src/core/httpConnections.js", tasks: "src/core/trackerCache.js",
+  notify: "src/core/notify.js",
 };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 
@@ -286,6 +287,7 @@ async function mountRuntimeFixture() {
   let track;
   let gateOpen = false;
   let providerTools;
+  const announced = [];
   navigator.mediaDevices.getUserMedia = async () => {
     stats.grants++;
     syntheticAudio = new AudioContext();
@@ -311,13 +313,14 @@ async function mountRuntimeFixture() {
           else stats.rejected++;
           return true;
         },
-        consumed: () => true, setHold() {}, interrupt() {},
+        consumed: () => true, setHold() {}, interrupt() {}, setTalking() {},
+        announce(text) { announced.push(text); return true; },
         close() { stats.closed++; void syntheticAudio.close(); },
       };
     },
   });
   const authority = contexts.greetingInFlight(context);
-  contexts.adoptBridgeSelection(context, { version: "3.65.0" }, { capabilities: {
+  contexts.adoptBridgeSelection(context, { version: "3.66.0" }, { capabilities: {
     writes: { epoch: true },
   } }, authority);
   toolbar.initToolbar();
@@ -328,7 +331,7 @@ async function mountRuntimeFixture() {
     enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never" },
   });
   window.__voiceRuntimeEvidence = {
-    stats, trackState: () => track?.readyState, state: controller.voiceController.state,
+    stats, announced, trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
@@ -387,5 +390,92 @@ it.each([1280, 375])("runs the account voice runtime with Chromium audio at %i p
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats)).toMatchObject({
       grants: 1, openings: 1, closed: 1, rejected: 0,
     });
+  }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+it("keeps a spoken update clear of the phone's voice strip, push to talk, Hold and Stop", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await update(page, { connection: "live", mode: "ptt", mic: "muted" });
+    await page.evaluate(() => {
+      const titles = Array.from({ length: 12 }, (_, index) => `Task ${index + 1}: Tidy the settings page`);
+      window.__layoutModules.notify.notifyUpdate("12 tasks are finished.", titles.join("\n"));
+    });
+    const notice = page.locator(".notice.update");
+    const covered = (selectors) => page.evaluate((selectors) => selectors.filter((selector) => {
+      const control = document.querySelector(selector);
+      const { left, top, width, height } = control.getBoundingClientRect();
+      const points = [[left + width / 2, top + height / 2], [left + 3, top + height / 2], [left + width - 3, top + height / 2],
+        [left + width / 2, top + 3], [left + width / 2, top + height - 3]];
+      return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
+    }), selectors);
+    const tray = ["press-large", "hold", "stop"].map((name) => `#voice-tray [data-voice-action="${name}"]`);
+
+    // Touching the notice closes the tray, so open it afresh for each size of notice.
+    for (const picture of ["voice-phone-update", "voice-phone-update-details"]) {
+      expect(await covered([".voice-strip"])).toEqual([]);
+      await captureLayout(page, `${picture}-tray-closed.png`);
+      await page.locator(".voice-strip").tap();
+      await page.locator("#voice-tray").waitFor();
+      expect(await covered(tray)).toEqual([]);
+      await captureLayout(page, `${picture}-tray-open.png`);
+      await notice.getByRole("button", { name: /details$/ }).tap();
+    }
+  }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
+const writeProjectTasks = (page, rows) => page.evaluate((tasks) => {
+  const { cache, tasks: tracker } = window.__layoutModules;
+  return cache.writeCached(tracker.tasksAddress("flow-device", "p"), tracker.tasksRecord(tasks, []));
+}, rows.map(([number, title, fields]) => ({ id: `update-${number}`, number, title, status: "in_progress", state: "open",
+  watched: true, unread_count: 1, ...fields })));
+
+it.each([1280, 375])("speaks one summary after Hold and once the user stops talking at %i px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await writeProjectTasks(page, [[41, "Older work", { status: "done", state: "closed", done_at: "2026-01-01" }]]);
+    await page.evaluate(mountRuntimeFixture);
+    const phone = width === 375;
+    if (phone) await page.locator(".voice-strip").click();
+    const controls = page.locator(phone ? "#voice-tray" : "[data-voice-toolbar]");
+    await controls.getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+    const announced = () => page.evaluate(() => window.__voiceRuntimeEvidence.announced);
+    await page.waitForTimeout(500);
+
+    await controls.getByRole("button", { name: "Hold voice" }).click();
+    const older = [41, "Older work", { status: "done", state: "closed", done_at: "2026-01-01" }];
+    const changedAt = new Date().toISOString();
+    const finished = [42, "Pair a phone from settings", { status: "done", state: "closed", done_at: changedAt }];
+    await writeProjectTasks(page, [older, finished]);
+    await writeProjectTasks(page, [older, finished,
+      [17, "Roll the bridge", { dependencies: { blocked: true }, updated_at: changedAt }],
+      [51, "Review the relay", { status: "in_review", updated_at: changedAt }]]);
+    await page.waitForTimeout(4000);
+    expect(await announced()).toEqual([]);
+    expect(await page.locator(".notice.update").count()).toBe(0);
+
+    // The synthetic microphone plays a steady tone, so the user is talking.
+    await controls.getByRole("button", { name: "Hold voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().inputLevel > 0.045);
+    await page.waitForTimeout(3000);
+    expect(await announced()).toEqual([]);
+    await controls.getByRole("button", { name: "Mute microphone" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.announced.length);
+
+    const text = "Task 17 is blocked. Task 51 is ready for review. Task 42 is finished.";
+    expect(await announced()).toEqual([`Read this sentence aloud exactly as written: ${text}`]);
+    const notice = page.locator(".notice.update");
+    expect(await notice.locator(".notice-summary").textContent()).toBe(text);
+    const cut = await notice.locator(".notice-summary").evaluate((summary) => summary.scrollWidth > summary.clientWidth);
+    expect(cut).toBe(false);
+    await notice.getByRole("button", { name: "Show details" }).click();
+    expect(await notice.locator(".notice-detail").textContent())
+      .toBe("Task 17: Roll the bridge\nTask 51: Review the relay\nTask 42: Pair a phone from settings");
+    await captureLayout(page, `voice-spoken-update-${width}.png`);
+    await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);

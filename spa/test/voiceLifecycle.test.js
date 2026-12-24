@@ -19,7 +19,7 @@ async function fixture(phone = false) {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const close = vi.fn();
   const voice = createVoiceController({ connect: () => ({
-    ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), close,
+    ready: Promise.resolve(), capture: vi.fn(), hold: vi.fn(), setTalking: vi.fn(), close,
   }) });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
   voice.setShortcut({ code: "KeyB", altKey: true });

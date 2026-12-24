@@ -125,7 +125,7 @@ import { contextShareOf } from "./contextShare.js";
 import { pageHash } from "./deviceDialogHistory.js";
 import { hashFromRoute, hasChatPlace, routeFromHash, sameChatHost, supportsChatAgentRoute } from "./router.js";
 import { notifyThreadReaders, registerSyncThread, syncPaneShown, threadReaderIsHere } from "./syncVisibleScopes.js";
-import { lazyViewReadsEnabled } from "./scopedSyncRuntime.js";
+import { lazyViewReadsEnabled, wakeScopedSync } from "./scopedSyncRuntime.js";
 import { createRailWorkItem } from "./railWorkItem.js";
 import { forgetRevisionBodies, revisionContents } from "./revisionBodies.js";
 import { readCached, subscribeCache } from "./localCache.js";
@@ -3093,11 +3093,16 @@ function mountRailOnContext(host, context, swap) {
   const sameConversationOpening = (admission, deviceId) => admission?.stamp === conversationOpeningStamp(deviceId)
     && admission.session === contextFor(deviceId)?.session;
 
+  const conversationReadAdmitted = (key, conversation, deviceId) => {
+    const admission = conversationReadAdmissions.get(key);
+    return sameConversationOpening(admission, deviceId) && (!admission.waitingForGeneration || conversation.generationMismatch());
+  };
+
   const lazyConversationReadWanted = () => {
     const identity = cacheIdentity();
     if (!lazyViewReadsEnabled(identity?.deviceId)) return false;
     const key = conversationGenerationKey(conversationCache.address(), identity?.threadId);
-    return !sameConversationOpening(conversationReadAdmissions.get(key), identity?.deviceId);
+    return !conversationReadAdmitted(key, conversationCache, identity?.deviceId);
   };
 
   const readConversationWindow = (identity, address, active, call = chatRepository.currentCall()) => {
@@ -3115,6 +3120,17 @@ function mountRailOnContext(host, context, swap) {
     if (conversationReadAdmissions.size > 8) conversationReadAdmissions.delete(conversationReadAdmissions.keys().next().value);
   };
 
+  const readAdmittedConversation = async (conversation, identity, address, owner, active) => {
+    if (owner.waitingForGeneration) {
+      await wakeScopedSync(identity.deviceId, (scope) => scope.kind === "device");
+      // A follower only wakes the sync owner. Its own cache subscription
+      // admits the waiting read when the repaired window reaches this tab.
+      if (conversationReadAdmissions.get(owner.key) !== owner || conversation.generationMismatch()) return;
+      owner.waitingForGeneration = false;
+    }
+    if (active()) await readConversationWindow(identity, address, active);
+  };
+
   const watchLazyConversation = async (conversation, identity, address) => {
     if (!identity || !address) return;
     const stamp = conversationOpeningStamp(identity.deviceId);
@@ -3127,13 +3143,12 @@ function mountRailOnContext(host, context, swap) {
     const threadId = effectiveConversationThreadId(address, identity.threadId);
     identity = threadId ? { ...identity, threadId } : identity;
     const key = conversationGenerationKey(address, identity.threadId);
-    const owner = { stamp, session, key };
+    const owner = { stamp, session, key, waitingForGeneration: conversation.generationMismatch() };
     const active = () => standing() && stamp === conversationOpeningStamp(identity.deviceId)
       && session === contextFor(identity.deviceId)?.session && owner.key === conversationGenerationKey(conversation.address());
-    if (!active()) return;
-    const admitted = sameConversationOpening(conversationReadAdmissions.get(key), identity.deviceId);
-    if (!admitted) rememberConversationRead(key, owner);
-    if (!admitted && active()) await readConversationWindow(identity, address, active);
+    if (!active() || conversationReadAdmitted(key, conversation, identity.deviceId)) return;
+    rememberConversationRead(key, owner);
+    await readAdmittedConversation(conversation, identity, address, owner, active);
   };
 
   /// Follow the cache record of the conversation the rail now stands on,
@@ -4295,9 +4310,11 @@ function mountRailOnContext(host, context, swap) {
     if (!reset || button.disabled) return;
     button.disabled = true;
     try {
-      const answer = await chatRepository.currentCall()("conversation.reset", conversationResetParams(reset, context, entity));
+      const answer = await chatRepository.clearConversation(reset.identity, reset.threadId,
+        (call) => call("conversation.reset", conversationResetParams(reset, context, entity)));
       await applyConversationReset({ deviceId: context.deviceId, active: cacheScope?.active || standing }, answer);
       if (!standing()) return;
+      chatRepository.observeThreadGeneration(reset.identity.conversationId, answer.thread_id, answer.thread_generation_revision);
       await detailRecord(reset.identity.conversationId).write({ level: reset.level });
       cancelConversationReset();
       await refresh();
@@ -4793,10 +4810,24 @@ function mountRailOnContext(host, context, swap) {
 
     let messageDelivered = false;
     let preparedSubmission = submission;
-    const staged = address && !submission.durable ? stageSubmission(address, submission) : null;
+    let cached = false;
+    const onSaved = (ready) => {
+      cached = true;
+      preparedSubmission = controller.finishStagingDraft(ready);
+      const { conversationId, threadId, threadGenerationRevision } = ready.address;
+      if (threadId !== submission.address.threadId) {
+        chatRepository.observeThreadGeneration(conversationId, threadId, threadGenerationRevision);
+      }
+      return preparedSubmission;
+    };
+    const staged = address && !submission.durable ? stageSubmission(address, submission, onSaved) : null;
+    const preparedAddress = () => conversationRecordAddress(cacheScope, preparedSubmission.address);
 
     const call = async () => {
-      const sent = await postSubmission(controller, submission, (posted) => address && settleProvisional(address, preparedSubmission, posted), {
+      const sent = await postSubmission(controller, submission, (posted) => {
+        const current = preparedAddress();
+        return current && settleProvisional(current, preparedSubmission, posted);
+      }, {
         persisted: staged?.persisted,
         claim: async () => {
           const prepared = staged ? await staged.claim() : submission;
@@ -4806,7 +4837,7 @@ function mountRailOnContext(host, context, swap) {
       });
       messageDelivered = true;
       if (sent && wakesAgent) {
-        await wakeAgent(submission);
+        await wakeAgent(preparedSubmission);
       }
     };
 
@@ -4818,16 +4849,27 @@ function mountRailOnContext(host, context, swap) {
       failureSummary: "Message failed",
       onRevert: (error) => {
         if (messageDelivered || !chatRepository.active) return;
+        if (submission.waitsForStaging && !cached) {
+          controller.forgetLocalPost(submission);
+          return;
+        }
+        if (preparedSubmission.address.threadId !== submission.address.threadId) {
+          const current = preparedAddress();
+          if (current) void settleProvisional(current, preparedSubmission, { localStatus: "failed", retryable: true });
+          return;
+        }
         if (address) void withdrawProvisionalMessage(address, submission.operationId);
         restoreSubmissionDraft(controller, preparedSubmission, error);
       },
     });
     paintChat();
-    return settling.then((completed) => {
+    const finished = settling.then((completed) => {
       void refreshAfterSend();
       // Waking the agent can fail after the post has already settled.
       return messageDelivered || completed;
     });
+    return submission.waitsForStaging && staged
+      ? staged.persisted.then(() => true, () => false) : finished;
   };
 
   const postProvisional = (controller, submission, { retry = false } = {}) => {
@@ -4883,7 +4925,11 @@ function mountRailOnContext(host, context, swap) {
       return undefined;
     }
     const agentRunning = agentSessionIsLive(agentInFocus());
-    void deliverSubmission(controller, controller.captureSubmission(message, { ...sharing(), standalone, agentRunning })).catch((error) => {
+    const stageDraft = bindConversationCache().generationMismatch();
+    const submission = controller.captureSubmission(message, { ...sharing(), standalone, agentRunning, stageDraft });
+    const delivered = deliverSubmission(controller, submission);
+    if (submission.waitsForStaging) return delivered;
+    void delivered.catch((error) => {
       if (standing()) notifyError("Message failed", error.message);
     });
     return undefined;

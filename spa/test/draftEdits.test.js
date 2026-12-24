@@ -70,6 +70,16 @@ function exerciseDraft(seed) {
 }
 
 describe("two-view draft edits", () => {
+  it("keeps only new words when a second tab carries a draft already sent from the new thread", () => {
+    const join = (text) => ({ id: "old-generation", generation: true,
+      parts: [{ id: "words", start: 0, text }], draft: { attachments: [], secrets: [] } });
+    const apply = (held, owner, change) => conversationDraftStore.unstored(held, { edits: [{ owner, sequence: 1, ...change }] });
+    const carried = apply({}, "first-tab", { join: join("Hello") });
+    const sent = apply(carried, "sender", { edit: editConversationDraft(carried, {}, draftBodyParts(carried), []) });
+    const resumed = apply(sent, "second-tab", { join: join("Hello again") });
+    expect(resumed.body.trim()).toBe("again");
+  });
+
   it("accounts for every word across random edits, sends, refusals and repeated restores", () => {
     for (let seed = 1; seed <= 300; seed++) {
       const { actual, wanted } = exerciseDraft(seed);

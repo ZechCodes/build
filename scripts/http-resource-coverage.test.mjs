@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["5004c784", "ae5caaaa", "386a232b", "5b35d9bd", "879ccaa6", "2a071fea", "87c070b1", "9a2e0049"].join("");
-const baseCapabilitiesFingerprint = ["e32dd3bf", "63b903c9", "5b764381", "2fc6c57a", "08b704c4", "6d687941", "e893c23c", "3caa9b8b"].join("");
+const baseCapabilitiesFingerprint = ["510bafc6", "daa01ce9", "74a67edf", "bc5d6dbc", "74e852de", "57feb2e7", "7a0b6e20", "1e62f68a"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -405,7 +405,7 @@ const sourceFingerprintParts = {
   // #1176: the existing issuer mint requests carry a target device ID.
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
-  "connection.js": ["330c9711", "0dea7d7f", "9052d206", "5e1656b4", "654c193c", "7962340a", "9480ce21", "cbd19ff7"],
+  "connection.js": ["80202269", "a51c75d7", "0668b82d", "69fe7898", "b94a83f7", "88fd3fb1", "5eb0cd5f", "d936b9a6"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -431,7 +431,7 @@ const sourceFingerprintParts = {
   // #1884: The toolbar and the agent rail share the device chip renderer.
   // #324: the rail reads the page's own hash under an open Device dialog; no RPC edge changed.
   // #368: a pressed history check sends the same older thread.page read; one checking flag passes the cached no-more-items test. No new RPC method or parameter.
-  "core/agentRail.js": ["d6c9aa02", "b1941c6b", "279a2462", "fc528829", "bbf0b3cc", "c343a574", "f139f404", "6a132a1d"],
+  "core/agentRail.js": ["2a2bc70d", "13ad1959", "c1a71271", "296ba213", "4eaedd05", "54e9f628", "97b09555", "e6288d33"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   "core/agentRailContext.js": ["a9410609", "9ce6a405", "8d2a5735", "5d6bb134", "18821a5a", "aac0c746", "7bfcf18e", "cf452abc"],
   "core/agentRolesPanel.js": ["c05b7c96", "5849ec7f", "0d258bc2", "96a7795e", "2a4663f4", "57e78316", "de145b90", "699b4a91"],
@@ -443,7 +443,8 @@ const sourceFingerprintParts = {
   // #1224: sub-task support record and top-level board; no new resources.
   // #1290: recognize the older-peer unsupported_feature error code.
   // #205: compaction.harnessDefault is a capability passed to the local write check; adapter dispatch is unchanged.
-  "core/bridgeApi/v1/index.js": ["2eccf988", "a2d21b95", "093c3c77", "638c4344", "2640a24f", "b9357e1c", "3099e64a", "77b30b7a"],
+  // #1911: The unread voice.duplex capability is gone; adapter dispatch is unchanged.
+  "core/bridgeApi/v1/index.js": ["7edd73a5", "c49c0b84", "fc9f773b", "c5f311ba", "78dec832", "837f8d2d", "c929ba10", "b4e01e89"],
   "core/bridgeApi/v1/writeMethods.js": ["c78ae754", "d23774c3", "664a2901", "97e2fcce", "bf94d04d", "13e8fc66", "96313eb2", "3ea76832"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
   "core/bridgeUpdatePanel.js": ["f9b19cc7", "4abdfc5a", "d159194d", "49ee91ed", "d39ab2e7", "15a6a80f", "0cb51530", "623ca8e5"],
@@ -470,7 +471,8 @@ const sourceFingerprintParts = {
   // #1550 Retry timers reschedule the existing changes.subscribe and changes.unsubscribe calls.
   // #205: The harness-default capability starts false; event dispatch is unchanged.
   // #275: Keeps the methods a greeting names for cached device reads; event dispatch is unchanged.
-  "core/changeEvents.js": ["7edfbbe4", "79ee8df9", "0e1b10ee", "bd738067", "1f244520", "d8744c7f", "deb5b009", "3a95721c"],
+  // #1911: The unread voice default is gone; event dispatch is unchanged.
+  "core/changeEvents.js": ["ff49e397", "60efab9b", "6d76531d", "d58a2233", "2fa2bf69", "021f8509", "159c58a5", "6aab3b24"],
   "core/changesComments.js": ["a4d03b10", "31dbf6e1", "6e12294d", "e69ceb46", "2958a35c", "7f2f07c9", "4088008f", "f1d7394d"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -480,7 +482,7 @@ const sourceFingerprintParts = {
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
-  "core/chatRepository.js": ["51ca6105", "c8f4130d", "5a323cec", "52e12eb5", "cfa812f0", "ffca3490", "bc13d140", "a8111871"],
+  "core/chatRepository.js": ["93728542", "22987df8", "e9c4771a", "de40a261", "83c83287", "39c80227", "035531e4", "9deadc59"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -703,7 +705,7 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   "core/voiceAgent/browserAccess.js": ["78cf4991", "60fa1fcb", "b44ad322", "cd3f865f", "dbe3f5fa", "61d83b18", "0abb060a", "35523e6a"],
-  "core/voiceAgent/descriptor.js": ["c57b0524", "d148696c", "50dd9237", "06408561", "43b2691d", "6af4595f", "670f6674", "9283f15f"],
+  "core/voiceAgent/descriptor.js": ["ae0c08c5", "e11e98de", "a9ab254f", "20a5b247", "eff18749", "307bb18e", "b57fe2b5", "f2f644a6"],
   "core/voiceAgent/actionTools.js": ["37553c00", "8de17c3f", "3a098b25", "6cc64329", "155a8bea", "dffc2c27", "fcc04e42", "bb745ad3"],
   "core/voiceAgent/dataReads.js": ["238c3284", "7a0e82c3", "7bb5a390", "13ee160e", "315649ca", "d2f457a5", "df2652dd", "f466d316"],
   "core/voiceAgent/filing.js": ["7ab08d73", "b1e1a927", "c2d73893", "1e7ad142", "fce0b3e7", "5eb3bcf4", "5e15558c", "475162b8"],

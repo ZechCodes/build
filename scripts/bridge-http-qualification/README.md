@@ -89,6 +89,39 @@ TMPDIR=/home/zech/Projects/.agent-scratch/976/tmp nice -n 10 \
   -s scripts/bridge-http-qualification -p test_runner.py
 ```
 
+## Voice agent qualification
+
+`voice.py` runs the built app's voice agent in Chromium against a real
+`build-bridge serve` and a scripted EdgeIn provider, with a recording as the
+microphone. Run it after a change to voice in the app or the bridge, to the
+HTTPS Opening, or to `session.hello`: unit tests on either side cannot show that
+the two still agree. It takes about a minute and needs the SPA build and Skrift
+virtualenv above, Chromium and `certutil`.
+
+```sh
+export VOICE_SCRATCH="$(mktemp -d)"
+CARGO_TARGET_DIR="$VOICE_SCRATCH/target" nice -n 10 cargo build \
+  --manifest-path bridge/Cargo.toml --bin build-bridge
+BUILD_HTTP_QUALIFICATION_BINARY="$VOICE_SCRATCH/target/debug/build-bridge" \
+  nice -n 10 skriftapp/.venv/bin/python \
+  scripts/bridge-http-qualification/voice.py --scratch-root "$VOICE_SCRATCH"
+```
+
+Keep the scratch path short: Chromium refuses to start when its socket path
+under it is too long.
+
+The bridge first starts without `voice.json`, so the app saves that the device
+has no voice. The runner then restarts it with voice on, and the device must
+become available in App settings with nothing clicked. The run chooses the
+device, starts voice, talks over one reply, lets the provider cut a second, and
+hears a third to its end. It stays live through a session renewal, then stops
+and starts again. What reaches the speakers is measured in the page. Each run
+keeps its logs, screenshots, `voice-evidence.json` and `provider.jsonl` in a new
+`voice-*` folder in the scratch directory. That folder also holds the run's
+throwaway credentials, so don't attach all of it. Ports 18486 (issuer), 19486
+(bridge) and 18686 (provider) must be free, or pass `--issuer-port`,
+`--bridge-port` and `--provider-port`.
+
 ## Terminal WSS qualification
 
 Terminal qualification uses `fixture.py qualify` with a library test

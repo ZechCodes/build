@@ -22,7 +22,7 @@ const CATALOG = catalogWith({ audio_input: true });
 const VOICE = { name: "voice-message.webm", path: "/store/voice", mime: "audio/webm", size: 5 };
 const SHOT = { name: "shot.png", path: "/store/shot", mime: "image/png", size: 1 };
 
-let host, recorder, agent, draft, attachments, onSubmit, onInterrupt, onError, control;
+let host, recorder, agent, draft, attachments, attachmentWrites, onSubmit, onInterrupt, onError, control;
 const send = () => host.querySelector("#cs");
 const field = () => host.querySelector("#ci");
 const action = () => [send().dataset.action, send().disabled];
@@ -41,7 +41,7 @@ const mount = async ({ voice = true, canInterrupt = false } = {}) => {
   control = wireThreadComposer(host, {
     ids: IDS, submissionOwnsDraft: true, onSubmit, onInterrupt, onError,
     readDraft: () => draft, writeDraft: (value) => { draft = value; },
-    readAttachments: () => attachments, writeAttachments: (next) => { attachments = next; },
+    readAttachments: () => attachments, writeAttachments: (next) => { attachments = next; attachmentWrites += 1; },
     upload: async (file) => (file.type.startsWith("audio/") ? VOICE : SHOT),
     voice: voice ? { key: "chat-1", deviceId: "dev-1", availability: (catalog) => voiceAvailability(catalog, agent), recorder } : null,
   });
@@ -56,7 +56,9 @@ beforeEach(async () => {
   agent = { provider: "codex", model: "astra" };
   draft = "";
   attachments = [];
-  onSubmit = vi.fn(async () => {});
+  attachmentWrites = 0;
+  // The sender owns the draft: it takes the files, and the words unless it sends a recording.
+  onSubmit = vi.fn(async (_body, _files, { standalone = false } = {}) => { attachments = []; if (!standalone) draft = ""; });
   onInterrupt = vi.fn(async () => {});
   onError = vi.fn();
   await mount();
@@ -106,6 +108,19 @@ describe("the chat composer's primary button", () => {
     expect(onSubmit).toHaveBeenCalledWith("hello", []);
     expect(field().value).toBe("");
   });
+
+  it("keeps the words typed while the message before them is being saved", async () => {
+    let saved;
+    onSubmit.mockImplementationOnce(() => new Promise((resolve) => { saved = resolve; }));
+    type("first");
+    send().click();
+    type("first and more");
+    draft = " and more";
+    saved();
+    await settle();
+    expect(field().value).toBe(" and more");
+    expect(action()).toEqual(["send", false]);
+  });
 });
 
 describe("a recording in the chat composer", () => {
@@ -143,10 +158,13 @@ describe("a recording in the chat composer", () => {
     control.addFiles([new File(["a"], "shot.png", { type: "image/png" })]);
     await settle();
     recorder.move(READY);
+    const written = attachmentWrites;
     send().click();
     await settle();
     expect(onSubmit.mock.calls[0][1]).toEqual([SHOT, VOICE]);
     expect(host.querySelectorAll(".composer-chip")).toHaveLength(0);
+    // The send cleared the files already. Writing that again would be a newer edit.
+    expect(attachmentWrites).toBe(written);
   });
 
   it("stays, with the words and the files, when it is refused", async () => {

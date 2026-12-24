@@ -1945,6 +1945,25 @@ describe("the rail over a machine that is asked nothing", () => {
     }
   });
 
+  it("reads history when another tab repairs a stale transcript under the same roster", async () => {
+    lazy.enabled = true;
+    payload = branchRow({ agents: [agent({ thread_id: "thread-next", thread_generation_revision: 2 })] });
+    await writeRailThread("run-3", "ag-1", { items: [said(1, "Old history")], thread_id: "thread-old", thread_generation_revision: 1 });
+    const original = bridge.call;
+    bridge.call = vi.fn((method, params) => {
+      if (method !== "thread.page") return original(method, params);
+      calls.push({ method, params });
+      return { thread_id: "thread-next", thread_generation_revision: 2, items: [said(1, "New history")], thread_last_sequence: 1 };
+    });
+
+    await mount({ openAgentId: "ag-1", panelOpen: true });
+    expect(callsTo("thread.page")).toHaveLength(0);
+    await writeRailThread("run-3", "ag-1", { items: [], thread_id: "thread-next", thread_generation_revision: 2 });
+
+    await vi.waitFor(() => expect(railHost().querySelector("#rail-body")?.textContent).toContain("New history"));
+    expect(callsTo("thread.page").map(({ params }) => params.thread_id)).toEqual(["thread-next"]);
+  });
+
   it("keeps the cached window when an old reader reports a real cache reread while canonical seed waits", async () => {
     lazy.enabled = true;
     conversationReadReceipts.enabled = true;

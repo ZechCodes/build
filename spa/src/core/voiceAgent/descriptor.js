@@ -16,21 +16,20 @@ function voiceGreetingSupport(greeting) {
   return controls === 2 ? { adapter, model, controls } : { adapter, model };
 }
 
+/** What the HTTPS Opening offers. Voice belongs to the Opening: the greeting
+ *  that follows on it never names voice, and only has to come from the same
+ *  bridge process. */
 export function voiceOpeningSupport(opening, greeting = opening?.greeting) {
-  const descriptor = opening?.transport?.voice_websocket;
-  if (descriptor?.version !== 1 || descriptor.protocol !== VOICE_PROTOCOL) return null;
-  return matchedVoiceGreeting(opening.greeting, greeting);
+  if (!hasVoiceSocket(opening?.transport?.voice_websocket)) return null;
+  const offered = voiceGreetingSupport(opening.greeting);
+  if (!offered || !sameBridgeProcess(opening.greeting, greeting)) return null;
+  return opening.greeting.capabilities.includes(VOICE_TOOLS_CAPABILITY) ? { ...offered, tools: true } : offered;
 }
 
-function matchedVoiceGreeting(opening, greeting) {
-  const offered = voiceGreetingSupport(opening);
-  const accepted = voiceGreetingSupport(greeting);
-  if (!offered || offered.model !== accepted?.model) return null;
-  if (typeof opening.bridge_epoch !== "string" || !opening.bridge_epoch || opening.bridge_epoch !== greeting.bridge_epoch) return null;
-  if (offered.controls !== accepted.controls) return null;
-  const tools = [opening, greeting].every(({ capabilities }) => capabilities.includes(VOICE_TOOLS_CAPABILITY));
-  return tools ? { ...accepted, tools } : accepted;
-}
+const hasVoiceSocket = (descriptor) => descriptor?.version === 1 && descriptor.protocol === VOICE_PROTOCOL;
+
+const sameBridgeProcess = (opening, greeting) => typeof opening.bridge_epoch === "string" && opening.bridge_epoch !== ""
+  && opening.bridge_epoch === greeting?.bridge_epoch;
 
 export function voiceWebSocketUrl(origin, callerOrigin) {
   const bridge = canonicalBridgeOrigin(origin);

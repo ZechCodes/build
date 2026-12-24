@@ -75,9 +75,8 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   const press = controls.press || controls["press-large"];
   const pressBinding = mountPressControl(press, controller);
   const click = (name, action) => controls[name].addEventListener("click", action);
-  click("start", () => openMenu("start", controls.start));
-  click("error", () => openMenu("error", controls.error));
-  click("settings", () => openMenu("settings", controls.settings));
+  const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
+  for (const name of ["start", "error", "settings"]) click(name, () => openMenu(name, controls[name], firstControl));
   click("stop", () => controller.stop());
   click("hold", () => controller.setHold(!controller.state().hold));
   click("mute", () => {
@@ -87,7 +86,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   if (phone) click("ptt-mode", () => controller.setMode("ptt"));
 
   return {
-    firstControl: () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]")),
+    firstControl,
     paint(state) {
       const focused = host.contains(document.activeElement) ? document.activeElement : null;
       const ptt = state.mode === "ptt";

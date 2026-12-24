@@ -600,8 +600,10 @@ sign-out, flag disable and `pagehide`. Dismiss menus through `openSurface.js`. R
 stealing it from an editor.
 
 - **Desktop.** `toolbarRender.js::toolbarHtml` needs a trailing host on both workspace actions and
-  `#tb-verb` branches. `toolbar.js::drawToolbar` can replace nodes. Cancel a held press before detach,
-  preserve focus and reuse the controller. Reserve fixed control width in `spa/src/styles/toolbar.css`.
+  `#tb-verb` branches. `toolbar.js::drawToolbar` replaces the nodes around that host and leaves the host
+  in place, so a redraw keeps an open voice dialog, focus and a held press. Close a Start or Retry dialog
+  when the machine's voice offer goes or changes; a reconnect with the same offer keeps it. Cancel a held
+  press before a real detach and reuse the controller. Reserve fixed control width in `spa/src/styles/toolbar.css`.
   Let breadcrumbs and #1884's cached machine chip truncate on the left. Keep the lock, actions, menus and
   `window-controls.css` macOS 44 px overlay with non-draggable buttons. Stopped shows only Start. In
   session, left to right, show eight mint bars from actual rendered output (flat grey when silent), a

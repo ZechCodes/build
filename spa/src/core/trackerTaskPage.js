@@ -1282,7 +1282,7 @@ export function mountTaskPage(host, options) {
     if (!params) return;
     if (secretComment.hasContent()) return sendHeld(params);
     return sendTaskWords(state, { params, draft: commentDraft.capture(), previousOperationId: state.draftOperationId }, {
-      saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
+      host, saved: commentDraft, secrets: secretComment, post: postComment, refresh, refused: reportCommentFailure,
     });
   }
 

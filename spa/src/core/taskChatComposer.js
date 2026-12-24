@@ -294,7 +294,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     if (!params) return;
     if (secrets.hasContent()) return sendHeld(params);
     return sendTaskWords(state, { params, draft: saved.capture(), previousOperationId: reply.operationId }, {
-      saved, secrets, post, refresh, refused: reportReplyFailure,
+      host, saved, secrets, post, refresh, refused: reportReplyFailure,
     });
   }
 

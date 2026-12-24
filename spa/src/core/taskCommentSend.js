@@ -12,6 +12,7 @@
 import { availableCommentDraft, commentRecoveryDraft, prepareTaskCommentPost, taskCommentLocked, taskCommentSender,
   watchCommentAdmission, withCommentFiles } from "./taskCommentDraft.js";
 import { taskCommentOutbox } from "./taskCommentOutbox.js";
+import { captureOutgoingMessage } from "./outgoingMotion.js";
 import { isFinished } from "./trackerModel.js";
 
 const answeredComment = (result) => result?.comment?.id || result?.comment_id || null;
@@ -36,15 +37,23 @@ async function readAnswer(result, { outbox, operationId, refresh }) {
   else await read;
 }
 
+/** Draw the send, its row moving up from the box it was written in. The entry
+ *  is painted before `draw` returns, so no later paint can play it again. */
+function drawFromBox(host, operationId, draw) {
+  const sent = captureOutgoingMessage(host.querySelector("[data-task-composer] .composer"));
+  draw();
+  sent.play(host.querySelector(`[id$="pending:${operationId}"]`));
+}
+
 /**
  * `words` is what the box held at Send: `params`, the captured `draft` and the
- * `previousOperationId` its record named. `surface` is the box's own `saved`
+ * `previousOperationId` its record named. `surface` is the box's own `host`, `saved`
  * draft, `secrets`, `post(params, draft, submission)`, `refresh` and
  * `refused(error)`.
  */
 export function sendTaskWords(state, { params, draft, previousOperationId }, surface) {
   if (taskCommentLocked(state)) return;
-  const { saved, secrets, post, refresh, refused } = surface;
+  const { host, saved, secrets, post, refresh, refused } = surface;
   const send = taskCommentSender(state), outbox = taskCommentOutbox(state), operationId = crypto.randomUUID();
   const journaled = () => Boolean(send.service?.readOperations().some((row) => row.operationId === operationId));
 
@@ -77,7 +86,8 @@ export function sendTaskWords(state, { params, draft, previousOperationId }, sur
     }
   };
 
-  outbox.add(operationId, params, { parts: draft.parts, files: draft.files || [] }, state.rows);
+  drawFromBox(host, operationId, () =>
+    outbox.add(operationId, params, { parts: draft.parts, files: draft.files || [] }, state.rows));
   return outbox.inOrder(async (handOver) => {
     try {
       const prepared = await prepare();

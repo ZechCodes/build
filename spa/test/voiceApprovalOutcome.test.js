@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
   taskDetail: vi.fn(), reviewMetadata: vi.fn(), confirmVerdict: vi.fn(), submitVerdict: vi.fn(), writeComment: vi.fn(),
@@ -51,7 +52,7 @@ function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
     preview, report, revision: () => 1,
   });
   const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
-  return { preview, report, settings, run: (call) => run(call, life) };
+  return { preview, report, settings, run: (call) => ownRequests(run)(call, life) };
 }
 
 it("returns and reports the changed request when it disappears before approval", async () => {

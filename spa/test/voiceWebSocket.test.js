@@ -372,7 +372,7 @@ describe("Voice tool frames", () => {
     f.socket.receive(frame(1, tools.call));
     await vi.waitFor(() => expect(f.socket.sent).toEqual([frame(0, tools.result)]));
     expect(onToolCall).toHaveBeenCalledWith({
-      id: "call_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
+      id: "call_1", responseId: "resp_1", name: "find_tasks", arguments: { query: "Layout" }, remainingMs: 12000,
     });
     f.socket.receive(frame(2, tools.call));
     expect(f.onEnd).toHaveBeenCalledWith("protocol");
@@ -448,6 +448,21 @@ describe("Voice tool frames", () => {
       stream?.close();
       vi.useRealTimers();
     }
+  });
+
+  it("ends the turn of a call it doesn't answer, and answers the next one", async () => {
+    const onToolCall = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValueOnce({ tasks: [] });
+    const f = fixture({ tools: tools.definitions, onToolCall });
+    const voice = await handshake(f);
+    f.socket.receive(frame(1, tools.call));
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledOnce());
+    voice.endTurn("call_1");
+    f.socket.receive(frame(2, tools.retired));
+    f.socket.receive(frame(3, { ...tools.call, call_id: "call_2" }));
+    await vi.waitFor(() => expect(f.socket.sent).toHaveLength(2));
+    expect(f.socket.sent).toEqual([frame(0, tools.end_turn),
+      frame(1, { ...tools.result, item: { ...tools.result.item, call_id: "call_2" } })]);
+    expect(f.onEnd).not.toHaveBeenCalled();
   });
 
   it.each([{}, { tools: tools.definitions }])("refuses an unoffered call", async (options) => {

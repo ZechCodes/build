@@ -6,6 +6,7 @@ import { voiceRpc } from "./dataReads.js";
 
 const addressFor = (account) => uiAddress({ view: "account", entityId: account.id, kind: "voice-filing" });
 const supportsFiling = (flags) => flags?.tasks?.file === true;
+const NO_DESCRIPTION = "Filed with a title only. It has no description.";
 const missing = { error: "task_filing_unavailable" };
 const followUp = (params, expected) => ({
   project_id: params.project_id, operation_id: params.operation_id, receipt_only: true,
@@ -93,21 +94,23 @@ async function fileVoiceTask(args, row, directory, lifetime, account, recovery, 
     ? await settleVoiceTaskFiling({ rpc, ledger, entry, checkReceipt: (held) => receiptLookup(account, held) })
     : { status: "draft_saved" };
   if (result.status !== "filed") recovery?.show(entry);
-  return placedResult(result, row, directory);
+  return placedResult(result, args, row, directory);
 }
 
 /** Which project and device a result is about, so the model can say it even when
  * nothing was shown. Only a filed task was `filed_in` it. */
-function placedResult(result, row, directory) {
+function placedResult(result, { body }, row, directory) {
   const { name: project, device } = directory.describe(row);
   const place = { project, device };
-  return result.status === "filed" ? { ...result, filed_in: place } : { ...result, ...place };
+  if (result.status !== "filed") return { ...result, ...place };
+  return { ...result, filed_in: place, ...(!body?.trim() && { note: NO_DESCRIPTION }) };
 }
 
 export function taskFilingPlan(args, row, directory, lifetime, account, recovery) {
   const detail = [args.title, args.body].filter(Boolean).join("\n\n");
   return {
     title: "Create a task", target: row.qualified, detail, reportUnknown: false,
+    change: [row.key, args.title, args.body],
     revalidate: () => directory.currentRow(row),
     execute: (commit) => fileVoiceTask(args, row, directory, lifetime, account, recovery, commit),
   };

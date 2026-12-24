@@ -1,3 +1,7 @@
+/** Plain facts after a fixed instruction. Anything phrased as if to the user is
+ * answered by the model instead of read out. */
+export const readAloud = (text) => `Read this sentence aloud exactly as written: ${text}`;
+
 /** Follows the one reply that speaks an update, so talking can stop it without
  * ever stopping the answer to what the user says. */
 export function createAnnouncement() {

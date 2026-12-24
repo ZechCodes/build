@@ -1,4 +1,5 @@
 import { createIgnoredSpeech } from "./ignoredSpeech.js";
+import { createRequestLimits } from "./requestLimits.js";
 import { createSpeechClock } from "./speechClock.js";
 import { createToolDispatch } from "./toolDispatch.js";
 
@@ -110,6 +111,7 @@ export function createVoiceController({ connect } = {}) {
     heardUser(attempt);
     attempt.speech.pressed();
     attempt.ignored.talk();
+    attempt.limits.begin();
     attempt.session.setTalking(true);
     updateInput();
     return press === owner;
@@ -164,6 +166,12 @@ export function createVoiceController({ connect } = {}) {
     });
     opening.tools = createToolDispatch({ ...registration, signal: lifetime.signal, onApproved: () => { opening.unheard = false; },
       isLive, isHeld: () => snapshot.hold, isRegistered: () => registration === toolRegistration });
+    // Ending the turn leaves the session, the microphone and Mute as they are.
+    opening.limits = createRequestLimits({ onStop: (call, stopped) => {
+      if (!isLive()) return;
+      opening.session.endTurn(call.id);
+      if (!call.unprompted) registration.onStopped?.(stopped);
+    } });
     return opening;
   }
 
@@ -195,7 +203,7 @@ export function createVoiceController({ connect } = {}) {
   }
 
   function callbacks(opening) {
-    const { current, tools, speech, ignored } = opening;
+    const { current, tools, speech, limits, ignored } = opening;
     return {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
@@ -212,7 +220,7 @@ export function createVoiceController({ connect } = {}) {
       onHeard: () => {
         if (!current() || !canSend()) return;
         heardUser(opening);
-        speech.heard();
+        if (speech.heard()) limits.begin();
       },
       onIgnored: (speech) => {
         if (!current() || snapshot.hold) return;
@@ -221,16 +229,17 @@ export function createVoiceController({ connect } = {}) {
       },
       onSpeechResumed: () => ignored.withdrawOffer(),
       onToolCall: (call) => {
-        const spokenSince = speech.began();
+        const heard = { spokenSince: speech.began(), heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) };
         speech.replied();
         ignored.withdrawOffer();
-        return tools.dispatch({ ...call, spokenSince, heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) });
+        return limits.run(call, (request) => tools.dispatch({ ...call, ...heard, request }));
       },
     };
   }
 
-  function setToolCallHandler(handler, { tools, startingMap } = {}) {
-    const registration = { handler, tools, startingMap };
+  /** `onStopped` hears that a request reached a limit, and what it had done. */
+  function setToolCallHandler(handler, { tools, startingMap, onStopped } = {}) {
+    const registration = { handler, tools, startingMap, onStopped };
     attempt?.tools.cancelAll("cancelled");
     toolRegistration = registration;
     return () => {

@@ -3,7 +3,7 @@ import { resolveVoiceTarget } from "../src/core/voiceAgent/resolve.js";
 import { voiceTargetIds } from "../src/core/voiceAgent/targetIds.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { settleVoiceTaskFiling } from "../src/core/voiceAgent/filing.js";
-import { parseVoiceArguments, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
+import { parseVoiceArguments, voiceToolUsage, VOICE_TOOLS } from "../src/core/voiceAgent/toolDefinitions.js";
 
 const target = (key, name, deviceId, threadId = undefined) => ({
   key, name, kind: "workspace", target: { deviceId, projectId: "p", workspaceId: key, threadId },
@@ -36,6 +36,33 @@ it("accepts exactly the declared data and never takes an RPC name, URL or operat
   expect(parseVoiceArguments("send_instruction", { agent: "agent-k7p2", text: "Review #1", operation_id: "forged" })).toBeNull();
   expect(parseVoiceArguments("navigate", { name: "Build" })).toEqual({ name: "Build" });
   expect(parseVoiceArguments("set_settings", {})).toBeNull();
+});
+
+it.each([
+  ["navigate", { name: "Harbor", planet: "Mars" }, /planet is not accepted/u],
+  ["send_instruction", { agent: "agent-k7p2" }, /text is missing/u],
+  ["send_instruction", { agent: "agent-k7p2", text: "  " }, /text is missing/u],
+  ["navigate", { name: "Harbor", revision: "two" }, /revision has to be a whole number/u],
+  ["navigate", { name: "Harbor", revision: -1 }, /revision has to be a whole number/u],
+  ["navigate", { name: 7 }, /name has to be text/u],
+  ["create_task", { title: "Mars".repeat(60) }, /title is too long.*192 bytes/u],
+  ["create_task", { title: "Mars", body: "Mars".repeat(700) }, /body is too long.*2400 bytes/u],
+  ["navigate", { name: "Mars\0" }, /name has a character/u],
+  ["get_context", { place: "Mars" }, /place is not accepted.*takes no arguments/u],
+  ["navigate", "Mars", /arguments have to be an object/u],
+  ["fly", {}, /no such tool/u],
+])("says which argument of %s was wrong and why, never what was in it", (name, given, reason) => {
+  expect(parseVoiceArguments(name, given)).toBeNull();
+  const usage = voiceToolUsage(name, given);
+  expect(usage).toMatch(reason);
+  expect(usage).not.toMatch(/Mars|needs nothing|two\b/u);
+});
+
+it("names every wrong argument at once, and stays short whatever was sent", () => {
+  expect(voiceToolUsage("submit_verdict", { task: "#1", revision: "2", note: "hi" }))
+    .toMatch(/note is not accepted.*verdict is missing.*revision has to be a whole number/u);
+  const flood = Object.fromEntries(Array.from({ length: 200 }, (_, at) => [`made_up_${at}_${"x".repeat(200)}`, 1]));
+  expect(voiceToolUsage("navigate", flood).length).toBeLessThan(1000);
 });
 
 it("runs Always without offering a preview and refuses a stale Ask before applying an effect", async () => {

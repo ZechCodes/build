@@ -46,8 +46,8 @@ export function ownProcessGroup(child) {
   };
 }
 
-export function startLineProcess(command, args, { cwd, onLine = () => false } = {}) {
-  const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+export function startLineProcess(command, args, { cwd, env, onLine = () => false } = {}) {
+  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const stopGroup = ownProcessGroup(child);
   // What it said, kept for failure messages only.
   let said = "";

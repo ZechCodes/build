@@ -303,14 +303,15 @@ impl ProviderOutput {
         self.passed_over.answered()
     }
 
-    /// The model called functions and has not begun to answer their results.
-    pub(super) fn awaits_results(&self) -> bool {
-        self.passed_over.awaits_results()
+    /// The model called functions and has not begun to answer their results. The
+    /// app may have ended that turn already.
+    pub(super) fn awaits_results_after(&self, ended_turn: u64) -> bool {
+        self.passed_over.awaits_results() && self.last_turn > ended_turn
     }
 
     /// It is waiting for those results and said nothing before it called.
     pub(super) fn waits_silently(&self) -> bool {
-        self.awaits_results()
+        self.passed_over.awaits_results()
             && self
                 .last_finished
                 .as_ref()
@@ -528,8 +529,17 @@ impl ProviderOutput {
     }
 
     fn interrupt(&mut self, event: StopRequested<'_>) -> Result<ProviderEvent, ProviderError> {
-        if let Some(finished) = self.still_playing(&event) {
-            return Ok(ProviderEvent::Interrupt(finished));
+        // A reply that waits for a call has finished, but may still be playing.
+        if let Some(finished) = self
+            .last_finished
+            .as_ref()
+            .filter(|last| last.turn == event.turn)
+        {
+            require(
+                event.emitted_samples == finished.emitted_samples
+                    && event.played_samples <= finished.emitted_samples,
+            )?;
+            return Ok(ProviderEvent::Interrupt(finished.clone()));
         }
         let turn = self.active_turn(event.turn, event.response_id)?;
         require(
@@ -539,20 +549,6 @@ impl ProviderOutput {
         )?;
         turn.interrupted = true;
         Ok(ProviderEvent::Interrupt(turn.interruption()))
-    }
-
-    /// A reply that calls functions is done before its speech has been heard,
-    /// so it can still be stopped while its results are awaited.
-    fn still_playing(&self, event: &StopRequested<'_>) -> Option<Interruption> {
-        self.last_finished
-            .as_ref()
-            .filter(|last| {
-                self.awaits_results()
-                    && last.turn == event.turn
-                    && last.emitted_samples == event.emitted_samples
-                    && event.played_samples <= event.emitted_samples
-            })
-            .cloned()
     }
 
     fn finish(&mut self, event: ResponseDone<'_>) -> Result<ProviderEvent, ProviderError> {

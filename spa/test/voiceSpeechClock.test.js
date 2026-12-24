@@ -139,3 +139,21 @@ it("counts from the latest press once real speech follows it", () => {
   say(1_000);
   expect(speech.began()).toBe(began);
 });
+
+it("tells once when the user begins to say something new, and not for a noise or while they go on", () => {
+  const { speech, wait } = clock();
+  const began = (ms) => {
+    let times = 0;
+    for (let spent = 0; spent < ms; spent += 40) { times += speech.heard() ? 1 : 0; wait(40); }
+    return times;
+  };
+  expect(began(2_000)).toBe(1);
+  wait(1_000);
+  expect(began(2_000)).toBe(0);
+  wait(1_000);
+  speech.replied();
+  wait(3_000);
+  expect(began(120)).toBe(0);
+  wait(3_000);
+  expect(began(2_000)).toBe(1);
+});

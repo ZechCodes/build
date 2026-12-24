@@ -10,6 +10,7 @@ import { setContextOffline } from "../src/core/deviceContexts.js";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const bridge = useVoiceBridge();
 const TRANSPORTS = ["https", "webrtc"];
@@ -60,7 +61,7 @@ async function voiceOn(transport, { post, lookup, permission = "ask", preview = 
     preview, report, revision: () => 1,
   });
   const life = { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() };
-  const send = () => run({ name: "send_instruction", arguments: { agent: "Relay fixer", text } }, life);
+  const send = () => ownRequests(run)({ name: "send_instruction", arguments: { agent: "Relay fixer", text } }, life);
   return { context, posts, preview, report, send };
 }
 

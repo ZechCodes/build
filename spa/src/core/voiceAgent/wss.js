@@ -273,6 +273,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     interrupt: () => !closed && state.interrupt(send),
     announce: (text) => !closed && state.announce(text, send),
     answer: (id) => !closed && state.answer(id, send),
+    endTurn: (callId) => !closed && send({ kind: "build.end_turn", call_id: callId }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
     close: () => finish("stopped", false),
   };

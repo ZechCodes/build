@@ -58,7 +58,7 @@ function instructionPlan(row, args, directory) {
   const { controller, choice } = target;
   const revalidate = async () => await directory.currentRow(row) && chatStillCurrent(row, target);
   return {
-    title: "Message an agent", target: row.qualified,
+    title: "Message an agent", target: row.qualified, change: [row.key, args.text],
     detail: [`Model ${choice.requestedModel || "agent default"}`, args.text].join("\n\n"),
     warning: "This message can start work by the coding agent.",
     revalidate,
@@ -124,6 +124,7 @@ function requestPlan(row, args, lifetime, directory) {
   if (row.author !== "agent") return blocked("open_request_in_build");
   return {
     title: "Answer an approval request", target: row.qualified, detail: `${row.text}\n\nReply\n${args.text}`,
+    change: [row.key, args.text],
     warning: row.pendingSet.length > 1 ? `This reply also clears ${row.pendingSet.length - 1} earlier pending requests on this task.` : "",
     revalidate: () => directory.currentRow(row),
     execute: (commit) => replyToRequest(row, args, lifetime, commit),
@@ -221,6 +222,7 @@ export const ACTION_TOOL_PLANS = {
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
+      change: [row.key, args.revision, args.verdict, args.summary],
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
     } : directory.refuse(found);
   },

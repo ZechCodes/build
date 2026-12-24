@@ -7,6 +7,7 @@ import { mountBuildVoiceTools } from "../src/core/voiceAgent/buildTools.js";
 import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import mapFixture from "../../fixtures/api/voice/starting-map.json";
 import { DEVICES, madeUpAccount, task } from "./voiceAccount.js";
+import { ownRequests } from "./voiceRequest.js";
 
 const world = vi.hoisted(() => ({ account: null, selected: null, chatListeners: new Set(), settings: null, handler: null, options: null, sent: [], filed: [] }));
 
@@ -87,7 +88,7 @@ const moment = () => new Promise((done) => { setTimeout(done, 5); });
 async function voice() {
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.options.tools({ signal: new AbortController().signal });
-  return (name, args = {}, heard = {}) => world.handler({ name, arguments: args, spokenSince: performance.now(), ...heard },
+  return (name, args = {}, heard = {}) => ownRequests(world.handler)({ name, arguments: args, spokenSince: performance.now(), ...heard },
     { signal: new AbortController().signal, isCurrent: () => true, approved: () => {}, waitForUser: (show) => show() });
 }
 
@@ -384,4 +385,69 @@ it("carries a name that reads like a command in the map as nothing but that name
   expect(goblin.environments.flatMap(({ projects }) => projects)).toContain(command);
   expect(world.sent).toEqual([]);
   expect(world.filed).toEqual([]);
+});
+
+const questionOnScreen = () => vi.waitFor(() => {
+  const asked = document.querySelector("#voice-action-scrim");
+  if (!asked) throw new Error("nothing is asked on screen");
+  return asked;
+});
+
+/** The page a call would open, read off the question Build asks first. */
+async function pageAskedFor(call, args) {
+  world.settings.permissions.navigate = "ask";
+  const opening = call("navigate", args);
+  const asked = await questionOnScreen();
+  const words = asked.textContent;
+  asked.querySelector("[data-voice-cancel]").click();
+  expect(await opening).toEqual({ error: "declined" });
+  return words;
+}
+
+it("opens a page by the environment it is in, as the find tools take it", async () => {
+  Object.assign(world.account.feed.projects[1], { name: "Harbor Site" });
+  const call = await voice();
+  expect(await pageAskedFor(call, { kind: "project", name: "Harbor Site", device: "The Beast", environment: "Harbor" }))
+    .toContain("Harbor · The Beast");
+  expect(await pageAskedFor(call, { kind: "project", name: "Harbor Site", environment: "Lantern" })).toContain("Lantern · The Beast");
+});
+
+it("refuses a page in an environment that is not there, or that does not hold it", async () => {
+  const call = await voice();
+  const unknown = await call("navigate", { kind: "project", name: "Harbor Site", environment: "Boat Shed" });
+  expect(unknown).toMatchObject({ error: "no_exact_match", hint: expect.stringMatching(/environment/u) });
+  expect(unknown.choices.map(({ name }) => name)).toContain("Harbor");
+  const elsewhere = await call("navigate", { kind: "project", name: "Harbor Site", environment: "Lantern" });
+  expect(elsewhere).toMatchObject({ error: "no_exact_match", hint: expect.stringMatching(/project/u) });
+});
+
+it("says what a search that found nothing looked at, and how to filter by status", async () => {
+  const call = await voice();
+  const unfound = await call("find_tasks", { query: "in review" });
+  expect(unfound).toMatchObject({ total: 0, rows: [] });
+  expect(unfound.note).toMatch(/no task title contains "in review"/iu);
+  expect(unfound.note).toMatch(/filter by status, use status/iu);
+  expect((await call("find_tasks", { status: "In review" })).total).toBe(1);
+
+  const agents = await call("list_agents", { query: "working" });
+  expect(agents.note).toMatch(/no agent name contains "working".*filter by status, use status/iu);
+  const projects = await call("list_projects", { query: "in review" });
+  expect(projects.note).toMatch(/no project name contains "in review"/iu);
+  expect(projects.note).not.toMatch(/status/iu);
+});
+
+it("says which filters left an empty list", async () => {
+  const call = await voice();
+  expect((await call("find_tasks", { project: "Relay Tools", query: "ferry" })).note).toMatch(/in that project.*contains "ferry"/iu);
+  expect((await call("find_tasks", { project: "Harbor Site", status: "Done" })).note).toMatch(/no task in that project has the status Done/iu);
+  expect((await call("find_tasks", { status: "In review", query: "ferry" })).note).toMatch(/with the status In review.*contains "ferry"/iu);
+  expect((await call("list_agents", { status: "ended" })).note).toMatch(/no agent has the status ended/iu);
+  expect((await call("list_workspaces", { environment: "Harbor" })).note).toMatch(/only that environment was searched/iu);
+  expect((await call("list_requests", { project: "Harbor Site" })).note).toMatch(/only that project was searched/iu);
+});
+
+it("says nothing about filters beside rows it did find", async () => {
+  const call = await voice();
+  expect(await call("find_tasks", { query: "ferry" })).not.toHaveProperty("note");
+  expect(await call("list_environments", { device: "Goblin" })).not.toHaveProperty("note");
 });

@@ -1,3 +1,5 @@
+import { displayText } from "./displayText.js";
+
 const word = { type: "string" };
 const number = { type: "integer" };
 const said = (description) => ({ type: "string", description });
@@ -36,8 +38,8 @@ export const VOICE_TOOLS = Object.freeze([
   tool("list_requests", "List what is waiting on the user: questions and approvals agents have asked for.",
     { device, environment, project, offset }),
   tool("navigate", "Open a page in Build. For a review file, give the exact revision, directory, range and path.",
-    { name: said("ID, name, or #number for a task."), kind: said("project, workspace, task, agent or review."), device, project,
-      revision: number, directory: word, range: word, path: word }),
+    { name: said("ID, name, or #number for a task."), kind: said("project, workspace, task, agent or review."),
+      device, environment, project, revision: number, directory: word, range: word, path: word }),
   tool("open_request", "Open a pending request so the user can decide.",
     { request: target("the task's #number or title", "task") }),
   tool("send_instruction", "Send a message to one agent. Use its ID when you have one.",
@@ -52,32 +54,51 @@ export const VOICE_TOOLS = Object.freeze([
 
 const byName = new Map(VOICE_TOOLS.map((definition) => [definition.name, definition]));
 const encoder = new TextEncoder();
+/** Made-up arguments a refusal names. A call may hold hundreds. */
+const MOST_NAMED = 6;
 const textFields = new Set(["text", "summary", "body"]);
 const fieldLimit = (key) => textFields.has(key) ? 2400 : key === "path" ? 1024 : 192;
 
-function validValue(key, value, type) {
-  if (type === "integer") return Number.isSafeInteger(value) && value >= 0;
-  return type === "string" && typeof value === "string" && Boolean(value.trim()) && !value.includes("\0")
-    && encoder.encode(value).length <= fieldLimit(key);
-}
-
 const isBlank = (value) => value === null || typeof value === "string" && !value.trim();
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** A model often sends a field it has nothing for. Blank means left out. */
-export function parseVoiceArguments(name, given, definitions = byName) {
-  const schema = definitions.get(name)?.parameters;
-  if (!schema || !given || typeof given !== "object" || Array.isArray(given)) return null;
-  const args = Object.fromEntries(Object.entries(given).filter(([, value]) => !isBlank(value)));
-  if (!schema.required.every((key) => Object.hasOwn(args, key))) return null;
-  return Object.entries(args).every(([key, value]) => Object.hasOwn(schema.properties, key)
-    && validValue(key, value, schema.properties[key].type)) ? args : null;
+const withoutBlanks = (given) => Object.fromEntries(Object.entries(given).filter(([, value]) => !isBlank(value)));
+
+/** Why a declared argument can't be used, or null. */
+function wrongValue(key, value, type) {
+  if (type === "integer") return Number.isSafeInteger(value) && value >= 0 ? null : "has to be a whole number, 0 or more";
+  if (typeof value !== "string") return "has to be text";
+  if (value.includes("\0")) return "has a character Build can't use";
+  return encoder.encode(value).length > fieldLimit(key) ? `is too long: ${fieldLimit(key)} bytes at most` : null;
 }
 
-const listed = (keys) => keys.length ? keys.join(", ") : "nothing";
+/** Everything wrong with the arguments, by name and never by value. */
+function wrongArguments(given, { properties, required }) {
+  if (!isObject(given)) return ["the arguments have to be an object"];
+  const args = withoutBlanks(given);
+  const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
+  const missing = required.filter((key) => !Object.hasOwn(args, key));
+  const wrong = Object.entries(args).filter(([key]) => Object.hasOwn(properties, key))
+    .map(([key, value]) => [key, wrongValue(key, value, properties[key].type)]).filter(([, reason]) => reason);
+  return [
+    ...unknown.slice(0, MOST_NAMED).map((key) => `${displayText(key, 40)} is not accepted`),
+    ...missing.map((key) => `${key} is missing`),
+    ...wrong.map(([key, reason]) => `${key} ${reason}`),
+  ];
+}
 
-/** What a tool needs, for a call that left something out or made something up. */
-export function voiceToolUsage(name, definitions = byName) {
+export function parseVoiceArguments(name, given, definitions = byName) {
+  const schema = definitions.get(name)?.parameters;
+  return schema && !wrongArguments(given, schema).length ? withoutBlanks(given) : null;
+}
+
+/** What was wrong with a call's arguments, and what the tool takes. */
+export function voiceToolUsage(name, given, definitions = byName) {
   const schema = definitions.get(name)?.parameters;
   if (!schema) return "There is no such tool.";
-  return `${name} needs ${listed(schema.required)}. It takes only ${listed(Object.keys(schema.properties))}.`;
+  const accepted = Object.keys(schema.properties);
+  return [`${name} was not run: ${wrongArguments(given, schema).join("; ")}.`,
+    schema.required.length && `It needs ${schema.required.join(", ")}.`,
+    accepted.length ? `It takes only ${accepted.join(", ")}.` : "It takes no arguments."].filter(Boolean).join(" ");
 }

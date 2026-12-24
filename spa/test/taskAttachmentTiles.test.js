@@ -17,11 +17,18 @@ const host = () => document.querySelector("#host");
 const figure = () => host().querySelector("figure");
 const phase = () => host().querySelector(".media-card")?.dataset.mediaPhase;
 
+let away;
+let moved;
+const watch = {
+  away: () => away,
+  reconnecting: () => away,
+  moved: (listener) => { moved = listener; return () => { moved = null; }; },
+};
 let tiles;
 let call;
 const mount = () => {
   tiles = createTaskAttachmentTiles({
-    deviceId: "dev-1", taskId: "task-1", call: (...args) => call(...args), root: host, watch: () => () => {},
+    deviceId: "dev-1", taskId: "task-1", call: (...args) => call(...args), root: host, watch,
   });
   repaint();
 };
@@ -32,6 +39,8 @@ const repaint = () => {
 
 beforeEach(async () => {
   await wipeCache();
+  away = false;
+  moved = null;
   document.body.innerHTML = '<div id="host"></div>';
 });
 afterEach(() => tiles.dispose());
@@ -50,6 +59,20 @@ describe("a task's attachment tiles", () => {
     await vi.waitFor(() => expect(host().querySelector("img").getAttribute("src")).toMatch(/^blob:/));
     host().querySelector("img").dispatchEvent(new Event("load"));
     expect(phase()).toBeUndefined();
+  });
+
+  it("are asked for once when the computer comes back", async () => {
+    call = vi.fn(async () => { throw new Error("your device went offline"); });
+    mount();
+    await vi.waitFor(() => expect(phase()).toBe("waiting"));
+    call = vi.fn(async () => bytes);
+    away = true;
+    moved();
+    expect(call).not.toHaveBeenCalled();
+    away = false;
+    moved();
+    await vi.waitFor(() => expect(host().querySelector("img").getAttribute("src")).toMatch(/^blob:/));
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it("read a failed picture again from Retry", async () => {

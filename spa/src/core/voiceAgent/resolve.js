@@ -32,6 +32,38 @@ function sameName(row, value) {
     .some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
+/** The most names offered for one that nothing has. */
+const MOST_NEAR = 5;
+/** How much of two names has to be shared for one to be close to the other. */
+const NEAR = 0.5;
+
+const pairsOf = (text) => {
+  const letters = Array.from(text);
+  return new Set(letters.slice(1).map((letter, at) => letters[at] + letter));
+};
+
+/** How much two names share, from 0 to 1, in pairs of neighbouring letters. An
+ * extra word, a misheard one and words run together each leave most pairs alike. */
+function likeness(first, next) {
+  const shared = [...first].filter((pair) => next.has(pair)).length;
+  return shared && (2 * shared) / (first.size + next.size);
+}
+
+function nearness(row, value) {
+  const spoken = [...spokenForms(value, row.kind)].map(pairsOf);
+  const written = [row.name, ...(row.aliases ?? [])].map((part) => pairsOf(joined(wordsOf(part), part)));
+  return Math.max(...spoken.flatMap((form) => written.map((part) => likeness(form, part))));
+}
+
+/** The few rows whose names come closest to one that nothing has, closest first.
+ * They are only ever offered: a close name is not the name that was said. */
+export function nearNames(rows, value) {
+  return rows.map((row) => ({ row, near: nearness(row, value) }))
+    .filter(({ row, near }) => near >= NEAR || fuzzyScore(row.name, value) !== null)
+    .sort((left, right) => right.near - left.near || Boolean(left.row.finished) - Boolean(right.row.finished))
+    .slice(0, MOST_NEAR).map(({ row }) => row);
+}
+
 const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
 
@@ -58,8 +90,7 @@ export function resolveVoiceTarget(value, { rows, kinds, complete = true, ids, o
 function resolveNamed(name, { rows, named, complete }) {
   if (named.length === 1 && complete) return { row: named[0] };
   if (named.length) return { code: complete ? "ambiguous" : "incomplete", named: true, choices: named };
-  return { code: complete ? "no_exact_match" : "incomplete",
-    choices: rows.filter((row) => fuzzyScore(row.name, name) !== null) };
+  return { code: complete ? "no_exact_match" : "incomplete", choices: nearNames(rows, name) };
 }
 
 function resolveOpen(open, named) {

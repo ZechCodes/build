@@ -7,10 +7,11 @@ import { inboxTaskRoute } from "../watchedTaskRows.js";
 import { currentBuildContext } from "./context.js";
 import { askedExactly, pendingTaskAsks, recentMessages, reviewChanges, reviewDirectoryName, reviewMetadata, taskDetail, voiceRpc } from "./dataReads.js";
 import { displayText } from "./displayText.js";
-import { packedList } from "./listAnswers.js";
+import { packedList, withClosest } from "./listAnswers.js";
 import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
+import { nearNames } from "./resolve.js";
 import { taskReading } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
 
@@ -43,8 +44,9 @@ function listPlan(title, kind, args, directory) {
     const wanted = status ? inPlace.filter((row) => row.status === status) : inPlace;
     const rows = rankedRows(wanted, { query: args.query, finished: Boolean(status) });
     const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
-    return packedList(rows.map(directory.describe), { at: args.offset,
-      notes: [finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) });
+    const closest = rows.length || !args.query ? [] : nearNames(wanted, args.query);
+    return withClosest(packedList(rows.map(directory.describe), { at: args.offset,
+      notes: [finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean) }), closest.map(directory.describe));
   });
 }
 

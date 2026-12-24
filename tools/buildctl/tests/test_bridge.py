@@ -943,7 +943,11 @@ def test_real_gate_keeps_refusal_reason_without_path(real_gate_build, failure, s
     elif failure == "low-space":
         write_gate_tool(tools / "df", "printf 'header\\nfixture 9999999 0 1048576 1%% /\\n'")
     elif failure == "mkdir":
-        (heavy_root / "cargo-target").touch()
+        # GNU names the path it could not create; uutils (Ubuntu 26.04) leaves
+        # it out. Say it the GNU way everywhere, so there is a path to mask.
+        write_gate_tool(tools / "mkdir", """
+printf 'mkdir: cannot create directory ‘%s’: Not a directory\\n' "$3" >&2
+exit 1""")
     else:
         (heavy_root / "cargo-target").symlink_to(heavy_root / "missing")
 

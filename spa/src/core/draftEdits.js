@@ -116,16 +116,22 @@ function trimGaps(parts) {
 }
 
 // Every draft an older tab saves is one "legacy" part from 0, so its range alone
-// does not say it holds the words a send took. The words have to agree too.
+// does not say it holds the words a send took. The words have to agree too. An
+// edit splits that part, so the pieces a send took are compared together.
 const isLegacy = part => part.id === "legacy";
-const holdsWordsOf = (part, cut) => part.start >= cut.start && end(part) <= end(cut)
-  && range(cut, part.start, end(part)).text === part.text;
-const took = (parts, cut) => !isLegacy(cut)
-  || parts.filter(isLegacy).every(part => holdsWordsOf(part, cut));
+const sharedText = (part, other) =>
+  range(part, Math.max(part.start, other.start), Math.min(end(part), end(other))).text;
+const agrees = (part, cut) => !overlaps(part, cut) || sharedText(part, cut) === sharedText(cut, part);
+
+function cutsThatApply(parts, taken) {
+  const older = parts.filter(isLegacy);
+  const cuts = taken.filter(cut => !isLegacy(cut) || older.every(part => agrees(part, cut)));
+  return without(older, cuts).length ? cuts.filter(cut => !isLegacy(cut)) : cuts;
+}
 
 /** What a draft shows once the parts a send took are set aside. */
 export const withoutDraftParts = (parts, taken) => {
-  const cuts = taken.filter(cut => took(parts, cut));
+  const cuts = cutsThatApply(parts, taken);
   return cuts.length ? compact(trimGaps(without(parts, cuts))) : parts;
 };
 

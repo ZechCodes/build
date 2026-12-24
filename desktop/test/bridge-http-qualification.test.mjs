@@ -784,7 +784,7 @@ async function qualifyElectron(main, sources, witness) {
         source = source.replace(deliver + ", {",
           "globalThis.qualificationTerminalDelivery(event, () => " + deliver + "), {")
           .replace(send, "globalThis.qualificationTerminalSend(event);\n      " + send);
-      } else if (witness === "sign-out" && url === new URL("./bridge-http-terminal.mjs", main).href) {
+      } else if (witness === "sign-out" && url === new URL("./bridge-http-websocket.mjs", main).href) {
         const constructor = "return new WebSocket(url,";
         const endOptions = "maxPendingAutoPongs: 128,\n  });";
         assert.ok(source.includes(constructor) && source.includes(endOptions));

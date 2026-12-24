@@ -56,7 +56,7 @@ export const publish = (page, stage) => page.evaluate((stage) => {
 export async function openProject(page, basePath, stage, { theme = "light", hash = PROJECT } = {}) {
   await openProjectDashboard(page, basePath, {
     theme, hash,
-    added: { contexts: "src/core/deviceContexts.js", pageEvents: "src/core/projectPages/events.js" },
+    added: { contexts: "src/core/deviceContexts.js", voice: "src/core/voiceAgent/controls.js", pageEvents: "src/core/projectPages/events.js" },
     beforeApp: async () => {
       await serveHtmlPreviewShell(page);
       await connectDevice(page, stage);

@@ -563,6 +563,10 @@ body.inbox-collapsed .inbox-foot { padding-bottom:6px; }
    it. A long page name is cut short. */
 .dirtabs { max-width:max(50cqw, 100cqw - 370px); overflow-x:auto; scrollbar-width:none; }
 .dirtab-label { max-width:18ch; overflow:hidden; text-overflow:ellipsis; }
+/* The voice controls take their share of the row as well. */
+@container view-head (min-width:560px) {
+  #toolbar:has([data-voice-toolbar]:not([hidden])) + #dir-rail .dirtabs { max-width:max(34cqw, 100cqw - 560px); }
+}
 .dirtab { position:relative; display:flex; flex:none; align-items:center; justify-content:center; gap:6px;
   min-width:36px; height:32px; padding:0 9px;
   border:0; border-radius:6px; background:none; color:var(--ink2); cursor:pointer;

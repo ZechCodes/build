@@ -183,3 +183,77 @@ it.each([1280, 760, 390])("keeps every page reachable when there are many, at %i
   await pressFace(page, "page:page-10");
   await page.waitForFunction((hash) => location.hash === hash, `${PROJECT}/page/page-10`);
 }, at(width)), 60_000);
+
+/** The voice controls of a live conversation, as the header row holds them. */
+const showLiveVoice = (page) => page.evaluate(() => {
+  const state = {
+    enabled: true, canStart: true, canTakeOver: false, connection: "live", mic: "ready", playback: "idle", mode: "open",
+    hold: false, muted: false, pressed: false, inputLevel: 0, outputLevel: 0, error: null, shortcut: null, destination: null,
+  };
+  window.__layoutModules.voice.mountVoiceControls({ state: () => state, subscribe: () => () => {} });
+});
+
+/** How the header row shares itself: what each part shows, and what is cut or covered. */
+const headerRow = (page) => page.evaluate(() => {
+  const head = document.querySelector("#view-head");
+  const reachable = (control) => {
+    const { left, top, width, height } = control.getBoundingClientRect();
+    return width > 0 && control.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  };
+  const strip = head.querySelector(".dirtabs");
+  const controls = [...head.querySelectorAll("#toolbar :is(.tb-project, button), #dir-rail button:not(.dirtabs *)")]
+    .filter((control) => control.checkVisibility());
+  return {
+    head: head.clientWidth, project: head.querySelector(".tb-project .tb-name")?.clientWidth ?? 0,
+    covered: controls.filter((control) => !reachable(control)).map((control) => control.title || control.ariaLabel || control.className),
+    hiddenTabs: strip.scrollWidth - strip.clientWidth, labels: head.querySelector(".dirtab-label").checkVisibility(),
+    spill: head.scrollWidth - head.clientWidth,
+  };
+});
+
+/** Size the window until the head beside the Inbox is `width` wide and has stopped moving. */
+async function settledRow(page, width) {
+  let last;
+  await expect.poll(async () => {
+    const row = await headerRow(page);
+    if (row.head !== width) await page.setViewportSize({ width: page.viewportSize().width + width - row.head, height: 844 });
+    const settled = row.head === width && JSON.stringify(row) === JSON.stringify(last);
+    last = row;
+    return settled;
+  }, { interval: 150, timeout: 10_000 }).toBe(true);
+  return last;
+}
+
+async function openWithVoice(page, basePath, stage) {
+  await openProject(page, basePath, stage);
+  await page.locator('#dir-rail [data-tab="page:assets"]').waitFor({ state: "attached" });
+  await showLiveVoice(page);
+  await page.locator('[data-voice-toolbar] [data-voice-action="stop"]').waitFor();
+}
+
+it.each([2, 12])("shares the header row between voice and %i page tabs", (count) => session.withPage(async ({ page, basePath }) => {
+  const stage = structuredClone(library.after);
+  const [assets] = stage.library.pages;
+  stage.library.pages = [...stage.library.pages, ...Array.from({ length: count }, (_, index) => ({ ...assets, id: `page-${index}`, title: `A page with quite a long name ${index}` }))].slice(0, count);
+  await openWithVoice(page, basePath, stage);
+  for (const width of [560, 640, 759, 760, 850, 999, 1000, 1200, 1400]) {
+    const row = await settledRow(page, width);
+    await captureLayout(page, `project-pages-voice-${count}-${width}.png`);
+    expect.soft(row, `${width}px`).toMatchObject({ covered: [], spill: 0, labels: width >= 1000 });
+    expect.soft(row.project, `${width}px`).toBeGreaterThanOrEqual(40);
+    if (count === 2) expect.soft(row.hiddenTabs, `${width}px`).toBe(0);
+  }
+}, at(1280)), 90_000);
+
+it("keeps the page menu whole beside voice in a narrow head", () => session.withPage(async ({ page, basePath }) => {
+  await openWithVoice(page, basePath, library.after);
+  await settledRow(page, 540);
+  await page.locator(".dirtrigger").click();
+  await page.locator(".dirmenu .dirtab").last().waitFor();
+  await captureLayout(page, "project-pages-voice-menu.png");
+  expect(await page.evaluate(() => {
+    const menu = document.querySelector(".dirmenu").getBoundingClientRect();
+    return [...document.querySelectorAll(".dirmenu .dirtab")]
+      .filter((tab) => tab.checkVisibility() && (tab.clientWidth < 180 || tab.getBoundingClientRect().right > menu.right)).length;
+  })).toBe(0);
+}, at(1280)), 60_000);

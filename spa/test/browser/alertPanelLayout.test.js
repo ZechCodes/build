@@ -222,6 +222,8 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
     expect(await page.locator("[data-alert-text]").innerText()).toBe(several.text);
     expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
     await fitsWith(page, notice(page));
+    const { x: noticeLeft } = await notice(page).boundingBox();
+    expect(Math.abs(noticeLeft - (await look(page)).text.left)).toBeLessThanOrEqual(1);
     await captureLayout(page, `alert-unsent-busy-${name}.png`);
     await notice(page).click();
     await showing(page, choice);

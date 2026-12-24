@@ -15,6 +15,7 @@ fn task(id: &str, parent: Option<&str>) -> TaskStallFact {
         blocked: false,
         stalled: None,
         last_activity_ms: 0,
+        touched: true,
     }
 }
 
@@ -47,6 +48,28 @@ fn stalled_tasks_mark_the_epic_but_report_only_the_deepest_candidates() {
             .map(|(task, _)| task.id.as_str())
             .collect::<Vec<_>>(),
         ["other stalled child", "stalled child", "unrelated"]
+    );
+}
+
+/// #476: marked, but not reported, and not hiding a parent someone picked up.
+#[test]
+fn stalled_tasks_not_touched_since_an_upgrade_are_marked_but_not_reported() {
+    let mut facts = [
+        task("epic", None),
+        task("old child", Some("epic")),
+        task("old", None),
+    ];
+    facts[1].touched = false;
+    facts[2].touched = false;
+    let decision = evaluate(&facts, &HashMap::new(), 2 * HOUR);
+    assert_eq!(decision.changes.len(), 3);
+    assert_eq!(
+        decision
+            .deepest
+            .iter()
+            .map(|(task, _)| task.id.as_str())
+            .collect::<Vec<_>>(),
+        ["epic"]
     );
 }
 

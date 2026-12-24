@@ -616,6 +616,8 @@ impl Store {
         task_custody::install_summary_schema(&conn)?;
         sync::initialize(&mut conn, &dir.join(DB_FILE), restored)?;
         secrets::inventory::projection::initialize(&mut conn)?;
+        // Before the vacuum, whose checkpoint then covers this write too.
+        task_custody::save_baseline(&conn, !existing_database)?;
         maintenance::configure_incremental_vacuum(&conn)?;
         if summaries_initialized {
             task_summaries::mark_complete(&mut conn)?;

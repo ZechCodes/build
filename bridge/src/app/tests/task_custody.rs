@@ -2368,3 +2368,234 @@ fn cold_custody_reaches_the_coordinator_for_a_shared_plan_conversation() {
     let coordinator = app.project_pin(&owner).unwrap();
     assert_eq!(notices(&app, &owner, coordinator).len(), 1);
 }
+
+/// Reopens the store the way an older build's store is first opened: with no
+/// saved custody baseline.
+fn upgrade(app: &mut AppState, dir: &std::path::Path) {
+    let removed = app
+        .store
+        .as_ref()
+        .unwrap()
+        .writer_for_test()
+        .execute("DELETE FROM meta WHERE key='task_custody_baseline_ms'", [])
+        .unwrap();
+    assert!(removed <= 1);
+    restart(app, dir);
+}
+
+fn restart(app: &mut AppState, dir: &std::path::Path) {
+    app.store = Some(crate::store::Store::new(dir).unwrap());
+}
+
+fn touch(app: &AppState, task: &Task) {
+    let store = app.store.as_ref().unwrap();
+    let task = store.load_tracker_task(&task.id).unwrap().unwrap();
+    let note = comment(
+        &task.id,
+        Actor::User,
+        "Picking this up again",
+        &crate::store::now_rfc3339(),
+    );
+    store
+        .save_tracker_task_activity(&task, &[note], &[])
+        .unwrap();
+}
+
+fn an_hour_from_now() -> i64 {
+    crate::agent::now_ms() as i64 + 60 * MINUTE
+}
+
+/// #476: the first bridge with custody notices found every task that had been
+/// still for weeks, and woke each project's coordinator for all of them.
+#[test]
+fn tasks_still_before_an_upgrade_send_nothing_and_create_no_coordinator() {
+    use std::sync::atomic::AtomicBool;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let old: Vec<Task> = (0..150)
+        .map(|n| task(&app, &project, &format!("Old work {n}")))
+        .collect();
+    upgrade(&mut app, &temp.path().join("store"));
+    app.note_tasks_changed(&project, &old[0].id);
+    app.reclaim_policy = super::workspace_reclaim::daily();
+    let store = app.tracker_store().unwrap().clone();
+    let clock = app.frame_clock.clone();
+    let state = app.shared();
+    let _handler = AppState::handler(state.clone());
+
+    // The stalled task service marks them all, and its daily report says
+    // nothing. Build's own marks do not count as someone picking a task up.
+    let now = an_hour_from_now() + 24 * 60 * MINUTE;
+    AppState::sweep_task_stalls_at(&state, now);
+    let marked = store.load_tracker_task(&old[0].id).unwrap().unwrap();
+    assert!(marked.stalled.is_some());
+    state.sweep_custody_for_test(&store, &clock, now, &AtomicBool::new(false));
+
+    assert!(store.load_all_runs().unwrap().is_empty());
+    let app = state.lock().unwrap();
+    assert!(app.project_snapshot_conversation_run(&project).is_none());
+    assert_eq!(app.delivery_queue.drain_candidates().count(), 0);
+}
+
+#[test]
+fn a_restart_keeps_old_tasks_quiet_until_something_happens_to_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("store");
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let old: Vec<Task> = (0..150)
+        .map(|n| task(&app, &project, &format!("Old work {n}")))
+        .collect();
+    app.delivery_queue = Default::default();
+    upgrade(&mut app, &dir);
+    let now = an_hour_from_now();
+    app.scan_task_custody_at(now);
+    restart(&mut app, &dir);
+    // Build notes a quiet workspace on its tasks by itself.
+    for kind in [
+        crate::tracker::TaskEventKind::WorkspaceIdle,
+        crate::tracker::TaskEventKind::WorkspacePruned,
+    ] {
+        app.record_quiet_event(&old[3].id, &Actor::Build, kind, serde_json::json!({}))
+            .unwrap();
+    }
+    app.scan_task_custody_at(now + 24 * 60 * MINUTE);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+    assert_eq!(app.delivery_queue.drain_candidates().count(), 0);
+
+    // A comment on one of them, then a restart: that task is watched again,
+    // and only that one.
+    touch(&app, &old[70]);
+    restart(&mut app, &dir);
+    app.scan_task_custody_at(now + 25 * 60 * MINUTE);
+    let sent = notices(&app, &owner, &coordinator);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("Old work 70"), "{sent:?}");
+
+    // It repeats on the usual interval.
+    app.scan_task_custody_at(now + (25 * 60 + 14) * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 1);
+    app.scan_task_custody_at(now + (25 * 60 + 15) * MINUTE);
+    assert_eq!(notices(&app, &owner, &coordinator).len(), 2);
+
+    // So is work that starts after the upgrade.
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "New work", Actor::User, &crate::store::now_rfc3339());
+    draft.status = "in_progress".into();
+    app.store
+        .as_ref()
+        .unwrap()
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    app.scan_task_custody_at(now + (25 * 60 + 16) * MINUTE);
+    let sent = notices(&app, &owner, &coordinator);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].contains("New work"), "{sent:?}");
+}
+
+#[test]
+fn an_old_prerequisite_is_quiet_until_new_work_waits_on_it() {
+    use crate::tracker::Assignee;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(temp.path());
+    let (owner, coordinator) = project_agent(&mut app, &project);
+    let key = app.tracker_project_path(&project).unwrap();
+    let mut draft = Task::drafted(&key, "Old prerequisite", Actor::User, AT);
+    draft.later = true;
+    let prerequisite = app
+        .store
+        .as_ref()
+        .unwrap()
+        .create_tracker_task_waiting_on(draft, &[], &[])
+        .unwrap();
+    let waiter = |app: &AppState, title: &str, at: &str| {
+        let mut draft = Task::drafted(&key, title, Actor::User, at);
+        draft.status = "ready".into();
+        draft.assignee = Some(Assignee::Agent {
+            agent_id: "builder-test-agent".into(),
+        });
+        app.store
+            .as_ref()
+            .unwrap()
+            .create_tracker_task_waiting_on(draft, &[], std::slice::from_ref(&prerequisite.id))
+            .unwrap();
+    };
+    waiter(&app, "Old waiter", AT);
+    upgrade(&mut app, &temp.path().join("store"));
+    // The pass that moves strays into Later runs at the next boot and writes
+    // an event on each; nobody touched them.
+    let mut placed = prerequisite.clone();
+    let event = placed.triage_into_later(&crate::store::now_rfc3339());
+    app.store
+        .as_ref()
+        .unwrap()
+        .save_tracker_task_activity(&placed, &[], &[event])
+        .unwrap();
+    let now = an_hour_from_now();
+    app.scan_task_custody_at(now);
+    assert!(notices(&app, &owner, &coordinator).is_empty());
+
+    waiter(&app, "New waiter", &crate::store::now_rfc3339());
+    app.scan_task_custody_at(now);
+    let sent = notices(&app, &owner, &coordinator);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("Old prerequisite"), "{sent:?}");
+}
+
+/// The review task carries the notice for both cards, so work on either one
+/// counts.
+#[test]
+fn an_old_approved_review_is_quiet_until_its_work_task_is_picked_up() {
+    use super::project_workers::WorkerProject;
+    use crate::mcp::BridgeAction;
+    use serde_json::json;
+
+    let mut fixture = WorkerProject::new();
+    let (workspace_id, author_owner, author) = fixture.workspace_agent("Author");
+    let reviewer = fixture.worker("Reviewer");
+    let app = &mut fixture.state;
+    let work = task(app, &fixture.project_id, "Reviewed work");
+    let review = app
+        .agent_action(
+            &author_owner,
+            &author,
+            BridgeAction::TrackerOpenReview {
+                params: serde_json::from_value(json!({
+                    "workspace_id":workspace_id, "request_id":"baseline-test",
+                    "title":"Ready review", "description":"Review", "for_task_id":work.id,
+                    "reviewer":{"kind":"agent","agent_id":reviewer}
+                }))
+                .unwrap(),
+            },
+        )
+        .unwrap();
+    decide_custody_review(
+        app,
+        &fixture.owner,
+        &reviewer,
+        &review,
+        crate::tracker::ReviewVerdict::Approve,
+    );
+    let dir = fixture._tmp.path().join("store");
+    upgrade(app, &dir);
+    let now = an_hour_from_now();
+    app.scan_task_custody_at(now);
+    let before = notices(app, &fixture.owner, &fixture.pin);
+    assert!(before.is_empty(), "{before:?}");
+
+    touch(app, &work);
+    app.scan_task_custody_at(now);
+    let sent = notices(app, &fixture.owner, &fixture.pin);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for heading in [
+        "In progress task #1 has no assigned agent",
+        "Approved review #2 is waiting to be merged",
+    ] {
+        assert!(
+            sent.iter().any(|body| body.starts_with(heading)),
+            "{sent:?}"
+        );
+    }
+}

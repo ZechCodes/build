@@ -128,6 +128,11 @@ impl AppState {
         if !matches!(task.status.as_str(), "in_progress" | "in_review") {
             return None;
         }
+        // Still since before custody notices arrived (#476). A review speaks
+        // for its work task too, so picking up either one counts.
+        if !task.touched && !facts.parent.as_ref().is_some_and(|work| work.touched) {
+            return None;
+        }
         if let Some(review) = &task.review {
             match review.status.as_str() {
                 "approved" => return self.merge_watch(project, facts),

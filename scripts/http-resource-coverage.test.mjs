@@ -238,6 +238,10 @@ const metadataUses = {
     ["mix.lock",", \"composer.lock\" , [\"mix.lock\"] , \"go.sum\" ,","6d88265fa6eda2c147b159e4420d1912f13390d93023dcd04b99eb8d2efc71b8"],
     ["go.sum",", \"mix.lock\" , [\"go.sum\"] , ] )","6d88265fa6eda2c147b159e4420d1912f13390d93023dcd04b99eb8d2efc71b8"],
   ],
+  // #481: the storage key of the code wrap choice.
+  "core/codeWrap.js": [
+    ["build.codeWrap","const WRAP_KEY = [\"build.codeWrap\"] ; const WRAP_ATTRIBUTE","5ffa7944a3487b719f230b5f4321082c9e018b64d88537a06dcbc41478fd47be"],
+  ],
   "core/compose.js": [
     ["build.captureQueue","const CAPTURE_QUEUE_KEY = [\"build.captureQueue\"] ; export const","82480bc47e97b2ae413437020b4a75718be0efc9b10f85941277fe27d0026b37"],
   ],
@@ -503,6 +507,8 @@ const sourceFingerprintParts = {
   // #296: draft joining and local delivery flags only; request methods and params are unchanged.
   // #295 copies an unconfirmed recording locally. Voice instructions preserve the composer draft.
   "core/chatRepository.js": ["93728542", "22987df8", "e9c4771a", "de40a261", "83c83287", "39c80227", "035531e4", "9deadc59"],
+  // #481: the remembered code wrap choice; no bridge call.
+  "core/codeWrap.js": ["c7c45d5f", "f5fd772f", "34b3c27d", "fa2a96e5", "c5a85bad", "af2321d9", "61a85b48", "371cbf21"],
   // #997 compactionCache.js:57: use captured version authority without importing connection state into cache helpers.
   "core/compactionCache.js": ["a09f32a9", "884c0b23", "54ab1833", "d915a2a4", "84abd922", "a720ffca", "c2c4b5f8", "cf4dab81"],
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
@@ -588,7 +594,7 @@ const sourceFingerprintParts = {
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["ea2ffba7", "18536f66", "2e3a2a26", "843ada7e", "f0290871", "cd6684b0", "7ea698a0", "316add2c"],
-  "core/markdownFences.js": ["10057396", "68214f4d", "d193015e", "2552698e", "c48313df", "6df2e223", "7e3bc837", "2805a4bb"],
+  "core/markdownFences.js": ["c4fb8548", "aa8a4d7c", "aa46c9a5", "0635ead8", "1e305deb", "9f9fdb70", "f463dcc2", "09793655"],
   // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
   "core/modelCatalog.js": ["ef24c12f", "563b87e7", "23849f76", "c0ddad57", "ada34afd", "5e68f35d", "7f620ad2", "7407c0fd"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.

@@ -502,6 +502,25 @@ it("a retired conversation thread rejects stale device digests without advancing
   expect((await writer.readCursor()).cursor).toBe("cursor-1");
 });
 
+it("repairs a stale roster when a confirmed cursor has no new records", async () => {
+  const writer = create();
+  const records = deviceRecords();
+  for (const record of records.filter(({ kind }) => ["agent", "inbox_conversation"].includes(kind))) {
+    Object.assign(record.row, { thread_id: "thread-2", thread_generation_revision: "2" });
+  }
+  expect(await publish(writer, records, { snapshot: true })).toBe(true);
+  const history = { thread_id: "thread-2", thread_generation_revision: "2", items: [], deliveredSequence: 4 };
+  await cache.writeCached(address("thread", "owner-1", "agent-1"), history);
+  const row = await raw("row", "owner-1");
+  await cache.writeCached(address("row", "owner-1"), {
+    ...row, agents: row.agents.map((agent) => ({ ...agent, thread_id: "thread-1", thread_generation_revision: "1" })),
+  });
+
+  expect(await publish(writer, [], { expectedCursor: "cursor-1", response: response("confirmed") })).toBe(true);
+  expect((await raw("row", "owner-1")).agents[0].thread_id).toBe("thread-2");
+  expect(await raw("thread", "owner-1", "agent-1")).toEqual(history);
+});
+
 it("scoped inbox dates clear when a project chat resumes and when its last message is removed", async () => {
   const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
   const { inboxConversations } = await import("../src/core/inboxConversations.js");

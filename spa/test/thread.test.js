@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { acknowledgeProvisionalItem, createThreadCache, createThreadState, currentRevisionId, formatRelativeDate, mergeThreadItems, paintThreadEntries, provisionalThreadItem, threadHtml, threadItemKey, timelineEntries, windowFromThreadPayload, wireThreadAttachments, wireThreadComposer, wireThreadLinks, wireThreadPostActions, wireThreadRevisionLinks, withoutProvisionalItem } from "../src/core/thread.js";
+import { createChatRepository } from "../src/core/chatRepository.js";
 import { composerHtml } from "../src/core/composer.js";
 import { diffThreadMessages } from "../src/core/notes.js";
 import { fetchThreadAttachment } from "../src/core/threadAttachmentPages.js";
@@ -341,6 +342,23 @@ describe("local thread post actions", () => {
     expect(document.querySelector('[data-thread-local-post="accepted"]')).toBeNull();
     expect(actOn("option", "edit")).toBeNull();
     expect(actOn("option", "delete")).not.toBeNull();
+  });
+
+  it("keeps the current offer open alongside a recoverable message from the previous thread", () => {
+    const recovery = post("retired", "failed");
+    Object.assign(recovery.data, { retired_post_thread_id: "old-thread", retired_secret_names: ["API_KEY"],
+      attachments: [{ path: "old.png", name: "old.png", mime: "image/png" }] });
+    const offer = { type: "message", data: { id: "current", sequence: 1, role: "agent", body: "Choose",
+      options: [{ id: "yes", label: "Yes" }] } };
+    document.body.innerHTML = threadHtml({ items: [offer, recovery] });
+
+    expect(document.querySelector(".thread-option").disabled).toBe(false);
+    expect(document.querySelector(".thread-items").textContent).toContain("Attach old.png again to send.");
+    expect(document.querySelector(".thread-items").textContent).toContain("Attach API_KEY again to send.");
+    expect(document.querySelector("[data-attachment-path]")).toBeNull();
+    expect(actOn("retired", "retry")).toBeNull();
+    expect(actOn("retired", "edit-failed")).not.toBeNull();
+    expect(actOn("retired", "dismiss-failed")).not.toBeNull();
   });
 
   it("keeps inline edits through a cache repaint and submits the operation and text", async () => {
@@ -967,7 +985,7 @@ describe("sending a message that carries files", () => {
     const sent = [];
     let draft = "";
     let attachments = [];
-    wireThreadComposer(host, {
+    const control = wireThreadComposer(host, {
       ids: { input: "ti", send: "ts", hint: "th" },
       readDraft: () => draft,
       writeDraft: (value) => { draft = value; },
@@ -977,7 +995,7 @@ describe("sending a message that carries files", () => {
       onSubmit: (body, files) => { sent.push({ body, files }); return Promise.resolve(); },
       ...overrides,
     });
-    return { host, sent };
+    return { host, sent, control };
   };
   const drop = (host, files) => {
     const event = new Event("drop", { bubbles: true, cancelable: true });
@@ -987,6 +1005,106 @@ describe("sending a message that carries files", () => {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   };
+
+  describe("with a secret the conversation left behind", () => {
+    const mountLeftBehind = () => {
+      const failed = { size: 0, mime: "", status: "failed", descriptor: null };
+      // The production draft, which refuses a write from a composer that has
+      // not read the newest attachments. This one arrives after the composer.
+      const controller = createChatRepository({ scope: { key: "device-a" }, storage: null, call: vi.fn() })
+        .controller({ entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1" });
+      const binding = controller.bindDraft();
+      let staged = [];
+      const mounted = mountWithTray({
+        readDraft: () => "Use the key",
+        readAttachments: binding.readAttachments,
+        writeAttachments: binding.writeAttachments,
+        secretComposer: { open() {}, chipsHtml: () => "", wire() {}, entries: () => staged },
+      });
+      controller.writeAttachments([{ ...failed, kind: "secret", name: "API_KEY", error: "The conversation changed. Attach this secret again." }]);
+      mounted.control.syncDraft();
+      const send = () => mounted.host.querySelector("#ts").click();
+      return { ...mounted, send, saved: () => controller.readAttachments(),
+        stage: (name) => { staged = [{ secret_id: "sec_2", name }]; mounted.control.refreshSecrets(); },
+        chip: () => mounted.host.querySelector(".composer-chip.secret-chip.failed") };
+    };
+
+    it("asks for it by name and refuses to send without it", async () => {
+      const { host, sent, send, chip } = mountLeftBehind();
+      expect(chip().textContent.trim()).toBe("Attach API_KEY again");
+      send();
+      await settle();
+      expect(sent).toEqual([]);
+      expect(host.querySelector("#th").textContent).toBe("Attach API_KEY again or remove it.");
+    });
+
+    it("sends once it is removed", async () => {
+      const { sent, send, chip, saved } = mountLeftBehind();
+      chip().click();
+      expect([...document.querySelectorAll("[data-file-action]")].map((button) => button.textContent)).toEqual(["Remove"]);
+      document.querySelector('[data-file-action="remove"]').click();
+      expect(saved()).toEqual([]);
+      send();
+      await settle();
+      expect(sent).toEqual([{ body: "Use the key", files: [] }]);
+    });
+
+    it("sends once a secret of the same name is attached, and not for another name", async () => {
+      const { sent, send, chip, stage, saved } = mountLeftBehind();
+      stage("OTHER_KEY");
+      expect(chip()).not.toBeNull();
+      stage("API_KEY");
+      await vi.waitFor(() => expect(chip()).toBeNull());
+      expect(saved()).toEqual([]);
+      send();
+      await settle();
+      expect(sent).toEqual([{ body: "Use the key", files: [] }]);
+    });
+  });
+
+  describe("when the send takes the draft with it", () => {
+    /** The rail's composer: the controller clears the draft as it captures the
+     * message, and tells the composer so before the press is over. */
+    const mountOwned = () => {
+      const controller = createChatRepository({ scope: { key: "device-a" }, storage: null, call: vi.fn() })
+        .controller({ entityId: "run-1", agentId: "agent-1", conversationId: "conversation-1" });
+      const submissions = [];
+      const mounted = mountWithTray({
+        ...controller.bindDraft(),
+        submissionOwnsDraft: true,
+        onSubmit: (body, attachments) => { submissions.push(controller.captureSubmission({ body, attachments })); },
+      });
+      controller.subscribe(() => mounted.control.syncDraft());
+      const input = mounted.host.querySelector("#ti");
+      const type = (text) => { input.value = text; input.dispatchEvent(new Event("input", { bubbles: true })); };
+      return { ...mounted, controller, submissions, input, type,
+        send: () => mounted.host.querySelector("#ts").click(),
+        saved: () => controller.readAttachments().map(({ name, status }) => `${name} ${status}`) };
+    };
+
+    it("puts the words back when the send is refused", async () => {
+      const { controller, submissions, input, type, send } = mountOwned();
+      type("Keep these words");
+      send();
+      await settle();
+      expect(input.value).toBe("");
+      expect(controller.restoreRejected(submissions[0], new Error("refused"))).toBe("restored");
+      expect(input.value).toBe("Keep these words");
+    });
+
+    it("saves a file attached after a send that carried one", async () => {
+      const { host, submissions, send, saved } = mountOwned();
+      drop(host, [new File(["a"], "first.txt", { type: "text/plain" })]);
+      await settle();
+      send();
+      await settle();
+      expect(submissions).toHaveLength(1);
+      expect(saved()).toEqual([]);
+      drop(host, [new File(["b"], "second.txt", { type: "text/plain" })]);
+      await settle();
+      expect(saved()).toEqual(["second.txt ready"]);
+    });
+  });
 
   it("changes Stop to Send when a file is attached without any text", async () => {
     const { host } = mountWithTray({}, { canInterrupt: true });

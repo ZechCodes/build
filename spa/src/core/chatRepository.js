@@ -2,15 +2,16 @@ import { mergeCachedAtomically, readCached, readCanonicalCached, subscribeCache 
 import { forgetConversationRevisionBodies } from "./revisionBodies.js";
 import { closeConversationAttachmentLightboxes } from "./threadAttachmentLightbox.js";
 import { createThreadCache, createThreadState, isDismissedPost, isRecoverableRecording, isUndeliveredPost } from "./thread.js";
-import { createOptimisticStore } from "./optimistic.js";
+import { createOptimisticStore, uncertainWriteError } from "./optimistic.js";
 import { createChatChoiceController } from "./chatChoiceController.js";
 import { normalizeViewingContext } from "./viewingContext.js";
 import { joinBodies } from "./draftJoin.js";
-import { combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
+import { applyDraftEdit, appendDraftBody, combineDraftEdits, conversationDraftStore, draftBodyParts, editConversationDraft, editDraftBody, rejectedDraftJoin } from "./draftEdits.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { readUiRecord } from "./localUiStore.js";
+import { deleteUiDraftsIfUnwritten, readUiRecord, writeUiRecord } from "./localUiStore.js";
 import { selectAdapter } from "./bridgeApi/index.js";
 import { secretFeaturesAvailable, secretMetadataOf } from "./secretMetadataCache.js";
+import { isSecretPlaceholder, placeholderOfStaged, secretPlaceholder } from "./secretPlaceholder.js";
 import { readSecretSupport, rememberSecretSupport } from "./secretSupport.js";
 import { cacheDismissedPost, claimPendingPost, pendingPostOwners, prunePendingPostOwner, removeFailedPost, restartUndeliveredPost } from "./conversationCache.js";
 import { conversationRecordAddress, deliverPreparedPost, retryPreparedPost, settleProvisional } from "./threadSend.js";
@@ -161,6 +162,7 @@ const storedAttachments = (attachments = [], includeIds = true) => attachments.m
   status: attachment.status === "uploading" ? "failed" : attachment.status,
   descriptor: attachment.descriptor || null,
   error: attachment.status === "uploading" ? "Attach this file again" : attachment.error || "",
+  ...(attachment.kind ? { kind: attachment.kind } : {}),
   ...(includeIds && attachment.draftAttachmentId ? { draftAttachmentId: attachment.draftAttachmentId } : {}),
 }));
 const draftAttachmentIds = new WeakMap();
@@ -182,6 +184,22 @@ const draftAttachmentsForMessage = (attachments) => attachments.map((attachment)
     ? storedAttachments([attachment], false)[0]
     : { name: attachment.name ?? attachment.filename, size: attachment.size, mime: attachment.mime,
       status: "ready", descriptor: attachment, error: "" });
+const attachAgain = (attachment) => isSecretPlaceholder(attachment) ? attachment : ({
+  ...attachment, status: "failed", descriptor: null, error: "The conversation changed. Attach this file again.",
+});
+const attachmentsOfFailedRow = ({ attachments, retired_post_thread_id, retired_secret_names }) => {
+  const files = draftAttachmentsForMessage(attachments || []);
+  if (!retired_post_thread_id) return files;
+  return [...files.map(attachAgain), ...(retired_secret_names || []).map((name) => secretPlaceholder(name))];
+};
+
+const generationDraftParts = (parts, key) => parts.map(part => part.id === "legacy" ? { ...part, id: key } : part);
+
+function previousDraftIdentity(identity, window) {
+  if (window?.thread_id !== identity.threadId) return null;
+  const threadId = window.retired_thread_ids?.at(-1);
+  return threadId ? { ...identity, threadId } : null;
+}
 const matchesFailedDraft = (draft, restored) => Boolean(draft && !draft.secrets?.length
   && draft.body === restored.body
   && JSON.stringify(storedAttachments(draft.attachments, false)) === JSON.stringify(storedAttachments(restored.attachments, false))
@@ -259,6 +277,8 @@ const publicIdentity = (identity) => Object.freeze({
   ...(identity.threadId ? { threadId: identity.threadId } : {}),
   ...(identity.threadGenerationRevision !== undefined ? { threadGenerationRevision: identity.threadGenerationRevision } : {}),
 });
+
+const olderGeneration = (revision, current) => BigInt(revision || 0) < BigInt(current || 0);
 
 const draftSnapshot = (draft) => ({
   body: draft.body,
@@ -387,8 +407,6 @@ class ChatController {
   #joining = false;
   #joinListeners = new Set();
   #joinPaint = null;
-  /** The attachment revisions the join moved between. */
-  #joinedFiles = {};
   #draftOwner;
   #bodyParts = [];
   #bodyOffset = 0;
@@ -400,6 +418,10 @@ class ChatController {
   #localPostIds = new Set();
   // A retry keeps its claim even when delivery replaces the operation record.
   #retryingRecoveries = new Set();
+  #draftSuccessor = null;
+  #carrying = null;
+  #draftRetired = false;
+  #carriedFiles = new Map();
 
   constructor(repository, identity) {
     this.#repository = repository;
@@ -440,16 +462,9 @@ class ChatController {
       this.#draftRead = true;
       if (this.#joinSaved()) return;
       this.#bodyParts = draftBodyParts(saved);
-      const savedAttachments = Array.isArray(saved.attachments) ? saved.attachments : [];
+      const attachments = this.#readDraftAttachments(saved);
       const savedSecrets = savedSecretsOf(saved);
-      // This controller's cache write contains only restart-safe descriptors.
-      // Its live upload still owns a Promise, preview and completion callback;
-      // replacing it with that descriptor would turn an in-flight upload into
-      // a failed chip and invalidate the binding's attachment revision.
-      const ownsLiveAttachments = saved.owner === this.#draftOwner
-        && JSON.stringify(storedAttachments(this.#draft.attachments)) === JSON.stringify(savedAttachments);
-      const attachments = ownsLiveAttachments ? this.#draft.attachments : retainLiveAttachments(savedAttachments, this.#draft.attachments);
-      const attachmentsChanged = !ownsLiveAttachments
+      const attachmentsChanged = attachments !== this.#draft.attachments
         && JSON.stringify(attachments) !== JSON.stringify(this.#draft.attachments);
       const secretsChanged = secretsChangedBetween(savedSecrets, this.#draft.secrets);
       const viewingContext = draftContext(saved);
@@ -480,6 +495,18 @@ class ChatController {
       this.#draftReady = true;
       this.syncDurableOperations();
     }).catch(() => {});
+  }
+
+  #readDraftAttachments(saved) {
+    const stored = Array.isArray(saved.attachments) ? saved.attachments : [];
+    // A pending upload's persisted descriptor has no Promise or preview.
+    // Keep the live entry while the same controller owns it.
+    const current = this.#draft.attachments;
+    const ownsLive = saved.owner === this.#draftOwner && JSON.stringify(storedAttachments(current)) === JSON.stringify(stored);
+    const attachments = ownsLive ? current : retainLiveAttachments(stored,
+      [...current, ...Array.from(this.#carriedFiles.values(), ({ file }) => file)]);
+    this.#releaseCarriedFiles(saved.appliedDraftEdits?.[this.#draftOwner] || 0);
+    return attachments;
   }
 
   get identity() {
@@ -567,7 +594,6 @@ class ChatController {
     const pending = this.#joinPaint;
     if (!pending || (saved.appliedDraftEdits?.[this.#draftOwner] || 0) < pending.sequence) return;
     this.#joinPaint = null;
-    this.#joinedFiles = { from: before.attachmentRevision, to: this.#draft.attachmentRevision };
     const bothHeldFiles = Boolean(before.attachments.length && this.#draft.attachments.length > before.attachments.length);
     for (const listener of pending.listeners) listener({ before: before.body, body: this.#draft.body, bothHeldFiles });
   }
@@ -609,6 +635,89 @@ class ChatController {
     };
   }
 
+  carryDraftTo(successor) {
+    this.#draftSuccessor = successor;
+    const carried = successor.#receiveGenerationDraft(this.#identity, this.#draft,
+      this.#bodyParts.length ? this.#bodyParts : draftBodyParts(this.#draft));
+    if (!this.#cacheDraft) return;
+    if (!this.#draftRead || this.#carrying) {
+      void Promise.resolve(this.#carrying).then(() => successor.carrySavedDraft(this.#identity)).catch(() => {});
+      return;
+    }
+    const address = this.#repository.draftAddress(this.#identity);
+    void this.#deleteCarriedDraft(address, readUiRecord(address), carried).catch(() => {});
+  }
+
+  async #deleteCarriedDraft(address, record, carried) {
+    const [source, moved] = await Promise.all([record, carried]);
+    if (source && moved) await deleteUiDraftsIfUnwritten([{ address, record: source }], () => this.#repository.active);
+  }
+
+  async carrySavedDraft(previous) {
+    const address = this.#repository.draftAddress(previous);
+    const record = await readUiRecord(address);
+    if (!record || !this.#repository.active) return;
+    const saved = record.value;
+    const moved = await this.#receiveGenerationDraft(previous, saved, draftBodyParts(saved), true);
+    await this.#deleteCarriedDraft(address, record, moved);
+  }
+
+  #receiveGenerationDraft(previous, source, parts, stored = false) {
+    if (this.#draftSuccessor) {
+      return this.#draftSuccessor.#receiveGenerationDraft(previous, source, parts, stored);
+    }
+    if (this.#draftRetired) return;
+    const key = storedControllerKey(previous);
+    const files = (source.attachments || []).map((attachment, index) => attachAgain({
+      ...attachment, draftAttachmentId: attachment.draftAttachmentId || JSON.stringify([key, index]),
+    }));
+    const attachments = [...files, ...savedSecretsOf(source).map(placeholderOfStaged)];
+    if (!parts.length && !attachments.length) return true;
+    const join = { id: key, generation: true, clearMarker: this.#repository.clearMarkerAddress(previous), parts: generationDraftParts(parts, key),
+      draft: { attachments: storedAttachments(attachments), secrets: [], viewing_context: draftContext(source) } };
+    if (this.#cacheDraft) return this.#holdForCarry(this.#commitCarriedDraft(join, attachments));
+    if (!stored) this.#paintCarriedDraft(join, attachments);
+    return false;
+  }
+
+  /** The next repair can land while an earlier draft is still being saved here.
+   *  It waits for that draft, and so does the store it is written to. */
+  #holdForCarry(committing) {
+    const carrying = Promise.allSettled([this.#carrying, committing]).then(() => {
+      if (this.#carrying === carrying) this.#carrying = null;
+    });
+    this.#carrying = carrying;
+    return committing;
+  }
+
+  async #commitCarriedDraft(join, attachments) {
+    const sequence = this.#queueDraftWrite({ join }, true);
+    for (const file of attachments.filter(file => file.file)) this.#carriedFiles.set(file.draftAttachmentId, { file, sequence });
+    await this.#cacheDraft.flush();
+    const record = await this.#readStoredDraft(this.#repository.draftAddress(this.#identity));
+    return (record?.appliedDraftEdits?.[this.#draftOwner] || 0) >= sequence;
+  }
+
+  #releaseCarriedFiles(applied) {
+    for (const [id, { sequence }] of this.#carriedFiles) if (sequence <= applied) this.#carriedFiles.delete(id);
+  }
+
+  #paintCarriedDraft(join, attachments) {
+    const previousFiles = new Set(this.#draft.attachments.map(file => file.draftAttachmentId));
+    const files = [...this.#draft.attachments, ...attachments.filter(file => !previousFiles.has(file.draftAttachmentId))];
+    const parts = appendDraftBody(this.#bodyParts, join.parts, join.id);
+    this.#updateMovedDraft(parts, files, join.draft.viewing_context ?? this.#draft.viewing_context);
+    this.announce();
+  }
+
+  #updateMovedDraft(parts, attachments, viewing_context, secrets = this.#draft.secrets) {
+    this.#bodyParts = parts;
+    const attachmentRevision = this.#draft.attachmentRevision + Number(JSON.stringify(storedAttachments(this.#draft.attachments)) !== JSON.stringify(storedAttachments(attachments)));
+    this.#draft = { ...this.#draft, body: parts.map(part => part.text).join(""), attachments, viewing_context, secrets,
+      revision: this.#draft.revision + 1, attachmentRevision };
+    this.#repository.writeControllerState(this.#identity, { draft: this.#draft });
+  }
+
   readAttachments() {
     return cloneAttachments(this.#draft.attachments);
   }
@@ -630,10 +739,10 @@ class ChatController {
       readDraft: () => this.readDraft().body,
       writeDraft: (body) => this.writeDraft({ body }),
       writeDraftInput: (body, selection) => this.writeDraft({ body }, selection),
-      // A tray that reads the joined files is the one to write them next.
+      // A tray shows what it reads, so it may write over that. Files that
+      // arrive after its last read, such as another tab's, are not its to replace.
       readAttachments: () => {
-        const { from, to } = this.#joinedFiles;
-        if (expectedAttachmentRevision === from) expectedAttachmentRevision = to;
+        expectedAttachmentRevision = this.#draft.attachmentRevision;
         return this.readAttachments();
       },
       writeAttachments: (attachments) => {
@@ -706,15 +815,15 @@ class ChatController {
    * not the page's, not a restored draft's, not one the caller stamped.
    * `standalone` sends a message that is not the draft's words, such as a
    * recording: it takes the files and leaves the rest of the draft. */
-  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false, preserveDraft = false } = {}) {
-    this.#repository.assertActive();
-    if (!this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
-    assertAddress(this.#identity);
+  captureSubmission(message = this.#draft, { shareContext = true, standalone = false, agentRunning = false, stageDraft = false, preserveDraft = false } = {}) {
+    const durable = this.#repository.usesWriteOperations("thread.post");
+    const waitsForStaging = stageDraft && !durable && !preserveDraft;
+    this.#assertCanCapturePost(waitsForStaging);
     const operationId = this.#repository.createOperationId();
     const { staged, captured } = this.#captureMessage(message, { shareContext, standalone });
     const originalDraft = { ...draftSnapshot(this.#draft), body: captured.body, attachments: captured.attachments, secrets: staged };
     const call = this.#repository.currentCall();
-    if (!preserveDraft) this.#clearSentDraft(standalone);
+    const draftClear = this.#prepareDraftClear({ waitsForStaging, preserveDraft, standalone });
     const submission = Object.freeze({
       operationId,
       address: publicIdentity(this.#identity),
@@ -727,11 +836,55 @@ class ChatController {
       scopeEpoch: this.#repository.epoch,
       threadPostOperations: this.#repository.threadPostOperations(),
       call,
-      durable: this.#repository.usesWriteOperations("thread.post"),
+      durable,
+      waitsForStaging,
+      draftClear,
     });
     this.#operations.set(operationId, { submission, status: "sending", error: "" });
     this.announce();
     return submission;
+  }
+
+  #assertCanCapturePost(waitsForStaging) {
+    this.#repository.assertActive();
+    if (!waitsForStaging && !this.#repository.isCurrentConversation(this.#identity)) throw new Error("Conversation was cleared");
+    assertAddress(this.#identity);
+  }
+
+  #prepareDraftClear({ waitsForStaging, preserveDraft, standalone }) {
+    if (preserveDraft) return null;
+    if (!waitsForStaging) {
+      this.#clearSentDraft(standalone);
+      return null;
+    }
+    const before = this.#storedDraft();
+    return editConversationDraft(before, standalone ? { ...before, attachments: [] } : EMPTY_DRAFT,
+      this.#bodyParts, standalone ? this.#bodyParts : []);
+  }
+
+  finishStagingDraft(submission) {
+    if (!submission.waitsForStaging) return submission;
+    if (this.#draftSuccessor || this.#draft.revision !== submission.clearedDraftRevision) {
+      this.#applyStagedDraftClear(submission.draftClear);
+      return { ...submission, standalone: true };
+    }
+    this.#clearSentDraft(submission.standalone);
+    return { ...submission, clearedDraftRevision: this.#draft.revision };
+  }
+
+  #applyStagedDraftClear(edit) {
+    if (this.#draftSuccessor) {
+      const removed = generationDraftParts(edit.body.removed, storedControllerKey(this.#identity));
+      this.#draftSuccessor.#applyStagedDraftClear({ ...edit, body: { ...edit.body, removed } });
+      return;
+    }
+    if (this.#draftRetired) return;
+    const bodyRanges = this.#bodyParts.map(({ id, start, text }) => ({ id, start, length: text.length }));
+    const retained = applyDraftEdit({ ...this.#storedDraft(), bodyRanges }, edit);
+    const attachments = retainLiveAttachments(retained.attachments, this.#draft.attachments);
+    this.#updateMovedDraft(draftBodyParts(retained), attachments, retained.viewing_context, retained.secrets);
+    this.#queueDraftWrite({ edit }, true);
+    this.announce();
   }
 
   /** Capture a send whose agent does not exist yet. Its call, operation id,
@@ -788,12 +941,14 @@ class ChatController {
     return this.postWithCall(submission.call, submission, extra);
   }
 
-  sendInOrder(submission, send) {
+  sendInOrder(submission, send, { staged = false } = {}) {
     const tracked = this.#operations.get(submission.operationId);
     if (tracked) tracked.local = true;
     this.#localPostIds.add(submission.operationId);
     return this.#serializePosts(() => {
-      this.#repository.assertSubmissionActive(submission);
+      // A newly staged post validates the exact claimed generation at retry().
+      // Its incoming composer identity may have lagged the local cache.
+      if (!staged) this.#repository.assertSubmissionActive(submission);
       return send();
     }).finally(() => this.#localPostIds.delete(submission.operationId));
   }
@@ -968,7 +1123,7 @@ class ChatController {
     const held = await this.#readStoredDraft(address);
     const restored = {
       body: row.body || "",
-      attachments: draftAttachmentsForMessage(row.attachments || []),
+      attachments: attachmentsOfFailedRow(row),
       viewing_context: row.viewing_context || null,
     };
     if (this.#alreadyRestoredFailedDraft(row, restored, held)) return;
@@ -1453,7 +1608,9 @@ class ChatController {
 
   dispose({ discardDraft = false } = {}) {
     this.#releaseDraftCache({ discardDraft });
+    this.#carriedFiles.clear();
     if (discardDraft) {
+      this.#draftRetired = true;
       this.#draft = {
         ...EMPTY_DRAFT,
         attachments: [],
@@ -1471,6 +1628,10 @@ class ChatController {
   /** Words still waiting for the saved draft leave with it, once it is read. */
   #releaseDraftCache({ discardDraft }) {
     const writer = this.#cacheDraft;
+    if (this.#draftSuccessor && this.#carrying) {
+      void this.#carrying.then(() => writer.dispose({ flushPending: false }));
+      return;
+    }
     if (this.#joining && !discardDraft) {
       void writer.ready.catch(() => {}).then(() => {
         this.#endJoin();
@@ -1539,6 +1700,7 @@ export function createChatRepository({
   const generations = new Map();
   const retiredGenerations = new Map();
   const generationRevisions = new Map();
+  const localClears = new Set();
   const railViews = new Map();
   let provisionalSequence = 0;
   let epoch = 1;
@@ -1569,14 +1731,14 @@ export function createChatRepository({
     if (!current) return identity;
     const retired = retiredGenerations.get(identity.conversationId)?.has(identity.threadId);
     const revision = generationRevisions.get(identity.conversationId) || 0;
-    const older = revision > (identity.threadGenerationRevision || 0);
+    const older = olderGeneration(identity.threadGenerationRevision, revision);
     if (identity.threadId && !retired && !older) return identity;
     return { ...identity, threadId: current, threadGenerationRevision: revision };
   };
 
   const obsoleteRepositoryGeneration = (conversationId, threadId, revision) => !threadId
     || generations.get(conversationId) === threadId || retiredGenerations.get(conversationId)?.has(threadId)
-    || (generationRevisions.get(conversationId) || 0) > revision;
+    || olderGeneration(revision, generationRevisions.get(conversationId));
 
   const rememberRetiredGeneration = (conversationId, current) => {
     if (!current) return;
@@ -1584,6 +1746,36 @@ export function createChatRepository({
     retired.add(current);
     retiredGenerations.set(conversationId, retired);
   };
+
+  function retireController(key, controller) {
+    const ownership = { deviceId: scope?.deviceId, ...controller.identity };
+    optimisticStore.retireScopes((candidate) => candidate.startsWith(`${scopeKey}:thread:`)
+      && (candidate.endsWith(`:${ownership.threadId}`) || candidate.endsWith(`:${ownership.agentId}`)));
+    forgetConversationRevisionBodies(ownership);
+    closeConversationAttachmentLightboxes(ownership);
+    const oldKey = storedControllerKey(controller.identity);
+    mutateStoredState((fresh) => { delete fresh.controllers[oldKey]; });
+    controllers.delete(key);
+  }
+
+  function carryControllerDraft(controller, threadId, revision) {
+    const previous = controller.identity;
+    if (!localClears.has(storedControllerKey(previous))) {
+      const { draftId: _draftId, ...identity } = previous;
+      controller.carryDraftTo(repository.controller({ ...identity, threadId, threadGenerationRevision: revision },
+        { recoverDraft: false }));
+    }
+    controller.dispose({ discardDraft: true });
+  }
+
+  async function recoverPreviousDraft(controller) {
+    const identity = controller.identity;
+    const address = repository.postCacheAddress(identity);
+    if (!address || !identity.threadId || !repository.cacheDrafts) return;
+    const previous = previousDraftIdentity(identity, (await readCanonicalCached(address))?.value);
+    if (!previous || !active || !repository.isCurrentConversation(identity)) return;
+    if (!localClears.has(storedControllerKey(previous))) await controller.carrySavedDraft(previous);
+  }
 
   async function discoverCachedPostOwners() {
     if (!scope?.address) return;
@@ -1605,6 +1797,11 @@ export function createChatRepository({
         kind: "draft",
         sub: storedControllerKey(identity),
       });
+    },
+    /** Where every tab learns that the reader cleared this thread. */
+    clearMarkerAddress(identity) {
+      return uiAddress({ deviceId: scope?.deviceId || "", entityId: identity.conversationId, view: "chat",
+        kind: "cleared-thread", sub: identity.threadId || storedControllerKey(identity) });
     },
     get epoch() {
       return epoch;
@@ -1753,7 +1950,7 @@ export function createChatRepository({
       announceCapabilityChanges(controllers);
     },
 
-    controller(identity) {
+    controller(identity, { recoverDraft = true } = {}) {
       repository.assertActive();
       assertAddress(identity);
       const key = controllerKey(identity);
@@ -1768,10 +1965,32 @@ export function createChatRepository({
       }
       const controller = new ChatController(repository, identity);
       controllers.set(key, controller);
+      if (recoverDraft) void recoverPreviousDraft(controller).catch(() => {});
       // Legacy stand-ins have no device index entry and can first surface
       // when their conversation is opened after greeting.
       void controller.resumeCachedPosts().catch(() => {});
       return controller;
+    },
+
+    /** Ask for a clear the reader confirmed. The marker is saved before the
+     *  request, so no tab can hear of the new thread first and carry the old
+     *  draft into it. Only a refused clear gives the draft back: when the
+     *  answer is lost, the bridge may have cleared the conversation. */
+    async clearConversation(identity, threadId, request) {
+      const key = storedControllerKey(identity);
+      const mark = (cleared) => repository.cacheDrafts
+        && writeUiRecord(repository.clearMarkerAddress({ ...identity, threadId }), cleared);
+      localClears.add(key);
+      try {
+        await mark(true);
+        return await request(repository.currentCall());
+      } catch (error) {
+        if (!uncertainWriteError(error)) {
+          localClears.delete(key);
+          await mark(false);
+        }
+        throw error;
+      }
     },
 
     observeThreadGeneration(conversationId, threadId, revision = 0) {
@@ -1780,19 +1999,14 @@ export function createChatRepository({
       rememberRetiredGeneration(conversationId, current);
       generations.set(conversationId, threadId);
       generationRevisions.set(conversationId, revision);
+      const retired = [];
       for (const [key, controller] of controllers) {
         if (controller.identity.conversationId !== conversationId || controller.identity.threadId === threadId) continue;
-        const ownership = { deviceId: scope?.deviceId, ...controller.identity };
-        optimisticStore.retireScopes((candidate) => candidate.startsWith(`${scopeKey}:thread:`)
-          && (candidate.endsWith(`:${ownership.threadId}`) || candidate.endsWith(`:${ownership.agentId}`)));
-        forgetConversationRevisionBodies(ownership);
-        closeConversationAttachmentLightboxes(ownership);
-        controller.dispose({ discardDraft: true });
-        const oldKey = storedControllerKey(controller.identity);
-        mutateStoredState((fresh) => { delete fresh.controllers[oldKey]; });
-        controllers.delete(key);
+        retireController(key, controller);
+        retired.push(controller);
       }
       repository.releaseHistory(conversationId);
+      for (const controller of retired) carryControllerDraft(controller, threadId, revision);
     },
 
     createProvisional({ entityId = "", conversationId = "" } = {}) {

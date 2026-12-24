@@ -136,13 +136,13 @@ const retireConversationWriters = (scope) => {
 subscribeConversationUiRetirements(retireConversationWriters);
 
 /** Called after an authoritative conversation generation switch. Retire local
- * writers immediately, then delete the old records and persist the cross-tab
- * write fence. The agent's display preferences stay with its identity. */
-export async function purgeConversationUiRecords(scope) {
+ * writers and persist the cross-tab write fence. Automatic repair keeps the
+ * old saved draft available for migration. */
+export async function purgeConversationUiRecords(scope, options) {
   if (![scope?.deviceId, scope?.entityId, scope?.agentId, scope?.conversationId, scope?.threadId]
     .every((value) => typeof value === "string" && value.length > 0)) return;
   retireConversationWriters(scope);
-  await deleteConversationUiRecords(scope);
+  await deleteConversationUiRecords(scope, options);
 }
 
 export const uiAddress = ({ deviceId = "", entityId = "", view, kind, sub = "" }) => ({

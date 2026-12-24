@@ -10,7 +10,6 @@ import { readUiRecord, updateUiRecord } from "./localUiStore.js";
 import { ANSWER_TIMEOUT_MS } from "./sessionRpc.js";
 import { messageOf } from "./text.js";
 
-const METHOD = "tasks.comment";
 const UNKNOWN = "The reply was lost, so it isn't known whether your review was sent.";
 const UNREACHABLE = "This device could not be reached.";
 const NOT_SAVED = "This browser could not save the review's progress.";
@@ -115,7 +114,7 @@ async function lookUp(context, submission, operation) {
 
 async function post(context, submission, operation) {
   let result;
-  try { result = await context.callRpc(METHOD, operation.params); }
+  try { result = await context.callRpc("tasks.comment", operation.params); }
   catch (error) { return afterFailure(context, submission, operation, error); }
   return acknowledge(context, operation, result?.comment?.id);
 }

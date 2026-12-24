@@ -11,7 +11,7 @@ import { sidePanelModules } from "./sidePanelSeed.mjs";
 
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
-const modules = { ...sidePanelModules, toolbar: "src/core/toolbar.js" };
+const modules = { ...sidePanelModules, toolbar: "src/core/toolbar.js", voice: "src/core/voiceAgent/controls.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PROJECT = "#/device/dev/project/build";
@@ -234,3 +234,129 @@ it.each([["phone-320", { width: 320, height: 640 }], ["phone-390", PHONE], ["des
       await captureLayout(page, `agents-menu-${form}.png`);
     });
   });
+
+// Voice shares the bar on a desktop and keeps its own strip on a phone. The menu
+// is modal, so the voice controls step aside for it and the session keeps running.
+
+/** Runs in the page: the real voice controls over a live session's state. */
+function mountLiveVoice() {
+  const listeners = new Set();
+  const calls = [];
+  let state = { enabled: true, canStart: true, canTakeOver: false, connection: "live", mic: "ready", playback: "idle",
+    mode: "open", hold: false, muted: false, pressed: false, inputLevel: 0.4, outputLevel: 0, error: null,
+    shortcut: null, destination: null };
+  const update = (patch) => {
+    state = { ...state, ...patch };
+    for (const listen of listeners) listen(state);
+  };
+  const controller = {
+    state: () => state,
+    subscribe(listen) { listeners.add(listen); return () => listeners.delete(listen); },
+    start() { calls.push("start"); },
+    stop() { calls.push("stop"); },
+    release() { calls.push("release"); },
+    press() { calls.push("press"); return false; },
+    setMode(mode) { update({ mode }); },
+    setShortcut(shortcut) { update({ shortcut }); },
+    setHold(hold) { update({ hold }); },
+    setMuted(muted) { calls.push("mute"); update({ muted, mic: muted ? "muted" : "ready" }); },
+  };
+  window.__voice = { calls, state: () => state };
+  window.__layoutModules.voice.mountVoiceControls(controller);
+}
+
+/** Runs in the page: the workspace on screen is renamed elsewhere, which redraws the bar. */
+async function renameStandingWorkspace(name) {
+  const { cache } = window.__layoutModules;
+  const at = { deviceId: "dev", entityId: "" };
+  const workspaces = (await cache.readCached({ ...at, kind: "workspaces" })).value
+    .map((row) => (row.id === "payments" ? { ...row, name } : row));
+  const feed = (await cache.readCached({ ...at, kind: "feed" })).value;
+  await cache.writeCached({ ...at, kind: "workspaces" }, workspaces);
+  await cache.writeCached({ ...at, kind: "feed" }, { ...feed, workspaces });
+}
+
+const VOICE_FORMS = [
+  { form: "phone-320", width: 320, height: 640, host: "#voice-mobile", control: ".voice-strip" },
+  { form: "phone-390", ...PHONE, host: "#voice-mobile", control: ".voice-strip" },
+  { form: "desktop-901", width: 901, height: 760, host: "[data-voice-toolbar]", control: '[data-voice-action="stop"]' },
+  { form: "desktop", ...DESKTOP, host: "[data-voice-toolbar]", control: '[data-voice-action="stop"]' },
+];
+
+async function onVoicePage({ width, height, host, control }, check) {
+  await onPage({ width, height, hash: PAYMENTS }, async (page) => {
+    await page.evaluate(mountLiveVoice);
+    const voice = page.locator(host);
+    await voice.locator(control).waitFor();
+    await check(page, voice, voice.locator(control));
+  });
+}
+
+const box = (locator) => locator.boundingBox();
+const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+const isInert = (locator) => locator.evaluate((node) => node.inert);
+const voiceCalls = (page) => page.evaluate(() => window.__voice.calls);
+
+it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $form", async (at) => {
+  await onVoicePage(at, async (page, voice, control) => {
+    const button = agentsButton(page);
+    expect(await seenOnTop(button)).toBe(true);
+    expect(await seenOnTop(control)).toBe(true);
+    expect(apart(await box(button), await box(voice))).toBe(true);
+    for (const { x, width } of [await box(button), await box(voice)]) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + width).toBeLessThanOrEqual(at.width);
+    }
+    await captureLayout(page, `agents-voice-${at.form}.png`);
+
+    await button.click();
+    await agentRow(page, "Checker").waitFor();
+    expect(await isInert(voice)).toBe(true);
+    // Reduced motion gives every transition one frame, so hiding is waited for.
+    await control.waitFor({ state: "hidden" });
+    expect(await seenOnTop(agentRow(page, "Checker"))).toBe(true);
+    await captureLayout(page, `agents-voice-${at.form}-menu.png`);
+
+    await page.keyboard.press("Escape");
+    await control.waitFor({ state: "visible" });
+    expect(await menu(page).count()).toBe(0);
+    expect(await isInert(voice)).toBe(false);
+    expect(await button.evaluate((node) => node === document.activeElement)).toBe(true);
+
+    await chooseAgent(page, "Checker");
+    await expectVisibleChat(page, "Checker");
+    await control.waitFor({ state: "visible" });
+    expect(await seenOnTop(control)).toBe(true);
+    expect(apart(await box(composer(page)), await box(voice))).toBe(true);
+    expect(await voiceCalls(page)).toEqual([]);
+  });
+}, 60_000);
+
+it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice at $form", async (at) => {
+  await onVoicePage(at, async (page, voice, control) => {
+    await agentsButton(page).click();
+    await page.keyboard.type("check");
+    await agentRow(page, "Checker").waitFor();
+    await page.evaluate(() => { window.__bar = document.querySelector("#toolbar .toolbar"); });
+    await page.evaluate(renameStandingWorkspace, "Billing work");
+    await page.waitForFunction(() => !window.__bar.isConnected);
+
+    const filter = menu(page).locator(".tb-filter");
+    expect(await filter.inputValue()).toBe("check");
+    expect(await filter.evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(await agentRow(page, "Checker").isVisible()).toBe(true);
+    expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("true");
+    // The redrawn bar has a new voice slot, which still waits for the menu.
+    expect(await isInert(voice)).toBe(true);
+    await control.waitFor({ state: "hidden" });
+    await captureLayout(page, `agents-voice-${at.form}-redrawn.png`);
+
+    await page.keyboard.press("Escape");
+    await control.waitFor({ state: "visible" });
+    expect(await agentsButton(page).evaluate((node) => node === document.activeElement)).toBe(true);
+    expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("false");
+    expect(apart(await box(agentsButton(page)), await box(voice))).toBe(true);
+    expect(await seenOnTop(control)).toBe(true);
+    expect(await voiceCalls(page)).toEqual([]);
+  });
+}, 60_000);

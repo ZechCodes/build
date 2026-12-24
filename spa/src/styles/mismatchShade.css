@@ -6,6 +6,13 @@
 .mismatch-shade[hidden] { display:none; }
 /* Over the bar and the console, under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:0; z-index:40; }
+/* The way to a control that stays usable (core/shadeCover.js) stands over the
+   shade. The rest of it looks as it does under the shade, and a press beside
+   the control goes through to the shade. */
+#view > [data-shade-way] { z-index:41; background:none; }
+[data-shade-way] { pointer-events:none; }
+[data-shade-way] > [data-over-shade] { pointer-events:auto; }
+[data-shade-way] > [inert] { opacity:.26; }
 /* Beside a floating panel, the card stands in the strip the panel leaves. */
 body[data-layout="workspace"] #view > .mismatch-shade { padding:12px 12px 12px calc(var(--float-space) + 12px); }
 /* The conversation's parts share one cell of the host's grid. */

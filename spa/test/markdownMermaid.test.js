@@ -8,7 +8,7 @@ it("marks Mermaid fences for lazy enhancement while retaining escaped source", (
   const block = document.querySelector(".md-mermaid");
   expect(block).not.toBeNull();
   expect(block.querySelector("code").textContent).toBe(`${source}\n`);
-  expect(block.querySelector("script, svg")).toBeNull();
+  expect(block.querySelector("script, :scope > svg")).toBeNull();
 });
 
 it("leaves other fences and inline code unchanged", () => {

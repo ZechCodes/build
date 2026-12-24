@@ -14,6 +14,8 @@ const ELEMENT_NODE = 1;
 
 const MOVED_PROPERTIES = ["hidden", "style"];
 
+/** On a copy button while it says its copy was made. */
+export const COPIED_ATTRIBUTE = "data-copied";
 export const EXPANDED_ATTRIBUTE = "data-expanded";
 export const KEYED_LIST_ATTRIBUTE = "data-keyed-list";
 
@@ -54,12 +56,16 @@ const keyedByAnotherPainter = (live) => live.hasAttribute(KEYED_LIST_ATTRIBUTE);
 
 const menuTheReaderOpened = (live, name) => name === "hidden" && live.classList.contains("splitmenu");
 
+/// A tick that says a copy was made (core/copyControls.js) stands for its moment,
+/// whatever is repainted meanwhile.
+const copiedAMomentAgo = (live, name) => name === COPIED_ATTRIBUTE;
+
 const shownByAMove = (live, name) => MOVED_PROPERTIES.includes(name) && live.hasAttribute("data-motion");
 
 /** What the render declares but the reader or a move has since changed. */
 const HELD_AGAINST_THE_RENDER = [menuTheReaderOpened, expansionTheReaderOwns, shownByAMove];
 /** What the render leaves out but something other than the render put there. */
-const HELD_WHEN_UNRENDERED = [foldTheReaderOpened, expansionTheReaderOwns, shownByAMove];
+const HELD_WHEN_UNRENDERED = [foldTheReaderOpened, copiedAMomentAgo, expansionTheReaderOwns, shownByAMove];
 const heldBy = (rules, live, name) => rules.some((rule) => rule(live, name));
 
 // eslint-disable-next-line complexity -- ratchet: patchAttributes is at 16, cap 10 — reduce it, then drop this line

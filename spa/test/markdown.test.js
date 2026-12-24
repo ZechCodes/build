@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { markdownHtml } from "../src/core/markdown.js";
+import { codeBlockHtml, markdownWithoutButtons } from "./markdownWithoutButtons.js";
 import { holdReferenceSources } from "../src/core/referenceIndex.js";
 import { esc } from "../src/core/text.js";
 
@@ -289,8 +290,8 @@ describe("renderMarkdown paragraphs", () => {
   });
 
   it("closes the paragraph around a code fence", () => {
-    expect(markdownHtml("before\n```\ncode  \n```\nafter")).toBe(
-      '<p>before</p><pre class="md-code"><code>code  \n</code></pre><p>after</p>',
+    expect(markdownWithoutButtons("before\n```\ncode  \n```\nafter")).toBe(
+      `<p>before</p>${codeBlockHtml("code  \n")}<p>after</p>`,
     );
   });
 });

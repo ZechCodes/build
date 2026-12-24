@@ -6,7 +6,7 @@ const sourceOf = (block) => block.querySelector(":scope > pre > code")?.textCont
 
 function showResult(block, svg) {
   block.querySelector(":scope > svg, :scope > .md-mermaid-error")?.remove();
-  for (const source of block.querySelectorAll(":scope > pre, :scope > .md-code-label")) source.hidden = Boolean(svg);
+  for (const source of block.querySelectorAll(":scope > pre, :scope > .md-code-bar")) source.hidden = Boolean(svg);
   if (svg) block.prepend(svg);
   else {
     const error = block.ownerDocument.createElement("p");

@@ -29,7 +29,7 @@ it("retains code and a quiet fixed error when rendering fails", async () => {
   await vi.waitFor(() => expect(document.querySelector(".md-mermaid-error")?.textContent).toBe("Diagram unavailable"));
   expect(document.querySelector("code").textContent).toBe("not a diagram\n");
   expect(document.querySelector("pre").hidden).toBe(false);
-  expect(document.querySelector("svg, img")).toBeNull();
+  expect(document.querySelector(".md-mermaid > svg, img")).toBeNull();
 });
 it("fences stale results after a theme or source change and on teardown", async () => {
   const pending = [];
@@ -41,15 +41,15 @@ it("fences stale results after a theme or source change and on teardown", async 
   await vi.waitFor(() => expect(pending).toHaveLength(2));
   pending[0]();
   await Promise.resolve();
-  expect(document.querySelector("svg")).toBeNull();
+  expect(document.querySelector(".md-mermaid > svg")).toBeNull();
   pending[1]();
-  await vi.waitFor(() => expect(document.querySelector("svg")?.textContent).toContain("dark:"));
+  await vi.waitFor(() => expect(document.querySelector(".md-mermaid > svg")?.textContent).toContain("dark:"));
   document.querySelector("code").textContent = "flowchart LR\nB-->C";
   await vi.waitFor(() => expect(pending).toHaveLength(3));
   dispose();
   pending[2]();
   await Promise.resolve();
-  expect(document.querySelector("svg").textContent).toContain("A-->B");
+  expect(document.querySelector(".md-mermaid > svg").textContent).toContain("A-->B");
 });
 it("does not paint detached blocks and can enhance them when reinserted", async () => {
   let finish;
@@ -60,9 +60,9 @@ it("does not paint detached blocks and can enhance them when reinserted", async 
   await vi.waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(1));
   block.remove(); finish(diagram("detached"));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(block.querySelector("svg")).toBeNull();
+  expect(block.querySelector(":scope > svg")).toBeNull();
   document.body.append(block);
   await vi.waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(2));
   finish(diagram("reinserted"));
-  await vi.waitFor(() => expect(block.querySelector("svg")?.textContent).toBe("reinserted"));
+  await vi.waitFor(() => expect(block.querySelector(":scope > svg")?.textContent).toBe("reinserted"));
 });

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { markdownHtml } from "../src/core/markdown.js";
+import { markdownWithoutButtons } from "./markdownWithoutButtons.js";
 
 const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "referenceWordingComment.md"), "utf8");
 
@@ -58,23 +59,23 @@ describe("the #229 wording comment", () => {
 
 describe("quotes", () => {
   it("wear the renderer's own class", () => {
-    expect(markdownHtml("> said")).toBe('<blockquote class="md-quote"><p>said</p></blockquote>');
+    expect(markdownWithoutButtons("> said")).toBe('<blockquote class="md-quote"><p>said</p></blockquote>');
   });
 
   it("nest", () => {
-    expect(markdownHtml("> outer\n>\n> > inner")).toBe(
+    expect(markdownWithoutButtons("> outer\n>\n> > inner")).toBe(
       '<blockquote class="md-quote"><p>outer</p><blockquote class="md-quote"><p>inner</p></blockquote></blockquote>',
     );
   });
 
   it("end a paragraph, and end at the first line without a mark", () => {
-    expect(markdownHtml("before\n> quoted\nafter")).toBe(
+    expect(markdownWithoutButtons("before\n> quoted\nafter")).toBe(
       '<p>before</p><blockquote class="md-quote"><p>quoted</p></blockquote><p>after</p>',
     );
   });
 
   it("hold a list and a fence", () => {
-    const html = markdownHtml("> - one\n> - two\n>\n> ```\n> <b>code</b>\n> ```");
+    const html = markdownWithoutButtons("> - one\n> - two\n>\n> ```\n> <b>code</b>\n> ```");
     expect(html).toContain('<blockquote class="md-quote"><ul><li>one</li><li>two</li></ul>');
     expect(html).toContain("&lt;b&gt;code&lt;/b&gt;");
   });

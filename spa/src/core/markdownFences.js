@@ -1,6 +1,7 @@
 // Fences share the file/diff highlighter's fixed Prism grammar set. The info
 // string is displayed as escaped text; only known language names enter classes.
 import { esc } from "./text.js";
+import { codeButtonsHtml } from "./copyButton.js";
 import { highlightCode, langForPath } from "./highlight.js";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/;
@@ -40,6 +41,9 @@ export function readFence(lines, at) {
   const highlighted = source.length <= 4096 ? highlightCode(source, language) : esc(source);
   const pre = `<pre class="md-code"><code${attribute}>${highlighted}</code></pre>`;
   const blockClass = opening.label.toLowerCase() === "mermaid" && next < lines.length ? "md-code-block md-mermaid" : "md-code-block";
-  const html = opening.label ? `<div class="${blockClass}"><div class="md-code-label">${esc(opening.label)}</div>${pre}</div>` : pre;
+  // The bar stands over the code whether or not it has a label, so the buttons
+  // in it never lie on a line of code.
+  const bar = `<div class="md-code-bar"><div class="md-code-label">${esc(opening.label)}</div>${codeButtonsHtml()}</div>`;
+  const html = `<div class="${blockClass}">${bar}${pre}</div>`;
   return { html, next: Math.min(next + 1, lines.length) };
 }

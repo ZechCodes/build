@@ -442,7 +442,7 @@ describe("the rail's ticks on an unchanged conversation", () => {
     observer.disconnect();
 
     expect(trial.map(describeRecord)).toEqual([]);
-    expect(records.map(describeRecord)).toEqual(["characterData on #text."]);
+    expect(records.map(describeRecord)).toEqual(["attributes data-copy-text on BUTTON.copy-button message-copy", "characterData on #text."]);
     expect(writes).toEqual([]);
     expect(top).toBe(180);
   });

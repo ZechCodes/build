@@ -2081,21 +2081,32 @@ question does not count as hearing it. The model being given a request does not
 prove it was read aloud correctly.
 
 `voiceAgent/spokenUpdates.js` decides when to speak. It runs only while voice is
-connected and reads the same cached tasks and agents as the Inbox
+connected and reads the same cached tasks, agents and alerts as the Inbox
 (`updateSources.js`). `updateModel.js` holds what counts as an update. The first
 read of each source is silent, and after that a watched, unread, unsnoozed
 task or agent is news once per version, if it last changed after voice started.
 A list that catches up late is therefore silent. `bridgeClock.js` holds the
 offset of each device's clock, so both times are read on the clock of the
-device that reported the change. Updates gather for 3 s, then wait for
-1.5 s of quiet and at least 15 s since the last summary. Nothing is spoken or
-shown during Hold or push to talk. What is waiting is checked again just before
-speaking, so releasing Hold gives one summary of what is still true. The spoken
-line holds only counts and task numbers. Titles and agent names are other
-people's text, so they appear only in the notice, below the exact words. The
-notice appears even if the bridge can't speak the line. App settings → Voice
-agent has a Spoken or Off choice for each kind (`updateRows.js`). A kind with no
-saved choice is spoken, and an invalid saved choice counts as Off.
+device that reported the change.
+
+On a device that keeps alerts, each open ask the user holds is news once, by its
+alert ID, if it was raised after voice started. The asks come from the same
+cached alerts the bubbles count, so an ask from a muted or snoozed source isn't
+spoken, and `update` alerts never are. One that is cleared or answered before
+voice gets to it is dropped. An ask speaks for the message or review it came
+with, which isn't announced as well. More than three new asks, or several from
+one task or agent, are given as a count. A device without alerts reports a
+task's decision from its cached task instead.
+
+Updates gather for 3 s, then wait for 1.5 s of quiet and at least 15 s since the
+last summary. Nothing is spoken or shown during Hold or push to talk. What is
+waiting is checked again just before speaking, so releasing Hold gives one
+summary of what is still true. The spoken line holds only counts and task
+numbers. Titles and agent names are other people's text, so they appear only in
+the notice, below the exact words. The notice appears even if the bridge can't
+speak the line. App settings → Voice agent has a Spoken or Off choice for each
+kind (`updateRows.js`). A kind with no saved choice is spoken, and an invalid
+saved choice counts as Off.
 
 The adapter connects to the configured IPv4 loopback port and keeps media
 in small queues off the app mutex, RPC, sync, and terminals. It does not log

@@ -737,6 +737,7 @@ its tests. Files under `voice/` and `voiceAgent/` are new. Coordinate shared API
 - **Depends** — V2 and #1890's settings from V3.
 - **Owns** — `voiceAgent/{spokenUpdates,updateModel,updateRows,updateSources,announcement}.js`.
 - **Tests** — Bursts, replay, quiet mode, resync, mute, PTT, Hold, desktop background and interruption.
+- **Asks** — On a device that keeps alerts, each new open ask is announced once by its alert ID (#1978).
 - **Parallel** — V3 action integration and V5.
 
 ### V5 · WebRTC and packaged desktop

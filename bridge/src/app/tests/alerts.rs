@@ -4,7 +4,7 @@
 use super::project_agent::added_project;
 use super::project_coordinator::{a_repo, booted};
 use super::protocol::status::insert_agent_tab;
-use super::support::sessions::{DictatedSession, SessionLog};
+use super::support::{DictatedSession, SessionLog};
 use super::tracker::filed;
 use super::web_push::{act, agent_on, agent_says, forget_debounce, listening, sent};
 use super::*;

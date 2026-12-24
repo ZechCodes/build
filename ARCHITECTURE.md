@@ -9701,7 +9701,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Surface | Files |
 | --- | --- |
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
-| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
+| Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `shadeCover.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
@@ -9893,6 +9893,13 @@ unmounting it. The shade's buttons bring the two sides back in line; its note,
 and a press anywhere else on it, turn to the greyed side as it is. A change of
 page, chat and side is answered once, after the turn that made it. A phone, and a
 floating panel under 740 px, show one side at a time and are never greyed.
+
+A control marked `data-over-shade` stays usable over the shade, and using it is
+not turning to its side. The toolbar's voice controls carry the mark from when
+voice starts until it is off, so Mute and Stop always take the first press
+(#1967). `inert` cannot be undone on a child, so `shadeCover.js` makes inert what
+stands beside such a control instead of the part that holds it, and works that
+out again when the mark or the toolbar changes under a standing shade.
 
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and

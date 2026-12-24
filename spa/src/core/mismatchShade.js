@@ -5,8 +5,8 @@
 // The model (core/mismatchShadeModel.js) decides from the cached feed, the
 // chat's cached task list and the side the reader is on (core/focusedSide.js).
 // This module lays the answer over `#view` or `#conversation-host`: everything
-// else in that side is made inert, never unmounted, so its drafts, scroll,
-// terminals and running work are there when the shade lifts.
+// else in that side is made inert (core/shadeCover.js), never unmounted, so its
+// drafts, scroll, terminals and running work are there when the shade lifts.
 //
 // A move changes the page, the chat and the side in one turn of the event
 // loop. The answer is worked out once, after it, so nothing in between shows.
@@ -25,6 +25,7 @@ import { subscribeCache } from "./localCache.js";
 import { AGENT_CHOICE, PICK_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
 import { shadeHtml } from "./mismatchShadeRender.js";
 import { hide, reveal, settleHidden } from "./motion.js";
+import { createShadeCover } from "./shadeCover.js";
 import { chosenChat, keepPanelOverPage, subscribeChat } from "./shell.js";
 import { subscribeFeed } from "./taskFeed.js";
 import { openAgentsMenu } from "./toolbar.js";
@@ -60,10 +61,8 @@ function createShade(side, onPress) {
   let html = "";
   let covering = false;
 
-  const under = () => [...(host?.children || [])].filter((child) => child !== element);
-  const setUnderInert = (inert) => {
-    for (const child of under()) child.toggleAttribute("inert", inert);
-  };
+  const focusOther = () => FOCUS_SIDE[otherSide(side)]();
+  const under = host && createShadeCover(host, element, focusOther);
 
   function paint(model) {
     const next = shadeHtml(model);
@@ -76,12 +75,10 @@ function createShade(side, onPress) {
     paint(model);
     if (covering) return;
     covering = true;
-    const held = under().some((child) => child.contains(document.activeElement));
-    if (held) document.activeElement.blur();
-    setUnderInert(true);
+    const held = under?.cover();
     element.inert = false;
     void reveal(element, { axis: "opacity" });
-    if (held) FOCUS_SIDE[otherSide(side)]();
+    if (held) focusOther();
   }
 
   function lift() {
@@ -89,7 +86,7 @@ function createShade(side, onPress) {
     covering = false;
     const held = element.contains(document.activeElement);
     if (held) document.activeElement.blur();
-    setUnderInert(false);
+    under?.lift();
     element.inert = true;
     void hide(element, { axis: "opacity" });
     if (held) FOCUS_SIDE[side]();
@@ -98,7 +95,7 @@ function createShade(side, onPress) {
   return {
     cover, lift,
     dispose() {
-      if (covering) setUnderInert(false);
+      under?.lift();
       settleHidden(element);
       element.remove();
     },

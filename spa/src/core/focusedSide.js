@@ -10,8 +10,11 @@
 export const PAGE_SIDE = "page";
 export const CHAT_SIDE = "chat";
 
+/** A control that stays usable over the shade (core/shadeCover.js). It acts for
+ *  the whole window, so using it is not turning to the side it stands in. */
+export const OVER_SHADE = "[data-over-shade]";
 /** The shade over a side (core/mismatchShade.js) acts for itself. */
-const NOT_A_SIDE = "[data-mismatch-shade]";
+const NOT_A_SIDE = `[data-mismatch-shade], ${OVER_SHADE}`;
 const SIDES = [["#view", PAGE_SIDE], ["#conversation-host", CHAT_SIDE]];
 const TOUCHES = ["click", "focusin", "keydown", "input"];
 

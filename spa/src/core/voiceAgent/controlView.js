@@ -66,11 +66,19 @@ function moveFocus(active, controls, fallback) {
   target?.focus({ preventScroll: true });
 }
 
+/** Voice runs over the whole window: while it does, or says why it ended, its
+ *  controls stay usable over a greyed page (core/shadeCover.js) and no press on
+ *  them turns to the page or puts the chat's panel away. */
+function markOverPage(group, state) {
+  for (const mark of ["data-over-shade", "data-keeps-panel"]) group.toggleAttribute(mark, state.connection !== "off");
+}
+
 export function mountControlView(host, controller, { phone = false, openMenu }) {
   host.innerHTML = controlsHtml(phone);
   const controls = Object.fromEntries([...host.querySelectorAll("[data-voice-action]")]
     .map(element => [element.dataset.voiceAction, element]));
   const active = host.querySelector(".voice-active");
+  const group = host.querySelector(".voice-controls");
   const bars = [...host.querySelectorAll(".voice-wave span")];
   const press = controls.press || controls["press-large"];
   const pressBinding = mountPressControl(press, controller);
@@ -107,6 +115,8 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
         bar.style.setProperty("--voice-level", level(state.outputLevel) * barShape[index]);
       }
       moveFocus(focused, controls, focused === controls["ptt-mode"] && ptt ? press : controls.stop);
+      // Last: the focus moved above is voice's own, and no turn to the page either.
+      markOverPage(group, state);
     },
     dispose() { pressBinding.dispose(); host.replaceChildren(); },
   };

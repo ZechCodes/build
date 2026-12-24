@@ -4,7 +4,7 @@ use crate::app::runtime::deferred::JobKind;
 use crate::app::OffLockGate;
 use crate::app::{
     plan_state_str, run_state_str, AppMutex, AppState, ImplementationCaller, OffLockJob,
-    PendingAgentTurn, SESSION_DIED_SUMMARY,
+    PendingAgentTurn,
 };
 use crate::operation::{OperationReceipt, OperationStatus};
 use crate::orchestrator::{ActivePlan, ActiveRun};
@@ -227,13 +227,14 @@ pub(in crate::app) fn merge_archived_worktree_facts(
 /// for the same reason after a daemon restart. It is attention-class, and that
 /// class is what ENDS a turn — so `working_since` goes `None`, the row and the
 /// agent's bubble stop claiming work is happening, and the entry says why.
-pub(in crate::app) fn record_session_death_in_thread(
+pub(in crate::app) fn record_session_loss_in_thread(
     thread: &mut crate::thread::Thread,
+    loss: crate::thread::SessionLoss,
     now: &str,
 ) {
     thread.push_event(
         crate::thread::ThreadEventKind::Interrupted,
-        Some(SESSION_DIED_SUMMARY.to_string()),
+        Some(loss.summary().to_string()),
         None,
         None,
         now,

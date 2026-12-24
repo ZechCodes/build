@@ -275,7 +275,10 @@ async fn removing_an_agent_retires_the_hooks_that_target_it_even_while_withheld(
     let mut fx = project_with(hooks.clone(), false);
 
     fx.state
-        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .agent_remove(
+            &json!({"entity_id": fx.owner, "agent_id": fx.worker}),
+            &crate::tracker::Actor::User,
+        )
         .unwrap();
     fx.state.settle_webhook_retirement();
 
@@ -295,7 +298,10 @@ async fn a_failed_cleanup_never_blocks_removing_the_agent() {
 
     let removed = fx
         .state
-        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .agent_remove(
+            &json!({"entity_id": fx.owner, "agent_id": fx.worker}),
+            &crate::tracker::Actor::User,
+        )
         .unwrap();
 
     assert_eq!(removed["agent_id"], fx.worker);
@@ -322,7 +328,10 @@ async fn retirement_runs_off_the_app_lock() {
 
     // The removal returns while the retirement it queued cannot run.
     fx.state
-        .agent_remove(&json!({"entity_id": fx.owner, "agent_id": fx.worker}))
+        .agent_remove(
+            &json!({"entity_id": fx.owner, "agent_id": fx.worker}),
+            &crate::tracker::Actor::User,
+        )
         .unwrap();
     assert!(hooks.asked().is_empty());
 

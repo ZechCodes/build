@@ -1,0 +1,68 @@
+//! What a commit leaves to be sent, and when it stops being due.
+
+use super::*;
+
+#[test]
+fn a_new_alert_is_due_on_the_phone_once() {
+    let world = World::new();
+    let alert = world.ask("project-1");
+
+    let unsent = world.store.alerts_unsent().unwrap();
+    assert_eq!(unsent.len(), 1);
+    assert_eq!(unsent[0].alert, alert);
+
+    let revision = world.store.alert_revision().unwrap();
+    assert_eq!(
+        world.store.claim_alert_pushes(unsent.clone()).unwrap(),
+        unsent
+    );
+    assert_eq!(world.store.claim_alert_pushes(unsent).unwrap(), []);
+    assert_eq!(world.store.alerts_unsent().unwrap(), []);
+    // Sending one changes nothing an app shows.
+    assert_eq!(world.store.alert_revision().unwrap(), revision);
+}
+
+#[test]
+fn an_alert_that_ended_after_it_was_read_is_not_sent() {
+    let world = World::new();
+    let alert = world.ask("project-1");
+    let unsent = world.store.alerts_unsent().unwrap();
+
+    world.end(&alert, "op-1", &Actor::User, cleared()).unwrap();
+
+    assert_eq!(world.store.claim_alert_pushes(unsent).unwrap(), []);
+}
+
+#[test]
+fn a_push_not_yet_sent_survives_a_restart() {
+    let world = World::new();
+    world.ask("project-1");
+
+    let world = world.reopened();
+
+    assert_eq!(world.store.alerts_unsent().unwrap().len(), 1);
+}
+
+#[test]
+fn a_notice_settles_with_the_message_that_carries_it() {
+    let mut world = World::new();
+    let alert = world.ask("project-1");
+    let answer = chosen(&["option-1"], None);
+    world.end(&alert, "op-1", &Actor::User, answer).unwrap();
+    let notices = world
+        .store
+        .alert_notices(AlertNoticeKind::Resolved, 0)
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+
+    let thread = &mut world.found("project-1").thread;
+    thread.post_alert_answer("message-39", &["option-1".into()], "Yes".into(), NOW);
+    thread.settle_alert_notice(notices[0].seq);
+    world.save();
+
+    assert_eq!(world.told(AlertNoticeKind::Resolved), Vec::<String>::new());
+    assert_eq!(
+        world.alert(&alert.id).resolution.unwrap().option_ids,
+        ["option-1"]
+    );
+}

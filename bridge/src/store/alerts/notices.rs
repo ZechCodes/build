@@ -1,0 +1,223 @@
+//! What agents are owed about an alert, queued in the transaction that made it
+//! due. A row leaves only once its notice is stored in the agent's thread, so a
+//! restart neither loses one nor sends it twice.
+
+use super::super::{Store, StoreError};
+use super::{load, venue, AlertRow};
+use crate::alert::{Alert, AlertHolder, AlertKind, AlertState};
+use crate::tracker::Actor;
+use rusqlite::{params, OptionalExtension, Transaction};
+
+/// Why an agent is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AlertNoticeKind {
+    /// Its ask was answered or dismissed, or it stands in for a raiser that is
+    /// gone.
+    Resolved,
+    /// It was given the alert.
+    Handed,
+    /// The alert it held ended, or went back to the user.
+    Taken,
+}
+
+impl AlertNoticeKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Resolved => "resolved",
+            Self::Handed => "handed",
+            Self::Taken => "taken",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlertNotice {
+    pub seq: i64,
+    pub agent_id: String,
+    pub alert: Alert,
+}
+
+fn queue(
+    tx: &Transaction<'_>,
+    alert_id: &str,
+    agent_id: &str,
+    kind: AlertNoticeKind,
+) -> Result<(), StoreError> {
+    tx.prepare_cached(
+        "INSERT OR IGNORE INTO alert_notices(alert_id,agent_id,kind) VALUES(?1,?2,?3)",
+    )?
+    .execute(params![alert_id, agent_id, kind.as_str()])?;
+    Ok(())
+}
+
+/// Forget a notice that has not been sent. Whether there was one.
+fn unqueue(
+    tx: &Transaction<'_>,
+    alert_id: &str,
+    agent_id: &str,
+    kind: AlertNoticeKind,
+) -> Result<bool, StoreError> {
+    let forgotten = tx
+        .prepare_cached("DELETE FROM alert_notices WHERE alert_id=?1 AND agent_id=?2 AND kind=?3")?
+        .execute(params![alert_id, agent_id, kind.as_str()])?;
+    Ok(forgotten != 0)
+}
+
+/// The alert moved from `before` to its holder now.
+pub(super) fn queue_handover(
+    tx: &Transaction<'_>,
+    row: &AlertRow,
+    before: &AlertHolder,
+    changed_by: &Actor,
+) -> Result<(), StoreError> {
+    queue_taken(tx, row, before, changed_by)?;
+    let AlertHolder::Agent { agent_id } = &row.alert.holder else {
+        return Ok(());
+    };
+    if !unqueue(tx, &row.alert.id, agent_id, AlertNoticeKind::Taken)? {
+        queue(tx, &row.alert.id, agent_id, AlertNoticeKind::Handed)?;
+    }
+    Ok(())
+}
+
+/// Tell an agent that what it held is no longer with it. One never told that
+/// it had the alert has nothing to take back.
+pub(super) fn queue_taken(
+    tx: &Transaction<'_>,
+    row: &AlertRow,
+    holder: &AlertHolder,
+    changed_by: &Actor,
+) -> Result<(), StoreError> {
+    let Some(agent_id) = holder.told_when_taken(changed_by) else {
+        return Ok(());
+    };
+    if unqueue(tx, &row.alert.id, agent_id, AlertNoticeKind::Handed)?
+        || !venue::available(tx, agent_id)?
+    {
+        return Ok(());
+    }
+    queue(tx, &row.alert.id, agent_id, AlertNoticeKind::Taken)
+}
+
+/// Tell whoever is owed an ending. One agent due it twice is told once, as the
+/// raiser, because that notice carries the answer.
+pub(super) fn queue_ending(tx: &Transaction<'_>, row: &AlertRow) -> Result<(), StoreError> {
+    let Some(resolution) = &row.alert.resolution else {
+        return Ok(());
+    };
+    let recipient = raisers_side(tx, row)?.filter(|id| resolution.by.agent_id() != Some(id));
+    if let Some(agent_id) = &recipient {
+        queue(tx, &row.alert.id, agent_id, AlertNoticeKind::Resolved)?;
+        if matches!(&row.alert.holder, AlertHolder::Agent { agent_id: holder } if holder == agent_id)
+        {
+            return Ok(());
+        }
+    }
+    queue_taken(tx, row, &row.alert.holder, &resolution.by)
+}
+
+/// The agent an answer or a dismissal goes to: the raiser, or the nearest agent
+/// above it that is still there.
+fn raisers_side(tx: &Transaction<'_>, row: &AlertRow) -> Result<Option<String>, StoreError> {
+    let alert = &row.alert;
+    let said = alert.resolution.as_ref().and_then(|it| it.text.as_ref());
+    let project = venue::Project::read(tx, &row.context.project_path)?;
+    let due = match alert.state {
+        AlertState::Answered => true,
+        AlertState::Cleared => alert.kind == AlertKind::Ask && alert.raised_by != Actor::Build,
+        AlertState::Open | AlertState::Withdrawn => false,
+    };
+    if !due {
+        return Ok(None);
+    }
+    match &alert.raised_by {
+        Actor::User => Ok(None),
+        // Only words on Build's own asks are for anyone: the task's filer.
+        Actor::Build if said.is_none() => Ok(None),
+        Actor::Build => Ok(project
+            .standing(&alert.source, &alert.raised_by, false)?
+            .and_then(|standing| standing.routing.raised_in.owner)),
+        Actor::Agent { agent_id } => {
+            let above = &row.context.raiser_owners;
+            for candidate in std::iter::once(agent_id).chain(above) {
+                if venue::available(tx, candidate)? {
+                    return Ok(Some(candidate.clone()));
+                }
+            }
+            Ok(project.agent())
+        }
+    }
+}
+
+impl Store {
+    /// The next notices agents are owed past `after`, oldest first.
+    pub(crate) fn alert_notices(
+        &self,
+        kind: AlertNoticeKind,
+        after: i64,
+    ) -> Result<Vec<AlertNotice>, StoreError> {
+        let connection = self.connection();
+        let mut statement = connection.prepare_cached(
+            "SELECT seq,alert_id,agent_id FROM alert_notices WHERE kind=?1 AND seq>?2 \
+             ORDER BY seq LIMIT 64",
+        )?;
+        let due = statement
+            .query_map(params![kind.as_str(), after], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<Vec<(i64, String, String)>, _>>()?;
+        let mut notices = Vec::with_capacity(due.len());
+        for (seq, alert_id, agent_id) in due {
+            if let Some(row) = load(&connection, &alert_id)? {
+                notices.push(AlertNotice {
+                    seq,
+                    agent_id,
+                    alert: row.alert,
+                });
+            }
+        }
+        Ok(notices)
+    }
+
+    /// A stand-in for storing the notice's message in a thread.
+    #[cfg(test)]
+    pub(crate) fn alert_notice_settled(&self, seq: i64) -> Result<(), StoreError> {
+        self.in_transaction(|tx| settled(tx, seq))
+    }
+
+    /// The agent a notice is for is gone. It goes to whoever stands in for that
+    /// agent now, if anybody does. One that is read settles as its message is
+    /// stored (`raising.rs`).
+    pub(crate) fn alert_notice_unread(&self, seq: i64) -> Result<(), StoreError> {
+        self.in_transaction(|tx| {
+            let notice: Option<(String, String)> = tx
+                .prepare_cached("SELECT alert_id,agent_id FROM alert_notices WHERE seq=?1")?
+                .query_row([seq], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            settled(tx, seq)?;
+            let Some((alert_id, gone)) = notice else {
+                return Ok(());
+            };
+            let Some(row) = load(tx, &alert_id)? else {
+                return Ok(());
+            };
+            let resolver = row
+                .alert
+                .resolution
+                .as_ref()
+                .and_then(|it| it.by.agent_id());
+            match raisers_side(tx, &row)? {
+                Some(next) if next != gone && resolver != Some(&next) => {
+                    queue(tx, &alert_id, &next, AlertNoticeKind::Resolved)
+                }
+                _ => Ok(()),
+            }
+        })
+    }
+}
+
+pub(super) fn settled(tx: &Transaction<'_>, seq: i64) -> Result<(), StoreError> {
+    tx.prepare_cached("DELETE FROM alert_notices WHERE seq=?1")?
+        .execute([seq])?;
+    Ok(())
+}

@@ -11,6 +11,7 @@
 //! end to end. In production the harness is a real CLI in a PTY reporting `done`
 //! over MCP; the orchestrator code path is identical.
 
+mod alerts;
 mod board;
 mod board_index;
 mod captures;
@@ -114,12 +115,12 @@ pub(in crate::app) use self::runs::views::{
 #[cfg(test)]
 pub(in crate::app) use self::runtime::agents::endpoints::agent_is_working;
 pub(in crate::app) use self::runtime::agents::endpoints::{
-    activity_event_kind, agent_attach, agent_interrupt, agent_start, has_agent_choice,
+    activity_event_kind, agent_attach, agent_interrupt, agent_start, asked_level, has_agent_choice,
     model_choice_from, named_agent_id, AgentSpawnRequest, DigestCaptures, DigestScope,
     RenderedDigests,
 };
 pub(in crate::app) use self::runtime::agents::records::{
-    record_activity, PumpWake, SelfReport, NO_ANSWER_SESSION_ENDED, SESSION_DIED_SUMMARY,
+    record_activity, PumpWake, SelfReport, NO_ANSWER_SESSION_ENDED,
 };
 pub(in crate::app) use self::runtime::deferred::wants_patch;
 /// How a deferred reply is held to its verb's declared result type; see
@@ -164,7 +165,7 @@ pub(in crate::app) use self::runtime::recovery::{
 };
 pub(in crate::app) use self::runtime::recovery::{
     load_stored_tasks, merge_archived_worktree_facts, reconcile_missing_run_worktree,
-    record_session_death_in_thread,
+    record_session_loss_in_thread,
 };
 pub(in crate::app) use self::runtime::sessions::{
     agent_tab_id, build_agent, default_resume_id_probe, default_session_locator_factory,
@@ -666,6 +667,8 @@ pub struct AppState {
     project_details: Arc<crate::project_details::ProjectDetails>,
     /// Pages and assets agents published, on disk behind a lock of its own.
     project_library: Arc<crate::project_library::ProjectLibrary>,
+    /// Every committed alert change, for the sessions that follow them.
+    alert_feed: Arc<alerts::AlertFeed>,
     /// The `gh` that `github.repos` runs.
     github: crate::github::GithubCli,
     /// Every notify [`spawn_notify`](Self::spawn_notify) was asked to send, as
@@ -958,6 +961,7 @@ impl AppState {
             cli_readings: Arc::clone(crate::harness::installed::readings()),
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
             session_pushes: Default::default(),
+            alert_feed: Arc::default(),
             project_library: Arc::new(crate::project_library::ProjectLibrary::new(
                 crate::project_library::library_root(&state_root),
             )),
@@ -1177,6 +1181,23 @@ impl AppState {
     #[cfg(any(test, feature = "testing"))]
     pub fn attached_store_for_test(&self) -> Option<Store> {
         self.store.clone()
+    }
+
+    /// One client call to a bridge serving a store that another module's tests
+    /// filled, with alerts turned on.
+    #[cfg(test)]
+    pub(crate) fn call_on_store_for_test(
+        store: Store,
+        method: &str,
+        params: serde_json::Value,
+    ) -> serde_json::Value {
+        crate::api::v1::alerts::enable_for_test();
+        let root = tempfile::tempdir().unwrap();
+        let mut app = Self::new_unrooted(root.path().join("worktrees"), "main", false, "");
+        app.store = Some(store);
+        let answered = app.handle(tests::req(method, params));
+        assert_eq!(answered["ok"], true, "{method}: {answered:?}");
+        answered["result"].clone()
     }
 
     #[cfg(test)]

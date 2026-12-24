@@ -56,6 +56,7 @@ impl Harness for PiHarness {
             | MessageKind::IdleWorkspaces
             | MessageKind::StalledTasks
             | MessageKind::TaskCustody
+            | MessageKind::AlertEnded
             | MessageKind::Restarted
             | MessageKind::UsageLimitResume
             | MessageKind::AgentFailure

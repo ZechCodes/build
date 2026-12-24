@@ -45,7 +45,8 @@ pub(in crate::app) struct ReadContext {
 enum ReadFence {
     Thread(ThreadReadFence),
     Task(TaskReadFence),
-    RemovedSync,
+    /// Nothing the answer names can change hands after the read.
+    Unowned,
 }
 
 pub(in crate::app) struct ReadService {
@@ -580,6 +581,10 @@ impl ReadService {
         if method.starts_with("sync.") {
             return Self::query_sync(context, read, method, params);
         }
+        if method == "alerts.list" {
+            let answer = super::alerts::read_list(read, &context.tasks, params)?;
+            return Ok((answer, ReadFence::Unowned));
+        }
         let fence = context
             .tasks
             .validate_scope(read, method, params)
@@ -635,7 +640,7 @@ impl ReadService {
                         let answer = scope
                             .removed_head(read, cursor, epoch, now)
                             .map_err(|error| removed_sync_error(error, &missing))?;
-                        (Ok(answer), ReadFence::RemovedSync)
+                        (Ok(answer), ReadFence::Unowned)
                     }
                     super::tracker::TaskSyncAdmission::Unavailable(message) => {
                         return Err(ApiError::retryable_unavailable(message))
@@ -664,7 +669,7 @@ impl ReadService {
                         let answer = scope
                             .removed_snapshot(read, page, epoch, now)
                             .map_err(|error| removed_sync_error(error, &missing))?;
-                        (Ok(answer), ReadFence::RemovedSync)
+                        (Ok(answer), ReadFence::Unowned)
                     }
                     super::tracker::TaskSyncAdmission::Unavailable(message) => {
                         return Err(ApiError::retryable_unavailable(message))
@@ -697,7 +702,7 @@ impl ReadService {
                                 now,
                             )
                             .map_err(|error| removed_sync_error(error, &missing))?;
-                        (Ok(answer), ReadFence::RemovedSync)
+                        (Ok(answer), ReadFence::Unowned)
                     }
                     super::tracker::TaskSyncAdmission::Unavailable(message) => {
                         return Err(ApiError::retryable_unavailable(message))
@@ -720,7 +725,7 @@ impl ReadService {
                 super::rpc::PROJECT_DELETION_IN_PROGRESS,
             )),
             ReadFence::Task(fence) => latest.tasks.validate_fence(fence).map_err(task_error),
-            ReadFence::RemovedSync => Ok(()),
+            ReadFence::Unowned => Ok(()),
         }
     }
 }

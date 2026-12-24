@@ -1918,7 +1918,7 @@ fn tasks_create(
     context: Option<&CallContext>,
     params: TasksCreateParams,
 ) -> Result<Answer<TaskAssigned>, ApiError> {
-    super::alerts::refuse_level(params.level)?;
+    super::alerts::check_level(params.level)?;
     let wire = params.wire();
     if params.secret_write.is_present() {
         return answer(Ok(app.defer_task_secret_create(context, wire)?));

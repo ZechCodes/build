@@ -13,6 +13,7 @@ pub mod placement;
 pub(crate) mod summary;
 pub use placement::{record_parent_move, ParentChange, Placement};
 
+use crate::alert::{AttentionLevel, LevelSetBy, RecordedLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -352,6 +353,9 @@ pub struct Task {
     /// another agent must not put a row in front of the user.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub watched: bool,
+    /// How much of this task reaches the user, read with [`Task::level`].
+    #[serde(flatten)]
+    pub recorded_level: RecordedLevel,
     /// The user's request for no alerts from this task. The watch and the
     /// unread records stand as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,7 +506,7 @@ impl Task {
         !self.is_finished()
             && !self.is_being_worked()
             && !self.later
-            && !self.watched
+            && self.level() != AttentionLevel::Messages
             && self.links.parent_task_id.is_none()
             && self.assignee != Some(Assignee::User)
             && !self.recorded_as_coordinator(agent_id)
@@ -534,15 +538,33 @@ impl Task {
         )
     }
 
-    /// Start or stop the user watching. Answers whether anything changed, so
-    /// a caller can skip writing an event for a watch that already stood.
-    pub fn set_watched(&mut self, watching: bool) -> bool {
-        if self.watched == watching {
+    /// How much of this task reaches the user, and who chose that.
+    pub fn level(&self) -> AttentionLevel {
+        self.level_and_chooser().0
+    }
+
+    pub fn level_and_chooser(&self) -> (AttentionLevel, LevelSetBy) {
+        self.recorded_level
+            .read(self.watched, AttentionLevel::watches_task)
+    }
+
+    /// Choose the level. Answers whether anything changed, so a caller can skip
+    /// writing an event for a level that already stood.
+    pub fn set_level(&mut self, level: AttentionLevel, set_by: LevelSetBy) -> bool {
+        if self.level_and_chooser() == (level, set_by) {
             return false;
         }
-        self.watched = watching;
-        self.watch_started_after = None;
+        self.recorded_level = RecordedLevel::new(level, set_by);
+        if self.watched != level.watches_task() {
+            self.watched = level.watches_task();
+            self.watch_started_after = None;
+        }
         true
+    }
+
+    /// Start or stop the user watching, as an app without levels asks for it.
+    pub fn set_watched(&mut self, watching: bool) -> bool {
+        self.set_level(AttentionLevel::from_watch(watching), LevelSetBy::User)
     }
 
     pub fn is_tracked_by(&self, agent_id: &str) -> bool {
@@ -584,6 +606,7 @@ impl Task {
             identities: std::collections::BTreeMap::new(),
             attachments: Vec::new(),
             watched: false,
+            recorded_level: RecordedLevel::default(),
             snooze: None,
             later: false,
             watch_started_after: None,
@@ -680,6 +703,13 @@ pub struct TaskComment {
     /// written before it had a reading, and on every comment before #68.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_context: Option<crate::thread::ContextReading>,
+}
+
+impl TaskComment {
+    /// Whether an agent asked for more than its words to be posted.
+    pub fn raises_an_alert(&self) -> bool {
+        self.mentions_user || self.notifies_user
+    }
 }
 
 /// Review service comments that deliberately ask the user for attention.

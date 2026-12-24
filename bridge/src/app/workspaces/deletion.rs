@@ -81,9 +81,9 @@ pub(super) struct DeleteWorkspaceFiles {
 
 /// What a removal does beyond taking the files.
 pub(super) enum Removal {
-    /// `workspace.delete`: nothing. A plain delete is not history and records
-    /// nothing.
-    Delete,
+    /// `workspace.delete`, by whoever asked: nothing. A plain delete is not
+    /// history and records nothing.
+    Delete(Actor),
     /// Done: writes the workspace into the registry's history before its
     /// files go, and deletes the branches it was asked to.
     Finish(Finishing),
@@ -98,7 +98,17 @@ impl Removal {
     fn noted_tasks(&self) -> Vec<&str> {
         match self {
             Self::Reclaim(reclaiming) => reclaiming.task_ids().collect(),
-            Self::Finish(_) | Self::Delete => Vec::new(),
+            Self::Finish(_) | Self::Delete(_) => Vec::new(),
+        }
+    }
+
+    /// Whether the user asked for it, which takes the alerts in its agents'
+    /// threads along. Only the user can press Done.
+    fn is_the_users(&self) -> bool {
+        match self {
+            Self::Delete(actor) => matches!(actor, Actor::User),
+            Self::Finish(_) => true,
+            Self::Reclaim(reclaiming) => matches!(reclaiming.actor, Actor::User),
         }
     }
 }
@@ -166,7 +176,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 let registry = crate::workspace::WorkspaceRegistry::load(&finishing.registry_root)?;
                 Some(registry.record_finished(&mut workspace)?)
             }
-            Removal::Delete | Removal::Reclaim(_) => None,
+            Removal::Delete(_) | Removal::Reclaim(_) => None,
         };
         for retirement in &self.retirements {
             if !retirement.wait(crate::orchestrator::CHECKOUT_REAP_WAIT) {
@@ -233,6 +243,9 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
         for candidate in &self.terminal_cleanup {
             app.reap_terminal_candidate(candidate);
         }
+        if self.removal.is_the_users() {
+            app.note_users_removal_of(&self.run_ids)?;
+        }
         let _cleanup =
             app.complete_workspace_delete(&self.workspace, &self.run_ids, &self.aliases)?;
         // A failed durable delete leaves its owner's checkout held even
@@ -261,7 +274,7 @@ impl DeferredGitWork for DeleteWorkspaceFiles {
                 let branches = result["branches"].as_array().cloned().unwrap_or_default();
                 app.note_reclaimed_branches(&self.workspace, &reclaiming.actor, &branches);
             }
-            Removal::Finish(_) | Removal::Delete => {}
+            Removal::Finish(_) | Removal::Delete(_) => {}
         }
         Ok(result.into())
     }
@@ -578,7 +591,11 @@ impl AppState {
     /// Answers the completion shape straight away, exactly as `project.delete`
     /// does — the acknowledgement and the drain's real answer are one type, so
     /// a client reads the same value whichever half it sees.
-    pub(crate) fn workspace_delete(&mut self, params: &Value) -> Result<VerbReply, String> {
+    pub(crate) fn workspace_delete(
+        &mut self,
+        params: &Value,
+        by: &Actor,
+    ) -> Result<VerbReply, String> {
         self.mark_device_lifecycle_dirty()?;
         let workspace = self.workspace_to_remove(params)?;
         let boundary = self.refuse_removing_what_is_not_builds(&workspace)?;
@@ -588,7 +605,7 @@ impl AppState {
                     .to_string(),
             );
         }
-        self.remove_workspace(&workspace, params, Removal::Delete, boundary)
+        self.remove_workspace(&workspace, params, Removal::Delete(by.clone()), boundary)
             .map(VerbReply::deferred)
     }
 
@@ -882,6 +899,20 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// Record that the user is deleting these conversations, so the alerts in
+    /// their threads go with them.
+    pub(in crate::app) fn note_users_removal_of(&self, run_ids: &[String]) -> Result<(), String> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        for run_id in run_ids {
+            store
+                .note_user_removal_of_owner(run_id)
+                .map_err(|error| format!("delete {run_id}: {error}; retry the deletion"))?;
+        }
+        Ok(())
     }
 
     /// The files are gone: drop the runs that lived in them and the record

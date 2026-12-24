@@ -156,6 +156,9 @@ pub struct PersistedRun {
     /// written before pins existed until the boot settlement records one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_agent_id: Option<String>,
+    /// The level its first agent will start at, until there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_agent_level: Option<crate::alert::AttentionLevel>,
     pub last_summary: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
@@ -220,6 +223,7 @@ impl PersistedRun {
             self.model_choice(),
             &self.created_at,
         )
+        .starting_at(self.first_agent_level)
     }
 
     /// Who [`roster`](Self::roster) would restore, without their conversations.
@@ -321,10 +325,12 @@ fn retain_agent_message_times(
 type ReadAgents =
     fn(&Connection, &str, &ModelChoice, Option<&str>) -> Result<Vec<Agent>, StoreError>;
 
-/// Private delivery state committed with the Build message it describes.
+/// Private state committed with the run it describes.
 pub(crate) enum RunNotice<'a> {
     StallReports(&'a str, &'a super::TaskStallReports),
     Custody(&'a super::task_custody::CustodyDelivery<'a>),
+    /// The user removed this agent, so the alerts in its thread go with it.
+    UserRemoved(&'a str),
 }
 
 impl Store {
@@ -588,6 +594,7 @@ impl Store {
             ])?;
             super::sync::seed_device_agent(tx, owner_id, agent)?;
             super::task_summaries::identity_refresh(tx, &agent.id)?;
+            super::alerts::agent_written(tx, owner_id, agent)?;
             #[cfg(test)]
             drop(skeleton_phase);
 
@@ -627,6 +634,9 @@ impl Store {
                     i64::from(item.is_handoff()),
                     serde_json::to_string(item).expect("a thread item always serializes")
                 ])?;
+                if previous.is_none() {
+                    super::alerts::item_inserted(tx, owner_id, agent, item)?;
+                }
             }
             // An item can be taken off a conversation (a withdrawn draft), so
             // what is left over is deleted rather than left behind to reappear
@@ -917,6 +927,7 @@ impl Store {
                     super::workspace_lifecycle::put_task_stall_reports(tx, project_key, reports)?;
                 }
                 Some(RunNotice::Custody(delivery)) => delivery.persist(tx)?,
+                Some(RunNotice::UserRemoved(agent)) => super::alerts::note_user_removal(tx, agent)?,
                 None => {}
             }
             Store::write_agents(tx, &record.id, agents)

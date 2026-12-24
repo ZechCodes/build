@@ -56,6 +56,8 @@ pub enum MessageKind {
     StalledTasks,
     /// A stalled task or approved review needs its custodian to act.
     TaskCustody,
+    /// An ask the agent raised was answered or dismissed.
+    AlertEnded,
     /// The bridge restarted under the agent.
     Restarted,
     /// The provider's usage limit lifted.

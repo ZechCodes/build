@@ -626,7 +626,7 @@ fn workspace_ensure_conversation(
     app: &mut AppState,
     params: WorkspaceEnsureConversationParams,
 ) -> Result<Answer<WorkspaceConversation>, ApiError> {
-    super::alerts::refuse_level(params.level)?;
+    super::alerts::check_level(params.level)?;
     answer(app.workspace_ensure_conversation(&params.wire())).map_err(refine)
 }
 
@@ -704,7 +704,7 @@ fn workspace_delete(
     app: &mut AppState,
     params: WorkspaceIdParams,
 ) -> Result<Answer<WorkspaceDeleteResult>, ApiError> {
-    answer(app.workspace_delete(&params.wire())).map_err(refine)
+    answer(app.workspace_delete(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
 }
 
 /// Delete's shape, by the same path, refused while anything holds the

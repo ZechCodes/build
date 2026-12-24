@@ -2,16 +2,16 @@
 //! or clearing one alert, and setting how much of an agent or task reaches the
 //! user. `planning/v2/Alerts and Levels Contract.md` has the rules.
 //!
-//! The shapes are settled ahead of the behaviour, so every verb and every
-//! `level` parameter refuses as unsupported and `alerts.v1` stays out of the
-//! greeting. The bridge core (#424) replaces the handlers, then turns on
-//! [`ALERTS_ENABLED`].
+//! Until agents can hold and answer alerts (#426), [`ALERTS_ENABLED`] is off:
+//! every verb and every `level` parameter refuses as unsupported and
+//! `alerts.v1` stays out of the greeting. The store behind them is live.
 
 use super::thread::ConversationLevel;
 use super::{Answer, Handler};
-use crate::alert::{Alert, AlertState, AttentionLevel};
+use crate::alert::{Alert, AlertAnswer, AlertState, AttentionLevel};
 use crate::api::ApiError;
 use crate::app::AppState;
+use crate::store::AlertEnding;
 use crate::{v1_method, v1_methods};
 use serde::{Deserialize, Serialize};
 
@@ -125,41 +125,91 @@ pub struct TasksSetLevelParams {
     pub level: AttentionLevel,
 }
 
-fn unsupported() -> ApiError {
-    ApiError::UnsupportedFeature {
-        message: "Alerts and levels are not supported",
+#[cfg(test)]
+thread_local! {
+    static ENABLED_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Serve alerts and levels on this test's thread, as when they are turned on.
+#[cfg(test)]
+pub(crate) fn enable_for_test() {
+    ENABLED_HERE.set(true);
+}
+
+pub(crate) fn enabled() -> bool {
+    #[cfg(test)]
+    if ENABLED_HERE.get() {
+        return true;
     }
+    ALERTS_ENABLED
 }
 
-/// A creation that names a level is refused rather than made at another one.
-pub(super) fn refuse_level(level: Option<AttentionLevel>) -> Result<(), ApiError> {
-    level.map_or(Ok(()), |_| Err(unsupported()))
+pub(crate) fn require_enabled() -> Result<(), ApiError> {
+    if enabled() {
+        return Ok(());
+    }
+    Err(ApiError::UnsupportedFeature {
+        message: "Alerts and levels are not supported",
+    })
 }
 
-fn list(_: &mut AppState, _: AlertsListParams) -> Result<Answer<AlertsListed>, ApiError> {
-    Err(unsupported())
+/// A creation that names a level is refused while levels are off, rather than
+/// made at another one.
+pub(super) fn check_level(level: Option<AttentionLevel>) -> Result<(), ApiError> {
+    level.map_or(Ok(()), |_| require_enabled())
 }
 
-fn answer(_: &mut AppState, _: AlertsAnswerParams) -> Result<Answer<AlertResolved>, ApiError> {
-    Err(unsupported())
+fn typed<T: Serialize + serde::de::DeserializeOwned>(result: T) -> Result<Answer<T>, ApiError> {
+    super::answer(Ok(serde_json::json!(result)))
 }
 
-fn clear(_: &mut AppState, _: AlertsClearParams) -> Result<Answer<AlertResolved>, ApiError> {
-    Err(unsupported())
+fn list(app: &mut AppState, params: AlertsListParams) -> Result<Answer<AlertsListed>, ApiError> {
+    require_enabled()?;
+    typed(app.alerts_list(params)?)
+}
+
+fn answer(
+    app: &mut AppState,
+    params: AlertsAnswerParams,
+) -> Result<Answer<AlertResolved>, ApiError> {
+    require_enabled()?;
+    let answer = AlertAnswer {
+        option_ids: params.option_ids,
+        text: params.text,
+    };
+    let ending = AlertEnding::Answer(answer);
+    let resolved = app.end_alert_as_user(&params.alert_id, &params.operation_id, ending)?;
+    typed(resolved)
+}
+
+fn clear(app: &mut AppState, params: AlertsClearParams) -> Result<Answer<AlertResolved>, ApiError> {
+    require_enabled()?;
+    let ending = AlertEnding::Clear { reason: None };
+    let resolved = app.end_alert_as_user(&params.alert_id, &params.operation_id, ending)?;
+    typed(resolved)
 }
 
 fn conversation_set_level(
-    _: &mut AppState,
-    _: ConversationSetLevelParams,
+    app: &mut AppState,
+    params: ConversationSetLevelParams,
 ) -> Result<Answer<ConversationLevel>, ApiError> {
-    Err(unsupported())
+    require_enabled()?;
+    super::thread::guard_conversation_mutation(app, &params.entity_id, &params)?;
+    app.set_conversation_level(&params.entity_id, &params.agent_id, params.level)
+        .map_err(ApiError::classify)
+        .map_err(super::thread::refine)?;
+    typed(ConversationLevel {
+        agent_id: params.agent_id,
+        level: params.level,
+    })
 }
 
 fn tasks_set_level(
-    _: &mut AppState,
-    _: TasksSetLevelParams,
+    app: &mut AppState,
+    params: TasksSetLevelParams,
 ) -> Result<Answer<super::tasks::TaskAnswer>, ApiError> {
-    Err(unsupported())
+    require_enabled()?;
+    super::answer(app.tasks_set_level(&params.task_id, params.level)).map_err(super::tasks::refine)
 }
 
 /// The whole of an `alerts.changed` push: each alert that was raised, moved,
@@ -186,6 +236,14 @@ impl<'a> AlertsChanged<'a> {
             truncated,
         }
     }
+
+    /// Changes this session never got: only that the project's list is stale.
+    pub fn missed(project_id: &'a str, revision: u64) -> Self {
+        Self {
+            truncated: true,
+            ..Self::new(project_id, revision, &[])
+        }
+    }
 }
 
 #[cfg(test)]
@@ -202,12 +260,14 @@ mod tests {
     }
 
     #[test]
-    fn a_creation_naming_a_level_is_refused_until_levels_exist() {
-        assert!(refuse_level(None).is_ok());
+    fn a_creation_naming_a_level_is_refused_until_levels_are_on() {
+        assert!(check_level(None).is_ok());
         assert!(matches!(
-            refuse_level(Some(AttentionLevel::Muted)),
+            check_level(Some(AttentionLevel::Muted)),
             Err(ApiError::UnsupportedFeature { .. })
         ));
+        enable_for_test();
+        assert!(check_level(Some(AttentionLevel::Muted)).is_ok());
     }
 
     #[test]

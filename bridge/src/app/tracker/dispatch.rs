@@ -310,11 +310,6 @@ impl AppState {
         };
         let settled = self.resolved_review_assignee(&write.task, settled, delivery.as_ref())?;
         write.task.assignee = settled.clone();
-        // A task handed TO the user is one they are being asked about, so it
-        // goes in their inbox whoever handed it over.
-        if matches!(settled, Some(Assignee::User)) && write.task.set_watched(true) {
-            write.event(actor, TaskEventKind::Watched, json!({}), now);
-        }
         match &settled {
             None => write.event(actor, TaskEventKind::Unassigned, json!({}), now),
             Some(assignee) => write.event(

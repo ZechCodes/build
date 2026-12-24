@@ -12,9 +12,10 @@
 
 use super::inbox::event_counts_as_unread;
 use super::TaskWrite;
+use crate::alert::AttentionLevel;
 use crate::app::AppState;
 use crate::notify::content::{first_line, task_url, PushContent};
-use crate::tracker::{Actor, TaskEvent, TaskEventKind};
+use crate::tracker::{Actor, TaskComment, TaskEvent, TaskEventKind};
 
 impl AppState {
     /// Push once for a write that adds to the counter, inside the task's
@@ -58,7 +59,7 @@ impl AppState {
             .comments
             .iter()
             .rev()
-            .filter(|comment| !matches!(comment.author, Actor::User))
+            .filter(|comment| is_ordinary_news(comment))
             .find_map(|comment| {
                 let said = first_line(&comment.body)?;
                 Some(format!(
@@ -67,9 +68,11 @@ impl AppState {
                 ))
             });
         comment_line.or_else(|| {
-            let event = write.events.iter().rev().find(|event| {
-                !matches!(event.actor, Actor::User) && event_counts_as_unread(event)
-            })?;
+            let event = write
+                .events
+                .iter()
+                .rev()
+                .find(|event| is_event_news(event))?;
             let phrase = news_phrase(event)?;
             Some(format!(
                 "{} {phrase}",
@@ -100,7 +103,6 @@ impl AppState {
 pub(in crate::app) fn news_phrase(event: &TaskEvent) -> Option<String> {
     let phrase = match event.kind {
         TaskEventKind::Moved => return Some(moved_phrase(event)),
-        TaskEventKind::Assigned if assigned_to_the_user(event) => "assigned it to you",
         TaskEventKind::Assigned => "assigned it",
         TaskEventKind::Unassigned => "unassigned it",
         TaskEventKind::Closed => "closed it",
@@ -133,8 +135,8 @@ fn assigned_to_the_user(event: &TaskEvent) -> bool {
 }
 
 impl TaskWrite {
-    /// Whether anything this write put on the timeline is unread news to a
-    /// user watching the task.
+    /// Whether this write put news on the timeline that no alert announces,
+    /// for a user who follows the task.
     fn adds_to_the_unread_counter(&self) -> bool {
         self.reaches_a_watching_user() && self.carries_news_from_somebody_else()
     }
@@ -144,14 +146,28 @@ impl TaskWrite {
         self.task.watched && !self.task.is_finished()
     }
 
-    fn carries_news_from_somebody_else(&self) -> bool {
-        let not_the_user = |actor: &Actor| !matches!(actor, Actor::User);
-        self.comments
-            .iter()
-            .any(|comment| not_the_user(&comment.author))
-            || self
-                .events
-                .iter()
-                .any(|event| not_the_user(&event.actor) && event_counts_as_unread(event))
+    /// Whether a comment of this write reaches the user at the task's level.
+    pub(super) fn shows_the_user(&self, comment: &TaskComment) -> bool {
+        match self.task.level() {
+            AttentionLevel::Messages => true,
+            AttentionLevel::Alerts => comment.raises_an_alert(),
+            AttentionLevel::Muted => false,
+        }
     }
+
+    fn carries_news_from_somebody_else(&self) -> bool {
+        self.comments.iter().any(is_ordinary_news) || self.events.iter().any(is_event_news)
+    }
+}
+
+/// A comment that raised an alert is announced by the alert.
+fn is_ordinary_news(comment: &TaskComment) -> bool {
+    !matches!(comment.author, Actor::User) && !comment.raises_an_alert()
+}
+
+/// Work handed to the user is announced by Build's own ask about it.
+fn is_event_news(event: &TaskEvent) -> bool {
+    !matches!(event.actor, Actor::User)
+        && event_counts_as_unread(event)
+        && !assigned_to_the_user(event)
 }

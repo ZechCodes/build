@@ -238,6 +238,20 @@ pub(crate) const MESSAGE_REMINDER_HELD_MANY: &str = template!("messages/reminder
 /// One held task in the reminder's list.
 pub(crate) const MESSAGE_REMINDER_TASK: &str = template!("messages/reminder_task.md");
 
+/// An agent's ask was answered, told to the agent or whoever stands in for it.
+pub(crate) const MESSAGE_ALERT_ANSWERED: &str = template!("messages/alerts/answered.md");
+/// An agent's own ask was dismissed.
+pub(crate) const MESSAGE_ALERT_DISMISSED: &str = template!("messages/alerts/dismissed.md");
+/// The ask of an agent that is gone was dismissed.
+pub(crate) const MESSAGE_ALERT_DISMISSED_FOR_OWNER: &str =
+    template!("messages/alerts/dismissed_for_owner.md");
+/// The `{note}`s an ending can carry, each a paragraph.
+pub(crate) const NOTE_ALERT_RAISER_GONE: &str = template!("messages/alerts/raiser_gone.md");
+pub(crate) const NOTE_ALERT_BUILDS_OWN: &str = template!("messages/alerts/builds_own.md");
+pub(crate) const NOTE_ALERT_TASK_FINISHED: &str = template!("messages/alerts/task_finished.md");
+/// A dismissal's `{reason}`, when one was given.
+pub(crate) const ALERT_REASON_SUFFIX: &str = " Reason: {reason}";
+
 pub(crate) const MESSAGE_CUSTODY: &str = template!("messages/task_custody.md");
 pub(crate) const MESSAGE_CUSTODY_IDLE: &str = template!("messages/custody/idle.md");
 pub(crate) const MESSAGE_CUSTODY_NO_AGENT: &str = template!("messages/custody/no_agent.md");

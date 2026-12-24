@@ -306,6 +306,7 @@ pub(in crate::store) fn save_activity_in_tx(
     let mut task = preserve_unmoved_lifecycle(&before, task, events);
     if before.is_finished() && !comments.is_empty() {
         task.watched = before.watched;
+        task.recorded_level = before.recorded_level;
         task.watch_started_after
             .clone_from(&before.watch_started_after);
         task.dismissed_through.clone_from(&before.dismissed_through);

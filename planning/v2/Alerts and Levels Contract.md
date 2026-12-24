@@ -415,8 +415,9 @@ release is put together.
 
 **Turning it on.** `ALERTS_ENABLED` in `api/v1/alerts.rs` is one switch for the
 capability, verbs and event. While it is off every verb, and any creation that names
-a level, refuses with `unsupported_feature`. #424 fills in the handlers and turns it
-on, and removes the five ids from the withheld lists' tests.
+a level, refuses with `unsupported_feature`. #424 fills in the handlers. #426
+adds the agent tools and the owner's notices, then turns it on and removes the five
+ids from the withheld lists' tests.
 
 ## Migration
 

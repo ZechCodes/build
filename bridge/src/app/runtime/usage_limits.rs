@@ -353,9 +353,21 @@ impl AppState {
         }
         if succeeded {
             recorded.limit = None;
+            self.write_usage_alert(agent_id, |store| store.usage_restored(agent_id));
             return self.record_response_succeeded(harness, owner, agent_id);
         }
         false
+    }
+
+    /// The limit itself still counts when its alert could not be written.
+    fn write_usage_alert(
+        &self,
+        agent_id: &str,
+        write: impl FnOnce(&crate::store::Store) -> Result<(), crate::store::StoreError>,
+    ) {
+        if let Some(Err(why)) = self.store.as_ref().map(write) {
+            eprintln!("usage alert not written: agent={agent_id} error={why}");
+        }
     }
 
     fn record_limit_seen(
@@ -377,6 +389,9 @@ impl AppState {
         let changed = if maintenance {
             self.usage_limits.observe_report(harness, limit, now)
         } else {
+            self.write_usage_alert(agent_id, |store| {
+                store.usage_exhausted(owner, agent_id, &limit.said)
+            });
             self.usage_limits
                 .observe(harness, owner, agent_id, limit, now)
         };

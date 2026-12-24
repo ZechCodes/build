@@ -14,6 +14,7 @@
 
 use crate::app::workspaces::path_within;
 use crate::app::{AppState, VerbReply};
+use crate::tracker::Actor;
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -150,11 +151,15 @@ impl AppState {
     pub(in crate::app) fn project_agent_delete_workspace(
         &mut self,
         owner_id: &str,
+        agent_id: &str,
         workspace_id: &str,
     ) -> Result<VerbReply, String> {
         let workspace = self.project_agent_workspace(owner_id, workspace_id)?;
         self.refuse_removing_the_agents_own_ground(owner_id, &workspace)?;
-        self.workspace_delete(&json!({ "workspace_id": workspace_id }))
+        let by = Actor::Agent {
+            agent_id: agent_id.to_string(),
+        };
+        self.workspace_delete(&json!({ "workspace_id": workspace_id }), &by)
     }
 
     /// `reclaim_workspace` — remove one of this project's workspaces through
@@ -168,7 +173,7 @@ impl AppState {
     ) -> Result<VerbReply, String> {
         let workspace = self.project_agent_workspace(owner_id, workspace_id)?;
         self.refuse_removing_the_agents_own_ground(owner_id, &workspace)?;
-        let actor = crate::tracker::Actor::Agent {
+        let actor = Actor::Agent {
             agent_id: agent_id.to_string(),
         };
         self.workspace_reclaim(&json!({ "workspace_id": workspace_id }), &actor)
@@ -370,13 +375,19 @@ impl AppState {
         owner_id: &str,
         workspace_id: &str,
         agent_id: &str,
+        remover: &str,
     ) -> Result<Value, String> {
         let workspace = self.project_agent_workspace(owner_id, workspace_id)?;
         let entity_id = self
             .workspace_conversation_owner(&workspace)
             .ok_or_else(|| format!("workspace {workspace_id} has no agents"))?;
-        let mut removed =
-            self.agent_remove(&json!({ "entity_id": entity_id, "agent_id": agent_id }))?;
+        let by = Actor::Agent {
+            agent_id: remover.to_string(),
+        };
+        let mut removed = self.agent_remove(
+            &json!({ "entity_id": entity_id, "agent_id": agent_id }),
+            &by,
+        )?;
         removed["workspace_id"] = json!(workspace_id);
         Ok(removed)
     }

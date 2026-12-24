@@ -228,7 +228,6 @@ fn revision_dispatch_recovers_for_uuid_keyed_project() {
         })
         .count();
     assert_eq!(notices, 1);
-    assert!(store.load_tracker_task(&task.id).unwrap().unwrap().watched);
     assert!(store.failed_review_revision_notices().unwrap().is_empty());
     app.drain_review_revision_dispatches().unwrap();
     assert_eq!(

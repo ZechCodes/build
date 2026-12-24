@@ -175,6 +175,7 @@ fn a_message_without_attachments_is_its_body() {
         MessageKind::IdleWorkspaces,
         MessageKind::StalledTasks,
         MessageKind::TaskCustody,
+        MessageKind::AlertEnded,
         MessageKind::Restarted,
         MessageKind::UsageLimitResume,
         MessageKind::AgentFailure,

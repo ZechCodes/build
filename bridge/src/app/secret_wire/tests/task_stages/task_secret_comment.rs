@@ -329,6 +329,28 @@ fn task_secret_comment_rejects_blank_rejecting_opinion() {
     assert_eq!(counts(&f), before);
 }
 
+/// Fails each insert the comment makes in turn; none may leave anything behind.
+fn refuse_when_any_insert_fails(f: &mut Fixture, params: &Value) {
+    let before = counts(f);
+    let db = database(f);
+    for (table, condition) in [
+        ("tracker_comments", "1"),
+        ("secret_task_bindings", "1"),
+        ("secret_audit", "NEW.outcome='attached'"),
+        ("task_secret_receipts", "1"),
+    ] {
+        db.execute_batch(&format!(
+            "CREATE TRIGGER fail_comment BEFORE INSERT ON {table} WHEN {condition}
+             BEGIN SELECT RAISE(ABORT,'injected comment failure'); END;"
+        ))
+        .unwrap();
+        assert!(submit(f, params).is_err(), "{table}");
+        assert_eq!(counts(f), before, "{table}");
+        assert_eq!(f.app.changes.flush(), 0, "{table}");
+        db.execute_batch("DROP TRIGGER fail_comment").unwrap();
+    }
+}
+
 #[test]
 fn task_secret_comment_audit_or_receipt_failure_rolls_back_everything() {
     use crate::carrier::SessionSender;
@@ -354,27 +376,15 @@ fn task_secret_comment_audit_or_receipt_failure_rolls_back_everything() {
     );
 
     let before = counts(&f);
-    let db = database(&f);
-    for (table, condition) in [
-        ("tracker_comments", "1"),
-        ("secret_task_bindings", "1"),
-        ("secret_audit", "NEW.outcome='attached'"),
-        ("task_secret_receipts", "1"),
-    ] {
-        db.execute_batch(&format!(
-            "CREATE TRIGGER fail_comment BEFORE INSERT ON {table} WHEN {condition}
-             BEGIN SELECT RAISE(ABORT,'injected comment failure'); END;"
-        ))
-        .unwrap();
-        assert!(submit(&mut f, &params).is_err(), "{table}");
-        assert_eq!(counts(&f), before, "{table}");
-        assert_eq!(f.app.changes.flush(), 0, "{table}");
-        db.execute_batch("DROP TRIGGER fail_comment").unwrap();
-    }
+    refuse_when_any_insert_fails(&mut f, &params);
 
     let accepted = submit(&mut f, &params).unwrap();
-    assert_eq!(accepted["task"]["watched"], true);
-    assert_eq!(counts(&f)[1], before[1] + 1);
+    assert_ne!(
+        accepted["task"]["watched"], true,
+        "a comment follows nothing"
+    );
+    assert_eq!(counts(&f)[0], before[0] + 1);
+    assert_eq!(counts(&f)[1], before[1], "nor is a follow recorded");
     assert_eq!(f.app.changes.flush(), 1);
     let hint = SessionSender::decrypt_push(&key, &hints.try_recv().unwrap());
     assert_eq!(hint["type"], "secrets.changed");

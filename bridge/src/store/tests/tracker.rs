@@ -63,7 +63,7 @@ fn comment(task: &Task, body: &str, at: &str) -> TaskComment {
 }
 
 #[test]
-fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
+fn terminal_transition_keeps_asks_and_refuses_a_prepared_comment() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let active = filed(&store, "Finish before the reply arrives");
@@ -84,13 +84,13 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
     done.status = "done".into();
     store.save_tracker_task_activity(&done, &[], &[]).unwrap();
     assert!(
-        !store
+        store
             .load_tracker_comment(&ask.id)
             .unwrap()
             .unwrap()
             .ask_pending
     );
-    let resolution = store.task_ask_resolution(&active.id).unwrap().unwrap();
+    assert_eq!(store.task_ask_resolution(&active.id).unwrap(), None);
 
     let late = comment(&active, "Prepared while active", NOW);
     let error = store
@@ -108,16 +108,13 @@ fn terminal_transition_clears_asks_and_refuses_a_prepared_comment() {
         .save_tracker_task_activity(&reopened, &[], &[])
         .unwrap();
     assert!(
-        !store
+        store
             .load_tracker_comment(&ask.id)
             .unwrap()
             .unwrap()
             .ask_pending
     );
-    assert_eq!(
-        store.task_ask_resolution(&active.id).unwrap(),
-        Some(resolution)
-    );
+    assert_eq!(store.task_ask_resolution(&active.id).unwrap(), None);
     let reopened = store.load_tracker_task(&active.id).unwrap().unwrap();
     store
         .save_tracker_task_activity(&reopened, &[late], &[])

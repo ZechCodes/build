@@ -246,6 +246,7 @@ mod agent_message_attachments;
 mod agent_messages;
 mod agent_names;
 mod agent_roles;
+mod alerts;
 mod api_facade;
 mod author_context;
 mod board;

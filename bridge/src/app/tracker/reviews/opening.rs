@@ -5,7 +5,6 @@ mod validation;
 use super::{observation::ReviewPublicationGuard, placement::PlacementRevision};
 use crate::api::v1::reviews::{
     errors, ReviewCancelOpeningParams, ReviewOpenParams, ReviewOpenResult, ReviewPushInstruction,
-    ReviewReviewer,
 };
 use crate::app::git::deferred::DeferredGitWork;
 use crate::app::mcp::McpConversationGeneration;
@@ -141,9 +140,7 @@ impl AppState {
             }),
         };
         let (directories, base_branches) = selections(&workspace, &params)?;
-        let watch = matches!(actor, Actor::User)
-            || self.watch_agent_filed_tasks
-            || matches!(params.reviewer, Some(ReviewReviewer::User));
+        let watch = matches!(actor, Actor::User) || self.watch_agent_filed_tasks;
         let sender = actor
             .agent_id()
             .map(|agent_id| {

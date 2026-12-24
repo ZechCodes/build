@@ -57,6 +57,13 @@ use std::sync::Mutex;
 pub(crate) use operations::CommittedThreadItems;
 pub(crate) use reviews::TrackingExpectation;
 
+mod alerts;
+pub(crate) use alerts::{
+    message_alert_id, AlertEnding, AlertFilter, AlertNotice, AlertNoticeKind, AlertPageBounds,
+    AlertPush, AlertRefusal, CarriedAlerts, UnsentAlert,
+};
+#[cfg(test)]
+pub(crate) use alerts::{AlertPage, NewAlert};
 mod attachment_sweep;
 pub use attachment_sweep::AttachmentSweep;
 pub(crate) use attachment_sweep::{attachment_admission, refresh_attachment_admission};
@@ -170,6 +177,8 @@ pub use tracker::{TaskFilter, TaskSeek, TaskStretch};
 /// Things that can go wrong reading or writing the store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error(transparent)]
+    Alert(#[from] alerts::AlertRefusal),
     #[error("legacy delivery target changed before submission")]
     LegacyDeliveryTargetChanged,
     #[error("sync journal: {0}")]
@@ -599,6 +608,7 @@ impl Store {
         tracker::initialize_list_key(&conn)?;
         tracker_asks::install(&conn)?;
         task_filing::install(&conn)?;
+        alerts::install(&conn)?;
         webhook_inbox::install(&conn)?;
         webhook_hooks::install(&conn)?;
         webhook_outcome_rejections::install(&conn)?;
@@ -616,6 +626,7 @@ impl Store {
         let writer = StoreWriter::new(conn);
         tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;
+        alerts::migrate(&writer)?;
         // Recover ambiguous claims without executing any command at startup.
         writer.recover_mutations()?;
         let read_pool = ReadPool::open(

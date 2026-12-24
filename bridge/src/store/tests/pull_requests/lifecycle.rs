@@ -727,8 +727,7 @@ fn record_rejection_with_ask(store: &Store, task: &Task) {
         .unwrap();
     let saved = store.load_tracker_comment(&rejection.id).unwrap().unwrap();
     assert!(saved.mentions_user);
-    assert!(!saved.ask_pending);
-    assert!(store.task_ask_resolution(&task.id).unwrap().is_some());
+    assert!(saved.ask_pending, "the verdict does not answer it");
 }
 
 #[test]

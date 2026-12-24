@@ -100,7 +100,6 @@ impl AppState {
             return Ok(());
         };
         if !task.is_finished() {
-            task.set_watched(true);
             task.dismissed_through = None;
         }
         let now = crate::store::now_rfc3339();

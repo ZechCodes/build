@@ -372,7 +372,7 @@ fn assert_label_removal_and_validation(
 }
 
 /// A real MCP frame carries the mention through the action, durable record,
-/// task timeline, and read_comment answer. Mentioning also watches the task.
+/// task timeline, and read_comment answer. The task keeps the level it had.
 #[test]
 fn mcp_comment_mention_round_trips_through_the_bridge() {
     let tmp = tempfile::tempdir().unwrap();
@@ -421,7 +421,7 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
     ));
     let commented = call(&mut state, &who, action).unwrap();
     assert_eq!(commented["comment"]["mentions_user"], true);
-    assert_eq!(commented["task"]["watched"], true);
+    assert_ne!(commented["task"]["watched"], true);
     let comment_id = commented["comment"]["id"].as_str().unwrap();
 
     let timeline = call(
@@ -432,7 +432,7 @@ fn mcp_comment_mention_round_trips_through_the_bridge() {
         },
     )
     .unwrap();
-    assert_eq!(timeline["task"]["watched"], true);
+    assert_ne!(timeline["task"]["watched"], true);
     assert_eq!(
         timeline["timeline"]
             .as_array()
@@ -529,7 +529,7 @@ fn mcp_comment_notify_user_is_kept_on_the_comment() {
     .unwrap();
     assert_eq!(asked["comment"]["notifies_user"], true);
     assert!(asked["comment"].get("mentions_user").is_none());
-    assert_eq!(asked["task"]["watched"], true);
+    assert_ne!(asked["task"]["watched"], true);
     let asked_id = asked["comment"]["id"].as_str().unwrap().to_string();
 
     let quiet = call(

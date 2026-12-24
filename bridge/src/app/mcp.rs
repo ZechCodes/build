@@ -937,7 +937,12 @@ impl AppState {
             BridgeAction::RemoveWorkspaceAgent {
                 workspace_id,
                 agent_id: removed,
-            } => self.project_agent_remove_workspace_agent(entity_id, workspace_id, removed),
+            } => self.project_agent_remove_workspace_agent(
+                entity_id,
+                workspace_id,
+                removed,
+                agent_id,
+            ),
             BridgeAction::ListProjectAgents => self.project_agent_project_agents(entity_id),
             BridgeAction::AddProjectAgent {
                 notify_user,
@@ -1038,7 +1043,7 @@ impl AppState {
                 self.project_agent_create_workspace(entity_id, name, isolation.as_deref())
             }
             BridgeAction::DeleteWorkspace { workspace_id } => {
-                self.project_agent_delete_workspace(entity_id, workspace_id)
+                self.project_agent_delete_workspace(entity_id, agent_id, workspace_id)
             }
             BridgeAction::ReclaimWorkspace { workspace_id } => {
                 self.project_agent_reclaim_workspace(entity_id, agent_id, workspace_id)

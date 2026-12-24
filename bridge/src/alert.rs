@@ -49,6 +49,39 @@ impl AttentionLevel {
     }
 }
 
+/// A level as an agent or task records it: beside `watched`, which older bridges
+/// read and write. When the two disagree an older bridge wrote last, so
+/// `watched` stands and the level is the one it maps to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedLevel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<AttentionLevel>,
+    #[serde(default, skip_serializing_if = "LevelSetBy::is_build")]
+    level_set_by: LevelSetBy,
+}
+
+impl RecordedLevel {
+    pub fn new(level: AttentionLevel, set_by: LevelSetBy) -> Self {
+        Self {
+            level: Some(level),
+            level_set_by: set_by,
+        }
+    }
+
+    /// The level and who chose it, given `watched` and what `watched` would be
+    /// at a level.
+    pub fn read(
+        self,
+        watched: bool,
+        watches: impl Fn(AttentionLevel) -> bool,
+    ) -> (AttentionLevel, LevelSetBy) {
+        match self.level.filter(|level| watches(*level) == watched) {
+            Some(level) => (level, self.level_set_by),
+            None => (AttentionLevel::from_watch(watched), LevelSetBy::Build),
+        }
+    }
+}
+
 /// Who chose a level. It is stored beside the level, because muted by default
 /// must not read as the user asking for silence.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +93,21 @@ pub enum LevelSetBy {
     /// A starting level, or one migrated from Watch.
     #[default]
     Build,
+}
+
+impl LevelSetBy {
+    /// Who a level chosen by `actor` is recorded as set by.
+    pub fn of(actor: &Actor) -> Self {
+        match actor {
+            Actor::User => Self::User,
+            Actor::Agent { .. } => Self::Agent,
+            Actor::Build => Self::Build,
+        }
+    }
+
+    fn is_build(&self) -> bool {
+        *self == Self::Build
+    }
 }
 
 /// A thread or task as routing sees it: its level, and the one agent that gets
@@ -114,10 +162,7 @@ impl AlertRouting {
     /// One step, never more: an agent that gets an alert and needs the user
     /// raises its own.
     pub fn route(&self) -> AlertRoute {
-        let own_thread = self
-            .raiser_thread
-            .as_ref()
-            .filter(|_| self.owner_is_no_higher());
+        let own_thread = self.own_thread();
         let venue = own_thread.unwrap_or(&self.raised_in);
         let holder = match &venue.owner {
             Some(agent_id) if venue.muted() && !self.assigned_to_user => AlertHolder::Agent {
@@ -134,6 +179,18 @@ impl AlertRouting {
             },
             in_raiser_thread: own_thread.is_some(),
         }
+    }
+
+    /// Whether the thread or task it counts in is muted.
+    pub fn counted_in_muted(&self) -> bool {
+        self.own_thread().unwrap_or(&self.raised_in).muted()
+    }
+
+    /// The raiser's own thread, when the alert counts there.
+    fn own_thread(&self) -> Option<&AlertVenue> {
+        self.raiser_thread
+            .as_ref()
+            .filter(|_| self.owner_is_no_higher())
     }
 
     /// The muted task's owner is the raiser, or an agent below it. Handing the
@@ -336,6 +393,21 @@ pub struct Alert {
 }
 
 impl Alert {
+    /// The answer as the raiser reads it: what each chosen option says, then
+    /// the words beside them.
+    pub fn answer_words(&self) -> String {
+        let Some(resolution) = &self.resolution else {
+            return String::new();
+        };
+        let chosen = self
+            .options
+            .iter()
+            .filter(|option| resolution.option_ids.contains(&option.id))
+            .map(MessageOption::reply_text);
+        let parts: Vec<_> = chosen.chain(resolution.text.as_deref()).collect();
+        parts.join("\n\n")
+    }
+
     /// Whether removing `agent_id` ends this alert. Only the user's own removal
     /// does, and only for alerts in that agent's thread: the user decides when
     /// an alert goes, so another agent or a cleanup leaves it open.
@@ -565,6 +637,29 @@ mod tests {
         assert_eq!(AttentionLevel::from_watch(false), AttentionLevel::Muted);
         assert!(AttentionLevel::Alerts.watches_agent());
         assert!(!AttentionLevel::Alerts.watches_task());
+    }
+
+    #[test]
+    fn a_level_an_older_bridge_overwrote_reads_as_its_watch() {
+        let read = |record: Value, watched| {
+            serde_json::from_value::<RecordedLevel>(record)
+                .unwrap()
+                .read(watched, AttentionLevel::watches_task)
+        };
+        let chosen = json!({"level": "muted", "level_set_by": "user"});
+        assert_eq!(
+            read(chosen.clone(), false),
+            (AttentionLevel::Muted, LevelSetBy::User)
+        );
+        assert_eq!(
+            read(chosen, true),
+            (AttentionLevel::Messages, LevelSetBy::Build)
+        );
+        assert_eq!(
+            read(json!({}), false),
+            (AttentionLevel::Muted, LevelSetBy::Build)
+        );
+        assert_eq!(json!(RecordedLevel::default()), json!({}));
     }
 
     fn rules_fixture() -> Value {

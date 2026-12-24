@@ -523,6 +523,7 @@ fn load_delivery(
 }
 
 fn write_delivery(tx: &Transaction, delivery: &ReviewVerdictDelivery) -> Result<(), StoreError> {
+    crate::store::sync::touch_task(tx, &delivery.task_id, false)?;
     tx.execute("INSERT INTO review_verdict_deliveries(comment_id,operation_id,task_id,state,created_at,updated_at,record) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(comment_id) DO UPDATE SET operation_id=excluded.operation_id,state=excluded.state,updated_at=excluded.updated_at,record=excluded.record", params![delivery.comment_id,delivery.operation_id,delivery.task_id,delivery.state.as_str(),delivery.created_at,delivery.updated_at,serde_json::to_string(delivery).expect("verdict delivery serializes")])?;
     Ok(())
 }

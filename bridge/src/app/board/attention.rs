@@ -2,6 +2,7 @@ mod post_scope;
 mod seen;
 mod terminal;
 
+use crate::alert::AttentionLevel;
 use crate::api::ApiError;
 use crate::app::{named_agent_id, require_str, thread_cursor, thread_detail};
 use crate::run::RunState;
@@ -24,29 +25,33 @@ pub(in crate::app) struct ConversationNews {
     /// The creation sequence of that newest attention-class item: what a
     /// sealed push (#200) quotes the first line of.
     pub(in crate::app) attention_sequence: Option<u64>,
+    /// That item raised an alert, which sends its own notification.
+    pub(in crate::app) alerted: bool,
 }
 
-/// One agent's [`ConversationNews`], and whether the user watches that agent:
-/// an unwatched agent's unread is on no badge, so it pushes nothing. A snoozed
-/// agent's unread still counts, and pushes nothing either.
+/// One agent's [`ConversationNews`], and whether the user follows its messages:
+/// below that level only its alerts are sent. A snoozed agent's unread still
+/// counts, and pushes nothing either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) struct AgentNews {
     pub(in crate::app) agent_id: String,
     pub(in crate::app) news: ConversationNews,
-    pub(in crate::app) watched: bool,
+    pub(in crate::app) followed: bool,
     pub(in crate::app) snoozed: bool,
 }
 
-/// The creation sequence of the newest attention-class item after `seen`:
-/// the one [`Thread::unread_since`](crate::thread::Thread::unread_since) names
-/// the reason of.
-fn newest_attention_after(thread: &crate::thread::Thread, seen: u64) -> Option<u64> {
+/// The newest attention-class item after `seen`: the one
+/// [`Thread::unread_since`](crate::thread::Thread::unread_since) names the
+/// reason of.
+fn newest_attention_after(
+    thread: &crate::thread::Thread,
+    seen: u64,
+) -> Option<&crate::thread::ThreadItem> {
     thread
         .items
         .iter()
         .rev()
         .find(|item| item.sequence() > seen && item.attention_reason().is_some())
-        .map(crate::thread::ThreadItem::sequence)
 }
 
 impl AppState {
@@ -177,16 +182,18 @@ impl AppState {
             .attention()
             .conversation_watermark(&thread.id)
             .previous;
+        let newest = observed.and_then(|seen| newest_attention_after(thread, seen));
         ConversationNews {
             thread_id: thread.id.clone(),
             sequence: thread.last_sequence(),
             attention_reason: observed.and_then(|seen| thread.unread_since(seen).reason),
-            attention_sequence: observed.and_then(|seen| newest_attention_after(thread, seen)),
+            attention_sequence: newest.map(crate::thread::ThreadItem::sequence),
+            alerted: newest.is_some_and(crate::thread::ThreadItem::raises_an_alert),
         }
     }
 
     /// What every agent on a roster has said since a tail last looked, each
-    /// with whether the user watches that agent.
+    /// with whether the user follows that agent's messages.
     ///
     /// Every agent, not only the primary: an entry's badge is the union of its
     /// watched agents' unread ([`unread_for`](Self::unread_for)), so a second
@@ -200,7 +207,7 @@ impl AppState {
                 Some(AgentNews {
                     agent_id: agent.id.clone(),
                     news: self.conversation_news(thread),
-                    watched: agent.watched,
+                    followed: agent.level() == AttentionLevel::Messages,
                     snoozed: snoozes.silences(agent.snooze.as_ref()),
                 })
             })
@@ -221,7 +228,7 @@ impl AppState {
         for AgentNews {
             agent_id,
             news,
-            watched,
+            followed,
             snoozed,
         } in roster
         {
@@ -229,7 +236,7 @@ impl AppState {
                 .board
                 .attention_mut()
                 .advance_conversation(news.thread_id, news.sequence);
-            if first_look || !watched || snoozed {
+            if first_look || !followed || snoozed || news.alerted {
                 continue;
             }
             if self.agent_news_pushes(entity_id, news.attention_reason) {
@@ -641,8 +648,15 @@ impl AppState {
         agent: &crate::agent::Agent,
         thread: &crate::thread::Thread,
     ) -> crate::thread::UnreadSummary {
-        if !agent.watched || self.is_muted(entity_id) {
+        let level = agent.level();
+        if level == AttentionLevel::Muted || self.is_muted(entity_id) {
             return crate::thread::UnreadSummary::default();
+        }
+        if level == AttentionLevel::Alerts {
+            return crate::thread::UnreadSummary {
+                count: self.alert_feed.open_on(&agent.id),
+                reason: None,
+            };
         }
         self.unread_including_history(
             &thread.agent.id,

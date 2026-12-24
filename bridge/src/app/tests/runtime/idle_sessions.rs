@@ -1326,6 +1326,7 @@ pub(in crate::app::tests) fn fake_run_record(id: &str) -> PersistedRun {
         agents: crate::agent::stored_agents(id),
         legacy_thread: crate::thread::Thread::default(),
         pinned_agent_id: None,
+        first_agent_level: None,
         last_summary: None,
         last_error: None,
         created_at: "2026-07-01T10:00:00Z".into(),

@@ -511,12 +511,16 @@ impl AppState {
         self.refuse_conversation_in_removing_checkout(&workspace.root)?;
         let model_choice = model_choice_from(params, self.default_harness)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
-        let active = crate::orchestrator::ActiveRun::workspace_conversation(
-            crate::run::RunId::new(&run_id),
-            workspace.name,
-            workspace.root,
-            model_choice,
-        );
+        let level = crate::app::asked_level(params);
+        let active = crate::orchestrator::ActiveRun {
+            agents: crate::agent::AgentRoster::empty().starting_at(level),
+            ..crate::orchestrator::ActiveRun::workspace_conversation(
+                crate::run::RunId::new(&run_id),
+                workspace.name,
+                workspace.root,
+                model_choice,
+            )
+        };
         self.projects
             .bind_entity(run_id.clone(), workspace.project_id);
         if let Err(error) = self.finish_workspace_conversation(&workspace_id, active) {

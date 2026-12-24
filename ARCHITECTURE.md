@@ -2053,13 +2053,14 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
   `3.69.0`. `fixtures/api/versions.json` (`"current"`) must match it.
-  3.69.0 settles the shapes for alerts and attention levels ahead of their
-  behaviour (#423): `alerts.list`, `alerts.answer`, `alerts.clear`,
+  3.69.0 adds alerts and attention levels (#423, #424): `alerts.list`, `alerts.answer`, `alerts.clear`,
   `conversation.set_level` and `tasks.set_level`, the `alerts.changed` push, and
   optional `level` and `alert` fields on the records that will carry them. All of
   it sits behind `alerts.v1`, which `ALERTS_ENABLED` in
-  `bridge/src/api/v1/alerts.rs` withholds: the verbs refuse as unsupported, no
-  record carries the fields and nothing is pushed. The manifest has 204
+  `bridge/src/api/v1/alerts.rs` withholds until the agent tools and the notices
+  to owners exist (#426): the verbs refuse as unsupported and nothing is
+  pushed. What the bridge does behind them is in
+  [Alerts and levels](#alerts-and-levels). The manifest has 204
   operations and the opening lists 199. The rules are in
   [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>).
   3.68.0 adds `project.library`, `project.page` and `project.asset_read`, and
@@ -2806,6 +2807,64 @@ agent's Complete (`user_completion` in `bridge/src/thread/conversation.rs`). It
 returns the chat's `ended_at`, and an already ended chat keeps the one it has.
 It answers `conflict` while the agent is working. The next sent message or a
 reset clears it; Build's own notices do not.
+
+### Alerts and levels
+
+An alert is something an agent, or Build, needs the user to see: an **ask**
+wants an answer, an **update** only wants to be seen. A **level** on each agent
+and task says what reaches the user from it. The rules are in the
+[Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>), and
+`fixtures/api/alerts/rules.json` holds the cases `bridge/src/alert.rs` and the
+store tests both run.
+
+- **Levels.** `messages`, `alerts` or `muted`, stored beside who set it
+  (`RecordedLevel`; the setter never goes on the wire). The older `watched` is
+  kept in step: true above `muted` for an agent, at `messages` only for a task.
+  A record without a level reads it from `watched`, so no migration pass has to
+  finish before it is right. Only the user changes a level after creation. No
+  comment, assignment or mention follows a task any more. A level picked for a
+  conversation nobody is on yet waits on its roster (`first_agent_level`) for
+  the first agent.
+- **The table is the truth.** `bridge/src/store/alerts.rs` and its modules own
+  the alert rows. A thread message or comment never stores its alert; reads add
+  it. The alert is raised in the transaction that stores the message or comment,
+  under an id derived from it, so a retry raises nothing twice.
+- **Settling.** `StoreWriter` runs `alerts::settle` before every commit. It
+  works out from the rows the write touched who holds each alert, what its place
+  is now, and whether a removed thread withdraws it or leaves it detached. A
+  write that ends an alert stores the resolution and the notice owed in one
+  commit, so the first resolution wins and a restart loses no answer.
+- **Who removed an agent.** The user removing an agent, workspace or project
+  withdraws the alerts in those threads. An agent or a cleanup doing it leaves
+  them open. The callers pass the `Actor`. For one agent the write that takes it
+  off the roster also records who asked (`RunNotice::UserRemoved`). Deleting a
+  workspace or project records it first, and stops if that fails.
+- **Build's own alerts.** `alerts/conditions.rs` keeps one row per condition and
+  episode: a crash, a failed start, exhausted usage, an undelivered review, a
+  review or hands-on task waiting for the user. The last two reach the user
+  unless they muted that task themselves. A start that failed before there was
+  an agent is raised on the task. A failed start or delivery stays open while
+  the same hand-off is retried, and ends when it arrives or the task goes to
+  somebody else. A crash is an agent's process going away mid-turn on its own. A
+  Build restart, or Build closing the session itself (`SessionLoss::Closed`), is
+  news and raises nothing.
+- **Sending.** `AlertService` (`bridge/src/app/alerts/service.rs`) works from
+  what the store saved: `alerts.changed` to the apps, one phone notification per
+  alert, and the ending to the agent that raised it. An answer to an ask in a
+  thread is posted there as the user's reply; anything else is one notice from
+  Build (`bridge/templates/messages/alerts/`). The message and the queue row it
+  settles are stored together.
+- **Unread.** At `messages` an item counts as before. At `alerts` it counts the
+  open alerts the user holds. At `muted` it counts nothing. Needs you still
+  shows an ask on a muted task when the user holds it.
+- **Older apps.** `ask_pending`, `mentions_user` and `has_pending_asks` come from
+  the open asks the user holds. `tasks.dismiss_ask` clears the alert, and the
+  watch verbs set `messages` or `muted`.
+- **The seam for owners.** `AlertRouting::route` decides who holds an alert a
+  level suppresses. While `ALERTS_ENABLED` is off the writer keeps every alert
+  with the user and sends no phone notification for a suppressed one. With it
+  on, the holder moves to the owner and `alert_notices` queues a `handed` or
+  `taken` row, which #426 delivers.
 
 ### Task custody
 
@@ -6615,7 +6674,7 @@ where a task goes (#1217): one direct ask from the user is one top-level task,
 work serving it is a sub-task, non-essential work is `later`, and a step
 finished this turn gets no task. They say a user comment on a task an agent
 holds is that agent's to answer, and that `notify_user` on a sub-task watches
-its top-level task. The project agent's prompt adds one top-level task per
+its top-level task (no longer so; #426 rewrites these notes). The project agent's prompt adds one top-level task per
 ask, with reviews filed under the work they review. Wording only: nothing is
 refused for filing elsewhere.
 
@@ -6844,11 +6903,8 @@ the user, with no unfinished sub-task, and with no unread ask
 (`attention_asked` in the query facts). Each gets `later` and one `placed`
 event by Build with `by: "triage"`; nothing else changes, `updated_at`
 included, so Promote (`later: false`) undoes it.
-`notify_user` on a sub-task watches its top-level ancestor instead
-(`watched_task_id` in the answer); `mention_user` stays on the sub-task, so a
-comment with both watches the ancestor and the sub-task. A Done or closed
-ancestor the user is not already watching is not newly watched; the sub-task
-is watched instead. `open_review` with `for_task_id` goes through the same
+`notify_user` and `mention_user` on a comment raise an alert on that task and
+follow nothing. `open_review` with `for_task_id` goes through the same
 placement check before anything is reserved (`check_new_child_placement`;
 a too-deep chain is refused), and the published review's timeline says
 `created` then `placed`.
@@ -6896,9 +6952,9 @@ naming the holder (`comment_addressee`, `recipient_line`). A `reply_to` naming
 a current tracker's comment makes it that tracker's instead; a reply to the
 user's own comment stays the holder's. With the task user-held or unassigned,
 every tracker gets the full notice. An agent's comment also says who else was
-told of it (`app/tracker/comment_audience.rs`): "user notified" when it
-mentions the user or they watch the task (a `notify_user` that starts that
-watch counts), and "agents notified" with the other agents this write's notice
+told of it (`app/tracker/comment_audience.rs`): "user notified" when the task's
+level lets it through (any comment at `messages`, one with an alert at
+`alerts`), and "agents notified" with the other agents this write's notice
 goes to, each by the name conversations use, plus its id when two share one.
 The line asks the reader not to announce or forward the comment to anyone
 notified. It is worked out when the comment is written and adds no notices.
@@ -8339,7 +8395,7 @@ Words written beside a staged secret are never sent without it.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
   shared header (`trackerTaskHeader.js`) on task and review pages. The
   issue number and status share a row with the level menu (Watch on a device
-  [without levels](#alerts-and-levels)) and More task actions.
+  [without levels](#alerts-and-levels-in-the-app)) and More task actions.
   Request review joins those controls when eligible and appears in the menu
   on phones. A downward scroll past the header collapses it to the title,
   actions and a compact breadcrumb. The breadcrumb shows the current number
@@ -8359,7 +8415,7 @@ Words written beside a staged secret are never sent without it.
   A refusal removes only its own edit, and queued label changes use the
   latest canonical labels when they send.
 - **Task-page watch presses** (#1264), on a device without
-  [levels](#alerts-and-levels). Each press toggles the held task
+  [levels](#alerts-and-levels-in-the-app). Each press toggles the held task
   detail, normalized summary and list rows in a cache transaction. The
   button paints the cached value and stays available through pending presses.
   The transaction allocates the action order with the watch write. A tab
@@ -8379,7 +8435,7 @@ Words written beside a staged secret are never sent without it.
   pending, the earlier success only updates its rollback baseline. A refusal
   restores the baseline on replicas still stamped with the refused owner.
 - **Sub-task asks** (#1229). Where the device keeps
-  [alerts](#alerts-and-levels), the strip lists the sub-tasks' alerts instead
+  [alerts](#alerts-and-levels-in-the-app), the strip lists the sub-tasks' alerts instead
   (`taskSubtaskAlerts.js`), one row each. A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the
@@ -9543,7 +9599,7 @@ decides what is routine, and it logs out every held token in all other cases.
   are distinguished by record identity. `trackerTaskChecklistDom.test.js` and
   `trackerAssignmentDetailRefresh.test.js` cover these respective paths.
   `alerts.v1` becomes whether the device keeps alerts and levels
-  ([Alerts and levels](#alerts-and-levels)).
+  ([Alerts and levels](#alerts-and-levels-in-the-app)).
   `tasks.commentUserNotifies` becomes, on a device without them, the per-device Needs you rule in
   `spa/src/core/needsYouRule.js`, read by the Tasks tab and the inbox's
   watched tasks; `branches.finishDelete` becomes whether Done deletes the
@@ -9612,7 +9668,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`, `agentRailRender.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
 | Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
-| Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels) |
+| Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. Its header line says the board status, the assignee and the branch (`taskChatRender.js`). `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
@@ -9720,14 +9776,13 @@ their limits without displaying them on Codex sessions. Rail switches reread
 the provider in focus; the overview and new-agent chooser show no session limit.
 
 Unread counters count only watched conversations and tasks: those at the
-`messages` [level](#alerts-and-levels), where the device keeps levels. A workspace's
+`messages` [level](#alerts-and-levels-in-the-app), where the device keeps levels. A workspace's
 count sums its watched agents. Conversation watches persist a thread sequence
 baseline on the agent; task watches persist a timeline entry baseline
 (`watch_started_after` on task records and wire summaries). Counts
 start strictly after the later of that baseline and the user's read cursor.
 Repeated watch requests retain the baseline; unwatching and rewatching starts a
 new baseline. User-created conversations watched from creation start at zero.
-Automatic task watches exclude old history while retaining the triggering news.
 Conversation reset returns its watch baseline to zero for the new history.
 The SPA also treats cached `watched: false` as zero on older bridges, without
 waiting for a greeting. Wire 3.19.0 announces `unread.watchScoped`; older
@@ -9737,20 +9792,20 @@ same unread calculation as Inbox, so an accepted task-page read clears both
 before the next list refresh. The task page's New divider also starts after
 the watch baseline (`watch_started_after`, or the legacy watch event).
 
-This and the next paragraph describe a device without
-[alerts](#alerts-and-levels). Explicit agent asks (#1464) keep an active task in Needs you until the user
-posts a later comment, dismisses the individual ask or the task finishes. Reading
-updates the unread counters independently. The bridge stores `ask_pending`
-on the comment and matches replies by timeline order (`created_at,id`). The
-one-time upgrade carries forward unread, unanswered agent asks on watched,
-unfinished tasks. The same transactions publish the task, its timeline and the parent
+This and the next paragraph describe what the app draws on a device that does
+not offer [alerts](#alerts-and-levels-in-the-app). Explicit agent asks (#1464)
+keep a task in Needs you until the user answers or dismisses the individual ask,
+or its agent takes it back. A later comment and finishing the task leave it open.
+Reading updates the unread counters independently. In the bridge each ask is
+already an [alert](#alerts-and-levels), and `ask_pending` on the comment follows
+that alert. The upgrade turns every ask still pending into one. Bridges before
+that end an ask at the user's next comment or when the task finishes. The same
+transactions publish the task, its timeline and the parent
 task's ask count. Task rows carry `has_pending_asks` and
 `has_unread_transient_mentions` separately. The latter covers read-scoped
 creation mentions, notifications and review service mentions. A task's
-`ask_resolution` changes when an answer, dismissal or terminal transition
-retires an ask, letting the cache refresh earlier timeline windows. Finish
-clears persisted pending asks and the parent count in the same write. Reopen
-retains the resolution so past asks stay retired. The task page draws Dismiss
+`ask_resolution` changes when an ask ends, letting the cache refresh earlier
+timeline windows. The task page draws Dismiss
 from the cached comment and applies the acknowledgment to the cache.
 
 Review service attention (wire 3.30.0, `tasks.review.verdictDelivery`) uses a
@@ -9807,7 +9862,7 @@ floating panel under 740 px, show one side at a time and are never greyed.
 A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
 It shows a chevron at zero and otherwise a bubble with how many agents and
 tasks have unread messages, up to 99; its accessible name gives the full number.
-Open alerts replace the number with ["?" or "!"](#alerts-and-levels).
+Open alerts replace the number with ["?" or "!"](#alerts-and-levels-in-the-app).
 `inboxGroups.js` counts each unread row once before filters and folding,
 `conversationInbox.js` publishes the count through `inboxAttention.js`, and the
 conversation host paints it onto the standing buttons. CSS transitions turn one
@@ -9907,7 +9962,7 @@ Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its
 name, unread count and time; its second holds where it lives. In both modes an
 open watched task row ends its second line with a menu button. It offers the
-[level](#alerts-and-levels), or on a device without levels a checked Watch
+[level](#alerts-and-levels-in-the-app), or on a device without levels a checked Watch
 switch (`inboxRowMenu.js`) that turns off through the same optimistic task
 watch update and rollback. That menu and the file context menu share
 `popupMenu.js`, which stands on the body so a cache redraw cannot replace it. A
@@ -9943,13 +9998,14 @@ remain unchanged, so a message contributes to the Inbox total only at its
 owning row. Complete project rosters use the same lineage, including aliases,
 and a cached read update clears ancestor dots without a history fetch.
 
-### Alerts and levels
+### Alerts and levels in the app
 
 An agent or Build raises an **alert** when it wants the user: an ask or an
 update. A **level** (`messages`, `alerts`, `muted`) says what else an agent or
 task brings them. The rules are in the
 [Alerts and Levels Contract](<planning/v2/Alerts and Levels Contract.md>); this
-section is the app's side of it.
+section is the app's side of it, and [Alerts and levels](#alerts-and-levels) is
+the bridge's.
 
 **One switch.** `alertCache.js` `rememberAlertSupport` writes whether a device
 keeps alerts at each greeting: `alerts.v1` in the capabilities and

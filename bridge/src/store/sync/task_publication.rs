@@ -96,10 +96,12 @@ pub(in crate::store) fn collect(
     Ok(())
 }
 
+/// A task is in the inbox while the user follows it, or has a question on it to
+/// answer.
 pub(super) fn inbox_projection(conn: &Connection, id: &str) -> Result<Option<Value>, StoreError> {
     let raw: Option<(String, bool, bool, String)> = conn
         .prepare_cached(
-            "SELECT s.record,json_extract(s.record,'$.watched')=1,q.pending_present,s.project_key
+            "SELECT s.record,json_extract(s.record,'$.watched')=1 OR json_extract(s.record,'$.has_pending_asks')=1,q.pending_present,s.project_key
              FROM tracker_task_summaries s JOIN tracker_task_query_sources q ON q.task_id=s.task_id
              WHERE s.task_id=?1",
         )?
@@ -107,7 +109,7 @@ pub(super) fn inbox_projection(conn: &Connection, id: &str) -> Result<Option<Val
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
-    raw.filter(|(_, watched, _, _)| *watched)
+    raw.filter(|(_, listed, _, _)| *listed)
         .map(|(raw, _, pending, project)| {
             let mut row: Value =
                 serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {

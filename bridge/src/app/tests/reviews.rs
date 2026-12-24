@@ -355,7 +355,7 @@ fn review_comment_metadata_round_trips_and_rejects_foreign_context() {
 }
 
 #[test]
-fn mcp_review_comment_mention_watches_the_task_and_uses_the_same_metadata_writer() {
+fn mcp_review_comment_mention_asks_without_watching_and_uses_the_same_metadata_writer() {
     let tmp = tempfile::tempdir().unwrap();
     let (_repo, mut state, project) = tracked(tmp.path());
     let workspace_id = workspace(&mut state, &project, "agent comments");
@@ -398,9 +398,10 @@ fn mcp_review_comment_mention_watches_the_task_and_uses_the_same_metadata_writer
     assert_eq!(result["comment"]["opinion"]["verdict"], "approve");
     assert_eq!(result["comment"]["author"]["agent_id"], agent);
     assert_eq!(result["comment"]["mentions_user"], true);
-    assert_eq!(result["task"]["watched"], true);
+    assert_ne!(result["task"]["watched"], true);
     let fetched = review_call(&mut state, "tasks.get", json!({ "task_id": task["id"] }));
-    assert_eq!(fetched["task"]["watched"], true);
+    assert_ne!(fetched["task"]["watched"], true);
+    assert_eq!(fetched["task"]["has_pending_asks"], true);
     assert!(fetched["timeline"]
         .as_array()
         .unwrap()

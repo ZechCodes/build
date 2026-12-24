@@ -388,9 +388,10 @@ fn watching_twice_writes_nothing_the_second_time() {
     assert_eq!(event_kinds(&mut state, &id), vec!["created"]);
 }
 
-/// Saying something on a task is caring about it, and so is being handed it.
+/// Only the user's own choice of level changes it: neither saying something
+/// on a muted task nor being handed it does.
 #[test]
-fn commenting_or_being_handed_a_task_starts_the_user_watching() {
+fn commenting_or_being_handed_a_task_leaves_its_level() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
@@ -403,7 +404,8 @@ fn commenting_or_being_handed_a_task_starts_the_user_watching() {
         json!({ "task_id": spoken, "body": "which name did you want?" }),
     ));
     assert_eq!(said["ok"], true, "{said:?}");
-    assert_eq!(said["result"]["task"]["watched"], true, "{said:?}");
+    assert_ne!(said["result"]["task"]["watched"], true, "{said:?}");
+    assert_eq!(said["result"]["task"]["level"], "muted", "{said:?}");
 
     let handed = agent_files(&mut state, &who, "handed over", Some(false));
     state.handle(req("tasks.unwatch", json!({ "task_id": handed })));
@@ -412,8 +414,8 @@ fn commenting_or_being_handed_a_task_starts_the_user_watching() {
         json!({ "task_id": handed, "assignee": { "kind": "user" } }),
     ));
     assert_eq!(assigned["ok"], true, "{assigned:?}");
-    assert_eq!(assigned["result"]["task"]["watched"], true, "{assigned:?}");
-    assert_eq!(row_for(&mut state, &handed)["assigned_to_user"], true);
+    assert_ne!(assigned["result"]["task"]["watched"], true, "{assigned:?}");
+    assert_eq!(assigned["result"]["task"]["level"], "muted", "{assigned:?}");
 }
 
 /// An agent's task reaches the user because the device says so, or because
@@ -458,10 +460,10 @@ fn an_agents_task_reaches_the_user_by_the_setting_or_by_asking() {
     );
 }
 
-/// `notify_user` on a write that touches a task that already exists puts
-/// that task in front of the user; without it, nothing moves.
+/// `notify_user` on a write to a task that already exists changes nothing the
+/// user follows.
 #[test]
-fn notify_user_on_a_comment_or_an_assignment_puts_the_task_in_the_inbox() {
+fn notify_user_on_a_comment_leaves_the_task_as_the_user_has_it() {
     let tmp = tempfile::tempdir().unwrap();
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
@@ -511,8 +513,8 @@ fn notify_user_on_a_comment_or_an_assignment_puts_the_task_in_the_inbox() {
             },
         )
         .expect("an agent asks the user");
-    assert_eq!(told["task"]["watched"], true, "{told:?}");
-    assert_eq!(row_for(&mut state, &loud)["number"], json!(2));
+    assert_ne!(told["task"]["watched"], true, "{told:?}");
+    assert!(task_rows(&mut state).is_empty());
 }
 
 /// The read mark is how far the user has read, and it never moves backwards —
@@ -630,7 +632,7 @@ fn the_unread_count_leaves_out_the_users_own_words() {
     let state_root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, project_id) = tracked(&state_root);
     let who = coding_agent(&mut state, &project_id, "here");
-    let id = agent_files(&mut state, &who, "mine", None);
+    let id = agent_files(&mut state, &who, "mine", Some(true));
     let entries = timeline(&mut state, &id);
     let newest = entries.last().unwrap()["id"].as_str().unwrap().to_string();
     state.handle(req(

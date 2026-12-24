@@ -373,7 +373,7 @@ pub struct MessageOption {
 
 impl MessageOption {
     /// What choosing this option says to the agent.
-    pub(super) fn reply_text(&self) -> &str {
+    pub(crate) fn reply_text(&self) -> &str {
         self.message.as_deref().unwrap_or(&self.label)
     }
 }
@@ -769,6 +769,11 @@ pub struct ThreadMessage {
     /// stands. Filled in when the message is read; never stored with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<Box<crate::alert::Alert>>,
+    /// The queued alert notice this message delivers. Storing the message
+    /// settles the notice in the same transaction; neither the record nor the
+    /// wire carries this.
+    #[serde(skip)]
+    pub settles_alert_notice: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1397,6 +1402,39 @@ pub struct ThreadEvent {
     pub metadata: ItemMetadata,
 }
 
+/// Why a turn still in flight lost its session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLoss {
+    /// The process went away on its own.
+    Died,
+    /// Build ended it, because its checkout or its place was going.
+    Closed,
+}
+
+impl SessionLoss {
+    /// What the conversation reads, on its `Interrupted` event.
+    pub fn summary(self) -> &'static str {
+        match self {
+            SessionLoss::Died => "The agent's session ended without reporting back",
+            SessionLoss::Closed => "The agent's session was closed before it reported back",
+        }
+    }
+}
+
+impl ThreadEvent {
+    /// Whether the agent stopped when nobody asked it to. Work interrupted by
+    /// a Build restart, or by Build closing the session, is not a crash.
+    pub fn is_a_crash(&self) -> bool {
+        match self.event {
+            ThreadEventKind::RunFailed | ThreadEventKind::RecoveryFailed => true,
+            ThreadEventKind::Interrupted => {
+                self.summary.as_deref() == Some(SessionLoss::Died.summary())
+            }
+            _ => false,
+        }
+    }
+}
+
 /// One compaction as Build asked for it and saw it land.
 ///
 /// Every part is optional because each arrives on its own clock: the focus and
@@ -1497,6 +1535,13 @@ pub(super) fn count_serialized_items(count: usize) {
 pub(super) fn count_serialized_items(_count: usize) {}
 
 impl ThreadMessage {
+    /// Whether an agent suggested answers here that nobody has picked from.
+    pub(crate) fn offers_a_choice(&self) -> bool {
+        self.role == MessageRole::Agent
+            && !self.options.is_empty()
+            && self.selected_options.is_empty()
+    }
+
     pub(crate) fn is_reviewer_message(&self) -> bool {
         self.role == MessageRole::User
             && self.from_agent.is_none()
@@ -1582,6 +1627,15 @@ impl ThreadItem {
         match self.attention_reason() {
             Some(_) => EventClass::Attention,
             None => EventClass::Status,
+        }
+    }
+
+    /// Whether storing this item raises an alert, which is announced on its
+    /// own.
+    pub fn raises_an_alert(&self) -> bool {
+        match self {
+            ThreadItem::Message(message) => message.offers_a_choice(),
+            ThreadItem::Event(event) => event.is_a_crash(),
         }
     }
 

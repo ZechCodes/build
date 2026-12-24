@@ -1,6 +1,5 @@
 //! Interleaving tests for scoped tracker operations.
 
-mod ancestor_watch;
 mod assignment;
 mod creation_probe;
 mod edits;
@@ -88,7 +87,12 @@ fn dismissing_an_ask_does_not_publish_its_dependency_peer() {
     let comment = add_pending_ask(store, &task);
 
     let publication = store
-        .dismiss_task_ask(&task.project_path, &task.id, &comment)
+        .dismiss_task_ask(
+            &task.project_path,
+            &task.id,
+            &comment,
+            &crate::store::now_rfc3339(),
+        )
         .unwrap()
         .unwrap();
 

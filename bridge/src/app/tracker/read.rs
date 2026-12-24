@@ -369,6 +369,10 @@ impl TaskReadContext {
         })
     }
 
+    pub(in crate::app) fn has_project(&self, project_id: &str) -> bool {
+        self.project_paths.contains_key(project_id)
+    }
+
     pub(in crate::app) fn validate_fence(&self, fence: &TaskReadFence) -> Result<(), String> {
         if self.project_paths.get(&fence.project_id) == Some(&fence.project_path) {
             Ok(())
@@ -493,7 +497,8 @@ impl TaskReadContext {
                 let _phase = crate::timing::phase_samples::phase("task.row");
                 let timeline = timelines.remove(&task.id).unwrap_or_default();
                 let task = self.read_task(source, task, &timeline, &rosters);
-                let mut row = views::read_task_json(project_id, &task, &timeline);
+                let open_alerts = source.users_alerts_on_task(&task.id).stored()?;
+                let mut row = views::read_task_json(project_id, &task, &timeline, open_alerts);
                 self.extend_task_summary(source, &task, &mut row, Parent::Omit)?;
                 Ok(row)
             })
@@ -512,7 +517,12 @@ impl TaskReadContext {
         let (project, task) = self.tracker_task(source, &task_id)?;
         let timeline = source.load_tracker_timeline(&task_id).stored()?;
         let task = self.read_task(source, task, &timeline, &Default::default());
-        let mut answer = views::task_with_timeline_json(&project, &task, &timeline);
+        let alerts = source
+            .alerts_carried(&task.id, &views::comment_ids(&timeline))
+            .stored()?;
+        let open_alerts = source.users_alerts_on_task(&task.id).stored()?;
+        let mut answer =
+            views::task_with_timeline_json(&project, &task, &timeline, &alerts, open_alerts);
         if let Some(resolution) = source.task_ask_resolution(&task.id).stored()? {
             answer["task"]["ask_resolution"] = json!(resolution);
         }

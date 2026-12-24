@@ -175,8 +175,8 @@ fn attention_distinguishes_agent_traffic_requests_read_and_watch_floors() {
     assert_attention(
         &store,
         &task.id,
-        (false, false),
-        "unwatch removes both history reasons",
+        (true, false),
+        "unwatching keeps an open ask",
     );
     task = store.load_tracker_task(&task.id).unwrap().unwrap();
     task.watched = true;
@@ -628,7 +628,7 @@ fn undelivered_revision_notice_counts_as_explicit_service_attention() {
 }
 
 #[test]
-fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
+fn an_agents_ask_survives_reading_and_a_later_user_comment_until_it_is_dismissed() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let mut draft = Task::drafted("/attention", "question", Actor::User, support::NOW);
@@ -659,9 +659,14 @@ fn agent_ask_survives_reading_and_a_later_user_comment_answers_it() {
     assert_attention(
         &store,
         &task.id,
-        (false, false),
-        "a later user comment answers it",
+        (true, false),
+        "a later user comment leaves it open: only an answer or a dismissal ends it",
     );
+    store
+        .dismiss_task_ask("/attention", &task.id, &ask.id, support::NOW)
+        .unwrap()
+        .expect("it was open");
+    assert_attention(&store, &task.id, (false, false), "dismissed");
     let saved = store.load_tracker_comment(&ask.id).unwrap().unwrap();
     assert!(json!(saved).get("ask_pending").is_none());
 }
@@ -717,7 +722,8 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         .execute_batch(
             "UPDATE tracker_comments SET record=json_remove(record,'$.ask_pending');
          DELETE FROM tracker_ask_resolutions;
-         DELETE FROM meta WHERE key='task_asks_backfill';
+         DELETE FROM meta WHERE key IN ('task_asks_backfill','alerts_backfill');
+         DELETE FROM alerts; DELETE FROM alert_watches; DELETE FROM alert_notices;
          UPDATE meta SET value='pre-sticky-asks' WHERE key IN ('task_summary_v1_ready','task_summary_v1_definition');",
         )
         .unwrap();
@@ -770,7 +776,12 @@ fn task_ask_migration_keeps_only_unread_unanswered_mentions() {
         }
     }
     store
-        .dismiss_task_ask(&pending.project_path, &pending.id, &ask_ids[1])
+        .dismiss_task_ask(
+            &pending.project_path,
+            &pending.id,
+            &ask_ids[1],
+            support::NOW,
+        )
         .unwrap();
     drop(store);
     let reopened = Store::new(dir.path()).unwrap();

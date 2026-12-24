@@ -17,6 +17,7 @@ use super::tracker::{filed, tracked};
 use super::*;
 use crate::mcp::BridgeAction;
 use crate::notify::content::PushContent;
+use crate::thread::SessionLoss;
 
 const AGENT: &str = "agent";
 const TASK: &str = "task";
@@ -192,18 +193,17 @@ fn the_users_own_message_is_quiet_and_a_burst_pushes_once() {
 }
 
 /// An agent whose process dies mid-turn leaves `Interrupted` on its
-/// conversation, which is attention and adds to the badge — so it pushes. The
-/// live death is the pump's (`record_agent_session_end`), with nobody at the
-/// machine to see it.
+/// conversation, which is attention. The notification is its crash alert's
+/// (`app::tests::alerts`), so the event is not sent as news too.
 #[test]
-fn an_agent_dying_mid_turn_pushes() {
+fn an_agent_dying_mid_turn_is_left_to_its_alert() {
     let tmp = tempfile::tempdir().unwrap();
     let (_home, mut state, _project, owner) = project_with_workspace(tmp.path());
     let agent = agent_on(&mut state, &owner, true);
     state.record_agent_working_since(&owner, &agent, Some(now_rfc3339()));
     sent(&mut state);
 
-    state.close_turn_of_dead_agent(&owner, &agent);
+    state.close_turn_of_dead_agent(&owner, &agent, SessionLoss::Died);
 
     let thread = state.agent_conversation(&owner, Some(&agent)).unwrap();
     assert_eq!(
@@ -211,7 +211,7 @@ fn an_agent_dying_mid_turn_pushes() {
         Some(crate::thread::ThreadEventKind::Interrupted.as_str()),
         "the death is on the conversation as attention"
     );
-    assert_eq!(sent(&mut state), vec![(owner, AGENT)]);
+    assert_eq!(sent(&mut state), vec![]);
 }
 
 /// A restart interrupts every turn that was in flight, and each is unread; but
@@ -369,9 +369,10 @@ fn an_agents_comment_on_a_watched_task_pushes_a_task_notify() {
     assert_eq!(pushed, vec![(id, TASK)]);
 }
 
-/// A move and an assignment count on the badge (#183), so each pushes.
+/// A move counts on the badge (#183), so it pushes. Handing the user the task
+/// raises Build's alert, whose own push says so once.
 #[test]
-fn a_move_and_an_assignment_on_a_watched_task_push() {
+fn a_move_on_a_watched_task_pushes_and_an_assignment_to_the_user_does_not() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, who, id) = watched_task(&root);
@@ -391,7 +392,7 @@ fn a_move_and_an_assignment_on_a_watched_task_push() {
             notify_user: None,
         },
     );
-    assert!(sent(&mut state).contains(&(id, TASK)), "an assignment");
+    assert!(!sent(&mut state).contains(&(id, TASK)), "an assignment");
 }
 
 /// A task the user is not watching has no badge to add to.
@@ -607,24 +608,6 @@ fn a_project_agents_push_links_the_project_page() {
     );
 }
 
-/// An attention event says what happened: its own summary's first line.
-#[test]
-fn an_agent_dying_mid_turn_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, _project, owner) = project_with_workspace(tmp.path());
-    let agent = agent_on(&mut state, &owner, true);
-    state.record_agent_working_since(&owner, &agent, Some(now_rfc3339()));
-    sent(&mut state);
-
-    state.close_turn_of_dead_agent(&owner, &agent);
-
-    let content = sealed(&mut state, AGENT).pop().flatten().expect("content");
-    assert_eq!(
-        content.body,
-        "The agent's session ended without reporting back"
-    );
-}
-
 /// A task's push is its number and title, and who said what: the newest
 /// comment's first line, cut to the cap.
 #[test]
@@ -666,9 +649,10 @@ fn a_comment_pushes_the_task_title_and_the_first_line_said() {
     assert_eq!(content.url, format!("/app/#/tasks/{id}"));
 }
 
-/// No comment, so the news is the event, in a phrase.
+/// No comment, so the news is the event, in a phrase. Work handed to the user
+/// is an alert's to announce.
 #[test]
-fn a_move_and_an_assignment_push_a_phrase() {
+fn a_move_pushes_a_phrase_and_an_assignment_to_the_user_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (_home, mut state, who, id) = watched_task(&root);
@@ -691,8 +675,8 @@ fn a_move_and_an_assignment_push_a_phrase() {
             notify_user: None,
         },
     );
-    let assigned = sealed(&mut state, TASK).pop().flatten().expect("content");
-    assert_eq!(assigned.body, "Rail scroll assigned it to you");
+    // Build's ask about it is the one notification (`app::tests::alerts`).
+    assert_eq!(sealed(&mut state, TASK), Vec::new());
 }
 
 /// The phrase table: every event that counts as news has words, and one

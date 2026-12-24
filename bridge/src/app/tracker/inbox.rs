@@ -147,10 +147,12 @@ fn render_task_row(
     #[cfg(test)]
     crate::app::snapshot_projection::work_counts::watched_task();
     let task = &observation.task;
-    if !task.watched {
+    let timeline = &observation.timeline;
+    // An open ask is answered from its row in an app that predates alerts, so
+    // it has one whatever the level.
+    if !task.watched && !super::views::has_pending_asks(task, timeline) {
         return None;
     }
-    let timeline = &observation.timeline;
     let last = timeline
         .iter()
         .rev()
@@ -192,9 +194,10 @@ fn render_task_row(
         "last_activity": at,
         "session_started_ms": session.session_started_ms,
         "last_activity_ms": session.last_activity_ms,
-        "unread": unread_since_mark(task, timeline),
-        // Mute is unwatch here, so a row that exists is not muted — the
-        // absence of the row is the whole of the answer.
+        "unread": super::views::task_unread(task, timeline, observation.open_alerts),
+        "level": task.level(),
+        // What an older app reads. It knows a muted task by the missing row,
+        // and a row here is one it should show.
         "muted": false,
         "done_until_next": task_is_done_until_next(task, timeline),
     });

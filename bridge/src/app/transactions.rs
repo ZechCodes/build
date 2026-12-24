@@ -263,6 +263,7 @@ impl AppState {
             agents: Vec::new(),
             legacy_thread: crate::thread::Thread::default(),
             pinned_agent_id: active.pinned_agent_id.clone(),
+            first_agent_level: active.agents.first_level(),
             last_summary: active.last_summary.clone(),
             last_error: active.last_error.clone(),
             created_at,
@@ -392,6 +393,17 @@ impl AppState {
             active,
             RunMutationKind::Notice(crate::store::RunNotice::Custody(delivery)),
         )
+    }
+
+    /// Save the run after the user removed one of its agents.
+    pub(in crate::app) fn finish_run_without_users_agent(
+        &mut self,
+        run_id: String,
+        active: ActiveRun,
+        removed: &str,
+    ) -> Result<(), String> {
+        let notice = crate::store::RunNotice::UserRemoved(removed);
+        self.finish_run_mutation_kind(run_id, active, RunMutationKind::Notice(notice))
     }
 
     pub(in crate::app) fn finish_adopted_run_mutation(

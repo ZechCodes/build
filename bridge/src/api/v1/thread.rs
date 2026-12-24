@@ -1005,7 +1005,7 @@ fn thread_attachment(
 }
 
 fn agent_add(app: &mut AppState, params: AgentAddParams) -> Result<Answer<AgentAdded>, ApiError> {
-    super::alerts::refuse_level(params.level)?;
+    super::alerts::check_level(params.level)?;
     answer(app.agent_add(&params.wire())).map_err(refine)
 }
 
@@ -1020,7 +1020,7 @@ fn agent_choose(
     answer(app.agent_choose(&params.wire())).map_err(refine)
 }
 
-fn guard_conversation_mutation<P: WireParams>(
+pub(super) fn guard_conversation_mutation<P: WireParams>(
     app: &AppState,
     owner: &str,
     params: &P,
@@ -1097,7 +1097,7 @@ fn agent_remove(
     app: &mut AppState,
     params: AgentRemoveParams,
 ) -> Result<Answer<AgentRoster>, ApiError> {
-    answer(app.agent_remove(&params.wire())).map_err(refine)
+    answer(app.agent_remove(&params.wire(), &crate::tracker::Actor::User)).map_err(refine)
 }
 
 #[cfg(test)]

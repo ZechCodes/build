@@ -1,7 +1,8 @@
 //! Who else was told of an agent's comment (#408).
 //!
-//! An agent's comment reaches every other tracker, and the user when it
-//! mentions them or they watch the task. Each notice names the rest of that
+//! An agent's comment reaches every other tracker, and the user when the
+//! task's level lets it through: any comment at `messages`, one that carries
+//! an alert at `alerts`, none at `muted`. Each notice names the rest of that
 //! audience, so no reader passes the comment on to somebody who has it.
 //!
 //! Only the WORDS change. The audience is read from the recipients already
@@ -11,7 +12,7 @@ use super::TaskWrite;
 use crate::app::AppState;
 use crate::templates::{fill, MESSAGE_TASK_COMMENT_ALREADY_NOTIFIED};
 use crate::thread::TaskNotice;
-use crate::tracker::{Actor, TaskComment};
+use crate::tracker::Actor;
 
 /// Everyone one agent comment was sent to.
 pub(super) struct CommentAudience {
@@ -62,18 +63,9 @@ impl AppState {
             .find(|comment| notice.comment_id.as_ref() == Some(&comment.id))?;
         let author = comment.author.agent_id()?;
         Some(CommentAudience {
-            user: self.user_is_told_of(comment, write),
+            user: write.shows_the_user(comment),
             agents: self.notified_agents(told, author),
         })
-    }
-
-    /// Whether the user is told of this comment: it mentions them, they watch
-    /// the task, or its `notify_user` is about to start them watching it. The
-    /// notices go out before that watch is written, so the flag is read here.
-    fn user_is_told_of(&self, comment: &TaskComment, write: &TaskWrite) -> bool {
-        comment.mentions_user
-            || write.reaches_a_watching_user()
-            || (comment.notifies_user && self.notifying_watches_the_task(&write.task))
     }
 
     /// The agents a notice can reach, each once. Two that go by the same words

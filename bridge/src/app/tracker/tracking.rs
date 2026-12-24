@@ -5,7 +5,8 @@
 //! — the notices a change delivers — is [`super::notices`]; this file is only
 //! the membership and the per-agent read.
 
-use super::{StoredAnswer, TaskWrite};
+use super::TaskWrite;
+use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::api::ApiError;
 use crate::app::{require_str, AppState};
 use crate::snooze::Snooze;
@@ -76,6 +77,16 @@ impl AppState {
         self.set_watching(&project_id, task, false, Actor::User)
     }
 
+    /// `tasks.set_level` — how much of this task reaches the user.
+    pub(crate) fn tasks_set_level(
+        &mut self,
+        task_id: &str,
+        level: AttentionLevel,
+    ) -> Result<Value, String> {
+        let (project_id, task) = self.tracker_task(task_id)?;
+        self.set_task_level(&project_id, task, level, Actor::User)
+    }
+
     /// Start or stop the user watching, writing the event only when something
     /// actually changed.
     pub(in crate::app) fn set_watching(
@@ -85,52 +96,31 @@ impl AppState {
         watching: bool,
         actor: Actor,
     ) -> Result<Value, String> {
-        self.set_watching_after(project_id, task, watching, actor, None)
+        self.set_task_level(
+            project_id,
+            task,
+            AttentionLevel::from_watch(watching),
+            actor,
+        )
     }
 
-    /// Automatic watches may start before the write that asked for attention,
-    /// so that write's news is counted while its preceding history is not.
-    pub(super) fn set_watching_after(
+    /// Choose how much of a task reaches the user. The timeline records only a
+    /// change in whether the task is followed.
+    pub(in crate::app) fn set_task_level(
         &mut self,
         project_id: &str,
         task: Task,
-        watching: bool,
+        level: AttentionLevel,
         actor: Actor,
-        baseline: Option<&str>,
     ) -> Result<Value, String> {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(actor, task);
-        if !record_watch(&mut write, watching, baseline, &now) {
+        if !record_level(&mut write, level, &now) {
             return Ok(json!({
                 "task": self.task_json_with_live_identities(project_id, &write.task)?,
             }));
         }
         self.commit_task_write(project_id, write, &now)
-    }
-
-    /// A child's notifying write already owns its ancestor, but it does not own
-    /// the ancestor's dependency neighbors. Watching does not change their rows.
-    pub(super) fn watch_ancestor_after(
-        &mut self,
-        project_id: &str,
-        ancestor: Task,
-        actor: Actor,
-        baseline: Option<&str>,
-    ) -> Result<(), String> {
-        let now = crate::store::now_rfc3339();
-        let mut write = TaskWrite::by(actor, ancestor);
-        if !record_watch(&mut write, true, baseline, &now) {
-            return Ok(());
-        }
-        self.assert_tracker_scope(|| crate::app::scopes::ScopeKey::Task(write.task.id.clone()));
-        self.prepare_task_write(&mut write, &now)?;
-        let (publication, additional) = self
-            .tracker_store()?
-            .save_tracker_ancestor_watch_observed(&write.task, &write.events[0])
-            .stored()?;
-        write.apply_publication(&publication, additional);
-        self.publish_observed_task_write(project_id, &write, &publication);
-        Ok(())
     }
 
     /// Dismiss one ask and publish the committed attention state.
@@ -143,7 +133,12 @@ impl AppState {
         let observation = self
             .tracker_store()
             .map_err(ApiError::classify)?
-            .dismiss_task_ask(&task.project_path, task_id, comment_id)
+            .dismiss_task_ask(
+                &task.project_path,
+                task_id,
+                comment_id,
+                &crate::store::now_rfc3339(),
+            )
             .map_err(dismiss_ask_error)?;
         self.finish_ask_dismissal(&project_id, task, comment_id, observation)
     }
@@ -222,18 +217,20 @@ impl AppState {
     }
 }
 
-fn record_watch(write: &mut TaskWrite, watching: bool, baseline: Option<&str>, now: &str) -> bool {
-    if !write.task.set_watched(watching) {
+fn record_level(write: &mut TaskWrite, level: AttentionLevel, now: &str) -> bool {
+    let watched = write.task.watched;
+    if !write.task.set_level(level, LevelSetBy::of(&write.actor)) {
         return false;
     }
-    write.task.watch_started_after = baseline.map(str::to_string);
-    let kind = if watching {
-        TaskEventKind::Watched
-    } else {
-        TaskEventKind::Unwatched
-    };
-    let actor = write.actor.clone();
-    write.event(&actor, kind, json!({}), now);
+    if write.task.watched != watched {
+        let kind = if watched {
+            TaskEventKind::Unwatched
+        } else {
+            TaskEventKind::Watched
+        };
+        let actor = write.actor.clone();
+        write.event(&actor, kind, json!({}), now);
+    }
     true
 }
 

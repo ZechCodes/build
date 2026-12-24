@@ -386,25 +386,33 @@ const NOTIFY: Asks = Asks {
     notify: true,
 };
 
-/// Mentioned, watching, both or neither, to the holder and to a tracker. The
-/// user is named once or not at all, each reader sees the other agents, and
+/// Asked, following, both or neither, to the holder and to a tracker. A muted
+/// task's comment does not reach the user, asked or not. The user is named
+/// once or not at all, each reader sees the other agents, and
 /// the comment sends the notices it always sent: one each, none to its author.
 #[test]
 fn an_agents_comment_says_once_who_else_was_notified() {
-    for (watched, asks, user) in [
-        (false, Asks::default(), false),
-        (false, MENTION, true),
-        (true, Asks::default(), true),
-        (true, MENTION, true),
-        // The comment itself starts the user watching a top-level task.
-        (false, NOTIFY, true),
-        (true, NOTIFY, true),
+    crate::api::v1::alerts::enable_for_test();
+    for (level, asks, user) in [
+        ("muted", Asks::default(), false),
+        ("muted", MENTION, false),
+        ("muted", NOTIFY, false),
+        ("alerts", Asks::default(), false),
+        ("alerts", MENTION, true),
+        ("alerts", NOTIFY, true),
+        ("messages", Asks::default(), true),
+        ("messages", MENTION, true),
+        ("messages", NOTIFY, true),
     ] {
-        let case = format!("watched {watched}, {asks:?}");
+        let case = format!("{level}, {asks:?}");
         let tmp = tempfile::tempdir().unwrap();
         let state_root = std::fs::canonicalize(tmp.path()).unwrap();
         let mut held = held(&state_root);
-        watch(&mut held.state, &held.id, watched);
+        let set = held.state.handle(req(
+            "tasks.set_level",
+            json!({ "task_id": held.id, "level": level }),
+        ));
+        assert_eq!(set["ok"], true, "{set:?}");
         let agents = [&held.holder, &held.coordinator, &held.watcher].map(Clone::clone);
         let before = agents
             .each_ref()
@@ -539,52 +547,43 @@ fn who_was_notified_is_decided_when_the_comment_is_made() {
     }
 }
 
-/// `notify_user` alone on a sub-task watches the ask from after the comment,
-/// so the user is not told of the comment itself. Under a finished ask the
-/// piece is watched instead, and they are.
+/// `notify_user` alone starts nobody watching: on a muted sub-task the user is
+/// not told, and neither it nor the task above it changes level.
 #[test]
-fn notify_user_on_a_sub_task_counts_only_when_it_shows_the_user_the_comment() {
-    for (ask_finished, told) in [(false, false), (true, true)] {
-        let tmp = tempfile::tempdir().unwrap();
-        let state_root = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut held = held(&state_root);
-        let project_id = held
-            .state
-            .projects
-            .project_id_of(&held.holder.0)
-            .unwrap()
-            .to_string();
-        let ask = task_id(&filed(&mut held.state, &project_id, "ask"));
-        held.state
-            .link_task_as_user(&json!({ "task_id": held.id, "parent_task_id": ask }))
-            .unwrap();
-        if ask_finished {
-            let done = held.state.handle(req(
-                "tasks.update",
-                json!({ "task_id": ask, "status": "done" }),
-            ));
-            assert_eq!(done["ok"], true, "{done:?}");
-        }
-        for task in [&ask, &held.id] {
-            watch(&mut held.state, task, false);
-        }
-
-        // Over the tool, which is what turns the flag into a watch.
-        super::tracker_placement::mcp(
-            &mut held.state,
-            &held.watcher,
-            "comment_task",
-            json!({ "task_id": held.id, "body": "Ready to look at.", "notify_user": true }),
-        )
+fn notify_user_on_a_muted_sub_task_tells_nobody_and_watches_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state_root = std::fs::canonicalize(tmp.path()).unwrap();
+    let mut held = held(&state_root);
+    let project_id = held
+        .state
+        .projects
+        .project_id_of(&held.holder.0)
+        .unwrap()
+        .to_string();
+    let ask = task_id(&filed(&mut held.state, &project_id, "ask"));
+    held.state
+        .link_task_as_user(&json!({ "task_id": held.id, "parent_task_id": ask }))
         .unwrap();
+    for task in [&ask, &held.id] {
+        watch(&mut held.state, task, false);
+    }
 
+    super::tracker_placement::mcp(
+        &mut held.state,
+        &held.watcher,
+        "comment_task",
+        json!({ "task_id": held.id, "body": "Ready to look at.", "notify_user": true }),
+    )
+    .unwrap();
+
+    for task in [&ask, &held.id] {
         let got = held
             .state
-            .handle(req("tasks.get", json!({ "task_id": held.id })));
-        assert_eq!(got["result"]["task"]["watched"] == true, told, "{got:?}");
-        let body = last_notice(&mut held.state, &held.holder).unwrap();
-        assert_eq!(body.contains("user notified"), told, "{body}");
+            .handle(req("tasks.get", json!({ "task_id": task })));
+        assert_ne!(got["result"]["task"]["watched"], true, "{got:?}");
     }
+    let body = last_notice(&mut held.state, &held.holder).unwrap();
+    assert!(!body.contains("user notified"), "{body}");
 }
 
 /// The user's own comment, and a change that is not a comment, list nobody,

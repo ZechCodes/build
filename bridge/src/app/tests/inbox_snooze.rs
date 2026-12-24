@@ -11,6 +11,7 @@ use super::web_push::{
 };
 use super::*;
 use crate::mcp::BridgeAction;
+use crate::thread::SessionLoss;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
 
@@ -147,7 +148,7 @@ fn an_agent_dying_mid_turn_is_silent_while_snoozed() {
     ok(&mut state, "conversation.snooze", target);
     sent(&mut state);
 
-    state.close_turn_of_dead_agent(&owner, &agent);
+    state.close_turn_of_dead_agent(&owner, &agent, SessionLoss::Died);
 
     assert_eq!(sent(&mut state), vec![]);
     assert_eq!(listed(&mut state, &owner, &agent)["unread_count"], 1);

@@ -790,6 +790,18 @@ async fn stop_http_service(service: Option<HttpService>) {
     }
 }
 
+/// A live roster the last run left and no clean shutdown replaced is the
+/// roster this boot resumes from; it is renamed into place before the new
+/// run's live roster can overwrite it.
+fn start_live_roster(tasks_dir: &std::path::Path) -> LiveRoster {
+    if promote_live_roster(tasks_dir) {
+        eprintln!(
+            "resume: the last run ended without a clean shutdown; resuming from its live roster"
+        );
+    }
+    LiveRoster::start(tasks_dir, env!("CARGO_PKG_VERSION"))
+}
+
 async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState) {
     let LoadedIdentity {
         identity,
@@ -817,16 +829,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         runtime.qa_agent,
         runtime.mcp_socket
     );
-    // A live roster the last run left and no clean shutdown replaced is the
-    // roster this boot resumes from; it is renamed into place before the new
-    // run's live roster can overwrite it.
-    let tasks_dir = &runtime.tasks_dir;
-    if promote_live_roster(tasks_dir) {
-        eprintln!(
-            "resume: the last run ended without a clean shutdown; resuming from its live roster"
-        );
-    }
-    let live_roster = LiveRoster::start(tasks_dir, env!("CARGO_PKG_VERSION"));
+    let live_roster = start_live_roster(&runtime.tasks_dir);
     // What the bridge pushes to its clients — the change bus's flush, every
     // terminal's paint — is serialized and encrypted per client, and runs on a
     // runtime of its own, apart from the one that answers their requests
@@ -994,6 +997,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         spawn_resume_after_restart(app.clone(), runtime.tasks_dir.clone(), reachable.clone());
     let stall_service = AppState::spawn_task_stall_service(app.clone(), startup_resume).await;
     let custody = AppState::spawn_task_custody_service(app.clone(), custody_ready).await;
+    let alerts = AppState::spawn_alert_service(app.clone()).await;
 
     let mut going_down = shutdown_signals();
     await_daemon_stop(
@@ -1018,6 +1022,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     drop(review_sync);
     drop(stall_service);
     drop(custody);
+    drop(alerts);
     drop(retention);
     drop(receiver_maintenance);
     daemon_secrets::stop_sweeper(secret_sweeper).await;

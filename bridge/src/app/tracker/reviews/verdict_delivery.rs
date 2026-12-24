@@ -163,7 +163,7 @@ impl AppState {
     fn note_unreceived_verdict(
         &mut self,
         project: &str,
-        mut task: crate::tracker::Task,
+        task: crate::tracker::Task,
         delivery: &ReviewVerdictDelivery,
     ) -> Result<(), String> {
         let id = self
@@ -177,9 +177,6 @@ impl AppState {
             .is_some()
         {
             return Ok(());
-        }
-        if !task.is_finished() {
-            task.set_watched(true);
         }
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(Actor::Build, task);

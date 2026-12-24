@@ -329,7 +329,7 @@ impl AgentWrite<'_> {
         })
     }
 
-    pub(super) fn write_build_notice(
+    pub(in crate::app) fn write_build_notice(
         &mut self,
         entity_id: &str,
         agent_id: &str,
@@ -449,7 +449,7 @@ pub(super) fn finishes(event: &TaskEvent) -> bool {
             ))
 }
 
-pub(super) fn notice_envelope(task: &Task) -> TaskEnvelope {
+pub(in crate::app) fn notice_envelope(task: &Task) -> TaskEnvelope {
     TaskEnvelope {
         task_id: task.id.clone(),
         number: task.number,

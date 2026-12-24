@@ -31,6 +31,7 @@ fn run_record(id: &str) -> PersistedRun {
             .to_vec(),
         legacy_thread: Default::default(),
         pinned_agent_id: None,
+        first_agent_level: None,
         last_summary: None,
         last_error: None,
         created_at: AT.into(),

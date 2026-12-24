@@ -527,7 +527,7 @@ fn retire_spawn_predecessors(s: &mut AppState, key: &TabKey, owner: &str) -> Opt
         .retire_tab_keeping_screen(key)
         .and_then(|(_reaping, screen)| screen);
     if let Some(instance) = replaced {
-        s.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
+        s.record_agent_session_closed(&instance);
     }
     // A checkout outlives the entity that owned it — a planning
     // worktree is torn down and a run cuts a new one at the same
@@ -561,7 +561,7 @@ fn retire_spawn_predecessors(s: &mut AppState, key: &TabKey, owner: &str) -> Opt
             .and_then(|tab| tab.instance);
         s.retire_tab(&other, "closed");
         if let Some(instance) = instance {
-            s.record_agent_session_end(&instance.entity_id, &instance.agent_id, &instance);
+            s.record_agent_session_closed(&instance);
         }
     }
     carried

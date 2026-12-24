@@ -19,6 +19,8 @@ pub(crate) struct TrackerTaskPublication {
 pub(crate) struct TrackerTaskObservation {
     pub task: Task,
     pub timeline: Vec<TimelineEntry>,
+    /// Open alerts the user holds that were raised on it.
+    pub open_alerts: u64,
     pub ask_resolution: Option<String>,
     pub review: Option<ReviewSummary>,
     pub dependencies: DependencySummary,
@@ -140,7 +142,7 @@ impl ReadTransaction<'_> {
                     "dependency crosses task project".into(),
                 ));
             }
-            if neighbor.watched {
+            if self.may_have_an_inbox_row(&neighbor)? {
                 related.push(self.tracker_task_observation(neighbor)?);
             }
         }
@@ -149,6 +151,11 @@ impl ReadTransaction<'_> {
             related,
             stall_cleared_ancestors,
         })
+    }
+
+    /// A task the user does not follow still has a row while an ask on it waits.
+    fn may_have_an_inbox_row(&self, task: &Task) -> Result<bool, StoreError> {
+        Ok(task.watched || self.users_alerts_on_task(&task.id)? > 0)
     }
 
     fn parent_digest(&self, task: &Task) -> Result<Option<ParentDigest>, StoreError> {
@@ -180,6 +187,7 @@ impl ReadTransaction<'_> {
     ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
             timeline: self.load_tracker_timeline(&task.id)?,
+            open_alerts: self.users_alerts_on_task(&task.id)?,
             ask_resolution: self.task_ask_resolution(&task.id)?,
             review: self.load_review_summary(&task.id)?,
             dependencies: self.waiting_on_summary(&task.project_path, &task.id)?,
@@ -196,11 +204,13 @@ impl ReadTransaction<'_> {
         &self,
         project: &str,
     ) -> Result<Vec<TrackerTaskObservation>, StoreError> {
-        self.list_tracker_tasks(project, TaskFilter::default())?
-            .into_iter()
-            .filter(|task| task.watched)
-            .map(|task| self.tracker_task_observation(task))
-            .collect()
+        let mut observations = Vec::new();
+        for task in self.list_tracker_tasks(project, TaskFilter::default())? {
+            if self.may_have_an_inbox_row(&task)? {
+                observations.push(self.tracker_task_observation(task)?);
+            }
+        }
+        Ok(observations)
     }
 }
 

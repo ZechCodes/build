@@ -27,6 +27,7 @@ pub const SQL_READ_METHODS: &[&str] = &[
     "thread.activity",
     "thread.operation",
     "thread.revision",
+    "alerts.list",
     "tasks.list",
     "tasks.counts",
     "tasks.lookup",
@@ -120,8 +121,7 @@ const EXTERNAL_READ_METHODS: &[&str] = &[
     "term.list",
 ];
 
-/// `alerts.list` moves to the SQL reads with its table (#424).
-const LEGACY_READ_METHODS: &[&str] = &["alerts.list", "archived.list"];
+const LEGACY_READ_METHODS: &[&str] = &["archived.list"];
 
 const WRITE_METHODS: &[&str] = &[
     "environment.delete",

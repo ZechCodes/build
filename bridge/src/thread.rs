@@ -29,7 +29,7 @@ pub use items::{
     CompactionDetail, DiffViewingMode, DocAnchor, DocComment, DocCommentState, EventClass,
     MessageAnchor, MessageAttachment, MessageDeliveryStatus, MessageOption, MessageOptionDraft,
     MessageOutcome, MessageRole, MessageSource, NoticeActor, OptionChoice, SelectionSide,
-    TaskAction, TaskEnvelope, TaskNotice, ThreadDetail, ThreadEvent, ThreadEventDraft,
+    SessionLoss, TaskAction, TaskEnvelope, TaskNotice, ThreadDetail, ThreadEvent, ThreadEventDraft,
     ThreadEventKind, ThreadItem, ThreadLink, ThreadMessage, ToolCallOutcome, ViewingContext,
     ViewingContextItem, WebhookProvenance, AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS,
     MAX_OPTION_LABEL_CHARS, MAX_OPTION_MESSAGE_BYTES,

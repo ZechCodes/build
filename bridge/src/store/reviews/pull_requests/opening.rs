@@ -1,4 +1,5 @@
 use super::*;
+use crate::alert::{AttentionLevel, LevelSetBy};
 use crate::reviews::records::{ReviewCompletion, ReviewState};
 use crate::store::now_rfc3339;
 use crate::store::reviews::{latest_snapshot_id, load_review, snapshot_exists, write_header};
@@ -161,7 +162,9 @@ impl Store {
                 .iter()
                 .find(|event| event.kind == TaskEventKind::Watched)
             {
-                opening.task.set_watched(true);
+                opening
+                    .task
+                    .set_level(AttentionLevel::Messages, LevelSetBy::of(&watch.actor));
                 opening.task.watch_started_after = Some(watch.id.clone());
                 opening.task.updated_at.clone_from(&watch.at);
             }

@@ -1,5 +1,5 @@
-//! Watches count news from the current watch, including the news that asked
-//! the user to watch, without restoring an earlier watch's unread history.
+//! Following counts news from when the user started, without restoring an
+//! earlier watch's unread history.
 
 use super::project_agent::{rooted, workspace};
 use super::tracker::{filed, tracked};
@@ -101,87 +101,7 @@ fn explicit_task_watch_excludes_history_and_rewatch_resets_persisted_baseline() 
 }
 
 #[test]
-fn implicit_task_watch_excludes_history_but_counts_the_triggering_agent_comment() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, project) = tracked(tmp.path());
-    let who = coding_agent(&mut state, &project);
-    let created = filed(&mut state, &project, "implicit watch");
-    let id = created["id"].as_str().unwrap();
-    state.handle(req("tasks.unwatch", json!({"task_id": id})));
-    comment(&mut state, &who, id, false);
-    comment(&mut state, &who, id, true);
-    assert_count(&mut state, &project, id, 1);
-    assert!(task(&mut state, id)["watch_started_after"].is_string());
-}
-
-#[test]
-fn mentioned_plain_and_review_comments_start_their_watch_before_the_ask() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, project) = tracked(tmp.path());
-    let who = coding_agent(&mut state, &project);
-    for review in [false, true] {
-        let created = filed(&mut state, &project, "mentioned watch");
-        let id = created["id"].as_str().unwrap();
-        state.handle(req("tasks.unwatch", json!({"task_id": id})));
-        comment(&mut state, &who, id, false);
-        let action = if review {
-            BridgeAction::TrackerReviewCommentTask {
-                task_id: id.into(),
-                body: "please look".into(),
-                refs: Vec::new(),
-                attachments: Vec::new(),
-                track: None,
-                mention_user: Some(true),
-                notify_user: None,
-                anchor: None,
-                reply_to: None,
-                opinion: None,
-            }
-        } else {
-            BridgeAction::TrackerCommentTask {
-                task_id: id.into(),
-                body: "please look".into(),
-                refs: Vec::new(),
-                attachments: Vec::new(),
-                track: None,
-                mention_user: Some(true),
-                notify_user: None,
-            }
-        };
-        state
-            .on_agent_mcp_action(&who.0, &who.1, action)
-            .expect("mention watches the task");
-        assert_count(&mut state, &project, id, 1);
-    }
-}
-
-#[test]
-fn notifying_assignment_counts_its_news_without_history() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, project) = tracked(tmp.path());
-    let who = coding_agent(&mut state, &project);
-    let created = filed(&mut state, &project, "notifying assignment");
-    let id = created["id"].as_str().unwrap();
-    state.handle(req("tasks.unwatch", json!({"task_id": id})));
-    comment(&mut state, &who, id, false);
-    state
-        .on_agent_mcp_action(
-            &who.0,
-            &who.1,
-            BridgeAction::TrackerAssignTask {
-                task_id: id.into(),
-                assignee: Value::Null,
-                note: None,
-                track: None,
-                notify_user: Some(true),
-            },
-        )
-        .expect("notifying assignment watches the task");
-    assert_count(&mut state, &project, id, 1);
-}
-
-#[test]
-fn automatic_watch_uses_the_greatest_ulid_across_mixed_timeline_ids() {
+fn a_watch_starts_after_the_greatest_ulid_across_mixed_timeline_ids() {
     use crate::tracker::{Actor, TaskComment, TaskEvent};
     let tmp = tempfile::tempdir().unwrap();
     let (_home, mut state, project) = tracked(tmp.path());
@@ -210,42 +130,10 @@ fn automatic_watch_uses_the_greatest_ulid_across_mixed_timeline_ids() {
     store
         .save_tracker_task_activity(&stored, &[old_comment], &[old_event])
         .unwrap();
+    state.handle(req("tasks.watch", json!({"task_id": id})));
+    assert_count(&mut state, &project, id, 0);
     comment(&mut state, &who, id, true);
     assert_count(&mut state, &project, id, 1);
-}
-
-#[test]
-fn commenting_as_user_and_agent_assigning_to_user_start_from_current_history() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_home, mut state, project) = tracked(tmp.path());
-    let who = coding_agent(&mut state, &project);
-    for assigned in [false, true] {
-        let created = filed(&mut state, &project, "automatic watch");
-        let id = created["id"].as_str().unwrap();
-        state.handle(req("tasks.unwatch", json!({"task_id": id})));
-        comment(&mut state, &who, id, false);
-        if assigned {
-            state
-                .on_agent_mcp_action(
-                    &who.0,
-                    &who.1,
-                    BridgeAction::TrackerAssignTask {
-                        task_id: id.into(),
-                        assignee: json!({"kind": "user"}),
-                        note: None,
-                        track: None,
-                        notify_user: None,
-                    },
-                )
-                .expect("assigned to user");
-        } else {
-            state.handle(req(
-                "tasks.comment",
-                json!({"task_id": id, "body": "hello"}),
-            ));
-        }
-        assert_count(&mut state, &project, id, u64::from(assigned));
-    }
 }
 
 #[test]

@@ -61,7 +61,7 @@ export async function clearFlowPage(page) {
   await page.locator("body:not(.panel-open)").waitFor({ state: "attached" });
 }
 
-/** Open the current page’s overview through the header menu. */
+/** Open the current page’s overview by its route. */
 export async function openFlowOverview(page) {
   // These fixtures otherwise mount a static toolbar for their own triggers.
   await page.evaluate(async () => {

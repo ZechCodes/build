@@ -50,7 +50,6 @@ import { everyAgentRow } from "./inboxConversations.js";
 import { createGlobalSearch } from "./globalSearch.js";
 import { globalSearchSources } from "./globalSearchSources.js";
 import { isSearchShortcut } from "./searchShortcut.js";
-import { openChatRoute } from "./shell.js";
 import { openConversation, openConversationPage } from "./conversationHost.js";
 import { mountNavigationVisits } from "./navigationVisits.js";
 import { followNavigationTaskUnread } from "./navigationTaskUnread.js";
@@ -760,13 +759,7 @@ function manageWorkspaces() {
   if (project) go(projectWorkspacesRoute(project.deviceId, project.id));
 }
 
-function openAgentsOverview() {
-  closeMenu({ restoreFocus: true });
-  openChatRoute({ ...App.route, agent: undefined, agentView: "overview", newAgent: undefined });
-}
-
 const MENU_ACTIONS = [
-  ["[data-agents-overview]", openAgentsOverview],
   ["[data-manage-workspaces]", manageWorkspaces],
   ["[data-finished-fold]", () => { open.finishedOpen = !open.finishedOpen; paintMenu(); }],
   ["[data-create]", () => openCreate()],

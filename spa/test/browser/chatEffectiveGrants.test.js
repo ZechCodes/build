@@ -394,7 +394,7 @@ it("waits for the next inventory when the previous Secrets panel is hidden", asy
 }, 30_000);
 
 /** The strip of bubbles went with the rails (#1667): an agent is picked from
- *  the page's Agents overview, opened by the page's own button. */
+ *  the page's Agents overview, opened by its route. */
 async function pickAgent(page, agentId) {
   await openFlowOverview(page);
   await page.locator(`[data-overview-agent="${agentId}"]`).click();

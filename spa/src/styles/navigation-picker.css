@@ -112,7 +112,6 @@
   padding:4px 8px; border-top:1px solid var(--line);
 }
 .tbmenu-foot > .tb-row-icon { color:var(--ink2); }
-.tbmenu > [data-agents-overview] { flex:none; padding-inline:20px; border-top:1px solid var(--line); border-radius:0; }
 @media (max-width:760px) {
   .tb-picker { left:8px !important; }
 }

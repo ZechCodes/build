@@ -201,7 +201,7 @@ describe("the Inbox's X on a phone", () => {
   });
 });
 
-it("keeps Agents overview in the header menu and out of the console bar", async () => {
+it("offers no Agents overview in the console bar or the header menu", async () => {
   await shell.initInboxRail();
   app.route = PROJECT;
   shell.inboxRouteChanged();
@@ -210,7 +210,7 @@ it("keeps Agents overview in the header menu and out of the console bar", async 
   const { agentMenuShellHtml } = await import("../src/core/agentMenuView.js");
   const menu = document.createElement("div");
   menu.innerHTML = agentMenuShellHtml(null, "");
-  expect(menu.querySelector("button[data-agents-overview]").textContent.trim()).toBe("Agents overview");
+  expect(menu.textContent).not.toContain("overview");
 });
 
 describe("navigating from the panel", () => {

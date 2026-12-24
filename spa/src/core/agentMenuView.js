@@ -15,7 +15,7 @@ const createLabel = (group) => (group ? `New workspace in ${group.name}` : "New 
 const agentIcon = `<span class="tb-agent-icon" aria-hidden="true">${ICON_AGENT}</span>`;
 const newAgentIcon = `<span class="tb-new-agent-icon" aria-hidden="true">${ICON_AGENT}<span>${ICON_PLUS}</span></span>`;
 
-/** What stays put while the rows change: search, New agent, the overview and the footer. */
+/** What stays put while the rows change: search, New agent and the footer. */
 export function agentMenuShellHtml(group, query) {
   const label = agentSearchLabel(group);
   return `<div class="tb-menu-head"><label class="tb-search"><span aria-hidden="true">${ICON_SEARCH}</span>
@@ -23,7 +23,6 @@ export function agentMenuShellHtml(group, query) {
         aria-label="${esc(label)}" ${fieldTraits("search", "go")} /></label>
       <button class="tb-row-icon" data-start-agent type="button" aria-label="New agent" title="New agent">${newAgentIcon}</button></div>
     <div class="tbmenu-list"></div>
-    <button type="button" class="mi" data-agents-overview>Agents overview</button>
     <div class="tbmenu-foot">
       <label class="tb-background"><input type="checkbox" data-background-agents /> Show background agents</label>
       <button class="tb-row-icon" data-manage-workspaces type="button" aria-label="Manage workspaces" title="Manage workspaces">${ICON_SETTINGS}</button>

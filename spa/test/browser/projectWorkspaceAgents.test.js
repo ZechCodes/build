@@ -20,7 +20,7 @@ beforeAll(async () => { session = await openLayoutSession({ moduleGroups: chatOv
 afterAll(async () => { await session?.close(); });
 
 // The rail's strip of bubbles is gone (#1667): an agent is found on its row of
-// the Agents overview, which the header menu opens.
+// the Agents overview, which its route opens.
 const overviewRow = (agentId) => `[data-overview-agent="${agentId}"]`;
 const WORKER = overviewRow("project-worker");
 const PIN = overviewRow("project-pin");

@@ -65,7 +65,7 @@ function mountAccountVoice(accountCurrent, provider, { account, updateChoices })
     const { providerDeviceId, destination, signal } = options;
     if (!current() || document.hidden || !voiceProofBrowser()) throw new Error("audio_unavailable");
     const captured = captureVoiceAuthority(providerDeviceId, destination);
-    if (!captured?.current() || captured.support.controls !== 2) throw new Error("voice_unavailable");
+    if (!captured.current()) throw new Error("scope_ended");
     authority = captured;
     signal.addEventListener("abort", () => { if (authority === captured) authority = null; }, { once: true });
     return connectVoiceSession({ ...options, authority: captured,

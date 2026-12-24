@@ -1910,7 +1910,9 @@ account until its user turns it on and selects an inference device and model in
 App settings → Voice agent. Chromium then has voice controls at the desktop
 header and in the phone tray. Start uses the
 current greeted connection to that saved device and model: its HTTPS Opening, or
-its [WebRTC peer](#voice-over-webrtc-1909). The Opening advertises a separate
+its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
+device has answered. Pressing it then says so (`voice_unanswered`); only a
+greeting that shows an old bridge asks for an update. The Opening advertises a separate
 Voice WSS descriptor only to an interactive owner with read and write scopes.
 
 A dedicated one-use ticket binds the credential, Opening, and initiating

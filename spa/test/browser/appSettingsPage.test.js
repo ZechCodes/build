@@ -451,7 +451,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       await voiceController.start({ destination: voiceController.state().destination });
       return voiceController.state().error;
     });
-    expect(error).toBe("voice_unavailable");
+    expect(error).toBe("voice_unanswered");
     expect(await page.evaluate(() => globalThis.requestedMicrophones)).toBe(0);
     await voice.uncheck();
     await page.waitForFunction(() => !window.__layoutModules.controller.voiceController.state().enabled);

@@ -87,6 +87,7 @@ export function createToolDispatch({ handler, tools, signal, isLive, isHeld, isR
 
   return {
     schema, dispatch, retire,
+    busy: () => pending.size > 0,
     cancelAll: (reason) => { for (const id of pending.keys()) retire(id, reason); },
   };
 }

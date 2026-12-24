@@ -6,14 +6,16 @@ function fixture() {
   const capture = vi.fn();
   const hold = vi.fn();
   const close = vi.fn();
+  const announce = vi.fn(() => true);
+  const setTalking = vi.fn();
   let attempt;
   const connect = vi.fn((args) => {
     attempt = args;
-    return { ready: ready.promise, capture, hold, close };
+    return { ready: ready.promise, capture, hold, close, announce, setTalking };
   });
   const voice = createVoiceController({ connect });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
-  return { voice, connect, ready, capture, hold, close, attempt: () => attempt };
+  return { voice, connect, ready, capture, hold, close, announce, setTalking, attempt: () => attempt };
 }
 
 describe("voice session controller", () => {
@@ -81,6 +83,41 @@ describe("voice session controller", () => {
   });
 });
 
+it("announces only on a live, free session and lets push to talk silence it", async () => {
+  const { voice, ready, announce, setTalking, attempt } = fixture();
+  const work = Promise.withResolvers();
+  voice.setToolCallHandler(() => work.promise);
+  voice.setMode("ptt");
+  expect(voice.announce("Task 7 is finished.")).toBe(false);
+  const start = voice.start();
+  expect(voice.announce("Task 7 is finished.")).toBe(false);
+  ready.resolve();
+  await start;
+  expect(voice.announce("Task 7 is finished.")).toBe(true);
+  expect(announce).toHaveBeenCalledExactlyOnceWith("Task 7 is finished.");
+
+  const button = Symbol("button");
+  voice.press(button);
+  expect(setTalking).toHaveBeenLastCalledWith(true);
+  expect(voice.announce("Pressed")).toBe(false);
+  voice.release(button);
+  expect(setTalking).toHaveBeenLastCalledWith(false);
+
+  voice.setHold(true);
+  expect(voice.announce("Held")).toBe(false);
+  voice.setHold(false);
+
+  const call = attempt().onToolCall({ id: "one", name: "test", arguments: {} });
+  expect(voice.announce("Working")).toBe(false);
+  work.resolve({ ok: true });
+  await call;
+  voice.setMuted(true);
+  expect(voice.announce("Muted input still hears updates.")).toBe(true);
+  voice.stop();
+  expect(voice.announce("Off")).toBe(false);
+  expect(announce).toHaveBeenCalledTimes(2);
+});
+
 it("requires fresh approval if the disclosed destination changes", () => {
   const { voice, connect } = fixture();
   const destination = { label: "First machine", model: "Voice" };
@@ -140,4 +177,37 @@ it("clears the previous account's voice intent and tool registration on reset", 
   await started;
   await expect(attempt().onToolCall({ id: "one", name: "read" })).resolves.toEqual({ error: "unavailable" });
   expect(run).not.toHaveBeenCalled();
+});
+
+it("marks calls that arrive after an update until this app hears the user or a press", async () => {
+  const { voice, ready, announce, attempt } = fixture();
+  const run = vi.fn(async () => ({ ok: true }));
+  voice.setToolCallHandler(run);
+  const start = voice.start();
+  ready.resolve();
+  await start;
+  let id = 0;
+  const unheard = async () => {
+    await attempt().onToolCall({ id: String(id += 1), name: "test", arguments: {} });
+    return run.mock.lastCall[0].unheard;
+  };
+  expect(await unheard()).toBeUndefined();
+
+  voice.announce("Task 7 is finished.");
+  expect(await unheard()).toBe(true);
+  expect(await unheard()).toBe(true);
+  attempt().onHeard();
+  expect(await unheard()).toBeUndefined();
+
+  announce.mockReturnValueOnce(false);
+  voice.announce("Not sent.");
+  expect(await unheard()).toBeUndefined();
+
+  voice.setMode("ptt");
+  voice.announce("Task 8 is finished.");
+  attempt().onHeard();
+  expect(await unheard()).toBe(true);
+  voice.press("button");
+  expect(await unheard()).toBeUndefined();
+  voice.stop();
 });

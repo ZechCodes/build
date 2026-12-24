@@ -19,6 +19,7 @@ use tokio_tungstenite::{
     WebSocketStream,
 };
 
+use super::announcement::{Announcement, Prompting};
 use super::tools::{
     call_id, ToolCall, ToolDefinitions, ToolResult, ARGUMENT_BYTES, EDGEIN_RESULT_TIMEOUT_SECS,
     MAX_OPEN_CALLS,
@@ -91,6 +92,7 @@ pub struct ProviderOutput {
     events: EventBudget,
     tools: ToolDefinitions,
     tool_items: HashMap<String, FunctionItem>,
+    prompting: Prompting,
 }
 
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
@@ -139,6 +141,7 @@ async fn connect_and_configure(
         events: EventBudget::new(),
         tools,
         tool_items: HashMap::new(),
+        prompting: Prompting::default(),
     };
     verify_created(&output.next_text().await?)?;
     let schema = output.tools.provider_schema();
@@ -228,6 +231,12 @@ impl ProviderInput {
         .await
     }
 
+    pub(super) async fn announce(&mut self, line: &Announcement) -> Result<(), ProviderError> {
+        self.send(json!({"type":"conversation.item.create", "item":line.provider_item()}))
+            .await?;
+        self.send(json!({"type":"response.create"})).await
+    }
+
     async fn send(&mut self, message: Value) -> Result<(), ProviderError> {
         timeout(
             WRITE_TIMEOUT,
@@ -240,6 +249,14 @@ impl ProviderInput {
 }
 
 impl ProviderOutput {
+    pub(super) fn announced(&mut self) {
+        self.prompting.announced();
+    }
+
+    pub(super) fn user_is_speaking(&self) -> bool {
+        self.prompting.user_is_speaking()
+    }
+
     pub fn current_interruption(&self) -> Option<Interruption> {
         self.turn.as_ref().map(Turn::interruption)
     }
@@ -291,8 +308,16 @@ impl ProviderOutput {
             "error" => check_provider_error(decode(text)?),
             "response.function_call_arguments.done" => self.tool_call(decode(text)?),
             "edgeinstant.function_calls.cancelled" => self.cancel_tools(decode(text)?).map(Some),
+            "input_audio_buffer.speech_started" => {
+                self.prompting.speech_started();
+                Ok(None)
+            }
+            "input_audio_buffer.speech_stopped" => {
+                self.prompting.speech_stopped();
+                Ok(None)
+            }
             "edgeinstant.session.ignored_fields" => Err(ProviderError::Protocol),
-            // Transcript text, speech markers and standalone provider backchannels
+            // Transcript text and standalone provider backchannels
             // are outside the proof's identified assistant reply stream.
             _ => Ok(None),
         }
@@ -346,6 +371,7 @@ impl ProviderOutput {
             call_id: event.call_id.into(),
             name: event.name.into(),
             arguments: args,
+            unprompted: self.prompting.is_unprompted(event.turn),
         })))
     }
 
@@ -376,6 +402,7 @@ impl ProviderOutput {
         )?;
         require(valid_id(event.item.id) && valid_id(event.response_id))?;
         self.last_turn = event.turn;
+        self.prompting.turn_began(event.turn);
         self.turn = Some(Turn {
             number: event.turn,
             item_id: event.item.id.to_owned(),

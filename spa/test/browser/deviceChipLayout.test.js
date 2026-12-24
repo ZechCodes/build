@@ -69,9 +69,9 @@ it.each(cases)("follows each project with its device on a %s in %s", async (labe
     const shot = (name) => captureLayout(page, `device-chip-${name}-${label}-${theme}.png`);
     await standTwoDevices(page, basePath, { theme, size });
     await showInbox(page, size);
-    await groupInboxBy(page, "status");
+    await groupInboxBy(page, "inbox");
     await shot("inbox-status");
-    await groupInboxBy(page, "project");
+    await groupInboxBy(page, "projects");
     await shot("inbox-project");
     const devices = await page.evaluate(() => window.__layoutModules.app.App.devices.map(({ id, name }) => ({ id, name })));
     const names = devices.map(({ name }) => name);

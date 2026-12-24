@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
 import { beforeAll, expect, it } from "vitest";
+import { PHONE_UP_TO } from "../../src/core/layoutModel.js";
 import { BRIDGE_FIXTURE_TEST_MS } from "../bridgeFixture.js";
 import { captureLayout, pressFace, useLayoutSession } from "./layoutHarness.mjs";
 import { ASSETS, openProject, pageFrame, PROJECT, publish, publishedLibrary } from "./projectPagesSeed.mjs";
@@ -292,12 +293,13 @@ it.each([320, 390, 760, 1000, 1280])("keeps the Agents button whole beside page 
   expect(quiet, JSON.stringify(quiet)).toMatchObject({ ...whole, shown: ["chip", "tabs"] });
 
   await showLiveVoice(page);
-  await page.locator(width > 900 ? '[data-voice-toolbar] [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
+  const voiceInHeader = width > PHONE_UP_TO;
+  await page.locator(voiceInHeader ? '[data-voice-toolbar] [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
   const live = await agentsButtonRow(page);
   await captureLayout(page, `project-agents-button-${width}-voice.png`);
   // The machine gives its room to voice only where they share a narrow header.
-  const chipShown = !(live.voiceInHeader && live.head < 760);
-  expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInHeader: width > 900, shown: [...(chipShown ? ["chip"] : []), "tabs", "voice"] });
+  const chipShown = !(voiceInHeader && live.head < 760);
+  expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInHeader, shown: [...(chipShown ? ["chip"] : []), "tabs", "voice"] });
 
   await page.locator('[data-select="agents"]').click();
   const menu = page.locator(".tb-picker");

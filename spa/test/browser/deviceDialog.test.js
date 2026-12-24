@@ -93,14 +93,17 @@ async function openApp(page, basePath, { hash = "#/inbox", theme = "light", hist
   }, { device: DEVICE, projects: PROJECTS, status: STATUS, diff: DIFF, hello: HELLO, reading: partial, past: HISTORY, historyRead, hash, theme });
 }
 
+/** The project page with its diffs landed, so nothing in it is still growing on
+ *  its own. It draws from records it reads first, dialog over it or not. */
+const projectDrawn = (page) => page.waitForFunction(() => {
+  const scroller = document.querySelector("#root .cdetail-host");
+  return scroller?.textContent.includes("new wording") && scroller.scrollHeight > scroller.clientHeight + 200;
+});
+
 async function openProject(page, basePath, name, options) {
   await openApp(page, basePath, { hash: PROJECT, ...options });
   const draft = page.locator("#root .csinput");
-  // Its diffs landed, so nothing under the dialog is still growing on its own.
-  await draft.waitFor().then(() => page.waitForFunction(() => {
-    const scroller = document.querySelector("#root .cdetail-host");
-    return scroller.textContent.includes("new wording") && scroller.scrollHeight > scroller.clientHeight + 200;
-  })).catch(async (error) => {
+  await draft.waitFor().then(() => projectDrawn(page)).catch(async (error) => {
     await captureLayout(page, `device-dialog-project-missing-${name}.png`);
     throw new Error(`${error.message}\n${await page.locator("#root").innerHTML()}`.slice(0, 6000));
   });
@@ -304,7 +307,7 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last control when S
 it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last project's settings link again after Back, on a %s", async (name, viewport) => {
   await session.withPage(async ({ page, basePath }) => {
     await openProject(page, basePath, `last-settings-${name}`);
-    const pageScroll = () => page.evaluate(() => document.querySelector("#root .cdetail-host")?.scrollTop);
+    const pageScroll = () => page.evaluate(() => document.querySelector("#root .cdetail-host").scrollTop);
     await openFromMenu(page);
     await chartsDrawn(page);
     const id = await page.locator(LAST_SETTINGS).getAttribute("id");
@@ -313,6 +316,7 @@ it.each([["phone", PHONE], ["desktop", DESKTOP]])("shows the last project's sett
     await page.goBack();
     await opened(page);
     await chartsDrawn(page);
+    await projectDrawn(page); // Back draws the page under the dialog too, in its own time
     await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
     expect(await focusInView(page)).toMatchObject({ ...IN_VIEW, id });
     expect(await pageScroll()).toBe(0); // drawn again at its start, and left there

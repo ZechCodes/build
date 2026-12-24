@@ -2595,3 +2595,39 @@ it.each([false, true])("retains127 early candidates and both end forms in one re
   const candidates = stood.signalled.filter(([method]) => method === "rtc.ice").map(([, params]) => params.candidate);
   expect(candidates).toHaveLength(128); expect(candidates.at(-1)).toBeNull();
 });
+
+describe("the voice channel", () => {
+  it("is made on the standing peer the first time it is asked for, once", async () => {
+    const { peer, resolved, signalled } = await upgrade();
+    expect([...peer.channels.keys()]).toEqual(["app", "term"]);
+    const channel = resolved.voiceChannel();
+    expect(peer.channels.get("voice")).toBe(channel);
+    expect(channel.init).toEqual({ negotiated: true, id: 2, ordered: true });
+    expect(resolved.voiceChannel()).toBe(channel);
+    expect(signalled.filter(([method]) => method === "rtc.offer")).toHaveLength(1);
+    resolved.close();
+    expect(channel.readyState).toBe("closed");
+    expect(() => resolved.voiceChannel()).toThrow();
+  });
+
+  it("leaves the app, terminal and peer as they were when it fails", async () => {
+    clearConnectionDiagnosticHistory();
+    const { peer, resolved } = await upgrade();
+    const closed = vi.fn();
+    resolved.app.onClose(closed);
+    resolved.onTerminalClose(closed);
+    const channel = resolved.voiceChannel();
+    channel.open();
+    const said = JSON.stringify(connectionDiagnosticHistory());
+    channel.emit("message", { data: "not a voice message" });
+    channel.emit("error");
+    channel.close();
+    expect(closed).not.toHaveBeenCalled();
+    expect(peer.closed).toBe(false);
+    expect(resolved.recovery.snapshot().recovering).toBe(false);
+    expect(JSON.stringify(connectionDiagnosticHistory())).toBe(said);
+    await resolved.app.send({ still: "carried" });
+    expect(peer.channels.get("app").sent).toHaveLength(1);
+    resolved.close();
+  });
+});

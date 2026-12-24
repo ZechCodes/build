@@ -1,0 +1,322 @@
+//! Voice beside the app and terminal channels: a third negotiated DataChannel
+//! that carries the HTTPS voice protocol's messages unchanged.
+//!
+//! It is not a carrier. Nothing it receives reaches the intake, it keeps no
+//! session alive, and closing it leaves the app and terminal channels as they
+//! were. It stays idle until the client proves itself ([`admission`]), and is
+//! idle again after each voice session.
+
+mod admission;
+
+use std::{
+    pin::Pin,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    task::{ready, Context, Poll},
+    time::Duration,
+};
+
+use futures_util::{sink, stream, Sink, SinkExt, Stream, StreamExt};
+use serde_json::{json, Value};
+use tokio::time::{sleep, Instant};
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+
+use super::chunk;
+use crate::carrier::voice_codec::VoiceCodec;
+use crate::voice::VoiceService;
+use admission::{Admission, Admitted, ClientMessage, ServerMessage, Step};
+
+/// The channel's label and the id both ends agreed, after `app` and `term`.
+pub(crate) const VOICE_CHANNEL: (&str, u16) = ("voice", 2);
+
+/// A 16 KiB voice frame or a 12 KiB tool list, sealed, with room to spare.
+const MESSAGE_BYTES: usize = 64 * 1024;
+
+/// How much unsent voice may wait in the channel. Under a second of speech:
+/// past it the path is too slow for a conversation, and the bytes belong to the
+/// app and terminal channels sharing the association.
+const BUFFERED_HIGH: usize = 64 * 1024;
+const DRAIN_POLL: Duration = Duration::from_millis(10);
+
+/// The most that may wait once replies queue behind a stalled session's voice.
+/// Only a client that keeps asking and never reads gets there.
+const BUFFERED_MOST: usize = BUFFERED_HIGH + 2 * MESSAGE_BYTES;
+
+/// How a greeting tells the client this channel exists and what it speaks.
+pub(super) fn descriptor() -> Value {
+    json!({"version": 1, "protocol": crate::voice::PROTOCOL})
+}
+
+/// Asked for every message: the codec of the opening this peer serves now.
+type Grant = Arc<dyn Fn() -> Option<VoiceCodec> + Send + Sync>;
+type Texts = Pin<Box<dyn Stream<Item = String> + Send>>;
+
+/// The bridge's end of one peer's voice channel, serving until it is dropped.
+pub(super) struct VoiceChannel(tokio::task::JoinHandle<()>);
+
+impl VoiceChannel {
+    pub(super) fn serve(
+        channel: Arc<dyn DataChannel>,
+        voice: Arc<VoiceService>,
+        grant: Grant,
+    ) -> Self {
+        Self(tokio::spawn(async move {
+            serve(channel.clone(), &voice, grant).await;
+            let _ = channel.close().await;
+        }))
+    }
+}
+
+impl Drop for VoiceChannel {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Returns when the channel closed or carried something it never should.
+async fn serve(channel: Arc<dyn DataChannel>, voice: &VoiceService, grant: Grant) {
+    let mut admission = Admission::new(crate::bridge_epoch::current());
+    let mut texts = channel_texts(channel.clone());
+    while let Some(text) = texts.next().await {
+        let Some(codec) = grant() else { return };
+        let Some(message) = admission::read(&codec, &text) else {
+            return;
+        };
+        let line = Line::new(&channel, &codec);
+        let carries = match admission.step(message, &codec, Instant::now()) {
+            Step::Nothing => true,
+            Step::Challenge => match admission.challenge() {
+                Some(challenge) => line.reply(challenge).await,
+                None => false,
+            },
+            Step::Refuse { attempt } => line.end(&attempt, None).await,
+            Step::Admit(admitted) => converse(&line, &mut texts, voice, admitted).await,
+            Step::Malformed => false,
+        };
+        if !carries {
+            return;
+        }
+    }
+}
+
+/// One voice session, from its admitted proof to its end. False when the
+/// channel is no longer fit for another.
+async fn converse(
+    line: &Line<'_>,
+    texts: &mut Texts,
+    voice: &VoiceService,
+    Admitted { attempt, tools }: Admitted,
+) -> bool {
+    let Some(permit) = voice.reserve() else {
+        return line.end(&attempt, Some("busy")).await;
+    };
+    let mut link = VoiceLink::new(line, texts, &attempt);
+    tokio::select! {
+        biased;
+        _ = line.codec.opening().closed() => {}
+        _ = voice.run(&mut link, permit, tools, || line.codec.is_live()) => {}
+    }
+    let refused = link.refused;
+    drop(link);
+    !refused && !line.is_torn() && line.end(&attempt, None).await
+}
+
+/// The channel's messages put back together, ending when it closes or sends one
+/// that cannot be.
+fn channel_texts(channel: Arc<dyn DataChannel>) -> Texts {
+    let reassembler = chunk::Reassembler::with_limit(MESSAGE_BYTES);
+    stream::unfold(
+        (channel, reassembler),
+        |(channel, mut reassembler)| async move {
+            loop {
+                match channel.poll().await? {
+                    DataChannelEvent::OnMessage(message) => {
+                        let text = std::str::from_utf8(&message.data).ok()?;
+                        if let Some(text) = reassembler.accept(text).ok()? {
+                            return Some((text, (channel, reassembler)));
+                        }
+                    }
+                    DataChannelEvent::OnClose => return None,
+                    _ => {}
+                }
+            }
+        },
+    )
+    .fuse()
+    .boxed()
+}
+
+/// The channel's outbound half under one opening's codec.
+struct Line<'a> {
+    channel: &'a Arc<dyn DataChannel>,
+    codec: &'a VoiceCodec,
+    /// Set while a message is part sent: a send abandoned then has left the
+    /// client a reassembly that cannot finish.
+    torn: AtomicBool,
+}
+
+impl<'a> Line<'a> {
+    fn new(channel: &'a Arc<dyn DataChannel>, codec: &'a VoiceCodec) -> Self {
+        Self {
+            channel,
+            codec,
+            torn: AtomicBool::new(false),
+        }
+    }
+
+    fn is_torn(&self) -> bool {
+        self.torn.load(Ordering::Relaxed)
+    }
+
+    async fn end(&self, attempt: &str, code: Option<&'static str>) -> bool {
+        self.reply(ServerMessage::End { attempt, code }).await
+    }
+
+    /// Queue one of admission's few short messages without waiting for room. A
+    /// network that stalled a session delivers its end when it returns, and the
+    /// channel serves the next.
+    async fn reply(&self, message: ServerMessage<'_>) -> bool {
+        let has_room = self.waiting().await.is_some_and(|it| it <= BUFFERED_MOST);
+        has_room && self.queue(message).await.is_some()
+    }
+
+    /// Send a session's own message once the channel has room for it.
+    async fn speak(&self, message: ServerMessage<'_>) -> Option<()> {
+        while self.waiting().await? > BUFFERED_HIGH {
+            sleep(DRAIN_POLL).await;
+        }
+        self.queue(message).await
+    }
+
+    async fn waiting(&self) -> Option<usize> {
+        self.channel.outstanding_bytes().await.ok()
+    }
+
+    async fn queue(&self, message: ServerMessage<'_>) -> Option<()> {
+        let sealed = self.codec.seal(serde_json::to_value(message).ok()?)?;
+        let parts = chunk::split(&sealed);
+        self.torn.store(parts.len() > 1, Ordering::Relaxed);
+        for part in parts {
+            self.channel.send_text(&part).await.ok()?;
+        }
+        self.torn.store(false, Ordering::Relaxed);
+        Some(())
+    }
+}
+
+/// One voice session's messages over the channel, as the socket the voice
+/// service talks to.
+struct VoiceLink<'a> {
+    line: &'a Line<'a>,
+    texts: &'a mut Texts,
+    attempt: &'a str,
+    outbound: Pin<Box<dyn Sink<Message, Error = SocketError> + Send + 'a>>,
+    ended: bool,
+    refused: bool,
+}
+
+enum Heard {
+    Message(Message),
+    Late,
+    End,
+    Refused,
+}
+
+impl<'a> VoiceLink<'a> {
+    fn new(line: &'a Line<'a>, texts: &'a mut Texts, attempt: &'a str) -> Self {
+        let outbound = sink::unfold((), move |(), message: Message| async move {
+            send_voice(line, attempt, message)
+                .await
+                .ok_or(SocketError::ConnectionClosed)
+        });
+        Self {
+            line,
+            texts,
+            attempt,
+            outbound: Box::pin(outbound),
+            ended: false,
+            refused: false,
+        }
+    }
+
+    fn hear(&self, text: &str) -> Heard {
+        match admission::read(self.line.codec, text) {
+            Some(ClientMessage::Frame { attempt, frame }) if attempt == self.attempt => {
+                Heard::Message(Message::Binary(frame.into_bytes()))
+            }
+            Some(ClientMessage::Pong { attempt }) if attempt == self.attempt => {
+                Heard::Message(Message::Pong(Vec::new()))
+            }
+            Some(ClientMessage::End { attempt }) if attempt == self.attempt => Heard::End,
+            Some(
+                ClientMessage::Frame { .. }
+                | ClientMessage::Pong { .. }
+                | ClientMessage::End { .. },
+            ) => Heard::Late,
+            Some(ClientMessage::Begin { .. } | ClientMessage::Proof { .. }) | None => {
+                Heard::Refused
+            }
+        }
+    }
+}
+
+/// A DataChannel has no ping of its own, so the voice service's travels as a
+/// message like the rest.
+async fn send_voice(line: &Line<'_>, attempt: &str, message: Message) -> Option<()> {
+    match message {
+        Message::Binary(frame) => {
+            let frame = std::str::from_utf8(&frame).ok()?;
+            line.speak(ServerMessage::Frame { attempt, frame }).await
+        }
+        Message::Ping(_) => line.speak(ServerMessage::Ping { attempt }).await,
+        _ => None,
+    }
+}
+
+impl Stream for VoiceLink<'_> {
+    type Item = Result<Message, SocketError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        while !self.ended {
+            let Some(text) = ready!(self.texts.poll_next_unpin(cx)) else {
+                self.ended = true;
+                break;
+            };
+            match self.hear(&text) {
+                Heard::Message(message) => return Poll::Ready(Some(Ok(message))),
+                Heard::Late => {}
+                Heard::End => self.ended = true,
+                Heard::Refused => (self.ended, self.refused) = (true, true),
+            }
+        }
+        Poll::Ready(None)
+    }
+}
+
+impl Sink<Message> for VoiceLink<'_> {
+    type Error = SocketError;
+
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), SocketError>> {
+        self.outbound.poll_ready_unpin(cx)
+    }
+
+    fn start_send(mut self: Pin<&mut Self>, message: Message) -> Result<(), SocketError> {
+        self.outbound.start_send_unpin(message)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), SocketError>> {
+        self.outbound.poll_flush_unpin(cx)
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), SocketError>> {
+        self.outbound.poll_close_unpin(cx)
+    }
+}
+
+#[cfg(test)]
+mod forwarding_turn;
+#[cfg(test)]
+mod tests;

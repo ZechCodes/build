@@ -18,6 +18,7 @@ use crate::execution::CallContext as SessionSender;
 
 pub(in crate::app) struct SessionLeaves {
     greeting: Value,
+    peers: Arc<super::PeersSlot>,
     presence: Presence,
     store: Option<crate::store::Store>,
     pushes: Arc<SessionPushes>,
@@ -32,6 +33,7 @@ impl SessionLeaves {
     pub(in crate::app) fn greet(&self, sender: &SessionSender) -> Value {
         let mut greeting = self.greeting.clone();
         greeting["bridge_epoch"] = json!(sender.bridge_epoch());
+        self.peers.get().advertise_voice(sender, &mut greeting);
         if sender.has_events() {
             let runtime = tokio::runtime::Handle::try_current().ok();
             self.pushes
@@ -85,6 +87,7 @@ impl AppState {
     pub(in crate::app) fn session_leaves(&self) -> SessionLeaves {
         SessionLeaves {
             greeting: self.session_greeting(crate::bridge_epoch::current()),
+            peers: self.peers_slot(),
             presence: self.user_session.clone(),
             store: self.store.clone(),
             pushes: Arc::clone(&self.session_pushes),

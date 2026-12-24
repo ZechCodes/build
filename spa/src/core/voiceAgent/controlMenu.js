@@ -34,12 +34,15 @@ function description(text) {
 function providerDisclosure(destination) {
   if (!destination) return null;
   const model = destination.model ? ` (${destination.model})` : "";
-  const host = destination.hostname ? ` at ${destination.hostname}` : "";
-  const trust = destination.trust === "hosted"
-    ? "Cloudflare terminates hosted HTTPS and can read voice audio and text."
-    : `The personal HTTPS endpoint${host} terminates TLS and can read voice audio and text.`;
-  return description(`Voice uses ${destination.label}${model}. ${trust}`);
+  return description(`Voice uses ${destination.label}${model}. ${(trustOf[destination.trust] ?? trustOf.personal)(destination)}`);
 }
+
+const trustOf = {
+  hosted: () => "Cloudflare terminates hosted HTTPS and can read voice audio and text.",
+  personal: ({ hostname }) =>
+    `The personal HTTPS endpoint${hostname ? ` at ${hostname}` : ""} terminates TLS and can read voice audio and text.`,
+  device: () => "Voice audio and text are encrypted between this browser and that device. A TURN server between them cannot read either.",
+};
 
 function place(element, trigger) {
   const viewport = window.visualViewport;
@@ -130,14 +133,25 @@ function startMenu(panel, controller, kind, close) {
     void controller.start({ takeover, destination: state.destination });
   };
   if (state.canStart !== false) row.append(menuButton(actionHtml[kind][1], () => start(), { primary: true }));
-  if (state.canTakeOver) row.append(menuButton("End the other session and start here", () => start(true)));
+  if (state.canStart !== false && state.canTakeOver) row.append(menuButton("End the other session and start here", () => start(true)));
   row.append(menuButton("Cancel", () => close(true)));
   panel.append(row);
 }
 
+const focusable = (element) => element?.isConnected && !element.disabled && !element.closest("[hidden], [inert]");
+
+/** The controller keeps one destination object until its details change, so a
+ * routine reconnect is the same offer. */
+const sameOffer = (first, next) => first.canStart === next.canStart && first.destination === next.destination;
+
+/** Settings makes no offer, so it stays open whatever the machine offers. */
+const offerShown = (kind, controller) => kind === "settings" ? null : controller.state();
+
 export function createVoiceMenu(controller, allowed) {
   let panel;
   let anchor;
+  let nextControl;
+  let offer;
   let listeners;
   const surface = { element: () => panel, close: () => close() };
 
@@ -148,10 +162,14 @@ export function createVoiceMenu(controller, allowed) {
     panel.remove();
     releaseSurface(surface);
     if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "false");
-    if (restoreFocus && canRestore && anchor.isConnected && !anchor.closest("[hidden], [inert]")) {
-      anchor.focus({ preventScroll: true });
-    }
-    panel = anchor = null;
+    if (restoreFocus && canRestore) [anchor, nextControl?.()].find(focusable)?.focus({ preventScroll: true });
+    panel = anchor = nextControl = offer = null;
+  }
+
+  /** Close a dialog that voice has moved past: its button is gone, or the
+   * machine it would start voice on no longer offers what the dialog says. */
+  function closeIfStale() {
+    if (anchor?.closest("[hidden]") || offer && !sameOffer(offer, controller.state())) close(true);
   }
 
   function outside(event) {
@@ -165,7 +183,7 @@ export function createVoiceMenu(controller, allowed) {
     close(true);
   }
 
-  function open(kind, trigger) {
+  function open(kind, trigger, successor) {
     if (!allowed()) return;
     if (anchor === trigger) { close(true); return; }
     close();
@@ -175,6 +193,8 @@ export function createVoiceMenu(controller, allowed) {
     }
     claimSurface(surface);
     anchor = trigger;
+    nextControl = successor;
+    offer = offerShown(kind, controller);
     if (anchor.hasAttribute("aria-expanded")) anchor.setAttribute("aria-expanded", "true");
     panel = document.createElement("div");
     panel.className = "voice-popup";
@@ -200,5 +220,5 @@ export function createVoiceMenu(controller, allowed) {
     window.visualViewport?.addEventListener("scroll", position, options);
   }
 
-  return { open, close, isOpen: () => Boolean(panel), contains: (target) => Boolean(panel?.contains(target)) };
+  return { open, close, closeIfStale, isOpen: () => Boolean(panel), contains: (target) => Boolean(panel?.contains(target)) };
 }

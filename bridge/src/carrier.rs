@@ -41,6 +41,7 @@ pub mod testing;
 #[cfg(test)]
 #[path = "carrier/timing_tests.rs"]
 mod timing_tests;
+pub(crate) mod voice_codec;
 
 use crate::execution::dispatch::Dispatcher;
 #[cfg(test)]

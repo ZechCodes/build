@@ -85,6 +85,7 @@ pub(crate) fn answers(frame: &Frame) -> bool {
 pub(in crate::app) struct ControlServices {
     pub(in crate::app) admission: Option<Arc<AdmissionGate>>,
     pub(in crate::app) greeting: Value,
+    peers: Arc<super::PeersSlot>,
     presence: super::session_summaries::Presence,
     context: super::read_context::ReadContextSlot,
     store: Option<crate::store::Store>,
@@ -432,6 +433,10 @@ impl Lane {
     ) -> Result<Value, ApiError> {
         let mut greeting = self.services.greeting.clone();
         greeting["bridge_epoch"] = json!(sender.bridge_epoch());
+        self.services
+            .peers
+            .get()
+            .advertise_voice(sender, &mut greeting);
         if sender.has_events() {
             self.services
                 .pushes
@@ -671,6 +676,7 @@ impl AppState {
         ControlServices {
             admission: self.update_admission(),
             greeting: self.session_greeting(crate::bridge_epoch::current()),
+            peers: self.peers_slot(),
             presence: self.user_session.clone(),
             context: Arc::clone(&self.read_context),
             store: self.store.clone(),

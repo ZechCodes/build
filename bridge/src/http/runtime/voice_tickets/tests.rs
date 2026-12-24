@@ -606,7 +606,8 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
 async fn confirmed_takeover_replaces_only_the_same_owners_exact_live_slot() {
     use futures_util::StreamExt;
 
-    let (provider_port, mut providers) = crate::voice::synthetic_provider_sequence().await;
+    let (provider_port, mut providers) =
+        crate::voice::synthetic_provider_sequence(Default::default()).await;
     let bridge = MountedTls::start(provider_port).await;
     let original = bridge.open("write").await;
     let other = bridge.open("foreign").await;

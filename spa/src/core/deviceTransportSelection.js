@@ -1,6 +1,6 @@
 import { canonicalBridgeOrigin } from "./httpEndpoint.js";
 
-const webrtc = Object.freeze({ kind: "webrtc", key: "webrtc" });
+export const webrtcSelection = Object.freeze({ kind: "webrtc", key: "webrtc" });
 const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
 
 function httpsSelection(device, transport) {
@@ -15,14 +15,14 @@ function httpsSelection(device, transport) {
 }
 
 function legacySelection(preference) {
-  if (preference?.selected !== "http") return webrtc;
+  if (preference?.selected !== "http") return webrtcSelection;
   return { kind: "http", key: JSON.stringify(["manual", preference.origin]),
     origin: preference.origin, source: "manual", wssOnly: false };
 }
 
 const bySource = new Map([
   ["hosted", (device, transport) => !transport.origin && transport.rtc_allowed === true
-    ? webrtc : httpsSelection(device, transport)],
+    ? webrtcSelection : httpsSelection(device, transport)],
   ["personal", (device, transport, preference) => transport.rtc_allowed === false
     ? httpsSelection(device, transport) : permittedLegacySelection(transport, preference)],
   ["webrtc", (_device, transport, preference) => transport.rtc_allowed === false
@@ -31,7 +31,7 @@ const bySource = new Map([
 
 function permittedLegacySelection(transport, preference) {
   if (transport.rtc_allowed !== true) return hold("policy_unknown");
-  return transport.reason ? webrtc : legacySelection(preference);
+  return transport.reason ? webrtcSelection : legacySelection(preference);
 }
 
 export function selectDeviceTransport(device, preference, policyAware) {

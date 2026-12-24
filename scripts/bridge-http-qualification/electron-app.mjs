@@ -1,5 +1,6 @@
-// The shipped desktop app for an Electron qualification entry. It runs the real
-// main, policies, preload and SPA, and drives them with real input events.
+// The shipped desktop app for an Electron qualification entry, signed in to the
+// local issuer. It runs the real main, policies, preload and SPA. The voice and
+// renewal entries also drive them from here with real input events.
 import assert from "node:assert/strict";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
@@ -35,6 +36,9 @@ globalThis.fetch = async (input, options = {}) => {
   return response;
 };
 app.setPath("userData", runDir + "/electron-profile");
+app.on("web-contents-created", (_event, contents) => contents.setAudioMuted(true));
+
+export const startApp = () => import(main);
 
 /** Reports what `qualify` found to the process that started Electron. */
 export function run(qualify) {
@@ -54,9 +58,8 @@ export async function openApp() {
     pageRequests.push(origin);
     callback({ cancel: origin !== hostedOrigin && !/^(blob|data|devtools|file):/u.test(url) });
   });
-  await import(main);
+  await startApp();
   await wait(() => BrowserWindow.getAllWindows().length > 0, "the main window");
-  window().webContents.setAudioMuted(true);
   await loaded();
   await connectDevice();
   await enableVoice();

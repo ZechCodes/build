@@ -32,7 +32,6 @@ use super::OutputAuthority;
 pub const PATH: &str = "/v1/terminal";
 pub const PROTOCOL: &str = "build.term.v1";
 pub(crate) const VOICE_PATH: &str = "/v1/voice";
-pub(crate) const VOICE_PROTOCOL: &str = "build.voice.v1";
 const MAX_VOICE_CLIENT_BYTES: usize = 16 * 1024;
 /// Buffered wire bytes, including frame headers. Keep half the allocation
 /// budget free for geometric growth of Tungstenite's retained write buffer.
@@ -50,7 +49,7 @@ impl SocketKind {
     fn route(&self) -> (&'static str, &'static str) {
         match self {
             Self::Terminal => (PATH, PROTOCOL),
-            Self::Voice => (VOICE_PATH, VOICE_PROTOCOL),
+            Self::Voice => (VOICE_PATH, crate::voice::PROTOCOL),
         }
     }
 

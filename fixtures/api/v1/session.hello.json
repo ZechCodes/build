@@ -3,7 +3,7 @@
   "since": "1.0.0",
   "params": {},
   "result": {
-    "api_version": "3.66.0",
+    "api_version": "3.67.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",

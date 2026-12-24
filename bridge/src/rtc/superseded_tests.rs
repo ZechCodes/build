@@ -314,6 +314,7 @@ fn webrtc_peer(session_id: &str) -> WebrtcPeer {
         host_candidate_sweep: true,
         negotiation: Arc::new(tokio::sync::Mutex::new(None)),
         ice: Arc::default(),
+        voice: None,
     }
 }
 
@@ -839,6 +840,7 @@ async fn native_peer(session_id: &str, native: NativeCore) -> (WebrtcPeer, Arc<C
     *peer.negotiation.lock().await = Some(Negotiation {
         connection: connection.clone(),
         carriers: Vec::new(),
+        voice: None,
         path_report: tokio::spawn(std::future::pending::<()>()),
         sweep_report: tokio::spawn(std::future::pending::<()>()),
         offers_queued: 1,

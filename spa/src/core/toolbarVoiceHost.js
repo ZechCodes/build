@@ -11,16 +11,20 @@ export function watchToolbarVoiceHost(attach) {
 
 export const detachToolbarVoice = () => listener?.(null);
 
+/** Redraw the bar around its trailing voice slot. The slot never leaves the
+ *  page: removing it would close an open voice dialog and end a held press. */
 export function replaceToolbarHtml(toolbar, html) {
-  const active = document.activeElement;
-  const action = active?.closest(SLOT) && active.dataset.voiceAction;
-  detachToolbarVoice();
-  toolbar.innerHTML = html;
-  const host = toolbar.querySelector(SLOT);
-  listener?.(host);
-  if (action && document.activeElement === document.body && !host?.hidden) {
-    [...host.querySelectorAll("[data-voice-action]")]
-      .find(button => button.dataset.voiceAction === action && !button.closest("[hidden]"))
-      ?.focus({ preventScroll: true });
-  }
+  const slot = toolbar.querySelector(SLOT);
+  if (slot) redrawAround(slot, html);
+  else toolbar.innerHTML = html;
+  listener?.(toolbar.querySelector(SLOT));
+}
+
+function redrawAround(slot, html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const drawn = template.content.firstElementChild;
+  drawn.querySelector(SLOT).remove();
+  for (const node of [...slot.parentElement.childNodes]) if (node !== slot) node.remove();
+  slot.before(...drawn.childNodes);
 }
